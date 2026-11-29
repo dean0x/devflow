@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Routing runtime pinned to `0.9.1`** — before: `0.9.0`. For an agent that the Devflow proxy routes to a GPT model, the usage now reports cached prompt tokens as cache reads. The input token count now excludes them, and the sum of the two stays the same. The Devflow proxy model catalog does not change.
+
 ---
 
 ## [3.21.0] - 2026-11-24
