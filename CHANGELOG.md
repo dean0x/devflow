@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.21.1] - 2026-11-29
+
 ### Changed
 
 - **Routing runtime pinned to `0.9.1`** — before: `0.9.0`. For an agent that the Devflow proxy routes to a GPT model, the usage now reports cached prompt tokens as cache reads. The input token count now excludes them, and the sum of the two stays the same. The Devflow proxy model catalog does not change.
@@ -2629,7 +2633,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.21.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.21.1...HEAD
+[3.21.1]: https://github.com/dean0x/devflow/compare/v3.21.0...v3.21.1
 [3.21.0]: https://github.com/dean0x/devflow/compare/v3.20.0...v3.21.0
 [3.20.0]: https://github.com/dean0x/devflow/compare/v3.19.3...v3.20.0
 [3.19.3]: https://github.com/dean0x/devflow/compare/v3.19.2...v3.19.3
