@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.21.2] - 2026-11-30
+
 ### Changed
 
 - **Routing runtime pinned to `0.10.0`** — before: `0.9.1`. The runtime adds opt-in routes and model redirects. The Devflow proxy does not turn them on. The Devflow proxy model catalog and the `proxy-routing.json` format do not change.
@@ -2637,7 +2641,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.21.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.21.2...HEAD
+[3.21.2]: https://github.com/dean0x/devflow/compare/v3.21.1...v3.21.2
 [3.21.1]: https://github.com/dean0x/devflow/compare/v3.21.0...v3.21.1
 [3.21.0]: https://github.com/dean0x/devflow/compare/v3.20.0...v3.21.0
 [3.20.0]: https://github.com/dean0x/devflow/compare/v3.19.3...v3.20.0
