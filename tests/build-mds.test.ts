@@ -50,6 +50,8 @@ import {
   COMPLIANCE_VARIANT_HOSTS,
   COMPLIANCE_ARMED_REFERENCES,
   DECISIONS_COMMAND_HOSTS,
+  DESIGN_OFF_TREES,
+  DESIGN_VARIANT_HOSTS,
   TDD_VARIANT_HOSTS,
   TDD_OFF_FILES,
   CURATION_TDD_OFF_FILES,
@@ -851,7 +853,7 @@ describe('variant manifest', () => {
   }
 
   /** Named collector: the hosts the manifest reports with an arm on one axis, sorted. */
-  function hostsWithArm(manifest: Manifest, axis: 'curation' | 'compliance' | 'tdd'): string[] {
+  function hostsWithArm(manifest: Manifest, axis: 'curation' | 'compliance' | 'tdd' | 'design'): string[] {
     return Object.entries(manifest.hosts).filter(([, axes]) => axes[axis]).map(([host]) => host).sort();
   }
 
@@ -912,6 +914,12 @@ describe('variant manifest', () => {
     const manifest = await builtManifest();
     expect(TDD_VARIANT_HOSTS.length, 'the roster is empty: the comparison is vacuous').toBeGreaterThan(0);
     expect(hostsWithArm(manifest, 'tdd')).toEqual([...TDD_VARIANT_HOSTS].sort());
+  });
+
+  it('reports the design hosts and writes only their exact off variants', async () => {
+    expect(hostsWithArm(await builtManifest(), 'design')).toEqual([...DESIGN_VARIANT_HOSTS].sort());
+    expect(DESIGN_VARIANT_HOSTS.length).toBeGreaterThan(0);
+    for (const [tree, hosts] of DESIGN_OFF_TREES) expect(builtPrompts(tree), tree).toEqual([...hosts].sort());
   });
 
   it('the tdd trees hold exactly the files the rosters call for, and a tree with no host holds none', () => {

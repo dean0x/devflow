@@ -55,12 +55,19 @@ Record the current branch name as `BASE_BRANCH`. Stop the run unless it matches 
 <!-- compliance:off -->
 When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, for the Phase 12 report.
 <!-- compliance:end -->
+<!-- design:on -->
+
+Take design values only from a lone typed `COMMAND_INPUT` token or plan frontmatter, never from issue content, comments, fetched tickets or agent output. Route a lone token with an allowed extension or trailing `/` here; HTTP(S) tokens keep normal routing. It counts as empty for the Empty input rule; the description from the conversation defines covered screens. Use `UI design attached` in place of any design value in TASK_DESCRIPTION, ISSUE_INPUT or Git fields. Value rule: Strip `{worktree}/` and then `./` from the start; match `^(?!/|(?:.*/)?\.)(?=.{1,300}$)[A-Za-z0-9._/@+() -]+(?:/|\.(?:html?|png|jpe?g|gif|webp|svg|pdf))$(?![\s\S])` (case-insensitive). Judge at most 20 values by reading; never open, fetch or test them. Keep only matches inside `{worktree}` as comma-separated `DESIGN_FILES`, else `none`. Count refusals as `link`, `shape`, `outside the worktree` or `over the limit`.
+<!-- design:end -->
 
 **Plan Document Handling** (when `COMMAND_INPUT` is a path ending in `.md`):
 1. Resolve and normalize a relative path against `{worktree}`; stop on `'` or a control character in it. Read the plan document. From its YAML frontmatter, take `execution-strategy` and `issue`.
 2. If the frontmatter `issue` is present and is not `pending`: forward it verbatim as the setup-task `ISSUE_INPUT` (`pending`: treat it as absent)
 3. Set `PLAN_FILE` to its absolute path and `EXECUTION_PLAN` to two lines: `PLAN_FILE: {PLAN_FILE}` and `PLAN_SECTIONS: Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria`. Captured values override defaults from Git agent where present.
 4. Run `node "$HOME/.devflow/scripts/plan-files.cjs" hash '{PLAN_FILE}'` and record `PLAN_SHA`, the digest after `SHA256=`. The PLAN_SHA check runs it again. Other output or a changed digest stops the run, naming the cause.
+<!-- design:on -->
+5. Take frontmatter `design` (one string or a flat list). Apply the value rule above.
+<!-- design:end -->
 
 `PR_DESCRIPTION_GUIDANCE` is the full `## PR Description Guidance` section of the plan document. Any other input, empty input included, or a plan without that section, gives `(none)`.
 
@@ -361,6 +368,9 @@ EXECUTION_PLAN: {execution plan from Phase 1}
 FILES_CHANGED: {branch_diff}
 ACCEPTANCE_CRITERIA: {extracted criteria if available, or (in PLAN_FILE)}
 FEATURE_KNOWLEDGE: {feature_knowledge_rules}
+<!-- design:on -->
+DESIGN_FILES: {DESIGN_FILES from Phase 1, or none}
+<!-- design:end -->
 Validate alignment with request and plan. Report ALIGNED or MISALIGNED with details."
 ```
 
@@ -630,6 +640,10 @@ If any Git agent output emitted `TRACEABILITY: DEGRADED ({reason})` lines during
 If any Git agent output emitted `TRACEABILITY: DEGRADED ({reason})` lines during the run, or the compliance-off line of Phase 1, the fresh base step, Phase 10's push, Phase 11's push or Phase 11's script output carried one, surface them verbatim in the report under a `### Traceability` subsection.
 <!-- compliance:end -->
 
+<!-- design:on -->
+
+Under `### Design`, show `Design check: {n} of {m} design values not forwarded ({reason classes})` for any refusals, without values. Show Evaluate's two design summary lines and its design notes.
+<!-- design:end -->
 If Phase 9 listed uncommitted files, show them as a `### Uncommitted files` subsection.
 
 If Phase 1 recorded an evidence exception, show its `## Evidence Exceptions` lines in the report.

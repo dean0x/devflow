@@ -1,7 +1,7 @@
 /**
  * Golden fixture guard: the compiled /implement prompt, one golden per variant key.
  *
- * The prompt compiles to four files: curation on or off, compliance on or off. Each compiled
+ * With design off, the prompt has four builds: curation on or off, compliance on or off. Each compiled
  * file is held byte for byte, so every change to the compiled wording shows in the diff of
  * its golden. A wording-only pin that a cut breaks moves into this golden.
  *
@@ -16,23 +16,23 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { loadGolden, requireDistFile, resolveVariantOffSource } from '../helpers.js'
+import { loadGolden, resolveVariantOffSource } from '../helpers.js'
 
 const UPDATE_COMMAND = 'npm run test:golden:update -- implement-prompt'
 
 /** The variant keys, each with its golden file and the compiled prompt it holds. */
 const VARIANTS: readonly { readonly key: string; readonly golden: string; readonly compiled: () => string }[] = [
-  { key: 'on', golden: 'implement.md', compiled: () => requireDistFile('implement.md') },
-  { key: 'curation-off', golden: 'implement-curation-off.md', compiled: () => offPrompt('curation-off') },
-  { key: 'compliance-off', golden: 'implement-compliance-off.md', compiled: () => offPrompt('compliance-off') },
+  { key: 'design-off', golden: 'implement.md', compiled: () => offPrompt('design-off') },
+  { key: 'curation-design-off', golden: 'implement-curation-off.md', compiled: () => offPrompt('curation-design-off') },
+  { key: 'compliance-design-off', golden: 'implement-compliance-off.md', compiled: () => offPrompt('compliance-design-off') },
   {
-    key: 'both-off',
+    key: 'curation-compliance-design-off',
     golden: 'implement-curation-compliance-off.md',
-    compiled: () => offPrompt('both-off'),
+    compiled: () => offPrompt('curation-compliance-design-off'),
   },
 ]
 
-function offPrompt(key: 'curation-off' | 'compliance-off' | 'both-off'): string {
+function offPrompt(key: 'design-off' | 'curation-design-off' | 'compliance-design-off' | 'curation-compliance-design-off'): string {
   const text = resolveVariantOffSource(key, 'commands', 'implement')
   if (text === null) throw new Error(`the ${key} implement prompt is absent: run \`npm run build:mds\``)
   return text

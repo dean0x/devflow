@@ -37,6 +37,10 @@ async function seedManifest(design: unknown, record: unknown, version = VERSION)
 }
 
 async function seedPrompts(enabled: boolean): Promise<void> {
+  const hosts = Object.fromEntries(HOSTS.map(([kind, host]) => [
+    `${kind}/${host}`, { curation: false, compliance: false, tdd: false, design: true },
+  ]));
+  await write(path.join(packageRoot, 'dist', 'variant-axes.json'), JSON.stringify({ version: 1, hosts }));
   for (const [kind, host] of HOSTS) {
     await write(path.join(packageRoot, 'dist', kind, `${host}.md`), `${host} on\n`);
     await write(path.join(packageRoot, 'dist', 'design-off', kind, `${host}.md`), `${host} off\n`);

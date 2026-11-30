@@ -388,11 +388,11 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
     expect(result.posting).toEqual({ kind: 'left', files: [installedCommand('release')] });
   });
 
-  it('compliance on never reads the build manifest', async () => {
+  it('all switches on needs no build manifest', async () => {
     await installAs({ curation: true, compliance: false });
     await fs.rm(path.join(pkg, 'dist', 'variant-axes.json'));
 
-    const result = await converge({ curation: true, compliance: true });
+    const result = await converge({ curation: true, compliance: true, design: true });
 
     expect(result.converged, warnings.join('\n')).toBe(true);
     expect(result.posting).toEqual({ kind: 'clear' });
@@ -810,16 +810,28 @@ describe('convergeVariantAxes: the tdd axis', () => {
   });
 });
 
-it('a missing design-off file of a manifest host fails converge without a fallback', async () => {
+it.each([true, false])('a missing design-only off file fails converge with compliance %s', async compliance => {
   await addManifestHost('agents/evaluate', { curation: false, compliance: false, tdd: false, design: true });
   await write(path.join(pkg, 'dist', 'agents', 'evaluate.md'), 'evaluate DESIGN-ON\n');
   await write(installedAgent('evaluate'), 'evaluate INSTALLED\n');
 
-  const result = await converge({ curation: true, compliance: false, tdd: true, design: false });
+  const result = await converge({ curation: true, compliance, tdd: true, design: false });
 
   expect(result.converged).toBe(false);
   expect(warnings.join('\n')).toContain(path.join(pkg, 'dist', 'design-off', 'agents', 'evaluate.md'));
   expect(await read(installedAgent('evaluate'))).toBe('evaluate INSTALLED\n');
+});
+
+it('design off refuses prompt convergence when the build manifest is absent', async () => {
+  await installAs({ curation: true, compliance: false });
+  await fs.rm(path.join(pkg, 'dist', 'variant-axes.json'));
+
+  const result = await converge({ curation: true, compliance: true, design: false });
+
+  expect(result.converged).toBe(false);
+  expect(result.posting.kind).toBe('clear');
+  expect(warnings.join('\n')).toContain('variant manifest');
+  expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
 });
 
 describe('applyVariantToggle on the tdd axis', () => {

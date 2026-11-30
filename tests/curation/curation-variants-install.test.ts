@@ -302,7 +302,7 @@ describe('installViaFileCopy honours the curation switch', () => {
     expect(await exists(installedSkill())).toBe(true);
   });
 
-  it('an agent with no curation-off file falls through to the one compiled file', async () => {
+  it('curation does not change the design-on Evaluate file', async () => {
     await install(false);
 
     expect(await exists(path.join(curationOffDir('agents', ROOT), 'evaluate.md'))).toBe(false);

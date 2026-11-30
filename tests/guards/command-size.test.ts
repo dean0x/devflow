@@ -28,17 +28,22 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { COMPLIANCE_VARIANT_HOSTS, CURATION_VARIANT_HOSTS, MDS_COMMAND_HOSTS } from '../fixtures/mds-manifest.js'
+import { COMPLIANCE_VARIANT_HOSTS, CURATION_VARIANT_HOSTS, DESIGN_VARIANT_HOSTS, MDS_COMMAND_HOSTS } from '../fixtures/mds-manifest.js'
 import { requireDistFile, resolveVariantOffSource } from '../helpers.js'
-import type { OffVariantKey } from '../../src/core/curation-variants.js'
+import type { VariantKey } from '../../src/core/curation-variants.js'
 
-type Build = 'on' | 'off' | 'compliance-off' | 'both-off'
+type BaseBuild = 'on' | 'off' | 'compliance-off' | 'both-off'
+type Build = BaseBuild | `${BaseBuild}-design-on`
 
-/** The off tree each non-`on` build is read from. */
-const OFF_VARIANT: Readonly<Record<Exclude<Build, 'on'>, OffVariantKey>> = {
-  'off': 'curation-off',
-  'compliance-off': 'compliance-off',
-  'both-off': 'both-off',
+const BASE_VARIANTS: Readonly<Partial<Record<Build, VariantKey>>> = {
+  'on': 'on', 'off': 'curation-off', 'compliance-off': 'compliance-off', 'both-off': 'both-off',
+}
+
+const DESIGN_VARIANTS: Readonly<Record<Build, VariantKey>> = {
+  'on': 'design-off', 'off': 'curation-design-off',
+  'compliance-off': 'compliance-design-off', 'both-off': 'curation-compliance-design-off',
+  'on-design-on': 'on', 'off-design-on': 'curation-off',
+  'compliance-off-design-on': 'compliance-off', 'both-off-design-on': 'both-off',
 }
 
 /** [command, build, ceiling in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
@@ -59,6 +64,10 @@ const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['implement', 'off', 40_556],
   ['implement', 'compliance-off', 44_358],
   ['implement', 'both-off', 42_496],
+  ['implement', 'on-design-on', 43_650],
+  ['implement', 'off-design-on', 41_788],
+  ['implement', 'compliance-off-design-on', 45_590],
+  ['implement', 'both-off-design-on', 43_728],
   ['plan', 'on', 33_900],
   ['plan', 'off', 32_296],
   ['plan', 'compliance-off', 33_755],
@@ -89,7 +98,11 @@ const key = (command: string, build: Build): string => `${command}/${build}`
 
 /** The compiled size of one command in one build, or null when the build has no such file. */
 function builtBytes(command: string, build: Build): number | null {
-  const text = build === 'on' ? requireDistFile(`${command}.md`) : resolveVariantOffSource(OFF_VARIANT[build], 'commands', command)
+  const variant = DESIGN_VARIANT_HOSTS.includes(`commands/${command}`)
+    ? DESIGN_VARIANTS[build]
+    : BASE_VARIANTS[build]
+  if (variant === undefined) return null
+  const text = variant === 'on' ? requireDistFile(`${command}.md`) : resolveVariantOffSource(variant, 'commands', command)
   return text === null ? null : Buffer.byteLength(text, 'utf-8')
 }
 
@@ -102,12 +115,13 @@ export function buildsOf(command: string): readonly Build[] {
   const host = `commands/${command}`
   const compliance = COMPLIANCE_VARIANT_HOSTS.includes(host)
   const curation = CURATION_VARIANT_HOSTS.includes(host)
-  return [
+  const base: BaseBuild[] = [
     'on',
     ...(curation ? (['off'] as const) : []),
     ...(compliance ? (['compliance-off'] as const) : []),
     ...(compliance && curation ? (['both-off'] as const) : []),
   ]
+  return DESIGN_VARIANT_HOSTS.includes(host) ? [...base, ...base.map(b => `${b}-design-on` as const)] : base
 }
 
 /** Named collector: the command/build pairs the table does not cover, and the rows that cover none. */
@@ -167,6 +181,7 @@ export function collectHeadroom(
 
 /** The builds #648 added: their ceilings are set at the measured size, so the figure and the ceiling are equal. */
 const COMPLIANCE_BUILDS: readonly Build[] = ['compliance-off', 'both-off']
+const DESIGN_ON_BUILDS: readonly Build[] = ['on-design-on', 'off-design-on', 'compliance-off-design-on', 'both-off-design-on']
 
 /** The command names among the compliance-armed hosts, in roster order. */
 const COMPLIANCE_COMMANDS: readonly string[] = COMPLIANCE_VARIANT_HOSTS
@@ -249,6 +264,21 @@ describe('AC-401: the four trimmed commands end below main in both builds', () =
       expect(builtBytes(command, 'off'), `${command}/off`).toBeLessThan(off)
     }
   })
+})
+
+it('the four design-on ceilings equal the measured sizes and keep the curation order', () => {
+  expect(collectHeadroom(COMMAND_MAX_BYTES, DESIGN_ON_BUILDS, builtBytes)).toEqual([])
+  for (const figure of [builtBytes, ceilingOf]) {
+    for (const [on, off] of [
+      ['on-design-on', 'off-design-on'], ['compliance-off-design-on', 'both-off-design-on'],
+      ['compliance-off', 'both-off'],
+    ] as const) {
+      const curationOn = figure('implement', on)
+      const curationOff = figure('implement', off)
+      expect(curationOn, on).not.toBeNull()
+      expect(curationOff, off).toBeLessThanOrEqual(curationOn ?? 0)
+    }
+  }
 })
 
 describe('a curation-off build never exceeds its curation-on build', () => {

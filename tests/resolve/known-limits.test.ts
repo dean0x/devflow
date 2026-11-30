@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 
-import { compiledBuilds, isAgentBlock, parseFences, requireDistFile, resolveVariantOffSource } from '../helpers.js'
+import { compiledBuilds, isAgentBlock, parseFences } from '../helpers.js'
 import { seedOnce } from '../guards/level-guard-helpers.js'
+import { variantArm } from '../../src/core/curation-variants.js'
 
 // -------------------------------------------------------------------------
 // /resolve and the plan's Known limits (#756)
@@ -26,11 +27,6 @@ import { seedOnce } from '../guards/level-guard-helpers.js'
 // -------------------------------------------------------------------------
 
 interface Build { readonly label: string; readonly text: string }
-
-function required(label: string, text: string | null): string {
-  if (text === null) throw new Error(`${label} is absent: run \`npm run build:mds\``)
-  return text
-}
 
 // ---------------------------------------------------------------------------
 // Part 1: the Triage agent
@@ -157,18 +153,11 @@ interface ResolveBuild extends Build {
 
 /** Every compiled /resolve build: the all-on build and the curation-off, compliance-off and both-off builds. */
 function resolveBuilds(): ResolveBuild[] {
-  const off = (key: 'curation-off' | 'compliance-off' | 'both-off', curationOn: boolean, complianceOn: boolean): ResolveBuild => ({
-    label: `resolve (${key})`,
-    text: required(`the ${key} resolve build`, resolveVariantOffSource(key, 'commands', 'resolve')),
-    curationOn,
-    complianceOn,
-  })
-  return [
-    { label: 'resolve (on)', text: requireDistFile('resolve.md'), curationOn: true, complianceOn: true },
-    off('curation-off', false, true),
-    off('compliance-off', true, false),
-    off('both-off', false, false),
-  ]
+  return compiledBuilds('commands', 'resolve').map(build => ({
+    ...build,
+    curationOn: variantArm(build.key, 'curation') === 'on',
+    complianceOn: variantArm(build.key, 'compliance') === 'on',
+  }))
 }
 
 /** The two lines that give PR_DESCRIPTION `(none)` when the fetch fails or no PR exists; KNOWN_LIMITS is then `(none)` as well. */

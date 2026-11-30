@@ -57,11 +57,21 @@ describe('devflow design', () => {
     ok('init', ...INIT_ARGS, ...args);
     await expectState(false);
     const before = snapshotTree(claudeDir());
-    expect(before.get(path.join('agents', 'devflow', 'evaluate.md'))?.length).toBeGreaterThan(0);
-    expect(before.get(path.join('commands', 'devflow', 'implement.md'))?.length).toBeGreaterThan(0);
+    const agent = path.join('agents', 'devflow', 'evaluate.md');
+    const command = path.join('commands', 'devflow', 'implement.md');
+    expect(before.get(agent)?.length).toBeGreaterThan(0);
+    expect(before.get(command)?.length).toBeGreaterThan(0);
+    const designTrace = /DESIGN_FILES|UI design attached|Design check:|Design files not read/;
+    for (const [file, text] of before) {
+      if (file.startsWith('skills/devflow:ui-design/') || file === 'rules/devflow/ui-design.md') continue;
+      expect(text, file).not.toMatch(designTrace);
+    }
 
     ok('design', '--enable');
     await expectState(true);
+    const afterEnable = snapshotTree(claudeDir());
+    expect(afterEnable.get(agent)).toContain('Design files not read:');
+    expect(afterEnable.get(command)).toContain('UI design attached');
     expect(ok('design', '--status')).toMatch(/State: +enabled[\s\S]*Prompts: +on/);
 
     ok('design', '--disable');

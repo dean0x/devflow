@@ -345,6 +345,17 @@ export const CURATION_COMPLIANCE_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_
   .filter(h => CURATION_VARIANT_HOSTS.includes(h) && COMPLIANCE_VARIANT_HOSTS.includes(h))
   .map(h => `${h}.md`);
 
+/** Hosts whose prompts add UI design instructions. */
+export const DESIGN_VARIANT_HOSTS: readonly string[] = ['agents/evaluate', 'commands/implement'];
+
+/** Prompt paths in the four design-off trees. */
+export const DESIGN_OFF_TREES = [
+  ['dist/design-off', DESIGN_VARIANT_HOSTS],
+  ['dist/curation-design-off', DESIGN_VARIANT_HOSTS.filter(h => CURATION_VARIANT_HOSTS.includes(h))],
+  ['dist/compliance-design-off', DESIGN_VARIANT_HOSTS.filter(h => COMPLIANCE_VARIANT_HOSTS.includes(h))],
+  ['dist/curation-compliance-design-off', DESIGN_VARIANT_HOSTS.filter(h => CURATION_VARIANT_HOSTS.includes(h) && COMPLIANCE_VARIANT_HOSTS.includes(h))],
+] as const;
+
 /**
  * The generated references whose compiled text carries a compliance arm, and therefore
  * differ between the compliance-on tree (`dist/skills/git/references/`) and the

@@ -43,6 +43,7 @@ import {
   CURATION_VARIANT_HOSTS,
   COMPLIANCE_OFF_FILES,
   COMPLIANCE_VARIANT_HOSTS,
+  DESIGN_OFF_TREES,
   TDD_OFF_FILES,
   CURATION_TDD_OFF_FILES,
   COMPLIANCE_TDD_OFF_FILES,
@@ -760,6 +761,16 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     expect(CURATION_TDD_OFF_FILES).toContain('agents/triage.md');
     expect(COMPLIANCE_TDD_OFF_FILES, 'Triage is the host with a compliance arm and a tdd arm').toEqual(['agents/triage.md']);
     expect(CURATION_COMPLIANCE_TDD_OFF_FILES).toEqual(['agents/triage.md']);
+  });
+
+  it('tarball carries exactly the design-off prompts', () => {
+    const files = getPackFiles();
+    expect(DESIGN_OFF_TREES[0][1].length).toBeGreaterThan(0);
+    for (const [tree, hosts] of DESIGN_OFF_TREES) {
+      expect(collectOffTreeFiles(files, tree), tree).toEqual(hosts.map(host => `${host}.md`).sort());
+    }
+    const designPrompts = files.filter(file => /^dist\/[^/]*design-off\/(?:agents|commands)\/.*\.md$/.test(file));
+    expect(designPrompts.sort()).toEqual(DESIGN_OFF_TREES.flatMap(([tree, hosts]) => hosts.map(host => `${tree}/${host}.md`)).sort());
   });
 
   it('known-bad probe: the collector keeps the tdd trees apart from the curation and compliance trees', () => {
