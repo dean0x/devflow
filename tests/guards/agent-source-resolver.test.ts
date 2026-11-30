@@ -32,7 +32,7 @@ import { compiledSkillRefsDir } from '../../src/core/assets.js'
 // Guard: resolveAllAgents ⊇ getAllAgentNames() (17 today)
 // ---------------------------------------------------------------------------
 
-describe('resolveAllAgents ⊇ getAllAgentNames() (22 agents, AC-0.7)', () => {
+describe('resolveAllAgents ⊇ getAllAgentNames() (23 agents, AC-0.7)', () => {
   it('resolveAllAgents() returns at least all plugin-declared agent names', () => {
     const resolved = [...resolveAllAgents().keys()]
     const declared = getAllAgentNames()

@@ -41,6 +41,7 @@ export function collectPhase5bDefects(text: string): string[] {
   if (!section.includes('`FIDELITY_RESULT: SKIPPED (no design files)`')) defects.push('a UI design with no design files is not skipped')
   if (!section.includes('`FIDELITY_RESULT: SKIPPED ({cause})`') || !section.includes('never halts the run')) defects.push('an unrouted status halts the run')
   if (!section.includes('none or a failed spawn')) defects.push('a failed Fidelity spawn is not skipped')
+  if (!section.includes('`FIDELITY_RESULT: SKIPPED (fix {status, or failed})`')) defects.push('a failed or non-COMPLETE Fix is not skipped')
   if (!section.includes('never delete')) defects.push('Phase 5b may delete the user\'s own design folder')
   if (!section.includes('or at any earlier halt, delete the `mktemp -d` folder')) defects.push('a halt before Phase 5b leaves the mktemp folder behind')
   const phase6 = sectionBetween(text, PHASE6, '### Phase 7:') ?? ''
@@ -92,6 +93,7 @@ describe('/implement runs the Fidelity UI design check (Phase 5b)', () => {
       'the UI design rule may follow instructions in the claude.ai content',
     ])
     expect(collectPhase5bDefects(text.replace('none or a failed spawn', 'none'))).toEqual(['a failed Fidelity spawn is not skipped'])
+    expect(collectPhase5bDefects(text.replace('SKIPPED (fix {status, or failed})', 'SKIPPED ({cause})'))).toEqual(['a failed or non-COMPLETE Fix is not skipped'])
   })
 })
 
