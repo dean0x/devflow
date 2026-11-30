@@ -64,7 +64,7 @@ devflow/
 │       │   │   └── references/       # synthesize/, curate/, validate/, triage/, commands/ (rare command branches)
 │       │   ├── software-design/
 │       │   └── ...
-│       ├── agents/                   # 20 agents — hand-authored .md, plus MDS generator hosts (.mds → dist/agents/)
+│       ├── agents/                   # 23 agents — hand-authored .md, plus MDS generator hosts (.mds → dist/agents/)
 │       │   ├── git.mds                 # MDS generator host → dist/agents/git.md
 │       │   ├── code.mds                # MDS generator host → dist/agents/code.md (eleven agents are hosts besides git; fix.mds and refactor.mds are the other Code variants)
 │       │   ├── _partials/_code.mds     # Partial the three Code hosts import (no output-dir:, never compiled directly)
@@ -174,7 +174,7 @@ Plugins are entries in `DEVFLOW_PLUGINS` in `src/core/plugins.ts` — no per-plu
   name: 'devflow-implement',
   description: 'Complete task implementation workflow - accepts plan documents, issues, or task descriptions',
   commands: ['/implement'],
-  agents: ['git', 'code', 'fix', 'polish', 'harden', 'evaluate', 'test', 'validate', 'knowledge'],
+  agents: ['git', 'code', 'fix', 'polish', 'harden', 'evaluate', 'fidelity', 'test', 'validate', 'knowledge'],
   skills: ['patterns', 'qa', 'quality-gates', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
   requires: ['git', 'testing', 'test-driven-development', 'software-design', /* … */],
   rules: [],
@@ -286,7 +286,7 @@ The markers are interim. Native conditionals in the MDS compiler replace them la
 
 ### Agents
 
-All 22 agents (`git`, `synthesize`, `skim`, `polish`, `code`, `fix`, `refactor`, `review`, `triage`, `evaluate`, `test`, `harden`, `validate`, `design`, `architect`, `knowledge`, `research`, `debug`, `curate`, `tracker`, `explore`, `plan`) are shared, and every source lives in `src/assets/agents/`. Nine (`synthesize`, `polish`, `evaluate`, `test`, `validate`, `curate`, `tracker`, `explore`, `plan`) are hand-authored `.md` files that install verbatim. The other thirteen (`git`, `code`, `fix`, `refactor`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`) are `.mds` generator hosts, compiled to `dist/agents/{name}.md` by `npm run build:mds`. The three Code hosts import the partial `_partials/_code.mds`, and Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:` and is never compiled directly.
+All 23 agents (`git`, `synthesize`, `skim`, `polish`, `code`, `fix`, `refactor`, `review`, `triage`, `evaluate`, `fidelity`, `test`, `harden`, `validate`, `design`, `architect`, `knowledge`, `research`, `debug`, `curate`, `tracker`, `explore`, `plan`) are shared, and every source lives in `src/assets/agents/`. Ten (`synthesize`, `polish`, `evaluate`, `fidelity`, `test`, `validate`, `curate`, `tracker`, `explore`, `plan`) are hand-authored `.md` files that install verbatim. The other thirteen (`git`, `code`, `fix`, `refactor`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`) are `.mds` generator hosts, compiled to `dist/agents/{name}.md` by `npm run build:mds`. The three Code hosts import the partial `_partials/_code.mds`, and Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:` and is never compiled directly.
 
 The installer resolves each declared agent over `agentSourceDirs()` in `src/core/assets.ts` — `dist/agents/`, then `src/assets/agents/` — and copies the first hit, so a compiled artifact supersedes a hand-authored file of the same name. When neither directory has the agent, the install throws naming both candidate paths and `npm run build:mds` rather than silently skipping it. `npm run build:cli` alone (TypeScript) does not produce installable agents; `npm run build` runs both steps.
 

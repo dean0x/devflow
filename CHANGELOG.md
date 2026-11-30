@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **UI design check.** `/implement` takes a UI design: a claude.ai link, or a local folder or file of HTML or image mockups, in the request or in the `design` frontmatter key of a plan. After the alignment check, the new Fidelity agent checks that every screen and state of the UI mockups was built. Missing screens go to the Fix agent, at most two rounds. The check never stops the run: when the mockups cannot be read, the report shows it as skipped.
+
 ---
 
 ## [3.21.1] - 2026-11-29

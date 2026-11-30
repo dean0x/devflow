@@ -32,6 +32,7 @@ you: /implement (hand it the plan)
   Code                   implements the plan — your learned decisions, pitfalls, and feature knowledge preloaded
   Polish · Harden        cleanup pass at full, then 9-pillar quality gate (lean: not on docs-only diffs)
   Evaluate               implementation matches the original request ✓ (standard, lean: checked once)
+  Fidelity               every screen in your UI mockups was built ✓ (only with a UI design)
   Validate               build ✓ typecheck ✓ lint ✓ tests ✓
   Test                   5/5 QA scenarios pass
   Git                    PR opened → CI green ✓
