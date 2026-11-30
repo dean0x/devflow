@@ -456,7 +456,8 @@ export function collectPlanDefects(label: string, text: string): string[] {
   const lost = PLAN_CLAIMS.filter(([, anchor]) => countOf(text, anchor) !== 1).map(([name]) => `${label}: ${name}`)
   const defects = [...lost]
   // The Phase 14 design-folder check names the script too; tests/guards/shared-input-checks.test.ts pins that line.
-  const claimLines = text.split('\n').filter(line => line.includes('plan-files.cjs') && !line.includes('plan-files.cjs" claim design &&'))
+  // The Phase 14 forecast check of the written artifact names it too; tests/guards/plan-facts-reach-readers.test.ts pins that line.
+  const claimLines = text.split('\n').filter(line => line.includes('plan-files.cjs') && !line.includes('plan-files.cjs" claim design &&') && !line.includes('plan-files.cjs" forecast '))
   if (claimLines.length > 1) {
     defects.push(`${label}: ${claimLines.length} lines name plan-files.cjs, expected 1`)
   } else if (claimLines.length === 1 && /\{feature|title|topic/i.test(claimLines[0])) {

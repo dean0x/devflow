@@ -325,7 +325,7 @@ Use AskUserQuestion to present:
 
 1. **Implementation Plan Summary**
    - Execution strategy
-   - Key implementation steps with files, and the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report for that line alone first; still none ⇒ stop and write no artifact
+   - Key implementation steps with files, and the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report for that line alone first; still none ⇒ stop and make no artifact
    - Test strategy — the test plan as TP lines (shape below)
 
 2. **Design Review Findings**
