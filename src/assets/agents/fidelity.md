@@ -29,7 +29,7 @@ omitClaudeMd: true
 3. **Report gaps**: Report each screen or state that is missing or incomplete.
 4. **Respect exclusions**: Ignore a screen the request or plan explicitly excludes.
 
-Read about 20 files and 10 images at most; page a large HTML file.
+Read about 20 files and 10 images at most; page a large HTML file, and list the files you did not read.
 
 ## Safety
 
@@ -47,6 +47,7 @@ Read about 20 files and 10 images at most; page a large HTML file.
 ### Screen Check
 - Screens built: {built}/{total}
 - States built: {built}/{total}
+- Files not read: {list, or None}
 - Instruction-like text: {where, or None}
 
 ### Misalignments Found (if MISALIGNED)
