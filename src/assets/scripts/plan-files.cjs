@@ -3,8 +3,8 @@
 //
 // The checks a command makes before it writes under <root>/.devflow/docs: claim a run folder
 // (/plan, /code-review, /bug-analysis, /research) or the design folder (/plan), check one
-// report or design path before it is written, check the Size forecast line of a written design
-// file (/plan), and hash a plan file (/implement checks that it did not change). The name comes
+// report or design path before it is written, check the Size forecast line of design file text
+// (/plan), and hash a plan file (/implement checks that it did not change). The name comes
 // from its first user, /plan. Installed as a top-level
 // sibling of resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file,
 // lib/project-config.cjs and hooks/lib/tracked-areas.cjs: the git toplevel call and its
@@ -33,8 +33,8 @@
 //   check  OK=<path>                 <path> may be written: a new <word>-<n>.md file in a
 //                                    stamp folder under the root's own plan folder, or a new
 //                                    design file in the root's own design folder
-//   forecast  OK=<file>              the design file has its one Size forecast line, last in
-//                                    its Implementation Plan section
+//   forecast  OK=<file>              the Implementation Plan section of the design file
+//                                    ends with the Size forecast total line
 //   hash   SHA256=<hex>              the sha256 of a regular file
 //
 // `claim` refuses a root whose path holds a character that `check` refuses. It walks each
@@ -64,11 +64,11 @@
 // file with no link followed and no wait on a FIFO, checked again by fstat
 // (readBoundedRegularFile of lib/project-config.cjs), so the file hashed is the file checked.
 //
-// `forecast` reads the file as `hash` does. Lines inside code fences do not count. It refuses
-// the file unless: it has exactly one `## Implementation Plan` heading (`## 3. Implementation
-// Plan` also counts); exactly one line starts with `Size forecast:`; that line is the last
-// non-blank line before the next `## ` heading (or the end of the file); and it is
-// `Size forecast: files a-b, added a-b, removed a-b, commits a-b` with whole numbers, a <= b.
+// `forecast` reads the file as `hash` does. Lines inside code fences are never a heading. It
+// refuses the file unless: it has exactly one `## Implementation Plan` heading (`## 3.
+// Implementation Plan` also counts); and the last non-blank line before the next `## ` heading
+// (or the end of the file) is the total line `Size forecast: files a-b, added a-b, removed a-b,
+// commits a-b`, with whole numbers, a <= b. Per-PR lines in the same shape may come before it.
 //
 // Fail closed: on any failure stdout stays empty, stderr holds one reason line and the exit
 // code is not 0.
@@ -456,7 +456,7 @@ function hash(file) {
  * @returns {string | null}
  */
 function forecastDefect(text) {
-  // A fence line and a line inside a fence are content, but never a heading or a forecast line.
+  // A fence line and a line inside a fence are content, but never a heading.
   let fenced = false;
   const lines = text.split(/\r?\n/).map(l => {
     const fence = FENCE_RE.test(l);
@@ -465,15 +465,12 @@ function forecastDefect(text) {
   });
   const headings = lines.flatMap((l, i) => (IMPLEMENTATION_PLAN_HEADING_RE.test(l) ? [i] : []));
   if (headings.length !== 1) return 'the file has ' + headings.length + ' "## Implementation Plan" headings, expected 1';
-  const forecasts = lines.filter(l => l.trimStart().startsWith(FORECAST_PREFIX));
-  if (forecasts.length !== 1) return 'the file has ' + forecasts.length + ' Size forecast lines, expected 1';
   const start = headings[0] + 1;
   const next = lines.findIndex((l, i) => i >= start && l.startsWith('## '));
   const filled = lines.slice(start, next < 0 ? lines.length : next).filter(l => l.trim() !== '');
-  if (filled.length === 0 || filled[filled.length - 1] !== forecasts[0]) {
-    return 'the Size forecast line is not the last line of the Implementation Plan section';
-  }
-  const match = FORECAST_RE.exec(forecasts[0]);
+  const last = filled.length > 0 ? filled[filled.length - 1] : '';
+  if (!last.trimStart().startsWith(FORECAST_PREFIX)) return 'the Implementation Plan section does not end with a Size forecast line';
+  const match = FORECAST_RE.exec(last);
   if (match === null) return 'the Size forecast line does not fit its shape';
   for (let low = 1; low < match.length; low += 2) {
     if (Number(match[low]) > Number(match[low + 1])) return 'a Size forecast range has its low above its high';

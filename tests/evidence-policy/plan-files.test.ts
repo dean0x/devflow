@@ -17,7 +17,7 @@
  *   - `hash` prints the sha256 of a regular file (one of exactly the size bound included) and
  *     refuses a link, a folder, a FIFO and a huge file, and a link put in place after its lstat;
  *   - `forecast` accepts a design file whose Implementation Plan section ends with its one
- *     Size forecast line in the shape, and refuses a missing, second, misplaced or misshapen line;
+ *     Size forecast total line, with per-PR lines before it, and refuses a missing, misplaced or misshapen total line;
  *   - every failure is closed: nothing on stdout, one reason line on stderr, a non-zero exit;
  *   - the boundary: main() never throws, runs git by argv with no shell and no time limit,
  *     and the boundary prints only a line that passes the grammar.
@@ -796,6 +796,8 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['the section last in the file', `## Implementation Plan\n\n1. Step\n\n${LINE}\n`],
       ['a numbered heading', artifact(LINE).replace('## Implementation Plan', '## 3. Implementation Plan')],
       ['a fenced example that holds a heading and a forecast line', artifact(`\`\`\`markdown\n## Notes\n${LINE}\n\`\`\`\n\n${LINE}`)],
+      ['per-PR lines before the total line', artifact(`PR 1: Size forecast: files 1-2, added 10-20, removed 0-5, commits 1-2\n\nSize forecast: files 1-2, added 10-20, removed 0-5, commits 1-2\nSize forecast: files 2-3, added 110-180, removed 0-25, commits 1-1\n\n${LINE}`)],
+      ['a forecast line in another section too', `${artifact(LINE)}## Notes\n\n${LINE}\n`],
     ])('accepts an artifact whose Implementation Plan ends with the line (%s)', (_label, text) => {
       const file = writeArtifact(text);
       const r = run(['forecast', file], outside);
@@ -805,21 +807,20 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     });
 
     it.each([
-      ['no Size forecast line', artifact('2. Step two'), 'the file has 0 Size forecast lines, expected 1'],
-      ['two Size forecast lines', artifact(`${LINE}\n\n${LINE}`), 'the file has 2 Size forecast lines, expected 1'],
-      ['the line before the last step', artifact(`${LINE}\n\n2. Step two`), 'the Size forecast line is not the last line of the Implementation Plan section'],
-      ['the line in another section', `${artifact('2. Step two')}## Notes\n\n${LINE}\n`, 'the Size forecast line is not the last line of the Implementation Plan section'],
+      ['no Size forecast line', artifact('2. Step two'), 'the Implementation Plan section does not end with a Size forecast line'],
+      ['the line before the last step', artifact(`${LINE}\n\n2. Step two`), 'the Implementation Plan section does not end with a Size forecast line'],
+      ['the line in another section', `${artifact('2. Step two')}## Notes\n\n${LINE}\n`, 'the Implementation Plan section does not end with a Size forecast line'],
       ['no Implementation Plan heading', `## Plan\n\n${LINE}\n`, 'the file has 0 "## Implementation Plan" headings, expected 1'],
       ['two Implementation Plan headings', `${artifact(LINE)}## Implementation Plan\n\nmore\n`, 'the file has 2 "## Implementation Plan" headings, expected 1'],
-      ['a bullet', artifact(`- ${LINE}`), 'the file has 0 Size forecast lines, expected 1'],
-      ['backticks', artifact(`\`${LINE}\``), 'the file has 0 Size forecast lines, expected 1'],
+      ['a bullet', artifact(`- ${LINE}`), 'the Implementation Plan section does not end with a Size forecast line'],
+      ['backticks', artifact(`\`${LINE}\``), 'the Implementation Plan section does not end with a Size forecast line'],
       ['a leading space', artifact(` ${LINE}`), 'the Size forecast line does not fit its shape'],
       ['a trailing space', artifact(`${LINE} `), 'the Size forecast line does not fit its shape'],
       ['a missing range', artifact('Size forecast: files 3-5, added 120-200, removed 0-30'), 'the Size forecast line does not fit its shape'],
       ['the template placeholders', artifact('Size forecast: files a-b, added a-b, removed a-b, commits a-b'), 'the Size forecast line does not fit its shape'],
       ['a number of ten digits', artifact('Size forecast: files 3-5, added 120-2000000000, removed 0-30, commits 2-3'), 'the Size forecast line does not fit its shape'],
-      ['the line only inside a code fence', artifact(`~~~\n${LINE}\n~~~`), 'the file has 0 Size forecast lines, expected 1'],
-      ['a code fence after the line', artifact(`${LINE}\n\n\`\`\`\nexample\n\`\`\``), 'the Size forecast line is not the last line of the Implementation Plan section'],
+      ['the line only inside a code fence', artifact(`~~~\n${LINE}\n~~~`), 'the Implementation Plan section does not end with a Size forecast line'],
+      ['a code fence after the line', artifact(`${LINE}\n\n\`\`\`\nexample\n\`\`\``), 'the Implementation Plan section does not end with a Size forecast line'],
       ['a low above its high', artifact('Size forecast: files 3-5, added 200-120, removed 0-30, commits 2-3'), 'a Size forecast range has its low above its high'],
     ])('refuses an artifact with %s', (_label, text, reason) => {
       const r = run(['forecast', writeArtifact(text)], outside);
