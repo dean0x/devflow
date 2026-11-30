@@ -44,7 +44,7 @@ import {
   parseVariantManifest,
   perAxis,
   renderVariantManifest,
-  requiredComplianceVariantFiles,
+  requiredVariantFiles,
   sameSwitches,
   splitVariants,
   variantArm,
@@ -1569,66 +1569,38 @@ describe('the machine switches value', () => {
   });
 });
 
-describe('requiredComplianceVariantFiles (TP-9, TP-10)', () => {
-  const hosts: readonly VariantManifestHost[] = [
-    { kind: 'agents', name: 'code', axes: { curation: true, compliance: true, tdd: false, design: false } },
-    { kind: 'commands', name: 'implement', axes: { curation: false, compliance: true, tdd: false, design: false } },
-    { kind: 'commands', name: 'debug', axes: { curation: true, compliance: false, tdd: false, design: false } },
-    { kind: 'agents', name: 'git', axes: { curation: false, compliance: false, tdd: false, design: false } },
-  ];
-  const machine = (curation: boolean, compliance: boolean, tdd = true): VariantSwitches => ({ curation, compliance, tdd, design: false });
-
-  it('compliance on needs no file', () => {
-    expect(requiredComplianceVariantFiles(machine(true, true), hosts)).toEqual([]);
-    expect(requiredComplianceVariantFiles(machine(false, true), hosts)).toEqual([]);
-    expect(requiredComplianceVariantFiles(machine(false, true, false), hosts)).toEqual([]);
-  });
-
-  it('curation on, compliance off needs the compliance-off file of each compliance-armed host, and no other', () => {
-    expect(requiredComplianceVariantFiles(machine(true, false), hosts)).toEqual([
-      'dist/compliance-off/agents/code.md',
-      'dist/compliance-off/commands/implement.md',
-    ]);
-  });
-
-  it('both off needs the both-off file where the host carries both arms, and never the curation-off file', () => {
-    const files = requiredComplianceVariantFiles(machine(false, false), hosts);
-    expect(files).toEqual([
-      'dist/curation-compliance-off/agents/code.md',
-      'dist/compliance-off/commands/implement.md',
-    ]);
-    for (const file of files) expect(file).not.toContain('dist/curation-off/');
-  });
-
-  it('a roster with no compliance arm needs nothing on any machine', () => {
-    const none = hosts.filter(h => !h.axes.compliance);
-    for (const state of MACHINE_STATES) expect(requiredComplianceVariantFiles(state, none), JSON.stringify(state)).toEqual([]);
-  });
-
-  it('a host with no tdd arm needs the same file whether the machine has tdd on or off', () => {
-    for (const curation of [true, false]) {
-      expect(requiredComplianceVariantFiles(machine(curation, false, false), hosts)).toEqual(
-        requiredComplianceVariantFiles(machine(curation, false, true), hosts),
-      );
+describe('required variant files', () => {
+  it('lists the exact tree of a host with all four arms for every machine state', () => {
+    const hosts: readonly VariantManifestHost[] = [
+      { kind: 'commands', name: 'implement', axes: { curation: true, compliance: true, tdd: true, design: true } },
+    ];
+    expect(MACHINE_STATES).toHaveLength(16);
+    for (const machine of MACHINE_STATES) {
+      const off = [
+        ...(!machine.curation ? ['curation'] : []),
+        ...(!machine.compliance ? ['compliance'] : []),
+        ...(!machine.tdd ? ['tdd'] : []),
+        ...(!machine.design ? ['design'] : []),
+      ];
+      const expected = off.length === 0 ? [] : [`dist/${off.join('-')}-off/commands/implement.md`];
+      expect(requiredVariantFiles(machine, hosts), JSON.stringify(machine)).toEqual(expected);
     }
   });
 
-  it('a host with a tdd arm needs the tree of every axis the machine has off', () => {
-    const armed: readonly VariantManifestHost[] = [
-      { kind: 'agents', name: 'code', axes: { curation: true, compliance: true, tdd: true, design: false } },
-      { kind: 'commands', name: 'implement', axes: { curation: false, compliance: true, tdd: true, design: false } },
+  it('lists only affected hosts in manifest order, with a path for each set of off arms', () => {
+    const hosts: readonly VariantManifestHost[] = [
+      { kind: 'commands', name: 'debug', axes: { curation: true, compliance: false, tdd: false, design: false } },
+      { kind: 'agents', name: 'code', axes: { curation: false, compliance: true, tdd: false, design: false } },
+      { kind: 'agents', name: 'evaluate', axes: { curation: false, compliance: false, tdd: false, design: true } },
+      { kind: 'agents', name: 'git', axes: { curation: false, compliance: false, tdd: false, design: false } },
+      { kind: 'commands', name: 'implement', axes: { curation: true, compliance: true, tdd: false, design: true } },
     ];
-    expect(requiredComplianceVariantFiles(machine(true, false, false), armed)).toEqual([
-      'dist/compliance-tdd-off/agents/code.md',
-      'dist/compliance-tdd-off/commands/implement.md',
-    ]);
-    expect(requiredComplianceVariantFiles(machine(false, false, false), armed)).toEqual([
-      'dist/curation-compliance-tdd-off/agents/code.md',
-      'dist/compliance-tdd-off/commands/implement.md',
-    ]);
-    expect(requiredComplianceVariantFiles(machine(true, false, true), armed)).toEqual([
-      'dist/compliance-off/agents/code.md',
-      'dist/compliance-off/commands/implement.md',
+    const machine = { curation: false, compliance: true, tdd: false, design: false };
+
+    expect(requiredVariantFiles(machine, hosts)).toEqual([
+      'dist/curation-off/commands/debug.md',
+      'dist/design-off/agents/evaluate.md',
+      'dist/curation-design-off/commands/implement.md',
     ]);
   });
 });

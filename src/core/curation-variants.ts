@@ -17,7 +17,7 @@
  * axis the variant turns off. OFF_OUTPUT_DIRS gives the trees, and the manifest
  * dist/variant-axes.json records which axes each host carries an arm on. The install
  * order of the trees per machine is owned by src/core/assets.ts, and the install refusal
- * for a compliance-off machine by src/targets/claude-code/installer.ts.
+ * for a machine with an off axis by src/targets/claude-code/installer.ts.
  *
  * The arms are whole-line markers in the host or in a partial it expands. Each
  * axis can have three:
@@ -896,23 +896,15 @@ export function machineVariantKey(
 }
 
 /**
- * The repo-relative off files a machine must find for the hosts that carry a compliance
- * arm, in manifest order. Empty when compliance is on: that machine reads no off file for
- * the axis.
- *
- * A compliance-armed host has no safe fall-through on a machine with compliance off: the
- * normal file, and on a both-off machine the curation-off file, both carry the compliance
- * text the machine has switched off. A host with no compliance arm is not listed: its
- * normal (or curation-off) file is the right one.
+ * D-EXACT-VARIANT-INSTALL: list the exact off files the machine must use, in manifest order.
+ * A host with no arm on any off axis needs no variant. An all-on machine needs none.
  */
-export function requiredComplianceVariantFiles(
+export function requiredVariantFiles(
   machine: VariantSwitches,
   hosts: readonly VariantManifestHost[],
 ): readonly string[] {
-  if (machine.compliance) return [];
   const files: string[] = [];
   for (const host of hosts) {
-    if (!host.axes.compliance) continue;
     const key = machineVariantKey(machine, host.axes);
     if (key === 'on') continue;
     files.push(variantOffRelPath(key, host.kind, `${host.name}.md`));

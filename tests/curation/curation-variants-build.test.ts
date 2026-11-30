@@ -41,7 +41,7 @@ import {
   containsCurationMarker,
   containsVariantMarker,
   parseVariantManifest,
-  requiredComplianceVariantFiles,
+  requiredVariantFiles,
   variantOffRelPath,
   VARIANT_MANIFEST_REL_PATH,
 } from '../../src/core/curation-variants.js';
@@ -1235,19 +1235,20 @@ describe('the built dist/ tree', () => {
     expect(collectSurvivingMarkers(seeded)).toEqual(['dist/commands/a.md', 'dist/agents/b.md', 'dist/commands/d.md']);
   });
 
-  it('a compliance-off machine with tdd off finds the real Triage file of its exact switches, which is built', () => {
+  it('Triage requires the built file for its off arms, even with compliance on', () => {
     const parsed = parseVariantManifest(readFileSync(path.join(ROOT, VARIANT_MANIFEST_REL_PATH), 'utf-8'));
-    expect(parsed.ok, 'the built manifest parses').toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(`The built variant manifest is invalid: ${parsed.error.kind}`);
     const triage = parsed.value.filter(h => h.kind === 'agents' && h.name === 'triage');
     expect(triage.map(h => h.axes), 'Triage carries all three arms').toEqual([{ curation: true, compliance: true, tdd: true, design: false }]);
     const expected = [
+      [{ curation: false, compliance: true, tdd: true, design: true }, 'dist/curation-off/agents/triage.md'],
+      [{ curation: true, compliance: true, tdd: false, design: true }, 'dist/tdd-off/agents/triage.md'],
       [{ curation: true, compliance: false, tdd: false, design: false }, 'dist/compliance-tdd-off/agents/triage.md'],
       [{ curation: false, compliance: false, tdd: false, design: false }, 'dist/curation-compliance-tdd-off/agents/triage.md'],
       [{ curation: true, compliance: false, tdd: true, design: false }, 'dist/compliance-off/agents/triage.md'],
     ] as const;
     for (const [machine, file] of expected) {
-      expect(requiredComplianceVariantFiles(machine, triage), JSON.stringify(machine)).toEqual([file]);
+      expect(requiredVariantFiles(machine, triage), JSON.stringify(machine)).toEqual([file]);
       expect(readFileSync(path.join(ROOT, file), 'utf-8').length, `${file} is built`).toBeGreaterThan(1000);
     }
   });

@@ -12,7 +12,8 @@ import {
   VARIANT_MANIFEST_REL_PATH,
   describeVariantManifestParseError,
   parseVariantManifest,
-  requiredComplianceVariantFiles,
+  requiredVariantFiles,
+  sameSwitches,
   type VariantSwitches,
 } from '../../core/curation-variants.js';
 import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
@@ -1888,7 +1889,7 @@ export interface FileCopyOptions {
   isPartialInstall: boolean;
   spinner: Spinner;
   /**
-   * The machine's SETTLED switches, one per axis (curation, compliance, tdd) — required,
+   * The machine's SETTLED switches, one per axis — required,
    * with no default, because a caller that forgot them would install the wrong variant
    * without any error. Built once from the machine state by machineSwitches and passed
    * down whole. `devflow init` passes the value it has already settled from its flag,
@@ -1904,10 +1905,10 @@ export interface FileCopyOptions {
    * (`features.curation: false` in its project.json) does not reach this option: the on
    * variant's runtime gate covers the narrowed repository.
    *
-   * Compliance off also REFUSES the install, before any file is written, when the variant
-   * manifest (dist/variant-axes.json) is absent or invalid or when a compliance-armed
-   * prompt has no file for the machine's exact switches. Compliance on reads no manifest.
-   * It also picks the references. Off overlays the `devflow:git` references from the one
+   * With any axis off, the install needs a valid variant manifest and must take each
+   * required variant file. The check runs before any write. All-on reads no manifest.
+   *
+   * Compliance also picks the references. Off overlays the `devflow:git` references from the one
    * compliance-off source root onto the compliance-off manifest, REFUSES the install, before
    * any file is written, when that root is absent (it never falls through to the
    * compliance-on references), keeps the files of COMPLIANCE_OFF_REMOVED_SKILL_FILES out of the
@@ -2301,7 +2302,7 @@ export interface CommandsAndAgentsOptions {
   /** Agent name to owning plugin for `plugins` (buildAssetMaps), so a shared agent is copied once. */
   agentsMap: Map<string, string>;
   claudeDir: string;
-  /** The machine's settled switches — pick the command and agent variant (D-LEARNING-VARIANT-INSTALL), and compliance off refuses an install whose variant files are missing; see {@link FileCopyOptions.switches}. */
+  /** The machine's settled switches. The copy must take each required variant; see {@link FileCopyOptions.switches}. */
   switches: VariantSwitches;
   /** Package root to read from; see {@link FileCopyOptions.packageRoot}. */
   packageRoot?: string;
@@ -2339,7 +2340,7 @@ function namedVariantFiles(items: readonly string[]): string {
 
 /**
  * The source lists the copy reads, most-preferred first. The check in
- * {@link requireComplianceVariantFiles} and the copy in {@link installCommandsAndAgents}
+ * {@link requireVariantFiles} and the copy in {@link installCommandsAndAgents}
  * both take their lists from here, so the check looks at the files the copy takes.
  * An injected agent list wins as given.
  */
@@ -2356,34 +2357,18 @@ function copySourceDirs(opts: {
 }
 
 /**
- * Refuse a compliance-off install that cannot be trusted to carry the right text, before
- * any file is written. Compliance on reads nothing and returns.
- *
- * With compliance off, the installer must know which compiled prompts carry a compliance
- * arm: the build records that in dist/variant-axes.json, and the installer reads it here
- * rather than guess from the files it finds. A prompt with a compliance arm has no safe
- * fall-through, because its normal file, and on a both-off machine its curation-off file,
- * carry the compliance text the machine has switched off. So the install is refused when
- *   - the manifest is absent, unreadable or not valid (the build has not run, or only
- *     `build:cli` did); or
- *   - a compliance-armed prompt has no file for the machine's EXACT switches
- *     (requiredComplianceVariantFiles names the file: a both-off machine needs the file
- *     built for both axes, never the curation-off one); or
- *   - the copy would take another file for that prompt: the first existing file of its
- *     kind and name over the copy's own source list (copySourceDirs) is not the required
- *     file. A prompt whose list holds no file at all is left to the copy's own refusal.
- * A prompt with no compliance arm is not checked: it falls through to its normal file.
- *
- * The same refusal shape as {@link requireGeneratedTree}: one throw, before the unit loop,
- * naming the build step. Only the file reads, so it leaves no partial install behind.
+ * D-EXACT-VARIANT-INSTALL: check each required variant against the copy's source order.
+ * If any axis is off, the build manifest tells the check which hosts have off variants.
+ * Refuse if the manifest is unavailable or invalid, or the copy would not take an exact file.
+ * Like {@link requireGeneratedTree}, this check runs before any write and names the build step.
  */
-async function requireComplianceVariantFiles(opts: {
+async function requireVariantFiles(opts: {
   switches: VariantSwitches;
   packageRoot: string;
   agentSourceDirs?: AgentSourceDirs;
 }): Promise<void> {
   const { switches, packageRoot } = opts;
-  if (switches.compliance) return;
+  if (sameSwitches(switches, ALL_SWITCHES_ON)) return;
 
   const manifestFile = path.join(packageRoot, ...VARIANT_MANIFEST_REL_PATH.split('/'));
   const remedy =
@@ -2397,7 +2382,7 @@ async function requireComplianceVariantFiles(opts: {
     const reason = (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'does not exist' : `cannot be read (${String(err)})`;
     throw new Error(
       `Variant manifest ${reason}: ${manifestFile}. ` +
-      `With compliance off the installer needs it to find the prompts that carry a compliance arm, so no file was written. ${remedy}`,
+      `The installer needs it to select the required variants, so no file was written. ${remedy}`,
     );
   }
 
@@ -2414,7 +2399,7 @@ async function requireComplianceVariantFiles(opts: {
   const missing: string[] = [];
   const shadowed: string[] = [];
   for (const host of parsed.value) {
-    const [rel] = requiredComplianceVariantFiles(switches, [host]);
+    const [rel] = requiredVariantFiles(switches, [host]);
     if (rel === undefined) continue;
 
     const required = path.join(packageRoot, ...rel.split('/'));
@@ -2429,20 +2414,22 @@ async function requireComplianceVariantFiles(opts: {
 
     const dirs = host.kind === 'commands' ? sourceDirs.commands : sourceDirs.agents;
     const taken = await firstExisting(dirs.map(dir => path.join(dir, mdFileName(host.name))));
-    if (taken !== undefined && path.resolve(taken) !== path.resolve(required)) {
+    if (taken === undefined) {
+      missing.push(`${rel} (no file in the copy source list)`);
+    } else if (path.resolve(taken) !== path.resolve(required)) {
       shadowed.push(`${rel} (the copy would take ${path.relative(packageRoot, taken).split(path.sep).join('/')})`);
     }
   }
   if (missing.length > 0) {
     throw new Error(
-      `Variant file not found for ${missing.length} prompt(s) that carry a compliance arm, on a machine with ` +
+      `Variant file not found for ${missing.length} prompt(s) on a machine with ` +
       `${machine}: ${namedVariantFiles(missing)}. ` +
       `Another variant of the same prompt would carry the wrong text, so no file was written. ${remedy}`,
     );
   }
   if (shadowed.length > 0) {
     throw new Error(
-      `Another file comes first for ${shadowed.length} prompt(s) that carry a compliance arm, on a machine with ` +
+      `Another file comes first for ${shadowed.length} prompt(s) on a machine with ` +
       `${machine}: ${namedVariantFiles(shadowed)}. ` +
       `The install would carry the wrong text, so no file was written. ${remedy}`,
     );
@@ -2458,10 +2445,9 @@ async function requireComplianceVariantFiles(opts: {
  * Commands come from dist/commands/{name}.md, or — with an axis off — the off variant of
  * the host when it has one, such as dist/curation-off/commands/{name}.md
  * (D-LEARNING-VARIANT-INSTALL; commandSourceDirs owns the order). A declared command
- * with no compiled source file is a hard error, not a skip. With compliance off the copy
- * first checks that every compliance-armed prompt has its file for the machine's exact
- * switches and that the copy takes that file, and refuses before it writes anything
- * otherwise ({@link requireComplianceVariantFiles}).
+ * with no compiled source file is a hard error, not a skip. The copy checks that it will
+ * take the exact file for each prompt with an arm on an off axis. If not, it refuses before
+ * any write ({@link requireVariantFiles}).
  *
  * Agents resolve dist-first with a src fallback: dist/agents/{name}.md (compiled from an
  * .mds generator host) wins over src/assets/agents/{name}.md. A declared agent absent from
@@ -2484,7 +2470,7 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
 
   // Before the first write. installViaFileCopy checks earlier still, ahead of its pre-clean;
   // this call covers the caller that reaches the copy alone (the selective uninstall).
-  await requireComplianceVariantFiles({ switches, packageRoot, agentSourceDirs: opts.agentSourceDirs });
+  await requireVariantFiles({ switches, packageRoot, agentSourceDirs: opts.agentSourceDirs });
 
   const { commands: commandDirs, agents: agentDirs } = copySourceDirs({
     switches,
@@ -2597,9 +2583,8 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     }
   };
 
-  // The compliance-off refusal comes first, ahead of the pre-clean below: a refused install
-  // must leave the installed tree as it found it.
-  await requireComplianceVariantFiles({ switches, packageRoot, agentSourceDirs: options.agentSourceDirs });
+  // Check variants before the pre-clean so a refusal leaves the installed tree unchanged.
+  await requireVariantFiles({ switches, packageRoot, agentSourceDirs: options.agentSourceDirs });
   // The folders this run installs are read from the exact-key tree before the pre-clean for the
   // same reason, so a build that lacks one refuses the install and leaves the installed tree alone.
   await readFolders(selectedWorkflowFolders(plugins, folderWorkflows));

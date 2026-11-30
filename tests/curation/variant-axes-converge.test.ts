@@ -92,6 +92,12 @@ async function write(file: string, text: string): Promise<void> {
 
 const read = (file: string): Promise<string> => fs.readFile(file, 'utf-8');
 
+async function addManifestHost(key: string, axes: Machine): Promise<void> {
+  const file = path.join(pkg, 'dist', 'variant-axes.json');
+  const manifest = JSON.parse(await read(file)) as { version: number; hosts: Record<string, unknown> };
+  await write(file, JSON.stringify({ ...manifest, hosts: { ...manifest.hosts, [key]: axes } }));
+}
+
 async function exists(file: string): Promise<boolean> {
   try { await fs.access(file); return true; } catch { return false; }
 }
@@ -176,7 +182,7 @@ const AXES_OF_VARIANT: Readonly<Record<string, string>> = {
  * and the build manifest that names the arms.
  */
 async function seedPackage(): Promise<void> {
-  const hosts: Record<string, Record<'curation' | 'compliance' | 'tdd', boolean>> = {};
+  const hosts: Record<string, VariantSwitches> = {};
   for (const [kind, name, arms] of HOST_ARMS) {
     await write(path.join(pkg, 'dist', kind, `${name}.md`), `${name} ON\n`);
     for (const [variant, tree] of Object.entries(TREE_OF_VARIANT)) {
@@ -434,13 +440,6 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
     // Known-bad probe: a compliance-armed host past the bound was never converged and still posts.
     expect(await read(installedCommand('release'))).toBe('release ON\n');
   });
-
-  /** Add a host to the temp package's build manifest, as the build writes it for any name its output pattern accepts. */
-  async function addManifestHost(key: string, axes: { curation: boolean; compliance: boolean }): Promise<void> {
-    const file = path.join(pkg, 'dist', 'variant-axes.json');
-    const manifest = JSON.parse(await read(file)) as { version: number; hosts: Record<string, unknown> };
-    await write(file, JSON.stringify({ ...manifest, hosts: { ...manifest.hosts, [key]: axes } }));
-  }
 
   it('known-bad probe: a compliance-armed manifest host with a name the roster cannot hold is not dropped, so the answer is unknown', async () => {
     await installAs({ curation: true, compliance: true });
@@ -809,6 +808,18 @@ describe('convergeVariantAxes: the tdd axis', () => {
     expect(await read(installedCommand('debug'))).not.toBe('debug ON\n');
     expect(await read(installedCommand('no-arm'))).toBe('no-arm\n');
   });
+});
+
+it('a missing design-off file of a manifest host fails converge without a fallback', async () => {
+  await addManifestHost('agents/evaluate', { curation: false, compliance: false, tdd: false, design: true });
+  await write(path.join(pkg, 'dist', 'agents', 'evaluate.md'), 'evaluate DESIGN-ON\n');
+  await write(installedAgent('evaluate'), 'evaluate INSTALLED\n');
+
+  const result = await converge({ curation: true, compliance: false, tdd: true, design: false });
+
+  expect(result.converged).toBe(false);
+  expect(warnings.join('\n')).toContain(path.join(pkg, 'dist', 'design-off', 'agents', 'evaluate.md'));
+  expect(await read(installedAgent('evaluate'))).toBe('evaluate INSTALLED\n');
 });
 
 describe('applyVariantToggle on the tdd axis', () => {

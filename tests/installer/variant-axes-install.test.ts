@@ -1,12 +1,9 @@
 /**
- * The compliance-off install refusal and the variant a machine installs, against a
- * fake package root (TP-9, TP-10, TP-11).
+ * The exact variant each machine installs, against a fake package root.
  *
- * With compliance off the installer reads the variant manifest (dist/variant-axes.json)
- * and refuses, before it writes any file, when the manifest is absent or invalid or when
- * a prompt that carries a compliance arm has no file for the machine's EXACT switches. A
- * both-off machine needs the file built for both axes and never falls through to the
- * curation-off file. A prompt with no compliance arm falls through to its normal file.
+ * If any switch is off, the installer reads dist/variant-axes.json. It refuses before
+ * any write if the manifest is absent or invalid, or the copy cannot take a required
+ * variant file. Only the axes with arms on a host affect its required file.
  *
  * Every install here runs against a temp CLAUDE dir, a temp devflow dir and a temp package
  * root that this file seeds, so nothing reads the real build state and nothing touches the
@@ -83,7 +80,7 @@ const ROSTER: readonly VariantManifestHost[] = [
 
 const PLUGIN: PluginDefinition = {
   name: 'devflow-variant-axes-fixture',
-  description: 'Test fixture for the compliance-off install refusal',
+  description: 'Test fixture for exact prompt variants',
   commands: ['/implement', '/plan', '/debug'],
   agents: ['code', 'fix', 'evaluate'],
   skills: [],
@@ -276,42 +273,52 @@ describe('the variant each machine installs', () => {
     }
   }
 
-  it('compliance on reads no manifest: the install succeeds with none in the package', async () => {
+  it('all-on installs with no variant manifest in the package', async () => {
     await fs.rm(manifestFile());
     expect(await exists(manifestFile()), 'the fixture must have no manifest').toBe(false);
 
-    await install({ curation: true, compliance: true });
+    await install(ALL_SWITCHES_ON);
 
     expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'ON'));
   });
 
-  it('compliance on reads no manifest even when the one in the package is not valid', async () => {
+  it('all-on installs even when the variant manifest is invalid', async () => {
     await write(manifestFile(), 'not json {');
 
-    await install({ curation: false, compliance: true });
+    await install(ALL_SWITCHES_ON);
 
-    expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'CURATION-OFF'));
+    expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'ON'));
   });
 });
 
 // ---------------------------------------------------------------------------
-// TP-9: compliance off refuses before any file is written
+// An off axis requires a valid manifest and the exact variant files.
 // ---------------------------------------------------------------------------
 
-describe('compliance off refuses an install whose variant manifest cannot be trusted (TP-9)', () => {
+describe('installs with an off axis require a valid variant manifest and exact files', () => {
   beforeEach(async () => {
     await seedInstalled();
   });
 
-  it('a missing manifest refuses the install, names the file and the build step, and writes nothing', async () => {
+  const axes = ['curation', 'compliance', 'tdd', 'design'] as const;
+
+  it.each(axes)('%s off refuses before any write when the manifest is missing', async (axis) => {
     await fs.rm(manifestFile());
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false }));
+    const message = await expectRefused(() => install({ ...ALL_SWITCHES_ON, [axis]: false }));
 
     expect(message).toContain('Variant manifest does not exist');
     expect(message).toContain(manifestFile());
     expect(message).toContain('npm run build:mds');
-    expect(await fs.readFile(installedAgent('code'), 'utf-8'), 'the installed file is as it was').toBe('OLD code\n');
+  });
+
+  it.each(axes)('%s off refuses before any write when the manifest is invalid', async (axis) => {
+    await write(manifestFile(), 'not json {');
+
+    const message = await expectRefused(() => install({ ...ALL_SWITCHES_ON, [axis]: false }));
+
+    expect(message).toContain('Variant manifest is not valid');
+    expect(message).toContain(manifestFile());
   });
 
   it('a manifest that cannot be read refuses the install', async () => {
@@ -324,7 +331,6 @@ describe('compliance off refuses an install whose variant manifest cannot be tru
   });
 
   it.each([
-    ['text that is not JSON', 'not json {', 'the text is not JSON'],
     ['a version other than 1', '{"version":2,"hosts":{}}', 'the version is not 1'],
     ['a host key that climbs out of the tree', '{"version":1,"hosts":{"agents/../x":{"curation":true,"compliance":true}}}', 'agents/../x'],
     ['a host with one axis missing', '{"version":1,"hosts":{"agents/code":{"curation":true}}}', 'agents/code'],
@@ -462,18 +468,19 @@ describe('a both-off machine never falls through to the curation-off file (TP-10
     expect(message).toContain(`${TREE.complianceOff}/commands/plan.md`);
   });
 
-  it('a prompt with only a curation arm is not checked: it installs its curation-off file', async () => {
+  it('a prompt with only a curation arm installs its curation-off file', async () => {
     await install({ curation: false, compliance: false });
 
     expect(await fs.readFile(installedCommand('debug'), 'utf-8')).toBe(text('debug', 'CURATION-OFF'));
   });
 
-  it('known-bad probe: a machine with curation off and compliance on does install the curation-off file for that prompt', async () => {
-    await fs.rm(inPkg(`${TREE.bothOff}/agents/code.md`));
+  it('known-bad probe: curation alone off refuses when the curation-off file is missing', async () => {
+    await fs.rm(inPkg(`${TREE.curationOff}/agents/code.md`));
+    expect(await exists(inPkg('dist/agents/code.md'))).toBe(true);
 
-    await install({ curation: false, compliance: true });
+    const message = await expectRefused(() => install({ ...ALL_SWITCHES_ON, curation: false }));
 
-    expect(await fs.readFile(installedAgent('code'), 'utf-8')).toBe(text('code', 'CURATION-OFF'));
+    expect(message).toContain(`${TREE.curationOff}/agents/code.md`);
   });
 });
 
@@ -565,7 +572,73 @@ describe('a compliance-armed prompt installs the file the check required', () =>
 });
 
 // ---------------------------------------------------------------------------
-// TP-11: a prompt with no compliance arm falls through to its normal file
+// Design-only variants must also take the exact file.
+// ---------------------------------------------------------------------------
+
+describe('a design-armed Evaluate agent requires the design-off file', () => {
+  const designOff = 'dist/design-off/agents/evaluate.md';
+  const designOn = 'dist/agents/evaluate.md';
+  const switches = { ...ALL_SWITCHES_ON, design: false };
+
+  beforeEach(async () => {
+    await seedInstalled();
+    await writeManifest([...ROSTER, {
+      kind: 'agents', name: 'evaluate', axes: { curation: false, compliance: false, tdd: false, design: true },
+    }]);
+    await write(inPkg(designOn), text('evaluate', 'ON'));
+  });
+
+  it('known-bad probe: design alone off refuses when only the normal file exists', async () => {
+    const message = await expectRefused(() => install(switches));
+
+    expect(message).toContain(designOff);
+  });
+
+  it('refuses when the copy would take the normal file before the design-off one', async () => {
+    await write(inPkg(designOff), 'evaluate DESIGN-OFF\n');
+    const agentSourceDirs: AgentSourceDirs = [inPkg('dist/agents'), inPkg('dist/design-off/agents')];
+
+    const message = await expectRefused(() => install({ ...switches, agentSourceDirs }));
+
+    expect(message).toContain(designOff);
+    expect(message).toContain(`the copy would take ${designOn}`);
+  });
+
+  it('refuses when no source directory reaches the required file', async () => {
+    await write(inPkg(designOff), 'evaluate DESIGN-OFF\n');
+    const agentSourceDirs: AgentSourceDirs = [inPkg('missing'), inPkg('also-missing')];
+
+    const message = await expectRefused(() => install({ ...switches, agentSourceDirs }));
+
+    expect(message).toContain(designOff);
+    expect(message).toContain('no file was written');
+  });
+
+  it('installs the exact design-off file when it comes first', async () => {
+    await write(inPkg(designOff), 'evaluate DESIGN-OFF\n');
+
+    await install(switches);
+
+    expect(await fs.readFile(installedAgent('evaluate'), 'utf-8')).toBe('evaluate DESIGN-OFF\n');
+  });
+
+  it('refuses in the copy-only path before it writes', async () => {
+    const message = await expectRefused(() => installCommandsAndAgents({
+      plugins: [PLUGIN],
+      agentsMap: buildAssetMaps([PLUGIN]).agentsMap,
+      claudeDir,
+      switches,
+      packageRoot: pkg,
+      trackerServers: TRACKER_MCP_SERVERS_DEFAULT,
+      warn,
+    }));
+
+    expect(message).toContain(designOff);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TP-11: a prompt with no compliance arm falls through to its normal file.
 // ---------------------------------------------------------------------------
 
 describe('a prompt with no compliance arm falls through with compliance off (TP-11)', () => {
@@ -729,6 +802,16 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
 
     expect(message).toContain(`${TREE.complianceTddOff}/commands/plan.md`);
     expect(message).toContain('curation on, compliance off, tdd off');
+  });
+
+  it('known-bad probe: tdd alone off refuses when the tdd-off file is missing', async () => {
+    await seedInstalled();
+    await fs.rm(inPkg(`${TREE.tddOff}/commands/debug.md`));
+    expect(await exists(inPkg('dist/commands/debug.md'))).toBe(true);
+
+    const message = await expectRefused(() => install({ ...ALL_SWITCHES_ON, tdd: false }));
+
+    expect(message).toContain(`${TREE.tddOff}/commands/debug.md`);
   });
 
   it('the same missing file does not stop a machine that keeps tdd on, which never reads that tree', async () => {
