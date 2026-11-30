@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The installer requires the exact prompt variants for the machine's switches before it writes any files.
+- **`/plan` checks the Size forecast line of every design artifact** ([#821](https://github.com/dean0x/devflow/issues/821)). When the steps report has no line in the `Size forecast: files a-b, added a-b, removed a-b, commits a-b` shape, `/plan` asks one more Plan agent for it. Before the write, the new `plan-files.cjs forecast <file>` check refuses artifact text whose Implementation Plan section does not end with a total line in that shape. Per-PR lines in the same shape may come before the total line. `/plan` corrects a refusal once. A missing line never loses a finished plan: after a second refusal, `/plan` writes the artifact, and its report shows the fixed line `Size forecast: missing`. `/implement` reads older artifacts as before.
 
 ---
 
