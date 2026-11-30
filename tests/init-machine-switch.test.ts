@@ -33,7 +33,7 @@ function fullInstall(): ManifestData {
     knownPlugins: ['devflow-implement', 'devflow-code-review'],
     features: {
       ambient: true, memory: true, hud: false, knowledge: true, curation: true, rules: true,
-      flags: { tui: true }, security: 'user', proxy: true, tdd: true,
+      flags: { tui: true }, security: 'user', proxy: true, tdd: true, design: true,
       compliance: { enabled: true, frameworks: ['gdpr'] },
       tracker: { provider: 'jira' },
     },
@@ -68,7 +68,7 @@ describe('buildHudOnlyManifest', () => {
       scope: 'user',
       installedAt: NOW,
       updatedAt: NOW,
-      features: { hud: true, ambient: false, memory: false, curation: false, knowledge: false, rules: false, proxy: false },
+      features: { hud: true, ambient: false, memory: false, curation: false, knowledge: false, rules: false, proxy: false, design: false },
     });
     expect(result.features.tracker.provider).toBe('github');
     expect(result.features.compliance).toEqual({ enabled: false, frameworks: [] });

@@ -58,6 +58,21 @@ const MOCK_FLAGS: ClaudeCodeFlag[] = [
 // ── resolveSeedFeatures ───────────────────────────────────────────────────────
 
 describe('resolveSeedFeatures', () => {
+  it('seeds design off for a fresh install and for --reset', () => {
+    const prior = makeManifest({ features: { ...makeManifest().features, design: true } });
+    const { seedManifest } = resolveResetGatedInputs(true, prior, null, '{}');
+    expect(resolveSeedFeatures(null).design).toBe(false);
+    expect(resolveSeedFeatures(seedManifest).design).toBe(false);
+  });
+
+  it.each([undefined, null, 'true', 'false', 1, 0, {}, false, true])('only seeds design on for boolean true (stored %j)', (design) => {
+    const prior = {
+      ...makeManifest(),
+      features: { ...makeManifest().features, design },
+    } as ManifestData;
+    expect(resolveInitSeed(prior, '{}', DEVFLOW_PLUGINS).features.design).toBe(design === true);
+  });
+
   it('fresh (null manifest) → FEATURE_DEFAULTS', () => {
     const result = resolveSeedFeatures(null);
     expect(result).toEqual(FEATURE_DEFAULTS);
@@ -91,6 +106,7 @@ describe('resolveSeedFeatures', () => {
       proxy: false,
       behavior: false,
       tdd: true,
+      design: false,
       compliance: { enabled: false, frameworks: [] },
       tracker: { provider: 'github' },
     });
@@ -427,6 +443,7 @@ describe('applyCliToggles', () => {
     proxy: false,
     behavior: false,
     tdd: true,
+    design: true,
     compliance: { enabled: false, frameworks: [] },
     tracker: { provider: 'github' },
     // A concrete level, so the strict comparison below sees the key carried.
@@ -458,7 +475,8 @@ describe('applyCliToggles', () => {
   it('explicit true overrides base false', () => {
     const allFalse: FeatureSeed = {
       ambient: false, memory: false, hud: false, knowledge: false,
-      curation: false, rules: false, proxy: false, tdd: false,
+      curation: false, rules: false, proxy: false, behavior: false, tdd: false, design: false,
+      gateLevel: undefined,
       compliance: { enabled: false, frameworks: [] },
       tracker: { provider: 'jira' },
     };

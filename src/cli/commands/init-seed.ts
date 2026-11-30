@@ -25,6 +25,7 @@ import {
   type ViewMode,
 } from '../../core/flags.js';
 import { type FeatureConfig } from '../../core/feature-config.js';
+import { isOptInFeatureOn } from '../../core/feature-switch.js';
 import { type ManifestData } from '../../core/manifest.js';
 import { partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
 import { type ComplianceFeatureState } from '../../core/compliance.js';
@@ -53,6 +54,8 @@ export interface FeatureSeed {
    * other switches. `devflow tdd --enable|--disable` is the only command that sets it.
    */
   tdd: boolean;
+  /** Opt-in design check. Init keeps the prior choice unless the user requests a reset. */
+  design: boolean;
   /**
    * Compliance feature seed — seeded from the manifest (manifest-group, like proxy).
    * Default: {enabled:false, frameworks:[]} — compliance is opt-in, never auto-enabled.
@@ -87,6 +90,7 @@ export const FEATURE_DEFAULTS: FeatureSeed = {
   proxy: false,
   behavior: false,
   tdd: true,
+  design: false,
   compliance: { enabled: false, frameworks: [] },
   tracker: { provider: DEFAULT_TRACKER_PROVIDER },
   gateLevel: undefined,
@@ -142,7 +146,8 @@ export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed 
   // fold reads as the strictest level.
   const gateLevel = manifest?.features.gateLevel;
 
-  return { ambient, memory, hud, knowledge, curation, rules, proxy, behavior, tdd, compliance, tracker, gateLevel };
+  const design = isOptInFeatureOn(manifest, 'design');
+  return { ambient, memory, hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
 }
 
 /**
@@ -434,7 +439,7 @@ export function resolveResetGatedInputs(
  */
 export function applyCliToggles(
   base: FeatureSeed,
-  toggles: Partial<Omit<FeatureSeed, 'gateLevel'>>,
+  toggles: Partial<Omit<FeatureSeed, 'gateLevel' | 'design'>>,
 ): FeatureSeed {
   return {
     ambient: toggles.ambient ?? base.ambient,
@@ -446,6 +451,7 @@ export function applyCliToggles(
     proxy: toggles.proxy ?? base.proxy,
     behavior: toggles.behavior ?? base.behavior,
     tdd: toggles.tdd ?? base.tdd,
+    design: base.design,
     compliance: toggles.compliance ?? base.compliance,
     tracker: toggles.tracker ?? base.tracker,
     gateLevel: base.gateLevel,

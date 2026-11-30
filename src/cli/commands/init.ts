@@ -2248,7 +2248,7 @@ export const initCommand = new Command('init')
       curation: curationEnabled,
       compliance: { enabled: complianceEnabled },
       tdd: tddEnabled,
-      design: false,
+      design: seed.features.design,
     });
 
     // Install via file copy
