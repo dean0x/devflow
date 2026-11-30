@@ -57,9 +57,9 @@ function collectValueRule(text: string): { rule: string; shape: string } {
 }
 
 function collectLinkCheckVerdict(prompt: string, lines: readonly string[]): string {
-  const rule = /Read design files only when uncut output ends with the line `([^`\n]+)` after at most (\d+) link lines\. Else record `([^`\n]+)`\./.exec(prompt)
+  const rule = /Require uncut output: at most (\d+) link lines then final line `([^`\n]+)`\. Else skip all \(`([^`\n]+)`\)\./.exec(prompt)
   if (!rule) return 'rule missing'
-  const [, marker, maxLinks, skip] = rule
+  const [, maxLinks, marker, skip] = rule
   return lines.at(-1) === marker && lines.length - 1 <= Number(maxLinks) ? 'read allowed' : skip
 }
 
@@ -102,7 +102,8 @@ describe('UI design prompt variants', () => {
   it('checks tracked links once and states the total and per-file read limits', () => {
     const text = evaluate('on')
     expect(text.split(LINK_CHECK)).toHaveLength(2)
-    for (const rule of ['Skip listed paths (all stages) and descendants', 'at most 200 link lines',
+    for (const rule of ['at worktree root before Glob/Read each pass',
+      'Skip links and descendants by normalized parts, ignoring case', 'at most 200 link lines',
       'Glob', 'Read', 'by name', '20 files', '10 images', 'one folder level',
       '800 lines/text file, 2,000 total', 'PDF pages 1-10, 20 total',
       'over the limit', 'at most 10 names', 'each Read', 'never fetch', 'never quote',

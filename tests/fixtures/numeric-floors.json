@@ -1382,11 +1382,11 @@
     },
     {
       "id": "evaluate-body-design-on-max",
-      "ceiling": 5684,
-      "pattern": "['evaluate', 'design-on', 5_684]",
+      "ceiling": 5682,
+      "pattern": "['evaluate', 'design-on', 5_682]",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The size of dist/agents/evaluate.md with design on. For #819, the ceiling goes from 5709 to 5684 bytes. The link check requires a success marker. Shorter text in the same arm pays for it."
+      "description": "The size of dist/agents/evaluate.md with design on. For #819 the ceiling went from 5709 to 5684 bytes for the link check. It now drops from 5684 to 5682 bytes. The check uses the worktree root and precedes folder and file access."
     },
     {
       "id": "evaluate-body-max",
