@@ -3,8 +3,9 @@
 //
 // The checks a command makes before it writes under <root>/.devflow/docs: claim a run folder
 // (/plan, /code-review, /bug-analysis, /research) or the design folder (/plan), check one
-// report or design path before it is written, and hash a plan file (/implement checks that it
-// did not change). The name comes from its first user, /plan. Installed as a top-level
+// report or design path before it is written, check the Size forecast line of a written design
+// file (/plan), and hash a plan file (/implement checks that it did not change). The name comes
+// from its first user, /plan. Installed as a top-level
 // sibling of resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file,
 // lib/project-config.cjs and hooks/lib/tracked-areas.cjs: the git toplevel call and its
 // default exec are resolve-settings.cjs's own (gitToplevel, defaultExec), the bounded file
@@ -18,6 +19,7 @@
 //        node plan-files.cjs claim research <topic-slug>
 //        node plan-files.cjs claim design
 //        node plan-files.cjs check <path>
+//        node plan-files.cjs forecast <file>
 //        node plan-files.cjs hash <file>
 //
 // stdout on success is exactly one line, ended by "\n":
@@ -31,6 +33,8 @@
 //   check  OK=<path>                 <path> may be written: a new <word>-<n>.md file in a
 //                                    stamp folder under the root's own plan folder, or a new
 //                                    design file in the root's own design folder
+//   forecast  OK=<file>              the design file has its one Size forecast line, last in
+//                                    its Implementation Plan section
 //   hash   SHA256=<hex>              the sha256 of a regular file
 //
 // `claim` refuses a root whose path holds a character that `check` refuses. It walks each
@@ -59,6 +63,11 @@
 // a regular file (never a link) of at most MAX_HASH_BYTES. The bytes come from one open of the
 // file with no link followed and no wait on a FIFO, checked again by fstat
 // (readBoundedRegularFile of lib/project-config.cjs), so the file hashed is the file checked.
+//
+// `forecast` reads the file as `hash` does. It refuses the file unless: it has exactly one
+// `## Implementation Plan` heading; exactly one line starts with `Size forecast:`; that line is
+// the last non-blank line before the next `## ` heading (or the end of the file); and it is
+// `Size forecast: files a-b, added a-b, removed a-b, commits a-b` with whole numbers, a <= b.
 //
 // Fail closed: on any failure stdout stays empty, stderr holds one reason line and the exit
 // code is not 0.
@@ -95,7 +104,7 @@ const EXIT_CODES = Object.freeze({
   INTERNAL_ERROR: 4,
 });
 
-const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | hash <file>';
+const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | forecast <file> | hash <file>';
 
 /** The plan folder, relative to the root. */
 const PLAN_PATHSPEC = '.devflow/docs/plan';
@@ -147,6 +156,13 @@ const DESIGN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.[0-9]{4}-[0-9]{2}-[0-
 /** The grammar of a successful answer: one line, an absolute path or a digest, no control character. */
 const OUTPUT_RE = /^(?:(?:RUN_DIR|DIR|OK)=\/[^\x00-\x1f\x7f]*|SHA256=[0-9a-f]{64})$/;
 
+/** The heading of the design file section that ends with the Size forecast line. */
+const IMPLEMENTATION_PLAN_HEADING = '## Implementation Plan';
+
+/** The start of a Size forecast line, and the whole line: four ranges of whole numbers. */
+const FORECAST_PREFIX = 'Size forecast:';
+const FORECAST_RE = /^Size forecast: files (\d{1,9})-(\d{1,9}), added (\d{1,9})-(\d{1,9}), removed (\d{1,9})-(\d{1,9}), commits (\d{1,9})-(\d{1,9})$/;
+
 const MAX_PATH_CHARS = 4096;
 const MAX_SEGMENTS = 64;
 const MAX_HASH_BYTES = 16 * 1024 * 1024;
@@ -154,7 +170,7 @@ const LISTING_MAX_BUFFER = 4096;
 
 /**
  * @param {unknown} argv  process.argv
- * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'hash', target: string } | { kind: 'usage' }}
+ * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | { kind: 'usage' }}
  */
 function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
@@ -164,7 +180,7 @@ function parseArgs(argv) {
   if (rest.length === 3 && rest[0] === 'claim' && Object.prototype.hasOwnProperty.call(SLUG_FAMILIES, rest[1])) {
     return { kind: 'claim', family: rest[1], slug: rest[2] };
   }
-  if (rest.length === 2 && (rest[0] === 'check' || rest[0] === 'hash')) {
+  if (rest.length === 2 && (rest[0] === 'check' || rest[0] === 'forecast' || rest[0] === 'hash')) {
     return { kind: rest[0], target: rest[1] };
   }
   return { kind: 'usage' };
@@ -391,25 +407,76 @@ function checkBelowRoot(exec, target, root, folders, planRule) {
 }
 
 /**
+ * The bytes of a regular file at an absolute path of plain names, of at most MAX_HASH_BYTES,
+ * or the failure outcome.
+ *
  * @param {string} file
- * @returns {{ code: number, line: string }}
+ * @returns {{ ok: true, bytes: Buffer } | { ok: false, outcome: { code: number, line: string } }}
  */
-function hash(file) {
-  if (plainParts(file) === null) return fail(EXIT_CODES.REFUSED, 'the path is not an absolute path of plain names');
+function readPlainFile(file) {
+  const refuse = reason => ({ ok: /** @type {false} */ (false), outcome: fail(EXIT_CODES.REFUSED, reason) });
+  if (plainParts(file) === null) return refuse('the path is not an absolute path of plain names');
   let stat;
   try {
     stat = fs.lstatSync(file);
   } catch (_) {
-    return fail(EXIT_CODES.REFUSED, 'the file cannot be read');
+    return refuse('the file cannot be read');
   }
-  if (!stat.isFile()) return fail(EXIT_CODES.REFUSED, 'the path is not a regular file');
-  if (stat.size > MAX_HASH_BYTES) return fail(EXIT_CODES.REFUSED, 'the file is over ' + MAX_HASH_BYTES + ' bytes');
+  if (!stat.isFile()) return refuse('the path is not a regular file');
+  if (stat.size > MAX_HASH_BYTES) return refuse('the file is over ' + MAX_HASH_BYTES + ' bytes');
   // The lstat above only names the reason. The read opens the file once, never through a link
   // and never waiting on a FIFO, and checks the opened file again, so a file changed after the
-  // lstat is refused, not hashed.
+  // lstat is refused, not read.
   const read = projectConfig.readBoundedRegularFile(file, MAX_HASH_BYTES, false);
-  if (read.kind !== 'ok') return fail(EXIT_CODES.REFUSED, 'the file cannot be read');
+  if (read.kind !== 'ok') return refuse('the file cannot be read');
+  return { ok: true, bytes: read.bytes };
+}
+
+/**
+ * @param {string} file
+ * @returns {{ code: number, line: string }}
+ */
+function hash(file) {
+  const read = readPlainFile(file);
+  if (!read.ok) return read.outcome;
   return { code: EXIT_CODES.OK, line: 'SHA256=' + crypto.createHash('sha256').update(read.bytes).digest('hex') };
+}
+
+/**
+ * The first way a design file's text falls short of the Size forecast rule, or null.
+ *
+ * @param {string} text
+ * @returns {string | null}
+ */
+function forecastDefect(text) {
+  const lines = text.split(/\r?\n/);
+  const headings = lines.flatMap((l, i) => (l.trimEnd() === IMPLEMENTATION_PLAN_HEADING ? [i] : []));
+  if (headings.length !== 1) return 'the file has ' + headings.length + ' "' + IMPLEMENTATION_PLAN_HEADING + '" headings, expected 1';
+  const forecasts = lines.filter(l => l.trimStart().startsWith(FORECAST_PREFIX));
+  if (forecasts.length !== 1) return 'the file has ' + forecasts.length + ' Size forecast lines, expected 1';
+  const start = headings[0] + 1;
+  const next = lines.findIndex((l, i) => i >= start && l.startsWith('## '));
+  const filled = lines.slice(start, next < 0 ? lines.length : next).filter(l => l.trim() !== '');
+  if (filled.length === 0 || filled[filled.length - 1] !== forecasts[0]) {
+    return 'the Size forecast line is not the last line of the Implementation Plan section';
+  }
+  const match = FORECAST_RE.exec(forecasts[0]);
+  if (match === null) return 'the Size forecast line does not fit its shape';
+  for (let low = 1; low < match.length; low += 2) {
+    if (Number(match[low]) > Number(match[low + 1])) return 'a Size forecast range has its low above its high';
+  }
+  return null;
+}
+
+/**
+ * @param {string} file
+ * @returns {{ code: number, line: string }}
+ */
+function forecast(file) {
+  const read = readPlainFile(file);
+  if (!read.ok) return read.outcome;
+  const defect = forecastDefect(read.bytes.toString('utf8'));
+  return defect === null ? { code: EXIT_CODES.OK, line: 'OK=' + file } : fail(EXIT_CODES.REFUSED, defect);
 }
 
 /**
@@ -429,6 +496,7 @@ function main(argv, deps) {
     switch (args.kind) {
       case 'claim': return claim(exec, now, cwd, args.family, args.slug);
       case 'check': return check(exec, args.target);
+      case 'forecast': return forecast(args.target);
       case 'hash': return hash(args.target);
       default: return fail(EXIT_CODES.USAGE, USAGE);
     }

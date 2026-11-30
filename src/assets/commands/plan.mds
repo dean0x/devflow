@@ -325,7 +325,7 @@ Use AskUserQuestion to present:
 
 1. **Implementation Plan Summary**
    - Execution strategy
-   - Key implementation steps with files, and the steps report's Size forecast line if it fits the Phase 10 shape, else its absence
+   - Key implementation steps with files, and the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report for that line alone first; still none ⇒ stop and write no artifact
    - Test strategy — the test plan as TP lines (shape below)
 
 2. **Design Review Findings**
@@ -381,7 +381,7 @@ context-risk: LOW
 Required sections, in this order, no others:
 1. **Acceptance Criteria** — testable success conditions, numbered AC-1, AC-2, ...: `ACCEPTANCE_CRITERIA` when fetched, refined by exploration + gap analysis
 2. **Subtask Breakdown** — phases with domains, dependencies and a Serves cell (the item-1 ACs it serves); only with more than one subtask
-3. **Implementation Plan** — ordered steps, each with Files, Callers and consumers to update, Must lines and Rung; last, after a blank line, the one Size forecast line Gate 2 showed (the latest Plan run's), unchanged, and no other copy; none if Gate 2 showed none
+3. **Implementation Plan** — ordered steps, each with Files, Callers and consumers to update, Must lines and Rung; last, after a blank line, the one Size forecast line Gate 2 showed (the latest Plan run's), unchanged, and no other copy
 4. **Patterns to Follow** — from exploration synthesis (file:line references)
 5. **Known limits and deferrals** — accepted risks, deferred and excluded items, each with one reason
 6. **PR Description Guidance** — the block below
@@ -427,7 +427,7 @@ node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp <that file>; echo "ex
 
 Stop on `'` or a control character in the artifact path. Check it first: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim design && node "$HOME/.devflow/scripts/plan-files.cjs" check '{the artifact path}'); echo "exit=$?"`. When the check refuses because a file stands at the path, give the stamp seconds (`YYYY-MM-DD_HHMMSS`) and check once more. Only an `OK=` line with `exit=0` lets the next step run; else stop, make no artifact, and report the script's reason.
 
-**Write the artifact now** — frontmatter `issue: {ISSUE_ID}` if an issue is already known, else `issue: pending`.
+**Write the artifact now** — frontmatter `issue: {ISSUE_ID}` if an issue is already known, else `issue: pending`. Then run `node "$HOME/.devflow/scripts/plan-files.cjs" forecast '{the artifact path}'; echo "exit=$?"`. `exit=0` passes; else correct the line once and run it again. Still refused ⇒ stop and report the script's reason.
 
 {{evidence_policy()}}
 <!-- compliance:off -->
@@ -479,7 +479,7 @@ Display completion summary:
 - Gap analysis summary (N blocking, M should-address)
 - Design review summary (N anti-patterns found, M mitigated in plan)
 - Gate level: {GATE_LEVEL}, depth {depth from CONFIRMED_SCOPE, else normal}, with any level note
-- Size forecast line, or why it is absent
+- Size forecast line
 - Suggested next step: `/implement {artifact-path}` or `/implement #{issue-number}`
 
 ## Principles
