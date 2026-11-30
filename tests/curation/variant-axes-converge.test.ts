@@ -100,21 +100,21 @@ const installedCommand = (name: string): string => path.join(claudeDir, 'command
 const installedAgent = (name: string): string => path.join(claudeDir, 'agents', 'devflow', `${name}.md`);
 
 /** One machine: the switches. The tdd switch is on when a test leaves it out. */
-interface Machine { readonly curation: boolean; readonly compliance: boolean; readonly tdd?: boolean }
+interface Machine { readonly curation: boolean; readonly compliance: boolean; readonly tdd?: boolean; readonly design?: boolean }
 
 /** The eight machines, in the order the matrix walks them. */
 const MACHINES: readonly Machine[] = [
-  { curation: true, compliance: true, tdd: true },
-  { curation: false, compliance: true, tdd: true },
-  { curation: true, compliance: false, tdd: true },
-  { curation: false, compliance: false, tdd: true },
-  { curation: true, compliance: true, tdd: false },
-  { curation: false, compliance: true, tdd: false },
-  { curation: true, compliance: false, tdd: false },
-  { curation: false, compliance: false, tdd: false },
+  { curation: true, compliance: true, tdd: true, design: false },
+  { curation: false, compliance: true, tdd: true, design: false },
+  { curation: true, compliance: false, tdd: true, design: false },
+  { curation: false, compliance: false, tdd: true, design: false },
+  { curation: true, compliance: true, tdd: false, design: false },
+  { curation: false, compliance: true, tdd: false, design: false },
+  { curation: true, compliance: false, tdd: false, design: false },
+  { curation: false, compliance: false, tdd: false, design: false },
 ];
 
-const switchesOf = (m: Machine): VariantSwitches => ({ curation: m.curation, compliance: m.compliance, tdd: m.tdd ?? true });
+const switchesOf = (m: Machine): VariantSwitches => ({ curation: m.curation, compliance: m.compliance, tdd: m.tdd ?? true, design: m.design === true });
 
 const label = (m: Machine): string =>
   `curation ${m.curation ? 'on' : 'off'}, compliance ${m.compliance ? 'on' : 'off'}, tdd ${(m.tdd ?? true) ? 'on' : 'off'}`;
@@ -184,7 +184,7 @@ async function seedPackage(): Promise<void> {
         await write(path.join(pkg, 'dist', tree, kind, `${name}.md`), `${name} ${variant}\n`);
       }
     }
-    hosts[`${kind}/${name}`] = { curation: arms.includes('c'), compliance: arms.includes('p'), tdd: arms.includes('t') };
+    hosts[`${kind}/${name}`] = { curation: arms.includes('c'), compliance: arms.includes('p'), tdd: arms.includes('t'), design: false };
   }
   await write(path.join(pkg, 'dist', 'commands', 'no-arm.md'), 'no-arm\n');
   await write(path.join(skillsDir(pkg), SKILL, 'SKILL.md'), 'apply-decisions of the temp package\n');
@@ -566,7 +566,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     if (outcome.kind !== 'converged') return;
     expect(outcome.result.converged, warnings.join('\n')).toBe(true);
     expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true, design: false });
     expect(await exists(getManifestLockPath(devflowDir)), 'the record releases the manifest lock').toBe(false);
   });
 
@@ -586,7 +586,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     }
     expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
     expect(warnings.some(w => w.includes('lock could not be held'))).toBe(true);
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('known-bad probe: switches changed during the run remove the old record so the status reads unknown, and warn, and the converge stands', async () => {
@@ -620,7 +620,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     expect(outcome.result.converged, warnings.join('\n')).toBe(true);
     expect(outcome.result.posting).toEqual({ kind: 'clear' });
     expect(await exists(installedCommand('dynamic-build')), 'the retired command is removed').toBe(false);
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true, design: false });
   });
 
   it('enable: a retired command that stays does not block the install record, and the other retired commands go', async () => {
@@ -638,7 +638,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     expect(outcome.result.posting).toEqual({ kind: 'clear' });
     expect(await exists(installedCommand('dynamic-build')), 'the refused file stays').toBe(true);
     expect(await exists(installedCommand('dynamic-plan')), 'the other retired command goes').toBe(false);
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('enable restores the on files and records the compliance-on variant', async () => {
@@ -649,7 +649,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
 
     expect(outcome.kind).toBe('converged');
     expect(await read(installedCommand('release'))).toBe('release ON\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('the record is written only after a clean converge: an unclean one leaves it as it stood', async () => {
@@ -662,7 +662,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
     expect(outcome.kind).toBe('converged');
     if (outcome.kind !== 'converged') return;
     expect(outcome.result.posting.kind).toBe('left');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('a toggle to the value already installed writes the manifest not at all', async () => {
@@ -682,7 +682,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
 
     await toggle(false);
 
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: false, tdd: true, design: false });
   });
 
   it('a version skew converges nothing and a compliance-off skew names the posting steps', async () => {
@@ -724,7 +724,7 @@ describe('applyVariantToggle on the compliance axis (AC-27, AC-28, AC-29)', () =
 describe('convergeVariantAxes: the tdd axis', () => {
   const tddSkillDir = (): string => path.join(claudeDir, 'skills', TDD_SKILL_DIR);
   const curationSkillDir = (): string => path.join(claudeDir, 'skills', SKILL_DIR);
-  const TDD_OFF: Machine = { curation: true, compliance: true, tdd: false };
+  const TDD_OFF: Machine = { curation: true, compliance: true, tdd: false, design: false };
 
   it('removes the test-driven-development skill with tdd off, restores it with tdd on, and leaves the apply-decisions skill alone', async () => {
     await installAs({ curation: true, compliance: true });
@@ -793,7 +793,7 @@ describe('convergeVariantAxes: the tdd axis', () => {
   it('every tdd machine takes the tdd-off file of a tdd-armed host, and the curation or compliance file where those are off too', async () => {
     await installAs({ curation: true, compliance: true });
 
-    await converge({ curation: false, compliance: false, tdd: false });
+    await converge({ curation: false, compliance: false, tdd: false, design: false });
     expect(await read(installedCommand('plan'))).toBe('plan ALL-OFF\n');
     expect(await read(installedCommand('debug'))).toBe('debug TDD-OFF\n');
     expect(await read(installedCommand('release'))).toBe('release COMPLIANCE-OFF\n');
@@ -812,7 +812,7 @@ describe('convergeVariantAxes: the tdd axis', () => {
 });
 
 describe('applyVariantToggle on the tdd axis', () => {
-  const TDD_OFF_MACHINE: Machine = { curation: true, compliance: true, tdd: false };
+  const TDD_OFF_MACHINE: Machine = { curation: true, compliance: true, tdd: false, design: false };
 
   async function writeInstallManifest(features: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<void> {
     await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
@@ -835,7 +835,7 @@ describe('applyVariantToggle on the tdd axis', () => {
       claudeDir, devflowDir, axis: 'tdd', enabled, runningVersion: '3.3.0', warn, packageRoot: pkg, backups: await backupsOf(),
     });
 
-  it('tdd off converges the tdd-armed prompts, removes the skill and records all three switches', async () => {
+  it('tdd off converges the tdd-armed prompts, removes the skill and records all four switches', async () => {
     await writeInstallManifest({ tdd: false });
     await installAs({ curation: true, compliance: true });
 
@@ -846,7 +846,7 @@ describe('applyVariantToggle on the tdd axis', () => {
     expect(outcome.result.converged, warnings.join('\n')).toBe(true);
     expect(await read(installedCommand('debug'))).toBe('debug TDD-OFF\n');
     expect(await read(installedCommand('plan'))).toBe('plan TDD-OFF\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: false });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: false, design: false });
   });
 
   it('the other axes come from the manifest, so a compliance-off machine takes the compliance and tdd file', async () => {
@@ -861,14 +861,14 @@ describe('applyVariantToggle on the tdd axis', () => {
   });
 
   it('tdd on restores the on files', async () => {
-    await writeInstallManifest({ tdd: true }, { installedVariants: { curation: true, compliance: true, tdd: false } });
+    await writeInstallManifest({ tdd: true, design: false }, { installedVariants: { curation: true, compliance: true, tdd: false, design: false } });
     await installAs(TDD_OFF_MACHINE);
 
     const outcome = await toggle(true);
 
     expect(outcome.kind).toBe('converged');
     expect(await read(installedCommand('debug'))).toBe('debug ON\n');
-    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants((await readManifest(devflowDir))?.installedVariants)).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('a manifest with no tdd feature reads as tdd on: a curation toggle leaves the tdd files on', async () => {
@@ -908,8 +908,8 @@ describe('applyVariantToggle on the tdd axis', () => {
 });
 
 describe('convergeVariantAxes: the retired command files (AC-4)', () => {
-  const ALL_ON: Machine = { curation: true, compliance: true, tdd: true };
-  const COMPLIANCE_OFF: Machine = { curation: true, compliance: false, tdd: true };
+  const ALL_ON: Machine = { curation: true, compliance: true, tdd: true, design: true };
+  const COMPLIANCE_OFF: Machine = { curation: true, compliance: false, tdd: true, design: false };
   const RETIRED = ['dynamic-build', 'dynamic-plan'] as const;
 
   /** A machine on `from` that still holds the retired commands of an old release. */
@@ -925,8 +925,8 @@ describe('convergeVariantAxes: the retired command files (AC-4)', () => {
 
   it.each([
     ['compliance off', COMPLIANCE_OFF],
-    ['curation off', { curation: false, compliance: true, tdd: true }],
-    ['tdd off', { curation: true, compliance: true, tdd: false }],
+    ['curation off', { curation: false, compliance: true, tdd: true, design: false }],
+    ['tdd off', { curation: true, compliance: true, tdd: false, design: false }],
   ] as const)('%s: each retired command is removed through the backup session and named, and the prompts still converge', async (_label, to) => {
     await installWithRetired(ALL_ON);
     const backups = await backupsOf();

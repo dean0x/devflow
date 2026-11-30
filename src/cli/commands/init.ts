@@ -862,6 +862,7 @@ export function buildHudOnlyManifest(
       curation: false, rules: false, flags: {}, proxy: false,
       behavior: false,
       tdd: true,
+      design: false,
       compliance: { enabled: false, frameworks: [] },
       // The exported default, not a literal — the one constant every other
       // module reads, so a moved default moves here too.
@@ -2247,6 +2248,7 @@ export const initCommand = new Command('init')
       curation: curationEnabled,
       compliance: { enabled: complianceEnabled },
       tdd: tddEnabled,
+      design: false,
     });
 
     // Install via file copy
@@ -2933,6 +2935,7 @@ export const initCommand = new Command('init')
         behavior: behaviorEnabled,
         // The tdd switch, carried from the prior manifest (on under --reset).
         tdd: tddEnabled,
+        design: switches.design,
         // Resolved compliance state — seeded from prior manifest, overridden by CLI flags
         // and Advanced wizard selection. convergeComplianceArtifacts was called above.
         // normalizeFrameworks: dedup + filter unknowns before persisting.

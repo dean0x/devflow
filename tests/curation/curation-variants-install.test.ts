@@ -113,8 +113,8 @@ async function seedPackage(): Promise<void> {
   await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({
     version: 1,
     hosts: {
-      'agents/code': { curation: true, compliance: false, tdd: false },
-      'commands/implement': { curation: true, compliance: false, tdd: false },
+      'agents/code': { curation: true, compliance: false, tdd: false, design: false },
+      'commands/implement': { curation: true, compliance: false, tdd: false, design: false },
     },
   }));
 }
@@ -183,15 +183,15 @@ describe('source order (assets.ts)', () => {
 
   /** The tree names a machine consults, most-preferred first, spelled out by hand: today's four states unchanged. */
   const CONSULTED: ReadonlyArray<readonly [VariantSwitches, readonly string[]]> = [
-    [{ curation: true, compliance: true, tdd: true }, []],
-    [{ curation: false, compliance: true, tdd: true }, ['curation-off']],
-    [{ curation: true, compliance: false, tdd: true }, ['compliance-off']],
-    [{ curation: false, compliance: false, tdd: true }, ['curation-compliance-off', 'curation-off', 'compliance-off']],
-    [{ curation: true, compliance: true, tdd: false }, ['tdd-off']],
-    [{ curation: false, compliance: true, tdd: false }, ['curation-tdd-off', 'curation-off', 'tdd-off']],
-    [{ curation: true, compliance: false, tdd: false }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
+    [{ curation: true, compliance: true, tdd: true, design: true }, []],
+    [{ curation: false, compliance: true, tdd: true, design: true }, ['curation-off']],
+    [{ curation: true, compliance: false, tdd: true, design: true }, ['compliance-off']],
+    [{ curation: false, compliance: false, tdd: true, design: true }, ['curation-compliance-off', 'curation-off', 'compliance-off']],
+    [{ curation: true, compliance: true, tdd: false, design: true }, ['tdd-off']],
+    [{ curation: false, compliance: true, tdd: false, design: true }, ['curation-tdd-off', 'curation-off', 'tdd-off']],
+    [{ curation: true, compliance: false, tdd: false, design: true }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
     [
-      { curation: false, compliance: false, tdd: false },
+      { curation: false, compliance: false, tdd: false, design: true },
       ['curation-compliance-tdd-off', 'curation-compliance-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-off', 'compliance-off', 'tdd-off'],
     ],
   ];

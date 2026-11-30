@@ -341,7 +341,7 @@ export const COMPLIANCE_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
   .map(h => `${h}.md`);
 
 /** The `dist/curation-compliance-tdd-off/`-relative file of every tdd host that has both other arms. */
-export const ALL_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
+export const CURATION_COMPLIANCE_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
   .filter(h => CURATION_VARIANT_HOSTS.includes(h) && COMPLIANCE_VARIANT_HOSTS.includes(h))
   .map(h => `${h}.md`);
 

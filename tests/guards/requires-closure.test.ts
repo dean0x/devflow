@@ -583,7 +583,7 @@ const TDD_OFF_SWITCHES: ReadonlyArray<readonly [string, VariantSwitches]> = [
   ['tdd off', { ...ALL_SWITCHES_ON, tdd: false }],
   ['curation and tdd off', { ...ALL_SWITCHES_ON, curation: false, tdd: false }],
   ['compliance and tdd off', { ...ALL_SWITCHES_ON, compliance: false, tdd: false }],
-  ['every axis off', { curation: false, compliance: false, tdd: false }],
+  ['every axis off', { curation: false, compliance: false, tdd: false, design: false }],
 ];
 
 /** Named predicate: the references that point at a skill a tdd-off machine does not install. */

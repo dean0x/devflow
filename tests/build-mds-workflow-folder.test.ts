@@ -184,13 +184,17 @@ describe('the five-host fixture build', () => {
     }
   });
 
-  it('the folders are built under the four tdd-on keys only, so no tree is written under a key that turns tdd off', () => {
-    const tddOffKeys = VARIANT_KEYS.filter(key => !FOLDER_VARIANT_KEYS.includes(key));
+  it('the folders are built under the four keys that keep tdd and design on', () => {
+    const unsupportedKeys = VARIANT_KEYS.filter(key => !FOLDER_VARIANT_KEYS.includes(key));
     expect([...FOLDER_VARIANT_KEYS].sort()).toEqual(['both-off', 'compliance-off', 'curation-off', 'on']);
-    expect([...tddOffKeys].sort()).toEqual(
-      ['compliance-tdd-off', 'curation-compliance-tdd-off', 'curation-tdd-off', 'tdd-off'],
+    expect([...unsupportedKeys].sort()).toEqual(
+      [
+        'compliance-tdd-off', 'curation-compliance-tdd-off', 'curation-tdd-off', 'tdd-off',
+        'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
+        'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
+      ].sort(),
     );
-    for (const key of tddOffKeys) {
+    for (const key of unsupportedKeys) {
       expect(existsSync(path.join(built.root, ...workflowFoldersRootRelPath(key).split('/'))), `variant key '${key}'`)
         .toBe(false);
       expect(readFolder(built.root, key).size, `variant key '${key}'`).toBe(0);

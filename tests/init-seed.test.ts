@@ -37,6 +37,7 @@ function makeManifest(overrides: Partial<ManifestData> = {}): ManifestData {
       rules: true,
       proxy: false,
       tdd: true,
+      design: false,
       // Phase 2: FlagsRecord (was string[]); no deprecated viewMode field
       flags: { tui: true, lsp: true, 'tool-search': true },
     },

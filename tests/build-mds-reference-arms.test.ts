@@ -272,12 +272,12 @@ describe('a reference module with compliance arms (TP-54)', () => {
     expect(await readIfPresent(fakeRoot, `${SKILL_REFS_OUTPUT_DIR}/pr/validate-branch.md`)).toBeNull();
   });
 
-  it('refuses a tdd marker in a reference module, in the same fixture', async () => {
+  it.each(['tdd', 'design'])('refuses a %s marker in a reference module', async (axis) => {
     const { fakeRoot, status, combined } = await buildFixture({
-      'validate-branch': `A line.\n<!-- tdd:on -->\nA tdd line.\n<!-- tdd:end -->\n`,
+      'validate-branch': `A line.\n<!-- ${axis}:on -->\nAn arm line.\n<!-- ${axis}:end -->\n`,
     });
     expect(status, `expected exit 1.\n${combined}`).toBe(1);
-    expect(combined).toContain(`${PR_MODULE}: a reference module may not carry tdd-variant markers`);
+    expect(combined).toContain(`${PR_MODULE}: a reference module may not carry ${axis}-variant markers`);
     expect(await readIfPresent(fakeRoot, `${SKILL_REFS_OUTPUT_DIR}/pr/validate-branch.md`)).toBeNull();
   });
 

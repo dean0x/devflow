@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { OFF_VARIANT_KEYS } from '../../src/core/curation-variants.js'
-import { isAgentBlock, parseFences, requireDistFile, resolveAgentSource, resolveVariantOffSource } from '../helpers.js'
+import { compiledBuilds, isAgentBlock, parseFences, requireDistFile, resolveVariantOffSource } from '../helpers.js'
 import { seedOnce } from '../guards/level-guard-helpers.js'
 
 // -------------------------------------------------------------------------
@@ -14,8 +13,7 @@ import { seedOnce } from '../guards/level-guard-helpers.js'
 // collector that stopped seeing a defect fails its own probe instead of passing vacuously.
 //
 // Part 1, the Triage agent: clause 2b of the blast-radius matrix, and the input rule that makes the
-// KNOWN_LIMITS field untrusted data. Read targets: every compiled Triage build (the all-on build through
-// resolveAgentSource, each off build through resolveVariantOffSource). A missing build throws; it never skips.
+// KNOWN_LIMITS field untrusted data. Read every compiled Triage build. Refuse a missing build.
 //
 // Part 2, the /resolve command: the rule that reads the Known limits section of the PR body once, the KNOWN_LIMITS
 // field of the Triage fence and of the Code issue-fix fence (inside the untrusted markers), the data sentence of
@@ -38,12 +36,8 @@ function required(label: string, text: string | null): string {
 // Part 1: the Triage agent
 // ---------------------------------------------------------------------------
 
-/** Every compiled Triage build: the all-on build and one build for each off variant of the curation, compliance and tdd axes. */
 function triageBuilds(): Build[] {
-  return [
-    { label: 'triage (on)', text: resolveAgentSource('triage').content },
-    ...OFF_VARIANT_KEYS.map(key => ({ label: `triage (${key})`, text: required(`the ${key} Triage build`, resolveVariantOffSource(key, 'agents', 'triage')) })),
-  ]
+  return compiledBuilds('agents', 'triage')
 }
 
 const CLAUSE_OPENER = '**2b. FIX_SEPARATE (stated limit)**'

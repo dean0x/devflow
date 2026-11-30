@@ -130,7 +130,7 @@ describe('readManifest', () => {
       version: '1.4.0',
       plugins: ['devflow-core-skills', 'devflow-implement'],
       scope: 'user',
-      features: { ambient: true, memory: true, hud: false, knowledge: false, curation: false, rules: true, flags: {}, proxy: false, behavior: false, tdd: true, compliance: { enabled: false, frameworks: [] }, tracker: { provider: 'github' } },
+      features: { ambient: true, memory: true, hud: false, knowledge: false, curation: false, rules: true, flags: {}, proxy: false, behavior: false, tdd: true, design: false, compliance: { enabled: false, frameworks: [] }, tracker: { provider: 'github' } },
       installedAt: '2026-03-01T00:00:00.000Z',
       updatedAt: '2026-03-13T00:00:00.000Z',
     };
@@ -1963,6 +1963,15 @@ describe('tdd feature field', () => {
       expect(result, JSON.stringify(value)).not.toBeNull();
       expect(result!.features.tdd, JSON.stringify(value)).toBe(true);
     }
+  });
+
+  it.each([undefined, false, true, 'true', null])('reads design %j as on only for boolean true without a heal', async (design) => {
+    const manifest = current();
+    await writeRaw({ ...manifest, features: { ...manifest.features, design } });
+    const before = await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8');
+
+    expect((await readManifest(tmpDir))?.features.design).toBe(design === true);
+    expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')).toBe(before);
   });
 
   it('a tdd switch written by writeManifest is read back', async () => {

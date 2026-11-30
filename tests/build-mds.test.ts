@@ -54,7 +54,7 @@ import {
   TDD_OFF_FILES,
   CURATION_TDD_OFF_FILES,
   COMPLIANCE_TDD_OFF_FILES,
-  ALL_OFF_FILES,
+  CURATION_COMPLIANCE_TDD_OFF_FILES,
 } from './fixtures/mds-manifest.js';
 import { ISSUE_CAPTURE_CONTRACT, type IssueCaptureEntry } from './fixtures/issue-capture-contract.js';
 import {
@@ -842,7 +842,7 @@ describe('expected-command-set guard (C2)', () => {
 describe('variant manifest', () => {
   interface Manifest {
     version: number;
-    hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean }>;
+    hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean, design: boolean }>;
   }
 
   /** Named collector: the manifest a build of the committed sources wrote, parsed. */
@@ -919,7 +919,7 @@ describe('variant manifest', () => {
     expect(builtPrompts('dist/tdd-off')).toEqual(files(TDD_OFF_FILES));
     expect(builtPrompts('dist/curation-tdd-off')).toEqual(files(CURATION_TDD_OFF_FILES));
     expect(builtPrompts('dist/compliance-tdd-off')).toEqual(files(COMPLIANCE_TDD_OFF_FILES));
-    expect(builtPrompts('dist/curation-compliance-tdd-off')).toEqual(files(ALL_OFF_FILES));
+    expect(builtPrompts('dist/curation-compliance-tdd-off')).toEqual(files(CURATION_COMPLIANCE_TDD_OFF_FILES));
     expect(builtPrompts('dist/tdd-off').length, 'the tdd-off tree is empty: the comparison is vacuous').toBeGreaterThan(0);
   });
 });

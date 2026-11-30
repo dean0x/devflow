@@ -62,7 +62,7 @@ const host = (
   curation: boolean,
   compliance: boolean,
   tdd = false,
-): VariantManifestHost => ({ kind, name, axes: { curation, compliance, tdd } });
+): VariantManifestHost => ({ kind, name, axes: { curation, compliance, tdd, design: false } });
 
 /**
  * The fixture roster, by arms:
@@ -176,6 +176,7 @@ interface Machine {
   compliance: boolean;
   /** The tdd switch; on when absent. */
   tdd?: boolean;
+  design?: boolean;
   isPartialInstall?: boolean;
   agentSourceDirs?: AgentSourceDirs;
 }
@@ -190,7 +191,7 @@ async function install(machine: Machine): Promise<unknown> {
     agentsMap: buildAssetMaps([PLUGIN]).agentsMap,
     isPartialInstall: machine.isPartialInstall ?? false,
     spinner: noopSpinner,
-    switches: { curation: machine.curation, compliance: machine.compliance, tdd: machine.tdd ?? true },
+    switches: { curation: machine.curation, compliance: machine.compliance, tdd: machine.tdd ?? true, design: machine.design ?? true },
     packageRoot: pkg,
     agentSourceDirs: machine.agentSourceDirs,
     warn,
@@ -263,7 +264,7 @@ describe('the variant each machine installs', () => {
     // The roster has no tdd arm, so the tdd switch changes no file: the same files come either way.
     for (const tdd of [true, false]) {
       it(`${label}, tdd ${tdd ? 'on' : 'off'}: each prompt comes from the file for the machine's exact switches`, async () => {
-        await install({ curation, compliance, tdd });
+        await install({ curation, compliance, tdd, design: false });
 
         for (const name of ['implement', 'plan', 'debug'] as const) {
           expect(await fs.readFile(installedCommand(name), 'utf-8'), `command ${name}`).toBe(text(name, expected[name]));
@@ -658,44 +659,44 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
   }> = [
     {
       label: 'every switch on',
-      machine: { curation: true, compliance: true, tdd: true },
+      machine: { curation: true, compliance: true, tdd: true, design: true },
       expected: { implement: 'ON', plan: 'ON', debug: 'ON', code: 'ON', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'curation off',
-      machine: { curation: false, compliance: true, tdd: true },
+      machine: { curation: false, compliance: true, tdd: true, design: true },
       expected: { implement: 'CURATION-OFF', plan: 'ON', debug: 'ON', code: 'CURATION-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'compliance off',
-      machine: { curation: true, compliance: false, tdd: true },
+      machine: { curation: true, compliance: false, tdd: true, design: true },
       expected: { implement: 'COMPLIANCE-OFF', plan: 'COMPLIANCE-OFF', debug: 'ON', code: 'COMPLIANCE-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'curation and compliance off',
-      machine: { curation: false, compliance: false, tdd: true },
+      machine: { curation: false, compliance: false, tdd: true, design: true },
       expected: { implement: 'BOTH-OFF', plan: 'COMPLIANCE-OFF', debug: 'ON', code: 'BOTH-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'tdd off',
-      machine: { curation: true, compliance: true, tdd: false },
+      machine: { curation: true, compliance: true, tdd: false, design: true },
       expected: { implement: 'TDD-OFF', plan: 'TDD-OFF', debug: 'TDD-OFF', code: 'TDD-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'curation and tdd off',
-      machine: { curation: false, compliance: true, tdd: false },
+      machine: { curation: false, compliance: true, tdd: false, design: true },
       expected: { implement: 'CURATION-TDD-OFF', plan: 'TDD-OFF', debug: 'TDD-OFF', code: 'CURATION-TDD-OFF', fix: 'ON', evaluate: 'SRC' },
     },
     {
       label: 'compliance and tdd off',
-      machine: { curation: true, compliance: false, tdd: false },
+      machine: { curation: true, compliance: false, tdd: false, design: true },
       expected: {
         implement: 'COMPLIANCE-TDD-OFF', plan: 'COMPLIANCE-TDD-OFF', debug: 'TDD-OFF', code: 'COMPLIANCE-TDD-OFF', fix: 'ON', evaluate: 'SRC',
       },
     },
     {
       label: 'every switch off',
-      machine: { curation: false, compliance: false, tdd: false },
+      machine: { curation: false, compliance: false, tdd: false, design: true },
       expected: { implement: 'ALL-OFF', plan: 'COMPLIANCE-TDD-OFF', debug: 'TDD-OFF', code: 'ALL-OFF', fix: 'ON', evaluate: 'SRC' },
     },
   ];
@@ -724,7 +725,7 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
     expect(await exists(inPkg(`${TREE.complianceOff}/commands/plan.md`)), 'a shadowing file must exist').toBe(true);
     expect(await exists(inPkg(`${TREE.tddOff}/commands/plan.md`)), 'a shadowing file must exist').toBe(true);
 
-    const message = await expectRefused(() => install({ curation: true, compliance: false, tdd: false }));
+    const message = await expectRefused(() => install({ curation: true, compliance: false, tdd: false, design: true }));
 
     expect(message).toContain(`${TREE.complianceTddOff}/commands/plan.md`);
     expect(message).toContain('curation on, compliance off, tdd off');
@@ -733,13 +734,13 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
   it('the same missing file does not stop a machine that keeps tdd on, which never reads that tree', async () => {
     await fs.rm(inPkg(`${TREE.complianceTddOff}/commands/plan.md`));
 
-    await install({ curation: true, compliance: false, tdd: true });
+    await install({ curation: true, compliance: false, tdd: true, design: true });
 
     expect(await fs.readFile(installedCommand('plan'), 'utf-8')).toBe(text('plan', 'COMPLIANCE-OFF'));
   });
 
   it('a machine with tdd off installs the tdd-off file of a prompt whose only arm is tdd, and the normal file of one with none', async () => {
-    await install({ curation: true, compliance: true, tdd: false });
+    await install({ curation: true, compliance: true, tdd: false, design: true });
 
     expect(await fs.readFile(installedCommand('debug'), 'utf-8')).toBe(text('debug', 'TDD-OFF'));
     expect(await fs.readFile(installedAgent('fix'), 'utf-8')).toBe(text('fix', 'ON'));
@@ -750,7 +751,7 @@ describe('a prompt with a tdd arm installs the file for every machine state', ()
       plugins: [PLUGIN],
       agentsMap: buildAssetMaps([PLUGIN]).agentsMap,
       claudeDir,
-      switches: { curation: false, compliance: false, tdd: false },
+      switches: { curation: false, compliance: false, tdd: false, design: true },
       packageRoot: pkg,
       trackerServers: TRACKER_MCP_SERVERS_DEFAULT,
       warn,

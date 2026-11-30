@@ -65,6 +65,7 @@ const CURATION_WORD_RE = /\b[Dd]ecisions?\b|\bADR\b|pitfall/
 const MARKER_RE = /^[ \t]*<!-- curation:(on|off|end) -->[ \t]*$/
 const COMPLIANCE_MARKER_RE = /^[ \t]*<!-- compliance:(on|off|end) -->[ \t]*$/
 const TDD_MARKER_RE = /^[ \t]*<!-- tdd:(on|off|end) -->[ \t]*$/
+const DESIGN_MARKER_RE = /^[ \t]*<!-- design:(on|end) -->[ \t]*$/
 const SETTINGS_OPENING = '**Resolve the settings line**'
 /** The settings grammar paragraph: one line, naming every field of the resolver's output, CURATION included. */
 const SETTINGS_GRAMMAR_LINE_RE = /TRACKER=<github\|jira\|linear>/
@@ -110,11 +111,10 @@ function resolveAxisOn(body: string, markerRe: RegExp): string {
 }
 
 /**
- * The body with every compliance arm and every tdd arm resolved on. The curation variants are built with
- * compliance and tdd on, so a compliance or tdd marker line, and the text of such an off arm, is not in either of them.
+ * The curation variants keep every other axis on. Remove those marker lines and off arms.
  */
 function resolveOtherAxesOn(body: string): string {
-  return resolveAxisOn(resolveAxisOn(body, COMPLIANCE_MARKER_RE), TDD_MARKER_RE)
+  return [COMPLIANCE_MARKER_RE, TDD_MARKER_RE, DESIGN_MARKER_RE].reduce(resolveAxisOn, body)
 }
 
 /** One arm group: the text of its on side and of its off side (null when the group has no such side). */

@@ -655,7 +655,7 @@ function treeOf(fakeRoot: string, sub: string): string[] {
 
 interface ManifestShape {
   version: number;
-  hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean }>;
+  hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean, design: boolean }>;
 }
 
 async function manifestOf(fakeRoot: string): Promise<{ text: string; manifest: ManifestShape }> {
@@ -759,11 +759,11 @@ describe('the variant manifest (TP-6)', () => {
     const { text, manifest } = await manifestOf(fakeRoot);
     expect(manifest.version).toBe(1);
     expect(manifest.hosts).toEqual({
-      'agents/iota': { curation: true, compliance: true, tdd: false },
-      'commands/delta': { curation: false, compliance: true, tdd: false },
-      'commands/kappa': { curation: true, compliance: false, tdd: false },
-      'commands/plain': { curation: false, compliance: false, tdd: false },
-      'commands/theta': { curation: true, compliance: true, tdd: false },
+      'agents/iota': { curation: true, compliance: true, tdd: false, design: false },
+      'commands/delta': { curation: false, compliance: true, tdd: false, design: false },
+      'commands/kappa': { curation: true, compliance: false, tdd: false, design: false },
+      'commands/plain': { curation: false, compliance: false, tdd: false, design: false },
+      'commands/theta': { curation: true, compliance: true, tdd: false, design: false },
     });
     expect(Object.keys(manifest.hosts), 'the hosts are listed in sorted order').toEqual([
       'agents/iota',
@@ -781,10 +781,10 @@ describe('the variant manifest (TP-6)', () => {
 
     const { manifest } = await manifestOf(fakeRoot);
     expect(manifest.hosts).toEqual({
-      'agents/beta': { curation: true, compliance: false, tdd: false },
-      'agents/gamma': { curation: false, compliance: false, tdd: false },
-      'commands/alpha': { curation: true, compliance: false, tdd: false },
-      'commands/plain': { curation: false, compliance: false, tdd: false },
+      'agents/beta': { curation: true, compliance: false, tdd: false, design: false },
+      'agents/gamma': { curation: false, compliance: false, tdd: false, design: false },
+      'commands/alpha': { curation: true, compliance: false, tdd: false, design: false },
+      'commands/plain': { curation: false, compliance: false, tdd: false, design: false },
     });
     expect(treeOf(fakeRoot, 'dist/compliance-off')).toEqual([]);
     expect(treeOf(fakeRoot, 'dist/curation-compliance-off')).toEqual([]);
@@ -858,6 +858,8 @@ describe('the orphan prune over the compliance trees is keyed on the files writt
     expect(OFF_VARIANT_KEYS).toEqual([
       'curation-off', 'compliance-off', 'both-off',
       'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off',
+      'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
+      'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
     ]);
     await withFakeRoot(async fakeRoot => {
       await write(fakeRoot, 'src/assets/commands/plain.mds', PLAIN_COMMAND);
@@ -888,7 +890,7 @@ describe('the orphan prune over the compliance trees is keyed on the files writt
       expect(treeOf(fakeRoot, 'dist/compliance-off')).toEqual(['agents/iota.md', 'commands/delta.md']);
       expect(treeOf(fakeRoot, 'dist/curation-compliance-off')).toEqual(['agents/iota.md']);
       const { manifest } = await manifestOf(fakeRoot);
-      expect(manifest.hosts['commands/theta']).toEqual({ curation: true, compliance: false, tdd: false });
+      expect(manifest.hosts['commands/theta']).toEqual({ curation: true, compliance: false, tdd: false, design: false });
     });
   });
 
@@ -1114,11 +1116,11 @@ describe('a host with a tdd arm (#758)', () => {
     expect(run.status, run.combined).toBe(0);
     const { manifest } = await manifestOf(fakeRoot);
     expect(manifest.hosts).toEqual({
-      'commands/kappa': { curation: true, compliance: false, tdd: false },
-      'commands/plain': { curation: false, compliance: false, tdd: false },
-      'commands/rho': { curation: true, compliance: true, tdd: true },
-      'commands/sigma': { curation: true, compliance: false, tdd: true },
-      'commands/tau': { curation: false, compliance: false, tdd: true },
+      'commands/kappa': { curation: true, compliance: false, tdd: false, design: false },
+      'commands/plain': { curation: false, compliance: false, tdd: false, design: false },
+      'commands/rho': { curation: true, compliance: true, tdd: true, design: false },
+      'commands/sigma': { curation: true, compliance: false, tdd: true, design: false },
+      'commands/tau': { curation: false, compliance: false, tdd: true, design: false },
     });
   });
 
@@ -1238,11 +1240,11 @@ describe('the built dist/ tree', () => {
     expect(parsed.ok, 'the built manifest parses').toBe(true);
     if (!parsed.ok) return;
     const triage = parsed.value.filter(h => h.kind === 'agents' && h.name === 'triage');
-    expect(triage.map(h => h.axes), 'Triage carries all three arms').toEqual([{ curation: true, compliance: true, tdd: true }]);
+    expect(triage.map(h => h.axes), 'Triage carries all three arms').toEqual([{ curation: true, compliance: true, tdd: true, design: false }]);
     const expected = [
-      [{ curation: true, compliance: false, tdd: false }, 'dist/compliance-tdd-off/agents/triage.md'],
-      [{ curation: false, compliance: false, tdd: false }, 'dist/curation-compliance-tdd-off/agents/triage.md'],
-      [{ curation: true, compliance: false, tdd: true }, 'dist/compliance-off/agents/triage.md'],
+      [{ curation: true, compliance: false, tdd: false, design: false }, 'dist/compliance-tdd-off/agents/triage.md'],
+      [{ curation: false, compliance: false, tdd: false, design: false }, 'dist/curation-compliance-tdd-off/agents/triage.md'],
+      [{ curation: true, compliance: false, tdd: true, design: false }, 'dist/compliance-off/agents/triage.md'],
     ] as const;
     for (const [machine, file] of expected) {
       expect(requiredComplianceVariantFiles(machine, triage), JSON.stringify(machine)).toEqual([file]);

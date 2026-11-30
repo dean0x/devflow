@@ -2372,6 +2372,7 @@ export function makeManifest(overrides: Partial<ManifestData> = {}): ManifestDat
       proxy: false,
       behavior: false,
       tdd: true,
+      design: false,
       compliance: { enabled: false, frameworks: [] },
       tracker: { provider: DEFAULT_TRACKER_PROVIDER },
       flags: { tui: true, lsp: true, 'tool-search': true },

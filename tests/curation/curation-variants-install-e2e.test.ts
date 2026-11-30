@@ -100,7 +100,7 @@ async function rosterOf(kind: Kind): Promise<string[]> {
 /** The built file an installed prompt must equal on a machine with these two switches (AC-27). */
 async function expectedFile(kind: Kind, file: string, machine: VariantSwitches): Promise<Buffer> {
   const host = (await builtHosts()).find(h => h.kind === kind && `${h.name}.md` === file);
-  const key = machineVariantKey(machine, host?.axes ?? { curation: false, compliance: false, tdd: false });
+  const key = machineVariantKey(machine, host?.axes ?? { curation: false, compliance: false, tdd: false, design: false });
   return fs.readFile(path.join(ROOT, key === 'on' ? path.join('dist', kind, file) : variantOffRelPath(key, kind, file)));
 }
 
@@ -158,12 +158,13 @@ async function manifestCuration(): Promise<boolean | undefined> {
 /** The switches as the manifest records them. A fresh machine has compliance off and tdd on. */
 async function machineOf(): Promise<VariantSwitches> {
   const manifest = JSON.parse(await fs.readFile(manifestFile(), 'utf-8')) as {
-    features: { learning?: boolean; curation?: boolean; compliance?: { enabled?: boolean }; tdd?: boolean };
+    features: { learning?: boolean; curation?: boolean; compliance?: { enabled?: boolean }; tdd?: boolean; design?: boolean };
   };
   return {
     curation: manifest.features.curation ?? manifest.features.learning ?? true,
     compliance: manifest.features.compliance?.enabled === true,
     tdd: manifest.features.tdd !== false,
+    design: manifest.features.design === true,
   };
 }
 
@@ -406,10 +407,10 @@ const DEGRADED_LINE = 'compliance off on this machine; the repository requires e
 
 /** The four machines that keep tdd on: the other two switches, each way. */
 const MACHINES: readonly VariantSwitches[] = [
-  { curation: true, compliance: true, tdd: true },
-  { curation: false, compliance: true, tdd: true },
-  { curation: true, compliance: false, tdd: true },
-  { curation: false, compliance: false, tdd: true },
+  { curation: true, compliance: true, tdd: true, design: false },
+  { curation: false, compliance: true, tdd: true, design: false },
+  { curation: true, compliance: false, tdd: true, design: false },
+  { curation: false, compliance: false, tdd: true, design: false },
 ];
 
 const labelOf = (m: VariantSwitches): string => `curation ${m.curation ? 'on' : 'off'}, compliance ${m.compliance ? 'on' : 'off'}`;

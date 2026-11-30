@@ -46,7 +46,7 @@ import {
   TDD_OFF_FILES,
   CURATION_TDD_OFF_FILES,
   COMPLIANCE_TDD_OFF_FILES,
-  ALL_OFF_FILES,
+  CURATION_COMPLIANCE_TDD_OFF_FILES,
   MDS_COMMAND_HOSTS,
   MDS_GENERATOR_HOSTS,
   MDS_REFERENCE_MODULES,
@@ -60,7 +60,7 @@ import {
   installedReferenceManifest,
 } from '../src/core/mds-variants.js';
 import {
-  ALL_OFF_OUTPUT_DIR,
+  CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR,
   BOTH_OFF_OUTPUT_DIR,
   COMPLIANCE_OFF_OUTPUT_DIR,
   COMPLIANCE_TDD_OFF_OUTPUT_DIR,
@@ -753,13 +753,13 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
       'Tarball dist/curation-tdd-off/*.md set does not match the hosts that carry both a curation arm and a tdd arm.',
     ).toEqual([...CURATION_TDD_OFF_FILES].sort());
     expect(collectOffTreeFiles(files, COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual([...COMPLIANCE_TDD_OFF_FILES].sort());
-    expect(collectOffTreeFiles(files, ALL_OFF_OUTPUT_DIR)).toEqual([...ALL_OFF_FILES].sort());
+    expect(collectOffTreeFiles(files, CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual([...CURATION_COMPLIANCE_TDD_OFF_FILES].sort());
     expect(TDD_OFF_FILES, 'the roster is empty: the comparison is vacuous').toContain('agents/code.md');
     expect(TDD_OFF_FILES).toContain('agents/triage.md');
     expect(CURATION_TDD_OFF_FILES).toContain('agents/code.md');
     expect(CURATION_TDD_OFF_FILES).toContain('agents/triage.md');
     expect(COMPLIANCE_TDD_OFF_FILES, 'Triage is the host with a compliance arm and a tdd arm').toEqual(['agents/triage.md']);
-    expect(ALL_OFF_FILES).toEqual(['agents/triage.md']);
+    expect(CURATION_COMPLIANCE_TDD_OFF_FILES).toEqual(['agents/triage.md']);
   });
 
   it('known-bad probe: the collector keeps the tdd trees apart from the curation and compliance trees', () => {
@@ -775,7 +775,7 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     expect(collectOffTreeFiles(seeded, CURATION_TDD_OFF_OUTPUT_DIR)).toEqual(['agents/code.md']);
     expect(collectOffTreeFiles(seeded, CURATION_OFF_OUTPUT_DIR)).toEqual(['agents/code.md']);
     expect(collectOffTreeFiles(seeded, COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual(['commands/x.md']);
-    expect(collectOffTreeFiles(seeded, ALL_OFF_OUTPUT_DIR)).toEqual(['commands/y.md']);
+    expect(collectOffTreeFiles(seeded, CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR)).toEqual(['commands/y.md']);
   });
 
   it('tarball carries the variant manifest the installer reads (dist/variant-axes.json)', () => {
@@ -870,7 +870,7 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
       `${TDD_OFF_OUTPUT_DIR}/agents/y.md`,
       `${CURATION_TDD_OFF_OUTPUT_DIR}/agents/y.md`,
       `${COMPLIANCE_TDD_OFF_OUTPUT_DIR}/commands/x.md`,
-      `${ALL_OFF_OUTPUT_DIR}/commands/x.md`,
+      `${CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR}/commands/x.md`,
       VARIANT_MANIFEST_REL_PATH,
     ];
     // Controls: the scratch pack must apply the patterns. A map file under a tree and a

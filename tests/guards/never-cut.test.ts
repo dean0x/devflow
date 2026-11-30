@@ -298,7 +298,7 @@ describe('the never-cut prompt items are in every build', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'never-cut-'))
     try {
       mkdirSync(path.join(root, 'dist', 'commands'), { recursive: true })
-      const hosts = { 'commands/implement': { curation: true, compliance: false, tdd: false } }
+      const hosts = { 'commands/implement': { curation: true, compliance: false, tdd: false, design: false } }
       writeFileSync(path.join(root, VARIANT_MANIFEST_REL_PATH), JSON.stringify({ version: VARIANT_MANIFEST_VERSION, hosts }))
       writeFileSync(path.join(root, 'dist', 'commands', 'implement.md'), 'the on build')
       expect(() => compiledBuilds('commands', 'implement', root)).toThrow(/the curation-off build of commands\/implement is absent/)

@@ -162,20 +162,22 @@ describe('source order for the eight switch combinations', () => {
     readonly curation: boolean;
     readonly compliance: boolean;
     readonly tdd: boolean;
+    readonly design: boolean;
     readonly offTrees: readonly string[];
   }> = [
-    { label: 'all on', curation: true, compliance: true, tdd: true, offTrees: [] },
-    { label: 'curation off, compliance on', curation: false, compliance: true, tdd: true, offTrees: ['curation-off'] },
-    { label: 'curation on, compliance off', curation: true, compliance: false, tdd: true, offTrees: ['compliance-off'] },
-    { label: 'curation and compliance off', curation: false, compliance: false, tdd: true, offTrees: ['curation-compliance-off', 'curation-off', 'compliance-off'] },
-    { label: 'tdd off', curation: true, compliance: true, tdd: false, offTrees: ['tdd-off'] },
-    { label: 'curation and tdd off', curation: false, compliance: true, tdd: false, offTrees: ['curation-tdd-off', 'curation-off', 'tdd-off'] },
-    { label: 'compliance and tdd off', curation: true, compliance: false, tdd: false, offTrees: ['compliance-tdd-off', 'compliance-off', 'tdd-off'] },
+    { label: 'all on', curation: true, compliance: true, tdd: true, design: true, offTrees: [] },
+    { label: 'curation off, compliance on', curation: false, compliance: true, tdd: true, design: true, offTrees: ['curation-off'] },
+    { label: 'curation on, compliance off', curation: true, compliance: false, tdd: true, design: true, offTrees: ['compliance-off'] },
+    { label: 'curation and compliance off', curation: false, compliance: false, tdd: true, design: true, offTrees: ['curation-compliance-off', 'curation-off', 'compliance-off'] },
+    { label: 'tdd off', curation: true, compliance: true, tdd: false, design: true, offTrees: ['tdd-off'] },
+    { label: 'curation and tdd off', curation: false, compliance: true, tdd: false, design: true, offTrees: ['curation-tdd-off', 'curation-off', 'tdd-off'] },
+    { label: 'compliance and tdd off', curation: true, compliance: false, tdd: false, design: true, offTrees: ['compliance-tdd-off', 'compliance-off', 'tdd-off'] },
     {
-      label: 'all off',
+      label: 'curation, compliance and tdd off',
       curation: false,
       compliance: false,
       tdd: false,
+      design: true,
       offTrees: ['curation-compliance-tdd-off', 'curation-compliance-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-off', 'compliance-off', 'tdd-off'],
     },
   ];
@@ -184,17 +186,17 @@ describe('source order for the eight switch combinations', () => {
   const NORMAL_AGENTS = [path.join(root, 'dist', 'agents'), path.join(root, 'src', 'assets', 'agents')];
 
   for (const combination of COMBINATIONS) {
-    const { label, curation, compliance, tdd, offTrees } = combination;
+    const { label, curation, compliance, tdd, design, offTrees } = combination;
 
     it(`commandSourceDirs lists the off trees before the compiled directory, most-preferred first: ${label}`, () => {
-      expect(commandSourceDirs({ curation, compliance, tdd }, root)).toEqual([
+      expect(commandSourceDirs({ curation, compliance, tdd, design }, root)).toEqual([
         ...offTrees.map(name => tree(name, 'commands')),
         ...NORMAL_COMMANDS,
       ]);
     });
 
     it(`agentSourceDirs lists the off trees before the compiled and source directories: ${label}`, () => {
-      expect(agentSourceDirs(root, { curation, compliance, tdd })).toEqual([
+      expect(agentSourceDirs(root, { curation, compliance, tdd, design })).toEqual([
         ...offTrees.map(name => tree(name, 'agents')),
         ...NORMAL_AGENTS,
       ]);
@@ -208,12 +210,15 @@ describe('source order for the eight switch combinations', () => {
   });
 
   it('the tree with the most axes off is consulted before every tree with fewer (non-vacuity)', () => {
-    const dirs = commandSourceDirs({ curation: false, compliance: false, tdd: true }, root);
+    const dirs = commandSourceDirs({ curation: false, compliance: false, tdd: true, design: true }, root);
     expect(dirs.indexOf(tree('curation-compliance-off', 'commands'))).toBe(0);
     expect(dirs.length).toBe(4);
-    const all = commandSourceDirs({ curation: false, compliance: false, tdd: false }, root);
+    const all = commandSourceDirs({ curation: false, compliance: false, tdd: false, design: true }, root);
     expect(all.indexOf(tree('curation-compliance-tdd-off', 'commands'))).toBe(0);
     expect(all.length).toBe(8);
+    const allFour = commandSourceDirs({ curation: false, compliance: false, tdd: false, design: false }, root);
+    expect(allFour[0]).toBe(tree('curation-compliance-tdd-design-off', 'commands'));
+    expect(allFour.length).toBe(16);
   });
 
   it('the eight orders differ from each other, so no switch is ignored (known-bad probe)', () => {

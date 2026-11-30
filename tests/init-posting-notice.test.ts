@@ -130,7 +130,7 @@ describe('devflow init prints the posting notice once', () => {
   it('prints it on the first compliance-off install, records the variant, and prints nothing on the next init', async () => {
     const first = runInit('--no-compliance');
     expect(noticeCount(first), first).toBe(1);
-    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true });
+    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true, design: false });
 
     const second = runInit('--no-compliance');
     expect(noticeCount(second), second).toBe(0);
@@ -146,20 +146,20 @@ describe('devflow init prints the posting notice once', () => {
 
     const out = runInit('--no-compliance');
     expect(noticeCount(out), out).toBe(0);
-    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true });
+    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true, design: false });
   }, E2E_CHAIN_BUDGET_MS);
 
   it('prints nothing with compliance on', async () => {
     const out = runInit('--compliance', 'gdpr');
     expect(noticeCount(out), out).toBe(0);
-    expect(await recordOnDisk()).toEqual({ curation: false, compliance: true, tdd: true });
+    expect(await recordOnDisk()).toEqual({ curation: false, compliance: true, tdd: true, design: false });
   }, E2E_BUDGET_MS);
 
   it('prints it again when compliance moves from on to off', async () => {
     runInit('--compliance', 'gdpr');
     const off = runInit('--no-compliance');
     expect(noticeCount(off), off).toBe(1);
-    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true });
+    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true, design: false });
   }, E2E_CHAIN_BUDGET_MS);
 
   it('prints it when the manifest has no record, as on a machine from before this release', async () => {
@@ -171,6 +171,6 @@ describe('devflow init prints the posting notice once', () => {
 
     const out = runInit('--no-compliance');
     expect(noticeCount(out), out).toBe(1);
-    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true });
+    expect(await recordOnDisk()).toEqual({ curation: false, compliance: false, tdd: true, design: false });
   }, E2E_CHAIN_BUDGET_MS);
 });
