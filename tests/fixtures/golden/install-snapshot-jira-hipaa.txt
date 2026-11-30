@@ -23,6 +23,7 @@ d .claude/agents/devflow/
 - .claude/agents/devflow/design.md
 - .claude/agents/devflow/evaluate.md
 - .claude/agents/devflow/explore.md
+- .claude/agents/devflow/fidelity.md
 - .claude/agents/devflow/fix.md
 - .claude/agents/devflow/git.md
 - .claude/agents/devflow/harden.md

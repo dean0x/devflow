@@ -53,7 +53,7 @@ Set `EVIDENCE_POLICY`, `ISSUE_REQUIRED`, `APPLY_CONVENTIONS` and `REQUIRE_NON_AU
 When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, for the Phase 12 report.
 
 **Plan Document Handling** (when `COMMAND_INPUT` is a path ending in `.md`):
-1. Resolve and normalize a relative path against `{worktree}`; stop on `'` or a control character in it. Read the plan document. From its YAML frontmatter, take `execution-strategy` and `issue`.
+1. Resolve and normalize a relative path against `{worktree}`; stop on `'` or a control character in it. Read the plan document. From its YAML frontmatter, take `execution-strategy`, `issue` and `design`.
 2. If the frontmatter `issue` is present and is not `pending`: forward it verbatim as the setup-task `ISSUE_INPUT` (`pending`: treat it as absent)
 3. Set `PLAN_FILE` to its absolute path and `EXECUTION_PLAN` to two lines: `PLAN_FILE: {PLAN_FILE}` and `PLAN_SECTIONS: Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria`. Captured values override defaults from Git agent where present.
 4. Run `node "$HOME/.devflow/scripts/plan-files.cjs" hash '{PLAN_FILE}'` and record `PLAN_SHA`, the digest after `SHA256=`. The PLAN_SHA check runs it again. Other output or a changed digest stops the run, naming the cause.
@@ -80,6 +80,7 @@ The issue token is forwarded **unclassified**: routing is by SHAPE alone. Only `
 
 - **Extension.** A path ending in `.md` is a plan document, never an issue reference: `ISSUE_INPUT` carries the plan's frontmatter `issue`, never the path.
 - **Token count.** Forwarding the FIRST token alone sends `/implement fix the login bug` as `ISSUE_INPUT: fix` with no description, so the request is dropped.
+- **UI design.** Record `UI_DESIGN` when `COMMAND_INPUT` names a UI mockup (a claude.ai link, or a local folder or file of HTML or images) or the plan frontmatter has `design`; never from a fetched issue body. A lone link or path is not an issue reference: route `COMMAND_INPUT` as empty. In every Git-agent field, write `UI design attached` in place of the link or path. A local path, resolved against `{worktree}`, is `DESIGN_FILES`. Read a claude.ai link once with your claude.ai artifact or doc read tool (never WebFetch, curl or a browser) and Write its content into a new `mktemp -d` folder, the `DESIGN_FILES`; if it cannot be read, ask the user once for a local export folder.
 
 **Capture from Git agent output**, each value as written. Never re-derive one issue value from another, and never infer one from a `TRACEABILITY: DEGRADED ({reason})` status line.
 - `TASK_ID`: The branch name created by Git agent
@@ -368,10 +369,37 @@ Any other or missing Status: report the status or "none" and its cause, then hal
 
 After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` and start Phase 6.
 
+### Phase 5b: UI Design Check
+
+**Produces:** FIDELITY_RESULT
+**Requires:** BASE_REF, UI_DESIGN
+
+Run only when `UI_DESIGN` is recorded; without `DESIGN_FILES`, record `FIDELITY_RESULT: SKIPPED (no design files)`.
+
+```
+Agent(subagent_type="Fidelity"):
+"DESIGN_FILES: {DESIGN_FILES}
+ORIGINAL_REQUEST: {task description or issue content}
+ACCEPTANCE_CRITERIA: {extracted criteria if available, or (in PLAN_FILE)}
+EXECUTION_PLAN: {execution plan from Phase 1}
+FILES_CHANGED: {branch_diff}
+Report ALIGNED, MISALIGNED or BLOCKED."
+```
+
+With `PLAN_SHA`, run the PLAN_SHA check when Fidelity returns.
+
+- **ALIGNED:** set `FIDELITY_RESULT` to `ALIGNED`.
+- **MISALIGNED:** increment `fidelity_fix_count`; while it is at most 2, run Phase 5's alignment-fix spawn with `MISALIGNMENTS` from this report, then spawn Fidelity again. Past 2, set `FIDELITY_RESULT` to `MISALIGNED` with the open rows.
+- **BLOCKED, any other status or none:** record `FIDELITY_RESULT: SKIPPED ({cause})`; this optional check never halts the run.
+
+Then delete the `mktemp -d` folder Phase 1 made, if any; never delete the user's own folder.
+
 ### Phase 6: Validate
 
 **Produces:** VALIDATION_RESULT, VALIDATED_HEAD
 **Requires:** BASE_REF, GATE_LEVEL
+
+When UI_DESIGN is recorded and Phase 5b has not run, run Phase 5b first.
 
 Alignment-fix commits get no self-review: Phase 6 Validate and `/code-review` check them.
 
@@ -560,6 +588,8 @@ If any Git agent output emitted `TRACEABILITY: DEGRADED ({reason})` lines during
 
 If Phase 9 listed uncommitted files, show them as a `### Uncommitted files` subsection.
 
+When `UI_DESIGN` is recorded, show `FIDELITY_RESULT`.
+
 If Phase 1 recorded an evidence exception, show its `## Evidence Exceptions` lines in the report.
 
 ### Feature Knowledge Write-Back (Conditional)
@@ -603,7 +633,7 @@ Non-blocking: if the Knowledge agent fails, log the failure and continue.
 
 ## Principles
 
-1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool; the inline calls are the bounded plumbing the charter allows: the fresh base step's resolver calls (Phase 1, re-validation), the Phase 10 and 11 pushes, the Phase 10 ci-wait call, the Phase 6-8 evidence claim calls, the Phase 11 evidence verify call and the evidence and plan hash script checks
+1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool; the inline calls are the bounded plumbing the charter allows: the fresh base step's resolver calls (Phase 1, re-validation), the Phase 10 and 11 pushes, the Phase 10 ci-wait call, the Phase 6-8 evidence claim calls, the Phase 11 evidence verify call, the Phase 1 UI design read, the Phase 5b cleanup and the evidence and plan hash script checks
 2. **Honest reporting** - Display agent outputs directly
 3. **Loop limits** - Max 2 validation retries, max 2 alignment fix iterations, max 2 QA retries before escalating to user; the CI gate allows at most 3 waits and 2 fixes
 4. **CI awareness** - CI status is checked before merge; test-plan evidence (Phase 11) is recorded under every strategy
