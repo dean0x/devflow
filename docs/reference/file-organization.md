@@ -230,7 +230,7 @@ The build splits prompts on four axes: curation, compliance, tdd and design. `VA
 | TDD | `<!-- tdd:on -->`, `<!-- tdd:off -->`, `<!-- tdd:end -->` |
 | Design | `<!-- design:on -->`, `<!-- design:end -->` |
 
-An `on` arm stays only in variants with its axis on. An `off` arm stays only in variants with its axis off. Design has no `off` arm. One axis can nest inside an arm of another axis, but their markers must not overlap. A tdd or design marker in a reference module or a workflow folder file causes a build error.
+An `on` arm stays only in variants with its axis on. An `off` arm stays only in variants with its axis off. Design has no `off` arm. One axis can nest inside an arm of another axis, but their markers must not overlap. A tdd or design marker in a reference module or a workflow folder file causes a build error. Workflow folders have no tdd or design arms, so the build writes them only under tdd-on and design-on keys.
 
 `scripts/build-mds.ts` writes the all-on prompt to `dist/commands/` or `dist/agents/`. It writes one off variant for each non-empty subset of the host's arms. The tree name joins the off axes in table order and adds `-off`. An axis with no arm does not affect the file that the host uses. The off trees are siblings. The build removes stale files from each tree separately.
 
