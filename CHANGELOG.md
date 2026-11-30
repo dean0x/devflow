@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Opt-in UI design check** ([#819](https://github.com/dean0x/devflow/issues/819)). Run `devflow design --enable` to check the requested screens against local UI design files during `/implement`. The check is off by default.
+
+### Changed
+
+- The installer requires the exact prompt variants for the machine's switches before it writes any files.
+
 ---
 
 ## [3.21.2] - 2026-11-30

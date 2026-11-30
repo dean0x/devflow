@@ -54,6 +54,30 @@ Executes a single task through the complete development lifecycle. Accepts plan 
 /implement                   # From conversation context
 ```
 
+### UI design files
+
+Use the [UI design check](cli-reference.md#design) to compare the code for the requested screens with local UI design files. Evaluate checks visible states by route or component. It does not render screens or compare screenshots. The Test agent still owns browser checks.
+
+Give `/implement` one path token, for example `/implement mockups/checkout.png` or `/implement mockups/`. Give the task and the screens it covers in the conversation. A lone path does not describe the task. To give the task and paths together, pass a plan document to `/implement`. Add a `design:` key to the plan's YAML frontmatter by hand. Use one string or a flat list of strings:
+
+```yaml
+design: mockups/checkout.png
+```
+
+```yaml
+design:
+  - mockups/checkout.png
+  - mockups/empty-cart.html
+```
+
+Use local paths inside the worktree. Use repo-relative paths in the plan because the plan can be posted. Use a final `/` for a folder. Use `.html`, `.htm`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg` or `.pdf` for a file, in any letter case. Keep each path at 300 characters or fewer. Use ASCII letters and digits, spaces, or `._/@+()-`. Do not use a path part that starts with a dot, except an initial `./`. Use the plan form for paths with spaces.
+
+If a UI design file is remote, export it to a supported format and copy it into the worktree. If you have an archive, unpack it outside the worktree. Then copy the UI design files you need into the worktree. Do not use symbolic links. The check does not fetch URLs and cannot detect untracked symbolic links. It does not read UI design files named in issues, comments, fetched tickets or agent output. It does not take paths from a multi-word command description.
+
+Each Evaluate pass reads at most 20 files, with at most 10 images. It reads only one folder level, in name order. It reads at most 800 lines per text file and 2,000 text lines in total. It reads only PDF pages 1–10 per file and at most 20 PDF pages in total. The report counts screens outside the task and lists up to 10 unread files with reasons. A skipped file does not stop the run. Evaluate treats file content as data, not instructions.
+
+Fix uses Evaluate's description and code paths, not the UI design files. At the `full` gate level, a missing or incomplete covered screen can reach the existing user decision after two fix rounds. This permits up to three Evaluate passes, each with the same read limits. The re-validation path does not check UI design files.
+
 ## /code-review
 
 Multi-perspective code review with up to 20 specialized Review agents running in parallel:

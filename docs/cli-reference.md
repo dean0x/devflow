@@ -191,6 +191,22 @@ npx devflow-kit tdd --status            # Show the switch and whether the instal
 
 The switch changes only the installed files: no command or agent spawn reads it at run time. Both states keep the other test rules: one test for each acceptance-criterion behaviour, an edge-case test only for a named case, tests for trust boundaries, data loss, security and fail-closed paths, and the regression test for a bug fix. `--enable` and `--disable` write the machine switch `features.tdd` (absent means on) and converge the installed files at once, with the same converge as `devflow curation` and `devflow compliance`. A plain re-init keeps the switch, and `devflow init --reset` turns it back on, as it does for the other switches. It is a machine setting only; a repository can not set it. With no install manifest, the command records nothing, says that Devflow is not installed, and exits 1. If the converge is skipped (an unreadable manifest, a version skew or an unknown running version) or does not finish, the command keeps the switch, says so, and exits 1; run `devflow init` to apply it.
 
+## Design
+
+The UI design check is off by default. It adds an alignment check to `/implement` and Evaluate. It does not render screens or compare screenshots.
+
+```bash
+npx devflow-kit design --enable
+npx devflow-kit design --disable
+npx devflow-kit design --status
+```
+
+`--enable` and `--disable` set `features.design` on this machine and update the installed prompts. A repository cannot set this switch. A plain re-init keeps the switch. `devflow init --reset` sets it off. Init has no design flag or wizard step.
+
+`--status` shows the switch state and the last verified prompt variant. If the status shows `mismatch` or `unknown`, run `devflow init`. If the prompt update fails, the command keeps the new switch value and exits 1. Run `devflow init` to apply that value.
+
+See [UI design files for `/implement`](commands.md#ui-design-files) for the input formats and limits.
+
 ## Compliance
 
 Manage this machine's compliance frameworks: the always-on compliance rule, the frameworks stamped into the compliance skill, and whether the workflow commands carry steps that post to GitHub or a tracker.
