@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
 import { Command } from 'commander';
-import { dirname } from 'path';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
 import { initCommand } from './cli/commands/init.js';
 import { uninstallCommand } from './cli/commands/uninstall.js';
 import { ambientCommand } from './cli/commands/ambient.js';
@@ -23,17 +25,22 @@ import { tddCommand } from './cli/commands/tdd.js';
 import { createDesignCommand } from './cli/commands/design.js';
 import { trackerCommand } from './cli/commands/tracker.js';
 import { gatesCommand } from './cli/commands/gates.js';
-import { readRunningVersion } from './targets/claude-code/curation-install.js';
 
-const packageRoot = dirname(import.meta.dirname);
-const runningVersion = await readRunningVersion(packageRoot);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+const packageRoot = join(__dirname, '..');
+
+// Read version from package.json
+const packageJson = JSON.parse(
+  readFileSync(join(packageRoot, 'package.json'), 'utf-8')
+) as { version: string };
 
 const program = new Command();
 
 program
   .name('devflow')
   .description('Agentic Development Toolkit for Claude Code\n\nEnhance your AI-assisted development with intelligent commands and workflows.')
-  .version(runningVersion ?? 'unknown', '-v, --version', 'Display version number')
+  .version(packageJson.version, '-v, --version', 'Display version number')
   .helpOption('-h, --help', 'Display help information')
   .addHelpText('after', '\nExamples:\n  $ devflow init                       Install all Devflow plugins\n  $ devflow init --plugin=implement    Install specific plugin\n  $ devflow init --plugin=implement,code-review  Install multiple plugins\n  $ devflow ambient --enable           Enable always-on ambient mode\n  $ devflow memory --status            Check working memory state\n  $ devflow hud --status               Show current HUD config\n  $ devflow security --status          Check security deny list state\n  $ devflow security --disable         Remove the security deny list\n  $ devflow safe-delete --status       Check safe-delete shell function state\n  $ devflow safe-delete --enable       Install safe-delete shell function\n  $ devflow uninstall                  Remove Devflow from Claude Code\n  $ devflow --version                  Show version\n  $ devflow --help                     Show help\n\nDocumentation:\n  https://github.com/dean0x/devflow#readme');
 
