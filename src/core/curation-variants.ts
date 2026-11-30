@@ -825,9 +825,8 @@ export function parseVariantManifest(text: string): Result<readonly VariantManif
 }
 
 /**
- * The axes that existed before any later axis was added. A variant manifest or an install
- * record written before a later axis existed has no entry for it; these axes stay required
- * in both. An absent later axis reads as no arm in the manifest and as on in the record.
+ * A build manifest must name both original axes. An absent later axis means that the host
+ * has no arm on that axis. The install record uses its own per-axis defaults.
  */
 export const ORIGINAL_AXES: readonly VariantAxis[] = ['curation', 'compliance'];
 

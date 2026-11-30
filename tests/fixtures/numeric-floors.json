@@ -1394,7 +1394,7 @@
       "pattern": "['evaluate', 'design-off', 4_216],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The compiled Evaluate agent body, dist/design-off/agents/evaluate.md, in bytes. The host has one build. Every turn of every Evaluate spawn reads it (sonnet, one spawn per /implement alignment pass). Added by #718 (lean other targets) at 4,234, after the cut from 4,672. Lowered by #706 (lean descriptions, the rest) to 4217. Lowered from 4217 to 4216 by #774 (pass file paths), the measured size with no headroom. The cuts that paid for the plan-file input line and its BLOCKED clause were 1 byte larger than that text."
+      "description": "The size of the design-off Evaluate body, dist/design-off/agents/evaluate.md, in bytes. Every turn of every Evaluate spawn reads it (sonnet, one spawn per /implement alignment pass). Added by #718 (lean other targets) at 4,234, after the cut from 4,672. Lowered by #706 (lean descriptions, the rest) to 4217. Lowered from 4217 to 4216 by #774 (pass file paths), the measured size with no headroom. The cuts that paid for the plan-file input line and its BLOCKED clause were 1 byte larger than that text."
     },
     {
       "id": "debug-agent-body-max",
