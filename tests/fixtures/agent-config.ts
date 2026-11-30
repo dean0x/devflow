@@ -14,8 +14,8 @@
  * One table instead of one copy per file is what lets a shipped tier change be
  * an edit to a row, with the frontmatter line it describes, and nothing else.
  *
- * D-OMIT-CLAUDEMD-SET: thirteen agents ship `omitClaudeMd: true`: Validate, Git, Triage,
- * Evaluate, Test, Research, Knowledge, Tracker, Curate, Skim, Synthesize, Explore and Plan.
+ * D-OMIT-CLAUDEMD-SET: fourteen agents ship `omitClaudeMd: true`: Validate, Git, Triage,
+ * Evaluate, Fidelity, Test, Research, Knowledge, Tracker, Curate, Skim, Synthesize, Explore and Plan.
  * Code, Harden and Polish keep CLAUDE.md, because they write or rewrite code to the
  * project's conventions; Review, Design and Debug are not in the set. A live probe (Claude Code 2.1.296) found that the flag drops BOTH the CLAUDE.md files and
  * `~/.claude/rules/**`, where devflow installs its rules (`~/.claude/rules/devflow/*.md`):
@@ -333,6 +333,18 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write'] },
     omitClaudeMd: true,
     skills: ['worktree-support', 'apply-feature-knowledge'],
+    digest: ['context-economy', 'untrusted-input'],
+  },
+  /**
+   * Fidelity checks that every screen of a UI design was built. It runs no command, so it has no
+   * Bash; Write is only for its report-cap temp file.
+   */
+  fidelity: {
+    model: 'sonnet',
+    effort: 'medium',
+    policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Write'] },
+    omitClaudeMd: true,
+    skills: ['worktree-support'],
     digest: ['context-economy', 'untrusted-input'],
   },
   design: {

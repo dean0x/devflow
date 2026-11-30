@@ -83,6 +83,7 @@ export const RELEASED_SHIPPED_NAMES: ReleasedShippedNames = Object.freeze({
     'diagnose',
     'evaluate',
     'explore',
+    'fidelity', // merged after 3.20.0; not yet in a release
     'fix',
     'get-issue',
     'git',

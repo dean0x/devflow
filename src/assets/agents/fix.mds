@@ -81,7 +81,7 @@ You receive from orchestrator:
 
 ## Mode: alignment-fix
 
-**Inputs:** `MISALIGNMENTS` (intent or plan misalignments from the Evaluate agent)
+**Inputs:** `MISALIGNMENTS` (intent or plan misalignments from the Evaluate or Fidelity agent)
 
 **Protocol:**
 1. Fix only what is listed in `MISALIGNMENTS` — no scope expansion

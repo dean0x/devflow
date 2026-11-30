@@ -60,6 +60,7 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   harden: ['`### Status` line'],
   polish: ['completion status', 'commits'],
   evaluate: ['`### Status` line', '`### Misalignments Found`'],
+  fidelity: ['`### Status` line', '`### Misalignments Found`'],
   design: ['`## Findings` list'],
   // D-DESIGN-VARIANTS: Architect shares Design's Output section from one partial, so it names the same exempt field.
   architect: ['`## Findings` list'],
@@ -161,8 +162,8 @@ function collectCapDefects(name: string, content: string): string[] {
 const roster = rosterOf(DEVFLOW_PLUGINS)
 
 describe('D-REPORT-CAP: the report cap on the roster', () => {
-  it('derives a roster of at least 20 agents from DEVFLOW_PLUGINS', () => {
-    expect(roster.length).toBeGreaterThanOrEqual(20)
+  it('derives a roster of at least 21 agents from DEVFLOW_PLUGINS', () => {
+    expect(roster.length).toBeGreaterThanOrEqual(21)
     expect(Object.keys(EXEMPT_MARKERS).sort(), 'every roster agent has an exempt-field record').toEqual([...roster].sort())
   })
 

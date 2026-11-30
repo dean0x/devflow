@@ -194,7 +194,7 @@ const IMPLEMENT: LevelSpec = {
   refFile: 'implement-levels.md',
   title: '# Implement: phases by gate level',
   closed: [['4', 'Self-Review']],
-  protectedPhases: ['1', '2', '3', '5', '6', '7', '8', '9', '10', '11', '12'],
+  protectedPhases: ['1', '2', '3', '5', '5b', '6', '7', '8', '9', '10', '11', '12'],
   intro: "The command reads this file only at `lean`. A row's `lean` cell sets its phase, and its `standard` cell is `-`. A phase with no row runs as written, and a table with no rows is well-formed.",
   grammar: [
     '- **Phase:** `4 Self-Review`: the number and the text after `### Phase 4: ` in the command. Any other phase is malformed.',

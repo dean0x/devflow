@@ -404,7 +404,7 @@ describe('the alignment-fix Protocol is its two lines, with no re-run of Evaluat
 const CODE_BODY_MAX_BYTES = 9_742
 
 /** The compiled Fix agent body, in bytes. Registered as `fix-body-max`. */
-const FIX_BODY_MAX_BYTES = 7_351
+const FIX_BODY_MAX_BYTES = 7_363
 
 /** The compiled Refactor agent body, in bytes. Registered as `refactor-body-max`. */
 const REFACTOR_BODY_MAX_BYTES = 6_037
