@@ -325,7 +325,7 @@ Use AskUserQuestion to present:
 
 1. **Implementation Plan Summary**
    - Execution strategy
-   - Key implementation steps with files, and the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report for that line alone first; still none ⇒ stop and make no artifact
+   - Key implementation steps with files, and the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report and the Phase 10 forecast instruction, for that line alone, first; still none ⇒ stop and make no artifact
    - Test strategy — the test plan as TP lines (shape below)
 
 2. **Design Review Findings**
@@ -425,9 +425,11 @@ node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp <that file>; echo "ex
 
 `exit=0` passes. On any other result, correct the lines once — the script names the failing line and its code on stderr — and check again. Still failing ⇒ keep the section as it stands and say so in the report: `/implement` re-checks it before any Code spawn.
 
+Then place the whole artifact text in a fresh temp file and run `node "$HOME/.devflow/scripts/plan-files.cjs" forecast <that file>; echo "exit=$?"`. `exit=0` passes; else correct what the reason names, once, and run it again. Still refused ⇒ stop, make no artifact, and report the script's reason.
+
 Stop on `'` or a control character in the artifact path. Check it first: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim design && node "$HOME/.devflow/scripts/plan-files.cjs" check '{the artifact path}'); echo "exit=$?"`. When the check refuses because a file stands at the path, give the stamp seconds (`YYYY-MM-DD_HHMMSS`) and check once more. Only an `OK=` line with `exit=0` lets the next step run; else stop, make no artifact, and report the script's reason.
 
-**Write the artifact now** — frontmatter `issue: {ISSUE_ID}` if an issue is already known, else `issue: pending`. Then run `node "$HOME/.devflow/scripts/plan-files.cjs" forecast '{the artifact path}'; echo "exit=$?"`. `exit=0` passes; else correct the line once and run it again. Still refused ⇒ stop and report the script's reason.
+**Write the artifact now**, with the checked text — frontmatter `issue: {ISSUE_ID}` if an issue is already known, else `issue: pending`.
 
 {{evidence_policy()}}
 <!-- compliance:off -->

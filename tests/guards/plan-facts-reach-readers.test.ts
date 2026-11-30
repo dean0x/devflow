@@ -16,7 +16,7 @@
  *     the same literal and the reading rule, and no earlier phase and no level reference mentions it.
  *     The planning synthesis template copies the steps report's line unchanged, or gives none.
  *     The line is required: Gate 2 asks one more Plan agent for a missing line and stops without it, and
- *     `plan-files.cjs forecast` checks the written artifact (its own suite: tests/evidence-policy/plan-files.test.ts).
+ *     `plan-files.cjs forecast` checks the artifact text before the write (its own suite: tests/evidence-policy/plan-files.test.ts).
  *     The implement command takes the plan document's Implementation Plan without that line, and its Code
  *     spawns take EXECUTION_PLAN as their setup context, never the whole document, so no agent reads the
  *     forecast as a limit.
@@ -57,10 +57,11 @@ function seed(text: string, from: string, to: string): string {
 const FORECAST_FACTS: ReadonlyArray<readonly [string, string]> = [
   ['the Phase 10 instruction does not ask the agent that reports the steps for one plain Size forecast line right after them, in the message', 'Ask the agent that reports the steps for one plain line right after them, in the message (no bullet, bold or backticks):'],
   ['the Phase 10 instruction lets a step be dropped or shrunk to fit the Size forecast', 'Never drop or shrink a step to fit it'],
-  ['Gate 2 shows a Size forecast line that does not fit the shape, or goes on without one', "the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report for that line alone first; still none ⇒ stop and make no artifact"],
+  ['Gate 2 shows a Size forecast line that does not fit the shape, or goes on without one', "the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report and the Phase 10 forecast instruction, for that line alone, first; still none ⇒ stop and make no artifact"],
   ['the artifact may keep a stale Size forecast line after a Revise', "the one Size forecast line Gate 2 showed (the latest Plan run's)"],
   ['the artifact may keep a second Size forecast line, or none', 'unchanged, and no other copy\n'],
-  ['the written artifact is not checked for its Size forecast line, or a refused artifact goes on', `node "$HOME/.devflow/scripts/plan-files.cjs" forecast '{the artifact path}'; echo "exit=$?"\`. \`exit=0\` passes; else correct the line once and run it again. Still refused ⇒ stop and report the script's reason.`],
+  ['the artifact text is not checked for its Size forecast line before the write, or a refused text is written', `Then place the whole artifact text in a fresh temp file and run \`node "$HOME/.devflow/scripts/plan-files.cjs" forecast <that file>; echo "exit=$?"\`. \`exit=0\` passes; else correct what the reason names, once, and run it again. Still refused ⇒ stop, make no artifact, and report the script's reason.`],
+  ['the artifact is not written with the text the forecast check passed', '**Write the artifact now**, with the checked text'],
   ['the run report does not show the Size forecast line', '- Size forecast line\n'],
 ]
 

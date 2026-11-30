@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`/plan` requires the Size forecast line in every design artifact.** When the steps report has no line in the `Size forecast: files a-b, added a-b, removed a-b, commits a-b` shape, `/plan` asks one more Plan agent for it. Without a line, `/plan` stops and writes no artifact. After the write, the new `plan-files.cjs forecast <file>` check refuses an artifact whose Implementation Plan section does not end with exactly one line in that shape. `/implement` reads older artifacts as before.
+- **`/plan` requires the Size forecast line in every design artifact.** When the steps report has no line in the `Size forecast: files a-b, added a-b, removed a-b, commits a-b` shape, `/plan` asks one more Plan agent for it. Without a line, `/plan` stops and writes no artifact. Before the write, the new `plan-files.cjs forecast <file>` check refuses artifact text whose Implementation Plan section does not end with exactly one line in that shape. `/implement` reads older artifacts as before.
 
 ---
 

@@ -794,6 +794,8 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['CRLF line ends', artifact(LINE, '\r\n')],
       ['zero ranges', artifact('Size forecast: files 0-0, added 0-0, removed 0-0, commits 0-0')],
       ['the section last in the file', `## Implementation Plan\n\n1. Step\n\n${LINE}\n`],
+      ['a numbered heading', artifact(LINE).replace('## Implementation Plan', '## 3. Implementation Plan')],
+      ['a fenced example that holds a heading and a forecast line', artifact(`\`\`\`markdown\n## Notes\n${LINE}\n\`\`\`\n\n${LINE}`)],
     ])('accepts an artifact whose Implementation Plan ends with the line (%s)', (_label, text) => {
       const file = writeArtifact(text);
       const r = run(['forecast', file], outside);
@@ -816,6 +818,8 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['a missing range', artifact('Size forecast: files 3-5, added 120-200, removed 0-30'), 'the Size forecast line does not fit its shape'],
       ['the template placeholders', artifact('Size forecast: files a-b, added a-b, removed a-b, commits a-b'), 'the Size forecast line does not fit its shape'],
       ['a number of ten digits', artifact('Size forecast: files 3-5, added 120-2000000000, removed 0-30, commits 2-3'), 'the Size forecast line does not fit its shape'],
+      ['the line only inside a code fence', artifact(`~~~\n${LINE}\n~~~`), 'the file has 0 Size forecast lines, expected 1'],
+      ['a code fence after the line', artifact(`${LINE}\n\n\`\`\`\nexample\n\`\`\``), 'the Size forecast line is not the last line of the Implementation Plan section'],
       ['a low above its high', artifact('Size forecast: files 3-5, added 200-120, removed 0-30, commits 2-3'), 'a Size forecast range has its low above its high'],
     ])('refuses an artifact with %s', (_label, text, reason) => {
       const r = run(['forecast', writeArtifact(text)], outside);

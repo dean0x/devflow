@@ -64,9 +64,10 @@
 // file with no link followed and no wait on a FIFO, checked again by fstat
 // (readBoundedRegularFile of lib/project-config.cjs), so the file hashed is the file checked.
 //
-// `forecast` reads the file as `hash` does. It refuses the file unless: it has exactly one
-// `## Implementation Plan` heading; exactly one line starts with `Size forecast:`; that line is
-// the last non-blank line before the next `## ` heading (or the end of the file); and it is
+// `forecast` reads the file as `hash` does. Lines inside code fences do not count. It refuses
+// the file unless: it has exactly one `## Implementation Plan` heading (`## 3. Implementation
+// Plan` also counts); exactly one line starts with `Size forecast:`; that line is the last
+// non-blank line before the next `## ` heading (or the end of the file); and it is
 // `Size forecast: files a-b, added a-b, removed a-b, commits a-b` with whole numbers, a <= b.
 //
 // Fail closed: on any failure stdout stays empty, stderr holds one reason line and the exit
@@ -156,8 +157,14 @@ const DESIGN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.[0-9]{4}-[0-9]{2}-[0-
 /** The grammar of a successful answer: one line, an absolute path or a digest, no control character. */
 const OUTPUT_RE = /^(?:(?:RUN_DIR|DIR|OK)=\/[^\x00-\x1f\x7f]*|SHA256=[0-9a-f]{64})$/;
 
-/** The heading of the design file section that ends with the Size forecast line. */
-const IMPLEMENTATION_PLAN_HEADING = '## Implementation Plan';
+/** The heading of the design file section that ends with the Size forecast line, with or without its list number. */
+const IMPLEMENTATION_PLAN_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Implementation Plan[ \t]*$/;
+
+/** A line that opens or closes a code fence. */
+const FENCE_RE = /^ {0,3}(?:```|~~~)/;
+
+/** What a fenced line counts as: content that is neither blank, a heading nor a forecast line. */
+const FENCED_LINE = '(fenced)';
 
 /** The start of a Size forecast line, and the whole line: four ranges of whole numbers. */
 const FORECAST_PREFIX = 'Size forecast:';
@@ -449,9 +456,15 @@ function hash(file) {
  * @returns {string | null}
  */
 function forecastDefect(text) {
-  const lines = text.split(/\r?\n/);
-  const headings = lines.flatMap((l, i) => (l.trimEnd() === IMPLEMENTATION_PLAN_HEADING ? [i] : []));
-  if (headings.length !== 1) return 'the file has ' + headings.length + ' "' + IMPLEMENTATION_PLAN_HEADING + '" headings, expected 1';
+  // A fence line and a line inside a fence are content, but never a heading or a forecast line.
+  let fenced = false;
+  const lines = text.split(/\r?\n/).map(l => {
+    const fence = FENCE_RE.test(l);
+    if (fence) fenced = !fenced;
+    return fence || fenced ? FENCED_LINE : l;
+  });
+  const headings = lines.flatMap((l, i) => (IMPLEMENTATION_PLAN_HEADING_RE.test(l) ? [i] : []));
+  if (headings.length !== 1) return 'the file has ' + headings.length + ' "## Implementation Plan" headings, expected 1';
   const forecasts = lines.filter(l => l.trimStart().startsWith(FORECAST_PREFIX));
   if (forecasts.length !== 1) return 'the file has ' + forecasts.length + ' Size forecast lines, expected 1';
   const start = headings[0] + 1;
