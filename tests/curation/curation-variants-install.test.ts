@@ -306,7 +306,7 @@ describe('installViaFileCopy honours the curation switch', () => {
     await install(false);
 
     expect(await exists(path.join(curationOffDir('agents', ROOT), 'evaluate.md'))).toBe(false);
-    expect(await read(installedAgent('evaluate'))).toBe(await real('src', 'assets', 'agents', 'evaluate.md'));
+    expect(await read(installedAgent('evaluate'))).toBe(await real('dist', 'agents', 'evaluate.md'));
   });
 
   it('a full install with curation off removes a skill copy a curation-on install left behind', async () => {

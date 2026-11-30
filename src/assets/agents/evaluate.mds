@@ -1,4 +1,7 @@
 ---
+output-dir: dist/agents
+---
+---
 name: Evaluate
 description: Checks the implementation against the original request and plan (missed requirements, scope creep, intent drift). Reports misalignments for the Fix agent.
 model: sonnet

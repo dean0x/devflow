@@ -15,8 +15,9 @@ import { resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
 type Build = 'on' | 'off'
 
 /**
- * [agent, curation build, ceiling of its compiled body in bytes]. `on` is the default build, which is the source
- * itself for a hand-authored agent. Each row's text is the pattern its numeric-floors.json entry pins.
+ * [agent, curation build, ceiling of its shipped file in bytes]. `on` is the default build.
+ * It reads the compiled file for a generator host, such as Evaluate, and the source file for a hand-authored agent.
+ * Each row's text is the pattern its numeric-floors.json entry pins.
  */
 const AGENT_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['research', 'on', 5_218],
