@@ -1965,7 +1965,7 @@ describe('tdd feature field', () => {
     }
   });
 
-  it.each([undefined, false, true, 'true', null])('reads design %j as on only for boolean true without a heal', async (design) => {
+  it.each([undefined, null, 'true', 'false', 1, 0, {}, false, true])('reads design %j as on only for boolean true without a heal', async (design) => {
     const manifest = current();
     await writeRaw({ ...manifest, features: { ...manifest.features, design } });
     const before = await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8');

@@ -1555,6 +1555,11 @@ describe('the machine switches value', () => {
     });
   });
 
+  it.each([undefined, null, 'true', 'false', 1, 0, {}, false, true])('selects the design variant only for boolean true (stored %j)', design => {
+    const features = { curation: true, compliance: { enabled: true }, tdd: true, design: design as boolean };
+    expect(machineSwitches(features).design).toBe(design === true);
+  });
+
   it('has one entry per axis, and ALL_SWITCHES_ON is every one of them on and cannot be changed', () => {
     expect(Object.keys(machineSwitches({ curation: true, compliance: { enabled: true }, tdd: true, design: true })).sort()).toEqual([...VARIANT_AXES].sort());
     expect(ALL_SWITCHES_ON).toEqual(perAxis(() => true));
