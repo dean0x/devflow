@@ -88,6 +88,16 @@ describe('readDesignStatus', () => {
 });
 
 describe('applyDesignChange', () => {
+  it('refuses on a machine without devflow and writes nothing', async () => {
+    await fs.mkdir(claudeDir);
+
+    expect(await change(false)).toEqual({
+      ok: false,
+      error: ['Devflow is not installed on this machine. Run `devflow init` first.'],
+    });
+    expect(await fs.readdir(home, { recursive: true })).toEqual(['.claude']);
+  });
+
   it.each([true, false])('converges both prompts and the install record for design=%s', async (enabled) => {
     await write(packageFile(), JSON.stringify({ version: VERSION }));
     await seedManifest(!enabled, { ...RECORD, design: !enabled });
