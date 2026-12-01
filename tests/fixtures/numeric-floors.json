@@ -886,11 +886,11 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 43650,
-      "pattern": "['implement', 'on-design-on', 43_650]",
+      "ceiling": 43969,
+      "pattern": "['implement', 'on-design-on', 43_969]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "New for #819: no prior ceiling for dist/commands/implement.md with design on; 43650 bytes, measured with the UI design instructions. The design-off ceiling remains 42418 bytes."
+      "description": "For #819 the ceiling moves from 43650 to 43969 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 42418 bytes."
     },
     {
       "id": "command-implement-max",
@@ -902,11 +902,11 @@
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 41788,
-      "pattern": "['implement', 'off-design-on', 41_788]",
+      "ceiling": 42107,
+      "pattern": "['implement', 'off-design-on', 42_107]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "New for #819: no prior ceiling for dist/curation-off/commands/implement.md with design on; 41788 bytes, measured with the UI design instructions. The design-off ceiling remains 40556 bytes."
+      "description": "For #819 the ceiling moves from 41788 to 42107 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 40556 bytes."
     },
     {
       "id": "command-implement-curation-off-max",
@@ -1030,11 +1030,11 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 45590,
-      "pattern": "['implement', 'compliance-off-design-on', 45_590]",
+      "ceiling": 45909,
+      "pattern": "['implement', 'compliance-off-design-on', 45_909]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "New for #819: no prior ceiling for dist/compliance-off/commands/implement.md with design on; 45590 bytes, measured with the UI design instructions. The design-off ceiling remains 44358 bytes."
+      "description": "For #819 the ceiling moves from 45590 to 45909 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 44358 bytes."
     },
     {
       "id": "command-implement-compliance-off-max",
@@ -1046,11 +1046,11 @@
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 43728,
-      "pattern": "['implement', 'both-off-design-on', 43_728]",
+      "ceiling": 44047,
+      "pattern": "['implement', 'both-off-design-on', 44_047]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "New for #819: no prior ceiling for dist/curation-compliance-off/commands/implement.md with design on; 43728 bytes, measured with the UI design instructions. The design-off ceiling remains 42496 bytes."
+      "description": "For #819 the ceiling moves from 43728 to 44047 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 42496 bytes."
     },
     {
       "id": "command-implement-both-off-max",
@@ -1382,11 +1382,11 @@
     },
     {
       "id": "evaluate-body-design-on-max",
-      "ceiling": 5682,
-      "pattern": "['evaluate', 'design-on', 5_682]",
+      "ceiling": 6019,
+      "pattern": "['evaluate', 'design-on', 6_019]",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The size of dist/agents/evaluate.md with design on. For #819 the ceiling went from 5709 to 5684 bytes for the link check. It now drops from 5684 to 5682 bytes. The check uses the worktree root and precedes folder and file access."
+      "description": "For #819 the ceiling moves from 5682 to 6019 measured bytes. The prompt names the read root, checks both the index and worktree, and adds character caps and bounded text parts."
     },
     {
       "id": "evaluate-body-max",

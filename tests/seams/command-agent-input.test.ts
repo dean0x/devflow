@@ -892,7 +892,7 @@ describe('/implement to Evaluate input seam', () => {
       const keys = declaredKeys(agent?.text ?? '')
       const fences = parseFences(text).filter(fence => isAgentBlock(fence, 'Evaluate'))
       expect(fences, label).toHaveLength(1)
-      expect(keys, label).toHaveLength(off ? 5 : 6)
+      expect(keys, label).toHaveLength(off ? 5 : 7)
       expect(passedKeys(fences[0]), label).toEqual(keys)
       expect(passedKeys(fences[0].replace(/^FEATURE_KNOWLEDGE: .*$/m, '')), label).not.toEqual(keys)
     }
