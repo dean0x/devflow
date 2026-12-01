@@ -25,6 +25,7 @@ Use `--recommended` or `--advanced` flags for non-interactive setup.
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
 | `--proxy` / `--no-proxy` | Enable/disable external model routing — GPT models via OpenAI/Codex subscription (default: off; Advanced-only, requires Codex auth) |
 | `--behavior` / `--no-behavior` | Enable/disable the opt-in behavior rule — agents reply in ASD-STE100 Simplified Technical English (default: off; asked in the Advanced wizard only; a re-init keeps the recorded value) |
+| `--design` / `--no-design` | Enable/disable the opt-in [UI design check](#design) in `/implement` (default: off; asked in the Advanced wizard only; a re-init keeps the recorded value; `--reset` sets it off) |
 | `--compliance <list>` / `--no-compliance` | Enable compliance with comma-separated framework IDs (e.g., `gdpr,hipaa`) and install the steps that post evidence and summaries to GitHub or a tracker / disable it, removing the rule and every posting step and reference and preserving frameworks (default: off; bypasses the wizard entirely when passed) |
 | `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
 | `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Suppresses the gate level wizard question on both init paths. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
@@ -201,7 +202,7 @@ npx devflow-kit design --disable
 npx devflow-kit design --status
 ```
 
-`--enable` and `--disable` set `features.design` on this machine and update the installed prompts. A repository cannot set this switch. A plain re-init keeps the switch. `devflow init --reset` sets it off. Init has no design flag or wizard step.
+`--enable` and `--disable` set `features.design` on this machine and update the installed prompts. A repository cannot set this switch. `devflow init --design` and `--no-design` set the same switch, and the Advanced wizard asks for it. A plain re-init and the Recommended path keep the switch. A fresh install and `devflow init --reset` set it off.
 
 `--status` shows the switch state and the last verified prompt variant. If the status shows `mismatch` or `unknown`, run `devflow init`. If the prompt update fails, the command keeps the new switch value and exits 1. Run `devflow init` to apply that value.
 
