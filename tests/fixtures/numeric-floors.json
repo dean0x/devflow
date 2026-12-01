@@ -886,11 +886,11 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 45186,
-      "pattern": "['implement', 'on-design-on', 45_186]",
+      "ceiling": 45256,
+      "pattern": "['implement', 'on-design-on', 45_256]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 43969 to 43854 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42418 bytes. For the claude.ai artifact link input the ceiling rises from 43854 to 45142 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 42418 bytes. It then rises from 45142 to 45186 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder."
+      "description": "For #819 the ceiling falls from 43969 to 43854 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42418 bytes. For the claude.ai artifact link input the ceiling rises from 43854 to 45142 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 42418 bytes. It then rises from 45142 to 45186 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder. It then rises from 45186 to 45256 measured bytes: when a Design artifact's file list has `project/canvas.json`, /implement takes only files under `project/`, so the artifact's root viewer page no longer takes a file slot."
     },
     {
       "id": "command-implement-max",
@@ -902,11 +902,11 @@
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 43324,
-      "pattern": "['implement', 'off-design-on', 43_324]",
+      "ceiling": 43394,
+      "pattern": "['implement', 'off-design-on', 43_394]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 42107 to 41992 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 40556 bytes. For the claude.ai artifact link input the ceiling rises from 41992 to 43280 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 40556 bytes. It then rises from 43280 to 43324 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder."
+      "description": "For #819 the ceiling falls from 42107 to 41992 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 40556 bytes. For the claude.ai artifact link input the ceiling rises from 41992 to 43280 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 40556 bytes. It then rises from 43280 to 43324 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder. It then rises from 43324 to 43394 measured bytes: when a Design artifact's file list has `project/canvas.json`, /implement takes only files under `project/`, so the artifact's root viewer page no longer takes a file slot."
     },
     {
       "id": "command-implement-curation-off-max",
@@ -1030,11 +1030,11 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 47126,
-      "pattern": "['implement', 'compliance-off-design-on', 47_126]",
+      "ceiling": 47196,
+      "pattern": "['implement', 'compliance-off-design-on', 47_196]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 45909 to 45794 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 44358 bytes. For the claude.ai artifact link input the ceiling rises from 45794 to 47082 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 44358 bytes. It then rises from 47082 to 47126 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder."
+      "description": "For #819 the ceiling falls from 45909 to 45794 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 44358 bytes. For the claude.ai artifact link input the ceiling rises from 45794 to 47082 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 44358 bytes. It then rises from 47082 to 47126 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder. It then rises from 47126 to 47196 measured bytes: when a Design artifact's file list has `project/canvas.json`, /implement takes only files under `project/`, so the artifact's root viewer page no longer takes a file slot."
     },
     {
       "id": "command-implement-compliance-off-max",
@@ -1046,11 +1046,11 @@
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 45264,
-      "pattern": "['implement', 'both-off-design-on', 45_264]",
+      "ceiling": 45334,
+      "pattern": "['implement', 'both-off-design-on', 45_334]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 44047 to 43932 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42496 bytes. For the claude.ai artifact link input the ceiling rises from 43932 to 45220 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 42496 bytes. It then rises from 45220 to 45264 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder."
+      "description": "For #819 the ceiling falls from 44047 to 43932 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42496 bytes. For the claude.ai artifact link input the ceiling rises from 43932 to 45220 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 42496 bytes. It then rises from 45220 to 45264 measured bytes: Glob, like ripgrep, skips git-ignored files, so /implement lists each copied artifact file in `DESIGN_FILES` instead of the folder. It then rises from 45264 to 45334 measured bytes: when a Design artifact's file list has `project/canvas.json`, /implement takes only files under `project/`, so the artifact's root viewer page no longer takes a file slot."
     },
     {
       "id": "command-implement-both-off-max",
