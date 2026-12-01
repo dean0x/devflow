@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.22.0] - 2026-12-01
+
 ### Added
 
-- **Opt-in UI design check** ([#819](https://github.com/dean0x/devflow/issues/819)). Run `devflow design --enable` to check the requested screens against local UI design files during `/implement`. The check is off by default.
+- **Opt-in UI design check** ([#819](https://github.com/dean0x/devflow/issues/819)). Run `devflow design --enable` to check the requested screens against local UI design files during `/implement`. The check is off by default. Thanks to Yariv H for the idea ([#816](https://github.com/dean0x/devflow/issues/816)).
 
 ### Changed
 
@@ -2650,7 +2654,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.21.2...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.22.0...HEAD
+[3.22.0]: https://github.com/dean0x/devflow/compare/v3.21.2...v3.22.0
 [3.21.2]: https://github.com/dean0x/devflow/compare/v3.21.1...v3.21.2
 [3.21.1]: https://github.com/dean0x/devflow/compare/v3.21.0...v3.21.1
 [3.21.0]: https://github.com/dean0x/devflow/compare/v3.20.0...v3.21.0
