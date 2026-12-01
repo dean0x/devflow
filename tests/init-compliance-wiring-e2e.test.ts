@@ -12,6 +12,7 @@ import * as path from 'path';
 import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { stagePackage, type StagedPackage } from './helpers/staged-package.js';
 import { VARIANT_MANIFEST_REL_PATH } from '../src/core/curation-variants.js';
+import { writeManifest } from '../src/core/manifest.js';
 
 // The repository build must be current before it is copied.
 requireBuiltCli();
@@ -48,12 +49,10 @@ afterEach(async () => {
 
 async function seedDesignOn(): Promise<void> {
   const manifest = makeManifest();
-  const devflowDir = path.join(home, '.devflow');
-  await fs.mkdir(devflowDir);
-  await fs.writeFile(path.join(devflowDir, 'manifest.json'), JSON.stringify({
+  await writeManifest(path.join(home, '.devflow'), {
     ...manifest,
     features: { ...manifest.features, design: true },
-  }));
+  });
 }
 
 function runStagedInit(...flags: string[]): { status: number | null; out: string } {
@@ -72,13 +71,17 @@ describe('init passes the settled prompt switches to the installer', () => {
     { off: 'compliance', designOn: true, flags: ['--curation', '--no-compliance'] },
     { off: 'curation and design', designOn: false, flags: ['--no-curation', '--compliance', 'gdpr'] },
   ])('refuses an install with $off off and no variant manifest', async ({ designOn, flags }) => {
+    const manifestPath = path.join(home, '.devflow', 'manifest.json');
     if (designOn) await seedDesignOn();
+    const manifestBefore = designOn ? await fs.readFile(manifestPath) : undefined;
     const run = runStagedInit(...flags);
 
     expect(run.status, run.out).toBe(1);
     expect(run.out, 'the refusal names the missing manifest').toContain(VARIANT_MANIFEST_REL_PATH);
     expect(existsSync(path.join(home, '.claude', 'commands', 'devflow')), 'no command was written').toBe(false);
     expect(existsSync(path.join(home, '.claude', 'agents', 'devflow')), 'no agent was written').toBe(false);
+    const manifestAfter = existsSync(manifestPath) ? await fs.readFile(manifestPath) : undefined;
+    expect(manifestAfter, 'refused init does not create or change the manifest').toEqual(manifestBefore);
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('installs without a variant manifest when all four axes are on', async () => {
