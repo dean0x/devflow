@@ -241,9 +241,9 @@ describe('rule 1: every Code spawn site passes the key', () => {
   it('known-bad probe: no operation is exempt, so a keyless spawn that names the retired pr-create mode is reported', () => {
     const host = 'implement.md'
     const real = requireDistFile(host)
-    const from = '"OPERATION: alignment-fix\n   TASK_ID: {task-id}\n   TASK_DESCRIPTION: Fix alignment issues\n   MISALIGNMENTS: {structured misalignments from Evaluate agent}\n   SCOPE: Fix only the listed misalignments, no other changes\n   DECISIONS_CONTEXT: {decisions_context}\n'
-    expect(real, `the seed anchor must exist in ${host}`).toContain(from)
-    const seeded = real.replace(from, '"OPERATION: pr-create\n   TASK_ID: {task-id}\n   TASK_DESCRIPTION: Fix alignment issues\n')
+    const from = /"OPERATION: alignment-fix(\n[^"]*?)^   DECISIONS_CONTEXT: \{decisions_context\}\n/m
+    expect(real, `the seed anchor must exist in ${host}`).toMatch(from)
+    const seeded = real.replace(from, '"OPERATION: pr-create$1')
     expect(seeded, 'the seed must change the text').not.toBe(real)
     const found = collectKeylessCodeSites([[host, seeded]])
     expect(found).toHaveLength(1)

@@ -23,7 +23,7 @@
  * AND a fresh explicit authorisation. Eleven have been granted and all eleven are
  * spent — see the authorisation log in tests/goldens/github-status-lines.test.ts.
  *
- * `implement-prompt` writes the compiled /implement prompt for the four variant keys
+ * `implement-prompt` writes the compiled /implement prompt for the four design-off variant keys
  * (`implement.md`, `implement-curation-off.md`, `implement-compliance-off.md`,
  * `implement-curation-compliance-off.md`) from the built `dist/` (run `npm run build:mds` first).
  *
@@ -34,7 +34,7 @@
  * only in fixture-only `test(snapshot):` commits.
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { writeFileSync, mkdirSync } from 'fs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
 import { variantOffRelPath } from '../src/core/curation-variants.js'
@@ -76,15 +76,6 @@ const targetArg = positional[0]
 
 // Resolved against ROOT so a relative --out-dir cannot depend on the caller's cwd.
 const destDir = outDirArg ? path.resolve(ROOT, outDirArg) : GOLDENS_DIR
-
-/** The compiled command `dist/commands/<name>`, or null when the build has not written it. */
-function readDistCommand(name: string): string | null {
-  try {
-    return readFileSync(path.join(ROOT, 'dist', 'commands', name), 'utf-8')
-  } catch {
-    return null
-  }
-}
 
 if (!targetArg) {
   console.error('Error: a named target is required.')
@@ -140,16 +131,17 @@ if (targetArg === 'git-agent') {
   writeFileSync(dst, content, 'utf-8')
   console.log(`Written: ${dst} (${content.length} chars)`)
 } else if (targetArg === 'implement-prompt') {
-  // The four variant keys of the compiled /implement prompt, each with the golden it writes.
-  // All four sources are read before any file is written, so an absent one leaves no partial set.
-  const candidates = [
-    { golden: 'implement.md', label: 'dist/commands/implement.md', content: readDistCommand('implement.md') },
-    ...(['curation-off', 'compliance-off', 'both-off'] as const).map(key => ({
-      golden: `implement-${key === 'both-off' ? 'curation-compliance-off' : key}.md`,
-      label: variantOffRelPath(key, 'commands', 'implement.md'),
-      content: resolveVariantOffSource(key, 'commands', 'implement'),
-    })),
-  ]
+  // Read all four design-off sources before any write.
+  const candidates = ([
+    ['design-off', 'implement.md'],
+    ['curation-design-off', 'implement-curation-off.md'],
+    ['compliance-design-off', 'implement-compliance-off.md'],
+    ['curation-compliance-design-off', 'implement-curation-compliance-off.md'],
+  ] as const).map(([key, golden]) => ({
+    golden,
+    label: variantOffRelPath(key, 'commands', 'implement.md'),
+    content: resolveVariantOffSource(key, 'commands', 'implement'),
+  }))
   const variants: { golden: string; label: string; content: string }[] = []
   for (const { golden, label, content } of candidates) {
     if (content === null) {

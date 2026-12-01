@@ -50,11 +50,13 @@ import {
   COMPLIANCE_VARIANT_HOSTS,
   COMPLIANCE_ARMED_REFERENCES,
   DECISIONS_COMMAND_HOSTS,
+  DESIGN_OFF_TREES,
+  DESIGN_VARIANT_HOSTS,
   TDD_VARIANT_HOSTS,
   TDD_OFF_FILES,
   CURATION_TDD_OFF_FILES,
   COMPLIANCE_TDD_OFF_FILES,
-  ALL_OFF_FILES,
+  CURATION_COMPLIANCE_TDD_OFF_FILES,
 } from './fixtures/mds-manifest.js';
 import { ISSUE_CAPTURE_CONTRACT, type IssueCaptureEntry } from './fixtures/issue-capture-contract.js';
 import {
@@ -842,7 +844,7 @@ describe('expected-command-set guard (C2)', () => {
 describe('variant manifest', () => {
   interface Manifest {
     version: number;
-    hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean }>;
+    hosts: Record<string, { curation: boolean; compliance: boolean; tdd: boolean, design: boolean }>;
   }
 
   /** Named collector: the manifest a build of the committed sources wrote, parsed. */
@@ -851,7 +853,7 @@ describe('variant manifest', () => {
   }
 
   /** Named collector: the hosts the manifest reports with an arm on one axis, sorted. */
-  function hostsWithArm(manifest: Manifest, axis: 'curation' | 'compliance' | 'tdd'): string[] {
+  function hostsWithArm(manifest: Manifest, axis: 'curation' | 'compliance' | 'tdd' | 'design'): string[] {
     return Object.entries(manifest.hosts).filter(([, axes]) => axes[axis]).map(([host]) => host).sort();
   }
 
@@ -914,12 +916,18 @@ describe('variant manifest', () => {
     expect(hostsWithArm(manifest, 'tdd')).toEqual([...TDD_VARIANT_HOSTS].sort());
   });
 
+  it('reports the design hosts and writes only their exact off variants', async () => {
+    expect(hostsWithArm(await builtManifest(), 'design')).toEqual([...DESIGN_VARIANT_HOSTS].sort());
+    expect(DESIGN_VARIANT_HOSTS.length).toBeGreaterThan(0);
+    for (const [tree, hosts] of DESIGN_OFF_TREES) expect(builtPrompts(tree), tree).toEqual([...hosts].sort());
+  });
+
   it('the tdd trees hold exactly the files the rosters call for, and a tree with no host holds none', () => {
     const files = (names: readonly string[]): string[] => names.map(f => f.replace(/\.md$/, '')).sort();
     expect(builtPrompts('dist/tdd-off')).toEqual(files(TDD_OFF_FILES));
     expect(builtPrompts('dist/curation-tdd-off')).toEqual(files(CURATION_TDD_OFF_FILES));
     expect(builtPrompts('dist/compliance-tdd-off')).toEqual(files(COMPLIANCE_TDD_OFF_FILES));
-    expect(builtPrompts('dist/curation-compliance-tdd-off')).toEqual(files(ALL_OFF_FILES));
+    expect(builtPrompts('dist/curation-compliance-tdd-off')).toEqual(files(CURATION_COMPLIANCE_TDD_OFF_FILES));
     expect(builtPrompts('dist/tdd-off').length, 'the tdd-off tree is empty: the comparison is vacuous').toBeGreaterThan(0);
   });
 });

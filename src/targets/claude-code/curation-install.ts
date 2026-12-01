@@ -249,9 +249,8 @@ async function listVariantDir(dir: string, kind: VariantKind, warn: (msg: string
 }
 
 /**
- * The compiled prompts the build says carry an arm, read from its variant manifest. An error names the
- * cause in a line a person can act on. Compliance on never reads it: only a compliance-off machine needs
- * the manifest to know which prompts it must not leave unconverged.
+ * The compiled prompts the build says carry an arm, read from its variant manifest.
+ * An error names the cause in a line a person can act on.
  */
 async function readVariantHosts(root: string): Promise<{ ok: true; hosts: ReadonlyMap<string, RosterHost> } | { ok: false; reason: string }> {
   const file = path.join(root, ...VARIANT_MANIFEST_REL_PATH.split('/'));
@@ -710,12 +709,15 @@ export async function convergePromptVariants(opts: ConvergePromptVariantsOptions
   let failed = false;
   let unknownReason: string | null = null;
   let manifestHosts: ReadonlyMap<string, RosterHost> | null = null;
-  if (!switches.compliance) {
+  if (!switches.compliance || !switches.design) {
     const manifest = await readVariantHosts(root);
     if (manifest.ok) {
       manifestHosts = manifest.hosts;
     } else {
-      warn(`prompt variants: ${manifest.reason} — the installed prompts that still post cannot be named. Run \`npm run build:mds\`, then \`devflow init\`.`);
+      warn(`prompt variants: ${manifest.reason}. Run \`npm run build:mds\`, then \`devflow init\`.`);
+      // D-DESIGN-EXACT-CONVERGE: A missing design-off file cannot identify its own host.
+      // With design off, never infer that an on source is safe without the build manifest.
+      if (!switches.design) return notRun(switches, manifest.reason);
       unknownReason = manifest.reason;
       failed = true;
     }

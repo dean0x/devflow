@@ -3460,7 +3460,7 @@ describe('git agent: the compliance-off build carries no posting operation (AC-1
     const host = parsed.value.find(entry => entry.kind === 'agents' && entry.name === 'git');
     if (host === undefined) throw new Error('the variant manifest has no Git agent host');
     const machines: VariantSwitches[] = [true, false].flatMap(curation =>
-      [true, false].flatMap(compliance => [true, false].map(tdd => ({ curation, compliance, tdd }))),
+      [true, false].flatMap(compliance => [true, false].map(tdd => ({ curation, compliance, tdd, design: false }))),
     );
     const installed = new Set(
       machines.map(machine => {

@@ -11,7 +11,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  ALL_OFF_OUTPUT_DIR,
+  CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR,
   ALL_SWITCHES_ON,
   BOTH_OFF_OUTPUT_DIR,
   COMPLIANCE_OFF_OUTPUT_DIR,
@@ -44,7 +44,7 @@ import {
   parseVariantManifest,
   perAxis,
   renderVariantManifest,
-  requiredComplianceVariantFiles,
+  requiredVariantFiles,
   sameSwitches,
   splitVariants,
   variantArm,
@@ -80,7 +80,7 @@ type TddOnKey = keyof typeof TDD_OFF_OF;
 
 /** Every machine switch state, one record per combination, built without the module under test. */
 const MACHINE_STATES: readonly VariantSwitches[] = [true, false].flatMap(curation =>
-  [true, false].flatMap(compliance => [true, false].map(tdd => ({ curation, compliance, tdd }))),
+  [true, false].flatMap(compliance => [true, false].flatMap(tdd => [true, false].map(design => ({ curation, compliance, tdd, design })))),
 );
 
 /** Every set of axes a host can carry arms on. */
@@ -433,15 +433,19 @@ describe('the split on curation and compliance (TP-1)', () => {
     expect([...VARIANT_KEYS]).toEqual([
       'on', 'curation-off', 'compliance-off', 'both-off',
       'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off',
+      'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
+      'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
     ]);
     expect(Object.keys(splitBoth('Just text.\n').bodies).sort()).toEqual([...VARIANT_KEYS].sort());
   });
 
   it('reports one hasArms flag per axis', () => {
-    expect(splitBoth(body('a', ON, 'x', END)).hasArms).toEqual({ curation: true, compliance: false, tdd: false });
-    expect(splitBoth(body('a', CON, 'x', CEND)).hasArms).toEqual({ curation: false, compliance: true, tdd: false });
-    expect(splitBoth(body('a', TON, 'x', TEND)).hasArms).toEqual({ curation: false, compliance: false, tdd: true });
-    expect(splitBoth(body('a', 'b')).hasArms).toEqual({ curation: false, compliance: false, tdd: false });
+    expect(splitBoth(body('a', ON, 'x', END)).hasArms).toEqual({ curation: true, compliance: false, tdd: false, design: false });
+    expect(splitBoth(body('a', CON, 'x', CEND)).hasArms).toEqual({ curation: false, compliance: true, tdd: false, design: false });
+    expect(splitBoth(body('a', TON, 'x', TEND)).hasArms).toEqual({ curation: false, compliance: false, tdd: true, design: false });
+    expect(splitBoth(body('a', '<!-- design:on -->', 'x', '<!-- design:end -->')).hasArms)
+      .toEqual({ curation: false, compliance: false, tdd: false, design: true });
+    expect(splitBoth(body('a', 'b')).hasArms).toEqual({ curation: false, compliance: false, tdd: false, design: false });
   });
 
   it('a body with no marker is every variant, byte for byte', () => {
@@ -801,8 +805,8 @@ describe('one axis nested inside the other (TP-4)', () => {
 });
 
 describe('parity over generated three-axis bodies', () => {
-  type Axis = VariantAxis;
-  type State = Readonly<Record<Axis, 'on' | 'off'>>;
+  type Axis = Exclude<VariantAxis, 'design'>;
+  type State = Readonly<Record<VariantAxis, 'on' | 'off'>>;
   const MARKERS: Readonly<Record<Axis, readonly [string, string, string]>> = {
     curation: [ON, OFF, END],
     compliance: [CON, COFF, CEND],
@@ -811,14 +815,22 @@ describe('parity over generated three-axis bodies', () => {
   const AXES: readonly Axis[] = ['curation', 'compliance', 'tdd'];
   /** The arm each axis keeps in each variant, written out by hand: the oracle never reads the module's table. */
   const STATES: Readonly<Record<VariantKey, State>> = {
-    on: { curation: 'on', compliance: 'on', tdd: 'on' },
-    'curation-off': { curation: 'off', compliance: 'on', tdd: 'on' },
-    'compliance-off': { curation: 'on', compliance: 'off', tdd: 'on' },
-    'both-off': { curation: 'off', compliance: 'off', tdd: 'on' },
-    'tdd-off': { curation: 'on', compliance: 'on', tdd: 'off' },
-    'curation-tdd-off': { curation: 'off', compliance: 'on', tdd: 'off' },
-    'compliance-tdd-off': { curation: 'on', compliance: 'off', tdd: 'off' },
-    'curation-compliance-tdd-off': { curation: 'off', compliance: 'off', tdd: 'off' },
+    on: { curation: 'on', compliance: 'on', tdd: 'on', design: 'on' },
+    'curation-off': { curation: 'off', compliance: 'on', tdd: 'on', design: 'on' },
+    'compliance-off': { curation: 'on', compliance: 'off', tdd: 'on', design: 'on' },
+    'both-off': { curation: 'off', compliance: 'off', tdd: 'on', design: 'on' },
+    'tdd-off': { curation: 'on', compliance: 'on', tdd: 'off', design: 'on' },
+    'curation-tdd-off': { curation: 'off', compliance: 'on', tdd: 'off', design: 'on' },
+    'compliance-tdd-off': { curation: 'on', compliance: 'off', tdd: 'off', design: 'on' },
+    'curation-compliance-tdd-off': { curation: 'off', compliance: 'off', tdd: 'off', design: 'on' },
+    'design-off': { curation: 'on', compliance: 'on', tdd: 'on', design: 'off' },
+    'curation-design-off': { curation: 'off', compliance: 'on', tdd: 'on', design: 'off' },
+    'compliance-design-off': { curation: 'on', compliance: 'off', tdd: 'on', design: 'off' },
+    'curation-compliance-design-off': { curation: 'off', compliance: 'off', tdd: 'on', design: 'off' },
+    'tdd-design-off': { curation: 'on', compliance: 'on', tdd: 'off', design: 'off' },
+    'curation-tdd-design-off': { curation: 'off', compliance: 'on', tdd: 'off', design: 'off' },
+    'compliance-tdd-design-off': { curation: 'on', compliance: 'off', tdd: 'off', design: 'off' },
+    'curation-compliance-tdd-design-off': { curation: 'off', compliance: 'off', tdd: 'off', design: 'off' },
   };
 
   function lcg(seed: number): () => number {
@@ -946,6 +958,7 @@ describe('describeVariantSplitError', () => {
     'interleaved-arm': {
       kind: 'interleaved-arm', axis: 'curation', marker: 'end', line: 8, openedAt: 2, innerAxis: 'compliance', innerOpenedAt: 4,
     },
+    'design-off-arm': { kind: 'design-off-arm', axis: 'design', line: 1 },
     'repeated-off': { kind: 'repeated-off', axis: 'compliance', line: 9, openedAt: 5 },
     'unopened-end': { kind: 'unopened-end', axis: 'compliance', line: 11 },
     'unclosed-arm': { kind: 'unclosed-arm', axis: 'compliance', arm: 'off', openedAt: 13 },
@@ -966,8 +979,9 @@ describe('describeVariantSplitError', () => {
   it('names the axis of every refusal that has one, so a compliance fault is not reported as a curation fault', () => {
     for (const [kind, error] of Object.entries(ONE_OF_EACH)) {
       if (kind === 'legacy-marker' || kind === 'interleaved-arm') continue;
+      const axis = kind === 'design-off-arm' ? 'design' : 'compliance';
       const text = describeVariantSplitError(error);
-      expect(text, kind).toMatch(/compliance/);
+      expect(text, kind).toContain(axis);
       expect(text, kind).not.toMatch(/curation/);
     }
   });
@@ -986,6 +1000,7 @@ describe('describeVariantSplitError', () => {
       refusal(body(ON, ON)).kind,
       refusal(body(ON, 'x', CON, 'y', END, 'z', CEND)).kind,
       refusal(body(ON, 'x', OFF, 'y', OFF, END)).kind,
+      refusal(body('<!-- design:off -->')).kind,
       refusal(body(END)).kind,
       refusal(body(ON, 'x')).kind,
       refusal(body(ON, END)).kind,
@@ -1049,10 +1064,11 @@ describe('containsComplianceMarker and containsVariantMarker', () => {
     expect(containsComplianceMarker(`${TON}\ntext\n${TEND}`)).toBe(false);
   });
 
-  it('containsVariantMarker is the union of all three axes and the retired spelling', () => {
+  it('containsVariantMarker is the union of all four axes and the retired spelling', () => {
     expect(containsVariantMarker(ON)).toBe(true);
     expect(containsVariantMarker(CEND)).toBe(true);
     expect(containsVariantMarker(TOFF)).toBe(true);
+    expect(containsVariantMarker('<!-- design:on -->')).toBe(true);
     expect(containsVariantMarker('<!-- learning:on -->')).toBe(true);
     expect(containsVariantMarker('curation:on and compliance:on and tdd:on are only words here')).toBe(false);
     expect(containsVariantMarker('')).toBe(false);
@@ -1063,6 +1079,8 @@ describe('where each off variant lands (TP-6)', () => {
   const OFF_KEYS: readonly OffVariantKey[] = [
     'curation-off', 'compliance-off', 'both-off',
     'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off',
+    'design-off', 'curation-design-off', 'compliance-design-off', 'curation-compliance-design-off',
+    'tdd-design-off', 'curation-tdd-design-off', 'compliance-tdd-design-off', 'curation-compliance-tdd-design-off',
   ];
   /** The tree of each off key, spelled out: the four older trees keep the names they always had. */
   const DIR_OF: Readonly<Record<OffVariantKey, string>> = {
@@ -1073,6 +1091,14 @@ describe('where each off variant lands (TP-6)', () => {
     'curation-tdd-off': 'dist/curation-tdd-off',
     'compliance-tdd-off': 'dist/compliance-tdd-off',
     'curation-compliance-tdd-off': 'dist/curation-compliance-tdd-off',
+    'design-off': 'dist/design-off',
+    'curation-design-off': 'dist/curation-design-off',
+    'compliance-design-off': 'dist/compliance-design-off',
+    'curation-compliance-design-off': 'dist/curation-compliance-design-off',
+    'tdd-design-off': 'dist/tdd-design-off',
+    'curation-tdd-design-off': 'dist/curation-tdd-design-off',
+    'compliance-tdd-design-off': 'dist/compliance-tdd-design-off',
+    'curation-compliance-tdd-design-off': 'dist/curation-compliance-tdd-design-off',
   };
 
   it('variantOffRelPath puts a variant beside its kind under the tree of its key', () => {
@@ -1095,7 +1121,7 @@ describe('where each off variant lands (TP-6)', () => {
 
   it('the tree constants and the table agree with the spelled-out trees', () => {
     expect(OFF_OUTPUT_DIRS).toEqual(DIR_OF);
-    expect([TDD_OFF_OUTPUT_DIR, CURATION_TDD_OFF_OUTPUT_DIR, COMPLIANCE_TDD_OFF_OUTPUT_DIR, ALL_OFF_OUTPUT_DIR]).toEqual([
+    expect([TDD_OFF_OUTPUT_DIR, CURATION_TDD_OFF_OUTPUT_DIR, COMPLIANCE_TDD_OFF_OUTPUT_DIR, CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR]).toEqual([
       'dist/tdd-off', 'dist/curation-tdd-off', 'dist/compliance-tdd-off', 'dist/curation-compliance-tdd-off',
     ]);
   });
@@ -1112,6 +1138,18 @@ describe('the variant table (TP-6)', () => {
     expect(seen.size).toBe(2 ** VARIANT_AXES.length);
     expect(offAxesOf('on')).toEqual([]);
     expect(offAxesOf('curation-compliance-tdd-off')).toEqual(['curation', 'compliance', 'tdd']);
+  });
+
+  it('selects the exact design-off variant when the machine is off and the host has an arm', () => {
+    expect(machineVariantKey(
+      { curation: false, compliance: false, tdd: false, design: false },
+      { curation: true, compliance: true, tdd: true, design: true },
+    )).toBe('curation-compliance-tdd-design-off');
+  });
+
+  it('refuses a design off arm', () => {
+    const result = splitVariants('<!-- design:off -->\nOff text.\n<!-- design:end -->\n');
+    expect(result).toMatchObject({ ok: false, error: { kind: 'design-off-arm', axis: 'design', line: 1 } });
   });
 
   it('every key that turns tdd off spells tdd-off, and no key that keeps tdd on does', () => {
@@ -1133,7 +1171,7 @@ describe('emittedVariantKeys (TP-6)', () => {
       ['on', 'curation-off', 'compliance-off', 'both-off', 'tdd-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-compliance-tdd-off'],
     ],
   ] as const)('curation arm %s, compliance arm %s, tdd arm %s: writes %j', (curation, compliance, tdd, expected) => {
-    expect(emittedVariantKeys({ curation, compliance, tdd })).toEqual(expected);
+    expect(emittedVariantKeys({ curation, compliance, tdd, design: false })).toEqual(expected);
   });
 
   it('is a subset of the variant keys, with on first and no key twice, for every arm set', () => {
@@ -1153,8 +1191,8 @@ describe('emittedVariantKeys (TP-6)', () => {
   });
 
   it('a body with no arms gets the one variant, and a tdd-only body never gets a curation or compliance tree', () => {
-    expect(emittedVariantKeys({ curation: false, compliance: false, tdd: false })).toEqual(['on']);
-    for (const key of emittedVariantKeys({ curation: false, compliance: false, tdd: true })) {
+    expect(emittedVariantKeys({ curation: false, compliance: false, tdd: false, design: false })).toEqual(['on']);
+    for (const key of emittedVariantKeys({ curation: false, compliance: false, tdd: true, design: false })) {
       expect(offAxesOf(key).every(axis => axis === 'tdd'), key).toBe(true);
     }
   });
@@ -1170,7 +1208,7 @@ describe('renderVariantManifest (TP-6)', () => {
   ): VariantManifestHost => ({
     kind,
     name,
-    axes: { curation, compliance, tdd },
+    axes: { curation, compliance, tdd, design: false },
   });
 
   function render(hosts: readonly VariantManifestHost[]): string {
@@ -1198,17 +1236,20 @@ describe('renderVariantManifest (TP-6)', () => {
         '    "agents/code": {',
         '      "curation": true,',
         '      "compliance": true,',
-        '      "tdd": true',
+        '      "tdd": true,',
+        '      "design": false',
         '    },',
         '    "agents/git": {',
         '      "curation": false,',
         '      "compliance": false,',
-        '      "tdd": false',
+        '      "tdd": false,',
+        '      "design": false',
         '    },',
         '    "commands/implement": {',
         '      "curation": true,',
         '      "compliance": false,',
-        '      "tdd": false',
+        '      "tdd": false,',
+        '      "design": false',
         '    }',
         '  }',
         '}',
@@ -1225,7 +1266,7 @@ describe('renderVariantManifest (TP-6)', () => {
     const parsed = JSON.parse(forward) as { version: number; hosts: Record<string, Record<VariantAxis, boolean>> };
     expect(parsed.version).toBe(VARIANT_MANIFEST_VERSION);
     expect(Object.keys(parsed.hosts)).toEqual(['agents/a', 'commands/a', 'commands/b']);
-    expect(parsed.hosts['agents/a']).toEqual({ curation: false, compliance: true, tdd: false });
+    expect(parsed.hosts['agents/a']).toEqual({ curation: false, compliance: true, tdd: false, design: false });
   });
 
   it('sorts by code unit, not by locale: an uppercase name comes before a lowercase one, a dash before a letter', () => {
@@ -1234,7 +1275,7 @@ describe('renderVariantManifest (TP-6)', () => {
   });
 
   it('writes the axes in a fixed order whatever order the input object lists them', () => {
-    const swapped: VariantManifestHost = { kind: 'agents', name: 'x', axes: { tdd: true, compliance: true, curation: false } };
+    const swapped: VariantManifestHost = { kind: 'agents', name: 'x', axes: { tdd: true, design: false, compliance: true, curation: false } };
     const text = render([swapped]);
     expect(text.indexOf('"curation"')).toBeLessThan(text.indexOf('"compliance"'));
     expect(text.indexOf('"compliance"')).toBeLessThan(text.indexOf('"tdd"'));
@@ -1258,7 +1299,7 @@ describe('renderVariantManifest (TP-6)', () => {
 
 describe('parseVariantManifest (TP-9)', () => {
   const manifest = (hosts: unknown, version: unknown = 1): string => JSON.stringify({ version, hosts });
-  const axes = (curation: boolean, compliance: boolean, tdd = false) => ({ curation, compliance, tdd });
+  const axes = (curation: boolean, compliance: boolean, tdd = false) => ({ curation, compliance, tdd, design: false });
 
   function parse(text: string): readonly VariantManifestHost[] {
     const result = parseVariantManifest(text);
@@ -1286,7 +1327,7 @@ describe('parseVariantManifest (TP-9)', () => {
 
   it('a host written before the tdd axis existed has no tdd arm: an absent tdd reads as false', () => {
     const text = manifest({ 'agents/code': { curation: true, compliance: true } });
-    expect(parse(text)).toEqual([{ kind: 'agents', name: 'code', axes: { curation: true, compliance: true, tdd: false } }]);
+    expect(parse(text)).toEqual([{ kind: 'agents', name: 'code', axes: { curation: true, compliance: true, tdd: false, design: false } }]);
   });
 
   it('the two older axes stay required, and a tdd that is present must be a boolean', () => {
@@ -1381,8 +1422,8 @@ describe('parseVariantManifest (TP-9)', () => {
 });
 
 describe('machineVariantKey (TP-10)', () => {
-  const sw = (curation: boolean, compliance: boolean, tdd = true): VariantSwitches => ({ curation, compliance, tdd });
-  const arms = (curation: boolean, compliance: boolean, tdd = false): Record<VariantAxis, boolean> => ({ curation, compliance, tdd });
+  const sw = (curation: boolean, compliance: boolean, tdd = true): VariantSwitches => ({ curation, compliance, tdd, design: false });
+  const arms = (curation: boolean, compliance: boolean, tdd = false): Record<VariantAxis, boolean> => ({ curation, compliance, tdd, design: false });
 
   it.each([
     // [machine curation, machine compliance, host curation arm, host compliance arm, key]
@@ -1400,7 +1441,7 @@ describe('machineVariantKey (TP-10)', () => {
     expect(machineVariantKey(sw(mc, mp), arms(hc, hp, true))).toBe(key);
   });
 
-  /** The variant for a set of turned-off axes, spelled out by hand: c curation, p compliance, t tdd. */
+  /** The variant for each off set: c curation, p compliance, t tdd, d design. */
   const KEY_OF_OFF_SET: Readonly<Record<string, VariantKey>> = {
     '': 'on',
     c: 'curation-off',
@@ -1410,6 +1451,14 @@ describe('machineVariantKey (TP-10)', () => {
     ct: 'curation-tdd-off',
     pt: 'compliance-tdd-off',
     cpt: 'curation-compliance-tdd-off',
+    d: 'design-off',
+    cd: 'curation-design-off',
+    pd: 'compliance-design-off',
+    cpd: 'curation-compliance-design-off',
+    td: 'tdd-design-off',
+    ctd: 'curation-tdd-design-off',
+    ptd: 'compliance-tdd-design-off',
+    cptd: 'curation-compliance-tdd-design-off',
   };
 
   /** The oracle: an axis is off for a host only when the machine has it off and the host has an arm on it. */
@@ -1418,6 +1467,7 @@ describe('machineVariantKey (TP-10)', () => {
       !machine.curation && hasArms.curation ? 'c' : '',
       !machine.compliance && hasArms.compliance ? 'p' : '',
       !machine.tdd && hasArms.tdd ? 't' : '',
+      !machine.design && hasArms.design ? 'd' : '',
     ].join('');
     return KEY_OF_OFF_SET[letters];
   }
@@ -1430,7 +1480,7 @@ describe('machineVariantKey (TP-10)', () => {
         cases++;
       }
     }
-    expect(cases).toBe(64);
+    expect(cases).toBe(256);
     expect(new Set(MACHINE_STATES.flatMap(machine => ARM_SETS.map(hasArms => oracle(machine, hasArms)))).size).toBe(VARIANT_KEYS.length);
   });
 
@@ -1465,14 +1515,16 @@ describe('consultedOffKeys (TP-6)', () => {
   });
 
   it.each([
-    [{ curation: false, compliance: true, tdd: true }, ['curation-off']],
-    [{ curation: true, compliance: false, tdd: true }, ['compliance-off']],
-    [{ curation: true, compliance: true, tdd: false }, ['tdd-off']],
-    [{ curation: false, compliance: false, tdd: true }, ['both-off', 'curation-off', 'compliance-off']],
-    [{ curation: false, compliance: true, tdd: false }, ['curation-tdd-off', 'curation-off', 'tdd-off']],
-    [{ curation: true, compliance: false, tdd: false }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
+    [{ curation: true, compliance: true, tdd: true, design: false }, ['design-off']],
+    [{ curation: false, compliance: true, tdd: true, design: false }, ['curation-design-off', 'curation-off', 'design-off']],
+    [{ curation: false, compliance: true, tdd: true, design: true }, ['curation-off']],
+    [{ curation: true, compliance: false, tdd: true, design: true }, ['compliance-off']],
+    [{ curation: true, compliance: true, tdd: false, design: true }, ['tdd-off']],
+    [{ curation: false, compliance: false, tdd: true, design: true }, ['both-off', 'curation-off', 'compliance-off']],
+    [{ curation: false, compliance: true, tdd: false, design: true }, ['curation-tdd-off', 'curation-off', 'tdd-off']],
+    [{ curation: true, compliance: false, tdd: false, design: true }, ['compliance-tdd-off', 'compliance-off', 'tdd-off']],
     [
-      { curation: false, compliance: false, tdd: false },
+      { curation: false, compliance: false, tdd: false, design: true },
       ['curation-compliance-tdd-off', 'both-off', 'curation-tdd-off', 'compliance-tdd-off', 'curation-off', 'compliance-off', 'tdd-off'],
     ],
   ] as const)('machine %j reads %j, the key with the most axes off first', (machine, expected) => {
@@ -1495,16 +1547,21 @@ describe('consultedOffKeys (TP-6)', () => {
 
 describe('the machine switches value', () => {
   it('machineSwitches reads each axis from the machine features, compliance from its enabled flag', () => {
-    expect(machineSwitches({ curation: false, compliance: { enabled: true }, tdd: false })).toEqual({
-      curation: false, compliance: true, tdd: false,
+    expect(machineSwitches({ curation: false, compliance: { enabled: true }, tdd: false, design: true })).toEqual({
+      curation: false, compliance: true, tdd: false, design: true,
     });
-    expect(machineSwitches({ curation: true, compliance: { enabled: false }, tdd: true })).toEqual({
-      curation: true, compliance: false, tdd: true,
+    expect(machineSwitches({ curation: true, compliance: { enabled: false }, tdd: true, design: true })).toEqual({
+      curation: true, compliance: false, tdd: true, design: true,
     });
   });
 
+  it.each([undefined, null, 'true', 'false', 1, 0, {}, false, true])('selects the design variant only for boolean true (stored %j)', design => {
+    const features = { curation: true, compliance: { enabled: true }, tdd: true, design: design as boolean };
+    expect(machineSwitches(features).design).toBe(design === true);
+  });
+
   it('has one entry per axis, and ALL_SWITCHES_ON is every one of them on and cannot be changed', () => {
-    expect(Object.keys(machineSwitches({ curation: true, compliance: { enabled: true }, tdd: true })).sort()).toEqual([...VARIANT_AXES].sort());
+    expect(Object.keys(machineSwitches({ curation: true, compliance: { enabled: true }, tdd: true, design: true })).sort()).toEqual([...VARIANT_AXES].sort());
     expect(ALL_SWITCHES_ON).toEqual(perAxis(() => true));
     expect(Object.isFrozen(ALL_SWITCHES_ON)).toBe(true);
   });
@@ -1517,66 +1574,38 @@ describe('the machine switches value', () => {
   });
 });
 
-describe('requiredComplianceVariantFiles (TP-9, TP-10)', () => {
-  const hosts: readonly VariantManifestHost[] = [
-    { kind: 'agents', name: 'code', axes: { curation: true, compliance: true, tdd: false } },
-    { kind: 'commands', name: 'implement', axes: { curation: false, compliance: true, tdd: false } },
-    { kind: 'commands', name: 'debug', axes: { curation: true, compliance: false, tdd: false } },
-    { kind: 'agents', name: 'git', axes: { curation: false, compliance: false, tdd: false } },
-  ];
-  const machine = (curation: boolean, compliance: boolean, tdd = true): VariantSwitches => ({ curation, compliance, tdd });
-
-  it('compliance on needs no file', () => {
-    expect(requiredComplianceVariantFiles(machine(true, true), hosts)).toEqual([]);
-    expect(requiredComplianceVariantFiles(machine(false, true), hosts)).toEqual([]);
-    expect(requiredComplianceVariantFiles(machine(false, true, false), hosts)).toEqual([]);
-  });
-
-  it('curation on, compliance off needs the compliance-off file of each compliance-armed host, and no other', () => {
-    expect(requiredComplianceVariantFiles(machine(true, false), hosts)).toEqual([
-      'dist/compliance-off/agents/code.md',
-      'dist/compliance-off/commands/implement.md',
-    ]);
-  });
-
-  it('both off needs the both-off file where the host carries both arms, and never the curation-off file', () => {
-    const files = requiredComplianceVariantFiles(machine(false, false), hosts);
-    expect(files).toEqual([
-      'dist/curation-compliance-off/agents/code.md',
-      'dist/compliance-off/commands/implement.md',
-    ]);
-    for (const file of files) expect(file).not.toContain('dist/curation-off/');
-  });
-
-  it('a roster with no compliance arm needs nothing on any machine', () => {
-    const none = hosts.filter(h => !h.axes.compliance);
-    for (const state of MACHINE_STATES) expect(requiredComplianceVariantFiles(state, none), JSON.stringify(state)).toEqual([]);
-  });
-
-  it('a host with no tdd arm needs the same file whether the machine has tdd on or off', () => {
-    for (const curation of [true, false]) {
-      expect(requiredComplianceVariantFiles(machine(curation, false, false), hosts)).toEqual(
-        requiredComplianceVariantFiles(machine(curation, false, true), hosts),
-      );
+describe('required variant files', () => {
+  it('lists the exact tree of a host with all four arms for every machine state', () => {
+    const hosts: readonly VariantManifestHost[] = [
+      { kind: 'commands', name: 'implement', axes: { curation: true, compliance: true, tdd: true, design: true } },
+    ];
+    expect(MACHINE_STATES).toHaveLength(16);
+    for (const machine of MACHINE_STATES) {
+      const off = [
+        ...(!machine.curation ? ['curation'] : []),
+        ...(!machine.compliance ? ['compliance'] : []),
+        ...(!machine.tdd ? ['tdd'] : []),
+        ...(!machine.design ? ['design'] : []),
+      ];
+      const expected = off.length === 0 ? [] : [`dist/${off.join('-')}-off/commands/implement.md`];
+      expect(requiredVariantFiles(machine, hosts), JSON.stringify(machine)).toEqual(expected);
     }
   });
 
-  it('a host with a tdd arm needs the tree of every axis the machine has off', () => {
-    const armed: readonly VariantManifestHost[] = [
-      { kind: 'agents', name: 'code', axes: { curation: true, compliance: true, tdd: true } },
-      { kind: 'commands', name: 'implement', axes: { curation: false, compliance: true, tdd: true } },
+  it('lists only affected hosts in manifest order, with a path for each set of off arms', () => {
+    const hosts: readonly VariantManifestHost[] = [
+      { kind: 'commands', name: 'debug', axes: { curation: true, compliance: false, tdd: false, design: false } },
+      { kind: 'agents', name: 'code', axes: { curation: false, compliance: true, tdd: false, design: false } },
+      { kind: 'agents', name: 'evaluate', axes: { curation: false, compliance: false, tdd: false, design: true } },
+      { kind: 'agents', name: 'git', axes: { curation: false, compliance: false, tdd: false, design: false } },
+      { kind: 'commands', name: 'implement', axes: { curation: true, compliance: true, tdd: false, design: true } },
     ];
-    expect(requiredComplianceVariantFiles(machine(true, false, false), armed)).toEqual([
-      'dist/compliance-tdd-off/agents/code.md',
-      'dist/compliance-tdd-off/commands/implement.md',
-    ]);
-    expect(requiredComplianceVariantFiles(machine(false, false, false), armed)).toEqual([
-      'dist/curation-compliance-tdd-off/agents/code.md',
-      'dist/compliance-tdd-off/commands/implement.md',
-    ]);
-    expect(requiredComplianceVariantFiles(machine(true, false, true), armed)).toEqual([
-      'dist/compliance-off/agents/code.md',
-      'dist/compliance-off/commands/implement.md',
+    const machine = { curation: false, compliance: true, tdd: false, design: false };
+
+    expect(requiredVariantFiles(machine, hosts)).toEqual([
+      'dist/curation-off/commands/debug.md',
+      'dist/design-off/agents/evaluate.md',
+      'dist/curation-design-off/commands/implement.md',
     ]);
   });
 });

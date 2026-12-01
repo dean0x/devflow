@@ -20,7 +20,7 @@ import { tmpdir } from 'os'
 import * as path from 'path'
 
 import { VARIANT_MANIFEST_REL_PATH, VARIANT_MANIFEST_VERSION, variantArm } from '../../src/core/curation-variants.js'
-import { ROOT, compiledBuilds, countOf, resolveAgentSource, seedOnce, type Build } from '../helpers.js'
+import { ROOT, compiledBuilds, countOf, seedOnce, type Build } from '../helpers.js'
 
 // ---------------------------------------------------------------------------
 // 1. The builds: read from the build's own manifest (compiledBuilds), so a new variant cannot escape the list
@@ -35,8 +35,7 @@ const CORPUS: ReadonlyMap<BuildSetName, readonly Build[]> = new Map<BuildSetName
   ['implement (compliance on)', IMPLEMENT.filter(b => variantArm(b.key, 'compliance') === 'on')],
   ['plan', compiledBuilds('commands', 'plan')],
   ['code', compiledBuilds('agents', 'code')],
-  // Evaluate is hand-authored and installs as is, so its one build is the file the size tests read.
-  ['evaluate', [{ key: 'on', label: 'evaluate (on)', text: resolveAgentSource('evaluate').content }]],
+  ['evaluate', compiledBuilds('agents', 'evaluate')],
   // A skill installs as is: the source file is the build.
   [
     'docs-framework',
@@ -153,31 +152,31 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
   },
   {
     name: 'Evaluate has no Report as MISALIGNED list',
-    source: 'agents/evaluate.md',
+    source: 'agents/evaluate.mds',
     text: '**Report as MISALIGNED:**',
     builds: 'evaluate',
   },
   {
     name: 'Evaluate does not report missing plan steps or acceptance criteria as MISALIGNED',
-    source: 'agents/evaluate.md',
+    source: 'agents/evaluate.mds',
     text: '- Any missing plan steps or acceptance criteria',
     builds: 'evaluate',
   },
   {
     name: 'Evaluate does not report out-of-scope additions as MISALIGNED',
-    source: 'agents/evaluate.md',
+    source: 'agents/evaluate.mds',
     text: '- Out-of-scope additions not justified by design',
     builds: 'evaluate',
   },
   {
     name: 'Evaluate does not report partial implementations as MISALIGNED',
-    source: 'agents/evaluate.md',
+    source: 'agents/evaluate.mds',
     text: '- Partial implementations',
     builds: 'evaluate',
   },
   {
     name: 'Evaluate does not report intent drift as MISALIGNED',
-    source: 'agents/evaluate.md',
+    source: 'agents/evaluate.mds',
     text: '- Intent drift',
     builds: 'evaluate',
   },
@@ -240,11 +239,12 @@ function requireCleanBaseline(): void {
 describe('the never-cut prompt items are in every build', () => {
   it('reads each target in the builds that the build writes', () => {
     const labels = (set: BuildSetName): string[] => (CORPUS.get(set) ?? []).map(b => b.label)
-    expect(labels('implement')).toEqual(['implement (on)', 'implement (curation-off)', 'implement (compliance-off)', 'implement (both-off)'])
-    expect(labels('implement (compliance on)')).toEqual(['implement (on)', 'implement (curation-off)'])
+    expect(labels('implement')).toEqual(['implement (on)', 'implement (curation-off)', 'implement (compliance-off)', 'implement (both-off)',
+      'implement (design-off)', 'implement (curation-design-off)', 'implement (compliance-design-off)', 'implement (curation-compliance-design-off)'])
+    expect(labels('implement (compliance on)')).toEqual(['implement (on)', 'implement (curation-off)', 'implement (design-off)', 'implement (curation-design-off)'])
     expect(labels('plan')).toEqual(['plan (on)', 'plan (curation-off)', 'plan (compliance-off)', 'plan (both-off)'])
     expect(labels('code')).toEqual(['code (on)', 'code (curation-off)', 'code (tdd-off)', 'code (curation-tdd-off)'])
-    expect(labels('evaluate')).toEqual(['evaluate (on)'])
+    expect(labels('evaluate')).toEqual(['evaluate (on)', 'evaluate (design-off)'])
     expect(labels('docs-framework')).toEqual(['docs-framework (skill)'])
     for (const builds of CORPUS.values()) {
       for (const build of builds) expect(build.text.length, `${build.label} is read: an empty build would pass nothing`).toBeGreaterThan(1_000)
@@ -298,7 +298,7 @@ describe('the never-cut prompt items are in every build', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'never-cut-'))
     try {
       mkdirSync(path.join(root, 'dist', 'commands'), { recursive: true })
-      const hosts = { 'commands/implement': { curation: true, compliance: false, tdd: false } }
+      const hosts = { 'commands/implement': { curation: true, compliance: false, tdd: false, design: false } }
       writeFileSync(path.join(root, VARIANT_MANIFEST_REL_PATH), JSON.stringify({ version: VARIANT_MANIFEST_VERSION, hosts }))
       writeFileSync(path.join(root, 'dist', 'commands', 'implement.md'), 'the on build')
       expect(() => compiledBuilds('commands', 'implement', root)).toThrow(/the curation-off build of commands\/implement is absent/)

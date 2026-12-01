@@ -1653,11 +1653,11 @@ export function describeWorkflowFolderError(error: WorkflowFolderError): string 
 
 /**
  * A folder is complete for every key it is built under, so the key a machine reads is the
- * one for its switches alone. A folder is built under the tdd-on keys only: the tdd axis
- * is outside the folders (no tdd arm), so a machine with tdd off reads the tdd-on folder.
+ * one for its switches alone. A folder carries no tdd or design arms.
+ * Its build keys keep tdd and design on, even when the machine turns them off.
  * A total record, so a new axis cannot go without an answer here.
  */
-export const FOLDER_ARMS: Readonly<Record<VariantAxis, boolean>> = { curation: true, compliance: true, tdd: false };
+export const FOLDER_ARMS: Readonly<Record<VariantAxis, boolean>> = { curation: true, compliance: true, tdd: false, design: false };
 
 /** The variant keys a workflow folder is built, planned, pruned and shipped under: the keys FOLDER_ARMS emits. */
 export const FOLDER_VARIANT_KEYS: readonly VariantKey[] = emittedVariantKeys(FOLDER_ARMS);
@@ -1668,7 +1668,7 @@ export const FOLDER_VARIANT_KEYS: readonly VariantKey[] = emittedVariantKeys(FOL
  * Unlike a prompt, a folder is complete under every key (a byte copy of the on text
  * where no arm applies), so the key follows the switches alone and never depends on
  * which arms a file carries. The mapping is machineVariantKey's, with the arms of
- * FOLDER_ARMS (every axis except tdd, which no folder carries), so the key table has one owner.
+ * FOLDER_ARMS (curation and compliance), so the key table has one owner.
  */
 export function workflowFolderKey(switches: VariantSwitches): VariantKey {
   return machineVariantKey(switches, FOLDER_ARMS);

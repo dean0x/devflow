@@ -10,18 +10,20 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource } from '../helpers.js'
 
-type Build = 'on' | 'off'
+type Build = 'on' | 'off' | 'design-off' | 'design-on'
 
 /**
- * [agent, curation build, ceiling of its compiled body in bytes]. `on` is the default build, which is the source
- * itself for a hand-authored agent. Each row's text is the pattern its numeric-floors.json entry pins.
+ * [agent, curation build, ceiling of its shipped file in bytes]. `on` is the default build.
+ * It reads the compiled file for a generator host, such as Evaluate, and the source file for a hand-authored agent.
+ * Each row's text is the pattern its numeric-floors.json entry pins.
  */
 const AGENT_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['research', 'on', 5_218],
   ['research', 'off', 4_858],
-  ['evaluate', 'on', 4_216],
+  ['evaluate', 'design-off', 4_216],
+  ['evaluate', 'design-on', 6_019],
   ['debug', 'on', 9_386],
   ['debug', 'off', 9_026],
   ['skim', 'on', 6_570],
@@ -39,22 +41,29 @@ function collectSizeDefects(label: string, text: string, ceiling: number): strin
 }
 
 function bodyOf(agent: string, build: Build): string {
-  if (build === 'on') return resolveAgentSource(agent).content
-  const off = resolveCurationOffSource('agents', agent)
-  if (off === null) throw new Error(`dist/curation-off/agents/${agent}.md is absent: run \`npm run build:mds\``)
+  if (build === 'on' || build === 'design-on') return resolveAgentSource(agent).content
+  const off = build === 'design-off'
+    ? resolveVariantOffSource(build, 'agents', agent)
+    : resolveCurationOffSource('agents', agent)
+  if (off === null) throw new Error(`the ${build} build of ${agent}.md is absent: run \`npm run build:mds\``)
   return off
 }
 
 describe('the agents with no ceiling elsewhere sit under their ceilings', () => {
-  it.each(AGENT_MAX_BYTES)('%s.md (curation %s) fits its ceiling', (agent, build, ceiling) => {
+  it.each(AGENT_MAX_BYTES)('%s.md (%s) fits its ceiling', (agent, build, ceiling) => {
     const text = bodyOf(agent, build)
     expect(Buffer.byteLength(text), 'the body is read: the guard would pass vacuously on an empty one').toBeGreaterThan(2_000)
-    expect(collectSizeDefects(`${agent}.md (curation ${build})`, text, ceiling)).toEqual([])
+    expect(collectSizeDefects(`${agent}.md (${build})`, text, ceiling)).toEqual([])
+  })
+
+  it('the Evaluate design-on ceiling equals the measured bytes', () => {
+    const row = AGENT_MAX_BYTES.find(([agent, build]) => agent === 'evaluate' && build === 'design-on')
+    expect(row?.[2]).toBe(Buffer.byteLength(bodyOf('evaluate', 'design-on')))
   })
 
   it('probes: one byte over a ceiling is reported, and the ceiling itself passes', () => {
     const [agent, build, ceiling] = AGENT_MAX_BYTES[0]
-    const label = `${agent}.md (curation ${build})`
+    const label = `${agent}.md (${build})`
     const text = bodyOf(agent, build)
     const over = `${text}${'x'.repeat(ceiling - Buffer.byteLength(text) + 1)}`
     expect(Buffer.byteLength(over)).toBe(ceiling + 1)

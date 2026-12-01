@@ -255,7 +255,7 @@ export function compiledWorkflowFoldersDir(key: VariantKey, root: string = getPa
  * under every key it is built under (FOLDER_VARIANT_KEYS), so no reader merges two trees,
  * and a both-off machine never falls through to a tree that still carries the text of an
  * axis it switched off (the failure commandSourceDirs' consumers guard against with an
- * exact-key check). A folder has no tdd arm, so the tdd switch does not pick a root.
+ * exact-key check). A folder has no tdd or design arms, so neither switch picks a root.
  *
  * @param switches - The machine's settled switches (one per axis).
  * @param root - Package root to resolve against (see agentsDir).

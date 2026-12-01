@@ -1,6 +1,6 @@
 /**
  * Variant splitter: one compiled prompt body in, its variants out, on the marker
- * axes: curation, compliance and tdd.
+ * axes: curation, compliance, tdd and design.
  *
  * Pure module, zero I/O. Every refusal is a Result; the exiting shells are
  * scripts/build-mds.ts, which renders the split errors into the build's single exit,
@@ -12,21 +12,15 @@
  * the curation-on variant at today's path (dist/commands/x.md, dist/agents/x.md)
  * and the curation-off variant at dist/curation-off/{commands,agents}/x.md, only
  * for a host that has an arm. A prompt with no arm has one variant and no
- * curation-off file. The other axes work the same way: a body is split on every
- * axis into one variant per combination of axes turned off (VARIANT_KEYS: `on`,
- * `curation-off`, `compliance-off` and `both-off` for curation and compliance, and
- * `tdd-off`, `curation-tdd-off`, `compliance-tdd-off` and `curation-compliance-tdd-off`
- * for the same four with tdd off), and the build writes a variant only for a host
- * that has an arm on each axis that variant turns off. The off variants go to the
- * trees of OFF_OUTPUT_DIRS (dist/curation-off/, dist/compliance-off/,
- * dist/curation-compliance-off/, dist/tdd-off/, dist/curation-tdd-off/,
- * dist/compliance-tdd-off/ and dist/curation-compliance-tdd-off/), and the manifest
+ * curation-off file. The other axes work the same way. VARIANT_KEYS names every
+ * combination, and the build emits a variant only if the host has an arm on each
+ * axis the variant turns off. OFF_OUTPUT_DIRS gives the trees, and the manifest
  * dist/variant-axes.json records which axes each host carries an arm on. The install
  * order of the trees per machine is owned by src/core/assets.ts, and the install refusal
- * for a compliance-off machine by src/targets/claude-code/installer.ts.
+ * for a machine with an off axis by src/targets/claude-code/installer.ts.
  *
  * The arms are whole-line markers in the host or in a partial it expands. Each
- * axis has the same three:
+ * axis can have three:
  *
  *   <!-- curation:on -->     opens an arm that only the curation-on variants keep
  *   <!-- curation:off -->    opens an arm that only the curation-off variants keep;
@@ -36,6 +30,8 @@
  * and `<!-- compliance:on -->`, `<!-- compliance:off -->` and
  * `<!-- compliance:end -->` do the same for the compliance variants, and
  * `<!-- tdd:on -->`, `<!-- tdd:off -->` and `<!-- tdd:end -->` for the tdd variants.
+ * D-DESIGN-OPT-IN: design has only `<!-- design:on -->` and `<!-- design:end -->`.
+ * A design-off build preserves the base text without a separate off arm.
  *
  * A marker line matches VARIANT_MARKER_RE. It may be indented and may sit inside
  * a fenced block, a list, a define body or an agent's second frontmatter block,
@@ -48,7 +44,7 @@
  * A line goes into a variant only when every arm open at that line matches the
  * variant, so a body with no compliance marker splits on the curation axis to the
  * same bytes it always did, and the compliance state of the variant changes nothing.
- * The same holds for a body with no tdd marker.
+ * An axis with no arm never changes the bytes.
  *
  * One axis may nest fully inside an arm of another. Two arms of one axis never
  * nest, and arms of different axes never overlap: at most one arm per axis is open, and
@@ -63,7 +59,7 @@
  * deleted, is dean0x/devflow#439; the compliance axis rides the same swap
  * (dean0x/devflow#648). The mapping is one to one, per axis: `<!-- curation:on -->`
  * becomes `@if curation:`, `<!-- compliance:on -->` becomes `@if compliance:` and
- * `<!-- tdd:on -->` becomes `@if tdd:`,
+ * `<!-- tdd:on -->` becomes `@if tdd:` and `<!-- design:on -->` becomes `@if design:`;
  * `off` becomes `@else:` and `end` becomes `@end`. A standalone `off` arm, with no
  * on arm before it, becomes an `@if <axis>:` with an empty body followed by
  * `@else:`. One axis nested inside another becomes one `@if` inside the other,
@@ -79,9 +75,8 @@
  *   - an empty arm (no line with content between its marker and the next);
  *   - a retired marker: a line that names the pre-rename spelling of the marker, in
  *     any spacing or case, which would otherwise ship as prompt text;
- *   - a stray marker: a line that names `<!-- curation:`, `<!-- compliance:` or
- *     `<!-- tdd:` but is not a whole-line marker, which would otherwise ship as
- *     prompt text.
+ *   - a `design:off` arm;
+ *   - a stray marker: an axis marker attempt that is not a whole-line marker.
  *
  * The retired spelling is never accepted as an alias: the build fails on it, so a
  * host that still carries it cannot ship a prompt with both variants silently equal.
@@ -158,8 +153,18 @@ export const CURATION_TDD_OFF_OUTPUT_DIR = 'dist/curation-tdd-off';
 /** Repo-relative root of the variants with compliance and tdd off, curation on. */
 export const COMPLIANCE_TDD_OFF_OUTPUT_DIR = 'dist/compliance-tdd-off';
 
-/** Repo-relative root of the variants with every axis off: curation, compliance and tdd. */
-export const ALL_OFF_OUTPUT_DIR = 'dist/curation-compliance-tdd-off';
+/** Repo-relative root of the variants with curation, compliance and tdd off. */
+export const CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR = 'dist/curation-compliance-tdd-off';
+
+/** The variant trees that turn design off. */
+export const DESIGN_OFF_OUTPUT_DIR = 'dist/design-off';
+export const CURATION_DESIGN_OFF_OUTPUT_DIR = 'dist/curation-design-off';
+export const COMPLIANCE_DESIGN_OFF_OUTPUT_DIR = 'dist/compliance-design-off';
+export const CURATION_COMPLIANCE_DESIGN_OFF_OUTPUT_DIR = 'dist/curation-compliance-design-off';
+export const TDD_DESIGN_OFF_OUTPUT_DIR = 'dist/tdd-design-off';
+export const CURATION_TDD_DESIGN_OFF_OUTPUT_DIR = 'dist/curation-tdd-design-off';
+export const COMPLIANCE_TDD_DESIGN_OFF_OUTPUT_DIR = 'dist/compliance-tdd-design-off';
+export const CURATION_COMPLIANCE_TDD_DESIGN_OFF_OUTPUT_DIR = 'dist/curation-compliance-tdd-design-off';
 
 /**
  * Repo-relative root of the retired off tree, from before the rename.
@@ -185,7 +190,15 @@ export const OFF_OUTPUT_DIRS: Readonly<Record<OffVariantKey, string>> = {
   'tdd-off': TDD_OFF_OUTPUT_DIR,
   'curation-tdd-off': CURATION_TDD_OFF_OUTPUT_DIR,
   'compliance-tdd-off': COMPLIANCE_TDD_OFF_OUTPUT_DIR,
-  'curation-compliance-tdd-off': ALL_OFF_OUTPUT_DIR,
+  'curation-compliance-tdd-off': CURATION_COMPLIANCE_TDD_OFF_OUTPUT_DIR,
+  'design-off': DESIGN_OFF_OUTPUT_DIR,
+  'curation-design-off': CURATION_DESIGN_OFF_OUTPUT_DIR,
+  'compliance-design-off': COMPLIANCE_DESIGN_OFF_OUTPUT_DIR,
+  'curation-compliance-design-off': CURATION_COMPLIANCE_DESIGN_OFF_OUTPUT_DIR,
+  'tdd-design-off': TDD_DESIGN_OFF_OUTPUT_DIR,
+  'curation-tdd-design-off': CURATION_TDD_DESIGN_OFF_OUTPUT_DIR,
+  'compliance-tdd-design-off': COMPLIANCE_TDD_DESIGN_OFF_OUTPUT_DIR,
+  'curation-compliance-tdd-design-off': CURATION_COMPLIANCE_TDD_DESIGN_OFF_OUTPUT_DIR,
 };
 
 /**
@@ -212,7 +225,7 @@ export function variantOffRelPath(key: OffVariantKey, kind: VariantKind, fileNam
  * flags a missing per-axis record. A missing VARIANT_KEYS combination it does not flag: the table
  * test over `2 ** VARIANT_AXES.length` rows pins that VARIANT_KEYS covers every combination.
  */
-export const VARIANT_AXES = ['curation', 'compliance', 'tdd'] as const;
+export const VARIANT_AXES = ['curation', 'compliance', 'tdd', 'design'] as const;
 
 export type VariantAxis = (typeof VARIANT_AXES)[number];
 
@@ -247,6 +260,7 @@ export interface MachineSwitchFeatures {
   readonly curation: boolean;
   readonly compliance: { readonly enabled: boolean };
   readonly tdd: boolean;
+  readonly design: boolean;
 }
 
 /**
@@ -258,7 +272,12 @@ export interface MachineSwitchFeatures {
  * VariantSwitches type and no call site.
  */
 export function machineSwitches(features: MachineSwitchFeatures): VariantSwitches {
-  return { curation: features.curation, compliance: features.compliance.enabled, tdd: features.tdd };
+  return {
+    curation: features.curation,
+    compliance: features.compliance.enabled,
+    tdd: features.tdd,
+    design: features.design === true,
+  };
 }
 
 /**
@@ -344,8 +363,7 @@ export type VariantArm = 'on' | 'off';
 
 /**
  * The variants of a body, one per combination of axes turned off, named by the axes
- * they turn off. The four that keep tdd on come first and keep the names and trees
- * they had before the tdd axis; the four that turn tdd off follow.
+ * they turn off. The eight keys that keep design on come first and keep their original names.
  */
 export const VARIANT_KEYS = [
   'on',
@@ -356,6 +374,14 @@ export const VARIANT_KEYS = [
   'curation-tdd-off',
   'compliance-tdd-off',
   'curation-compliance-tdd-off',
+  'design-off',
+  'curation-design-off',
+  'compliance-design-off',
+  'curation-compliance-design-off',
+  'tdd-design-off',
+  'curation-tdd-design-off',
+  'compliance-tdd-design-off',
+  'curation-compliance-tdd-design-off',
 ] as const;
 
 export type VariantKey = (typeof VARIANT_KEYS)[number];
@@ -367,14 +393,22 @@ export const OFF_VARIANT_KEYS: readonly OffVariantKey[] = VARIANT_KEYS.filter(
 
 /** The arm each axis keeps in each variant. Total over VARIANT_KEYS, with one row per combination of axes. */
 const VARIANT_STATES: Readonly<Record<VariantKey, Readonly<Record<VariantAxis, VariantArm>>>> = {
-  on: { curation: 'on', compliance: 'on', tdd: 'on' },
-  'curation-off': { curation: 'off', compliance: 'on', tdd: 'on' },
-  'compliance-off': { curation: 'on', compliance: 'off', tdd: 'on' },
-  'both-off': { curation: 'off', compliance: 'off', tdd: 'on' },
-  'tdd-off': { curation: 'on', compliance: 'on', tdd: 'off' },
-  'curation-tdd-off': { curation: 'off', compliance: 'on', tdd: 'off' },
-  'compliance-tdd-off': { curation: 'on', compliance: 'off', tdd: 'off' },
-  'curation-compliance-tdd-off': { curation: 'off', compliance: 'off', tdd: 'off' },
+  on: { curation: 'on', compliance: 'on', tdd: 'on', design: 'on' },
+  'curation-off': { curation: 'off', compliance: 'on', tdd: 'on', design: 'on' },
+  'compliance-off': { curation: 'on', compliance: 'off', tdd: 'on', design: 'on' },
+  'both-off': { curation: 'off', compliance: 'off', tdd: 'on', design: 'on' },
+  'tdd-off': { curation: 'on', compliance: 'on', tdd: 'off', design: 'on' },
+  'curation-tdd-off': { curation: 'off', compliance: 'on', tdd: 'off', design: 'on' },
+  'compliance-tdd-off': { curation: 'on', compliance: 'off', tdd: 'off', design: 'on' },
+  'curation-compliance-tdd-off': { curation: 'off', compliance: 'off', tdd: 'off', design: 'on' },
+  'design-off': { curation: 'on', compliance: 'on', tdd: 'on', design: 'off' },
+  'curation-design-off': { curation: 'off', compliance: 'on', tdd: 'on', design: 'off' },
+  'compliance-design-off': { curation: 'on', compliance: 'off', tdd: 'on', design: 'off' },
+  'curation-compliance-design-off': { curation: 'off', compliance: 'off', tdd: 'on', design: 'off' },
+  'tdd-design-off': { curation: 'on', compliance: 'on', tdd: 'off', design: 'off' },
+  'curation-tdd-design-off': { curation: 'off', compliance: 'on', tdd: 'off', design: 'off' },
+  'compliance-tdd-design-off': { curation: 'on', compliance: 'off', tdd: 'off', design: 'off' },
+  'curation-compliance-tdd-design-off': { curation: 'off', compliance: 'off', tdd: 'off', design: 'off' },
 };
 
 /** The arm an axis keeps in a variant. */
@@ -419,7 +453,7 @@ export interface VariantSplit {
  * A variant is written only for a host that has an arm on each axis the variant turns
  * off: `curation-off` when the body carries a curation arm, `compliance-off` when it
  * carries a compliance arm, `both-off` when it carries both, and the same for the
- * variants that also turn tdd off. A body with no arm has the one variant, because
+ * variants that also turn tdd or design off. A body with no arm has the one variant, because
  * every key would give the same bytes.
  */
 export function emittedVariantKeys(hasArms: Readonly<Record<VariantAxis, boolean>>): readonly VariantKey[] {
@@ -440,6 +474,7 @@ export type VariantSplitError =
       innerAxis: VariantAxis;
       innerOpenedAt: number;
     }
+  | { kind: 'design-off-arm'; axis: 'design'; line: number }
   | { kind: 'repeated-off'; axis: VariantAxis; line: number; openedAt: number }
   | { kind: 'unopened-end'; axis: VariantAxis; line: number }
   | { kind: 'unclosed-arm'; axis: VariantAxis; arm: VariantArm; openedAt: number }
@@ -537,6 +572,7 @@ function applyMarker(marker: Marker, lineNo: number, open: OpenArm[]): VariantSp
       open.push({ axis, arm: 'on', openedAt: lineNo, hasContent: false });
       return null;
     case 'off': {
+      if (axis === 'design') return { kind: 'design-off-arm', axis, line: lineNo };
       if (current === null) {
         open.push({ axis, arm: 'off', openedAt: lineNo, hasContent: false });
         return null;
@@ -625,6 +661,8 @@ export function describeVariantSplitError(error: VariantSplitError): string {
         `open — arms of different axes may nest but not overlap; close the ${error.innerAxis} arm with ` +
         `${error.innerAxis}:end first`
       );
+    case 'design-off-arm':
+      return `line ${error.line}: design:off is not allowed; use design:on and design:end`;
     case 'repeated-off':
       return (
         `line ${error.line}: a second ${error.axis}:off marker inside the off arm opened at line ` +
@@ -664,7 +702,7 @@ export function describeVariantSplitError(error: VariantSplitError): string {
  * Repo-relative path of the variant manifest, written beside the variant trees.
  *
  * The installer reads it to learn which axes each compiled prompt carries an arm on
- * (curation, compliance, tdd), so it never has to guess from the files it finds.
+ * (curation, compliance, tdd, design), so it never has to guess from the files it finds.
  */
 export const VARIANT_MANIFEST_REL_PATH = 'dist/variant-axes.json';
 
@@ -787,9 +825,8 @@ export function parseVariantManifest(text: string): Result<readonly VariantManif
 }
 
 /**
- * The axes that existed before any later axis was added. A variant manifest or an install
- * record written before a later axis existed has no entry for it; these axes stay required
- * in both. An absent later axis reads as no arm in the manifest and as on in the record.
+ * A build manifest must name both original axes. An absent later axis means that the host
+ * has no arm on that axis. The install record uses its own per-axis defaults.
  */
 export const ORIGINAL_AXES: readonly VariantAxis[] = ['curation', 'compliance'];
 
@@ -824,7 +861,7 @@ export function describeVariantManifestParseError(error: VariantManifestParseErr
     case 'bad-host-key':
       return `the host key "${error.key}" is not <commands|agents>/<name>`;
     case 'bad-host-axes':
-      return `the host ${error.host} does not carry a boolean "curation" and a boolean "compliance" (and, when present, a boolean "tdd")`;
+      return `the host ${error.host} does not carry a boolean "curation" and a boolean "compliance" (and, when present, boolean "tdd" and "design" values)`;
     default: {
       const unhandled: never = error;
       return `unhandled variant manifest parse error ${JSON.stringify(unhandled)}`;
@@ -858,23 +895,15 @@ export function machineVariantKey(
 }
 
 /**
- * The repo-relative off files a machine must find for the hosts that carry a compliance
- * arm, in manifest order. Empty when compliance is on: that machine reads no off file for
- * the axis.
- *
- * A compliance-armed host has no safe fall-through on a machine with compliance off: the
- * normal file, and on a both-off machine the curation-off file, both carry the compliance
- * text the machine has switched off. A host with no compliance arm is not listed: its
- * normal (or curation-off) file is the right one.
+ * D-EXACT-VARIANT-INSTALL: list the exact off files the machine must use, in manifest order.
+ * A host with no arm on any off axis needs no variant. An all-on machine needs none.
  */
-export function requiredComplianceVariantFiles(
+export function requiredVariantFiles(
   machine: VariantSwitches,
   hosts: readonly VariantManifestHost[],
 ): readonly string[] {
-  if (machine.compliance) return [];
   const files: string[] = [];
   for (const host of hosts) {
-    if (!host.axes.compliance) continue;
     const key = machineVariantKey(machine, host.axes);
     if (key === 'on') continue;
     files.push(variantOffRelPath(key, host.kind, `${host.name}.md`));

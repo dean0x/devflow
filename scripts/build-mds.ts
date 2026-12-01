@@ -77,10 +77,10 @@
  *     (name and description are required) minus the build keys; a reference host sheds
  *     its steering block and ships with none. A folder is built as a UNIT, because its
  *     build id (D-BUILD-ID) is made from all of its files: every host is compiled, then
- *     each folder variant key (FOLDER_VARIANT_KEYS: the keys that keep tdd on) gets a
+ *     each folder variant key (FOLDER_VARIANT_KEYS: the keys that keep tdd and design on) gets a
  *     COMPLETE folder for its own file list (workflowFolderFiles), and a key that lacks a
- *     file of its list fails the build. No folder is built under a key that turns tdd off,
- *     and a workflow file with a tdd marker is refused.
+ *     file of its list fails the build. No folder is built under a key that turns tdd or design off.
+ *     A workflow file with a tdd or design marker is refused.
  *     A file a compliance-off key omits has no destination for that key (the same
  *     absent-destination pattern as a reference module's compliance-off copy). The
  *     stamp goes into the first heading of every file outside references/. The
@@ -93,7 +93,7 @@
  * compilation unchanged and is removed from the compiled bytes.
  *
  * Prompt variants (D-LEARNING-VARIANTS, src/core/curation-variants.ts): after the
- * strip, a command or agent body is split on its curation, compliance and tdd markers.
+ * strip, a command or agent body is split on its curation, compliance, tdd and design markers.
  * The all-on variant is written to the host's own path. A host with a curation arm
  * also gets dist/curation-off/{commands,agents}/{name}.md, a host with a compliance
  * arm dist/compliance-off/..., and a host with both arms dist/curation-compliance-off/...
@@ -101,7 +101,7 @@
  * the other axes it carries (OFF_OUTPUT_DIRS). The split runs on the compiled text, so it
  * costs no compileFile call and nothing against the per-module compile-time guard. A
  * reference module may carry compliance markers, which select between its compliance-on
- * and compliance-off references (see the reference modules above), and no curation or tdd
+ * and compliance-off references (see the reference modules above), and no curation, tdd or design
  * marker: those axes have nothing to select there, so such a marker is refused. None of the variant
  * trees is an output-dir a host may declare: the allowlist stays the four shipped
  * directories.
@@ -801,7 +801,7 @@ type HostPlan =
        * absolute, or null for a key whose folder omits it (workflowFolderFiles). Planned for
        * every folder key, and claimed in destsOf for every key that holds the file, so two
        * hosts naming one file of one folder are caught while dist/ is still untouched. A
-       * folder is not built under the keys that turn tdd off, so they have no entry.
+       * folder is not built under the keys that turn tdd or design off, so they have no entry.
        */
       readonly dests: ReadonlyMap<VariantKey, string | null>;
     };
@@ -1548,6 +1548,14 @@ const PRUNE_REASONS: Readonly<Record<OffVariantKey, string>> = {
   "curation-tdd-off": "no host with arms on curation and tdd",
   "compliance-tdd-off": "no host with arms on compliance and tdd",
   "curation-compliance-tdd-off": "no host with arms on curation, compliance and tdd",
+  "design-off": "no design arm",
+  "curation-design-off": "no host with arms on curation and design",
+  "compliance-design-off": "no host with arms on compliance and design",
+  "curation-compliance-design-off": "no host with arms on curation, compliance and design",
+  "tdd-design-off": "no host with arms on tdd and design",
+  "curation-tdd-design-off": "no host with arms on curation, tdd and design",
+  "compliance-tdd-design-off": "no host with arms on compliance, tdd and design",
+  "curation-compliance-tdd-design-off": "no host with arms on curation, compliance, tdd and design",
 };
 
 /**
@@ -1930,6 +1938,8 @@ async function main(): Promise<void> {
   console.log(`  ${curationOffCount} curation-off variant(s) written`);
   const tddOffCount = outcomes.filter(o => o.prompt?.axes.tdd === true).length;
   console.log(`  ${tddOffCount} tdd-off variant(s) written`);
+  const designOffCount = outcomes.filter(o => o.prompt?.axes.design === true).length;
+  console.log(`  ${designOffCount} design-off variant(s) written`);
 
   console.log("\nMDS commands build complete!");
 }

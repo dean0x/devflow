@@ -13,19 +13,13 @@
  * stopped writing fails too, and the table leaves every toggle flipped
  * back to its installed state, so each row starts from a known one.
  *
- * D-LEARNING-VARIANT-FENCE: `curation --enable` / `--disable` and every `compliance`
- * action that moves the posting steps converge the installed prompt variants
- * (D-LEARNING-VARIANT-INSTALL), so their allowlist is the manifest, the compliance rule
- * and skill where the row writes them, plus one surface and nothing wider: the command
- * and agent files of the variant roster (the files under dist/curation-off,
- * dist/compliance-off and dist/curation-compliance-off, the converge's own roster
- * sources), the curation-gated skill directories, and the git references the compliance
- * switch moves (the generated manifest and the removal list, file by file). The roster is read from the
- * build, not typed here, so a new arm is admitted with no edit; it is matched file by
- * file, never as a `commands/**` or `agents/**` subtree, so a stray write to any other
- * agent, command or skill still fails the fence. In a row the surface is the one entry
- * {@link PROMPT_VARIANT_SURFACE}, which the check expands to those paths: both axes
- * share it, so the footprint ceiling does not move for the posting axis.
+ * D-LEARNING-VARIANT-FENCE: The curation, compliance, tdd and design switches
+ * converge the installed prompt variants (D-LEARNING-VARIANT-INSTALL). Their rows
+ * allow the manifest, the compliance rule and skill where the row writes them, and
+ * one shared surface. The surface covers the built prompt roster, gated skill
+ * directories, and the git references the compliance switch moves. The fence checks
+ * prompt and reference paths file by file, so writes outside the roster still fail.
+ * {@link PROMPT_VARIANT_SURFACE} counts once toward the footprint ceiling.
  *
  * Coverage is held to the CLI's own definitions, not to this table: every
  * top-level command in `devflow --help` has a row or a reason in UNFENCED_COMMANDS,
@@ -40,7 +34,7 @@ import { spawnSync } from 'child_process'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import * as path from 'path'
 import type { Command } from 'commander'
-import { requireBuiltCli } from './helpers.js'
+import { requireBuiltCli, ROOT } from './helpers.js'
 import {
   SUBPROCESS_TIMEOUT_MS, createSandbox, diffTree, excludeGit, readTree, removeSandbox, resolveOnPath, runCli,
   runCliOk, sandboxChildEnv, type Sandbox,
@@ -68,6 +62,7 @@ import { complianceCommand } from '../src/cli/commands/compliance.js'
 import { trackerCommand } from '../src/cli/commands/tracker.js'
 import { behaviorCommand } from '../src/cli/commands/behavior.js'
 import { tddCommand } from '../src/cli/commands/tdd.js'
+import { createDesignCommand } from '../src/cli/commands/design.js'
 import { gatesCommand } from '../src/cli/commands/gates.js'
 
 const CLI = requireBuiltCli()
@@ -115,6 +110,8 @@ const OFF_TREE_DIRS: ReadonlyArray<(kind: (typeof PROMPT_VARIANT_KINDS)[number])
   kind => curationOffDir(kind),
   kind => complianceOffDir(kind),
   kind => bothOffDir(kind),
+  // Every prompt with a design arm has a file here. Combined design trees hold subsets.
+  kind => variantOffDir('design-off', kind),
 ]
 
 /**
@@ -144,9 +141,9 @@ function offTreeFiles(dir: string, kind: (typeof PROMPT_VARIANT_KINDS)[number]):
  * The surfaces a variant toggle's converge may write (D-LEARNING-VARIANT-FENCE): each
  * roster file's installed path, and each curation-gated skill directory.
  *
- * The roster is the union of the `.md` files under the three off trees of each kind,
- * read through the converge's own directory helpers: a host that carries a curation
- * arm only, a compliance arm only (the Git agent), or both, is one installed path.
+ * The roster is the union of the `.md` files in the off trees, read through the
+ * converge's directory helpers. Each host has one installed path, even if files
+ * for that host occur in more than one tree.
  * An absent directory throws rather than yielding an empty roster, which would fence
  * the toggle to the manifest and fail every row for a reason that names no cause.
  */
@@ -178,8 +175,8 @@ const PROMPT_VARIANT_PATHS: readonly string[] = promptVariantAllow()
 /**
  * The prompt-variant surface as ONE allowlist entry. A row names the token; the
  * check expands it to {@link PROMPT_VARIANT_PATHS}, so the surface is matched file
- * by file and counts once in {@link allowlistSize} (D-ALLOWLIST-COUNTING), however
- * many rows and both axes use it.
+ * by file and counts once in {@link allowlistSize} (D-ALLOWLIST-COUNTING),
+ * regardless of the number of rows that use it.
  */
 export const PROMPT_VARIANT_SURFACE = '<PROMPT-VARIANT-SURFACE>'
 
@@ -317,6 +314,10 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['tdd', '--enable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
   { args: ['tdd', '--status'], allow: NONE, mustWrite: false },
 
+  { args: ['design', '--enable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
+  { args: ['design', '--disable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
+  { args: ['design', '--status'], allow: NONE, mustWrite: false },
+
   // Already installed by init's `--security user`: re-enabling may restamp the manifest only.
   { args: ['security', '--enable', '--user'], allow: [SETTINGS, MANIFEST], mustWrite: false },
   // From no deny list: enabling installs it in the user settings and records `user`.
@@ -408,6 +409,7 @@ const COMMANDS: readonly Command[] = [
   initCommand, uninstallCommand, ambientCommand, memoryCommand, skillsCommand, hudCommand, flagsCommand,
   knowledgeCommand, curationCommand, rulesCommand, debugCommand, securityCommand, safeDeleteCommand,
   proxyCommand, agentsCommand, complianceCommand, trackerCommand, behaviorCommand, gatesCommand, tddCommand,
+  createDesignCommand(ROOT),
 ]
 
 /** The options that make a command a toggle. */
@@ -611,11 +613,12 @@ describe('write-set fence coverage', () => {
     expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(12)
   })
 
-  it('counts the prompt-variant surface once for both axes, and every hand-written entry once each', () => {
+  it('counts the shared prompt-variant surface once, and every hand-written entry once each', () => {
     const surfaceRows = FENCE_ROWS.filter(row => row.allow.includes(PROMPT_VARIANT_SURFACE))
     const curationRows = surfaceRows.filter(row => row.args[0] === 'curation')
     const complianceRows = surfaceRows.filter(row => row.args[0] === 'compliance')
     const tddRows = surfaceRows.filter(row => row.args[0] === 'tdd')
+    const designRows = surfaceRows.filter(row => row.args[0] === 'design')
     // Non-vacuity: the surface really is in the table, in both curation toggles and in every compliance action
     // that converges the prompts.
     expect(curationRows.map(rowName)).toEqual(['devflow curation --disable', 'devflow curation --enable'])
@@ -627,9 +630,9 @@ describe('write-set fence coverage', () => {
       'devflow compliance --disable (after --enable)',
     ])
     expect(tddRows.map(rowName)).toEqual(['devflow tdd --disable', 'devflow tdd --enable'])
-    expect(surfaceRows).toHaveLength(curationRows.length + complianceRows.length + tddRows.length)
-    expect(allowlistSize(curationRows)).toBe(2) // the manifest and the surface
-    expect(allowlistSize([...curationRows, ...tddRows])).toBe(2) // the tdd axis rides the same surface
+    expect(designRows.map(rowName)).toEqual(['devflow design --enable', 'devflow design --disable'])
+    expect(surfaceRows).toHaveLength(curationRows.length + complianceRows.length + tddRows.length + designRows.length)
+    expect(allowlistSize([...curationRows, ...tddRows, ...designRows])).toBe(2) // the manifest and the surface
     // The posting axis adds the compliance rule and skill, and nothing for the prompts: they ride the surface.
     expect(allowlistSize([...curationRows, ...complianceRows])).toBe(4) // manifest, surface, rule, skill
     // The compliance rows derive their prompt paths from the surface: none lists a command or an agent by hand.

@@ -22,16 +22,18 @@ import { agentsCommand } from './cli/commands/agents.js';
 import { complianceCommand } from './cli/commands/compliance.js';
 import { behaviorCommand } from './cli/commands/behavior.js';
 import { tddCommand } from './cli/commands/tdd.js';
+import { createDesignCommand } from './cli/commands/design.js';
 import { trackerCommand } from './cli/commands/tracker.js';
 import { gatesCommand } from './cli/commands/gates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const packageRoot = join(__dirname, '..');
 
 // Read version from package.json
 const packageJson = JSON.parse(
-  readFileSync(join(__dirname, '..', 'package.json'), 'utf-8')
-);
+  readFileSync(join(packageRoot, 'package.json'), 'utf-8')
+) as { version: string };
 
 const program = new Command();
 
@@ -61,6 +63,7 @@ program.addCommand(agentsCommand);
 program.addCommand(complianceCommand);
 program.addCommand(behaviorCommand);
 program.addCommand(tddCommand);
+program.addCommand(createDesignCommand(packageRoot));
 program.addCommand(trackerCommand);
 program.addCommand(gatesCommand);
 

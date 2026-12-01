@@ -33,7 +33,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
-import { ROOT, collectUnfencedH2, readAgentReference, resolveAgentSource, walkFiles } from '../helpers.js'
+import { ROOT, collectUnfencedH2, compiledBuilds, readAgentReference, resolveAgentSource, walkFiles } from '../helpers.js'
 import { DEVFLOW_PLUGINS } from '../../src/core/plugins.js'
 
 /** Agents outside the roster, with the reason each is out. */
@@ -177,6 +177,19 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
 
   it('every roster agent\'s output section ends with a conforming Report cap line', () => {
     for (const name of roster) expect(collectCapDefects(name, resolveAgentSource(name).content)).toEqual([])
+  })
+
+  it('Evaluate keeps both design summary lines inline under the cap in the design-on build', () => {
+    const defects = (text: string) => [
+      'Design screens:', 'Design files not read:', 'Keep both design lines inline under the cap.',
+    ].filter(marker => !text.includes(marker))
+    const builds = compiledBuilds('agents', 'evaluate')
+    expect(builds.map(b => b.key)).toEqual(['on', 'design-off'])
+    const [on, off] = builds
+    expect(collectCapDefects('evaluate', off.text)).toEqual([])
+    expect(defects(on.text)).toEqual([])
+    expect(defects(on.text.replace('Keep both design lines inline under the cap.', '')))
+      .toEqual(['Keep both design lines inline under the cap.'])
   })
 
   it('synthesize.md has an Output heading before Principles, and its mode templates live in their references (D-MODE-BY-PATH)', () => {

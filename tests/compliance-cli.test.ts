@@ -274,14 +274,14 @@ async function installOnFiles(): Promise<void> {
 async function manifestWith(
   compliance: { enabled: boolean; frameworks: string[] },
   version: string = RUNNING,
-  extra: Record<string, unknown> = {},
+  { features, ...extra }: Record<string, unknown> & { features?: Partial<ManifestData['features']> } = {},
   rules: boolean = false,
 ): Promise<ManifestData> {
   await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
     version,
     plugins: ['devflow-core-skills'],
     scope: 'user',
-    features: { ambient: false, memory: false, hud: false, knowledge: true, curation: true, learning: true, rules, compliance },
+    features: { ambient: false, memory: false, hud: false, knowledge: true, curation: true, learning: true, rules, compliance, ...features },
     installedAt: '2026-10-10T00:00:00.000Z',
     updatedAt: '2026-10-10T00:00:00.000Z',
     ...extra,
@@ -338,7 +338,7 @@ describe('applyComplianceChange', () => {
     expect(await complianceOf()).toEqual({ enabled: false, frameworks: ['gdpr'] });
     expect(await fs.readFile(installedCommand('plan'), 'utf-8')).toBe('plan COMPLIANCE-OFF\n');
     expect(await fs.readFile(installedCommand('release'), 'utf-8')).toBe('release COMPLIANCE-OFF\n');
-    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: false, tdd: true });
+    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: false, tdd: true, design: false });
     expect(result.messages.some(m => m.level === 'error')).toBe(false);
   });
 
@@ -364,7 +364,7 @@ describe('applyComplianceChange', () => {
     expect(result.exitCode).toBe(0);
     expect(await fs.readFile(installedCommand('plan'), 'utf-8')).toBe('plan ON\n');
     expect(await fs.readFile(installedCommand('release'), 'utf-8')).toBe('release ON\n');
-    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('enable with a link at an installed reference folder exits 1 and names the failure; the switch stays on disk', async () => {
@@ -401,7 +401,7 @@ describe('applyComplianceChange', () => {
     expect(result.exitCode).toBe(0);
     expect(result.nextState).toEqual({ enabled: true, frameworks: ['gdpr', 'soc2'] });
     expect(await fs.readFile(installedCommand('release'), 'utf-8')).toBe('release ON\n');
-    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('a set that only changes the frameworks still converges, and reaches a missing record', async () => {
@@ -412,7 +412,7 @@ describe('applyComplianceChange', () => {
 
     expect(result.exitCode).toBe(0);
     expect(await complianceOf()).toEqual({ enabled: true, frameworks: ['hipaa'] });
-    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('disable with the compliance-off tree absent exits 1, lists the files and prints no success line (TP-41)', async () => {
@@ -432,7 +432,7 @@ describe('applyComplianceChange', () => {
     expect(result.messages.every(m => m.level === 'error')).toBe(true);
     expect(await fs.readFile(installedCommand('release'), 'utf-8')).toBe('release ON\n');
     expect(await complianceOf(), 'the switch is on disk whatever the converge did').toEqual({ enabled: false, frameworks: ['gdpr'] });
-    expect(readInstalledVariants(await recordOf()), 'an unclean converge leaves the record as it stood').toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants(await recordOf()), 'an unclean converge leaves the record as it stood').toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('disable removes the posting-only skill files by name and exits 0 (AC-41)', async () => {
@@ -469,7 +469,7 @@ describe('applyComplianceChange', () => {
     expect(text).not.toContain('Compliance disabled');
     expect(await fs.readFile(path.join(asks, 'inner.md'), 'utf-8'), 'nothing inside the directory was touched').toBe('in the way\n');
     expect(await complianceOf()).toEqual({ enabled: false, frameworks: ['gdpr'] });
-    expect(readInstalledVariants(await recordOf()), 'an unclean converge leaves the record as it stood').toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants(await recordOf()), 'an unclean converge leaves the record as it stood').toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('disable across a version skew exits 1 and says that posting steps remain installed until devflow init (TP-42)', async () => {
@@ -559,8 +559,11 @@ describe('applyComplianceChange', () => {
     expect(result.messages.some(m => m.level === 'error')).toBe(false);
   });
 
-  it('a compliance-off converge with no build manifest exits 1: the files that post cannot be named', async () => {
-    const manifest = await manifestWith({ enabled: true, frameworks: [] });
+  it.each([
+    { design: 'off', features: {}, release: 'release ON\n' },
+    { design: 'on', features: { design: true }, release: 'release COMPLIANCE-OFF\n' },
+  ])('a compliance-off converge with no build manifest exits 1 with design $design', async ({ features, release }) => {
+    const manifest = await manifestWith({ enabled: true, frameworks: [] }, RUNNING, { features });
     await installOnFiles();
     await fs.rm(path.join(pkg, 'dist', 'variant-axes.json'));
 
@@ -568,6 +571,7 @@ describe('applyComplianceChange', () => {
 
     expect(result.exitCode).toBe(1);
     expect(result.messages.map(m => m.text).join('\n')).toContain('cannot be named');
+    expect(await fs.readFile(installedCommand('release'), 'utf-8')).toBe(release);
   });
 
   it('disable with the commands folder a link to a folder that holds a retired command exits 1 and names that file; nothing is removed through the link', async () => {
@@ -707,7 +711,7 @@ describe('applyComplianceChange', () => {
     expect(text).not.toContain('every posting step removed');
     expect(await complianceOf(), 'the switch is on disk whatever the rule removal did').toEqual({ enabled: false, frameworks: ['gdpr'] });
     expect(await fs.readFile(installedCommand('release'), 'utf-8')).toBe('release COMPLIANCE-OFF\n');
-    expect(readInstalledVariants(await recordOf()), 'an unclean converge withholds the record').toEqual({ curation: true, compliance: true, tdd: true });
+    expect(readInstalledVariants(await recordOf()), 'an unclean converge withholds the record').toEqual({ curation: true, compliance: true, tdd: true, design: false });
   });
 
   it('a disable that removes the rule prints the removed line and exits 0', async () => {
@@ -747,14 +751,21 @@ describe('readInstalledVariants, postingStatus and postingStatusLine', () => {
   }
 
   it('readInstalledVariants returns a fresh record of one boolean per axis and ignores extra keys', () => {
-    const raw = { curation: false, compliance: true, tdd: false, future: 'axis' };
-    expect(readInstalledVariants(raw)).toEqual({ curation: false, compliance: true, tdd: false });
+    const raw = { curation: false, compliance: true, tdd: false, design: false, future: 'axis' };
+    expect(readInstalledVariants(raw)).toEqual({ curation: false, compliance: true, tdd: false, design: false });
   });
 
   it('a record written before the tdd axis existed reads as tdd on, and a record with a tdd value that is not a boolean is unknown', () => {
-    expect(readInstalledVariants({ curation: false, compliance: true })).toEqual({ curation: false, compliance: true, tdd: true });
+    expect(readInstalledVariants({ curation: false, compliance: true })).toEqual({ curation: false, compliance: true, tdd: true, design: false });
     expect(readInstalledVariants({ curation: true, compliance: true, tdd: 'off' })).toBeNull();
     expect(readInstalledVariants({ curation: true, compliance: true, tdd: null })).toBeNull();
+  });
+
+  it('defaults an absent design record to off and accepts only booleans on that axis', () => {
+    const legacy = { curation: false, compliance: true, tdd: true };
+    expect(readInstalledVariants(legacy)).toEqual({ ...legacy, design: false });
+    expect(readInstalledVariants({ ...legacy, design: true })).toEqual({ ...legacy, design: true });
+    expect(readInstalledVariants({ ...legacy, design: 'true' })).toBeNull();
   });
 
   it('an axis that existed in the first record is still required: a record without compliance is unknown', () => {
@@ -767,9 +778,9 @@ describe('readInstalledVariants, postingStatus and postingStatusLine', () => {
 
 describe('installRecordFor', () => {
   it('records the switches the prompts were converged onto when the converge finished clean', () => {
-    expect(installRecordFor(true, { ...ALL_SWITCHES_ON, curation: false })).toEqual({ curation: false, compliance: true, tdd: true });
-    expect(installRecordFor(true, { ...ALL_SWITCHES_ON, compliance: false })).toEqual({ curation: true, compliance: false, tdd: true });
-    expect(installRecordFor(true, { ...ALL_SWITCHES_ON, tdd: false })).toEqual({ curation: true, compliance: true, tdd: false });
+    expect(installRecordFor(true, { ...ALL_SWITCHES_ON, curation: false })).toEqual({ curation: false, compliance: true, tdd: true, design: true });
+    expect(installRecordFor(true, { ...ALL_SWITCHES_ON, compliance: false })).toEqual({ curation: true, compliance: false, tdd: true, design: true });
+    expect(installRecordFor(true, { ...ALL_SWITCHES_ON, tdd: false, design: true })).toEqual({ curation: true, compliance: true, tdd: false, design: true });
   });
 
   it('withholds the record after a converge that did not finish clean', () => {
@@ -777,7 +788,7 @@ describe('installRecordFor', () => {
   });
 
   it('returns a fresh record, not the switches object it was given', () => {
-    const switches = { curation: true, compliance: true, tdd: true };
+    const switches = { curation: true, compliance: true, tdd: true, design: true };
     const record = installRecordFor(true, switches);
     expect(record).not.toBe(switches);
     expect(readInstalledVariants(record)).toEqual(switches);

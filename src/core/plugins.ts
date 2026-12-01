@@ -574,6 +574,7 @@ export const AXIS_GATED_SKILLS: Readonly<Record<VariantAxis, readonly string[]>>
   curation: CURATION_GATED_SKILLS,
   compliance: [],
   tdd: TDD_GATED_SKILLS,
+  design: [],
 };
 
 /**

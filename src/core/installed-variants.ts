@@ -8,19 +8,26 @@
  *
  * The manifest reader carries the field raw, so a hand-edited or newer-version value reaches this
  * module unchecked. {@link readInstalledVariants} is the one parse: a value that is not a boolean
- * on an axis is unknown, and an absent field is unknown. A record written before the tdd axis
- * existed has no `tdd`; it reads as on, because the installed prompts of that time carried the
- * tdd text. Nothing heals an unknown record. Pure, with no I/O.
+ * on an axis is unknown, and an absent record is unknown. Nothing heals an unknown record.
+ * The record reports status only. It never decides a converge, a copy, or an install guard.
  */
 
-import { ORIGINAL_AXES, VARIANT_AXES, perAxis, type VariantAxis } from './curation-variants.js';
+import { VARIANT_AXES, perAxis, type VariantAxis } from './curation-variants.js';
 
 /** The variant of each axis the installed prompts hold: true is the on variant. */
 export type InstalledVariants = Readonly<Record<VariantAxis, boolean>>;
 
+/** The state that prompts had before an axis entered the record; undefined means required. */
+const ABSENT_AXIS_DEFAULTS: Readonly<Record<VariantAxis, boolean | undefined>> = {
+  curation: undefined,
+  compliance: undefined,
+  tdd: true,
+  design: false,
+};
+
 /**
  * The record as the manifest carries it, or null when it is absent or an axis is not a boolean (unknown).
- * An axis added after the first record (not in ORIGINAL_AXES) may be absent, and then it is on.
+ * An axis added after the first record may be absent, and then it takes its historical default.
  */
 export function readInstalledVariants(raw: unknown): InstalledVariants | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
@@ -28,9 +35,9 @@ export function readInstalledVariants(raw: unknown): InstalledVariants | null {
   const read: Partial<Record<VariantAxis, boolean>> = {};
   for (const axis of VARIANT_AXES) {
     const value = record[axis];
-    if (typeof value === 'boolean') read[axis] = value;
-    else if (value === undefined && !ORIGINAL_AXES.includes(axis)) read[axis] = true;
-    else return null;
+    const normalized = value === undefined ? ABSENT_AXIS_DEFAULTS[axis] : value;
+    if (typeof normalized !== 'boolean') return null;
+    read[axis] = normalized;
   }
   return perAxis(axis => read[axis] === true);
 }

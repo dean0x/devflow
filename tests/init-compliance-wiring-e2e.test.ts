@@ -1,16 +1,7 @@
 /**
- * `devflow init` hands the machine's compliance switch to the installer, so the switch
- * decides what the install needs from the package.
- *
- * With compliance off the installer reads dist/variant-axes.json and refuses, before it
- * writes a command or an agent, when the file is missing. With compliance on it reads
- * nothing. The unit tests of the installer pass the switch themselves, so only the real
- * CLI shows that init passes the settled switch and not a constant: a package without the
- * manifest installs on a compliance-on machine and is refused on a compliance-off one.
- *
- * Every spawn runs the CLI of a staged copy of the package (tests/helpers/staged-package.ts)
- * that carries no manifest, under a temp HOME from `sandboxEnv`, which refuses a real home
- * before anything runs. Requires a build (`requireBuiltCli`).
+ * `devflow init` passes the settled machine switches to the installer. A staged package
+ * without a variant manifest permits an install only when all four axes are on.
+ * Every CLI subprocess uses a separate temporary home through `sandboxEnv`.
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
@@ -18,9 +9,10 @@ import { spawnSync } from 'child_process';
 import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { stagePackage, type StagedPackage } from './helpers/staged-package.js';
 import { VARIANT_MANIFEST_REL_PATH } from '../src/core/curation-variants.js';
+import { writeManifest } from '../src/core/manifest.js';
 
 // The repository build must be current before it is copied.
 requireBuiltCli();
@@ -28,13 +20,9 @@ requireBuiltCli();
 /** One CLI spawn under full-suite load runs well past vitest's 5 s default. */
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 
-/**
- * The minimal non-interactive init, without a compliance flag: no feature that would add
- * unrelated writes. `--security user` keeps the deny list in the sandboxed
- * ~/.claude/settings.json (D-TESTS-NO-SYSTEM-MANAGED).
- */
-const INIT_WITHOUT_COMPLIANCE_FLAG = [
-  'init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge',
+/** `--security user` keeps the deny list in the temporary home. */
+const INIT_ARGS = [
+  'init', '--recommended', '--no-ambient', '--no-memory', '--no-knowledge',
   '--no-rules', '--no-hud', '--no-proxy', '--security', 'user',
 ];
 
@@ -59,8 +47,16 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
-function runStagedInit(...complianceFlags: string[]): { status: number | null; out: string } {
-  const result = spawnSync(process.execPath, [path.join(staged.root, 'dist', 'cli.js'), ...INIT_WITHOUT_COMPLIANCE_FLAG, ...complianceFlags], {
+async function seedDesignOn(): Promise<void> {
+  const manifest = makeManifest();
+  await writeManifest(path.join(home, '.devflow'), {
+    ...manifest,
+    features: { ...manifest.features, design: true },
+  });
+}
+
+function runStagedInit(...flags: string[]): { status: number | null; out: string } {
+  const result = spawnSync(process.execPath, [path.join(staged.root, 'dist', 'cli.js'), ...INIT_ARGS, ...flags], {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',
@@ -70,26 +66,33 @@ function runStagedInit(...complianceFlags: string[]): { status: number | null; o
   return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
 
-describe('init passes the settled compliance switch to the installer', () => {
-  it('refuses a compliance-off machine whose package has no variant manifest, before it writes a command or an agent', () => {
-    expect(existsSync(path.join(staged.root, 'dist', 'variant-axes.json')), 'non-vacuity: the staged package has no manifest').toBe(false);
-
-    const run = runStagedInit('--no-compliance');
+describe('init passes the settled prompt switches to the installer', () => {
+  it.each([
+    { off: 'compliance', designOn: true, flags: ['--curation', '--no-compliance'] },
+    { off: 'curation and design', designOn: false, flags: ['--no-curation', '--compliance', 'gdpr'] },
+  ])('refuses an install with $off off and no variant manifest', async ({ designOn, flags }) => {
+    const manifestPath = path.join(home, '.devflow', 'manifest.json');
+    if (designOn) await seedDesignOn();
+    const manifestBefore = designOn ? await fs.readFile(manifestPath) : undefined;
+    const run = runStagedInit(...flags);
 
     expect(run.status, run.out).toBe(1);
     expect(run.out, 'the refusal names the missing manifest').toContain(VARIANT_MANIFEST_REL_PATH);
     expect(existsSync(path.join(home, '.claude', 'commands', 'devflow')), 'no command was written').toBe(false);
     expect(existsSync(path.join(home, '.claude', 'agents', 'devflow')), 'no agent was written').toBe(false);
-    expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'the install did not finish').toBe(false);
+    const manifestAfter = existsSync(manifestPath) ? await fs.readFile(manifestPath) : undefined;
+    expect(manifestAfter, 'refused init does not create or change the manifest').toEqual(manifestBefore);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('installs on a compliance-on machine from the same package, which needs no variant manifest', async () => {
-    const run = runStagedInit('--compliance', 'gdpr');
+  it('installs without a variant manifest when all four axes are on', async () => {
+    await seedDesignOn();
+    const run = runStagedInit('--curation', '--compliance', 'gdpr');
 
     expect(run.status, run.out).toBe(0);
     expect(run.out, 'no refusal for a missing manifest').not.toContain(VARIANT_MANIFEST_REL_PATH);
-    const commands = await fs.readdir(path.join(home, '.claude', 'commands', 'devflow'));
-    expect(commands.length, 'the install wrote commands').toBeGreaterThan(0);
-    expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'the install finished').toBe(true);
+    const command = await fs.readFile(path.join(home, '.claude', 'commands', 'devflow', 'implement.md'), 'utf8');
+    expect(command).toContain('UI design attached');
+    const manifest: unknown = JSON.parse(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf8'));
+    expect(manifest).toMatchObject({ installedVariants: { curation: true, compliance: true, tdd: true, design: true } });
   }, SUBPROCESS_TIMEOUT_MS);
 });

@@ -57,8 +57,11 @@ export type MachineFeature = 'memory' | 'curation' | 'knowledge' | 'tdd';
  * `devflow init --behavior` or `devflow behavior --enable` asks for it). Only an
  * explicit boolean `true` turns it on. A repository layer cannot widen it, and there is
  * nothing to narrow: it gates a file on this machine, not a runtime feature.
+ *
+ * D-DESIGN-OPT-IN: only boolean `true` in `features.design` selects the design prompt
+ * variants. `devflow design` sets the choice; init keeps it unless the user requests a reset.
  */
-export type OptInMachineFeature = 'behavior';
+export type OptInMachineFeature = 'behavior' | 'design';
 
 type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
@@ -77,14 +80,16 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
  * `curation` is stored under two current keys, `curation` and `learning`: the
  * feature was renamed, and a manifest written before the rename holds only
  * `learning`. No precedence rule exists between the two (see
- * {@link isMachineFeatureOn}); every write sets both. `memory` and `knowledge`
- * have one current key.
+ * {@link isMachineFeatureOn}); every write sets both. All other switches have
+ * one current key.
  */
-const CURRENT_KEYS: Readonly<Record<MachineFeature, readonly string[]>> = {
+const CURRENT_KEYS: Readonly<Record<MachineFeature | OptInMachineFeature, readonly string[]>> = {
   memory: ['memory'],
   curation: ['curation', 'learning'],
   knowledge: ['knowledge'],
   tdd: ['tdd'],
+  behavior: ['behavior'],
+  design: ['design'],
 };
 
 /**
@@ -97,14 +102,6 @@ const LEGACY_KEYS: Readonly<Partial<Record<MachineFeature, string>>> = {
   curation: 'decisions',
   knowledge: 'kb',
 };
-
-/**
- * The keys a write sets for `feature`: the feature's own key, and for `curation` its
- * pre-rename copy too (the manifest mirror). Opt-in switches have one key.
- */
-function writtenKeys(feature: MachineFeature | OptInMachineFeature): readonly string[] {
-  return feature === 'behavior' ? [feature] : CURRENT_KEYS[feature];
-}
 
 /**
  * Whether a RAW parsed manifest leaves `feature` switched on. Pure.
@@ -183,7 +180,7 @@ export function setMachineFeature(
 ): Record<string, unknown> | null {
   if (!isJsonObject(rawManifest) || !isJsonObject(rawManifest.features)) return null;
   const written: Record<string, boolean> = {};
-  for (const key of writtenKeys(feature)) written[key] = enabled;
+  for (const key of CURRENT_KEYS[feature]) written[key] = enabled;
   return {
     ...rawManifest,
     features: { ...rawManifest.features, ...written },
@@ -193,7 +190,7 @@ export function setMachineFeature(
 
 /**
  * Whether a RAW parsed manifest already records `feature` as exactly `enabled`:
- * every key a write sets (`writtenKeys`) is that boolean. Pure. Stricter than
+ * every key a write sets (`CURRENT_KEYS`) is that boolean. Pure. Stricter than
  * {@link isMachineFeatureOn} on purpose — an absent key, a non-boolean value and
  * a legacy key all read as a state without being recorded as it, and for
  * `curation` a disagreeing pair, or one key alone, is a copy that disagrees or is
@@ -206,7 +203,7 @@ function isMachineFeatureRecorded(
 ): boolean {
   if (!isJsonObject(rawManifest) || !isJsonObject(rawManifest.features)) return false;
   const features = rawManifest.features;
-  return writtenKeys(feature).every((key) => features[key] === enabled);
+  return CURRENT_KEYS[feature].every((key) => features[key] === enabled);
 }
 
 async function readRawManifest(devflowDir: string): Promise<unknown> {
@@ -257,8 +254,8 @@ export async function readOptInFeature(devflowDir: string, feature: OptInMachine
  * D-NOOP-TOGGLE: a toggle to the value the manifest already records writes
  * nothing. The only bytes such a write could change are `updatedAt`, and that
  * field means "the manifest's content last changed", so a no-op must not move
- * it. This is the one write point of `devflow memory|curation|knowledge|behavior|tdd
- * --enable/--disable`, so the rule holds for all five at once.
+ * it. This is the one write point of `devflow memory|curation|knowledge|behavior|tdd|design
+ * --enable/--disable`.
  *
  * The read and the write run under the manifest lock (manifest-lock.ts), so the
  * heal in readManifest cannot write an older snapshot over this write. The wait is

@@ -47,6 +47,7 @@ import * as path from 'path'
 import { GIT_OPERATIONS } from '../../src/core/mds-variants.js'
 import { ISSUE_CAPTURE_CONTRACT } from '../fixtures/issue-capture-contract.js'
 import {
+  compiledBuilds,
   gitOperationReferenceCorpus,
   extractOpSectionFromCorpus,
   parseFences,
@@ -868,5 +869,32 @@ describe('third direction: every issue_capture_contract() value has a producer i
       [...new Set(named)].sort(),
       'the define and the checker table must name the same key set',
     ).toEqual([...ISSUE_CAPTURE_LABELS].sort())
+  })
+})
+
+
+describe('/implement to Evaluate input seam', () => {
+  const declaredKeys = (text: string): string[] => {
+    const section = text.split('## Input Context\n')[1]?.split(/^## /m)[0] ?? ''
+    // GATE_LEVEL travels on line 1 outside the fence; it is not a fence input.
+    return [...section.matchAll(/^- \*\*([A-Z_]+)\*\*/gm)].map(m => m[1]).filter(key => key !== 'GATE_LEVEL').sort()
+  }
+  const passedKeys = (fence: string): string[] => [...fence.matchAll(PASSED_KEY_RE)].map(m => m[1]).sort()
+
+  it('passes exactly the declared keys for each design state', () => {
+    const evaluate = compiledBuilds('agents', 'evaluate')
+    expect(evaluate.map(b => b.key)).toEqual(['on', 'design-off'])
+    const commands = compiledBuilds('commands', 'implement')
+    expect(commands).toHaveLength(8)
+    for (const { key, label, text } of commands) {
+      const off = key.endsWith('design-off')
+      const agent = evaluate.find(build => build.key === (off ? 'design-off' : 'on'))
+      const keys = declaredKeys(agent?.text ?? '')
+      const fences = parseFences(text).filter(fence => isAgentBlock(fence, 'Evaluate'))
+      expect(fences, label).toHaveLength(1)
+      expect(keys, label).toHaveLength(off ? 5 : 7)
+      expect(passedKeys(fences[0]), label).toEqual(keys)
+      expect(passedKeys(fences[0].replace(/^FEATURE_KNOWLEDGE: .*$/m, '')), label).not.toEqual(keys)
+    }
   })
 })

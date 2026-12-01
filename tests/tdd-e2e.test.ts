@@ -110,11 +110,11 @@ async function builtAgent(name: string, arms: VariantSwitches, machine: VariantS
 
 /** Code carries a curation arm and a tdd arm, no compliance arm. */
 const builtCode = (machine: VariantSwitches): Promise<Buffer> =>
-  builtAgent('code', { curation: true, compliance: false, tdd: true }, machine);
+  builtAgent('code', { curation: true, compliance: false, tdd: true, design: false }, machine);
 
 /** Triage carries a curation, a compliance and a tdd arm. */
 const builtTriage = (machine: VariantSwitches): Promise<Buffer> =>
-  builtAgent('triage', { curation: true, compliance: true, tdd: true }, machine);
+  builtAgent('triage', { curation: true, compliance: true, tdd: true, design: false }, machine);
 
 const MACHINES: readonly { readonly curation: boolean; readonly compliance: boolean }[] = [
   { curation: true, compliance: false },
@@ -145,7 +145,7 @@ describe('devflow tdd --disable then --enable (#758, AC-4)', () => {
     init(machine);
     const first = await digestOfClaudeDir();
     const firstCode = await fs.readFile(path.join(claudeDir(), CODE_AGENT));
-    const switches: VariantSwitches = { ...machine, tdd: true };
+    const switches: VariantSwitches = { ...machine, tdd: true, design: false };
     const firstTriage = await fs.readFile(path.join(claudeDir(), TRIAGE_AGENT));
     expect(firstCode.equals(await builtCode(switches)), `${labelOf(machine)}: a fresh install holds the tdd-on Code file`).toBe(true);
     expect(firstTriage.equals(await builtTriage(switches)), `${labelOf(machine)}: a fresh install holds the tdd-on Triage file`).toBe(true);
@@ -155,10 +155,10 @@ describe('devflow tdd --disable then --enable (#758, AC-4)', () => {
     expect(disabled).toContain('TDD disabled');
     const off = await digestOfClaudeDir();
     const offCode = await fs.readFile(path.join(claudeDir(), CODE_AGENT));
-    expect(offCode.equals(await builtCode({ ...machine, tdd: false })), `${labelOf(machine)}: the Code agent is the tdd-off file`).toBe(true);
+    expect(offCode.equals(await builtCode({ ...machine, tdd: false, design: false })), `${labelOf(machine)}: the Code agent is the tdd-off file`).toBe(true);
     expect(offCode.equals(firstCode), 'the tdd-off file differs from the tdd-on file').toBe(false);
     const offTriage = await fs.readFile(path.join(claudeDir(), TRIAGE_AGENT));
-    expect(offTriage.equals(await builtTriage({ ...machine, tdd: false })), `${labelOf(machine)}: Triage is the tdd-off file for this machine's curation and compliance state`).toBe(true);
+    expect(offTriage.equals(await builtTriage({ ...machine, tdd: false, design: false })), `${labelOf(machine)}: Triage is the tdd-off file for this machine's curation and compliance state`).toBe(true);
     expect(offTriage.equals(firstTriage), 'the tdd-off Triage file differs from the tdd-on file').toBe(false);
     const turnedOff = differences(first, off);
     expect(turnedOff.added, 'no file is added').toEqual([]);

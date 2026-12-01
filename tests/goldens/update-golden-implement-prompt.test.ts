@@ -41,10 +41,10 @@ const SUBPROCESS_TIMEOUT_MS = 60_000
 
 /** The four compiled prompts, each with the golden the target must write for it. */
 const OUTPUTS = [
-  { source: 'dist/commands/implement.md', golden: 'implement.md' },
-  { source: 'dist/curation-off/commands/implement.md', golden: 'implement-curation-off.md' },
-  { source: 'dist/compliance-off/commands/implement.md', golden: 'implement-compliance-off.md' },
-  { source: 'dist/curation-compliance-off/commands/implement.md', golden: 'implement-curation-compliance-off.md' },
+  { source: 'dist/design-off/commands/implement.md', golden: 'implement.md' },
+  { source: 'dist/curation-design-off/commands/implement.md', golden: 'implement-curation-off.md' },
+  { source: 'dist/compliance-design-off/commands/implement.md', golden: 'implement-compliance-off.md' },
+  { source: 'dist/curation-compliance-design-off/commands/implement.md', golden: 'implement-curation-compliance-off.md' },
 ] as const
 
 /** Files the stand-in root holds as real copies, so that each takes its root from the stand-in. */

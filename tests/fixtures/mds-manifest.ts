@@ -222,10 +222,10 @@ export const SETTINGS_BLOCK_HOSTS_CURATION_OFF = [
 
 /**
  * Generator hosts: .mds sources outside src/assets/commands/ that compile to a
- * destination other than dist/commands. Thirteen today, all agents:
- * src/assets/agents/{name}.mds → dist/agents/{name}.md. Git is the first; the other
- * twelve (the agents that declare curation input, plus Skim) are hosts so their
- * curation arms can be built into the curation-off variant. Code is three hosts
+ * destination other than dist/commands. All are agents:
+ * src/assets/agents/{name}.mds → dist/agents/{name}.md. Evaluate has a design arm.
+ * The agents that declare curation input, plus Skim, are hosts so the build can
+ * produce their curation-off variants. Code is three hosts
  * (D-CODE-VARIANTS): `code`, `fix` and `refactor`, which share
  * `src/assets/agents/_partials/_code.mds`. Design is two hosts (D-DESIGN-VARIANTS):
  * `design` and `architect`, which share `src/assets/agents/_partials/_design.mds`. The rest of the agents stay hand-authored,
@@ -236,6 +236,7 @@ export const MDS_GENERATOR_HOSTS = [
   'code',
   'debug',
   'design',
+  'evaluate',
   'fix',
   'git',
   'harden',
@@ -340,9 +341,20 @@ export const COMPLIANCE_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
   .map(h => `${h}.md`);
 
 /** The `dist/curation-compliance-tdd-off/`-relative file of every tdd host that has both other arms. */
-export const ALL_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
+export const CURATION_COMPLIANCE_TDD_OFF_FILES: readonly string[] = TDD_VARIANT_HOSTS
   .filter(h => CURATION_VARIANT_HOSTS.includes(h) && COMPLIANCE_VARIANT_HOSTS.includes(h))
   .map(h => `${h}.md`);
+
+/** Hosts whose prompts add UI design instructions. */
+export const DESIGN_VARIANT_HOSTS: readonly string[] = ['agents/evaluate', 'commands/implement'];
+
+/** Prompt paths in the four design-off trees. */
+export const DESIGN_OFF_TREES = [
+  ['dist/design-off', DESIGN_VARIANT_HOSTS],
+  ['dist/curation-design-off', DESIGN_VARIANT_HOSTS.filter(h => CURATION_VARIANT_HOSTS.includes(h))],
+  ['dist/compliance-design-off', DESIGN_VARIANT_HOSTS.filter(h => COMPLIANCE_VARIANT_HOSTS.includes(h))],
+  ['dist/curation-compliance-design-off', DESIGN_VARIANT_HOSTS.filter(h => CURATION_VARIANT_HOSTS.includes(h) && COMPLIANCE_VARIANT_HOSTS.includes(h))],
+] as const;
 
 /**
  * The generated references whose compiled text carries a compliance arm, and therefore

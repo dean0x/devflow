@@ -1347,13 +1347,13 @@ describe('the files each variant key holds', () => {
   });
 
   it('a folder has no tdd arm: its key is the same with tdd on or off, and only the tdd-on keys are built', () => {
-    expect(FOLDER_ARMS).toEqual({ curation: true, compliance: true, tdd: false });
+    expect(FOLDER_ARMS).toEqual({ curation: true, compliance: true, tdd: false, design: false });
     expect([...FOLDER_VARIANT_KEYS]).toEqual(['on', 'curation-off', 'compliance-off', 'both-off']);
     for (const key of FOLDER_VARIANT_KEYS) expect(offAxesOf(key), key).not.toContain('tdd');
     for (const curation of [true, false]) {
       for (const compliance of [true, false]) {
-        const on = workflowFolderKey({ curation, compliance, tdd: true });
-        expect(workflowFolderKey({ curation, compliance, tdd: false }), `${curation}/${compliance}`).toBe(on);
+        const on = workflowFolderKey({ curation, compliance, tdd: true, design: true });
+        expect(workflowFolderKey({ curation, compliance, tdd: false, design: false }), `${curation}/${compliance}`).toBe(on);
         expect(FOLDER_VARIANT_KEYS).toContain(on);
       }
     }
@@ -1361,11 +1361,11 @@ describe('the files each variant key holds', () => {
 
   it('known-bad probe: a machine with tdd off never reads a tdd tree of folders', () => {
     const everyMachine: readonly VariantSwitches[] = [true, false].flatMap(curation =>
-      [true, false].flatMap(compliance => [true, false].map(tdd => ({ curation, compliance, tdd }))),
+      [true, false].flatMap(compliance => [true, false].flatMap(tdd => [true, false].map(design => ({ curation, compliance, tdd, design })))),
     );
     for (const machine of everyMachine) {
       const key = workflowFolderKey(machine);
-      expect(workflowFoldersRootRelPath(key), JSON.stringify(machine)).not.toMatch(/tdd/);
+      expect(workflowFoldersRootRelPath(key), JSON.stringify(machine)).not.toMatch(/tdd|design/);
     }
     expect(VARIANT_AXES).toContain('tdd');
   });
@@ -1425,8 +1425,8 @@ describe('the source root of the folders a machine reads', () => {
   it('is the same tree with tdd off, because a folder carries no tdd arm', () => {
     for (const curation of [true, false]) {
       for (const compliance of [true, false]) {
-        expect(workflowFoldersSourceDir({ curation, compliance, tdd: false }, PKG), `${curation}/${compliance}`)
-          .toBe(workflowFoldersSourceDir({ curation, compliance, tdd: true }, PKG));
+        expect(workflowFoldersSourceDir({ curation, compliance, tdd: false, design: false }, PKG), `${curation}/${compliance}`)
+          .toBe(workflowFoldersSourceDir({ curation, compliance, tdd: true, design: true }, PKG));
       }
     }
   });

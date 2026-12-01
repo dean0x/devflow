@@ -106,6 +106,8 @@ export interface ManifestData {
      * install lacks the key, and an absent key is the on state, not a defect.
      */
     tdd: boolean;
+    /** D-DESIGN-OPT-IN: only true is on. Absent or invalid values do not cause a refusal or a heal. */
+    design: boolean;
     /**
      * Issue tracker provider selection (enum github|jira|linear, default github) and the
      * optional list of tracker tool servers the Git and Tracker agents may call.
@@ -133,7 +135,7 @@ export interface ManifestData {
   };
   /**
    * The variant of each axis the installed prompts hold, one boolean per axis (`curation`,
-   * `compliance`, and `tdd` when present), written
+   * `compliance`, `tdd`, and `design`), written
    * only after a converge that finished clean (AC-29). Typed `unknown` on purpose, like
    * `features.gateLevel`: this reader carries the key raw when the stored file has it and
    * never narrows it, so a hand-edited or newer-version value stays on disk. Only
@@ -240,6 +242,7 @@ export function hasRequiredManifestFields(data: Record<string, unknown>): boolea
  * - features.compliance absent/malformed → {enabled:false, frameworks:[]}
  * - features.behavior absent → false; malformed → false, healed on disk (D-BEHAVIOR-OPT-IN)
  * - features.tdd absent or malformed → true; nothing is healed on disk
+ * - features.design absent or malformed → false; nothing is healed on disk
  * - features.tracker absent/malformed → {provider:'github'}
  * - features.tracker.servers absent → the default list; invalid → the default list, reported
  *   through `opts.onWarning` when the caller supplies one (this reader has no output channel)
@@ -360,6 +363,7 @@ export async function readManifest(
         behavior: features.behavior === true,
         // D-FEATURES-ABSENT-ON: absent/malformed → true. Not in needsHeal: no write is owed.
         tdd: isMachineFeatureOn(data, 'tdd'),
+        design: features.design === true,
         // Self-heal: absent/malformed/unknown tracker → {provider:'github'} (AC-3.21).
         // Deliberately NOT in the hard-null set above — see the field's doc comment.
         // Healing here is silent and emits no DEGRADED: that is the correct

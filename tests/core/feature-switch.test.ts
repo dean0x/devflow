@@ -262,6 +262,16 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
     }
   });
 
+  it.each([true, false])('writes design=%s without a legacy alias or a sibling change', async (enabled) => {
+    const features = { design: !enabled, behavior: true, curation: false, learning: false };
+    await writeManifest(JSON.stringify({ features, updatedAt: 'old' }));
+
+    expect(await writeMachineFeature(devflowDir, 'design', enabled)).toEqual({ ok: true, value: undefined });
+    const after = await readRaw();
+    expect(after.features).toEqual({ ...features, design: enabled });
+    expect(after.updatedAt).not.toBe('old');
+  });
+
   it('a write touches only its own key and updatedAt', async () => {
     await writeManifest(JSON.stringify({
       version: '1', plugins: ['p'], features: { ambient: false, memory: true, tracker: { provider: 'linear' } },
@@ -285,6 +295,7 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
       ['memory', true], ['memory', false],
       ['curation', true], ['curation', false],
       ['knowledge', true], ['knowledge', false],
+      ['design', true], ['design', false],
     ] as const)('%s=%s: writeMachineFeature to the same value leaves the manifest byte-identical', async (feature, value) => {
       // The curation switch is recorded in both current keys; a no-op needs both to hold the value.
       const body = recorded({ ambient: true, [feature]: value, ...(feature === 'curation' ? { learning: value } : {}) });

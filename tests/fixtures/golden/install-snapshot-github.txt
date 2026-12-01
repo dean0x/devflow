@@ -614,6 +614,7 @@ d sub/
     "proxy": false,
     "behavior": false,
     "tdd": true,
+    "design": false,
     "compliance": {
       "enabled": false,
       "frameworks": []
@@ -627,7 +628,8 @@ d sub/
   "installedVariants": {
     "curation": true,
     "compliance": false,
-    "tdd": true
+    "tdd": true,
+    "design": false
   }
 }
 

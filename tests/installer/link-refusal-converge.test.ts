@@ -526,8 +526,8 @@ describe('a commands folder that is a link, with a retired command below it (AC-
     await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({
       version: 1,
       hosts: {
-        'commands/implement': { curation: true, compliance: false, tdd: false },
-        'agents/code': { curation: true, compliance: false, tdd: false },
+        'commands/implement': { curation: true, compliance: false, tdd: false, design: false },
+        'agents/code': { curation: true, compliance: false, tdd: false, design: false },
       },
     }));
   });
