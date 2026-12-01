@@ -345,24 +345,25 @@ describe('convergeVariantAxes: a compliance-off machine fails closed (AC-28)', (
     expect(await read(installedCommand('plan'))).toBe('plan COMPLIANCE-OFF\n');
   });
 
-  it('an unusable build manifest cannot name the prompts that post, so the answer is unknown', async () => {
-    await installAs({ curation: true, compliance: true });
-    await fs.rm(path.join(pkg, 'dist', 'variant-axes.json'));
+  it.each([
+    { state: 'missing', contents: null, design: false },
+    { state: 'missing', contents: null, design: true },
+    { state: 'invalid', contents: '{"version":2,"hosts":{}}', design: false },
+    { state: 'invalid', contents: '{"version":2,"hosts":{}}', design: true },
+  ])('a $state build manifest leaves posting unknown with design $design', async ({ contents, design }) => {
+    await installAs({ ...OFF, compliance: true, design });
+    const manifest = path.join(pkg, 'dist', 'variant-axes.json');
+    if (contents === null) await fs.rm(manifest);
+    else await write(manifest, contents);
 
-    const result = await converge(OFF);
+    const result = await converge({ ...OFF, design });
 
     expect(result.converged).toBe(false);
     expect(result.posting.kind).toBe('unknown');
-    expect(warnings.some(w => w.includes('variant manifest'))).toBe(true);
-  });
-
-  it('an invalid build manifest is unknown as well, never a silent clear', async () => {
-    await installAs({ curation: true, compliance: true });
-    await write(path.join(pkg, 'dist', 'variant-axes.json'), '{"version":2,"hosts":{}}');
-
-    const result = await converge(OFF);
-
-    expect(result.posting.kind).toBe('unknown');
+    expect(warnings.join('\n')).toContain('variant manifest');
+    expect(result.commandsRewritten).toEqual(design ? ['plan.md', 'release.md'] : []);
+    expect(result.agentsRewritten).toEqual([]);
+    expect(await read(installedCommand('release'))).toBe(design ? 'release COMPLIANCE-OFF\n' : 'release ON\n');
   });
 
   it('a curation-only failure stays a warning: the prompt has no compliance arm, so posting is clear', async () => {

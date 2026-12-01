@@ -274,14 +274,14 @@ async function installOnFiles(): Promise<void> {
 async function manifestWith(
   compliance: { enabled: boolean; frameworks: string[] },
   version: string = RUNNING,
-  extra: Record<string, unknown> = {},
+  { features, ...extra }: Record<string, unknown> & { features?: Partial<ManifestData['features']> } = {},
   rules: boolean = false,
 ): Promise<ManifestData> {
   await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
     version,
     plugins: ['devflow-core-skills'],
     scope: 'user',
-    features: { ambient: false, memory: false, hud: false, knowledge: true, curation: true, learning: true, rules, compliance },
+    features: { ambient: false, memory: false, hud: false, knowledge: true, curation: true, learning: true, rules, compliance, ...features },
     installedAt: '2026-10-10T00:00:00.000Z',
     updatedAt: '2026-10-10T00:00:00.000Z',
     ...extra,
@@ -559,8 +559,11 @@ describe('applyComplianceChange', () => {
     expect(result.messages.some(m => m.level === 'error')).toBe(false);
   });
 
-  it('a compliance-off converge with no build manifest exits 1: the files that post cannot be named', async () => {
-    const manifest = await manifestWith({ enabled: true, frameworks: [] });
+  it.each([
+    { design: 'off', features: {}, release: 'release ON\n' },
+    { design: 'on', features: { design: true }, release: 'release COMPLIANCE-OFF\n' },
+  ])('a compliance-off converge with no build manifest exits 1 with design $design', async ({ features, release }) => {
+    const manifest = await manifestWith({ enabled: true, frameworks: [] }, RUNNING, { features });
     await installOnFiles();
     await fs.rm(path.join(pkg, 'dist', 'variant-axes.json'));
 
@@ -568,6 +571,7 @@ describe('applyComplianceChange', () => {
 
     expect(result.exitCode).toBe(1);
     expect(result.messages.map(m => m.text).join('\n')).toContain('cannot be named');
+    expect(await fs.readFile(installedCommand('release'), 'utf-8')).toBe(release);
   });
 
   it('disable with the commands folder a link to a folder that holds a retired command exits 1 and names that file; nothing is removed through the link', async () => {
