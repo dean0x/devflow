@@ -1,11 +1,11 @@
 ---
 feature: installer-shadowing-wizard-flags
 name: Wizard Steps, Flags CLI/TUI & Managed-shape Oracle
-description: "Use when changing a wizard step, init --gate-level, the flags CLI/TUI, convergeFlagsIntoSettings, settingHoldsManagedShape or the code-mode flag. Keywords: wizard, flags, TUI, gate level, Code Mode, proxy."
+description: "Use when changing a wizard step (gate level, design check), init --gate-level/--design, the flags CLI/TUI, convergeFlagsIntoSettings, settingHoldsManagedShape or code-mode. Keywords: wizard, flags, TUI, Code Mode, proxy."
 category: component-patterns
-directories: [src/cli/commands/prompt-io.ts, src/cli/commands/compliance-prompts.ts, src/cli/commands/attribution-prompts.ts, src/cli/commands/gate-level-prompts.ts, src/cli/commands/flags.ts, src/cli/flags-view, src/cli/tui, src/core/flags.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts]
+directories: [src/cli/commands/prompt-io.ts, src/cli/commands/compliance-prompts.ts, src/cli/commands/attribution-prompts.ts, src/cli/commands/gate-level-prompts.ts, src/cli/commands/design-prompts.ts, src/cli/commands/flags.ts, src/cli/flags-view, src/cli/tui, src/core/flags.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts]
 created: 2026-10-10
-updated: 2026-11-19
+updated: 2026-12-01
 ---
 
 # Wizard Steps, Flags CLI/TUI & Managed-shape Oracle
@@ -51,10 +51,12 @@ updated: 2026-11-19
 - **KB-INV-16** Code Mode and the Devflow proxy are refused together in both directions: flags CLI and TUI refuse off-to-on while the proxy is on (`CODE_MODE_ENABLE_REFUSAL`); `devflow proxy` enable refuses while Code Mode is on (`PROXY_ENABLE_REFUSAL`). A requested-on write with an unreadable `settings.json` is refused (`CODE_MODE_READ_FAILURE`); turning off is never blocked by a read failure.
 - **KB-INV-17** Blockers (`codeModeBlockers`) show only while Code Mode is on and describe the FINAL state: `writeTimeWarnings` ignores the before-state. Init warns from the converged record and post-preflight proxy state (`initCodeModeWarnings`).
 - **KB-INV-18** `readCodeModeSignals` reads local files only: an unreadable `proxy.json` counts as proxy on, an absent or corrupt manifest is ignored, a null `devflowDir` limits it to the settings `env`, and an unrelated manifest defect never erases a readable `flags` record or `proxy` switch (`codeModeManifestSignals`).
+- **KB-AP-22** Do not move the design step onto `shouldRunPromptedWizardStep`: `shouldRunDesignStep` takes no `modePromptShown` and never runs on Recommended, but unlike attribution it has a CLI override (`--design` / `--no-design`).
+- **KB-INV-19** The design switch is `--design`/`--no-design`, then the Advanced answer, then the seed (on only for a stored `true`; off on a fresh install and `--reset`). `machineSwitches` takes the settled `designEnabled`, never `seed.features.design`.
 
 ## Overview
 
-Three CLI-layer concerns share this KB because they converge on the flags record: the wizard step modules (`compliance-prompts.ts`, `attribution-prompts.ts`, `gate-level-prompts.ts` over the shared `prompt-io.ts` seam), the `devflow flags` command and its inline TUI, and the pure registry pipeline in `src/core/flags.ts` that writes the record into `settings.json`. Core stays UI-agnostic: all I/O-free flag logic lives in `src/core/flags.ts`; the CLI modules own prompts, Commander wiring, settings I/O and manifest persistence; for that reason the init-specific prompt modules (and `init-seed.ts`) live in `src/cli/commands/`, not `src/core/`. The tracker step is in the tracker-wiring KB; the init-seed KB covers the seed.
+Three CLI-layer concerns share this KB because they converge on the flags record: the wizard step modules (`compliance-prompts.ts`, `attribution-prompts.ts`, `gate-level-prompts.ts`, `design-prompts.ts` over the shared `prompt-io.ts` seam), the `devflow flags` command and its inline TUI, and the pure registry pipeline in `src/core/flags.ts` that writes the record into `settings.json`. Core stays UI-agnostic: all I/O-free flag logic lives in `src/core/flags.ts`; the CLI modules own prompts, Commander wiring, settings I/O and manifest persistence; for that reason the init-specific prompt modules (and `init-seed.ts`) live in `src/cli/commands/`, not `src/core/`. The tracker step is in the tracker-wiring KB; the init-seed KB covers the seed.
 
 ## Shared Wizard Prompt-IO Seam (`prompt-io.ts`)
 
@@ -94,6 +96,14 @@ Asks for the MACHINE gate level, manifest `features.gateLevel`, the field `devfl
 - **Call sites in `init.ts`:** `storedGate = readStoredGateLevel(...)` follows the manifest read, `carriedGate = carriedGateLevel({...})` follows the seed, and `gateDecision: GateLevelDecision` starts as `{level: carriedGate.value, carried: true}`. The `runGateLevelStepAt(mode)` closure passes `stored: gateDecision.level` and `storedOrigin: carriedGate.origin` and owns the cancel idiom (`p.cancel` + `process.exit(0)`); each path assigns it once, right after the tracker step. The summary after the tracker asset summary is the only surface (`kept: gateDecision.carried && carriedGate.origin === 'rejected'`), and the Recommended note adds a `Gate level:` row between `Tracker:` and `View mode:`. The manifest write spreads `gateDecision.level` in only when it is not `undefined`, so a first install, an unreadable manifest without `--gate-level`, and `--reset` record none.
 - **`--hud-only`:** it reads `readStoredGateLevel(devflowDir, existingHudManifest, false)`, passes the value to `buildHudOnlyManifest(existing, version, now, refusedGateLevel?)` and prints the summary lines with `kept: true` only for a `rejected` or `unreadable` origin.
 - **Seed plumbing (`init-seed.ts`):** `FeatureSeed.gateLevel: unknown` is required so every seed site names it; `resolveSeedFeatures` reads `manifest?.features.gateLevel` with no default operator, and `applyCliToggles` takes `Partial<Omit<FeatureSeed, 'gateLevel'>>`. The seed never reads a rejected manifest's file: that is the init-side override (`carriedGateLevel`).
+
+## Design Check Wizard Step (`design-prompts.ts`)
+
+Asks for the machine's UI design check switch, manifest `features.design`, the field `devflow design --enable` / `--disable` also sets; which Evaluate prompt variant that installs is the curation-variants KB's.
+- **Gate (KB-AP-22):** `shouldRunDesignStep({mode, isTTY, hasCliOverride})`: flag → no; non-TTY → no; Advanced → yes; Recommended → no, even after the Setup-mode prompt ran. Rows: `tests/design-prompts.test.ts`.
+- **Step:** `runDesignStep({seed, prompts})` uses plain `WizardPromptIO` (`buildClackDesignPrompts` returns the shared `clackNote` / `clackSelect`): one note, one Yes / No `select` starting on the seed, returning `{kind:'resolved', enabled, messages}` or `{kind:'cancelled'}`; the No message names `devflow design --enable`.
+- **Call sites in `init.ts` (KB-INV-19):** `let designEnabled = seed.features.design`. Recommended passes `design: options.design` to `applyCliToggles` (arm `toggles.design ?? base.design`) and its note adds `UI design check:` after `Behavior rule:`. Advanced runs the step after the behavior step; when the gate is skipped, an `else if` applies `options.design`. The settled value feeds `machineSwitches`, so the install, `convergeVariantAxes` and the manifest agree.
+- **Off by default, never turned on unasked:** the design-off prompts leave the default `/implement` prompt bytes unchanged for users with no designs. `tests/design-e2e.test.ts` pins that `--no-design` after `--design` restores the Claude dir byte for byte, a plain re-init keeps `true`, and `--reset` or a fresh install records off.
 
 ## Flags Pipeline and the Managed-shape Oracle (`src/core/flags.ts`)
 
@@ -161,6 +171,7 @@ An interactive editor launched exclusively by `devflow flags` bare on a TTY (D40
 - `src/cli/commands/prompt-io.ts` — `PromptOutcome`, `WizardPromptIO`, `clackNote`, `clackSelect`, `shouldRunPromptedWizardStep`
 - `src/cli/commands/compliance-prompts.ts`, `attribution-prompts.ts` — the compliance and attribution gate, orchestrator and clack adapter, as above
 - `src/cli/commands/gate-level-prompts.ts` — the gate, orchestrators (`runGateLevelStep`, `resolveGateLevelForInit`), the stored-level readers (`readStoredGateLevel`, `storedGateLevelFromRaw`, `carriedGateLevel`, `classifyGateLevel`), `resolveGateLevelInitState`, `GATE_LEVEL_HINTS` and the describe / summary formatters
+- `src/cli/commands/design-prompts.ts` — `shouldRunDesignStep`, `runDesignStep`, `buildClackDesignPrompts`; `tests/design-prompts.test.ts`, `tests/design-e2e.test.ts` (`--design` / `--no-design` round trip)
 - `src/cli/flags-view/{state,render,terminal,index}.ts` and `src/cli/tui/{terminal,cells}.ts` — the TUI as above
 - `tests/flags.test.ts` (registry walks, registry size, scalar-guard describes, own-payload fold), `tests/code-mode.test.ts` (predicates, signals reader, messages), `tests/flags-cli.test.ts` (bare TUI rows, refusals), `tests/write-set-fence.test.ts` (each CLI toggle's write allowlist, `code-mode` rows included), `tests/init-e2e-flags.test.ts` (subprocess init settings pass), `tests/post-install-merge.test.ts` (single ownership), `tests/flags-view-render.test.ts`, `tests/gate-level-prompts.test.ts` (gate table, stored-level origin, exact-text pins, prompt-length collector, `init.ts` wiring), `tests/prompt-io.test.ts` (shared gate table), `tests/init-gate-level-e2e.test.ts` (subprocess `--gate-level`, rejected and unreadable manifests, `--hud-only`), `tests/init-machine-switch.test.ts` (`refusedGateLevel`)
 
@@ -172,5 +183,6 @@ An interactive editor launched exclusively by `devflow flags` bare on a TTY (D40
 - `.devflow/features/installer-shadowing-uninstall/KNOWLEDGE.md` — `stripFlags` with shape-guarded deletion on full uninstall
 - `.devflow/features/compliance-feature/KNOWLEDGE.md` — what the compliance step selects and installs
 - `src/core/gate-level.ts` and `src/cli/commands/gates.ts` — the level set, parser, `MALFORMED_GATE_LEVEL_READS_AS`, `readGateManifest` and `GATE_LEVEL_EFFECT` the step reuses
-- `docs/reference/init.md` — the user-facing gate level paragraph and `--gate-level`
+- `docs/reference/init.md` — the user-facing gate level and UI design check step paragraphs; `docs/cli-reference.md` — `--gate-level`, `--design` / `--no-design`
+- `.devflow/features/installer-shadowing-curation-variants/KNOWLEDGE.md` — the design variant axis that `machineSwitches` and `convergeVariantAxes` install
 - `.devflow/features/external-model-routing/KNOWLEDGE.md` — agents-view TUI (alt screen) and the proxy that Code Mode refuses beside
