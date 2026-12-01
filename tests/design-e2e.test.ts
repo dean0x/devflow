@@ -112,7 +112,7 @@ describe('devflow init --design / --no-design', () => {
     const before = snapshotTree(claudeDir());
     const agent = path.join('agents', 'devflow', 'evaluate.md');
 
-    ok('init', ...INIT_ARGS, '--design');
+    expect(ok('init', ...INIT_ARGS, '--design')).toContain('UI design check: enabled');
     expect(await manifest()).toMatchObject({ features: { design: true }, installedVariants: { design: true } });
     expect(snapshotTree(claudeDir()).get(agent)).toContain('Design files not read:');
     expect(ok('design', '--status')).toMatch(/State: +enabled[\s\S]*Prompts: +on/);
@@ -132,7 +132,7 @@ describe('devflow init --design / --no-design', () => {
   }, SCENARIO_TIMEOUT_MS);
 
   it('a fresh install records the design check off', async () => {
-    ok('init', ...INIT_ARGS);
+    expect(ok('init', ...INIT_ARGS)).toContain('UI design check: disabled');
     expect(await manifest()).toMatchObject({ features: { design: false }, installedVariants: { design: false } });
   }, SCENARIO_TIMEOUT_MS);
 });
