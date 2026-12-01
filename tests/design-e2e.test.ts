@@ -8,6 +8,8 @@ import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'];
+/** The slowest of 18 local CLI spawns took 318 ms. Leave room for host load. */
+const SUBPROCESS_TIMEOUT_MS = 20_000;
 const SCENARIO_TIMEOUT_MS = 120_000;
 let home: string;
 const claudeDir = (): string => path.join(home, '.claude');
@@ -17,9 +19,16 @@ function run(...args: string[]): { status: number | null; output: string } {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',
+    timeout: SUBPROCESS_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  if (result.error) throw result.error;
+  if (result.error) {
+    throw new Error(
+      `devflow ${args.join(' ')} failed (limit ${SUBPROCESS_TIMEOUT_MS} ms): ${result.error.message}`,
+      { cause: result.error },
+    );
+  }
   return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
 
