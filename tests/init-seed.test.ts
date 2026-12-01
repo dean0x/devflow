@@ -762,6 +762,25 @@ describe('behavior seeding', () => {
   });
 });
 
+// ── design seeding (applyCliToggles) ─────────────────────────────────────────
+// The design check is opt-in like the behavior rule: --design / --no-design replace the
+// seeded value, and with neither flag init keeps the machine's recorded choice.
+
+describe('design toggles', () => {
+  it('--design turns a seeded off on', () => {
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: false }, { design: true }).design).toBe(true);
+  });
+
+  it('--no-design turns a seeded on off', () => {
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, { design: false }).design).toBe(false);
+  });
+
+  it('with no design flag the seeded value stays', () => {
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, {}).design).toBe(true);
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: false }, { design: undefined }).design).toBe(false);
+  });
+});
+
 // ── tdd seeding (resolveSeedFeatures + applyCliToggles) ───────────────────────
 
 describe('tdd seeding', () => {

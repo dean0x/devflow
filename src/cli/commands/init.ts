@@ -75,6 +75,7 @@ import {
 } from './compliance-prompts.js';
 import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
+import { shouldRunDesignStep, runDesignStep, buildClackDesignPrompts } from './design-prompts.js';
 import {
   applyTrackerSentinel,
   effectiveTrackerServers,
@@ -647,6 +648,11 @@ interface InitOptions {
    */
   behavior?: boolean;
   /**
+   * UI design check switch. Opt-in, default off.
+   * true → --design, false → --no-design, undefined → not passed; the seed value is used.
+   */
+  design?: boolean;
+  /**
    * Compliance framework list (comma-separated IDs from parseFrameworkList).
    * string → --compliance <list> (enable with these frameworks)
    * false  → --no-compliance (disable compliance; frameworks remembered)
@@ -1014,6 +1020,8 @@ export const initCommand = new Command('init')
   .option('--no-proxy', 'Disable external model routing')
   .option('--behavior', 'Enable the behavior rule (agents reply in ASD-STE100 Simplified Technical English; off by default)')
   .option('--no-behavior', 'Disable the behavior rule')
+  .option('--design', 'Enable the UI design check in /implement (off by default)')
+  .option('--no-design', 'Disable the UI design check')
   .option('--compliance <list>', 'Enable compliance with comma-separated framework IDs (e.g., gdpr,hipaa); installs the steps that post evidence and summaries to GitHub or a tracker')
   .option('--no-compliance', 'Disable compliance (removes the rule and every step that posts evidence or summaries to GitHub or a tracker; the skill and framework references stay installed; frameworks remembered for re-enable)')
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
@@ -1428,6 +1436,10 @@ export const initCommand = new Command('init')
     // manifest has none, and under --reset), and no flag or wizard step changes it. `devflow tdd`
     // is the only command that changes the value; `init --reset` turns it back on.
     const tddEnabled = seed.features.tdd;
+    // design: opt-in like behavior. Fresh installs and --reset → false (FEATURE_DEFAULTS.design);
+    // re-inits and the Recommended path keep the prior manifest value; only --design/--no-design
+    // and the Advanced wizard change it.
+    let designEnabled = seed.features.design;
     // compliance: manifest-group (like proxy); seed from prior manifest value.
     // CLI override applied below in both Recommended and Advanced paths.
     let complianceEnabled = seed.features.compliance.enabled;
@@ -1606,6 +1618,7 @@ export const initCommand = new Command('init')
         rules: options.rules,
         proxy: options.proxy,
         behavior: options.behavior,
+        design: options.design,
         compliance: cliComplianceOverride ?? wizardCompliance,
         // Precedence: cliOverride ?? wizardResult ?? seed (applyCliToggles supplies the seed arm).
         tracker: cliTrackerOverride ?? wizardTracker,
@@ -1618,6 +1631,7 @@ export const initCommand = new Command('init')
       rulesEnabled = effectiveFeatures.rules;
       proxyEnabled = effectiveFeatures.proxy;
       behaviorEnabled = effectiveFeatures.behavior;
+      designEnabled = effectiveFeatures.design;
       complianceEnabled = effectiveFeatures.compliance.enabled;
       complianceFrameworks = effectiveFeatures.compliance.frameworks;
       trackerProvider = effectiveFeatures.tracker.provider;
@@ -1665,6 +1679,7 @@ export const initCommand = new Command('init')
         `Knowledge bases: ${knowledgeEnabled ? 'enabled' : 'disabled'}`,
         `Ext model routing: ${proxyEnabled ? 'enabled' : 'disabled'}`,
         `Behavior rule:   ${behaviorEnabled ? 'enabled' : 'disabled'}`,
+        `UI design check: ${designEnabled ? 'enabled' : 'disabled'}`,
         `Compliance:      ${complianceSummary}`,
         // Recommended emits no per-step outcome lines, so this summary row is the
         // tracker step's ONLY surface on this path — both surfaces or it is
@@ -1835,6 +1850,30 @@ export const initCommand = new Command('init')
         }
       } else if (options.behavior !== undefined) {
         behaviorEnabled = options.behavior;
+      }
+
+      // UI design check (Advanced-only; opt-in, default OFF). A skipped gate leaves the seeded
+      // value, which --design/--no-design replace.
+      if (shouldRunDesignStep({
+        mode: useRecommended ? 'recommended' : 'advanced',
+        isTTY: process.stdin.isTTY,
+        hasCliOverride: options.design !== undefined,
+      })) {
+        const designStep = await runDesignStep({
+          seed: designEnabled,
+          prompts: buildClackDesignPrompts(),
+        });
+        if (designStep.kind === 'cancelled') {
+          p.cancel('Installation cancelled.');
+          process.exit(0);
+        }
+        designEnabled = designStep.enabled;
+        for (const msg of designStep.messages) {
+          if (msg.level === 'success') p.log.success(msg.text);
+          else p.log.info(msg.text);
+        }
+      } else if (options.design !== undefined) {
+        designEnabled = options.design;
       }
 
       // External model routing (Advanced-only; default OFF; never part of Recommended)
@@ -2248,7 +2287,7 @@ export const initCommand = new Command('init')
       curation: curationEnabled,
       compliance: { enabled: complianceEnabled },
       tdd: tddEnabled,
-      design: seed.features.design,
+      design: designEnabled,
     });
 
     // Install via file copy

@@ -54,7 +54,11 @@ export interface FeatureSeed {
    * other switches. `devflow tdd --enable|--disable` is the only command that sets it.
    */
   tdd: boolean;
-  /** Opt-in design check. Init keeps the prior choice unless the user requests a reset. */
+  /**
+   * UI design check switch — seeded from the manifest, off by default: only a boolean `true`
+   * is on. `--design` / `--no-design` and the Advanced wizard change it; a plain re-init and
+   * the Recommended path keep it, and `--reset` seeds the default (off).
+   */
   design: boolean;
   /**
    * Compliance feature seed — seeded from the manifest (manifest-group, like proxy).
@@ -439,7 +443,7 @@ export function resolveResetGatedInputs(
  */
 export function applyCliToggles(
   base: FeatureSeed,
-  toggles: Partial<Omit<FeatureSeed, 'gateLevel' | 'design'>>,
+  toggles: Partial<Omit<FeatureSeed, 'gateLevel'>>,
 ): FeatureSeed {
   return {
     ambient: toggles.ambient ?? base.ambient,
@@ -451,7 +455,7 @@ export function applyCliToggles(
     proxy: toggles.proxy ?? base.proxy,
     behavior: toggles.behavior ?? base.behavior,
     tdd: toggles.tdd ?? base.tdd,
-    design: base.design,
+    design: toggles.design ?? base.design,
     compliance: toggles.compliance ?? base.compliance,
     tracker: toggles.tracker ?? base.tracker,
     gateLevel: base.gateLevel,

@@ -103,6 +103,36 @@ describe('devflow design', () => {
     expect(ok('design')).toContain('devflow design --enable | --disable | --status');
     expect(run('design', '--enable', '--status')).toMatchObject({ status: 1, output: expect.stringContaining('Use only one of') });
     expect(run('design', '--enable=false').status).not.toBe(0);
-    expect(run('init', '--design')).toMatchObject({ status: 1, output: expect.stringContaining('unknown option') });
+  }, SCENARIO_TIMEOUT_MS);
+});
+
+describe('devflow init --design / --no-design', () => {
+  it('installs the design build, keeps it at re-init, and restores every byte with --no-design', async () => {
+    ok('init', ...INIT_ARGS);
+    const before = snapshotTree(claudeDir());
+    const agent = path.join('agents', 'devflow', 'evaluate.md');
+
+    ok('init', ...INIT_ARGS, '--design');
+    expect(await manifest()).toMatchObject({ features: { design: true }, installedVariants: { design: true } });
+    expect(snapshotTree(claudeDir()).get(agent)).toContain('Design files not read:');
+    expect(ok('design', '--status')).toMatch(/State: +enabled[\s\S]*Prompts: +on/);
+
+    ok('init', ...INIT_ARGS);
+    expect(await manifest()).toMatchObject({ features: { design: true }, installedVariants: { design: true } });
+
+    ok('init', ...INIT_ARGS, '--no-design');
+    expect(await manifest()).toMatchObject({ features: { design: false }, installedVariants: { design: false } });
+    expect(snapshotTree(claudeDir())).toEqual(before);
+  }, SCENARIO_TIMEOUT_MS);
+
+  it('--reset turns a recorded design check off', async () => {
+    ok('init', ...INIT_ARGS, '--design');
+    ok('init', ...INIT_ARGS, '--reset');
+    expect(await manifest()).toMatchObject({ features: { design: false }, installedVariants: { design: false } });
+  }, SCENARIO_TIMEOUT_MS);
+
+  it('a fresh install records the design check off', async () => {
+    ok('init', ...INIT_ARGS);
+    expect(await manifest()).toMatchObject({ features: { design: false }, installedVariants: { design: false } });
   }, SCENARIO_TIMEOUT_MS);
 });
