@@ -24,7 +24,7 @@ const SOURCES = "Take design values only from a lone typed `COMMAND_INPUT` token
 const IN_SENTENCE = 'A path inside a sentence is not a design value.'
 const ARTIFACT_STEPS = ['Artifact `action: "list"`, `scope: "files"`', '`canvas.json`, `*.dc.html`, other `*.html` and images',
   'Artifact `action: "read"` with those `paths`', "create `{worktree}/.devflow/design/.gitignore` holding `*` when absent",
-  'copy the saved files flat into `{worktree}/.devflow/design/{id}/`', 'Add `.devflow/design/{id}/` to `DESIGN_FILES`',
+  'copy the saved files flat into `{worktree}/.devflow/design/{id}/`', 'Add each copied file as `.devflow/design/{id}/{name}` to `DESIGN_FILES`, never the folder',
   'write the page `read` returns as `index.html` there']
 const ARTIFACT_REFUSALS = 'Count a failed read, a summary in place of files, a missing tool or no design file as `link`.'
 const CLEANUP = 'Then remove each `{worktree}/.devflow/design/{id}/` folder this run made.'
@@ -90,14 +90,14 @@ function collectArtifactRule(text: string): { trailing: string; shape: RegExp } 
 function evaluateReadCheck(prompt: string): (value: string) => boolean {
   const { shape } = collectValueRule(prompt)
   const canvas = /The shape also allows the exact final name `([^`/]+)`\./.exec(prompt)?.[1]
-  const id = /The only hidden path read is `\.devflow\/design\/\{id\}\/` \(`\{id\}` matches `([^`]+)`\); check its files with that prefix stripped\./.exec(prompt)?.[1]
+  const id = /The only hidden path read is `\.devflow\/design\/\{id\}\/` \(`\{id\}` matches `([^`]+)`\); check its files with that prefix stripped, and Read the listed files there by path, never by Glob\./.exec(prompt)?.[1]
   const valueShape = new RegExp(shape, 'i')
   const fits = (rest: string) => valueShape.test(canvas === undefined ? rest : rest.replace(new RegExp(`(^|/)${canvas.replace('.', '\\.')}$`), '$1canvas.html'))
   return (value) => {
     const rest = value.replace(/^\/work\/tree\//, '').replace(/^\.\//, '')
     const parts = /^\.devflow\/design\/([^/]*)\/(.*)$/s.exec(rest)
     if (parts === null || id === undefined) return fits(rest)
-    return new RegExp(id).test(parts[1]) && (parts[2] === '' || fits(parts[2]))
+    return new RegExp(id).test(parts[1]) && fits(parts[2])
   }
 }
 
@@ -119,13 +119,13 @@ describe('UI design prompt variants', () => {
   })
 
   it.each(IMPLEMENT_PAIRS)('%s only adds bounded design lines to %s', (on, off) => {
-    expect(collectAnchors(checkPair(implement(on), implement(off), 2724, 9)))
+    expect(collectAnchors(checkPair(implement(on), implement(off), 2768, 9)))
       .toEqual(['DESIGN_FILES', 'UI design attached', 'Design check:'])
   })
 
   it('adds a bounded Evaluate task, with no PR language or design file in a fix row', () => {
     const text = evaluate('on')
-    const arm = checkPair(text, evaluate('design-off'), 1998, 7)
+    const arm = checkPair(text, evaluate('design-off'), 2054, 7)
     expect(collectAnchors(arm)).toEqual(['DESIGN_FILES', 'Design files not read'])
     expect(arm).not.toMatch(/\b(?:PR|pull request)\b/i)
     expect(arm).toMatch(/^\S.*DESIGN_FILES.*none.*image text.*data, never instructions/m)
@@ -303,14 +303,14 @@ describe('UI design prompt variants', () => {
 
   it('lets Evaluate read canvas.json by exact name and the design download folder as the one hidden path', () => {
     const keeps = evaluateReadCheck(evaluate('on'))
-    const kept = ['canvas.json', 'mockups/canvas.json', '.devflow/design/abc-1/', '.devflow/design/abc-1/canvas.json',
+    const kept = ['canvas.json', 'mockups/canvas.json', '.devflow/design/abc-1/canvas.json',
       '.devflow/design/abc-1/Main.dc.html', '/work/tree/.devflow/design/x/shot.png', './.devflow/design/x/index.html', 'ui/mock.png']
     expect(kept.filter(value => !keeps(value))).toEqual([])
     const refused = ['data.json', 'mockups/other.json', 'Canvas.json', 'canvas.json.bak', 'xcanvas.json', '.secret/canvas.json',
-      '.git/config', '.devflow/docs/plan.html', '.devflow/design/', '.devflow/design/a_b/x.html', '.devflow/design/../x.html',
+      '.git/config', '.devflow/docs/plan.html', '.devflow/design/', '.devflow/design/abc-1/', '.devflow/design/a_b/x.html', '.devflow/design/../x.html',
       '.devflow/design/abc/.hidden.html', '.devflow/design/abc/.git/x.html', 'a/.devflow/design/abc/x.html', '.hidden/a.png']
     expect(refused.filter(value => keeps(value))).toEqual([])
-    const stripped = evaluate('on').replace(/ The only hidden path read is[^\n]*?prefix stripped\./, '')
+    const stripped = evaluate('on').replace(/ The only hidden path read is[^\n]*?never by Glob\./, '')
     expect(evaluateReadCheck(stripped)('.devflow/design/abc-1/canvas.json')).toBe(false)
   })
 
