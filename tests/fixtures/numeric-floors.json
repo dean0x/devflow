@@ -886,11 +886,11 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 43969,
-      "pattern": "['implement', 'on-design-on', 43_969]",
+      "ceiling": 43854,
+      "pattern": "['implement', 'on-design-on', 43_854]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling moves from 43650 to 43969 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 42418 bytes."
+      "description": "For #819 the ceiling falls from 43969 to 43854 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42418 bytes."
     },
     {
       "id": "command-implement-max",
@@ -902,11 +902,11 @@
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 42107,
-      "pattern": "['implement', 'off-design-on', 42_107]",
+      "ceiling": 41992,
+      "pattern": "['implement', 'off-design-on', 41_992]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling moves from 41788 to 42107 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 40556 bytes."
+      "description": "For #819 the ceiling falls from 42107 to 41992 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 40556 bytes."
     },
     {
       "id": "command-implement-curation-off-max",
@@ -1030,11 +1030,11 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 45909,
-      "pattern": "['implement', 'compliance-off-design-on', 45_909]",
+      "ceiling": 45794,
+      "pattern": "['implement', 'compliance-off-design-on', 45_794]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling moves from 45590 to 45909 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 44358 bytes."
+      "description": "For #819 the ceiling falls from 45909 to 45794 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 44358 bytes."
     },
     {
       "id": "command-implement-compliance-off-max",
@@ -1046,11 +1046,11 @@
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 44047,
-      "pattern": "['implement', 'both-off-design-on', 44_047]",
+      "ceiling": 43932,
+      "pattern": "['implement', 'both-off-design-on', 43_932]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling moves from 43728 to 44047 measured bytes. The prompt passes the worktree root, gives Fix request and plan context, labels design observations and classifies outside paths. The design-off ceiling remains 42496 bytes."
+      "description": "For #819 the ceiling falls from 44047 to 43932 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42496 bytes."
     },
     {
       "id": "command-implement-both-off-max",
