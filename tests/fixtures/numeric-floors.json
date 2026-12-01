@@ -886,11 +886,11 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 43854,
-      "pattern": "['implement', 'on-design-on', 43_854]",
+      "ceiling": 45142,
+      "pattern": "['implement', 'on-design-on', 45_142]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 43969 to 43854 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42418 bytes."
+      "description": "For #819 the ceiling falls from 43969 to 43854 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42418 bytes. For the claude.ai artifact link input the ceiling rises from 43854 to 45142 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 42418 bytes."
     },
     {
       "id": "command-implement-max",
@@ -902,11 +902,11 @@
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 41992,
-      "pattern": "['implement', 'off-design-on', 41_992]",
+      "ceiling": 43280,
+      "pattern": "['implement', 'off-design-on', 43_280]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 42107 to 41992 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 40556 bytes."
+      "description": "For #819 the ceiling falls from 42107 to 41992 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 40556 bytes. For the claude.ai artifact link input the ceiling rises from 41992 to 43280 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 40556 bytes."
     },
     {
       "id": "command-implement-curation-off-max",
@@ -1030,11 +1030,11 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 45794,
-      "pattern": "['implement', 'compliance-off-design-on', 45_794]",
+      "ceiling": 47082,
+      "pattern": "['implement', 'compliance-off-design-on', 47_082]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 45909 to 45794 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 44358 bytes."
+      "description": "For #819 the ceiling falls from 45909 to 45794 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 44358 bytes. For the claude.ai artifact link input the ceiling rises from 45794 to 47082 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 44358 bytes."
     },
     {
       "id": "command-implement-compliance-off-max",
@@ -1046,11 +1046,11 @@
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 43932,
-      "pattern": "['implement', 'both-off-design-on', 43_932]",
+      "ceiling": 45220,
+      "pattern": "['implement', 'both-off-design-on', 45_220]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "For #819 the ceiling falls from 44047 to 43932 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42496 bytes."
+      "description": "For #819 the ceiling falls from 44047 to 43932 measured bytes. The prompt restores the design paragraph break and removes two undeclared Fix inputs. The design-off ceiling remains 42496 bytes. For the claude.ai artifact link input the ceiling rises from 43932 to 45220 measured bytes: the design arm takes an artifact link the user typed, downloads it once in the main session into a git-ignored `.devflow/design/{id}/` folder, counts each failed download as a `link` refusal and removes the folder in the report. The design-off ceiling remains 42496 bytes."
     },
     {
       "id": "command-implement-both-off-max",
@@ -1382,11 +1382,11 @@
     },
     {
       "id": "evaluate-body-design-on-max",
-      "ceiling": 6019,
-      "pattern": "['evaluate', 'design-on', 6_019]",
+      "ceiling": 6214,
+      "pattern": "['evaluate', 'design-on', 6_214]",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "For #819 the ceiling moves from 5682 to 6019 measured bytes. The prompt names the read root, checks both the index and worktree, and adds character caps and bounded text parts."
+      "description": "For #819 the ceiling moves from 5682 to 6019 measured bytes. The prompt names the read root, checks both the index and worktree, and adds character caps and bounded text parts. For the claude.ai artifact link input it rises from 6019 to 6214 measured bytes: Evaluate reads a `canvas.json` file by its exact name and reads the one hidden folder `.devflow/design/{id}/` that /implement fills."
     },
     {
       "id": "evaluate-body-max",
