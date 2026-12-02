@@ -140,10 +140,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       ANTHROPIC_BASE_URL: proxyState.proxyBaseUrl(options.prior === 'managed' ? priorPort : port),
       [windowEnv]: '1', MY_VAR: 'keep',
     };
+    const priorSettings = { env };
     if (options.prior) {
-      const settings = { env };
-      addProxyHooks(settings, machineDir);
-      await fs.writeFile(settingsPath, JSON.stringify(settings));
+      addProxyHooks(priorSettings, machineDir);
+      await fs.writeFile(settingsPath, JSON.stringify(priorSettings));
       await fs.writeFile(path.join(machineDir, 'proxy-routing.json'), '{"providers":{"gemini":{}}}');
     }
     if (options.prior === 'managed') {
@@ -219,7 +219,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const log = await fs.readFile(logPath, 'utf-8');
     const pid = await fs.readFile(path.join(machineDir, 'proxy.pid'), 'utf-8').catch(() => '');
     return {
-      machineDir, port, call, log, pid, finishedPath, env,
+      machineDir, port, call, log, pid, finishedPath, priorSettings, settingsPath,
       settings: JSON.parse(await fs.readFile(settingsPath, 'utf-8')),
       agent: await fs.readFile(agentPath, 'utf-8').catch(() => undefined),
       mappingBytes: await fs.readFile(mappingPath, 'utf-8').catch(() => undefined),
@@ -290,7 +290,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
     const result = await enableWithRelay('0.9.0', 'doctor_fails', { prior: 'managed' });
 
-    expect(result.settings).toEqual({ env: { MY_VAR: 'keep' } });
+    expect(result.settings).toEqual(result.priorSettings);
     await expectRoutingOff(result);
     expect(result.pid).toMatch(/^[1-9][0-9]*$/);
     expect(kill).not.toHaveBeenCalledWith(Number(result.pid), 'SIGTERM');
@@ -299,16 +299,28 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   it('keeps user env after a doctor failure on first enable', async () => {
     const result = await enableWithRelay('0.9.0', 'doctor_fails', { prior: 'user-env' });
 
-    expect(result.settings).toEqual({ env: result.env });
+    expect(result.settings).toEqual(result.priorSettings);
     expect(result.mappingBytes).toBeUndefined();
     expect(process.exitCode).toBe(1);
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
   });
 
+  it('keeps the user gateway value after two failed enables', async () => {
+    const { machineDir, port, priorSettings, settingsPath } = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'user-env' });
+    expect(process.exitCode).toBe(1);
+    expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
+
+    process.exitCode = originalExitCode;
+    await proxyCommand.parseAsync(['--enable', '--port', String(port)], { from: 'user' });
+
+    expect(process.exitCode).toBe(1);
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(JSON.stringify(priorSettings));
+  });
+
   it('disables prior routing after a spawn failure', async () => {
     const result = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'managed' });
 
-    expect(result.settings).toEqual({ env: { MY_VAR: 'keep' } });
+    expect(result.settings).toEqual(result.priorSettings);
     await expectRoutingOff(result);
   });
 
@@ -317,7 +329,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const result = await enableWithRelay('0.8.9', 'success', { prior: 'managed' });
 
     await vi.waitFor(() => expect(() => process.kill(result.call.pid, 0)).toThrow(/ESRCH/));
-    expect(result.settings).toEqual({ env: { MY_VAR: 'keep' } });
+    expect(result.settings).toEqual(result.priorSettings);
     await expectRoutingOff(result);
   });
 
@@ -343,19 +355,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(error).toHaveBeenCalledWith(expect.stringContaining('An adopted relay stays up.'));
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Sign in to each provider in the routing config'));
     expect(error).toHaveBeenCalledWith(expect.stringContaining('agent model uses a provider without credentials'));
-    expect(result.settings).toEqual({ env: { MY_VAR: 'keep' } });
+    expect(result.settings).toEqual(result.priorSettings);
     await expectRoutingOff(result);
   });
 
-  it('reports a rollback settings failure once and disables the other routing artifacts', async () => {
+  it('reports the settings write failure once and disables the other routing artifacts', async () => {
     vi.spyOn(atomic, 'writeSettingsFileAtomic').mockRejectedValue(new Error('settings write failed'));
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
-    const result = await enableWithRelay('0.9.0', 'success', { prior: 'managed' });
+    const result = await enableWithRelay('0.9.0', 'success', { prior: 'managed', adopted: true });
 
-    expect(error.mock.calls.flat().filter((line) => line?.includes('Could not complete proxy rollback.'))).toHaveLength(1);
-    expect(result.settings).toMatchObject({ env: result.env });
-    const state = await proxyState.readProxyState(result.machineDir);
-    expect(state.ok && proxyState.proxyBaseUrl(state.value.port)).toBe(result.env.ANTHROPIC_BASE_URL);
+    expect(error.mock.calls).toEqual([['Could not write settings.json: settings write failed. An adopted relay stays up.']]);
+    expect(result.settings).toEqual(result.priorSettings);
     await expectRoutingOff(result);
   });
 });

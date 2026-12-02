@@ -333,7 +333,7 @@ export function applyDisableToSettings(settings: Settings, managedPort: number):
 }
 
 /**
- * Settings teardown for disable, uninstall, and enable rollback.
+ * Settings teardown for disable and uninstall.
  *
  * D-STRIP-1: the two removals answer to different evidence, so they are gated
  * separately.
@@ -1658,8 +1658,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   const pidPath = path.join(devflowDir, 'proxy.pid');
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
 
-  // Step 1: Capture ownership and the remembered port before writing proxy.json.
-  const proxyManaged = await proxyJsonExists(devflowDir);
+  // Step 1: Read the remembered port before writing proxy.json.
   const priorStateResult = await readProxyState(devflowDir);
   const priorPort = priorStateResult.ok ? priorStateResult.value.port : DEFAULT_PROXY_PORT;
 
@@ -1733,16 +1732,15 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   const { binPath, npxWarning, adopted } = preflightResult.value;
 
   /**
-   * D-ENABLE-ROLLBACK-CONVERGE: Tear down settings before writing the off state.
-   * Use the port that Devflow managed before enable, not the port it just tried.
-   * If one write fails, still attempt the other steps. Never change the mapping.
+   * D-ENABLE-ROLLBACK-CONVERGE: Remove only settings values and hooks this attempt adds.
+   * Rollback runs only before the atomic settings write succeeds. Thus no change
+   * from this attempt can be on disk, and the prior settings stay intact.
+   * If one rollback write fails, still attempt the other steps. Never change the mapping.
    */
   const rollbackProxyState = async (): Promise<Result<void, string>> => {
-    const settings = await applyDisableSettingsPass(settingsPath, proxyManaged ? priorPort : undefined);
     const state = await writeProxyState(devflowDir, buildProxyState({
       enabled: false,
-      // If teardown failed, keep the port that a later disable must remove.
-      port: !settings.ok && proxyManaged ? priorPort : port,
+      port,
       binPath,
       configPath,
       devflowVersion: getDevflowVersion(),
@@ -1754,8 +1752,8 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     }
     // Each successful link replacement adds one warning to the reapply report.
     const agentsReverted = agents !== null && agents.warnings.length === agents.replacedLinks.length;
-    if (!settings.ok || !state.ok || !manifestSynced || !agentsReverted) {
-      return Err('Could not complete proxy rollback. Check settings.json, proxy state, and installed agents.');
+    if (!state.ok || !manifestSynced || !agentsReverted) {
+      return Err('Could not complete proxy rollback. Check proxy state, manifest, and installed agents.');
     }
     return Ok(undefined);
   };
