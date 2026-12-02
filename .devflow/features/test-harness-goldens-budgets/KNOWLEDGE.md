@@ -5,7 +5,7 @@ description: "Use when regenerating a golden, moving a numeric floor or ceiling,
 category: conventions
 directories: [tests/goldens, tests/fixtures, scripts/update-golden.ts, scripts/build-mds.ts, tests/build-mds.test.ts, tests/guards/numeric-floor-manifest.test.ts, tests/guards/command-size.test.ts, tests/guards/command-reference-move.test.ts, tests/tracker/byte-budget.test.ts, tests/tracker/budget-model.ts]
 created: 2026-10-10
-updated: 2026-11-05
+updated: 2026-12-02
 ---
 
 # Test Harness - Goldens, Numeric Floors, Byte Budgets
@@ -139,7 +139,7 @@ When text moves verbatim from a standing-context file into one read on demand, a
 
 **gh-issue scope (section 21, AC-0.4).** The exceptions are `gh pr view {pr_number}` in a bash prose block of `code-review.md`, `bug-analysis.md` and `resolve.md` (a PR-body fetch for display; `gh pr` is not `gh issue`). A new `gh pr` site adds its file, with its reason, to `GH_PR_VIEW_EXCEPTION_FILES`. `release.mds`'s `**Conventions naming:**` paragraph reads local `.devflow/conventions.md` with no `gh`, so it needs no exception.
 
-**Authoring.** The flat-`_partials/` guard carries a seeded nested-partial probe, and the backslash-leak guard catches a `\{`. Under `@mdscript/mds` 0.4.4 the interpolation rule is KB-INV-23. `npm run build:mds` compiles hosts and reference modules and writes the off trees (`dist/curation-off/`, `dist/compliance-off/`, `dist/curation-compliance-off/`) and `dist/variant-axes.json`; `npm run build:cli` writes none of them (KB-AP-11), so rebuild with `build:mds` after editing any `.mds`.
+**Authoring.** The flat-`_partials/` guard carries a seeded nested-partial probe, and the backslash-leak guard catches a `\{`. Under the pinned `@mdscript/mds` the interpolation rule is KB-INV-23. `npm run build:mds` compiles hosts and reference modules and writes the off trees (`dist/curation-off/`, `dist/compliance-off/`, `dist/curation-compliance-off/`) and `dist/variant-axes.json`; `npm run build:cli` writes none of them (KB-AP-11), so rebuild with `build:mds` after editing any `.mds`.
 
 ## Body-Hop Closure (byte-budget.test.ts section 4b, D-BODY-HOP-CLOSURE)
 
