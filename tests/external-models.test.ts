@@ -2,7 +2,7 @@
  * Tests for src/core/external-models.ts
  *
  * Coverage:
- *   - T9: Compare the Claude set with the 0.12.0 passthrough pattern.
+ *   - T9: Compare Claude names with the pinned runtime.
  *     Fable is Claude. Best stays external.
  *   - isDormantExternalModel: single dormancy export; alias-shaped non-Claude
  *     names are counted correctly by countExternalMappedAgents.
@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { isReservedAnthropicName } from 'subswitch/dist/models.js';
 import {
   CLAUDE_MODEL_ALIASES,
   isClaudeModelName,
@@ -53,18 +54,16 @@ describe('CLAUDE_MODEL_ALIASES', () => {
   });
 });
 
-describe('T9 — Claude names and the 0.12.0 passthrough pattern', () => {
-  const passthrough = /^(?:inherit|sonnet|opus|haiku|claude-)|^(?:fable|best)(?:$|\[)/i;
-
+describe('T9 — Claude names and the pinned runtime', () => {
   it.each(['inherit', 'sonnet', 'opus', 'haiku', 'claude-sonnet-4-6', 'fable'])(
     'classifies %s as Claude in both Devflow and the runtime', (name) => {
-      expect(name).toMatch(passthrough);
+      expect(isReservedAnthropicName(name)).toBe(true);
       expect(isClaudeModelName(name)).toBe(true);
     },
   );
 
   it('keeps best dormant when the proxy is off, even though the runtime passes it through', () => {
-    expect('best').toMatch(passthrough);
+    expect(isReservedAnthropicName('best')).toBe(true);
     expect(CLAUDE_MODEL_ALIASES).not.toContain('best');
     expect(isClaudeModelName('best')).toBe(false);
     expect(isDormantExternalModel('best', false)).toBe(true);
