@@ -3,9 +3,9 @@ feature: external-model-routing-agent-config
 name: External Model Routing — Per-Agent Model Config, Agents TUI & Model Discovery
 description: "Use when working on agent-models.json, frontmatter rewriting, dormancy, the agents TUI, model discovery or agents.memory. Keywords: devflow agents, reapplyAgentMapping."
 category: architecture
-directories: [src/core/external-models.ts, src/core/agent-models.ts, src/core/agent-state.ts, src/core/agent-frontmatter.ts, src/core/model-discovery.ts, src/core/cache.ts, src/cli/commands/agents.ts, src/cli/agents-view, src/cli/tui]
+directories: [src/core/external-models.ts, src/core/routing-providers.ts, src/core/agent-models.ts, src/core/agent-state.ts, src/core/agent-frontmatter.ts, src/core/model-discovery.ts, src/core/cache.ts, src/cli/commands/agents.ts, src/cli/agents-view, src/cli/tui]
 created: 2026-10-10
-updated: 2026-10-13
+updated: 2026-12-02
 ---
 
 # External Model Routing — Per-Agent Model Config, Agents TUI & Model Discovery
@@ -15,7 +15,7 @@ updated: 2026-10-13
 - **KB-AP-1** Never store a `previousModel` in `agent-models.json`: shipped model and effort are read live (`loadShippedAgentDefaults`), and a cached copy drifts when agent files change.
 - **KB-AP-2** Never inline the dormancy test: call `isDormantExternalModel`, which classifies by complement (not Claude means external) so a discovery failure cannot weaken it.
 - **KB-AP-3** Never put agent-state classification in `external-models.ts`: that leaf module has one job (dormancy predicate and Claude alias set); the classifier lives in `agent-state.ts`.
-- **KB-AP-4** Never call model discovery from `validateSetArgs`, `--list` or `--reset`: validation is the pure `isValidModelName`, zero spawns is pinned by spy tests, and configure-first-then-enable must keep working.
+- **KB-AP-4** Never call model discovery from `validateSetArgs`, `--list` or `--reset`: validation is pure (the name grammar and `isPaidModelName` against the cached catalog), zero spawns is pinned by spy tests, and configure-first-then-enable must keep working.
 - **KB-AP-5** Never name a model at an `Agent` spawn or workflow `agent()` call: a spawn-level model outranks the frontmatter where `devflow agents` overrides land (`tests/guards/spawn-no-hardcoded-model.test.ts`).
 - **KB-AP-6** Never call `process.exit()` inside a `finally`-guarded TUI scope: it skips cleanup and wedges the event loop; resolve the Promise instead.
 - **KB-AP-7** Never read or write `tools:`, `disallowedTools:`, `omitClaudeMd:` or `skills:` from the rewriter: only `model:` and `effort:` are managed.
@@ -25,7 +25,7 @@ updated: 2026-10-13
 - **KB-AP-11** Never trust a mapping key as a path: `reapplyAgentMapping` skips any key that resolves outside the install dir (`isContainedIn`).
 - **KB-AP-12** Never let `getExternalModelsCached` or `discoverExternalModels` throw into callers; both degrade to `{ known: false }`.
 - **KB-INV-1** `agent-models.json` holds deviations only; an absent mapping `effort` falls back to the shipped effort, `inherit` yields no `effort:` line and never falls back, `--effort default` deletes the key.
-- **KB-INV-2** A GPT mapping reaches installed frontmatter only while the proxy is enabled; the mapping entry itself always survives on disk, and effort applies whatever the proxy state.
+- **KB-INV-2** An external-model mapping reaches installed frontmatter only while the proxy is enabled; the mapping entry itself always survives on disk, and effort applies whatever the proxy state.
 - **KB-INV-3** `reapplyAgentMapping` runs only after init preflight has resolved the final `proxyEnabled`; any path forcing the proxy off has already written `proxy.json enabled:false`.
 - **KB-INV-4** `memory` is a settable worker entry (`WORKER_AGENTS`), not an agent: held to the worker domain by `validateWorkerValue`, reached only through `agentOnlyMapping`, never counted as an agent.
 - **KB-INV-5** The memory-worker literals in `background-memory-update` stay equal to `WORKER_AGENTS`, `CLAUDE_MODEL_ALIASES`, `EFFORT_LEVELS` and `MODEL_NAME_RE` (`tests/agent-models-worker.test.ts`); change them together.
@@ -36,9 +36,23 @@ updated: 2026-10-13
 - **KB-INV-10** `reapplyAgentMapping` degrades, never throws: bad entries, missing files and a registry gap become warnings and result buckets.
 - **KB-INV-11** The only post-build edit to a `tools:` line is `stampAgentTools`, kept apart from `rewriteAgentFrontmatter` (KB-AP-7), and it edits whole-server entries (`mcp__<server>`) alone: a tool-level entry (`mcp__<server>__<tool>`) is never stamped, replaced or removed, so `devflow agents` and the proxy reapply a mapping without touching tool policy.
 
+- **KB-AP-13** Never split or test a `cursor:<id>` name outside `parseQualifiedModel` in `routing-providers.ts`: it is the one owner of the grammar. The curate hook's bash copy (`session-start-context`) is the only other spelling, and `tests/shell-hooks.test.ts` pins it to the TypeScript grammar; change both together.
+- **KB-AP-14** Never store a paid allowance or add a provider rule outside `ROUTING_PROVIDERS`: `--allow-paid` authorizes one `--set` call, nothing is saved, and Devflow never writes `allowPaidModels` to the routing config.
+- **KB-INV-12** `ROUTING_PROVIDERS` is the one provider table (label, activation, catalog kind, qualifier, paid policy): Codex, Kimi, Gemini and Cursor are admitted, Together stays in the table for parity and is never admitted. Bare ids name Codex, Kimi and Gemini models; only Cursor takes a qualifier.
+- **KB-INV-13** A provider's models reach `--set` warnings, the picker and `proxy --status` only when its block is in the routing config (`readRoutingProviders`; Codex always). Agent mappings accept a bare name or a valid `cursor:<id>` (`isValidAgentModelName`); worker entries stay on bare Claude names.
+
 ## Overview
 
 `~/.devflow/agent-models.json` records per-agent model and effort overrides (and the memory worker's). `reapplyAgentMapping` materializes them into installed agent frontmatter under `~/.claude/agents/devflow/`; `devflow agents` (`--list`, `--set`, `--reset` and an interactive TUI) edits them; `model-discovery.ts` supplies the live external model catalog from the relay runtime. The proxy lifecycle that decides dormancy is in `.devflow/features/external-model-routing/KNOWLEDGE.md`.
+
+## Providers and Qualified Names
+
+`src/core/routing-providers.ts` holds `ROUTING_PROVIDERS`, a closed table that mirrors the runtime's provider ids (except Anthropic passthrough). Each row has a user `label`, an `activation` (`always` for Codex, `block` for Kimi, Gemini and Cursor, `never` for Together), a `catalog` kind (`rows` for providers whose models come as catalog rows, `pool` for Cursor, `none`), an optional `qualifier` and a `paid` policy (`subscription`, `pool`, `unclassified`). Add a provider by adding a row, not by branching elsewhere (KB-AP-14).
+
+- **Grammar.** `parseQualifiedModel(name)` returns the provider and id, or an error kind: `unqualified` (no colon, a bare name), `unknown-provider` (also for a `never` row), `invalid-id` (fails `CURSOR_MODEL_ID_RE`, which keeps the whole name a plain YAML scalar) and `bare-only` (a real provider that takes no qualifier, with a scalar-safe id for the hint). Only `cursor:` is a qualifier. `isValidAgentModelName` is bare-or-qualified; `rewriteAgentFrontmatter` and `readAgentMapping` use it for agents, while workers keep `isValidModelName`.
+- **Paid policy.** `isPaidModelName(model, pool)`: a bare name is never paid; a qualified name is paid unless its provider is `subscription`, or it is `pool` and the id is in the known base pool. An unknown pool (`null`) makes every Cursor id paid.
+- **`--set` flow** (`validateAgentSetModel`): grammar error text first, then the paid check on the exact name, then, for a bare name against a warm catalog only, membership in `default`, the Claude aliases and the selectable names. The paid check runs even on a cache miss, so a Cursor id outside a known pool needs `--allow-paid` on that call. The qualified name is not checked against the catalog beyond the pool. `--set`, `--list` and `--reset` still make zero discovery spawns.
+- **Warnings after a save** (`buildSetWarnings`, agents only, never for a worker): an inactive-until-enable notice or the cache-cold notice; for a `block` provider whose block is absent, a hint to add it to the routing config; a sign-in-required notice; for a paid Cursor id while `readRoutingProviders` reports no `allowPaidModels`, a hint to set it. `providerOfName(catalog, name)` resolves a qualified name or a catalog-known bare name to its provider.
 
 ## Mapping Engine
 
@@ -64,7 +78,7 @@ Claude Code ranks a model passed at an Agent spawn above the agent's frontmatter
 
 ### Reading and canonicalising the mapping
 
-- **`readAgentMapping`** routes through `parseAgentMappingEnvelope`, so it and the `canonicalise-agent-keys-v1` and `-v2` migrations share BOM and whitespace tolerance and JSON-error handling. It validates per entry: a model failing `isValidModelName` is dropped with a warning (a bad entry must not poison an agent on every reapply), an effort that is not a level (or `inherit`, for agents only) is dropped with a warning, and worker keys are held to `validateWorkerValue`. When the envelope warns "non-object agents field" (for example `agents: []`) it returns `Ok({ version: 1, agents: {} })` for backward compatibility; the migration treats the same case as a tolerated warn. It applies `canonicaliseAgentKeys` inline on every read, covering every call site.
+- **`readAgentMapping`** routes through `parseAgentMappingEnvelope`, so it and the `canonicalise-agent-keys-v1` and `-v2` migrations share BOM and whitespace tolerance and JSON-error handling. It validates per entry: a model failing `isValidAgentModelName` (a worker entry: `isValidModelName`) is dropped with a warning (a bad entry must not poison an agent on every reapply), an effort that is not a level (or `inherit`, for agents only) is dropped with a warning, and worker keys are held to `validateWorkerValue`. When the envelope warns "non-object agents field" (for example `agents: []`) it returns `Ok({ version: 1, agents: {} })` for backward compatibility; the migration treats the same case as a tolerated warn. It applies `canonicaliseAgentKeys` inline on every read, covering every call site.
 - **`parseAgentMappingEnvelope(filePath)`** (exported discriminated parser) returns `{ kind: 'skip' }` (file absent, empty or BOM-only, or `agents` absent: caller no-ops), `{ kind: 'warn', message }` (I/O error, invalid JSON, non-object structure: caller records the message) or `{ kind: 'ok', envelope, rawAgents }`.
 - **`LEGACY_AGENT_KEYS`** is a `Readonly<Record<string, string>>` built via `Object.assign(Object.create(null))`, always accessed with `Object.hasOwn` (KB-AP-9).
 - **`canonicaliseAgentKeys<T>`** is generic over the entry value type and returns `{ agents, didMutate, renamed, dropped, guardDropped }`: `renamed` (legacy keys renamed), `dropped` (legacy key dropped on canonical-key collision, new value wins), `guardDropped` (old or new key was `__proto__`). Callers persist iff `didMutate`; a second call on a migrated map mutates nothing.
@@ -94,7 +108,9 @@ export function isDormantExternalModel(model: string | undefined, proxyEnabled: 
 }
 ```
 
-Because the gate is `isClaudeModelName`, a discovery failure that returns an empty external set cannot degrade the safety property. With the proxy off, `resolveEffective()` returns the shipped default for a dormant entry while the mapping entry stays on disk. Effort is orthogonal and always applies (KB-INV-2).
+Because the gate is `isClaudeModelName`, a discovery failure that returns an empty external set cannot degrade the safety property. With the proxy off, `resolveEffective()` returns the shipped default for a dormant entry while the mapping entry stays on disk. Effort is orthogonal and always applies (KB-INV-2). Every non-Claude name is external, so a saved `cursor:<id>` or a Kimi or Gemini id is dormant while the proxy is off, the same as a Codex id.
+
+Gotcha: the runtime passes the alias `best` through to Anthropic, but Claude Code's support for it in a subagent model is unconfirmed, so `CLAUDE_MODEL_ALIASES` does not list it. A saved `best` is therefore treated as external and stays dormant while the proxy is off. Keep the worker literals equal to the constant if that ever changes (KB-INV-5).
 
 ## Agent State (`agent-state.ts`)
 
@@ -113,7 +129,7 @@ A core leaf module (no CLI or adapter imports, imports only `external-models.ts`
 - **First-block-scoped**: `FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/` matches only the first block; a `model:` or `effort:` line in the body is never touched.
 - **CRLF-safe**: EOL style is detected from the opening delimiter and threaded through every replacement. Everything after the closing `---` is appended unchanged.
 - **`RewriteResult.changed`** is a byte comparison (`newContent !== content`), not a semantic one.
-- **Charset gate**: the model name must pass `MODEL_NAME_RE` before the file is touched; an invalid name is the `invalid-model` error, which `reapplyAgentMapping` reports as an `invalidMapping`.
+- **Grammar gate**: the model name must pass `isValidAgentModelName` (`MODEL_NAME_RE`, or a `cursor:<id>` that `parseQualifiedModel` accepts) before the file is touched; an invalid name is the `invalid-model` error, which `reapplyAgentMapping` reports as an `invalidMapping`.
 - **Only `model:` and `effort:`** are rewritten (KB-AP-7); an agent holds an allowlist or a denylist, never both, and those ship from its source file.
 
 The tool-line half lives beside it, as separate pure functions (`D-WHOLE-SERVER-ENTRY`): `isWholeServerTool`, `stampAgentTools(content, extraTools)`, `readStampedTools` and `carryStampedTools(source, installed)`. Claude Code's allowlist has no pattern form for a connected tool server, so a server is granted by name (`mcp__<server>`, 1-64 characters from `[A-Za-z0-9_-]`, no `__`, which is what separates a server from its tool). `stampAgentTools` replaces the whole-server entries of the first block's inline `tools: [...]` line and touches no other byte; it is idempotent, and it rejects (never repairs) a non-whole-server entry (`invalid-tool`), a file with no inline `tools:` line (`no-tools-line`; a block list is not edited) and malformed frontmatter. `carryStampedTools` is the converge half, as `carryAgentOverrides` is for `model:` and `effort:`: a variant switch carries the installed copy's stamp so a repeat run compares equal. The callers (Git and Tracker only) are in the tracker-feature KB.
@@ -123,13 +139,13 @@ The tool-line half lives beside it, as separate pure functions (`D-WHOLE-SERVER-
 
 A pure-reducer, pure-renderer, thin-shell split:
 
-- **`state.ts`**: `reduce(state, key) → { state, intent }` with no I/O. `buildRow()` calls `isDormantExternalModel()`; `rowState()` delegates to `classifyAgentState()`. The effort cycle `EFFORT_CYCLE` is `default → low → medium → high → xhigh → max → inherit → default`. A worker row (`row.worker`) cycles only `WORKER_MODEL_CYCLE` (default plus Claude aliases) and `WORKER_EFFORT_CYCLE` (default plus levels); its off-cycle pin is judged against the worker cycle and the renderer does not mark it off-cycle against the catalog. `persistedModelFor` and `persistedEffortFor` are consumed by both `rowState` and `mergeTuiRowsIntoMapping` (KB-INV-7). All types and dirty helpers are exported.
+- **`state.ts`**: `reduce(state, key) → { state, intent }` with no I/O. `buildRow()` calls `isDormantExternalModel()`; `rowState()` delegates to `classifyAgentState()`. `buildModelCycle(catalog, enabled)` builds the model cycle once: `default`, the Claude aliases, then, for each provider in table order that is enabled, its picker names (catalog rows) or its `cursor:<id>` base-pool ids (Cursor, only when the pool is known). A provider not in the routing config adds no choices. `cycleNext` and `cyclePrev` take the off-cycle pin as a final stop on that row, with no per-row array copy. The effort cycle `EFFORT_CYCLE` is `default → low → medium → high → xhigh → max → inherit → default`. A worker row (`row.worker`) cycles only `WORKER_MODEL_CYCLE` (default plus Claude aliases) and `WORKER_EFFORT_CYCLE` (default plus levels); its off-cycle pin is judged against the worker cycle and the renderer does not mark it off-cycle against the catalog. `persistedModelFor` and `persistedEffortFor` are consumed by both `rowState` and `mergeTuiRowsIntoMapping` (KB-INV-7). All types and dirty helpers are exported.
 - **`render.ts`**: `renderFrame(state, dims) → string[]`. Exports `FIXED_ROWS` and `computeViewportHeight` for `terminal.ts`, the single source for viewport constants. The row budget is 80 characters: a two-character prefix plus `COL_AGENT`, `COL_MODEL`, `COL_EFFORT` and `COL_STATE`. `COL_STATE` is sized so `saved-inactive` renders unclipped at 80 columns; `COL_EFFORT` holds `‹ default (medium) ● ›`, the longest unconfigured cell inside the cursor wrapper with the dirty marker, so the shipped effort and the unsaved mark are never clipped on the cursor row. Agent names must fit `COL_AGENT`.
 - **`terminal.ts`**: a thin adapter over the generic `runTui<S,A,C>` driver in `src/cli/tui/terminal.ts` (`RunTuiSpec`: `signalAction`, `continueIntent`, `screen?: 'alt'|'inline'`). The agents view passes `signalAction: 'cancel'`, `continueIntent: 'none'` and an `onResize` that updates `viewportHeight`, using the default alt screen; the flags view passes `signalAction: 'abort'` with the `'inline'` screen. The driver owns alt-screen, raw mode, SIGINT/SIGTERM, SIGWINCH and cleanup.
 
 **`TuiIO` seam**: `runAgentsTui(initialState, io?)` takes optional fake `stdin`/`stdout`; tests pass `PassThrough` streams to drive the TUI without a TTY. **`MAX_KEYPRESSES`** (exported, pinned by `agents-terminal.test.ts`) is the hard bound on the event loop and resolves `action: 'cancel'` on exhaustion. The driver calls `stdin.resume()` at startup and **`stdin.pause()` in cleanup**: without the pause the resumed TTY handle keeps the event loop alive and the CLI hangs. `agents.ts` lazy-imports `terminal.ts` (`import('../agents-view/terminal.js')`) so `--list`, `--set`, `--reset` and non-TTY calls never load readline/tty machinery.
 
-**Model list source**: the catalog comes from `selectCatalog(proxyEnabled, cacheDir)` and the live path. Proxy-on, `discoverExternalModels` runs async, and a spinner appears only if it exceeds `DISCOVERY_SPINNER_DELAY_MS`; proxy-off, `selectCatalog` serves `getExternalModelsCached` (cache-only, the same source as `--set`), so dormant GPT mappings keep their picker names. `buildTuiState()` calls `buildModelCycle(catalog)` once for the picker cycle and `buildPickerNameMap(catalog)` to normalize stored canonical ids to picker names in `buildRow()`. The catalog is a local: **not stored on `AgentsViewState`**. Only the derived `modelCycle` is carried, prebuilt once and read by the pure reducer on every keypress, never reallocated. Off-cycle pins (stored models absent from the current picker cycle) are appended to the row's cycle with an `(unavailable)` annotation.
+**Model list source**: the catalog comes from `selectCatalog(proxyEnabled, cacheDir)` and the live path. Proxy-on, `discoverExternalModels` runs async, and a spinner appears only if it exceeds `DISCOVERY_SPINNER_DELAY_MS`; proxy-off, `selectCatalog` serves `getExternalModelsCached` (cache-only, the same source as `--set`), so dormant GPT mappings keep their picker names. `buildTuiState()` calls `buildModelCycle(catalog)` once for the picker cycle and `buildPickerNameMap(catalog)` to normalize stored canonical ids to picker names in `buildRow()`. The catalog is a local: **not stored on `AgentsViewState`**. Only the derived `modelCycle` is carried, prebuilt once and read by the pure reducer on every keypress, never reallocated. Off-cycle pins (stored bare models absent from the current picker cycle) stay reachable as the row's last stop and render with an `(unavailable)` annotation; a valid `cursor:<id>` name is never marked unavailable, because the pool can be unknown or the provider block absent. `buildTuiState` reads `readRoutingProviders` once and passes the enabled set to `buildModelCycle`.
 
 ## Model Discovery and Cache
 
@@ -139,6 +155,8 @@ A pure-reducer, pure-renderer, thin-shell split:
 |----------|------|------|
 | `discoverExternalModels(cacheDir, logPath, deps?)` | async | runs the runtime's `models --json` (`DISCOVERY_ARGV`) from `os.tmpdir()`; writes a versioned entry `external-models-v1-<version>.json` |
 | `getExternalModelsCached(cacheDir)` | sync | zero spawns; newest entry regardless of TTL; `{ known: false }` on miss; `source` is `'cache'` within TTL, `'stale-cache'` past it |
+
+**Catalog shape (`parseModelsJson`, pure).** The `models --json` payload is schema version 1 with kind `models`; each row carries a `provider`. A row is kept only when its provider is in `ROUTING_PROVIDERS` with catalog kind `rows` and the payload does not mark the provider passthrough, the row is routable and not retired, and its id passes `MODEL_NAME_RE`. Aliases are claimed once, in registry order across all providers: an alias is dropped when it is invalid, equals any canonical id, is a Claude alias or is already claimed. No surviving row is a parse error. The Cursor pool is read separately from the payload's `cursor` object: `cursorPool` is the valid base-pool ids when the object's `qualifier` equals the table's Cursor qualifier, else `null` (policy unknown). Each `ExternalModel` has `id`, `provider` and `aliases`.
 
 **Flow of `discoverExternalModels`** (never throws; catch-all returns `{ known: false }`): resolve the bin live with `resolveProxyBin()` (never `proxy.json.binPath`), return a fresh cache hit, start the stale-entry lookup concurrently with the spawn (awaited only on failure, so the failure path costs no extra latency), run the live spawn, then parse, write and prune. The spawn is bounded by `SPAWN_TIMEOUT_MS`, SIGTERM then SIGKILL after `SIGKILL_GRACE_MS`, stdout capped at `STDOUT_CAP`, zero retries (the stale cache is the retry). The entry TTL is `CACHE_TTL_MS`; a runtime version change is what really invalidates the cache, because the model registry ships inside the runtime package.
 
@@ -153,9 +171,9 @@ A pure-reducer, pure-renderer, thin-shell split:
 - **Prune**: after each successful live write `pruneOldEntries()` keeps `CACHE_PRUNE_KEEP` entries by embedded timestamp and reaps orphaned `.json.tmp.*` files from a crashed write. Non-fatal.
 - **Log hygiene**: runtime-derived strings (model ids, parse errors) have control characters (`/[\x00-\x1f\x7f]/g`) stripped in the discovery pipeline, not the parser, before they reach log lines, and each message is capped (`LOG_WRITE_CAP`).
 - **Test seams**: `Result<T,E>`, `ParsedCatalog`, `SPAWN_TIMEOUT_MS` and `SIGKILL_GRACE_MS` are exported; tests derive timing bounds from the constants rather than mirroring literals.
-- **`ExternalModelCatalog`** is a discriminated union: `{ known: true; models; aliasToId; selectableNames; source } | { known: false }`.
+- **`ExternalModelCatalog`** is a discriminated union: `{ known: true; models; aliasToId; selectableNames; cursorPool; source } | { known: false }` (the known arm is `ParsedCatalog` plus `source`).
 
-**Who calls which**: the interactive TUI uses `discoverExternalModels` when the proxy is on and the cache otherwise. `--set` uses `getExternalModelsCached` (zero spawns; any model name is accepted on a cache miss, preserving configure-first-then-enable). `--status` reads `getExternalModelsCached`. `devflow proxy --enable` warms the cache with `discoverExternalModels`, awaited under the spinner and strictly non-fatal. `--list` and `--reset` never touch discovery.
+**Who calls which**: the interactive TUI uses `discoverExternalModels` when the proxy is on and the cache otherwise. `--set` uses `getExternalModelsCached` (zero spawns; any valid bare name is accepted on a cache miss, preserving configure-first-then-enable; a paid Cursor id still needs `--allow-paid`, cache miss or not). `--status` reads `getExternalModelsCached`. `devflow proxy --enable` warms the cache with `discoverExternalModels`, awaited under the spinner and strictly non-fatal. `--list` and `--reset` never touch discovery.
 
 ## Anti-Patterns
 
@@ -170,13 +188,15 @@ A pure-reducer, pure-renderer, thin-shell split:
 ## Key Files
 
 - `src/core/external-models.ts` — `CLAUDE_MODEL_ALIASES`, `ClaudeModelAlias`, `isClaudeModelName()`, `isDormantExternalModel()` (leaf module)
+- `src/core/routing-providers.ts` — `ROUTING_PROVIDERS`, `parseQualifiedModel()`, `CURSOR_MODEL_ID_RE`, `isPaidModelName()`
+- `src/core/proxy-state.ts` — `readRoutingProviders()` (the provider opt-in reader; the lifecycle parts are in the hub)
 - `src/core/agent-state.ts` — `AgentState`, `AGENT_STATE_LABELS`, `classifyAgentState()`, `formatEffortDisplay()`
-- `src/core/agent-frontmatter.ts` — `rewriteAgentFrontmatter()`, `readFrontmatterModel()`, `readFrontmatterEffort()`, `isValidModelName()` / `MODEL_NAME_RE`, `stampAgentTools()` / `readStampedTools()` / `carryStampedTools()` / `isWholeServerTool()`
+- `src/core/agent-frontmatter.ts` — `rewriteAgentFrontmatter()`, `readFrontmatterModel()`, `readFrontmatterEffort()`, `isValidModelName()` / `isValidAgentModelName()` / `MODEL_NAME_RE`, `stampAgentTools()` / `readStampedTools()` / `carryStampedTools()` / `isWholeServerTool()`
 - `src/core/agent-models.ts` — `EFFORT_LEVELS`, `StoredEffort` / `EFFORT_INHERIT`, `WORKER_AGENTS` / `isWorkerAgent()` / `validateWorkerValue()`, `agentOnlyMapping()`, `hasAgentMappingEntries()`, `LEGACY_AGENT_KEYS`, `canonicaliseAgentKeys()`, `parseAgentMappingEnvelope()`, `readAgentMapping()`, `saveAgentMapping()`, `resolveEffective()`, `loadShippedAgentDefaults()`, `carryAgentOverrides()`, `reapplyAgentMapping()`, `revertExternalAgents()`, `countExternalMappedAgents()`
 - `src/assets/scripts/hooks/background-memory-update` — the only runtime reader of `agents.memory`: validates each field, falls back to the `WORKER_AGENTS.memory` row, passes effort on the lean argv only
 - `src/core/model-discovery.ts` — `discoverExternalModels()`, `getExternalModelsCached()`, `parseModelsJson()`, exported test constants
 - `src/core/cache.ts` — `modelCacheDir()`, `hudCacheDir()`, `parseRawEnvelope()`, `readCache()`, `writeCache()`
-- `src/cli/commands/agents.ts` — `agentsCommand`, `validateSetArgs()` (takes the agent name so a worker is held to `validateWorkerValue`; `--effort` accepts a level, `default` or `inherit`), `applySetMapping()`, `buildListRows()`, `buildWorkerListRows()`, `selectCatalog()`, `buildTuiState()`, `mergeTuiRowsIntoMapping()`
+- `src/cli/commands/agents.ts` — `agentsCommand`, `validateSetArgs()` (takes the agent name so a worker is held to `validateWorkerValue`, and the per-call paid flag; `buildSetWarnings()`; `--effort` accepts a level, `default` or `inherit`), `applySetMapping()`, `buildListRows()`, `buildWorkerListRows()`, `selectCatalog()`, `buildTuiState()`, `mergeTuiRowsIntoMapping()`
 - `src/cli/agents-view/state.ts` — reducer, `buildRow()`, `buildModelCycle()`, `buildPickerNameMap()`, `isDirtyModel()`, `isDirtyEffort()`, `persistedModelFor()`, `persistedEffortFor()`, `rowState()`, `unsavedCount()`
 - `src/cli/agents-view/render.ts` — frame renderer, column constants, `FIXED_ROWS`, `computeViewportHeight`
 - `src/cli/agents-view/terminal.ts` — `runAgentsTui()`, re-exports `TuiIO` and `MAX_KEYPRESSES`
@@ -186,6 +206,7 @@ A pure-reducer, pure-renderer, thin-shell split:
 ## Related
 
 - `.devflow/features/external-model-routing/KNOWLEDGE.md` — hub: proxy lifecycle, `isProxyEnabled()` as the dormancy authority, init ordering (preflight before reapply), settings teardown
+- `src/assets/scripts/hooks/session-start-context` — the curate-model layer-2 check that accepts a `cursor:<id>` mapping value (KB-AP-13)
 - `.devflow/features/external-model-routing-hook/KNOWLEDGE.md` — the relay spawn environment that discovery's `scrubChildEnv()` shares
 - `.devflow/features/curation-capture-system-memory-worker/KNOWLEDGE.md` — the memory worker's side of `agents.memory`: the version probe, the lean and legacy `claude -p` argv, the staged-file precondition, and the Curation directive's model precedence over the `devflow agents` Curate mapping
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — `resolveSeedFeatures` and uninstall artifact cleanup
