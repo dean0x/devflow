@@ -1,10 +1,49 @@
 # Devflow Proxy
 
-External model routing: running Devflow agents on GPT models through a local relay.
+The Devflow proxy routes agent requests through a local relay.
 
 ## External Model Routing
 
-**External Model Routing (Devflow Proxy)**: Routes Devflow agents through GPT models via an OpenAI/Codex subscription using a local relay. Feature state is manifest-gated (like ambient/hud/rules): `manifest.features.proxy` is the source of truth; `~/.devflow/proxy.json` holds runtime authority (enabled, port, binPath, configPath, resolvedAt, devflowVersion). `~/.devflow/proxy-routing.json` holds the routing config; `buildRoutingConfigJson` writes port-only on a fresh write (no `anthropic` block injected — the relay's own default governs); user-set keys in `logLevel`/`anthropic`/`providers`/`limits` blocks are preserved from existing content; the 0.4.0 routing runtime rejects unrecognised top-level keys and hard-fails on registered legacy keys — `anthropic.streamIdleTimeoutMs`, `limits.connectTimeoutMs`, `limits.maxConcurrentRequests`, `limits.maxBodyBytes`, `limits.maxUpstreamSockets`, `limits.streamIdleTimeoutMs`, `limits.requestTimeoutMs`, `limits.maxSseEventBytes` — which `buildRoutingConfigJson` strips. The `ensure-proxy` hook (SessionStart + UserPromptSubmit, registered/removed by `addProxyHooks`/`removeProxyHooks`) auto-starts the relay when a session begins; hook removal is unconditional on disable. `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT` are injected into (and stripped from) `settings.json` at CLI enable/disable time via `applyProxyEnv`/`applyProxyTeardownToSettings`, not by the hook; env stripping is evidence-gated on `~/.devflow/proxy.json` existing (`proxyJsonExists()`); the URL delete is port-scoped to avoid clobbering foreign gateways; preflight refuses a foreign `ANTHROPIC_BASE_URL` before adopting a healthy relay; the `ensure-proxy` hook re-resolves a missing `binPath` before warning. Toggle via `devflow proxy --enable/--disable/--status` or via the Advanced init wizard. Enabling runs `runProxyPreflight` (4 checks: bin, codex auth, port, settings), spawns the relay, then gates on a post-spawn doctor verification against the live relay (doctor requires a running relay to pass); on doctor failure the enable rolls back, killing the relay only if it spawned it. Init runs the same preflight but never spawns or runs doctor — the first session's ensure-proxy hook starts the relay; on init preflight failure: warning + force-disabled, init never aborted. Disabling reverts agent frontmatter to Claude defaults but preserves the model mapping for re-enable. Default OFF; Advanced-only — never part of Recommended defaults.
+External model routing is off by default. Turn it on with `devflow proxy --enable` or in the Advanced init wizard.
+
+### Provider setup
+
+1. Sign in to Codex with `codex login`, even if you plan to use a different provider.
+2. Sign in to each optional provider before you add its block:
+   - Kimi: Run `kimi login`.
+   - Gemini: Sign in with `agy` on macOS. The routing runtime reads this sign-in from Keychain. If Keychain asks for access, select **Allow**. Google terms do not permit third-party tools to use the Gemini subscription sign-in.
+   - Cursor: Install the Cursor CLI. Run `agent login`.
+3. Add `"kimi": {}`, `"gemini": {}`, or `"cursor": {}` under `providers` in `~/.devflow/proxy-routing.json`. Include only the providers you want to use. If the file does not exist, create it with a `providers` object.
+4. Run `devflow proxy --disable`.
+5. Run `devflow proxy --enable`.
+6. Start a new Claude Code session.
+
+A provider block without a valid sign-in can make `--enable` fail. Each route sends data to its vendor:
+
+- For Codex, OpenAI receives the agent conversation and tool results.
+- For Kimi, Moonshot AI receives the agent conversation and tool results.
+- For Gemini, Google receives the agent conversation and tool results.
+- For Cursor, Cursor receives the agent conversation and tool results.
+
+### Cursor models and charges
+
+Use `cursor:<model-id>` for a Cursor CLI model ID. Run `devflow proxy --status` to see the cached free pool if the Cursor provider has a block. `devflow agents --set` treats IDs outside this pool as potentially paid. If the pool is unknown, it treats all Cursor IDs as potentially paid.
+
+To save a potentially paid ID, pass `--allow-paid` to `devflow agents --set`. This flag applies only to that command. To let the relay use a paid ID, set `providers.cursor.allowPaidModels` to `true` in `~/.devflow/proxy-routing.json`. Devflow reads that key but does not set it for you. The routing runtime enforces its own pool and refuses IDs outside it unless this key is `true`.
+
+### State and checks
+
+`manifest.features.proxy` records the feature choice. `~/.devflow/proxy.json` records relay state. A fresh `~/.devflow/proxy-routing.json` contains only the port. Devflow keeps user values for `logLevel`, `anthropic`, `providers`, and `limits`, except for legacy keys.
+
+The 0.12.0 routing runtime rejects unknown top-level keys and registered legacy keys. Devflow removes them before it writes the config. These legacy keys are `anthropic.streamIdleTimeoutMs` and the `limits` keys `connectTimeoutMs`, `maxConcurrentRequests`, `maxBodyBytes`, `maxUpstreamSockets`, `streamIdleTimeoutMs`, `requestTimeoutMs`, and `maxSseEventBytes`.
+
+`--enable` checks the relay binary, Codex sign-in, port, and settings. It starts or adopts the relay, then runs the health check. The check also reads `.claude/agents` in the current directory. A project agent that requires a provider without valid credentials can make `--enable` fail. If the check fails, see `~/.devflow/logs/proxy.log`. Sign in to the provider, remove its block if you do not need it, or select a different model for the agent.
+
+If relay start, the health check, or the settings update fails, Devflow tries to turn routing off. It removes Devflow proxy hooks and managed environment values. It restores shipped agent models and keeps saved model assignments. If no prior `proxy.json` exists, Devflow keeps existing environment values. On rollback, Devflow leaves an adopted relay up. If rollback fails, `--enable` reports the error.
+
+Devflow sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT` in `settings.json` on enable. It refuses a foreign gateway URL. On disable, Devflow removes its hooks and managed environment values. It restores shipped agent models and keeps saved model assignments. It tries to stop the relay only if it can confirm its identity.
+
+`devflow init` runs preflight but does not start the relay or run its health check. If preflight fails, init turns routing off and continues. If preflight succeeds and routing is on, the `ensure-proxy` hook starts the relay at session start. The hook checks for a replacement binary if the saved binary path does not work.
 
 ## Code Mode
 

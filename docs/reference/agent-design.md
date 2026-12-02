@@ -121,7 +121,9 @@ npx devflow-kit agents --reset --yes                    # Skip confirmation prom
 
 **Convergence:** `reapplyAgentMapping` runs after every `devflow init` (post-install). It reads `agent-models.json` and rewrites the matching agent frontmatter so your assignments survive reinstalls and plugin updates.
 
-**Dormancy:** GPT model assignments are dormant when external model routing is disabled. The TUI shows dormant assignments with a dim annotation (`sol saved`). Enabling routing via `devflow proxy --enable` applies the saved mapping; disabling reverts frontmatter to Claude defaults while preserving the mapping for re-enable. Model aliases (e.g. `sol`, `terra`, `luna`) auto-track the current generation — no config edit needed when new models ship.
+**External model names:** Use bare model IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor. Devflow writes this value as a plain YAML scalar, for example `model: cursor:composer-2.5`. The memory worker accepts only Claude model names. See [provider setup](proxy.md#provider-setup).
+
+**Dormancy:** When external model routing is off, agents use their shipped model instead of a saved external model. The TUI shows the saved value with a dim note, for example `sol saved`. `devflow proxy --enable` applies the saved model. `devflow proxy --disable` restores the shipped model but keeps the saved choice. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
 
 **When adding a new agent:** the shipped model and effort in frontmatter are the default; if users have overridden them via `agent-models.json`, `reapplyAgentMapping` will apply their override on the next `devflow init`.
 
