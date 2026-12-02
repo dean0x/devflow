@@ -427,7 +427,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 
 ### Selective Uninstall (`devflow uninstall --plugin <name>`)
 
-1. Revert external-model (GPT) overrides in the installed agents' frontmatter via `revertExternalAgents`, while their files are still present.
+1. Revert external-model overrides in the installed agents' frontmatter via `revertExternalAgents`, while their files are still present.
 2. Compute assets to remove via `computeAssetsToRemove` — skills and agents shared by remaining plugins are retained.
 3. Remove individual files for each asset (agents, commands, skills, rules) belonging to the selected plugins.
 4. Run `sweepDevflowNamespaces` for a registry-diff sweep across all three namespaces — catches any orphaned files whose names left the registry regardless of this uninstall run.
