@@ -84,7 +84,7 @@ const SUBSWITCH_VERSION = '0.12.0';
  * Expected exact-pinned version of the MDS compiler.
  * Hoisted so the next bump is a one-line change.
  */
-const MDS_VERSION = '0.4.4';
+const MDS_VERSION = '0.9.0';
 
 // ---------------------------------------------------------------------------
 // Guard 3: dependency pin integrity

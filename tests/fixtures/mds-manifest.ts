@@ -106,11 +106,11 @@ export const MDS_PARTIALS = [
  * identically, including the CLI provider's — the counterpart to `_mcp.mds`,
  * which owns what is shared only by the TOOL-CALL providers. `_steps.mds` holds the
  * provider-neutral step text of the tracker operations that left the Git agent
- * (D-NEUTRAL-STEP-MOVE), in a module of its own because the resolver's compile cost
- * is exponential in a module's define count and `_common.mds` has no room left.
- * `_ops.mds`, `_ops_pr.mds` and `_ops_steps.mds` hold every Git operation's contract
- * and inline steps, written once (D-OP-CONTRACT-ONCE) and split three ways by
- * importer for the same compile-cost reason. `agents/_partials/_code.mds` holds the text the
+ * (D-NEUTRAL-STEP-MOVE). `_ops.mds`, `_ops_pr.mds` and `_ops_steps.mds` hold each
+ * Git operation's contract and inline steps once (D-OP-CONTRACT-ONCE). MDS 0.4.x
+ * took much longer to compile modules with more defines. That cost led to a
+ * separate `_steps.mds` and a split of the Git partials by importer.
+ * `agents/_partials/_code.mds` holds the text the
  * three Code variants share (D-CODE-VARIANTS), imported by the `code`, `fix` and
  * `refactor` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
  * variants share (D-DESIGN-VARIANTS), imported by the `design` and `architect` agent

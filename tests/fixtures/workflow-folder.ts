@@ -13,9 +13,8 @@
  *   references/evidence-asks.mds reference under references/, omitted from the
  *                                compliance-off folders
  *
- * Every host imports the one partial by the ALIAS form, the only import form the build's
- * compile-time guard allows; tests/build-mds-compile-time.test.ts compiles these hosts
- * against its budget.
+ * Each host imports the shared partial by alias. tests/build-mds-compile-time.test.ts
+ * measures each host against the same budget as the shipped sources.
  *
  * Rows are data. Consumers: tests/build-mds-workflow-folder.test.ts,
  * tests/build-mds-compile-time.test.ts.

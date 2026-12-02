@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **External model choice** ([#825](https://github.com/dean0x/devflow/issues/825)). The Devflow proxy adds Kimi, Gemini, and Cursor as opt-in providers beside Codex. Codex sign-in remains required. Use `devflow agents` to select a model. Cursor IDs outside the cached free pool require `--allow-paid` to save. See [provider setup](docs/reference/proxy.md#provider-setup).
 
+### Changed
+
+- The build uses `@mdscript/mds` 0.9.0. Compiled prompts are byte-identical.
+
 ---
 
 ## [3.22.0] - 2026-12-01

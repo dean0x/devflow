@@ -62,7 +62,7 @@ const PARTIAL_IMPORT = './_partials/_plan_contract.mds'
 const TP_DEFINE = 'test_plan_line'
 const EM = '—'
 
-/** Compile cost is exponential in the define count; the contract partial holds exactly this one. */
+/** The contract partial must declare only the test-plan line define. */
 const KNOWN_DEFINES: readonly string[] = [TP_DEFINE]
 /** The command hosts that import the contract partial, sorted. */
 const CONTRACT_ADOPTERS: readonly string[] = ['implement', 'plan']
