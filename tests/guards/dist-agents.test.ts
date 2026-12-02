@@ -420,9 +420,8 @@ function collectForbiddenConstructs(
  * (§14.5: it appears NOWHERE — the generated tree is `tracker/{provider}/{op}.md`
  * and the flat per-provider file shape was disqualified), the `{provider}.md`
  * templated output name, a `variants:` YAML key (the roster is a typed registry,
- * not frontmatter), and `@import`/`@define` inside a compiled AGENT host — the
- * Git agent is prose, and a directive there would mean its body had become a
- * template.
+ * not frontmatter), and MDS directives in an agent host, except for the named
+ * imports below.
  *
  * D-CODE-VARIANTS narrows `@import` once more, for three named hosts and one line: the Code
  * variants share their text through `_partials/_code.mds`, so each of `code`, `fix` and
@@ -456,6 +455,14 @@ function scannedContent(name: string, content: string): string {
   return family === undefined ? content : content.replace(`${family[1]}\n`, '')
 }
 
+const HOST_DIRECTIVE_PROBES = {
+  '@include': '@include "./_partials/_probe.mds"\n',
+  '@extends': '@extends "./_partials/_probe.mds"\n',
+  '@for': '@for item in items:\n',
+  '@block': '@block main:\n',
+  '@message': '@message "probe"\n',
+} as const
+
 const FORBIDDEN_CONSTRUCTS: ReadonlyArray<ForbiddenConstruct> = [
   // A conditional directive, not the letters 'if' after an '@'.
   { label: '@if', pattern: /@if\b/, probe: '@if provider == "github"\n', appliesTo: 'all' },
@@ -465,14 +472,18 @@ const FORBIDDEN_CONSTRUCTS: ReadonlyArray<ForbiddenConstruct> = [
   { label: 'tracker-<provider>.md', pattern: /\btracker-[a-z0-9-]+\.mds?\b/, probe: 'see tracker-github.md for the mapping\n', appliesTo: 'all' },
   // A templated output filename.
   { label: '{provider}.md', pattern: /\{provider\}\.mds?\b/, probe: 'output-name: tracker-{provider}.md\n', appliesTo: 'all' },
-  // MDS directives — unanchored on purpose: anywhere in an AGENT host is a
-  // templated agent body. Reference modules under src/assets/mds/ use @define by
-  // design and are not in this corpus.
+  // Match directive words at any position in an agent host. The corpus excludes
+  // reference modules and shared partials, which can use these directives.
   { label: '@import', pattern: /@import\b/, probe: '@import "./_partials/_tracker.mds"\n', appliesTo: 'mds' },
   { label: '@define', pattern: /@define\b/, probe: '@define providerBlock()\n', appliesTo: 'mds' },
+  { label: '@include', pattern: /@include\b/, probe: HOST_DIRECTIVE_PROBES['@include'], appliesTo: 'mds' },
+  { label: '@extends', pattern: /@extends\b/, probe: HOST_DIRECTIVE_PROBES['@extends'], appliesTo: 'mds' },
+  { label: '@for', pattern: /@for\b/, probe: HOST_DIRECTIVE_PROBES['@for'], appliesTo: 'mds' },
+  { label: '@block', pattern: /@block\b/, probe: HOST_DIRECTIVE_PROBES['@block'], appliesTo: 'mds' },
+  { label: '@message', pattern: /@message\b/, probe: HOST_DIRECTIVE_PROBES['@message'], appliesTo: 'mds' },
 ]
 
-describe('AC-1.2 (Phase-2 scope fence): no conditionals or provider-templated file naming', () => {
+describe('AC-1.2 (Phase-2 scope fence): no extra directives or provider-templated file names', () => {
   function buildScopeCorpus(): Array<{ name: string; content: string }> {
     const hosts = agentSourceNames(agentsDir(), '.mds')
     const corpus = hosts.map(name => ({
@@ -500,6 +511,7 @@ describe('AC-1.2 (Phase-2 scope fence): no conditionals or provider-templated fi
     expect(
       violations,
       `Forbidden construct(s) found:\n  ${violations.join('\n  ')}\n` +
+      `An agent host may use only its permitted import, if any.\n` +
       `Conditional arms and provider-templated file naming are out of scope in every phase;\n` +
       `the generated tree is tracker/{provider}/{op}.md, driven by a typed registry.`,
     ).toHaveLength(0)
@@ -545,6 +557,21 @@ describe('AC-1.2 (Phase-2 scope fence): no conditionals or provider-templated fi
       .toEqual(["fix.mds: contains '@define'"])
   })
 
+  it.each(Object.entries(HOST_DIRECTIVE_PROBES))(
+    'known-bad probe: %s is reported in both variant host families, not in TypeScript',
+    (label, probe) => {
+      const corpus = [
+        { name: 'code.mds', content: scannedContent('code', `${CODE_PARTIAL_IMPORT}\n${probe}`) },
+        { name: 'design.mds', content: scannedContent('design', `${DESIGN_PARTIAL_IMPORT}\n${probe}`) },
+        { name: 'seeded.ts', content: probe },
+      ]
+      expect(collectForbiddenConstructs(corpus, FORBIDDEN_CONSTRUCTS)).toEqual([
+        `code.mds: contains '${label}'`,
+        `design.mds: contains '${label}'`,
+      ])
+    },
+  )
+
   it('known-bad probe: each forbidden construct is detected by the same collector', () => {
     // Every entry carries the instance that must trip it, so anchoring a pattern
     // without keeping it able to catch its own construct is a red test.
@@ -562,20 +589,14 @@ describe('AC-1.2 (Phase-2 scope fence): no conditionals or provider-templated fi
   })
 
   it('the Phase-2 narrowing is explicit: the legalised constructs are named, and gone from the table', () => {
-    // A deliberate narrowing must be readable as one. Without this, the two
-    // entries could have been deleted in a hurry and nobody could tell a removal
-    // from a rewording (leave the end state, and say what changed).
+    const labels = new Set(FORBIDDEN_CONSTRUCTS.map(c => c.label))
     expect(LEGALISED_IN_PHASE2.length, 'the narrowing must name what it legalised').toBeGreaterThan(0)
     for (const label of LEGALISED_IN_PHASE2) {
-      expect(
-        FORBIDDEN_CONSTRUCTS.map(c => c.label),
-        `'${label}' is legal in Phase 2 and must not also be forbidden`,
-      ).not.toContain(label)
+      expect(labels.has(label), `'${label}' is legal in Phase 2 and must not also be forbidden`).toBe(false)
     }
-    // And the fence is still load-bearing after the narrowing, not an empty shell.
-    expect(FORBIDDEN_CONSTRUCTS.length, 'fence must still forbid something').toBeGreaterThanOrEqual(6)
-    expect(FORBIDDEN_CONSTRUCTS.map(c => c.label)).toContain('tracker-<provider>.md')
-    expect(FORBIDDEN_CONSTRUCTS.map(c => c.label)).toContain('@if')
+    expect(labels.size, 'fence must cover at least 11 distinct constructs').toBeGreaterThanOrEqual(11)
+    expect(labels.has('tracker-<provider>.md')).toBe(true)
+    expect(labels.has('@if')).toBe(true)
   })
 
   it('known-bad probe: prose naming a forbidden construct is not itself a violation', () => {
