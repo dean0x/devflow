@@ -45,7 +45,6 @@ import {
 } from '../../core/agent-models.js';
 import {
   CLAUDE_MODEL_ALIASES,
-  isClaudeModelName,
   isDormantExternalModel,
 } from '../../core/external-models.js';
 import {
@@ -117,7 +116,7 @@ function validateAgentSetModel(model: string, catalog: ExternalModelCatalog, all
       case 'bare-only':
         return Err(`${ROUTING_PROVIDERS[error.provider].label} does not use a qualifier. Use the bare model id "${error.id}".`);
       case 'unknown-provider':
-        return Err('Unknown model provider. Use a bare model id or the cursor: qualifier.');
+        return Err(`Unknown model provider. Use a bare model id or the ${ROUTING_PROVIDERS.cursor.qualifier} qualifier.`);
       case 'invalid-id':
         return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
       case 'unqualified':
@@ -197,7 +196,7 @@ function buildSetWarnings(
   catalog: ExternalModelCatalog,
   routing: Awaited<ReturnType<typeof readRoutingProviders>>,
 ): string[] {
-  if (model === 'default' || isClaudeModelName(model)) return [];
+  if (!isDormantExternalModel(model, false)) return [];
 
   const warnings: string[] = [];
   if (!proxyEnabled) {
@@ -669,7 +668,7 @@ export const agentsCommand = new Command('agents')
   .option('--list', 'List all agents with their current configuration')
   .option('--set <agent>', 'Set model/effort for a specific agent')
   .option('--model <model>', 'Model to assign (use with --set)')
-  .option('--allow-paid', 'Permit a potentially paid Cursor model for this --set call only')
+  .option('--allow-paid', `Permit a potentially paid ${ROUTING_PROVIDERS.cursor.label} model for this --set call only`)
   .option(
     '--effort <level>',
     `Effort level to assign (use with --set): ${EFFORT_LEVELS.join(', ')}, ` +

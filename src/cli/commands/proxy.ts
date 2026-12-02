@@ -454,21 +454,13 @@ async function checkSettingsEnv(
     return Err('Could not read settings.json — check file permissions');
   }
 
-  let parsedSettings: Record<string, unknown>;
-  try {
-    parsedSettings = JSON.parse(settingsJson) as Record<string, unknown>;
-  } catch {
-    return Err('settings.json is malformed — fix it before enabling the proxy');
-  }
-
-  if (readProxyEnvState(settingsJson, port) === 'foreign') {
-    return Err(
-      'An existing ANTHROPIC_BASE_URL in settings.json points to a different gateway — Devflow will not overwrite it',
-    );
-  }
+  const parsed = parseProxySettings(settingsJson, 'enabling');
+  if (!parsed.ok) return parsed;
+  const gateway = checkProxyGateway(parsed.value, port);
+  if (!gateway.ok) return gateway;
 
   // API key warning (non-fatal)
-  const envBlock = parsedSettings.env;
+  const envBlock = parsed.value.env;
   if (
     typeof envBlock === 'object' &&
     envBlock !== null &&
@@ -847,9 +839,7 @@ export async function spawnRelayAndWaitForPort(
     if (pid !== undefined && !deps.isProcessAlive(pid)) {
       // Process died before port came up — check for EADDRINUSE race
       // (another session may have started and already owns the port)
-      if (await deps.tcpConnectable(port, RELAY_SPAWN_PER_PROBE_TIMEOUT_MS)) {
-        portUp = true;
-      }
+      if (await deps.tcpConnectable(port, RELAY_SPAWN_PER_PROBE_TIMEOUT_MS)) return { ok: true };
       break;
     }
 
@@ -914,8 +904,17 @@ async function tryDetachedRelayStart(
 }
 
 /** Build the real (production) SpawnAndWaitDeps. Not exported — internal to runEnable. */
-function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps {
+function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps & { stopSpawnedRelay: () => void } {
+  let child: ReturnType<typeof cpSpawn> | undefined;
   return {
+    // The child handle cannot signal a reused PID after its process exits.
+    // Adopted and launcher-reported relays never supply this handle.
+    stopSpawnedRelay: () => {
+      const proc = child;
+      if (!proc?.kill('SIGTERM')) return;
+      const timer = setTimeout(() => proc.kill('SIGKILL'), 2000);
+      proc.once('exit', () => clearTimeout(timer));
+    },
     tryDetach: (binPath, port, env) => tryDetachedRelayStart(binPath, port, env, devflowDir),
     openLog: async (logPath) => {
       // Rotate only before legacy start, before the relay holds an append fd.
@@ -930,6 +929,7 @@ function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps {
         stdio: ['ignore', stdioFd, stdioFd],
         env,
       });
+      child = proc;
       // Attach error handler before unref so OS-level failures are caught
       proc.on('error', onError);
       proc.unref();
@@ -1021,6 +1021,34 @@ export async function runPostSpawnVerification(
 
 // ─── Atomic settings passes ───────────────────────────────────────────────────
 
+function isSettingsObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseProxySettings(content: string, action: 'enabling' | 'disabling'): Result<Settings, string> {
+  const malformed = `settings.json is malformed — fix it before ${action} the proxy`;
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (!isSettingsObject(parsed)) return Err(malformed);
+    if (action === 'enabling') {
+      // JSON arrays do not retain named properties when written back to disk.
+      if (parsed.env !== undefined && !isSettingsObject(parsed.env)) return Err(malformed);
+      if (parsed.hooks !== undefined && !isSettingsObject(parsed.hooks)) return Err(malformed);
+    }
+    return Ok(parsed as Settings);
+  } catch {
+    return Err(malformed);
+  }
+}
+
+function checkProxyGateway(settings: Settings, port: number): Result<void, string> {
+  const env = settings.env;
+  if (isSettingsObject(env) && classifyProxyBaseUrl(env.ANTHROPIC_BASE_URL, port) === 'foreign') {
+    return Err('An existing ANTHROPIC_BASE_URL in settings.json points to a different gateway — Devflow will not overwrite it');
+  }
+  return Ok(undefined);
+}
+
 async function readProxySettings(
   settingsPath: string,
   action: 'enabling' | 'disabling',
@@ -1032,14 +1060,7 @@ async function readProxySettings(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return Ok({});
     return Err('Could not read settings.json — check file permissions');
   }
-  const malformed = `settings.json is malformed — fix it before ${action} the proxy`;
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return Err(malformed);
-    return Ok(parsed as Settings);
-  } catch {
-    return Err(malformed);
-  }
+  return parseProxySettings(content, action);
 }
 
 async function applyDisableSettingsPass(
@@ -1074,6 +1095,8 @@ async function applyEnableSettingsPass(
 ): Promise<Result<void, string>> {
   const settings = await readProxySettings(settingsPath, 'enabling');
   if (!settings.ok) return settings;
+  const gateway = checkProxyGateway(settings.value, port);
+  if (!gateway.ok) return gateway;
 
   try {
     removeProxyHooks(settings.value);
@@ -1718,7 +1741,8 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     const settings = await applyDisableSettingsPass(settingsPath, proxyManaged ? priorPort : undefined);
     const state = await writeProxyState(devflowDir, buildProxyState({
       enabled: false,
-      port,
+      // If teardown failed, keep the port that a later disable must remove.
+      port: !settings.ok && proxyManaged ? priorPort : port,
       binPath,
       configPath,
       devflowVersion: getDevflowVersion(),
@@ -1758,6 +1782,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   if (!adopted) {
     s.message('Starting relay...');
   }
+  const spawnDeps = buildRealSpawnAndWaitDeps(devflowDir);
   const spawnResult = await spawnRelayAndWaitForPort(
     port,
     binPath,
@@ -1765,9 +1790,10 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     logPath,
     pidPath,
     adopted,
-    buildRealSpawnAndWaitDeps(devflowDir),
+    spawnDeps,
   ).catch((): RelayStartFailure => ({ ok: false, reason: 'relay-not-started' }));
   if (!spawnResult.ok) {
+    spawnDeps.stopSpawnedRelay();
     const rollback = await rollbackProxyState();
     s.stop(color.red('Relay failed to start'));
     p.log.error(withRollbackFailure(`Proxy failed to start — check ${logPath}`, rollback));
@@ -1775,15 +1801,6 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     return;
   }
   const { spawnedPid } = spawnResult;
-
-  // Only act on a relay whose PID this attempt owns.
-  const stopSpawnedRelay = (pid: number): void => {
-    try { process.kill(pid, 'SIGTERM'); } catch { /* already exited — ignore */ }
-    const sigkillTimer = setTimeout(() => {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* already exited — ignore */ }
-    }, 2000);
-    sigkillTimer.unref();
-  };
 
   // Step 6: Post-spawn doctor verification — runs against the live relay (see D-EFR-2).
   // Relay is confirmed up before this runs, so "running: YES" is the expected outcome.
@@ -1795,7 +1812,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     spawnedPid,
     {
       spawnDoctor: preflightDeps.spawnDoctor,
-      killProcess: stopSpawnedRelay,
+      killProcess: spawnDeps.stopSpawnedRelay,
       writeDisabledProxyState: rollbackProxyState,
     },
   );
@@ -1813,7 +1830,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   const settingsResult = await applyEnableSettingsPass(settingsPath, devflowDir, port);
   if (!settingsResult.ok) {
     const rollback = await rollbackProxyState();
-    if (spawnedPid !== undefined) stopSpawnedRelay(spawnedPid);
+    if (spawnedPid !== undefined) spawnDeps.stopSpawnedRelay();
     s.stop(color.red('Cannot update settings'));
     const error = spawnedPid === undefined ? `${settingsResult.error}. An adopted relay stays up.` : settingsResult.error;
     p.log.error(withRollbackFailure(error, rollback));

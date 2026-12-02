@@ -136,6 +136,14 @@ describe('devflow agents (in process, temp HOME)', () => {
       }));
     }
 
+    it('explains the per-call paid option without naming the runtime', async () => {
+      const { agentsCommand } = await import('../src/cli/commands/agents.js');
+      const help = agentsCommand.helpInformation();
+      expect(help).toContain('--allow-paid');
+      expect(help).toContain('Cursor');
+      expect(help).not.toMatch(/subswitch/i);
+    });
+
     it.each(['cold', 'warm'])('requires --allow-paid with a %s cache even if the config permits paid models', async (cache) => {
       if (cache === 'warm') await seedCatalog();
       const routing = '{"providers":{"cursor":{"allowPaidModels":true}}}\n';
@@ -146,6 +154,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
       expect(result.exitCode).toBe(1);
       expect(result.out).toContain('--allow-paid');
+      expect(result.out).not.toMatch(/subswitch/i);
       expect(await fs.readFile(mappingFile, 'utf-8')).toBe(savedMapping);
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
@@ -199,6 +208,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.out).toContain(`${label} is not turned on`);
       expect(result.out).toContain(`providers.${provider}`);
       expect(result.out).toContain(`${label} sign-in is required`);
+      expect(result.out).not.toMatch(/subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
     });
 

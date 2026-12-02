@@ -88,7 +88,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   async function enableWithRelay(
     version: string,
     mode: 'success' | 'detach_fails' | 'no_listener' | 'late' | 'doctor_fails' = 'success',
-    options: { reportedPid?: string; prior?: 'managed' | 'user-env'; adopted?: boolean } = {},
+    options: {
+      reportedPid?: string;
+      prior?: 'managed' | 'user-env';
+      adopted?: boolean;
+      settingsAfterStart?: Record<string, unknown>;
+    } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
     const machineDir = path.join(home, '.devflow');
@@ -159,7 +164,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const mode = ${JSON.stringify(mode)};
       const readyPath = ${JSON.stringify(readyPath)};
       if (args[0] === '--version') return console.log(${JSON.stringify(version)});
-      if (args[0] === 'doctor') { process.exitCode = mode === 'doctor_fails' ? 1 : 0; return; }
+      if (args[0] === 'doctor') {
+        const settings = ${JSON.stringify(options.settingsAfterStart)};
+        if (settings) fs.writeFileSync(${JSON.stringify(settingsPath)}, JSON.stringify(settings));
+        process.exitCode = mode === 'doctor_fails' ? 1 : 0;
+        return;
+      }
       if (args[0] === 'serve') {
         fs.writeFileSync(${JSON.stringify(callPath)}, JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
           config: process.env.SUBSWITCH_CONFIG, nodeOptions: process.env.NODE_OPTIONS ?? null }));
@@ -311,6 +321,19 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectRoutingOff(result);
   });
 
+  it.each([
+    ['a new gateway', {
+      env: { ANTHROPIC_BASE_URL: 'https://gateway.example.invalid' },
+      hooks: { SessionStart: [{ hooks: [null] }] },
+    }],
+    ['an env array', { env: ['keep'] }],
+    ['a hooks array', { hooks: ['keep'] }],
+  ] as const)('preserves settings and rolls back when %s appears after preflight', async (_label, settingsAfterStart) => {
+    const result = await enableWithRelay('0.9.0', 'success', { prior: 'managed', settingsAfterStart });
+    expect(result.settings).toEqual(settingsAfterStart);
+    await expectRoutingOff(result);
+  });
+
   it('disables prior routing after a doctor failure without stopping an adopted relay', async () => {
     const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
@@ -331,6 +354,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
     expect(error.mock.calls.flat().filter((line) => line?.includes('Could not complete proxy rollback.'))).toHaveLength(1);
     expect(result.settings).toMatchObject({ env: result.env });
+    const state = await proxyState.readProxyState(result.machineDir);
+    expect(state.ok && proxyState.proxyBaseUrl(state.value.port)).toBe(result.env.ANTHROPIC_BASE_URL);
     await expectRoutingOff(result);
   });
 });
@@ -405,18 +430,15 @@ describe('spawnRelayAndWaitForPort', () => {
   });
 
   it('process dies and port is up (EADDRINUSE race) — returns ok:true', async () => {
-    let aliveCallCount = 0;
     const deps = makeSpawnDeps({
-      isProcessAlive: vi.fn().mockImplementation(() => {
-        aliveCallCount++;
-        return aliveCallCount < 2; // dead on 2nd check
-      }),
-      tcpConnectable: vi.fn().mockResolvedValue(true), // port owned by race-winner
+      isProcessAlive: vi.fn().mockReturnValue(false),
+      tcpConnectable: vi.fn().mockResolvedValue(true),
     });
 
     const result = await spawnRelayAndWaitForPort(PORT, BIN, CONFIG, LOG, PID_PATH, false, deps);
 
     assertOk(result);
+    expect(result.spawnedPid).toBeUndefined();
   });
 
   // ─── OS-level error event (REL-1) ────────────────────────────────────────
