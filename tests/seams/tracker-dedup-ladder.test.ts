@@ -90,13 +90,10 @@ export function collectDefineBody(source: string, name: string): string {
  * Named collector: how many times a module invokes the shared ladder define.
  *
  * Counts `{{dedup_ladder()}}` and `{{mcp.dedup_ladder()}}` alike. The provider
- * modules reach `_mcp.mds` through an ALIAS import — selective imports capture
- * deep and cost the resolver exponential time, see
- * `tests/build-mds-compile-time.test.ts` — and an alias is a lookup path, not a
- * second author, so both spellings are the SAME single invocation this seam
- * requires exactly one of. A bare `dedup_ladder` in prose is not a call site and
- * is not counted, which is what the leading `{{` and trailing `()}}` carry; nor
- * is a single-brace spelling, which MDS 0.4 prints as literal text.
+ * modules use an alias to import `_mcp.mds`. The alias points to the same define.
+ * This seam requires exactly one call. A bare `dedup_ladder` in prose is not a
+ * call site and is not counted, which is what the leading `{{` and trailing
+ * `()}}` carry; nor is a single-brace spelling, which MDS 0.4 prints as literal text.
  */
 export function countLadderInvocations(source: string): number {
   return [...source.matchAll(
