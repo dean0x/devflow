@@ -17,6 +17,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { readAgentMapping } from '../src/core/agent-models.js';
+import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
 import { stripAnsi } from '../src/hud/colors.js';
 
 interface RunResult {
@@ -65,7 +66,7 @@ describe('devflow agents (in process, temp HOME)', () => {
     }) as typeof process.stdout.write);
     try {
       const { agentsCommand } = await import('../src/cli/commands/agents.js');
-      await agentsCommand.parseAsync(['node', 'agents', ...args]);
+      await agentsCommand.exitOverride().parseAsync(['node', 'agents', ...args]);
     } finally {
       vi.restoreAllMocks();
     }
@@ -110,6 +111,112 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.exitCode).toBe(1);
       expect(result.out).toContain('inherit');
       expect(await fs.readFile(mappingFile, 'utf-8')).toBe(before);
+    });
+  });
+
+  describe('--set external models', () => {
+    const savedMapping = '{"version":1,"agents":{"code":{"model":"sonnet"}}}\n';
+    const routingFile = (): string => path.join(devflowDir, 'proxy-routing.json');
+
+    async function seedCatalog(): Promise<void> {
+      const cacheDir = modelCacheDir(devflowDir);
+      await fs.mkdir(cacheDir, { recursive: true });
+      const data = JSON.stringify({
+        schemaVersion: 1,
+        kind: 'models',
+        models: [
+          { id: 'gpt-test', provider: 'codex', routable: true, retired: false },
+          { id: 'kimi-test', provider: 'kimi', aliases: [{ name: 'k-test' }], routable: true, retired: false },
+          { id: 'gemini-test', provider: 'gemini', routable: true, retired: false },
+        ],
+        cursor: { qualifier: 'cursor:', basePool: ['free-test'] },
+      });
+      await fs.writeFile(path.join(cacheDir, 'external-models-v1-test.json'), JSON.stringify({
+        data, timestamp: Date.now(), ttl: MAX_TTL_MS,
+      }));
+    }
+
+    it.each(['cold', 'warm'])('requires --allow-paid with a %s cache even if the config permits paid models', async (cache) => {
+      if (cache === 'warm') await seedCatalog();
+      const routing = '{"providers":{"cursor":{"allowPaidModels":true}}}\n';
+      await fs.writeFile(routingFile(), routing);
+      await fs.writeFile(mappingFile, savedMapping);
+
+      const result = await run('--set', 'code', '--model', 'cursor:paid-test');
+
+      expect(result.exitCode).toBe(1);
+      expect(result.out).toContain('--allow-paid');
+      expect(await fs.readFile(mappingFile, 'utf-8')).toBe(savedMapping);
+      expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
+    });
+
+    it('saves a paid name with per-call consent and keeps it dormant while the proxy is off', async () => {
+      const agentPath = path.join(installDir, 'code.md');
+      const agent = '---\nname: Code\nmodel: sonnet\n---\n';
+      await fs.writeFile(agentPath, agent);
+
+      await expect(run('--set', 'code', '--model', 'cursor:paid-test', '--allow-paid')).resolves.toMatchObject({
+        exitCode: undefined,
+        out: expect.stringContaining('providers.cursor.allowPaidModels'),
+      });
+
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'cursor:paid-test' } } });
+      expect(await fs.readFile(agentPath, 'utf-8')).toMatch(/^model: sonnet$/m);
+      await expect(fs.access(routingFile())).rejects.toMatchObject({ code: 'ENOENT' });
+      const next = await run('--set', 'code', '--model', 'cursor:other-test');
+      expect(next.exitCode).toBe(1);
+      expect(next.out).toContain('--allow-paid');
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'cursor:paid-test' } } });
+    });
+
+    it('saves a free Cursor id and reads the routing config once without changing it', async () => {
+      await seedCatalog();
+      const routing = '{ "providers": { "cursor": {} } }\n';
+      await fs.writeFile(routingFile(), routing);
+      const open = vi.spyOn(fs, 'open');
+
+      const result = await run('--set', 'code', '--model', 'cursor:free-test');
+
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out).toContain('External model saved');
+      expect(result.out).toContain('Cursor sign-in is required');
+      expect(result.out).not.toContain('Cursor is not turned on');
+      expect(result.out).not.toContain('allowPaidModels');
+      expect(open.mock.calls.filter(([filePath]) => filePath === routingFile())).toHaveLength(1);
+      expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
+    });
+
+    it.each([
+      ['k-test', 'Kimi', 'kimi'],
+      ['gemini-test', 'Gemini', 'gemini'],
+      ['cursor:free-test', 'Cursor', 'cursor'],
+    ])('saves %s before provider setup and prints the setup steps', async (model, label, provider) => {
+      await seedCatalog();
+
+      const result = await run('--set', 'code', '--model', model);
+
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out).toContain(`${label} is not turned on`);
+      expect(result.out).toContain(`providers.${provider}`);
+      expect(result.out).toContain(`${label} sign-in is required`);
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
+    });
+
+    it.each([
+      ['codex:gpt-test', 'Use the bare model id "gpt-test"'],
+      ['kimi:kimi-test', 'Use the bare model id "kimi-test"'],
+      ['gemini:gemini-test', 'Use the bare model id "gemini-test"'],
+      ['together:test', 'Unknown model provider'],
+      ['other:test', 'Unknown model provider'],
+      ['cursor:two:parts', 'Invalid qualified model id'],
+    ])('rejects %s and keeps the mapping bytes', async (model, hint) => {
+      await fs.writeFile(mappingFile, savedMapping);
+
+      const result = await run('--set', 'code', '--model', model);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.out).toContain(hint);
+      expect(await fs.readFile(mappingFile, 'utf-8')).toBe(savedMapping);
     });
   });
 
@@ -229,6 +336,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
     it.each([
       ['an external model', ['--model', 'gpt-5']],
+      ['a qualified Cursor model with --allow-paid', ['--model', 'cursor:free-test', '--allow-paid']],
       ['inherit as the effort', ['--effort', 'inherit']],
       ['inherit as the model', ['--model', 'inherit']],
     ])('--set memory with %s exits 1 and leaves agent-models.json byte-identical', async (_label, flags) => {

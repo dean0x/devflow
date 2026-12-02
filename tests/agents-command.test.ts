@@ -123,6 +123,36 @@ describe('validateSetArgs', () => {
     }
   });
 
+  describe('qualified Cursor models', () => {
+    const catalog: ExternalModelCatalog = {
+      known: true,
+      cursorPool: ['cursor-free'],
+      models: [{ id: 'gpt-test', provider: 'codex', aliases: ['cursor-paid'] }],
+      aliasToId: new Map([['gpt-test', 'gpt-test'], ['cursor-paid', 'gpt-test']]),
+      selectableNames: ['gpt-test', 'cursor-paid'],
+      source: 'cache',
+    };
+
+    it('accepts a free Cursor id outside the row catalog', () => {
+      expect(validateSetArgs({ model: 'cursor:cursor-free' }, catalog)).toMatchObject({ ok: true });
+    });
+
+    it('does not treat a qualified name as the matching bare catalog alias', () => {
+      expect(validateSetArgs({ model: 'cursor-paid' }, catalog)).toMatchObject({ ok: true });
+      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('--allow-paid'),
+      });
+    });
+
+    it('requires consent when a warm cache has no Cursor pool', () => {
+      expect(validateSetArgs({ model: 'cursor:cursor-free' }, { ...catalog, cursorPool: null })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('--allow-paid'),
+      });
+    });
+  });
+
   it('rejects unknown effort level', () => {
     const result = validateSetArgs({ effort: 'turbo' });
     expect(result.ok).toBe(false);
