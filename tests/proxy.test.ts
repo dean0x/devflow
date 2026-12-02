@@ -756,7 +756,7 @@ function makePostSpawnDeps(overrides: Partial<PostSpawnDoctorDeps> = {}): PostSp
   return {
     spawnDoctor: vi.fn().mockResolvedValue(0),
     killProcess: vi.fn(),
-    writeDisabledProxyState: vi.fn().mockResolvedValue(undefined),
+    writeDisabledProxyState: vi.fn().mockResolvedValue({ ok: true, value: undefined }),
     ...overrides,
   };
 }
