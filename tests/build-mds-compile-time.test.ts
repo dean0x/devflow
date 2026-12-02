@@ -97,7 +97,10 @@ describe('MDS compile budget', () => {
     ).toEqual([`seed/_slow.mds: ${COMPILE_BUDGET_MS + 1} ms (budget ${COMPILE_BUDGET_MS} ms)`]);
   });
 
-  /** The budget applies to each host in the registry and each fixture host. */
+  /**
+   * The fixture hosts exercise the budget even when WORKFLOW_FOLDERS is empty.
+   * The same check picks up each shipped host directly from the registry.
+   */
   describe('workflow skill folder hosts', () => {
     const REAL_WORKFLOW_HOSTS: readonly string[] = WORKFLOW_FOLDERS.flatMap(folder =>
       workflowFolderHosts(folder).map(host => host.source),

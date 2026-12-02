@@ -150,9 +150,9 @@ describe('dist/agents ↔ src generator-host parity (fail-loud, both directions)
 /**
  * Named collector: compiled agent files containing a literal backslash-brace.
  *
- * MDS treats `{…}` as literal text and interpolates `{{…}}`. A backslash
- * next to a single brace stays in the output. Use bare `{PLACEHOLDER}` for
- * runtime substitution.
+ * MDS treats `{…}` as literal text and interpolates `{{…}}`. A source with
+ * `\{` or `\}` compiles without error. The backslash then reaches the agent
+ * and breaks the runtime `{PLACEHOLDER}` at that site.
  */
 function collectEscapedBraceLeaks(files: Array<{ name: string; content: string }>): string[] {
   const leaks: string[] = []
