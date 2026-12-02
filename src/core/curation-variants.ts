@@ -50,20 +50,10 @@
  * nest, and arms of different axes never overlap: at most one arm per axis is open, and
  * the arm opened last is the one that closes first.
  *
- * The markers are INTERIM. MDS 0.4.4 emits an `@if` inside a code fence or on an
- * indented line as literal text (its lexer requires column 0), and the arms have
- * to sit exactly there: inside fenced spawn blocks, scripts, list items and
- * frontmatter. They are replaced by native conditionals once mdscript ships
- * fence- and indent-aware `@if` (dean0x/mdscript#452). That swap, with the
- * @mdscript/mds upgrade it rides on proven byte-identical in dist/ and this module
- * deleted, is dean0x/devflow#439; the compliance axis rides the same swap
- * (dean0x/devflow#648). The mapping is one to one, per axis: `<!-- curation:on -->`
- * becomes `@if curation:`, `<!-- compliance:on -->` becomes `@if compliance:` and
- * `<!-- tdd:on -->` becomes `@if tdd:` and `<!-- design:on -->` becomes `@if design:`;
- * `off` becomes `@else:` and `end` becomes `@end`. A standalone `off` arm, with no
- * on arm before it, becomes an `@if <axis>:` with an empty body followed by
- * `@else:`. One axis nested inside another becomes one `@if` inside the other,
- * and an interleaving, which no `@if` nesting expresses, is a refusal here.
+ * MDS 0.9.0 supports native `@if` in `+mds` fences and on indented lines with
+ * `indented-directives: true`. Devflow uses whole-line markers for variant arms
+ * in fenced spawn blocks, scripts, list items and frontmatter. The variant
+ * build does not depend on native MDS conditionals.
  *
  * What the splitter refuses, each as a VariantSplitError with the source line:
  *   - nesting: an `on` marker while an arm of its axis is open, or a second `off`
