@@ -2,9 +2,8 @@
  * Tests for src/core/external-models.ts
  *
  * Coverage:
- *   - T9: Claude-set superset — every Anthropic runtime passthrough name is
- *     isClaudeModelName; fable is explicitly covered as a devflow alias that
- *     the runtime's regex does not match but devflow's set must include.
+ *   - T9: Compare the Claude set with the 0.12.0 passthrough pattern.
+ *     Fable is Claude. Best stays external.
  *   - isDormantExternalModel: single dormancy export; alias-shaped non-Claude
  *     names are counted correctly by countExternalMappedAgents.
  *   - CLAUDE_MODEL_ALIASES contents
@@ -54,55 +53,21 @@ describe('CLAUDE_MODEL_ALIASES', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// T9 — Claude-set superset
-//
-// Devflow's Claude set must be a superset of the routing runtime's Anthropic
-// passthrough regex (/^(inherit|sonnet|opus|haiku|claude-)/i) so that no
-// Claude model is misclassified as external.
-//
-// fable is separately tested: the runtime's regex does NOT match 'fable' (its
-// fallbackProvider=anthropic routes it correctly), but devflow's set includes
-// 'fable' to prevent misclassification when the proxy is off.
-// ---------------------------------------------------------------------------
+describe('T9 — Claude names and the 0.12.0 passthrough pattern', () => {
+  const passthrough = /^(?:inherit|sonnet|opus|haiku|claude-)|^(?:fable|best)(?:$|\[)/i;
 
-describe('T9 — isClaudeModelName: Claude-set superset of runtime passthrough regex', () => {
-  // Names matching the routing runtime's own Anthropic passthrough regex:
-  // /^(inherit|sonnet|opus|haiku|claude-)/i
-  const runtimePassthroughNames = [
-    'inherit',
-    'sonnet',
-    'opus',
-    'haiku',
-    'claude-sonnet-4-6',
-    'claude-opus-3',
-    'claude-haiku-3',
-    'claude-3-5-sonnet-20241022',
-    'CLAUDE-anything',   // case-insensitive in runtime, but devflow's startsWith is case-sensitive
-  ];
-
-  // Subset that must be recognised by isClaudeModelName (case-sensitive)
-  const caseSensitiveSubset = [
-    'inherit',
-    'sonnet',
-    'opus',
-    'haiku',
-    'claude-sonnet-4-6',
-    'claude-opus-3',
-    'claude-haiku-3',
-    'claude-3-5-sonnet-20241022',
-  ];
-
-  for (const name of caseSensitiveSubset) {
-    it(`isClaudeModelName("${name}") is true`, () => {
+  it.each(['inherit', 'sonnet', 'opus', 'haiku', 'claude-sonnet-4-6', 'fable'])(
+    'classifies %s as Claude in both Devflow and the runtime', (name) => {
+      expect(name).toMatch(passthrough);
       expect(isClaudeModelName(name)).toBe(true);
-    });
-  }
+    },
+  );
 
-  it('isClaudeModelName("fable") is true — devflow alias not in runtime regex', () => {
-    // fable is in CLAUDE_MODEL_ALIASES but not in the runtime's regex.
-    // Devflow's Claude set must be a superset: fable must NOT be treated as external.
-    expect(isClaudeModelName('fable')).toBe(true);
+  it('keeps best dormant when the proxy is off, even though the runtime passes it through', () => {
+    expect('best').toMatch(passthrough);
+    expect(CLAUDE_MODEL_ALIASES).not.toContain('best');
+    expect(isClaudeModelName('best')).toBe(false);
+    expect(isDormantExternalModel('best', false)).toBe(true);
   });
 });
 

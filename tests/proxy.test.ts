@@ -1109,6 +1109,7 @@ describe('formatExternalModelsLine (AC-F6)', () => {
   it('known catalog → comma-separated selectable names', () => {
     const catalog = {
       known: true as const,
+      cursorPool: null,
       source: 'live' as const,
       models: [],
       selectableNames: ['sol', 'terra', 'gpt-5.5'],
@@ -1124,6 +1125,7 @@ describe('formatExternalModelsLine (AC-F6)', () => {
   it('known catalog with empty model list → no names shown, no log path', () => {
     const catalog = {
       known: true as const,
+      cursorPool: null,
       source: 'live' as const,
       models: [],
       selectableNames: [] as string[],

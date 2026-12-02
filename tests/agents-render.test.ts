@@ -586,8 +586,9 @@ describe('alias rendering', () => {
     // buildModelCycle puts 'sol' in the cycle; renderModelCell renders it bare.
     const catalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       source: 'live',
-      models: [{ id: 'gpt-5.6-sol', aliases: ['sol'] }],
+      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
       selectableNames: ['sol', 'gpt-5.6-sol'],
       aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
     };
@@ -653,8 +654,9 @@ describe('alias rendering', () => {
     // renders bare. 'gpt-5.5' has no aliases → it IS the picker name.
     const catalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       source: 'live',
-      models: [{ id: 'gpt-5.5', aliases: [] }],
+      models: [{ id: 'gpt-5.5', provider: 'codex', aliases: [] }],
       selectableNames: ['gpt-5.5'],
       aliasToId: new Map([['gpt-5.5', 'gpt-5.5']]),
     };

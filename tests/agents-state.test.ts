@@ -60,11 +60,12 @@ import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
 
 const MOCK_CATALOG_KNOWN: ExternalModelCatalog = {
   known: true,
+  cursorPool: null,
   models: [
-    { id: 'gpt-5.6-sol',   aliases: ['sol'] },
-    { id: 'gpt-5.6-terra', aliases: ['terra'] },
-    { id: 'gpt-5.6-luna',  aliases: ['luna'] },
-    { id: 'gpt-5.5',       aliases: [] },
+    { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] },
+    { id: 'gpt-5.6-terra', provider: 'codex', aliases: ['terra'] },
+    { id: 'gpt-5.6-luna', provider: 'codex', aliases: ['luna'] },
+    { id: 'gpt-5.5', provider: 'codex', aliases: [] },
   ],
   aliasToId: new Map([
     ['sol',          'gpt-5.6-sol'],
@@ -447,7 +448,7 @@ describe('pickerNames (Fix 1)', () => {
     // Regression guard: a naive first-alias-only implementation would return ['sol']
     // but a model with 2 aliases must return all of them so the user can pick either.
     const result = pickerNames([
-      { id: 'gpt-5.6-sol', aliases: ['sol', 'sol-preview'] },
+      { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol', 'sol-preview'] },
     ]);
     expect(result).toEqual(['sol', 'sol-preview']);
     expect(result).toHaveLength(2);
@@ -458,9 +459,10 @@ describe('pickerNames (Fix 1)', () => {
     // No hardcoded model names anywhere — the cycle is catalog-driven.
     const customCatalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       models: [
-        { id: 'foo-turbo',  aliases: ['foo'] },
-        { id: 'foo-mini',   aliases: [] },     // no alias → contributes canonical id
+        { id: 'foo-turbo', provider: 'codex', aliases: ['foo'] },
+        { id: 'foo-mini', provider: 'codex', aliases: [] },     // no alias → contributes canonical id
       ],
       selectableNames: ['foo', 'foo-turbo', 'foo-mini'],
       aliasToId: new Map([

@@ -66,9 +66,10 @@ describe('validateSetArgs', () => {
     // When the catalog is known, validateSetArgs validates against selectableNames.
     const catalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       models: [
-        { id: 'gpt-5.6-sol', aliases: ['sol'] },
-        { id: 'gpt-5.5', aliases: [] },
+        { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] },
+        { id: 'gpt-5.5', provider: 'codex', aliases: [] },
       ],
       aliasToId: new Map([
         ['sol', 'gpt-5.6-sol'],
@@ -88,7 +89,8 @@ describe('validateSetArgs', () => {
     // When catalog is known, models not in 'default' | CLAUDE_MODEL_ALIASES | selectableNames are rejected.
     const catalog: ExternalModelCatalog = {
       known: true,
-      models: [{ id: 'gpt-5.6-sol', aliases: ['sol'] }],
+      cursorPool: null,
+      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
       aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
       selectableNames: ['sol', 'gpt-5.6-sol'],
       source: 'cache',
@@ -827,6 +829,7 @@ describe('validateSetArgs — effort inherit', () => {
     // it is rejected because CLAUDE_MODEL_ALIASES does not list it. Neither is changed here.
     const catalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       models: [],
       aliasToId: new Map(),
       selectableNames: [],
@@ -887,7 +890,8 @@ describe('validateSetArgs — worker agents (memory)', () => {
   it('rejects an external model even when the catalog lists it (no catalog lookup)', () => {
     const catalog: ExternalModelCatalog = {
       known: true,
-      models: [{ id: 'gpt-5.6-sol', aliases: ['sol'] }],
+      cursorPool: null,
+      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
       aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
       selectableNames: ['sol', 'gpt-5.6-sol'],
       source: 'cache',
