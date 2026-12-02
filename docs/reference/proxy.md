@@ -39,7 +39,9 @@ The 0.12.0 routing runtime rejects unknown top-level keys and registered legacy 
 
 `--enable` checks the relay binary, Codex sign-in, port, and settings. It starts or adopts the relay, then runs the health check. The check also reads `.claude/agents` in the current directory. A project agent that requires a provider without valid credentials can make `--enable` fail. If the check fails, see `~/.devflow/logs/proxy.log`. Sign in to the provider, remove its block if you do not need it, or select a different model for the agent.
 
-If relay start, the health check, or the settings update fails, Devflow sets `proxy.json` to disabled. It restores shipped agent models and keeps saved model assignments. It does not change `settings.json`. Environment values and hooks from an earlier enable stay until `devflow proxy --disable` removes them. An adopted relay stays up. If rollback fails, `--enable` reports the error.
+If relay start, the health check, or the settings update fails, Devflow sets `proxy.json` to disabled. It restores shipped agent models and keeps saved model assignments. It keeps the previously managed port and does not change `settings.json`. After a failed re-enable, run `devflow proxy --disable` to remove the previous routing settings.
+
+If Devflow did not start the relay directly, the relay can stay up after a health check or settings update fails. Check the port from the failed attempt before you retry. If a rollback step fails, `--enable` reports the cause and still tries the other steps.
 
 Devflow sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT` in `settings.json` on enable. It refuses a foreign gateway URL. On disable, Devflow removes its hooks even if `proxy.json` does not exist. It removes managed environment values only if `proxy.json` exists. It deletes the URL only if it points to the local relay on the managed port. Devflow restores shipped agent models and keeps saved model assignments. It tries to stop the relay only if it can confirm its identity.
 

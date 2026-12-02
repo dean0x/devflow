@@ -791,6 +791,26 @@ describe('runPostSpawnVerification', () => {
     expect(deps.killProcess).toHaveBeenCalledWith(1234);
   });
 
+  it('returns a verification error and rolls back when doctor rejects', async () => {
+    const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockRejectedValue(new Error('spawn failed')) });
+
+    await expect(runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps)).resolves.toMatchObject({
+      ok: false, error: expect.stringContaining('Routing verification failed'),
+    });
+    expect(deps.writeDisabledProxyState).toHaveBeenCalledOnce();
+  });
+
+  it('appends the rollback error on a new line when the state write fails', async () => {
+    const deps = makePostSpawnDeps({
+      spawnDoctor: vi.fn().mockResolvedValue(1),
+      writeDisabledProxyState: vi.fn().mockResolvedValue({ ok: false, error: 'X' }),
+    });
+
+    await expect(runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps)).resolves.toMatchObject({
+      ok: false, error: expect.stringMatching(/^Routing verification failed[^\n]*\nX$/),
+    });
+  });
+
   // (c) doctor non-zero + adopted (spawnedPid undefined) → rollback WITHOUT kill
   it('doctor non-zero with adopted relay — rolls back proxy state without killing', async () => {
     const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockResolvedValue(1) });

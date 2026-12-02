@@ -982,10 +982,10 @@ export interface PostSpawnDoctorDeps {
   ) => Promise<number>;
   /**
    * Kill the relay process by pid via SIGTERM. Must not throw — implementation wraps in try/catch.
-   * Called only when spawnedPid is defined and doctor exits non-zero (self-spawned rollback only).
+   * Called only if verification fails and this process started the relay directly.
    */
   killProcess: (pid: number) => void;
-  /** Converge routing to off with the state captured before enable. */
+  /** Turn routing off without a change to settings.json. */
   writeDisabledProxyState: () => Promise<Result<void, string>>;
 }
 
@@ -1003,12 +1003,10 @@ function withRollbackFailure(message: string, rollback: Result<void, string>): s
  *   means doctor runs against an already-live relay, turning "running: NO" into
  *   "running: YES" on the healthy path, validating codex auth and TLS reachability.
  *
- *   Kill-on-rollback is restricted to self-spawned relays (spawnedPid defined): an
- *   adopted relay may be serving other live Claude Code sessions, so we must never
- *   kill it. A just-spawned relay predates the settings pass, so no session is
- *   routing through it — SIGTERM is safe (with a SIGKILL escalation in the caller).
+ *   Only a relay that this process starts directly can receive a signal on rollback.
+ *   A relay from preflight or the launcher can serve other live Claude Code sessions.
  *
- * @param spawnedPid  Pid of the relay we spawned; undefined when the relay was adopted.
+ * @param spawnedPid PID of the relay this process started directly, if any.
  * @returns Ok(undefined) when doctor exits 0; Err(message) on failure. On failure the
  *          rollback (writeDisabledProxyState) and conditional kill are applied before
  *          returning — the caller does not need to do additional rollback.
@@ -1030,8 +1028,7 @@ export async function runPostSpawnVerification(
 
   const error = `Routing verification failed — see ${logPath}. ` +
     'Sign in to each provider in the routing config, or remove its block. ' +
-    'If an agent model uses a provider without credentials, sign in or select a different model.' +
-    (spawnedPid === undefined ? ' An adopted relay stays up.' : '');
+    'If an agent model uses a provider without credentials, sign in or select a different model.';
   return Err(withRollbackFailure(error, rollback));
 }
 
@@ -1659,11 +1656,12 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   const pidPath = path.join(devflowDir, 'proxy.pid');
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
 
-  // Step 1: Read the remembered port before writing proxy.json.
+  // Only a pre-existing state file gives rollback a managed port.
+  const proxyManaged = await proxyJsonExists(devflowDir);
   const priorStateResult = await readProxyState(devflowDir);
-  const priorPort = priorStateResult.ok ? priorStateResult.value.port : DEFAULT_PROXY_PORT;
+  const priorState = proxyManaged && priorStateResult.ok ? priorStateResult.value : undefined;
 
-  const portResult = resolvePort(portOption, priorPort);
+  const portResult = resolvePort(portOption, priorState?.port ?? DEFAULT_PROXY_PORT);
   if (!portResult.ok) {
     p.log.error(portResult.error);
     process.exitCode = 1;
@@ -1733,30 +1731,46 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   const { binPath, npxWarning, adopted } = preflightResult.value;
 
   /**
-   * D-ENABLE-ROLLBACK-CONVERGE: Remove only settings values and hooks this attempt adds.
-   * Rollback runs only before the atomic settings write succeeds. Thus no change
-   * from this attempt can be on disk, and the prior settings stay intact.
-   * If one rollback write fails, still attempt the other steps. Never change the mapping.
+   * D-ENABLE-ROLLBACK-CONVERGE: Leave settings.json and the agent mapping unchanged.
+   * Keep the managed port so disable can match the URL in the unchanged settings.
+   * If one rollback step fails, still attempt the other steps.
    */
   const rollbackProxyState = async (): Promise<Result<void, string>> => {
+    const failures: string[] = [];
     const state = await writeProxyState(devflowDir, buildProxyState({
       enabled: false,
-      port,
+      port: priorState?.port ?? port,
       binPath,
       configPath,
       devflowVersion: getDevflowVersion(),
     }));
-    const manifestSynced = await syncManifestFeature(devflowDir, 'proxy', false).then(() => true, () => false);
-    const agents = await revertExternalAgents({ installDir, devflowDir }).catch(() => null);
-    if (agents) {
-      for (const { message } of formatLinksSummary({ ...agents, refusedFolders: [] })) p.log.warn(message);
+    if (!state.ok) failures.push(`Proxy state: ${state.error}`);
+
+    try {
+      await syncManifestFeature(devflowDir, 'proxy', false);
+    } catch (err) {
+      failures.push(`Manifest: ${err instanceof Error ? err.message : String(err)}`);
     }
-    // Each successful link replacement adds one warning to the reapply report.
-    const agentsReverted = agents !== null && agents.warnings.length === agents.replacedLinks.length;
-    if (!state.ok || !manifestSynced || !agentsReverted) {
-      return Err('Could not complete proxy rollback. Check proxy state, manifest, and installed agents.');
+
+    try {
+      const agents = await revertExternalAgents({ installDir, devflowDir });
+      for (const { message } of formatLinksSummary(agents)) p.log.warn(message);
+      if (agents.refusedFolders.length > 0) failures.push('Devflow could not use the installed agent folder.');
+      failures.push(...agents.failed);
+    } catch (err) {
+      failures.push(`Agent restoration: ${err instanceof Error ? err.message : String(err)}`);
     }
-    return Ok(undefined);
+
+    if (failures.length === 0) return Ok(undefined);
+    return Err(`Could not complete proxy rollback. Check proxy state, manifest, and installed agents.\n${failures.join('\n')}`);
+  };
+
+  const reportEnableFailure = (message: string, relayMayRemain = false): void => {
+    const lines = [message];
+    if (relayMayRemain) lines.push(`A relay may still listen on port ${port}. Check that port before you retry.`);
+    if (priorState?.enabled) lines.push('Run `devflow proxy --disable` to remove the previous routing settings.');
+    p.log.error(lines.join('\n'));
+    process.exitCode = 1;
   };
 
   s.message('Writing proxy state...');
@@ -1795,8 +1809,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     spawnDeps.stopSpawnedRelay();
     const rollback = await rollbackProxyState();
     s.stop(color.red('Relay failed to start'));
-    p.log.error(withRollbackFailure(`Proxy failed to start — check ${logPath}`, rollback));
-    process.exitCode = 1;
+    reportEnableFailure(withRollbackFailure(`Proxy failed to start — check ${logPath}`, rollback));
     return;
   }
   const { spawnedPid } = spawnResult;
@@ -1818,8 +1831,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   if (!verifyResult.ok) {
     // Rollback and conditional kill already applied inside runPostSpawnVerification
     s.stop(color.red('Routing verification failed'));
-    p.log.error(verifyResult.error);
-    process.exitCode = 1;
+    reportEnableFailure(verifyResult.error, spawnedPid === undefined);
     return;
   }
 
@@ -1831,9 +1843,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     const rollback = await rollbackProxyState();
     if (spawnedPid !== undefined) spawnDeps.stopSpawnedRelay();
     s.stop(color.red('Cannot update settings'));
-    const error = spawnedPid === undefined ? `${settingsResult.error}. An adopted relay stays up.` : settingsResult.error;
-    p.log.error(withRollbackFailure(error, rollback));
-    process.exitCode = 1;
+    reportEnableFailure(withRollbackFailure(settingsResult.error, rollback), spawnedPid === undefined);
     return;
   }
 

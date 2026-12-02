@@ -20,6 +20,8 @@ import * as p from '@clack/prompts';
 import * as proxyState from '../src/core/proxy-state.js';
 import * as modelDiscovery from '../src/core/model-discovery.js';
 import * as atomic from '../src/core/fs-atomic.js';
+import * as proxyLog from '../src/core/proxy-log.js';
+import * as linkedFolder from '../src/targets/claude-code/linked-folder.js';
 import { readManifest } from '../src/core/manifest.js';
 import {
   addProxyHooks,
@@ -85,6 +87,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   });
 
+  function parseProxy(...args: string[]) {
+    // Each CLI invocation starts with fresh options.
+    for (const option of ['enable', 'disable', 'port']) proxyCommand.setOptionValue(option, undefined);
+    return proxyCommand.parseAsync(args, { from: 'user' });
+  }
+
   async function enableWithRelay(
     version: string,
     mode: 'success' | 'detach_fails' | 'no_listener' | 'late' | 'doctor_fails' = 'success',
@@ -92,7 +100,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       reportedPid?: string;
       prior?: 'managed' | 'user-env';
       adopted?: boolean;
+      settingsBeforeStart?: string;
       settingsAfterStart?: Record<string, unknown>;
+      mappingBytes?: string;
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -104,7 +114,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     await fs.mkdir(configDir);
     await fs.mkdir(path.join(home, '.codex'));
-    await fs.writeFile(path.join(configDir, 'settings.json'), '{}');
+    await fs.writeFile(path.join(configDir, 'settings.json'), options.settingsBeforeStart ?? '{}');
     await fs.writeFile(path.join(home, '.codex', 'auth.json'), '{}');
     await fs.writeFile(logPath, 'original log\n');
     vi.stubEnv('HOME', home);
@@ -154,7 +164,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       }));
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
       await fs.writeFile(agentPath, pinnedAgent);
-      await fs.writeFile(mappingPath, mapping);
+      await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
     }
     const readyPath = path.join(home, 'ready');
     const finishedPath = path.join(home, 'launcher-finished');
@@ -209,29 +219,34 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const deadline = setTimeout(() => server.close(), 10000);
       server.once('close', () => { clearInterval(stop); clearTimeout(deadline); });
     `);
-    const enable = proxyCommand.parseAsync(['--enable', '--port', String(port)], { from: 'user' });
+    const settingsBeforeEnable = await fs.readFile(settingsPath, 'utf-8');
+    const enable = parseProxy('--enable', '--port', String(port));
     if (mode === 'late') {
       await vi.waitFor(() => expect(existsSync(callPath)).toBe(true));
       await vi.advanceTimersByTimeAsync(12_000);
     }
-    await enable;
-    const call = options.adopted ? undefined : JSON.parse(await fs.readFile(callPath, 'utf-8'));
+    await expect(enable).resolves.toBe(proxyCommand);
+    const call = existsSync(callPath) ? JSON.parse(await fs.readFile(callPath, 'utf-8')) : undefined;
     const log = await fs.readFile(logPath, 'utf-8');
     const pid = await fs.readFile(path.join(machineDir, 'proxy.pid'), 'utf-8').catch(() => '');
     return {
-      machineDir, port, call, log, pid, finishedPath, priorSettings, settingsPath,
-      settings: JSON.parse(await fs.readFile(settingsPath, 'utf-8')),
+      machineDir, port, call, log, pid, finishedPath, priorPort, settingsPath, settingsBeforeEnable,
+      settingsBytes: await fs.readFile(settingsPath, 'utf-8'),
       agent: await fs.readFile(agentPath, 'utf-8').catch(() => undefined),
       mappingBytes: await fs.readFile(mappingPath, 'utf-8').catch(() => undefined),
     };
   }
 
-  async function expectRoutingOff(result: Awaited<ReturnType<typeof enableWithRelay>>) {
-    expect(process.exitCode).toBe(1);
-    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+  async function expectManifestAndAgentsOff(result: Awaited<ReturnType<typeof enableWithRelay>>, expectedMapping = mapping) {
     expect(await readManifest(result.machineDir)).toMatchObject({ features: { proxy: false } });
     expect(result.agent).toEqual(pinnedAgent.replace('gemini-3-pro', 'sonnet'));
-    expect(result.mappingBytes).toBe(mapping);
+    expect(result.mappingBytes).toBe(expectedMapping);
+  }
+
+  async function expectRoutingOff(result: Awaited<ReturnType<typeof enableWithRelay>>, expectedMapping = mapping) {
+    expect(process.exitCode).toBe(1);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    await expectManifestAndAgentsOff(result, expectedMapping);
   }
 
   it.each(['relay v0.9.0', '0.10.0', '1.0.0'])('starts with detach for version %s and records the relay PID', async (version) => {
@@ -288,39 +303,80 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('disables prior routing after a doctor failure without stopping the PID from detach', async () => {
     const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
     const result = await enableWithRelay('0.9.0', 'doctor_fails', { prior: 'managed' });
 
-    expect(result.settings).toEqual(result.priorSettings);
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     await expectRoutingOff(result);
     expect(result.pid).toMatch(/^[1-9][0-9]*$/);
     expect(kill).not.toHaveBeenCalledWith(Number(result.pid), 'SIGTERM');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`A relay may still listen on port ${result.port}. Check that port before you retry.`));
+  });
+
+  it('keeps the managed port through failed retries so disable removes the earlier URL', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'managed' });
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false, port: result.priorPort } });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Run `devflow proxy --disable` to remove the previous routing settings.'));
+
+    process.exitCode = originalExitCode;
+    await parseProxy('--enable', '--port', String(result.port));
+    expect(process.exitCode).toBe(1);
+    expect(await fs.readFile(result.settingsPath, 'utf-8')).toBe(result.settingsBeforeEnable);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false, port: result.priorPort } });
+
+    process.exitCode = originalExitCode;
+    await parseProxy('--disable');
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(JSON.parse(await fs.readFile(result.settingsPath, 'utf-8')).env).toEqual({ MY_VAR: 'keep' });
   });
 
   it('keeps user env after a doctor failure on first enable', async () => {
     const result = await enableWithRelay('0.9.0', 'doctor_fails', { prior: 'user-env' });
 
-    expect(result.settings).toEqual(result.priorSettings);
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     expect(result.mappingBytes).toBeUndefined();
     expect(process.exitCode).toBe(1);
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
   });
 
   it('keeps the user gateway value after two failed enables', async () => {
-    const { machineDir, port, priorSettings, settingsPath } = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'user-env' });
+    const { machineDir, port, settingsBeforeEnable, settingsPath } = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'user-env' });
     expect(process.exitCode).toBe(1);
     expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
 
     process.exitCode = originalExitCode;
-    await proxyCommand.parseAsync(['--enable', '--port', String(port)], { from: 'user' });
+    await parseProxy('--enable', '--port', String(port));
 
     expect(process.exitCode).toBe(1);
-    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(JSON.stringify(priorSettings));
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(settingsBeforeEnable);
+  });
+
+  it('refuses an env array before it writes proxy state or starts the relay', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.9.0', 'success', { settingsBeforeStart: '{ "env": [] }\n' });
+
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledWith('settings.json is malformed — fix it before enabling the proxy');
+    expect(existsSync(path.join(result.machineDir, 'proxy.json'))).toBe(false);
+    expect(result.call).toBeUndefined();
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+  });
+
+  it('disables prior routing after a rejected relay start', async () => {
+    vi.spyOn(proxyLog, 'openProxyLog').mockRejectedValueOnce(new Error('cannot open relay log'));
+    const result = await enableWithRelay('0.8.9', 'success', { prior: 'managed' });
+
+    expect(result.call).toBeUndefined();
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    await expectRoutingOff(result);
   });
 
   it('disables prior routing after a spawn failure', async () => {
     const result = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'managed' });
 
-    expect(result.settings).toEqual(result.priorSettings);
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     await expectRoutingOff(result);
   });
 
@@ -329,7 +385,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const result = await enableWithRelay('0.8.9', 'success', { prior: 'managed' });
 
     await vi.waitFor(() => expect(() => process.kill(result.call.pid, 0)).toThrow(/ESRCH/));
-    expect(result.settings).toEqual(result.priorSettings);
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     await expectRoutingOff(result);
   });
 
@@ -340,9 +396,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }],
     ['an env array', { env: ['keep'] }],
     ['a hooks array', { hooks: ['keep'] }],
+    ['a null hook entry', { hooks: { SessionStart: [{ hooks: [null] }] } }],
   ] as const)('preserves settings and rolls back when %s appears after preflight', async (_label, settingsAfterStart) => {
     const result = await enableWithRelay('0.9.0', 'success', { prior: 'managed', settingsAfterStart });
-    expect(result.settings).toEqual(settingsAfterStart);
+    expect(result.settingsBytes).toBe(JSON.stringify(settingsAfterStart));
     await expectRoutingOff(result);
   });
 
@@ -352,21 +409,72 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const result = await enableWithRelay('0.9.0', 'doctor_fails', { prior: 'managed', adopted: true });
 
     expect(kill).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('An adopted relay stays up.'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`A relay may still listen on port ${result.port}. Check that port before you retry.`));
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Sign in to each provider in the routing config'));
     expect(error).toHaveBeenCalledWith(expect.stringContaining('agent model uses a provider without credentials'));
-    expect(result.settings).toEqual(result.priorSettings);
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     await expectRoutingOff(result);
   });
 
-  it('reports the settings write failure once and disables the other routing artifacts', async () => {
+  it.each([true, false])('reports the settings write failure once when adopted is %s', async (adopted) => {
     vi.spyOn(atomic, 'writeSettingsFileAtomic').mockRejectedValue(new Error('settings write failed'));
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
-    const result = await enableWithRelay('0.9.0', 'success', { prior: 'managed', adopted: true });
+    const result = await enableWithRelay('0.9.0', 'success', { prior: 'managed', adopted });
 
-    expect(error.mock.calls).toEqual([['Could not write settings.json: settings write failed. An adopted relay stays up.']]);
-    expect(result.settings).toEqual(result.priorSettings);
+    expect(kill).not.toHaveBeenCalled();
+    expect(error.mock.calls).toHaveLength(1);
+    expect(error.mock.calls[0][0]).toContain('Could not write settings.json: settings write failed');
+    expect(error.mock.calls[0][0]).toContain(`A relay may still listen on port ${result.port}. Check that port before you retry.`);
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     await expectRoutingOff(result);
+  });
+
+  it('reports a state rollback failure once and still restores the manifest and agent', async () => {
+    const writeState = proxyState.writeProxyState;
+    vi.spyOn(proxyState, 'writeProxyState').mockImplementationOnce(writeState)
+      .mockResolvedValueOnce({ ok: false, error: 'state write failed' });
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'managed' });
+
+    expect(process.exitCode).toBe(1);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true, port: result.port } });
+    await expectManifestAndAgentsOff(result);
+    expect(error.mock.calls).toHaveLength(1);
+    const message = error.mock.calls[0][0];
+    expect(message.match(/Could not complete proxy rollback\./g)).toHaveLength(1);
+    expect(message).toContain('state write failed');
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+  });
+
+  it('restores routing without a rollback failure when it drops an invalid memory entry', async () => {
+    const mappingBytes = '{"version":1,"agents":{"explore":{"model":"gemini-3-pro"},"memory":{"model":"cursor:composer-2.5"}}}';
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'managed', mappingBytes });
+
+    await expectRoutingOff(result, mappingBytes);
+    expect(error.mock.calls).toEqual([[expect.stringContaining('Proxy failed to start')]]);
+    expect(error.mock.calls[0][0]).not.toContain('Could not complete proxy rollback');
+  });
+
+  it('reports the agent mapping read failure that prevented agent restoration', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'managed', mappingBytes: '{' });
+
+    expect(result.agent).toBe(pinnedAgent);
+    expect(result.mappingBytes).toBe('{');
+    expect(error.mock.calls[0][0]).toContain('Could not complete proxy rollback');
+    expect(error.mock.calls[0][0]).toContain('failed to read mapping');
+  });
+
+  it('reports the agent write failure that prevented agent restoration', async () => {
+    vi.spyOn(linkedFolder, 'writeFileReplacingLink').mockRejectedValueOnce(new Error('agent write failed'));
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.9.0', 'detach_fails', { prior: 'managed' });
+
+    expect(result.agent).toBe(pinnedAgent);
+    expect(error.mock.calls[0][0]).toContain('Could not complete proxy rollback');
+    expect(error.mock.calls[0][0]).toContain('failed to write explore.md — agent write failed');
   });
 });
 

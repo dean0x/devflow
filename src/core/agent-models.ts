@@ -880,6 +880,8 @@ export interface ReapplyResult {
    * (agent-models.json, not the installed .md file).
    */
   invalidMapping: string[];
+  /** Errors that prevent the mapping or an installed agent file from being applied. */
+  failed: string[];
   /** Warning messages emitted during processing. */
   warnings: string[];
   /** Installed agent files that were a link and now are a real file. What they pointed to was left as it was. */
@@ -918,13 +920,14 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
   const folderLinks = newLinkReport();
   if (await refuseUnrealFolder(folderLinks, opts.installDir)) {
     warnLinkReport(folderLinks, warn);
-    return { updated: [], unchanged: [], skippedMissing: [], invalidMapping: [], warnings, replacedLinks: [], refusedFolders: folderLinks.refusedFolders };
+    return { updated: [], unchanged: [], skippedMissing: [], invalidMapping: [], failed: [], warnings, replacedLinks: [], refusedFolders: folderLinks.refusedFolders };
   }
 
   const mappingResult = await readAgentMapping(opts.devflowDir, { onWarning: warn });
   if (!mappingResult.ok) {
-    warn(`reapplyAgentMapping: failed to read mapping — ${mappingResult.error}`);
-    return { updated: [], unchanged: [], skippedMissing: [], invalidMapping: [], warnings, replacedLinks: [], refusedFolders: [] };
+    const error = `reapplyAgentMapping: failed to read mapping — ${mappingResult.error}`;
+    warn(error);
+    return { updated: [], unchanged: [], skippedMissing: [], invalidMapping: [], failed: [error], warnings, replacedLinks: [], refusedFolders: [] };
   }
   const mapping = mappingResult.value;
 
@@ -936,10 +939,11 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
   const mappingNames = new Set(Object.keys(agentOnlyMapping(mapping)));
   const allNames = new Set([...registryNames, ...mappingNames]);
 
-  // 'write-error' = warning emitted but agent placed in no bucket (original semantics).
-  // 'invalid-mapping' = model name in agent-models.json was invalid.
-  type AgentBucket = 'updated' | 'unchanged' | 'skipped' | 'write-error' | 'invalid-mapping';
-  type AgentOutcome = { bucket: AgentBucket; localWarnings: string[]; replacedLinks?: string[] };
+  type AgentOutcome = { localWarnings: string[] } & (
+    | { bucket: 'updated'; replacedLinks: string[] }
+    | { bucket: 'unchanged' | 'skipped' | 'invalid-mapping' }
+    | { bucket: 'failed'; error: string }
+  );
 
   // Stable iteration order — Set preserves insertion order, array fixes it for the map.
   const allNamesList = [...allNames];
@@ -951,6 +955,11 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
       const localWarn = (msg: string): void => {
         localWarnings.push(msg);
         opts.onWarning?.(msg);
+      };
+
+      const fail = (error: string): AgentOutcome => {
+        localWarn(error);
+        return { bucket: 'failed', error, localWarnings };
       };
 
       const installPath = path.join(opts.installDir, mdFileName(agentName));
@@ -971,11 +980,8 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
       try {
         currentContent = await fs.readFile(installPath, 'utf-8');
       } catch (err: unknown) {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') {
-          localWarn(`reapplyAgentMapping: cannot read ${agentName}.md — ${(err as Error).message}`);
-        }
-        return { bucket: 'skipped', localWarnings };
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { bucket: 'skipped', localWarnings };
+        return fail(`reapplyAgentMapping: cannot read ${agentName}.md — ${(err as Error).message}`);
       }
 
       const effective = resolveEffective(agentName, mapping, shippedDefaults, opts.proxyEnabled);
@@ -1000,10 +1006,7 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
           );
           return { bucket: 'invalid-mapping', localWarnings };
         }
-        localWarn(
-          `reapplyAgentMapping: malformed frontmatter in ${agentName}.md (${rewriteResult.error}) — skipping`
-        );
-        return { bucket: 'skipped', localWarnings }; // treated as unprocessable
+        return fail(`reapplyAgentMapping: malformed frontmatter in ${agentName}.md (${rewriteResult.error})`);
       }
 
       if (!rewriteResult.value.changed) {
@@ -1015,8 +1018,7 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
         await writeFileReplacingLink(installPath, rewriteResult.value.content, links);
         return { bucket: 'updated', localWarnings, replacedLinks: links.replacedLinks };
       } catch (err: unknown) {
-        localWarn(`reapplyAgentMapping: failed to write ${agentName}.md — ${(err as Error).message}`);
-        return { bucket: 'write-error', localWarnings };
+        return fail(`reapplyAgentMapping: failed to write ${agentName}.md — ${(err as Error).message}`);
       }
     })
   );
@@ -1026,24 +1028,27 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
   const unchanged: string[] = [];
   const skippedMissing: string[] = [];
   const invalidMapping: string[] = [];
+  const failed: string[] = [];
   const replacedLinks: string[] = [];
 
   for (let i = 0; i < allNamesList.length; i++) {
     const agentName = allNamesList[i];
-    const { bucket, localWarnings } = perResults[i];
-    warnings.push(...localWarnings);
-    replacedLinks.push(...(perResults[i].replacedLinks ?? []));
-    switch (bucket) {
-      case 'updated':         updated.push(agentName); break;
+    const outcome = perResults[i];
+    warnings.push(...outcome.localWarnings);
+    switch (outcome.bucket) {
+      case 'updated':
+        updated.push(agentName);
+        replacedLinks.push(...outcome.replacedLinks);
+        break;
       case 'unchanged':       unchanged.push(agentName); break;
       case 'skipped':         skippedMissing.push(agentName); break;
       case 'invalid-mapping': invalidMapping.push(agentName); break;
-      case 'write-error':     break; // warning already emitted; no bucket (original semantics)
+      case 'failed':          failed.push(outcome.error); break;
     }
   }
 
   warnLinkReport({ replacedLinks, refusedFolders: [] }, warn);
-  return { updated, unchanged, skippedMissing, invalidMapping, warnings, replacedLinks, refusedFolders: [] };
+  return { updated, unchanged, skippedMissing, invalidMapping, failed, warnings, replacedLinks, refusedFolders: [] };
 }
 
 // ---------------------------------------------------------------------------
