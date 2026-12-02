@@ -15,6 +15,8 @@
  * output preserves the file's original line-ending style byte-for-byte.
  */
 
+import { parseQualifiedModel } from './routing-providers.js';
+
 // ---------------------------------------------------------------------------
 // Result type (local; matches codebase per-module pattern)
 // ---------------------------------------------------------------------------
@@ -22,13 +24,11 @@
 export type FrontmatterError = 'no-frontmatter' | 'unterminated-frontmatter' | 'invalid-model';
 
 // ---------------------------------------------------------------------------
-// Model name validation — shared charset used at every write boundary
+// Model name validation
 // ---------------------------------------------------------------------------
 
 /**
- * Regex that model names must satisfy before being written to any agent
- * frontmatter. The same charset is used at the CLI entry point so injection
- * payloads are rejected before they can propagate.
+ * Character and length limits for bare model names.
  *
  * Rules:
  *  - Start with an alphanumeric character.
@@ -41,12 +41,19 @@ export type FrontmatterError = 'no-frontmatter' | 'unterminated-frontmatter' | '
  */
 export const MODEL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/**
- * Returns true when `model` passes the MODEL_NAME_RE charset test.
- * Use at every trust boundary before passing `model` to rewriteAgentFrontmatter.
- */
+/** True when `model` passes the bare name grammar. */
 export function isValidModelName(model: string): boolean {
   return MODEL_NAME_RE.test(model);
+}
+
+/** True when `model` has a supported qualifier and a valid id. */
+export function isValidQualifiedModelName(model: string): boolean {
+  return parseQualifiedModel(model).ok;
+}
+
+/** True when `model` is a bare or qualified agent model name. */
+export function isValidAgentModelName(model: string): boolean {
+  return isValidModelName(model) || isValidQualifiedModelName(model);
 }
 
 export type Result<T, E = FrontmatterError> =
@@ -209,17 +216,14 @@ export interface RewriteResult {
  * Returns Result error for:
  *  - `no-frontmatter`: content does not begin with `---<EOL>`.
  *  - `unterminated-frontmatter`: opening `---` has no closing `---`.
+ *  - `invalid-model`: the model name fails the bare and qualified grammars.
  */
 export function rewriteAgentFrontmatter(
   content: string,
   opts: RewriteOptions,
 ): Result<RewriteResult, FrontmatterError> {
-  // Frontmatter injection guard: reject model names that do not satisfy
-  // MODEL_NAME_RE before touching the file. Without this check, a name such as
-  //   "gpt-4\ntools:\n  - bash"
-  // would be interpolated raw into `newBody.replace(MODEL_RE, ...)`, injecting
-  // arbitrary YAML into the frontmatter block.
-  if (!isValidModelName(opts.model)) {
+  // Reject names that cannot be written as plain model scalars.
+  if (!isValidAgentModelName(opts.model)) {
     return Err('invalid-model');
   }
 

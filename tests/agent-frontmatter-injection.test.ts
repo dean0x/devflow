@@ -178,6 +178,46 @@ describe('AC-S1 — rewriteAgentFrontmatter rejects injection payloads', () => {
   });
 });
 
+describe('qualified agent model frontmatter', () => {
+  it.each(['cursor:composer-2.5', `cursor:A._-${'b'.repeat(124)}`])(
+    'writes %s as one plain scalar and changes only the model',
+    (model) => {
+      const original = '---\nmodel: sonnet\ntools: [Read]\n---\nBody\n';
+      const result = rewriteAgentFrontmatter(original, { model, effort: null });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+
+      const { content } = result.value;
+      expect(model).toMatch(/^cursor:[A-Za-z0-9._-]+$/);
+      expect(content).toBe(original.replace('model: sonnet', `model: ${model}`));
+      expect(readFrontmatterModel(content)).toEqual({ ok: true, value: model });
+    },
+  );
+
+  it.each([
+    'Cursor:x',
+    'codex:sol',
+    'kimee:x',
+    'together:x',
+    'cursor:',
+    'cursor:-x',
+    `cursor:${'a'.repeat(129)}`,
+    'cursor:x\n',
+    'cursor:x\r\nlabel: extra',
+    'cursor:x\x00',
+    'cursor:x$y',
+    'cursor:x y',
+    'cursor:x"y',
+    "cursor:x'y",
+    'cursor:x#y',
+    'cursor:x/y',
+    'cursor:x:y',
+  ])('rejects %j before it writes any content', (model) => {
+    const result = rewriteAgentFrontmatter(makeAgent('sonnet'), { model, effort: null });
+    expect(result).toEqual({ ok: false, error: 'invalid-model' });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // AC-S1b — rewriteAgentFrontmatter effort injection guard (C2-SEC-4)
 //
