@@ -789,12 +789,9 @@ interface SharedRule {
   /**
    * The authoring module, when it is not the tool-call contract's.
    *
-   * There are two, and the split is not by subject: `_mcp.mds` reached a measured
-   * compile cliff (its define count doubles the cost of compiling a provider
-   * module against it, and stops finishing at twelve), so shared rules authored
-   * after that point live in `_common.mds` with their audience stated at the
-   * define. Both halves are asserted identically here — what this registry cares
-   * about is that a rule has ONE author, not which file that author is.
+   * This field names `_common.mds` for rules outside `_mcp.mds`. The split dates
+   * to MDS 0.4.x, when more defines in `_mcp.mds` made provider builds much
+   * slower. The test checks that each rule has one author across both modules.
    */
   readonly module?: string;
   readonly why: string;
@@ -929,13 +926,9 @@ export function collectSecondAuthors(
  *
  * MDS spells the same dependency two ways — selective
  * (`@import { a, b } from "./_mcp.mds"`) and alias (`@import "./_mcp.mds" as mcp`).
- * The tool-call provider modules use the alias form deliberately: a selective
- * import captures each named function by deep copy and the resolver re-snapshots
- * that captured scope once per `@define`, which is the compile-time cliff
- * `tests/build-mds-compile-time.test.ts` now holds shut. The claim this arm makes
- * — "the provider depends on the single author rather than restating it" — is the
- * same under both spellings, so it is matched against the `@import` DIRECTIVE
- * naming the module, not against one of its two syntaxes.
+ * The tool-call provider modules use aliases because selective imports made
+ * provider builds much slower in MDS 0.4.x. This check matches the module name
+ * on the `@import` line in either form.
  */
 export function importsModule(source: string, basename: string): boolean {
   const quoted = basename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

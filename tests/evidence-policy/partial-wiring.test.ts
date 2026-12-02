@@ -89,9 +89,6 @@ const DEFINE = 'evidence_policy'
  */
 const KNOWN_DEFINES: readonly string[] = [DEFINE]
 
-/** Compile cost is exponential in the define count, so the partial stays at ≤2. */
-const MAX_DEFINES = 2
-
 /** The sentence that opens the define, and the anchor the order guard measures from. */
 const RESOLUTION_SENTENCE = '**Resolve the evidence policy once per run**'
 
@@ -173,10 +170,9 @@ function srcMdsCorpus(): TextFile[] {
 }
 
 describe('AC-1: the _evidence_policy partial and its adopters', () => {
-  it('declares only known defines (at most two), exports each, and imports nothing', () => {
+  it('declares only known defines, exports each, and imports nothing', () => {
     const { defines, exports, imports } = collectPartialDeclarations(partialSource())
     expect([...defines].sort(), 'the partial declares a define this guard does not model').toEqual([...KNOWN_DEFINES].sort())
-    expect(defines.length, 'every added define doubles the capture copy').toBeLessThanOrEqual(MAX_DEFINES)
     expect([...exports].sort(), 'every define must be exported, and nothing else').toEqual([...defines].sort())
     expect(imports, 'an import puts its module\'s capture graph in every define\'s scope').toEqual([])
   })

@@ -19,7 +19,7 @@ import { execFileSync, execSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { waitForWorkerToFinish } from './helpers/poll-for-terminal-line.js';
+import { pollForTerminalLine } from './helpers/poll-for-terminal-line.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
 import { WORKER_AGENTS, validateWorkerValue } from '../src/core/agent-models.js';
@@ -1011,12 +1011,12 @@ describe('S11: AC-C3 — no memory.* marker in .devflow/dream/ after a memory-wo
       shimDir
     );
 
-    // Wait for background-memory-update to FINISH, not to start: it is detached, and it keeps
-    // writing into the project folder (the probe, the lock, the queue claim, the staged swap)
-    // long after its first log line, so afterEach would remove the folder under it and leave
-    // an orphan retrying the lock for up to 90 s. The worker's last line is its outcome, or the
-    // reason it skipped. Bounded: 4000ms × ≤3 attempts; 15000ms it-timeout.
-    await waitForWorkerToFinish(workerLogPath(projectDir, homeDir));
+    // The exit trap writes the Run summary after the outcome. Wait for this last HOME write before teardown.
+    const logFile = workerLogPath(projectDir, homeDir);
+    expect(
+      await pollForTerminalLine(logFile, /\[background-memory-update\] Run: cli=[^\n]*\n/, 4000, 3),
+      'the detached worker did not log its exit summary within 12 s',
+    ).toBe(true);
 
     const dreamDir = path.join(projectDir, '.devflow', 'dream');
     const memMarkers = fs.readdirSync(dreamDir).filter((f) => f.startsWith('memory'));

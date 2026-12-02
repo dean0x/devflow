@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The build uses `@mdscript/mds` 0.9.0. Compiled prompts are byte-identical.
+
 ---
 
 ## [3.22.0] - 2026-12-01

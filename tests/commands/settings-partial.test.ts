@@ -2,9 +2,8 @@
  * The settings partial (#392, D-SETTINGS-LINE) — `_partials/_settings.mds`
  * `settings_resolve()`, the one way a prompt learns the repository's settings.
  *
- *   wiring    Exactly the 14 command hosts import it, each as an ALIAS import
- *             (a selective import deep-clones the imported scope into
- *             every define of the importer), and no partial does: the gates
+ *   wiring    Only the hosts in `SETTINGS_BLOCK_HOSTS` import it. Each uses an
+ *             alias import. No partial imports it: the gates
  *             (`_compliance`, `_knowledge`, `_publication`, `_decisions`) take the
  *             line their host resolved above. A host expands the block ONCE
  *             (D-SETTINGS-LINE), immediately before the earliest of its consumers:
