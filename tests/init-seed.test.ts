@@ -762,22 +762,19 @@ describe('behavior seeding', () => {
   });
 });
 
-// ── design seeding (applyCliToggles) ─────────────────────────────────────────
-// The design check is opt-in like the behavior rule: --design / --no-design replace the
-// seeded value, and with neither flag init keeps the machine's recorded choice.
+// ── design (applyCliToggles) ─────────────────────────────────────────────────
+// --design / --no-design and the wizard answer are settled in resolveDesignForInit alone
+// (design-prompts.test.ts), so applyCliToggles carries the seeded value through untouched.
 
 describe('design toggles', () => {
-  it('--design turns a seeded off on', () => {
-    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: false }, { design: true }).design).toBe(true);
+  it('applyCliToggles takes no design switch: init decides it in resolveDesignForInit alone', () => {
+    // `as never`: the toggles type has no design, so a second precedence rule cannot be named.
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: false }, { design: true } as never).design).toBe(false);
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, { design: false } as never).design).toBe(true);
   });
 
-  it('--no-design turns a seeded on off', () => {
-    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, { design: false }).design).toBe(false);
-  });
-
-  it('with no design flag the seeded value stays', () => {
-    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, {}).design).toBe(true);
-    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: false }, { design: undefined }).design).toBe(false);
+  it('applyCliToggles keeps the seeded design value while it applies other toggles', () => {
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, { hud: false }).design).toBe(true);
   });
 });
 

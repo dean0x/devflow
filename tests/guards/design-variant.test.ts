@@ -26,7 +26,8 @@ const ARTIFACT_STEPS = ['Artifact `action: "list"`, `scope: "files"`', '`canvas.
   '(only files under `project/` when the list has `project/canvas.json`)',
   'Artifact `action: "read"` with those `paths`', "create `{worktree}/.devflow/design/.gitignore` holding `*` when absent",
   'copy the saved files flat into `{worktree}/.devflow/design/{id}/`', 'Add each copied file as `.devflow/design/{id}/{name}` to `DESIGN_FILES`, never the folder',
-  'write the page `read` returns as `index.html` there']
+  'write the page `read` returns as `index.html` there',
+  'Make that folder first with `mkdir` without `-p`; if it exists, count `link` and copy nothing.']
 const ARTIFACT_REFUSALS = 'Count a failed read, a summary in place of files, a missing tool or no design file as `link`.'
 const CLEANUP = 'Then remove each `{worktree}/.devflow/design/{id}/` folder this run made.'
 
@@ -120,7 +121,7 @@ describe('UI design prompt variants', () => {
   })
 
   it.each(IMPLEMENT_PAIRS)('%s only adds bounded design lines to %s', (on, off) => {
-    expect(collectAnchors(checkPair(implement(on), implement(off), 2838, 9)))
+    expect(collectAnchors(checkPair(implement(on), implement(off), 2933, 9)))
       .toEqual(['DESIGN_FILES', 'UI design attached', 'Design check:'])
   })
 

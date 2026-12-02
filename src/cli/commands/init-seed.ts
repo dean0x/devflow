@@ -56,8 +56,9 @@ export interface FeatureSeed {
   tdd: boolean;
   /**
    * UI design check switch — seeded from the manifest, off by default: only a boolean `true`
-   * is on. `--design` / `--no-design` and the Advanced wizard change it; a plain re-init and
-   * the Recommended path keep it, and `--reset` seeds the default (off).
+   * is on. `--design` / `--no-design` and the wizard step change it (`resolveDesignForInit`
+   * decides, never applyCliToggles); `--recommended` and non-TTY runs keep it, and `--reset`
+   * seeds the default (off).
    */
   design: boolean;
   /**
@@ -438,12 +439,13 @@ export function resolveResetGatedInputs(
  *
  * The machine gate level is not a toggle: `resolveGateLevelForInit` (gate-level-prompts.ts)
  * is the one place that decides it (--gate-level, then the wizard answer, then the stored
- * value), and init holds that decision itself. The result carries the seed's raw value only
- * to stay a complete FeatureSeed.
+ * value), and init holds that decision itself. The design switch is not a toggle either:
+ * `resolveDesignForInit` (design-prompts.ts) decides it the same way. The result carries the
+ * seed's raw values only to stay a complete FeatureSeed.
  */
 export function applyCliToggles(
   base: FeatureSeed,
-  toggles: Partial<Omit<FeatureSeed, 'gateLevel'>>,
+  toggles: Partial<Omit<FeatureSeed, 'gateLevel' | 'design'>>,
 ): FeatureSeed {
   return {
     ambient: toggles.ambient ?? base.ambient,
@@ -455,7 +457,7 @@ export function applyCliToggles(
     proxy: toggles.proxy ?? base.proxy,
     behavior: toggles.behavior ?? base.behavior,
     tdd: toggles.tdd ?? base.tdd,
-    design: toggles.design ?? base.design,
+    design: base.design,
     compliance: toggles.compliance ?? base.compliance,
     tracker: toggles.tracker ?? base.tracker,
     gateLevel: base.gateLevel,
