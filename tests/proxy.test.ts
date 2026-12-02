@@ -14,6 +14,7 @@ import * as os from 'os';
 import * as net from 'net';
 import * as http from 'http';
 import { spawn as cpSpawn } from 'child_process';
+import color from 'picocolors';
 import {
   applyProxyEnv,
   stripProxyEnv,
@@ -41,6 +42,8 @@ import {
   type AgentMappingFile,
 } from '../src/core/agent-models.js';
 import { writeCache } from '../src/core/cache.js';
+import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
+import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 
 const DEVFLOW_DIR = '/home/test/.devflow';
@@ -1097,29 +1100,54 @@ describe('T7 / AC-F8: disable full post-state — whole-end-state assertion', ()
 
 describe('formatExternalModelsLine (AC-F6)', () => {
   const LOG_PATH = '/home/user/.devflow/logs/proxy.log';
+  const codexOnly: ReadonlySet<RoutingProviderId> = new Set(['codex']);
 
   it('unknown catalog → "unavailable" and log path', () => {
-    const result = formatExternalModelsLine({ known: false }, LOG_PATH);
+    const result = formatExternalModelsLine({ known: false }, LOG_PATH, codexOnly);
     // Strip ANSI — content assertion only
     const stripped = result.replace(/\x1b\[[0-9;]*m/g, '');
     expect(stripped).toContain('unavailable');
     expect(stripped).toContain(LOG_PATH);
   });
 
-  it('known catalog → comma-separated selectable names', () => {
-    const catalog = {
-      known: true as const,
-      cursorPool: null,
-      source: 'live' as const,
-      models: [],
-      selectableNames: ['sol', 'terra', 'gpt-5.5'],
-      aliasToId: new Map<string, string>([['sol', 'gpt-5.6-sol'], ['terra', 'gpt-5.6-terra']]),
-    };
-    const result = formatExternalModelsLine(catalog, LOG_PATH);
-    const stripped = result.replace(/\x1b\[[0-9;]*m/g, '');
-    expect(stripped).toContain('sol, terra, gpt-5.5');
-    expect(stripped).not.toContain('unavailable');
-    expect(stripped).not.toContain(LOG_PATH);
+  const mixedCatalog: ExternalModelCatalog = {
+    known: true,
+    cursorPool: ['composer-2.5'],
+    source: 'cache',
+    models: [
+      { id: 'gpt-5.6', provider: 'codex', aliases: ['sol', 'terra'] },
+      { id: 'kimi-k2', provider: 'kimi', aliases: ['kimi'] },
+      { id: 'gemini-3', provider: 'gemini', aliases: ['gemini'] },
+      { id: 'gpt-5.5', provider: 'codex', aliases: [] },
+    ],
+    selectableNames: ['sol', 'terra', 'kimi', 'gemini', 'gpt-5.6', 'kimi-k2', 'gemini-3', 'gpt-5.5'],
+    aliasToId: new Map([
+      ['sol', 'gpt-5.6'], ['terra', 'gpt-5.6'], ['kimi', 'kimi-k2'], ['gemini', 'gemini-3'],
+      ['gpt-5.6', 'gpt-5.6'], ['kimi-k2', 'kimi-k2'], ['gemini-3', 'gemini-3'], ['gpt-5.5', 'gpt-5.5'],
+    ]),
+  };
+
+  it('keeps the default Codex-only line byte-identical with a mixed catalog', () => {
+    expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, codexOnly))
+      .toBe(`External models: ${color.cyan('sol, terra, gpt-5.6, gpt-5.5')}`);
+  });
+
+  it('lists Gemini names and qualified Cursor pool ids without names from Kimi when it is off', () => {
+    const enabled = new Set<RoutingProviderId>(['codex', 'gemini', 'cursor']);
+    expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
+      .toBe(`External models: ${color.cyan('sol, terra, gemini, gpt-5.6, gemini-3, gpt-5.5, cursor:composer-2.5')}`);
+  });
+
+  it('lists Kimi names but no Gemini or Cursor names when those providers are off', () => {
+    const enabled = new Set<RoutingProviderId>(['codex', 'kimi']);
+    expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
+      .toBe(`External models: ${color.cyan('sol, terra, kimi, gpt-5.6, kimi-k2, gpt-5.5')}`);
+  });
+
+  it('adds no Cursor names when its block is on but the pool is unknown', () => {
+    const enabled = new Set<RoutingProviderId>(['codex', 'cursor']);
+    expect(formatExternalModelsLine({ ...mixedCatalog, cursorPool: null }, LOG_PATH, enabled))
+      .toBe(`External models: ${color.cyan('sol, terra, gpt-5.6, gpt-5.5')}`);
   });
 
   it('known catalog with empty model list → no names shown, no log path', () => {
@@ -1131,7 +1159,7 @@ describe('formatExternalModelsLine (AC-F6)', () => {
       selectableNames: [] as string[],
       aliasToId: new Map<string, string>(),
     };
-    const result = formatExternalModelsLine(catalog, LOG_PATH);
+    const result = formatExternalModelsLine(catalog, LOG_PATH, codexOnly);
     const stripped = result.replace(/\x1b\[[0-9;]*m/g, '');
     expect(stripped).toContain('External models:');
     expect(stripped).not.toContain('unavailable');
@@ -1286,7 +1314,7 @@ describe('formatExternalModelsLine (AC-F6)', () => {
   });
 
   it('does not mention "subswitch" (branding rule)', () => {
-    const result = formatExternalModelsLine({ known: false }, LOG_PATH);
+    const result = formatExternalModelsLine({ known: false }, LOG_PATH, codexOnly);
     expect(result.toLowerCase()).not.toContain('subswitch');
   });
 });

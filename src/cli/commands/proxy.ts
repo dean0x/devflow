@@ -26,6 +26,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import {
   readProxyState,
+  readRoutingProviders,
   writeProxyState,
   buildProxyState,
   buildRoutingConfigJson,
@@ -62,8 +63,10 @@ import {
 import {
   getExternalModelsCached,
   discoverExternalModels,
+  providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
+import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
 import {
@@ -1343,11 +1346,21 @@ function formatProcessLine(
  *
  * Extracted to enable isolated testing without clack I/O. (AC-F6)
  */
-export function formatExternalModelsLine(catalog: ExternalModelCatalog, logPath: string): string {
-  if (catalog.known) {
-    return `External models: ${color.cyan(catalog.selectableNames.join(', '))}`;
+export function formatExternalModelsLine(
+  catalog: ExternalModelCatalog,
+  logPath: string,
+  enabled: ReadonlySet<RoutingProviderId>,
+): string {
+  if (!catalog.known) return `External models: ${color.dim('unavailable')} — see ${logPath}`;
+
+  const names = catalog.selectableNames.filter(name => {
+    const provider = providerOfName(catalog, name);
+    return provider !== null && enabled.has(provider);
+  });
+  if (enabled.has('cursor') && catalog.cursorPool !== null) {
+    for (const id of catalog.cursorPool) names.push(`${ROUTING_PROVIDERS.cursor.qualifier}${id}`);
   }
-  return `External models: ${color.dim('unavailable')} — see ${logPath}`;
+  return `External models: ${color.cyan(names.join(', '))}`;
 }
 
 /**
@@ -1570,7 +1583,8 @@ async function runStatus(): Promise<void> {
   // External models registry (cache-only, zero spawns — avoids multi-second silent pause in --status)
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
   const catalog = getExternalModelsCached(cacheDir);
-  p.log.info(formatExternalModelsLine(catalog, logPath));
+  const { enabled } = await readRoutingProviders(devflowDir);
+  p.log.info(formatExternalModelsLine(catalog, logPath, enabled));
 
   // Log path
   p.log.info(`Proxy log: ${color.dim(logPath)}`);
