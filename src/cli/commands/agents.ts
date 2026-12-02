@@ -6,8 +6,7 @@
  *   (terminal.ts handles cleanup in Promise resolve, not process.exit).
  *
  * Branding note: "subswitch" must NEVER appear in user-visible strings.
- * User-facing vocabulary: "external model routing" / "Devflow proxy" /
- * "GPT models via your OpenAI/Codex subscription".
+ * User-facing vocabulary: "external model routing" / "Devflow proxy".
  *
  * Subcommands:
  *   devflow agents           → interactive TUI (requires TTY)
@@ -55,7 +54,8 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
-import { isProxyEnabled } from '../../core/proxy-state.js';
+import { isProxyEnabled, readRoutingProviders } from '../../core/proxy-state.js';
+import { isPaidModelName, parseQualifiedModel, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 import { getAllAgentNames } from '../../core/plugins.js';
 import {
   getClaudeDirectory,
@@ -77,6 +77,7 @@ import { stripAnsi } from '../../hud/colors.js';
 import {
   discoverExternalModels,
   getExternalModelsCached,
+  providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
 import { modelCacheDir } from '../../core/cache.js';
@@ -104,37 +105,58 @@ export interface SetArgs {
   effort?: string;
 }
 
+const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with an alphanumeric character ' +
+  'and contain only alphanumeric, dot, underscore, or hyphen characters (max 64 chars).';
+
+function validateAgentSetModel(model: string, catalog: ExternalModelCatalog, allowPaid: boolean): Result<void> {
+  const qualified = parseQualifiedModel(model);
+  if (!qualified.ok) {
+    const error = qualified.error;
+    switch (error.kind) {
+      case 'bare-only':
+        return Err(`${ROUTING_PROVIDERS[error.provider].label} does not use a qualifier. Use the bare model id "${error.id}".`);
+      case 'unknown-provider':
+        return Err(`Unknown model provider. Use a bare model id or the ${ROUTING_PROVIDERS.cursor.qualifier} qualifier.`);
+      case 'invalid-id':
+        return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
+      case 'unqualified':
+        if (!isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
+        break;
+      default: {
+        const exhaustive: never = error;
+        return exhaustive;
+      }
+    }
+  }
+
+  /**
+   * D-PAID-PER-CALL: Check the exact name to be saved, even on a cache miss.
+   * Only this invocation can authorize the save. The flag is not stored.
+   */
+  if (!allowPaid && isPaidModelName(model, catalog.known ? catalog.cursorPool : null)) {
+    return Err(`Model "${model}" may incur charges. Pass --allow-paid to save it.`);
+  }
+
+  if (!qualified.ok && catalog.known) {
+    const valid = ['default', ...CLAUDE_MODEL_ALIASES, ...catalog.selectableNames];
+    if (!valid.includes(model)) return Err(`Unknown model "${model}". Valid: ${valid.join(', ')}`);
+  }
+  return Ok(undefined);
+}
+
 /**
- * Validate --set arguments against the given catalog.
+ * Validate --set without discovery. Only check bare agent names against a warm
+ * catalog. Accept a valid bare name on a cache miss so users can set it first.
  *
- * When catalog is known (live cache hit): reject models absent from
- *   'default' ∪ CLAUDE_MODEL_ALIASES ∪ catalog.selectableNames.
- *
- * When catalog is unknown ({known:false}, cache miss): accept any model name —
- *   the existing dormancy warning at the call site fires for non-Claude names.
- *   This preserves the configure-first-then-enable provisioning flow and keeps
- *   `--set` at zero subprocess cost (AC-P9: cache-only, 0 spawns).
- *
- * D-WORKER-AGENTS: when `agentName` is a worker (`memory`), model and effort are
- * held to the worker value domain instead — validateWorkerValue, the function
- * readAgentMapping applies on read — with no catalog lookup: a worker runs
- * outside any session, so an external model, `inherit` as a model and `inherit`
- * as an effort are all rejected.
- *
- * D-SHIPPED-EFFORT: for an agent, `--effort inherit` is accepted. It stores the
- * sentinel that drops the agent's effort line; `--effort default` deletes the
- * key so the shipped effort applies again.
- *
- * Returns Err when:
- *  - neither model nor effort is provided
- *  - model is unknown AND catalog is known
- *  - effort is unknown (not in EFFORT_LEVELS ∪ 'default' ∪ 'inherit')
- *  - agentName is a worker and a value is outside the worker domain
+ * D-WORKER-AGENTS: Check workers against the worker domain, not the catalog.
+ * D-SHIPPED-EFFORT: Agent effort `inherit` follows the session. `default`
+ * clears the override and restores the shipped effort.
  */
 export function validateSetArgs(
   args: SetArgs,
   catalog: ExternalModelCatalog = { known: false },
   agentName?: string,
+  allowPaid = false,
 ): Result<SetArgs> {
   const { model, effort } = args;
 
@@ -145,31 +167,9 @@ export function validateSetArgs(
   const worker = agentName !== undefined && isWorkerAgent(agentName);
 
   if (model !== undefined) {
-    // Charset gate: applied at every trust boundary regardless of catalog state.
-    // Rejects injection payloads (newlines, YAML metacharacters) before they can
-    // propagate to agent-models.json or agent frontmatter. Allowlist
-    // what the callee actually consumes rather than denylist individual bad chars.
-    if (!isValidModelName(model)) {
-      return Err(
-        `Invalid model name "${model}". Model names must start with an alphanumeric character ` +
-        `and contain only alphanumeric, dot, underscore, or hyphen characters (max 64 chars).`
-      );
-    }
-
-    if (worker) {
-      const check = validateWorkerValue('model', model);
-      if (!check.ok) return Err(check.error);
-    } else if (catalog.known) {
-      // Full validation against the discovered catalog.
-      const valid: string[] = ['default', ...CLAUDE_MODEL_ALIASES, ...catalog.selectableNames];
-      if (!valid.includes(model)) {
-        return Err(
-          `Unknown model "${model}". Valid: ${valid.join(', ')}`
-        );
-      }
-    }
-    // else: catalog unknown (cache miss) → charset-valid name accepted; dormancy
-    // warning fires at agents.ts call site if the proxy is off.
+    if (worker && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
+    const check = worker ? validateWorkerValue('model', model) : validateAgentSetModel(model, catalog, allowPaid);
+    if (!check.ok) return Err(check.error);
   }
 
   if (effort !== undefined) {
@@ -187,6 +187,42 @@ export function validateSetArgs(
   }
 
   return Ok(args);
+}
+
+/** Report the steps still necessary to use a saved external model. */
+function buildSetWarnings(
+  model: string,
+  proxyEnabled: boolean,
+  catalog: ExternalModelCatalog,
+  routing: Awaited<ReturnType<typeof readRoutingProviders>>,
+): string[] {
+  if (!isDormantExternalModel(model, false)) return [];
+
+  const warnings: string[] = [];
+  if (!proxyEnabled) {
+    if (catalog.known) {
+      warnings.push('External model saved — inactive until you run devflow proxy --enable');
+    } else {
+      warnings.push(
+        'Model saved but not yet verified against the external catalog (cache cold or proxy off). ' +
+        'Run devflow proxy --enable then devflow agents --list to confirm the model is recognised.',
+      );
+    }
+  }
+
+  const provider = providerOfName(catalog, model);
+  if (provider === null) return warnings;
+  const { label, activation } = ROUTING_PROVIDERS[provider];
+  if (activation === 'block') {
+    if (!routing.enabled.has(provider)) {
+      warnings.push(`${label} is not turned on. Add a providers.${provider} block to ~/.devflow/proxy-routing.json.`);
+    }
+    warnings.push(`${label} sign-in is required. Sign in before you use the Devflow proxy with this model.`);
+  }
+  if (provider === 'cursor' && !routing.cursorAllowsPaid && isPaidModelName(model, catalog.known ? catalog.cursorPool : null)) {
+    warnings.push(`Paid ${label} model saved. To use it, set providers.cursor.allowPaidModels to true in ~/.devflow/proxy-routing.json.`);
+  }
+  return warnings;
 }
 
 // ---------------------------------------------------------------------------
@@ -449,10 +485,11 @@ async function buildTuiState(
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>,
   proxyEnabled: boolean,
   catalog: ExternalModelCatalog,
+  enabledProviders: ReadonlySet<RoutingProviderId>,
   installDir: string,
 ): Promise<AgentsViewState> {
   // Build the cycle and picker-name map once — shared across all rows and all keypresses.
-  const modelCycle = buildModelCycle(catalog);
+  const modelCycle = buildModelCycle(catalog, enabledProviders);
   const pickerNameMap = buildPickerNameMap(catalog);
 
   // Foundation B: one readdir for install state of all agents.
@@ -619,6 +656,7 @@ interface AgentsOptions {
   set?: string;
   model?: string;
   effort?: string;
+  allowPaid?: boolean;
   reset?: boolean;
   yes?: boolean;
 }
@@ -630,6 +668,7 @@ export const agentsCommand = new Command('agents')
   .option('--list', 'List all agents with their current configuration')
   .option('--set <agent>', 'Set model/effort for a specific agent')
   .option('--model <model>', 'Model to assign (use with --set)')
+  .option('--allow-paid', `Permit a potentially paid ${ROUTING_PROVIDERS.cursor.label} model for this --set call only`)
   .option(
     '--effort <level>',
     `Effort level to assign (use with --set): ${EFFORT_LEVELS.join(', ')}, ` +
@@ -761,16 +800,14 @@ export const agentsCommand = new Command('agents')
         return;
       }
 
-      // Cache-only discovery — 0 spawns (AC-P9). On cache miss, catalog is
-      // {known:false} and validateSetArgs accepts any non-Claude name (the
-      // dormancy warning below fires if needed). This preserves the
-      // configure-first-then-enable provisioning flow.
+      // Read only the cache. Users can set a model before they turn on the proxy.
       const setCatalog = getExternalModelsCached(cacheDir);
 
       const validation = validateSetArgs(
         { model: options.model, effort: options.effort },
         setCatalog,
         agentName,
+        options.allowPaid,
       );
       if (!validation.ok) {
         p.log.error(validation.error);
@@ -778,10 +815,7 @@ export const agentsCommand = new Command('agents')
         return;
       }
 
-      const newMapping = applySetMapping(mapping, agentName, {
-        model: options.model,
-        effort: options.effort,
-      });
+      const newMapping = applySetMapping(mapping, agentName, validation.value);
 
       const saveResult = await saveAgentMapping(devflowDir, newMapping);
       if (!saveResult.ok) {
@@ -796,22 +830,11 @@ export const agentsCommand = new Command('agents')
         proxyEnabled,
       });
 
-      // Warn on non-Claude model while proxy off.
-      // Distinguish: catalog-known (verified dormant) vs cache-miss (unverified).
-      // On a cache miss "dormant" implies the model will work when the proxy is
-      // enabled — that is actively wrong for a typo or misremembered model ID.
-      if (isDormantExternalModel(options.model, proxyEnabled)) {
-        if (setCatalog.known) {
-          p.log.warn(
-            `GPT model saved — inactive until you run ${color.bold('devflow proxy --enable')}`
-          );
-        } else {
-          // Cache miss: model name was not verified against the live catalog.
-          p.log.warn(
-            `Model saved but not yet verified against the external catalog (cache cold or proxy off). ` +
-            `Run ${color.bold('devflow proxy --enable')} then ` +
-            `${color.bold('devflow agents --list')} to confirm the model is recognised.`
-          );
+      const { model } = validation.value;
+      if (model !== undefined && !isWorkerAgent(agentName)) {
+        const routing = await readRoutingProviders(devflowDir);
+        for (const warning of buildSetWarnings(model, proxyEnabled, setCatalog, routing)) {
+          p.log.warn(warning);
         }
       }
 
@@ -880,7 +903,7 @@ export const agentsCommand = new Command('agents')
       // Slow path: timer has already fired; show a spinner for the remaining wait.
       // try/finally ensures spinner.stop() runs even if discoveryPromise rejects.
       const spinner = p.spinner();
-      spinner.start('Discovering available GPT models…');
+      spinner.start('Discovering available external models…');
       try {
         catalog = await discoveryPromise;
       } finally {
@@ -888,12 +911,14 @@ export const agentsCommand = new Command('agents')
       }
     }
 
+    const { enabled: enabledProviders } = await readRoutingProviders(devflowDir);
     const tuiState = await buildTuiState(
       agentNames,
       mapping,
       shippedDefaults,
       proxyEnabled,
       catalog,
+      enabledProviders,
       installDir,
     );
 

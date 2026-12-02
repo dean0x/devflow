@@ -56,6 +56,7 @@ import {
   type AgentsViewState,
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
+import { parseQualifiedModel } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Layout constants
@@ -155,11 +156,8 @@ interface RenderModelCellOptions {
  *
  * Three branches:
  *   1. configuredModel === 'default' → "default (shippedDefault)" [+ dormant hint]
- *   2. off-cycle pin → "model (unavailable)"
- *   3. in-cycle model → bare name (aliases stored as picker names by buildRow)
- *
- * Off-cycle pin (AC-F4): when configuredModel is absent from modelCycle
- * (retired/unavailable model), show "model (unavailable)".
+ *   2. off-cycle bare agent name → "model (unavailable)"
+ *   3. in-cycle name, qualified name or worker model → name without a hint
  *
  * Dormant model: proxy off, saved external model → "default (hint) model saved".
  */
@@ -189,17 +187,11 @@ function renderModelCell({
       // Dormant: show saved model name as dim annotation
       valueStr += ` ${dim(`${safeDormantModel} saved`)}`;
     }
-  } else if (!row.worker && isOffCycle(modelCycle, row.configuredModel)) {
-    // A worker row is exempt: its model is never judged against the catalog, and
-    // a full claude- identifier, which no cycle lists, is in the worker domain
-    // (D-WORKER-AGENTS) — readAgentMapping has already dropped anything outside it.
-    // Off-cycle pin: model was saved but is no longer in the discovered catalog.
-    // The per-row effective cycle (state.ts cycleField) includes it for reachability,
-    // but it renders as unavailable to signal the user should update it.
+  } else if (
+    !row.worker && isOffCycle(modelCycle, row.configuredModel) && !parseQualifiedModel(row.configuredModel).ok
+  ) {
     valueStr = `${safeConfiguredModel} (unavailable)`;
   } else {
-    // In-cycle model: render bare. Aliases are already stored as picker names
-    // (normalized by buildRow via buildPickerNameMap), so no annotation needed.
     valueStr = safeConfiguredModel;
   }
 

@@ -28,11 +28,9 @@
  * A mapping entry with one of these model values applies unconditionally —
  * it is NOT an external model and is NOT subject to proxy dormancy.
  *
- * Includes 'fable': devflow's Claude set is intentionally a SUPERSET of the
- * routing runtime's own Anthropic passthrough regex (which does not match
- * 'fable'). The runtime's fallbackProvider is 'anthropic', so 'fable' routes
- * correctly. Excluding 'fable' here would misclassify it as external and
- * silently revert it to the shipped default when the proxy is off.
+ * D-BEST-DIVERGENCE: Runtime 0.12.0 passes both 'fable' and 'best' through.
+ * Claude Code support for 'best' in subagent models is unconfirmed. Keep the
+ * worker literals equal and leave 'best' dormant when the proxy is off.
  */
 export const CLAUDE_MODEL_ALIASES = ['haiku', 'sonnet', 'opus', 'fable'] as const;
 

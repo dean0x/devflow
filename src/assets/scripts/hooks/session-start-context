@@ -463,24 +463,18 @@ ${CURATION_PAUSED_SECTION}"
     # allowlist (defense in depth: curation.json is user/config-controlled, and a
     # value with newlines or quotes must never inject text into the SessionStart
     # context). Layer 2 only decides precedence and the value is never read into
-    # the directive. It counts only when agents.curate.model, or failing that
-    # agents.learning.model, is a JSON STRING
-    # that is a model name by the rule readAgentMapping (src/core/agent-models.ts)
-    # keeps a model by, MODEL_NAME_RE in src/core/agent-frontmatter.ts:
-    # ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$. Anything readAgentMapping drops, a number,
-    # boolean, object, array, empty or out-of-charset string, is a mapping that
-    # supplies no model: the installed frontmatter keeps the shipped tier, so the
-    # layer reads as absent and the lookup falls through to the global file rather
-    # than silently ignoring it for a model nothing will run. The type is read by
-    # json_string_field_file, which keeps the number 42 apart from the string "42"
+    # the directive. It counts only for a JSON string that readAgentMapping accepts:
+    # a bare name (MODEL_NAME_RE) or an exact cursor: prefix and id (CURSOR_MODEL_ID_RE).
+    # Both use the same character sets. A bare name has at most 64 characters;
+    # a Cursor id has at most 128, not counting the prefix. An invalid value
+    # supplies no model, so the lookup falls through to the global file. The type
+    # is read by json_string_field_file, which keeps the number 42 apart from the string "42"
     # on both the jq and the node backend. An entry with an effort alone supplies
     # no model either, so it does not displace a global curation.json. An invalid
     # layer-1 or layer-3 value counts as absent and falls through. A missing,
     # unreadable or malformed agent-models.json reads as empty (the typed read
     # discards its errors), so the mapping layer is absent. A dormant external
-    # mapping model, any name of that charset, still decides: its model is inactive
-    # while the proxy is off and the shipped tier runs, but this hook does not know
-    # the proxy state.
+    # mapping still decides. This hook does not check the proxy state.
     # A project curation.json a symbolic link leads to is absent (D-HOOKS-NO-SYMLINK).
     # The machine root is $HOME/.devflow and nothing relocates it.
     CURATE_MODEL=""
@@ -493,19 +487,21 @@ ${CURATION_PAUSED_SECTION}"
     fi
     if [ -z "$CURATE_MODEL_LAYER" ] && [ -f "$HOME/.devflow/agent-models.json" ]; then
       # The sentinel keeps a trailing newline the substitution would strip, so the
-      # name is tested exactly as stored. The first character is a letter or digit,
-      # the rest add . _ -, and the whole is 64 characters at most. The sets are
-      # spelled out because a range such as A-Za-z matches accented letters in a
-      # UTF-8 locale on bash 3.2.
+      # name is tested exactly as stored. The sets are spelled out because a
+      # range such as A-Za-z matches accented letters in a UTF-8 locale on bash 3.2.
       _SC_NAME_HEAD='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
       _SC_NAME_TAIL="${_SC_NAME_HEAD}._-"
       for _SC_KEY in agents.curate.model agents.learning.model; do
         _SC_CM=$(json_string_field_file "$HOME/.devflow/agent-models.json" "$_SC_KEY"; printf x)
         _SC_CM=${_SC_CM%x}
+        _SC_NAME_MAX_LEN=64
+        case "$_SC_CM" in
+          cursor:*) _SC_CM=${_SC_CM#cursor:}; _SC_NAME_MAX_LEN=128 ;;
+        esac
         case "$_SC_CM" in
           ''|[!$_SC_NAME_HEAD]*|*[!$_SC_NAME_TAIL]*) ;;
           *)
-            if [ "${#_SC_CM}" -le 64 ]; then
+            if [ "${#_SC_CM}" -le "$_SC_NAME_MAX_LEN" ]; then
               CURATE_MODEL_LAYER="mapping"
               break
             fi

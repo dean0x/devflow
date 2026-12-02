@@ -17,6 +17,7 @@ import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
 // ---------------------------------------------------------------------------
 
 const UNKNOWN_CATALOG: ExternalModelCatalog = { known: false };
+const CODEX_ONLY = new Set(['codex'] as const);
 
 function makeRow(overrides: Partial<AgentRow> = {}): AgentRow {
   return {
@@ -45,7 +46,7 @@ function makeState(
   const modelCycle: readonly string[] =
     'modelCycle' in stateOverrides
       ? (stateOverrides.modelCycle as readonly string[])
-      : buildModelCycle(catalog);
+      : buildModelCycle(catalog, CODEX_ONLY);
   const rows = stateOverrides.rows ?? [
     makeRow({ name: 'debug', shippedDefault: 'opus' }),
     makeRow({ name: 'code', shippedDefault: 'sonnet' }),
@@ -586,15 +587,16 @@ describe('alias rendering', () => {
     // buildModelCycle puts 'sol' in the cycle; renderModelCell renders it bare.
     const catalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       source: 'live',
-      models: [{ id: 'gpt-5.6-sol', aliases: ['sol'] }],
+      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
       selectableNames: ['sol', 'gpt-5.6-sol'],
       aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
     };
     const state = makeState({
       proxyEnabled: true,
       catalog,
-      modelCycle: buildModelCycle(catalog),
+      modelCycle: buildModelCycle(catalog, CODEX_ONLY),
       rows: [makeRow({ name: 'code', shippedDefault: 'sonnet', configuredModel: 'sol', originalModel: 'sol' })],
       cursor: 0,
       activeField: 'effort', // model not active — no ‹ › brackets
@@ -616,7 +618,7 @@ describe('alias rendering', () => {
     const state = makeState({
       proxyEnabled: true,
       catalog: UNKNOWN_CATALOG,
-      modelCycle: buildModelCycle(UNKNOWN_CATALOG),
+      modelCycle: buildModelCycle(UNKNOWN_CATALOG, CODEX_ONLY),
       rows: [makeRow({ name: 'review', shippedDefault: 'opus', configuredModel: 'default' })],
       cursor: 0,
       activeField: 'effort',
@@ -653,15 +655,16 @@ describe('alias rendering', () => {
     // renders bare. 'gpt-5.5' has no aliases → it IS the picker name.
     const catalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       source: 'live',
-      models: [{ id: 'gpt-5.5', aliases: [] }],
+      models: [{ id: 'gpt-5.5', provider: 'codex', aliases: [] }],
       selectableNames: ['gpt-5.5'],
       aliasToId: new Map([['gpt-5.5', 'gpt-5.5']]),
     };
     const state = makeState({
       proxyEnabled: true,
       catalog,
-      modelCycle: buildModelCycle(catalog), // includes 'gpt-5.5'
+      modelCycle: buildModelCycle(catalog, CODEX_ONLY), // includes 'gpt-5.5'
       rows: [makeRow({ name: 'code', configuredModel: 'gpt-5.5', originalModel: 'gpt-5.5' })],
       cursor: 0,
       activeField: 'effort',
@@ -789,6 +792,20 @@ describe('STATE column (Fix 3)', () => {
 // ---------------------------------------------------------------------------
 
 describe('(unavailable) off-cycle pin', () => {
+  it('renders a saved Cursor name bare when there is no catalog', () => {
+    const model = 'cursor:paid';
+    const state = makeState({
+      rows: [makeRow({ configuredModel: model, originalModel: model, offCyclePin: model })],
+      cursor: 0,
+      activeField: 'effort',
+    });
+
+    const frame = renderStripped(state);
+    const rowLine = frame.find(line => line.includes('Code'));
+    expect(rowLine).toMatch(/cursor:paid\s+‹/);
+    expect(frame.join('\n')).not.toMatch(/subswitch/i);
+  });
+
   it('renders "model (unavailable)" when configuredModel is absent from modelCycle', () => {
     // A previously saved model that has since been retired is not in the current
     // modelCycle. The cell must show "<model> (unavailable)" so the user notices.

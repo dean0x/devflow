@@ -26,6 +26,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import {
   readProxyState,
+  readRoutingProviders,
   writeProxyState,
   buildProxyState,
   buildRoutingConfigJson,
@@ -62,8 +63,10 @@ import {
 import {
   getExternalModelsCached,
   discoverExternalModels,
+  providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
+import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
 import {
@@ -330,8 +333,7 @@ export function applyDisableToSettings(settings: Settings, managedPort: number):
 }
 
 /**
- * Settings teardown for every path that turns the proxy off: `devflow proxy --disable`
- * and `devflow uninstall`.
+ * Settings teardown for disable and uninstall.
  *
  * D-STRIP-1: the two removals answer to different evidence, so they are gated
  * separately.
@@ -407,6 +409,8 @@ export interface ProxyPreflightDeps {
   httpGet: (url: string, timeoutMs: number) => Promise<Result<string, string>>;
   /** Read settings.json content; throws on I/O error. */
   readSettingsJson: () => Promise<string>;
+  /** For enable only: check that settings can accept the env and hook writes. */
+  validateSettingsShape?: (settings: unknown) => boolean;
   /**
    * Spawn `node <binPath> doctor` with the given env; append stdout+stderr to logFile.
    * Resolves with the exit code (1 on timeout).
@@ -427,6 +431,8 @@ export interface PreflightResult {
   /** True when the port is already hosting our relay — skip spawn, adopt. */
   adopted: boolean;
 }
+
+const MALFORMED_ENABLE_SETTINGS = 'settings.json is malformed — fix it before enabling the proxy';
 
 /**
  * Preflight check ④ — settings.json readable and parseable, no foreign
@@ -456,7 +462,11 @@ async function checkSettingsEnv(
   try {
     parsedSettings = JSON.parse(settingsJson) as Record<string, unknown>;
   } catch {
-    return Err('settings.json is malformed — fix it before enabling the proxy');
+    return Err(MALFORMED_ENABLE_SETTINGS);
+  }
+
+  if (deps.validateSettingsShape && !deps.validateSettingsShape(parsedSettings)) {
+    return Err(MALFORMED_ENABLE_SETTINGS);
   }
 
   if (readProxyEnvState(settingsJson, port) === 'foreign') {
@@ -845,9 +855,7 @@ export async function spawnRelayAndWaitForPort(
     if (pid !== undefined && !deps.isProcessAlive(pid)) {
       // Process died before port came up — check for EADDRINUSE race
       // (another session may have started and already owns the port)
-      if (await deps.tcpConnectable(port, RELAY_SPAWN_PER_PROBE_TIMEOUT_MS)) {
-        portUp = true;
-      }
+      if (await deps.tcpConnectable(port, RELAY_SPAWN_PER_PROBE_TIMEOUT_MS)) return { ok: true };
       break;
     }
 
@@ -912,8 +920,17 @@ async function tryDetachedRelayStart(
 }
 
 /** Build the real (production) SpawnAndWaitDeps. Not exported — internal to runEnable. */
-function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps {
+function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps & { stopSpawnedRelay: () => void } {
+  let child: ReturnType<typeof cpSpawn> | undefined;
   return {
+    // The child handle cannot signal a reused PID after its process exits.
+    // Adopted and launcher-reported relays never supply this handle.
+    stopSpawnedRelay: () => {
+      const proc = child;
+      if (!proc?.kill('SIGTERM')) return;
+      const timer = setTimeout(() => proc.kill('SIGKILL'), 2000);
+      proc.once('exit', () => clearTimeout(timer));
+    },
     tryDetach: (binPath, port, env) => tryDetachedRelayStart(binPath, port, env, devflowDir),
     openLog: async (logPath) => {
       // Rotate only before legacy start, before the relay holds an append fd.
@@ -928,6 +945,7 @@ function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps {
         stdio: ['ignore', stdioFd, stdioFd],
         env,
       });
+      child = proc;
       // Attach error handler before unref so OS-level failures are caught
       proc.on('error', onError);
       proc.unref();
@@ -964,14 +982,15 @@ export interface PostSpawnDoctorDeps {
   ) => Promise<number>;
   /**
    * Kill the relay process by pid via SIGTERM. Must not throw — implementation wraps in try/catch.
-   * Called only when spawnedPid is defined and doctor exits non-zero (self-spawned rollback only).
+   * Called only if verification fails and this process started the relay directly.
    */
   killProcess: (pid: number) => void;
-  /**
-   * Write proxy.json with enabled:false for rollback. Called when doctor exits non-zero.
-   * Best-effort — a write failure is non-fatal (secondary to the verification failure).
-   */
-  writeDisabledProxyState: () => Promise<void>;
+  /** Turn routing off without a change to settings.json. */
+  writeDisabledProxyState: () => Promise<Result<void, string>>;
+}
+
+function withRollbackFailure(message: string, rollback: Result<void, string>): string {
+  return rollback.ok ? message : `${message}\n${rollback.error}`;
 }
 
 /**
@@ -984,12 +1003,10 @@ export interface PostSpawnDoctorDeps {
  *   means doctor runs against an already-live relay, turning "running: NO" into
  *   "running: YES" on the healthy path, validating codex auth and TLS reachability.
  *
- *   Kill-on-rollback is restricted to self-spawned relays (spawnedPid defined): an
- *   adopted relay may be serving other live Claude Code sessions, so we must never
- *   kill it. A just-spawned relay predates the settings pass, so no session is
- *   routing through it — SIGTERM is safe (with a SIGKILL escalation in the caller).
+ *   Only a relay that this process starts directly can receive a signal on rollback.
+ *   A relay from preflight or the launcher can serve other live Claude Code sessions.
  *
- * @param spawnedPid  Pid of the relay we spawned; undefined when the relay was adopted.
+ * @param spawnedPid PID of the relay this process started directly, if any.
  * @returns Ok(undefined) when doctor exits 0; Err(message) on failure. On failure the
  *          rollback (writeDisabledProxyState) and conditional kill are applied before
  *          returning — the caller does not need to do additional rollback.
@@ -1003,26 +1020,69 @@ export async function runPostSpawnVerification(
 ): Promise<Result<undefined, string>> {
   // SEC-2: allowlist env for doctor — matches the relay spawn composition.
   const doctorEnv = { ...scrubChildEnv(), SUBSWITCH_CONFIG: configPath };
-  const doctorExit = await deps.spawnDoctor(binPath, doctorEnv, DOCTOR_TIMEOUT_MS, logPath);
+  const doctorExit = await deps.spawnDoctor(binPath, doctorEnv, DOCTOR_TIMEOUT_MS, logPath).catch(() => 1);
   if (doctorExit === 0) return Ok(undefined);
 
-  // Doctor failed — rollback proxy state and conditionally kill the relay.
-  // Both are best-effort: write failure is secondary; kill failure means process already exited.
-  await deps.writeDisabledProxyState();
-  if (spawnedPid !== undefined) {
-    deps.killProcess(spawnedPid);
-  }
-  return Err(`Routing verification failed — see ${logPath}`);
+  const rollback = await deps.writeDisabledProxyState();
+  if (spawnedPid !== undefined) deps.killProcess(spawnedPid);
+
+  const error = `Routing verification failed — see ${logPath}. ` +
+    'Sign in to each provider in the routing config, or remove its block. ' +
+    'If an agent model uses a provider without credentials, sign in or select a different model.';
+  return Err(withRollbackFailure(error, rollback));
 }
 
-// ─── Atomic settings mutation for enable ─────────────────────────────────────
+// ─── Atomic settings passes ───────────────────────────────────────────────────
+
+function isSettingsObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasEnableSettingsShape(value: unknown): value is Record<string, unknown> {
+  // JSON arrays do not retain named properties when written back to disk.
+  return isSettingsObject(value) &&
+    (value.env === undefined || isSettingsObject(value.env)) &&
+    (value.hooks === undefined || isSettingsObject(value.hooks));
+}
+
+function checkProxyGateway(settings: Settings, port: number): Result<void, string> {
+  const env = settings.env;
+  if (isSettingsObject(env) && classifyProxyBaseUrl(env.ANTHROPIC_BASE_URL, port) === 'foreign') {
+    return Err('An existing ANTHROPIC_BASE_URL in settings.json points to a different gateway — Devflow will not overwrite it');
+  }
+  return Ok(undefined);
+}
+
+async function readEnableSettings(settingsPath: string): Promise<Result<Settings, string>> {
+  let content: string;
+  try {
+    content = await fs.readFile(settingsPath, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return Ok({});
+    return Err('Could not read settings.json — check file permissions');
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (hasEnableSettingsShape(parsed)) return Ok(parsed);
+  } catch {
+    return Err(MALFORMED_ENABLE_SETTINGS);
+  }
+  return Err(MALFORMED_ENABLE_SETTINGS);
+}
+
+async function writeProxySettings(settingsPath: string, settings: Settings): Promise<Result<void, string>> {
+  try {
+    await writeSettingsFileAtomic(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+    return Ok(undefined);
+  } catch (err) {
+    return Err(`Could not write settings.json: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
 
 /**
  * Perform the single atomic settings.json pass for enable:
  * strip old hooks + env, then apply new hooks + env in one write.
- *
- * The writeSettingsFileAtomic call is guarded — ENOSPC/EACCES returns Err
- * instead of crashing with an unhandled rejection.
  *
  * Returns Ok(undefined) on success, Err(reason) on hard failure.
  */
@@ -1030,40 +1090,21 @@ async function applyEnableSettingsPass(
   settingsPath: string,
   devflowDir: string,
   port: number,
-): Promise<Result<undefined, string>> {
-  let settingsContent: string;
+): Promise<Result<void, string>> {
+  const settings = await readEnableSettings(settingsPath);
+  if (!settings.ok) return settings;
+  const gateway = checkProxyGateway(settings.value, port);
+  if (!gateway.ok) return gateway;
+
   try {
-    settingsContent = await fs.readFile(settingsPath, 'utf-8');
+    removeProxyHooks(settings.value);
+    _stripProxyEnvFromObject(settings.value, port);
+    addProxyHooks(settings.value, devflowDir);
+    _applyProxyEnvToObject(settings.value, port);
   } catch {
-    // Missing settings.json is fine — start from an empty object
-    settingsContent = '{}';
+    return Err(MALFORMED_ENABLE_SETTINGS);
   }
-
-  let parsedSettings: Settings;
-  try {
-    parsedSettings = JSON.parse(settingsContent) as Settings;
-  } catch {
-    return Err('settings.json is malformed — fix it before enabling the proxy');
-  }
-
-  // Atomic 4-call settings mutation: strip stale entries, then apply fresh ones.
-  // Strip is scoped to `port` (the new port being applied). The apply
-  // call below always overwrites ANTHROPIC_BASE_URL regardless, so the strip
-  // here primarily removes any exact-port match before the write-set cycle.
-  removeProxyHooks(parsedSettings);
-  _stripProxyEnvFromObject(parsedSettings, port);
-  addProxyHooks(parsedSettings, devflowDir);
-  _applyProxyEnvToObject(parsedSettings, port);
-
-  try {
-    await writeSettingsFileAtomic(settingsPath, JSON.stringify(parsedSettings, null, 2) + '\n');
-  } catch (err) {
-    return Err(
-      `Could not write settings.json: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-
-  return Ok(undefined);
+  return writeProxySettings(settingsPath, settings.value);
 }
 
 // ─── PID-to-port identity binding ─────────────────────────────────────────────
@@ -1343,11 +1384,21 @@ function formatProcessLine(
  *
  * Extracted to enable isolated testing without clack I/O. (AC-F6)
  */
-export function formatExternalModelsLine(catalog: ExternalModelCatalog, logPath: string): string {
-  if (catalog.known) {
-    return `External models: ${color.cyan(catalog.selectableNames.join(', '))}`;
+export function formatExternalModelsLine(
+  catalog: ExternalModelCatalog,
+  logPath: string,
+  enabled: ReadonlySet<RoutingProviderId>,
+): string {
+  if (!catalog.known) return `External models: ${color.dim('unavailable')} — see ${logPath}`;
+
+  const names = catalog.selectableNames.filter(name => {
+    const provider = providerOfName(catalog, name);
+    return provider !== null && enabled.has(provider);
+  });
+  if (enabled.has('cursor') && catalog.cursorPool !== null) {
+    for (const id of catalog.cursorPool) names.push(`${ROUTING_PROVIDERS.cursor.qualifier}${id}`);
   }
-  return `External models: ${color.dim('unavailable')} — see ${logPath}`;
+  return `External models: ${color.cyan(names.join(', '))}`;
 }
 
 /**
@@ -1570,7 +1621,8 @@ async function runStatus(): Promise<void> {
   // External models registry (cache-only, zero spawns — avoids multi-second silent pause in --status)
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
   const catalog = getExternalModelsCached(cacheDir);
-  p.log.info(formatExternalModelsLine(catalog, logPath));
+  const { enabled } = await readRoutingProviders(devflowDir);
+  p.log.info(formatExternalModelsLine(catalog, logPath, enabled));
 
   // Log path
   p.log.info(`Proxy log: ${color.dim(logPath)}`);
@@ -1604,11 +1656,12 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   const pidPath = path.join(devflowDir, 'proxy.pid');
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
 
-  // Step 1: Read prior proxy.json (remembered port); --port flag overrides
+  // Only a pre-existing state file gives rollback a managed port.
+  const proxyManaged = await proxyJsonExists(devflowDir);
   const priorStateResult = await readProxyState(devflowDir);
-  const priorPort = priorStateResult.ok ? priorStateResult.value.port : DEFAULT_PROXY_PORT;
+  const priorState = proxyManaged && priorStateResult.ok ? priorStateResult.value : undefined;
 
-  const portResult = resolvePort(portOption, priorPort);
+  const portResult = resolvePort(portOption, priorState?.port ?? DEFAULT_PROXY_PORT);
   if (!portResult.ok) {
     p.log.error(portResult.error);
     process.exitCode = 1;
@@ -1667,7 +1720,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     codexAuthPath,
     configPath,
     logPath,
-    preflightDeps,
+    { ...preflightDeps, validateSettingsShape: hasEnableSettingsShape },
   );
   if (!preflightResult.ok) {
     s.stop(color.red('Preflight failed'));
@@ -1677,19 +1730,47 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   }
   const { binPath, npxWarning, adopted } = preflightResult.value;
 
-  // Shared best-effort rollback for steps 5–7: write proxy.json enabled:false so a
-  // subsequent --enable attempt does not believe the relay is running. A write failure
-  // here is always secondary to the primary failure — never surfaced to the user.
-  // All captured variables (binPath, configPath, port, devflowDir) are resolved by
-  // this point.
-  const rollbackProxyState = async (): Promise<void> => {
-    await writeProxyState(devflowDir, buildProxyState({
+  /**
+   * D-ENABLE-ROLLBACK-CONVERGE: Leave settings.json and the agent mapping unchanged.
+   * Keep the managed port so disable can match the URL in the unchanged settings.
+   * If one rollback step fails, still attempt the other steps.
+   */
+  const rollbackProxyState = async (): Promise<Result<void, string>> => {
+    const failures: string[] = [];
+    const state = await writeProxyState(devflowDir, buildProxyState({
       enabled: false,
-      port,
+      port: priorState?.port ?? port,
       binPath,
       configPath,
       devflowVersion: getDevflowVersion(),
     }));
+    if (!state.ok) failures.push(`Proxy state: ${state.error}`);
+
+    try {
+      await syncManifestFeature(devflowDir, 'proxy', false);
+    } catch (err) {
+      failures.push(`Manifest: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    try {
+      const agents = await revertExternalAgents({ installDir, devflowDir });
+      for (const { message } of formatLinksSummary(agents)) p.log.warn(message);
+      if (agents.refusedFolders.length > 0) failures.push('Devflow could not use the installed agent folder.');
+      failures.push(...agents.failed);
+    } catch (err) {
+      failures.push(`Agent restoration: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    if (failures.length === 0) return Ok(undefined);
+    return Err(`Could not complete proxy rollback. Check proxy state, manifest, and installed agents.\n${failures.join('\n')}`);
+  };
+
+  const reportEnableFailure = (message: string, relayMayRemain = false): void => {
+    const lines = [message];
+    if (relayMayRemain) lines.push(`A relay may still listen on port ${port}. Check that port before you retry.`);
+    if (priorState?.enabled) lines.push('Run `devflow proxy --disable` to remove the previous routing settings.');
+    p.log.error(lines.join('\n'));
+    process.exitCode = 1;
   };
 
   s.message('Writing proxy state...');
@@ -1714,6 +1795,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   if (!adopted) {
     s.message('Starting relay...');
   }
+  const spawnDeps = buildRealSpawnAndWaitDeps(devflowDir);
   const spawnResult = await spawnRelayAndWaitForPort(
     port,
     binPath,
@@ -1721,13 +1803,13 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     logPath,
     pidPath,
     adopted,
-    buildRealSpawnAndWaitDeps(devflowDir),
-  );
+    spawnDeps,
+  ).catch((): RelayStartFailure => ({ ok: false, reason: 'relay-not-started' }));
   if (!spawnResult.ok) {
-    await rollbackProxyState();
+    spawnDeps.stopSpawnedRelay();
+    const rollback = await rollbackProxyState();
     s.stop(color.red('Relay failed to start'));
-    p.log.error(`Proxy failed to start — check ${logPath}`);
-    process.exitCode = 1;
+    reportEnableFailure(withRollbackFailure(`Proxy failed to start — check ${logPath}`, rollback));
     return;
   }
   const { spawnedPid } = spawnResult;
@@ -1742,23 +1824,14 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     spawnedPid,
     {
       spawnDoctor: preflightDeps.spawnDoctor,
-      // Best-effort SIGTERM + SIGKILL escalation after 2s grace period.
-      // Only called when we spawned the relay (spawnedPid defined) — see D-EFR-2.
-      killProcess: (pid) => {
-        try { process.kill(pid, 'SIGTERM'); } catch { /* already exited — ignore */ }
-        const sigkillTimer = setTimeout(() => {
-          try { process.kill(pid, 'SIGKILL'); } catch { /* already exited — ignore */ }
-        }, 2000);
-        sigkillTimer.unref();
-      },
+      killProcess: spawnDeps.stopSpawnedRelay,
       writeDisabledProxyState: rollbackProxyState,
     },
   );
   if (!verifyResult.ok) {
     // Rollback and conditional kill already applied inside runPostSpawnVerification
     s.stop(color.red('Routing verification failed'));
-    p.log.error(verifyResult.error);
-    process.exitCode = 1;
+    reportEnableFailure(verifyResult.error, spawnedPid === undefined);
     return;
   }
 
@@ -1767,10 +1840,10 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   // Step 7: Atomic settings mutation
   const settingsResult = await applyEnableSettingsPass(settingsPath, devflowDir, port);
   if (!settingsResult.ok) {
-    await rollbackProxyState();
+    const rollback = await rollbackProxyState();
+    if (spawnedPid !== undefined) spawnDeps.stopSpawnedRelay();
     s.stop(color.red('Cannot update settings'));
-    p.log.error(settingsResult.error);
-    process.exitCode = 1;
+    reportEnableFailure(withRollbackFailure(settingsResult.error, rollback), spawnedPid === undefined);
     return;
   }
 
@@ -1856,18 +1929,10 @@ async function runDisable(): Promise<void> {
     return;
   }
 
-  const changed = applyProxyTeardownToSettings(
-    parsedSettings,
-    proxyManaged ? managedPort : undefined,
-  );
-  if (changed) {
-    // Guard ENOSPC/EACCES — unhandled rejection leaves proxy in partial state
-    try {
-      await writeSettingsFileAtomic(settingsPath, JSON.stringify(parsedSettings, null, 2) + '\n');
-    } catch (err) {
-      p.log.error(
-        `Could not write settings.json: ${err instanceof Error ? err.message : String(err)}`,
-      );
+  if (applyProxyTeardownToSettings(parsedSettings, proxyManaged ? managedPort : undefined)) {
+    const written = await writeProxySettings(settingsPath, parsedSettings);
+    if (!written.ok) {
+      p.log.error(written.error);
       process.exitCode = 1;
       return;
     }

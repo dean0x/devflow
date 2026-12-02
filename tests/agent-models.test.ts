@@ -107,6 +107,17 @@ describe('readAgentMapping', () => {
     }
   });
 
+  it('keeps a qualified agent model and warns when the same name is used for memory', async () => {
+    const model = 'cursor:composer-2.5';
+    const warnings: string[] = [];
+    await saveAgentMapping(dir, { version: 1, agents: { code: { model }, memory: { model, effort: 'low' } } });
+
+    const result = await readAgentMapping(dir, { onWarning: (warning) => warnings.push(warning) });
+
+    expect(result.ok && result.value.agents).toEqual({ code: { model }, memory: { effort: 'low' } });
+    expect(warnings).toEqual([expect.stringContaining('invalid-model name for agent "memory"')]);
+  });
+
   it('returns error for bad JSON', async () => {
     await fs.writeFile(path.join(dir, 'agent-models.json'), 'not-json{{{', 'utf-8');
     const result = await readAgentMapping(dir);
@@ -533,6 +544,26 @@ describe('reapplyAgentMapping', async () => {
 
     const content = await fs.readFile(path.join(tmpInstallDir, 'code.md'), 'utf-8');
     expect(content).toContain('model: gpt-5.6-sol');
+  });
+
+  it('applies and carries a qualified model with the proxy on and restores the shipped model with it off', async () => {
+    const model = 'cursor:composer-2.5';
+    const agentPath = path.join(tmpInstallDir, 'code.md');
+    const mappingPath = path.join(tmpDevflowDir, 'agent-models.json');
+    const dirs = { installDir: tmpInstallDir, devflowDir: tmpDevflowDir };
+    await fs.writeFile(agentPath, codeShippedFrontmatter);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model } } });
+    const saved = await fs.readFile(mappingPath);
+
+    await reapplyAgentMapping({ ...dirs, proxyEnabled: true });
+    const applied = await fs.readFile(agentPath, 'utf-8');
+    const variant = codeShippedFrontmatter.replace('body', 'variant body');
+    expect(applied).toContain(`model: ${model}\n`);
+    expect(carryAgentOverrides(variant, applied)).toBe(variant.replace(codeShippedDefault, model));
+
+    await reapplyAgentMapping({ ...dirs, proxyEnabled: false });
+    expect(await fs.readFile(agentPath, 'utf-8')).toBe(codeShippedFrontmatter);
+    expect(await fs.readFile(mappingPath)).toEqual(saved);
   });
 
   it('missing installed agent file → skipped silently', async () => {

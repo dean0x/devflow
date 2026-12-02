@@ -29,6 +29,13 @@ import { CLAUDE_MODEL_ALIASES } from './external-models.js';
 import { readCache, writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
 import { resolveProxyBin } from './proxy-state.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
+import {
+  CURSOR_MODEL_ID_RE,
+  isRoutingProviderId,
+  parseQualifiedModel,
+  ROUTING_PROVIDERS,
+  type RoutingProviderId,
+} from './routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Result type (local pattern, mirrors proxy-state.ts)
@@ -129,6 +136,7 @@ const DISCOVERY_ARGV: readonly ['models', '--json'] = ['models', '--json'];
 export interface ExternalModel {
   /** Canonical routing-runtime model ID, e.g. 'gpt-6.2-sol'. */
   readonly id: string;
+  readonly provider: RoutingProviderId;
   /** Short-form aliases in registry order, e.g. ['sol']. May be empty. */
   readonly aliases: readonly string[];
 }
@@ -142,26 +150,16 @@ export interface ExternalModel {
  * "runtime reports no models" with "could not ask".
  */
 export type ExternalModelCatalog =
-  | {
-      readonly known: true;
-      /** Filtered, validated model list. */
-      readonly models: readonly ExternalModel[];
-      /**
-       * Map from every selectable name to its canonical id.
-       * Covers both aliases (e.g. 'sol' → 'gpt-6.2-sol') and canonical ids
-       * (e.g. 'gpt-6.2-sol' → 'gpt-6.2-sol').
-       */
-      readonly aliasToId: ReadonlyMap<string, string>;
-      /**
-       * Flat list of selectable names for the TUI picker cycle.
-       * Order: aliases (registry order, all models), then canonical ids.
-       * Guaranteed unique — duplicates break cycleNext/cyclePrev indexOf.
-       */
-      readonly selectableNames: readonly string[];
-      /** Where the catalog came from. */
-      readonly source: 'live' | 'cache' | 'stale-cache';
-    }
+  | (ParsedCatalog & { readonly known: true; readonly source: 'live' | 'cache' | 'stale-cache' })
   | { readonly known: false };
+
+/** Resolve a valid qualifier or a bare name in the catalog. */
+export function providerOfName(catalog: ExternalModelCatalog, name: string): RoutingProviderId | null {
+  const qualified = parseQualifiedModel(name);
+  if (qualified.ok) return qualified.value.provider;
+  if (qualified.error.kind !== 'unqualified' || !catalog.known || !catalog.aliasToId.has(name)) return null;
+  return catalog.models.find(({ id, aliases }) => id === name || aliases.includes(name))?.provider ?? null;
+}
 
 // ---------------------------------------------------------------------------
 // Injectable dependencies (for testing without real processes)
@@ -213,8 +211,26 @@ export interface ModelDiscoveryDeps {
 
 export interface ParsedCatalog {
   readonly models: readonly ExternalModel[];
+  /** Map each selectable alias or canonical id to its canonical id. */
   readonly aliasToId: ReadonlyMap<string, string>;
+  /** Unique names: aliases in registry order, then canonical ids. */
   readonly selectableNames: readonly string[];
+  /** Unqualified Cursor ids in the base pool, or null when the policy is unknown. */
+  readonly cursorPool: readonly string[] | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseCursorPool(cursor: unknown): readonly string[] | null {
+  if (!isRecord(cursor) || cursor.qualifier !== ROUTING_PROVIDERS.cursor.qualifier) return null;
+  if (!Array.isArray(cursor.basePool)) return null;
+  const ids = new Set<string>();
+  for (const id of cursor.basePool as unknown[]) {
+    if (typeof id === 'string' && CURSOR_MODEL_ID_RE.test(id)) ids.add(id);
+  }
+  return [...ids];
 }
 
 // ---------------------------------------------------------------------------
@@ -233,13 +249,11 @@ export interface ParsedCatalog {
  *
  * Tolerant (drop the offending row, not the payload):
  *  - Missing or wrong-typed required fields on a row
- *  - provider !== 'codex'
+ *  - Provider does not supply rows or declares passthrough routing
  *  - routable !== true or retired !== false
- *  - id or alias.name fails MODEL_NAME_RE
- *  - alias.name equals a canonical id in the payload
- *  - alias.name is in CLAUDE_MODEL_ALIASES (prevents picker collisions)
- *  - model's provider has routing === 'passthrough' in the providers array
+ *  - id fails MODEL_NAME_RE
  *
+ * Drop invalid, reserved or duplicate aliases. Read the Cursor pool separately.
  * Pure function: no I/O, no state, never throws.
  */
 export function parseModelsJson(raw: string): Result<ParsedCatalog, string> {
@@ -251,121 +265,65 @@ export function parseModelsJson(raw: string): Result<ParsedCatalog, string> {
     return Err('invalid JSON');
   }
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return Err('root is not an object');
-  }
+  if (!isRecord(parsed)) return Err('root is not an object');
+  if (parsed.schemaVersion !== 1) return Err('unexpected schemaVersion');
+  if (parsed.kind !== 'models') return Err('unexpected kind');
+  if (!Array.isArray(parsed.models)) return Err('models is not an array');
 
-  const root = parsed as Record<string, unknown>;
-
-  // --- Hard gates ---
-  if (root['schemaVersion'] !== 1) {
-    return Err(`unexpected schemaVersion: ${String(root['schemaVersion'])}`);
-  }
-  if (root['kind'] !== 'models') {
-    return Err(`unexpected kind: ${String(root['kind'])}`);
-  }
-  if (!Array.isArray(root['models'])) {
-    return Err('models is not an array');
-  }
-
-  // --- Check whether the codex provider is marked passthrough ---
-  // Row selection hard-gates on provider === 'codex', so only codex entries ever
-  // reach the passthrough filter. Compute once before the per-row loop instead of
-  // re-evaluating passthroughProviders.has('codex') identically on every row.
   const passthroughProviders = new Set<string>();
-  if (Array.isArray(root['providers'])) {
-    for (const p of root['providers'] as unknown[]) {
-      if (typeof p !== 'object' || p === null) continue;
-      const pObj = p as Record<string, unknown>;
-      if (typeof pObj['id'] === 'string' && pObj['routing'] === 'passthrough') {
-        passthroughProviders.add(pObj['id']);
+  if (Array.isArray(parsed.providers)) {
+    for (const provider of parsed.providers as unknown[]) {
+      if (isRecord(provider) && typeof provider.id === 'string' && provider.routing === 'passthrough') {
+        passthroughProviders.add(provider.id);
       }
     }
   }
-  const codexIsPassthrough = passthroughProviders.has('codex');
 
   // --- First pass: collect canonical ids of qualifying rows ---
   // Pre-collecting canonical ids allows the alias-dedup check ("drop alias
   // that equals a canonical id") to cover ALL models in the payload, not just
   // models processed before the current one.
   const canonicalIds = new Set<string>();
-  const qualifyingRows: Record<string, unknown>[] = [];
+  const qualifyingRows: { id: string; provider: RoutingProviderId; rawAliases: readonly unknown[] }[] = [];
 
-  for (const row of root['models'] as unknown[]) {
-    if (typeof row !== 'object' || row === null) continue;
-    const m = row as Record<string, unknown>;
-    if (typeof m['id'] !== 'string') continue;
-    if (!MODEL_NAME_RE.test(m['id'] as string)) continue;
-    if (m['provider'] !== 'codex') continue;
-    if (codexIsPassthrough) continue;
-    if (m['routable'] !== true) continue;
-    if (m['retired'] !== false) continue;
-    canonicalIds.add(m['id'] as string);
-    qualifyingRows.push(m);
+  for (const row of parsed.models as unknown[]) {
+    if (!isRecord(row)) continue;
+    const { id, provider, routable, retired, aliases } = row;
+    if (typeof id !== 'string' || !MODEL_NAME_RE.test(id)) continue;
+    if (typeof provider !== 'string' || !isRoutingProviderId(provider)) continue;
+    if (ROUTING_PROVIDERS[provider].catalog !== 'rows' || passthroughProviders.has(provider)) continue;
+    if (routable !== true || retired !== false) continue;
+    canonicalIds.add(id);
+    qualifyingRows.push({ id, provider, rawAliases: Array.isArray(aliases) ? aliases : [] });
   }
+  if (qualifyingRows.length === 0) return Err('zero rows survived filtering');
 
-  // --- Second pass: build ExternalModel with validated aliases ---
-  const CLAUDE_ALIAS_SET = new Set<string>(CLAUDE_MODEL_ALIASES);
-  const models: ExternalModel[] = [];
-
-  for (const m of qualifyingRows) {
-    const id = m['id'] as string;
-    const rawAliases = Array.isArray(m['aliases']) ? m['aliases'] as unknown[] : [];
-    const aliases: string[] = [];
-
-    for (const a of rawAliases) {
-      if (typeof a !== 'object' || a === null) continue;
-      const aObj = a as Record<string, unknown>;
-      if (typeof aObj['name'] !== 'string') continue;
-      const aliasName = aObj['name'] as string;
-
-      if (!MODEL_NAME_RE.test(aliasName)) continue;
-      // Drop alias equal to any canonical id in the payload
-      if (canonicalIds.has(aliasName)) continue;
-      // Drop alias in the Claude passthrough set (prevents picker collisions)
-      if (CLAUDE_ALIAS_SET.has(aliasName)) continue;
-
-      aliases.push(aliasName);
-    }
-
-    models.push({ id, aliases });
-  }
-
-  if (models.length === 0) {
-    return Err('zero rows survived filtering');
-  }
-
-  // --- Build selectableNames and aliasToId ---
-  // Order: aliases (registry order, across all models), then canonical ids.
-  // The `seen` set guarantees uniqueness — duplicates break cycleNext/cyclePrev.
-  const seen = new Set<string>();
-  const selectableNames: string[] = [];
+  // Claim each alias once, in registry order across all providers.
+  const claudeAliases = new Set<string>(CLAUDE_MODEL_ALIASES);
   const aliasToId = new Map<string, string>();
-
-  // Aliases first (registry order)
-  for (const model of models) {
-    for (const alias of model.aliases) {
-      if (!seen.has(alias)) {
-        seen.add(alias);
-        selectableNames.push(alias);
-        aliasToId.set(alias, model.id);
-      }
+  const models: ExternalModel[] = [];
+  for (const { id, provider, rawAliases } of qualifyingRows) {
+    const aliases: string[] = [];
+    for (const alias of rawAliases) {
+      if (!isRecord(alias) || typeof alias.name !== 'string') continue;
+      const { name } = alias;
+      if (!MODEL_NAME_RE.test(name) || canonicalIds.has(name) || claudeAliases.has(name) || aliasToId.has(name)) continue;
+      aliases.push(name);
+      aliasToId.set(name, id);
     }
+    models.push({ id, provider, aliases });
   }
 
-  // Canonical ids (registry order)
-  for (const model of models) {
-    if (!seen.has(model.id) && !CLAUDE_ALIAS_SET.has(model.id)) {
-      seen.add(model.id);
-      selectableNames.push(model.id);
-      aliasToId.set(model.id, model.id);
-    }
+  // Place canonical ids after aliases. Set order preserves registry order.
+  for (const id of canonicalIds) {
+    if (!claudeAliases.has(id)) aliasToId.set(id, id);
   }
 
   return Ok({
     models,
-    aliasToId: aliasToId as ReadonlyMap<string, string>,
-    selectableNames,
+    aliasToId,
+    selectableNames: [...aliasToId.keys()],
+    cursorPool: parseCursorPool(parsed.cursor),
   });
 }
 

@@ -23,7 +23,7 @@ Use `--recommended` or `--advanced` flags for non-interactive setup.
 | `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
-| `--proxy` / `--no-proxy` | Enable/disable external model routing — GPT models via OpenAI/Codex subscription (default: off; Advanced-only, requires Codex auth) |
+| `--proxy` / `--no-proxy` | Turn external model routing on or off. The feature is off by default and requires Codex sign-in. Only the Advanced wizard offers it. See [provider setup](reference/proxy.md#provider-setup). |
 | `--behavior` / `--no-behavior` | Enable/disable the opt-in behavior rule — agents reply in ASD-STE100 Simplified Technical English (default: off; asked in the Advanced wizard only; a re-init keeps the recorded value) |
 | `--compliance <list>` / `--no-compliance` | Enable compliance with comma-separated framework IDs (e.g., `gdpr,hipaa`) and install the steps that post evidence and summaries to GitHub or a tracker / disable it, removing the rule and every posting step and reference and preserving frameworks (default: off; bypasses the wizard entirely when passed) |
 | `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
@@ -563,25 +563,23 @@ All 33 flags by kind and Devflow default:
 
 ## External Model Routing (Devflow Proxy)
 
-Route Devflow agents through GPT models via your OpenAI/Codex subscription. When enabled, a local Devflow proxy relay intercepts agent requests and forwards them to the configured model.
-
-**Requirements:** Codex auth at `~/.codex/auth.json`; the Devflow proxy relay package installed; an active OpenAI/Codex subscription. Configure through the Advanced init wizard or the CLI below.
+Route Devflow agent requests through a local relay. Codex sign-in at `~/.codex/auth.json` remains required. Kimi, Gemini, and Cursor are off by default. See [provider setup](reference/proxy.md#provider-setup) for sign-in steps and data recipients.
 
 ```bash
-npx devflow-kit proxy --enable   # Enable external model routing (runs preflight checks)
-npx devflow-kit proxy --disable  # Disable and revert agents to Claude defaults
-npx devflow-kit proxy --status   # Show routing status, port, and active relay PID
-npx devflow-kit proxy --enable --port <n>  # Enable on a specific port (default: 4141)
+npx devflow-kit proxy --enable
+npx devflow-kit proxy --disable
+npx devflow-kit proxy --status
+npx devflow-kit proxy --enable --port <n>
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--enable` | Enable routing — runs preflight, writes `~/.devflow/proxy.json` and `~/.devflow/proxy-routing.json`, starts and verifies the relay, injects `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT` into `settings.json`, applies saved agent model mapping. If Code Mode is on, this command refuses the change. Run `devflow flags --disable code-mode` first. |
-| `--disable` | Disable routing — reverts agent frontmatter to Claude defaults, removes env override; mapping is preserved for re-enable; the relay process is left running for live sessions (a manual `kill <pid>` hint is shown) |
-| `--status` | Show feature state (enabled/disabled, port), relay process and PID, `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT` env state, Codex auth content (not just existence), external-mapped agent count, cached model registry, and proxy log path. Warn about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
-| `--port <n>` | Override the relay port (default 4141); takes effect on next enable |
+| `--enable` | Turn routing on. Devflow starts or adopts the relay, checks its health, and applies saved external models. If Code Mode is on, first run `devflow flags --disable code-mode`. |
+| `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model assignments. It tries to stop the relay if it can confirm its identity. |
+| `--status` | Show the feature state, port, relay process, `ANTHROPIC_BASE_URL` state, Codex sign-in status, external agent count, and log path. The cached model list includes only configured providers, plus Codex. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
 
-Takes effect in new Claude Code sessions after `--enable`. The relay auto-starts on `SessionStart` via the `ensure-proxy` hook; `UserPromptSubmit` exits immediately with no action (SessionStart handles all relay-start and warning logic). Routing state is stored in `~/.devflow/proxy.json`; per-agent model mapping in `~/.devflow/agent-models.json`.
+After a change, start a new Claude Code session. The `ensure-proxy` hook starts the relay at session start if it is down. It takes no action on `UserPromptSubmit`. Devflow records routing state in `~/.devflow/proxy.json` and agent model choices in `~/.devflow/agent-models.json`.
 
 ## Per-Agent Model Configuration (devflow agents)
 
@@ -617,9 +615,17 @@ npx devflow-kit agents --reset --yes                        # Skip confirmation 
 
 **Effort.** An agent's effort has three states. `default` is no override: the agent keeps the effort it ships, and the EFFORT column reads `default (<shipped effort>)` when it ships one, plain `default` when it does not. A level (`low` to `max`) replaces the shipped effort. `inherit` drops the agent's `effort:` line altogether, so the agent follows your session's effort even when it ships one. `--effort default` removes an override or an `inherit` and restores the shipped effort on the next reapply. Effort applies whether or not external model routing is enabled.
 
-**The memory entry.** `memory` is listed after the agents (state `worker`) and is set like an agent: `--set memory --model sonnet --effort medium`. Its model is cleared by `--set memory --model default`, its effort by `--set memory --effort default`, and both by `--reset` (which clears every customisation). It is a background worker, not an agent: it has no installed agent file, `devflow init` writes none for it, and it is left out of the agent counts. It takes Claude models only (an alias or a full `claude-` identifier) and the effort levels, not `inherit` and not a GPT model. It ships `claude-sonnet-5-5` at `high` effort, and `--list` shows that in the DEFAULT and EFFORT columns. The memory worker reads this entry at run time: it runs on `agents.memory` (default `claude-sonnet-5-5`, `high` effort), and `devflow agents` overrides either field. A value outside the worker domain, which only a hand edit can leave in the file, is ignored for that field alone and the shipped default runs in its place. The effort is passed to Claude Code 2.1.286 and newer; an older CLI runs the model alone.
+**The memory entry.** `--list` shows `memory` after the agents with state `worker`. Devflow does not write an agent file for this worker or include it in agent counts. Its defaults are `claude-sonnet-5-5` and `high` effort.
 
-GPT model assignments are **dormant** when external model routing is disabled — they are saved to `~/.devflow/agent-models.json` but not applied to agent frontmatter until routing is enabled. The TUI shows dormant GPT assignments with a dim annotation (`sol saved`). Enabling routing re-applies the mapping; disabling routing reverts frontmatter to Claude defaults while preserving your mapping. Model aliases (e.g. `sol`, `terra`, `luna`) auto-track the current generation — no config edit needed when new models ship.
+Use Claude aliases or full `claude-` IDs for `memory`. Use an effort level, not `inherit`. Use `--set memory --model default` to clear the model override. Use `--set memory --effort default` to clear the effort override. Use `--reset` to clear all customisations.
+
+The worker reads `agents.memory` at run time. If a field has an invalid value, the worker uses the shipped default for that field. With Claude Code 2.1.286 or later, the worker sets both model and effort. With an older CLI, it sets only the model.
+
+**External models.** Use bare IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. If Devflow identifies an optional provider, `--set` reminds you to sign in and warns if its block is absent.
+
+The TUI offers models from configured providers and Codex. It offers only cached free Cursor models, even if you permit paid models in the routing config. Use `--set <agent> --model <model> --allow-paid` to save a Cursor ID outside the cached free pool. If the pool is unknown, the flag is necessary for every Cursor ID. The flag does not change the relay's [paid model policy](reference/proxy.md#cursor-models-and-charges).
+
+**Dormancy.** When external model routing is off, Devflow keeps external model assignments in `~/.devflow/agent-models.json`. Agents use their shipped models until routing is on. The TUI shows the saved value with a dim note, for example `sol saved`. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
 
 ## Uninstall
 

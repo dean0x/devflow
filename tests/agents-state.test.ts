@@ -23,7 +23,7 @@
  *  - AC-F2: alias renders "sol (gpt-5.6-sol)", canonical renders bare
  *  - AC-F4: retired pin stays selected, survives full forward+backward cycle
  *  - AC-F5: proxy off + known catalog → external models ARE present (dormant-mapping design)
- *  - AC-P6: ≤ 1 cycle array allocated per keypress (Object.is check)
+ *  - AC-P6: model cycle reference is stable across keypresses
  */
 
 import { describe, it, expect } from 'vitest';
@@ -60,11 +60,12 @@ import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
 
 const MOCK_CATALOG_KNOWN: ExternalModelCatalog = {
   known: true,
+  cursorPool: null,
   models: [
-    { id: 'gpt-5.6-sol',   aliases: ['sol'] },
-    { id: 'gpt-5.6-terra', aliases: ['terra'] },
-    { id: 'gpt-5.6-luna',  aliases: ['luna'] },
-    { id: 'gpt-5.5',       aliases: [] },
+    { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] },
+    { id: 'gpt-5.6-terra', provider: 'codex', aliases: ['terra'] },
+    { id: 'gpt-5.6-luna', provider: 'codex', aliases: ['luna'] },
+    { id: 'gpt-5.5', provider: 'codex', aliases: [] },
   ],
   aliasToId: new Map([
     ['sol',          'gpt-5.6-sol'],
@@ -80,6 +81,23 @@ const MOCK_CATALOG_KNOWN: ExternalModelCatalog = {
 };
 
 const MOCK_CATALOG_UNKNOWN: ExternalModelCatalog = { known: false };
+const CODEX_ONLY = new Set(['codex'] as const);
+
+const PROVIDER_CATALOG: ExternalModelCatalog = {
+  known: true,
+  source: 'cache',
+  models: [
+    { id: 'gemini-pro', provider: 'gemini', aliases: [] },
+    { id: 'gpt-sol', provider: 'codex', aliases: ['sol'] },
+    { id: 'kimi-latest', provider: 'kimi', aliases: ['kimi'] },
+  ],
+  selectableNames: ['sol', 'kimi', 'gemini-pro', 'gpt-sol', 'kimi-latest'],
+  aliasToId: new Map([
+    ['sol', 'gpt-sol'], ['kimi', 'kimi-latest'], ['gemini-pro', 'gemini-pro'],
+    ['gpt-sol', 'gpt-sol'], ['kimi-latest', 'kimi-latest'],
+  ]),
+  cursorPool: ['auto', 'pool-fast'],
+};
 
 // Full cycle when proxy is on with MOCK_CATALOG_KNOWN (Fix 1: alias-only picker).
 // 9 elements: default + 4 claude aliases + 4 picker names (sol/terra/luna/gpt-5.5).
@@ -120,7 +138,7 @@ function makeState(overrides: Partial<AgentsViewState> = {}): AgentsViewState {
   const modelCycle: readonly string[] =
     'modelCycle' in overrides
       ? (overrides.modelCycle as readonly string[])
-      : buildModelCycle(catalog);
+      : buildModelCycle(catalog, CODEX_ONLY);
   const rows = overrides.rows ?? [
     makeRow({ name: 'debug', shippedDefault: 'opus' }),
     makeRow({ name: 'code', shippedDefault: 'sonnet' }),
@@ -187,7 +205,7 @@ describe('buildRow', () => {
   });
 
   it('builds a non-dormant row — external model + proxy ON → configuredModel is the model', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const row = buildRow({
       name: 'code',
       shippedDefault: 'sonnet',
@@ -217,7 +235,7 @@ describe('buildRow', () => {
   });
 
   it('detects off-cycle pin when proxy is on and model absent from cycle', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     // 'gpt-4.2-legacy' is not in the catalog
     const row = buildRow({
       name: 'code',
@@ -248,7 +266,7 @@ describe('buildRow', () => {
   });
 
   it('alias model in cycle is not an off-cycle pin', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const row = buildRow({
       name: 'code',
       shippedDefault: 'sonnet',
@@ -269,7 +287,7 @@ describe('buildRow', () => {
 
 describe('T8: alias round-trip', () => {
   it('a mapping of {coder:{model:"sol"}} shows no dirty marker on load', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const row = buildRow({
       name: 'code',
       shippedDefault: 'sonnet',
@@ -288,7 +306,7 @@ describe('T8: alias round-trip', () => {
   it('saving without edits leaves the alias unchanged (byte-identical preservation)', () => {
     // Simulate the TUI save path: only dirty rows modify the mapping.
     // If isDirtyModel(row) is false, the original mapping entry is untouched.
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const row = buildRow({
       name: 'code',
       shippedDefault: 'sonnet',
@@ -312,11 +330,31 @@ describe('T8: alias round-trip', () => {
 // ---------------------------------------------------------------------------
 
 describe('AC-F1: cycle order', () => {
+  it('groups enabled providers in order and only offers Cursor pool ids', () => {
+    const cycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
+
+    expect(cycle).toEqual([
+      'default', ...CLAUDE_MODEL_ALIASES, 'sol', 'kimi', 'gemini-pro', 'cursor:auto', 'cursor:pool-fast',
+    ]);
+  });
+
+  it('omits provider choices when their blocks are absent', () => {
+    const cycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex']));
+
+    expect(cycle).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'sol']);
+  });
+
+  it('omits Cursor choices when the block is on but the pool is unknown', () => {
+    const cycle = buildModelCycle({ ...PROVIDER_CATALOG, cursorPool: null }, new Set(['codex', 'cursor']));
+
+    expect(cycle).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'sol']);
+  });
+
   it('with proxy enabled and known catalog, cycle matches expected order (alias-only, Fix 1)', () => {
     // Fix 1: cycle uses pickerNames(catalog.models), NOT catalog.selectableNames.
     // Result: aliases only; canonical ID only when a model has no aliases.
     // gpt-5.5 has no aliases → contributes itself. gpt-5.6-* have aliases → alias only.
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const expected = [
       'default',
       'haiku', 'sonnet', 'opus', 'fable', // CLAUDE_MODEL_ALIASES
@@ -334,7 +372,7 @@ describe('AC-F1: cycle order', () => {
 
 describe('AC-F4: off-cycle pin recovery', () => {
   it('off-cycle pin survives a full forward cycle and is still reachable', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const pinRow = makeRow({
       configuredModel: 'gpt-4.2-legacy',
       originalModel: 'gpt-4.2-legacy',
@@ -367,7 +405,7 @@ describe('AC-F4: off-cycle pin recovery', () => {
   });
 
   it('pin is reachable by pressing backward from default', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const pinRow = makeRow({
       configuredModel: 'gpt-4.2-legacy',
       originalModel: 'gpt-4.2-legacy',
@@ -387,13 +425,13 @@ describe('AC-F4: off-cycle pin recovery', () => {
   });
 
   it('pin renders as off-cycle (model not in main cycle)', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     expect(cycle.includes('gpt-4.2-legacy')).toBe(false);
     // This confirms the pin is NOT in the main cycle — render.ts shows (unavailable)
   });
 
   it('pin does not affect dirty flag when it equals original', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const pinRow = makeRow({
       configuredModel: 'gpt-4.2-legacy',
       originalModel: 'gpt-4.2-legacy',
@@ -412,7 +450,7 @@ describe('AC-F5: known catalog drives model cycle regardless of proxy state', ()
     // Dormant-mapping design: the TUI must show GPT models even when proxy is off
     // so users can inspect and adjust dormant mappings before enabling the proxy.
     // Fix 1: cycle uses pickerNames(catalog.models), not catalog.selectableNames.
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     expect([...cycle]).toEqual([
       'default', ...CLAUDE_MODEL_ALIASES,
       ...pickerNames(MOCK_CATALOG_KNOWN.models), // ['sol','terra','luna','gpt-5.5']
@@ -420,12 +458,12 @@ describe('AC-F5: known catalog drives model cycle regardless of proxy state', ()
   });
 
   it('with unknown catalog, cycle is claude-only (catalog-known gate holds)', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_UNKNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_UNKNOWN, CODEX_ONLY);
     expect([...cycle]).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
   });
 
   it('with unknown catalog and proxy on, cycle is claude-only', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_UNKNOWN);
+    const cycle = buildModelCycle(MOCK_CATALOG_UNKNOWN, CODEX_ONLY);
     expect([...cycle]).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
   });
 });
@@ -447,7 +485,7 @@ describe('pickerNames (Fix 1)', () => {
     // Regression guard: a naive first-alias-only implementation would return ['sol']
     // but a model with 2 aliases must return all of them so the user can pick either.
     const result = pickerNames([
-      { id: 'gpt-5.6-sol', aliases: ['sol', 'sol-preview'] },
+      { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol', 'sol-preview'] },
     ]);
     expect(result).toEqual(['sol', 'sol-preview']);
     expect(result).toHaveLength(2);
@@ -458,9 +496,10 @@ describe('pickerNames (Fix 1)', () => {
     // No hardcoded model names anywhere — the cycle is catalog-driven.
     const customCatalog: ExternalModelCatalog = {
       known: true,
+      cursorPool: null,
       models: [
-        { id: 'foo-turbo',  aliases: ['foo'] },
-        { id: 'foo-mini',   aliases: [] },     // no alias → contributes canonical id
+        { id: 'foo-turbo', provider: 'codex', aliases: ['foo'] },
+        { id: 'foo-mini', provider: 'codex', aliases: [] },     // no alias → contributes canonical id
       ],
       selectableNames: ['foo', 'foo-turbo', 'foo-mini'],
       aliasToId: new Map([
@@ -470,7 +509,7 @@ describe('pickerNames (Fix 1)', () => {
       ]),
       source: 'live',
     };
-    const cycle = buildModelCycle(customCatalog);
+    const cycle = buildModelCycle(customCatalog, CODEX_ONLY);
     // Cycle: default + claude aliases + foo + foo-mini (derived from catalog alone)
     expect([...cycle]).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'foo', 'foo-mini']);
     // Importantly: no 'foo-turbo' in the cycle (it has an alias 'foo' that takes its slot)
@@ -479,21 +518,30 @@ describe('pickerNames (Fix 1)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// AC-P6: ≤ 1 cycle array allocated per keypress (Object.is check)
+// AC-P6: no cycle allocation per keypress
 // ---------------------------------------------------------------------------
 
 describe('AC-P6: modelCycle not reallocated per keypress', () => {
-  it('modelCycle reference is the same across consecutive reduces', () => {
-    const state = makeState({ proxyEnabled: true });
-    const { state: s1 } = reduce(state, 'right');
-    const { state: s2 } = reduce(s1, 'right');
-    // modelCycle must be the same reference — not rebuilt per keypress
-    expect(Object.is(s1.modelCycle, s2.modelCycle)).toBe(true);
-    expect(Object.is(state.modelCycle, s1.modelCycle)).toBe(true);
+  it('reuses the provider cycle and lets the row return to its saved Cursor pin', () => {
+    const modelCycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
+    const savedModel = 'cursor:paid';
+    const row = buildRow({
+      name: 'code', shippedDefault: 'sonnet', savedModel, modelCycle,
+      proxyEnabled: true, installed: true, inRegistry: true,
+    });
+    let state = makeState({ modelCycle, rows: [row], cursor: 0 });
+
+    for (const model of [...modelCycle, savedModel]) {
+      state = reduce(state, 'right').state;
+      expect(state.modelCycle).toBe(modelCycle);
+      expect(state.rows[0].configuredModel).toBe(model);
+    }
+    expect(isDirtyModel(state.rows[0])).toBe(false);
   });
 
   it('modelCycle reference unchanged on up/down/tab/save/cancel', () => {
-    const state = makeState({ proxyEnabled: true });
+    const modelCycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
+    const state = makeState({ modelCycle });
     for (const key of ['up', 'down', 'tab', 'enter', 'escape', 'd', 'j', 'k'] as const) {
       const { state: next } = reduce(state, key);
       if (next !== state) {
