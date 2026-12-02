@@ -1,10 +1,20 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'child_process';
-import { promises as fs } from 'fs';
+import { promises as fs, readFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { snapshotTree } from './decisions/curation-fixtures.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
+import {
+  VARIANT_MANIFEST_REL_PATH,
+  machineVariantKey,
+  offAxesOf,
+  parseVariantManifest,
+  variantOffRelPath,
+  type VariantKey,
+  type VariantManifestHost,
+} from '../src/core/curation-variants.js';
+import { readInstalledVariants } from '../src/core/installed-variants.js';
 
 const CLI = requireBuiltCli();
 const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'];
@@ -42,6 +52,28 @@ async function manifest(): Promise<unknown> {
   return JSON.parse(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf-8'));
 }
 
+/** The prompts the build gives a design arm, read from the build's own variant manifest. */
+function designHosts(): VariantManifestHost[] {
+  const parsed = parseVariantManifest(readFileSync(path.join(ROOT, VARIANT_MANIFEST_REL_PATH), 'utf-8'));
+  if (!parsed.ok) throw new Error(`${VARIANT_MANIFEST_REL_PATH} is unreadable (${parsed.error.kind}): run \`npm run build\``);
+  return parsed.value.filter(host => host.axes.design);
+}
+
+const installedPath = (host: VariantManifestHost): string => path.join(host.kind, 'devflow', `${host.name}.md`);
+
+/** The installed paths the design switch may change: one per design prompt, sorted as `changedPaths` sorts. */
+const designPromptPaths = (): string[] => designHosts().map(installedPath).sort();
+
+/** The built file of a prompt under one variant key. */
+const builtPath = (host: VariantManifestHost, key: VariantKey): string => key === 'on'
+  ? path.join(ROOT, 'dist', host.kind, `${host.name}.md`)
+  : path.join(ROOT, ...variantOffRelPath(key, host.kind, `${host.name}.md`).split('/'));
+
+/** Every installed path whose bytes, or presence, differ between two snapshots. */
+function changedPaths(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string[] {
+  return [...new Set([...before.keys(), ...after.keys()])].filter(file => before.get(file) !== after.get(file)).sort();
+}
+
 beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-design-e2e-'));
   await fs.mkdir(claudeDir());
@@ -55,7 +87,7 @@ describe('devflow design', () => {
   it.each([
     { label: 'on', enabled: true, args: ['--compliance', 'gdpr'] },
     { label: 'off', enabled: false, args: ['--no-compliance'] },
-  ])('restores every installed byte with compliance $label', async ({ enabled, args }) => {
+  ])('changes only the design prompts and restores every installed byte with compliance $label', async ({ enabled, args }) => {
     const expectState = async (design: boolean): Promise<void> => {
       expect(await manifest()).toMatchObject({
         features: { design, compliance: { enabled } },
@@ -79,6 +111,7 @@ describe('devflow design', () => {
     ok('design', '--enable');
     await expectState(true);
     const afterEnable = snapshotTree(claudeDir());
+    expect(changedPaths(before, afterEnable)).toEqual(designPromptPaths());
     expect(afterEnable.get(agent)).toContain('Design files not read:');
     expect(afterEnable.get(command)).toContain('UI design attached');
     expect(ok('design', '--status')).toMatch(/State: +enabled[\s\S]*Prompts: +on/);
@@ -107,14 +140,16 @@ describe('devflow design', () => {
 });
 
 describe('devflow init --design / --no-design', () => {
-  it('installs the design build, keeps it at re-init, and restores every byte with --no-design', async () => {
+  it('installs the design build into the design prompts only, keeps it at re-init, and restores every byte with --no-design', async () => {
     ok('init', ...INIT_ARGS);
     const before = snapshotTree(claudeDir());
     const agent = path.join('agents', 'devflow', 'evaluate.md');
 
     expect(ok('init', ...INIT_ARGS, '--design')).toContain('UI design check: enabled');
     expect(await manifest()).toMatchObject({ features: { design: true }, installedVariants: { design: true } });
-    expect(snapshotTree(claudeDir()).get(agent)).toContain('Design files not read:');
+    const afterDesign = snapshotTree(claudeDir());
+    expect(changedPaths(before, afterDesign)).toEqual(designPromptPaths());
+    expect(afterDesign.get(agent)).toContain('Design files not read:');
     expect(ok('design', '--status')).toMatch(/State: +enabled[\s\S]*Prompts: +on/);
 
     ok('init', ...INIT_ARGS);
@@ -131,8 +166,20 @@ describe('devflow init --design / --no-design', () => {
     expect(await manifest()).toMatchObject({ features: { design: false }, installedVariants: { design: false } });
   }, SCENARIO_TIMEOUT_MS);
 
-  it('a fresh install records the design check off', async () => {
+  it('a fresh install records the design check off and installs the design-off build of each design prompt', async () => {
     expect(ok('init', ...INIT_ARGS)).toContain('UI design check: disabled');
-    expect(await manifest()).toMatchObject({ features: { design: false }, installedVariants: { design: false } });
+    const record = await manifest();
+    expect(record).toMatchObject({ features: { design: false }, installedVariants: { design: false } });
+    const switches = readInstalledVariants((record as { installedVariants?: unknown }).installedVariants);
+    if (switches === null) throw new Error('the manifest records no installed variants');
+
+    const hosts = designHosts();
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const host of hosts) {
+      const key = machineVariantKey(switches, host.axes);
+      expect(offAxesOf(key), installedPath(host)).toContain('design');
+      const installed = await fs.readFile(path.join(claudeDir(), installedPath(host)), 'utf-8');
+      expect(installed, installedPath(host)).toBe(readFileSync(builtPath(host, key), 'utf-8'));
+    }
   }, SCENARIO_TIMEOUT_MS);
 });

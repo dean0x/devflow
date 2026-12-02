@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { compileFile, init } from '@mdscript/mds'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ROOT, compiledBuilds, isAgentBlock, parseFences, readAgentReference } from '../helpers.js'
 import { MDS_COMMAND_HOSTS, MDS_GENERATOR_HOSTS, MDS_REFERENCE_MODULES } from '../fixtures/mds-manifest.js'
-import type { VariantKey } from '../../src/core/curation-variants.js'
+import {
+  VARIANT_AXES, VARIANT_MANIFEST_REL_PATH, machineVariantKey, parseVariantManifest, perAxis, variantArm, variantOffRelPath,
+  type VariantAxis, type VariantKey, type VariantManifestHost, type VariantSwitches,
+} from '../../src/core/curation-variants.js'
 
 const ANCHORS = ['DESIGN_FILES', 'UI design attached', 'Design check:', 'Design files not read']
 const GATE_WORDS = ['switch', 'option', 'enable', 'feature', 'devflow design', 'is on', 'turned on']
@@ -346,5 +350,121 @@ describe('UI design prompt variants', () => {
 
   it('detects an added ask or stop', () => {
     expect(collectStopsOrAsks('Ask the user. Stop the run. Return BLOCKED.')).toEqual(['Ask the user', 'Stop the run', 'BLOCKED'])
+  })
+})
+
+// ── The design switch changes only design arm text ─────────────────────────
+
+/** A whole-line arm marker of any axis, as the build reads it: a marker line is removed whole, with its newline. */
+const ARM_MARKER_RE = /^[ \t]*<!-- (curation|compliance|tdd|design):(on|off|end) -->[ \t]*$/
+const OTHER_AXES = VARIANT_AXES.filter(axis => axis !== 'design')
+/** Every state of the switches besides design: one bit per other axis. */
+const OTHER_STATES = Array.from({ length: 2 ** OTHER_AXES.length }, (_, bits) => bits)
+
+const machine = (bits: number, design: boolean): VariantSwitches =>
+  perAxis(axis => axis === 'design' ? design : ((bits >> OTHER_AXES.indexOf(axis)) & 1) === 1)
+
+/** The prompts the build compiled, from its own variant manifest. */
+function builtHosts(): readonly VariantManifestHost[] {
+  const parsed = parseVariantManifest(readFileSync(join(ROOT, VARIANT_MANIFEST_REL_PATH), 'utf8'))
+  if (!parsed.ok) throw new Error(`${VARIANT_MANIFEST_REL_PATH} is unreadable (${parsed.error.kind}): run \`npm run build:mds\``)
+  return parsed.value
+}
+
+/** The built file of a prompt under one variant key, or null when the build wrote none. */
+function readBuild(host: VariantManifestHost, key: VariantKey): string | null {
+  const rel = key === 'on' ? join('dist', host.kind, `${host.name}.md`) : variantOffRelPath(key, host.kind, `${host.name}.md`)
+  try {
+    return readFileSync(join(ROOT, rel), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** The design-on and design-off variant keys a machine reads for a prompt, once per distinct pair. */
+function designPairs(host: VariantManifestHost): Array<readonly [VariantKey, VariantKey]> {
+  const pairs = OTHER_STATES.map(bits => [machineVariantKey(machine(bits, true), host.axes), machineVariantKey(machine(bits, false), host.axes)] as const)
+  return [...new Map(pairs.map(pair => [pair.join(' '), pair])).values()]
+}
+
+/**
+ * The lines of a compiled body in one variant, each tagged when it sits inside a design arm. An independent
+ * reader, not the build's splitter: a line is kept when every open arm of another axis matches the variant,
+ * and every marker line is dropped.
+ */
+function tagDesignArms(body: string, key: VariantKey): Array<{ text: string; design: boolean }> {
+  const open = new Map<VariantAxis, string>()
+  const lines: Array<{ text: string; design: boolean }> = []
+  for (const text of body.split('\n')) {
+    const marker = ARM_MARKER_RE.exec(text)
+    if (marker !== null) {
+      const axis = marker[1] as VariantAxis
+      if (marker[2] === 'end') open.delete(axis)
+      else open.set(axis, marker[2])
+      continue
+    }
+    if ([...open].every(([axis, arm]) => axis === 'design' || arm === variantArm(key, axis))) {
+      lines.push({ text, design: open.has('design') })
+    }
+  }
+  return lines
+}
+
+/** The leading frontmatter block of a text, `---` to `---`, or '' when it opens with none. */
+function frontmatterOf(text: string): string {
+  if (!text.startsWith('---\n')) return ''
+  const end = text.indexOf('\n---\n', 4)
+  return end === -1 ? '' : text.slice(0, end + 5)
+}
+
+const withoutFirstBlock = (text: string): string => text.slice(frontmatterOf(text).length)
+
+/**
+ * A built prompt cut where the raw compile lines up with it. The build sheds a command's build keys from its
+ * first block, so a command is compared past that block; it sheds an agent's whole steering block, so an agent
+ * is compared whole against the raw compile past its first block.
+ */
+const comparable = (host: VariantManifestHost, text: string): string => host.kind === 'commands' ? withoutFirstBlock(text) : text
+
+describe('the design switch changes only design arm text', () => {
+  const hosts = builtHosts()
+  const designHosts = hosts.filter(host => host.axes.design)
+  let rawBodies: ReadonlyMap<string, string>
+
+  beforeAll(async () => {
+    await init()
+    const bodies = new Map<string, string>()
+    for (const host of designHosts) {
+      const result = await compileFile(join(ROOT, 'src', 'assets', host.kind, `${host.name}.mds`))
+      if (result.kind !== 'markdown') throw new Error(`${host.kind}/${host.name} did not compile to Markdown`)
+      bodies.set(`${host.kind}/${host.name}`, result.output)
+    }
+    rawBodies = bodies
+  }, 120_000)
+
+  it('turns design off by removing each design arm and no other byte, for every state of the other switches', () => {
+    expect(designHosts.length).toBeGreaterThan(0)
+    for (const host of designHosts) {
+      for (const [onKey, offKey] of designPairs(host)) {
+        const label = `${host.kind}/${host.name} ${onKey} -> ${offKey}`
+        const lines = tagDesignArms(rawBodies.get(`${host.kind}/${host.name}`) ?? '', onKey)
+        const on = readBuild(host, onKey) ?? ''
+        const off = readBuild(host, offKey) ?? ''
+        expect(lines.some(line => line.design), `${label}: a design arm`).toBe(true)
+        expect(comparable(host, on), `${label}: the design-on build`).toBe(withoutFirstBlock(lines.map(line => line.text).join('\n')))
+        expect(comparable(host, off), `${label}: the design-on build less its design arms`)
+          .toBe(withoutFirstBlock(lines.filter(line => !line.design).map(line => line.text).join('\n')))
+        expect(frontmatterOf(off), `${label}: frontmatter`).toBe(frontmatterOf(on))
+      }
+    }
+  })
+
+  it('keeps every prompt without a design arm byte-identical when design turns off, for every state of the other switches', () => {
+    const unarmed = hosts.filter(host => !host.axes.design)
+    expect(unarmed.length).toBeGreaterThan(0)
+    const changed = unarmed.flatMap(host => designPairs(host)
+      .filter(([onKey, offKey]) => readBuild(host, onKey) === null || readBuild(host, offKey) !== readBuild(host, onKey))
+      .map(([onKey, offKey]) => `${host.kind}/${host.name} ${onKey} -> ${offKey}`))
+    expect(changed).toEqual([])
   })
 })
