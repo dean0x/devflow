@@ -12,6 +12,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { stripAnsi } from '../src/hud/colors.js';
 import {
+  agentsCommand,
   validateSetArgs,
   applySetMapping,
   buildListRows,
@@ -21,7 +22,7 @@ import {
   mergeTuiRowsIntoMapping,
   type ListRow,
 } from '../src/cli/commands/agents.js';
-import { buildModelCycle } from '../src/cli/agents-view/index.js';
+import { buildModelCycle, buildRow } from '../src/cli/agents-view/index.js';
 import {
   EFFORT_LEVELS,
   type AgentMappingFile,
@@ -29,7 +30,8 @@ import {
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
 import * as modelDiscovery from '../src/core/model-discovery.js';
 import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
-import { MAX_TTL_MS } from '../src/core/cache.js';
+import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
+import * as terminal from '../src/cli/agents-view/terminal.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
 
 // ---------------------------------------------------------------------------
@@ -391,6 +393,40 @@ describe('buildListRows', () => {
 // selectCatalog — proxy-off catalog source wiring
 // ---------------------------------------------------------------------------
 
+it('passes only enabled provider choices from the cached catalog to the TUI', async () => {
+  const devflowDir = path.join(os.homedir(), '.devflow');
+  const cacheDir = modelCacheDir(devflowDir);
+  const catalog = {
+    schemaVersion: 1, kind: 'models',
+    models: ['codex', 'kimi', 'gemini'].map(provider => ({
+      id: `${provider}-test`, provider, aliases: [], routable: true, retired: false,
+    })),
+    cursor: { qualifier: 'cursor:', basePool: ['auto'] },
+  };
+  await fs.mkdir(cacheDir, { recursive: true });
+  await fs.writeFile(path.join(cacheDir, 'external-models-v1-tui.json'), JSON.stringify({
+    data: JSON.stringify(catalog), timestamp: Date.now(), ttl: MAX_TTL_MS,
+  }));
+  await fs.writeFile(path.join(devflowDir, 'proxy-routing.json'), JSON.stringify({
+    providers: { gemini: {}, cursor: { allowPaidModels: true } },
+  }));
+  const runTui = vi.spyOn(terminal, 'runAgentsTui').mockImplementation(async state => ({ action: 'cancel', state }));
+  const streams = [process.stdin, process.stdout];
+  const tty = streams.map(stream => stream.isTTY);
+  try {
+    streams.forEach(stream => Object.defineProperty(stream, 'isTTY', { value: true, configurable: true }));
+    await agentsCommand.parseAsync([], { from: 'user' });
+
+    expect(runTui).toHaveBeenCalledOnce();
+    expect(runTui.mock.calls[0]?.[0].modelCycle).toEqual([
+      'default', ...CLAUDE_MODEL_ALIASES, 'codex-test', 'gemini-test', 'cursor:auto',
+    ]);
+  } finally {
+    streams.forEach((stream, i) => Object.defineProperty(stream, 'isTTY', { value: tty[i], configurable: true }));
+    runTui.mockRestore();
+  }
+});
+
 describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:false}', () => {
   // Raw JSON that parseModelsJson accepts: schemaVersion=1, kind="models",
   // one routable non-retired codex model with a short alias.
@@ -441,7 +477,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     // Fix 1: cycle uses pickerNames(catalog.models) — aliases only.
     // 'gpt-test-1' has alias 'test1', so 'test1' appears; 'gpt-test-1' does NOT.
     const catalog = selectCatalog(false, cacheDir);
-    const cycle = buildModelCycle(catalog);
+    const cycle = buildModelCycle(catalog, new Set(['codex']));
     expect(cycle).toContain('test1');
     // gpt-test-1 is NOT in the cycle — it has an alias 'test1' that takes its slot
     expect(cycle).not.toContain('gpt-test-1');
@@ -655,6 +691,17 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
     expect(result.agents['code']).toEqual({ model: 'opus' });
     // Unrelated entries (reviewer) must also be untouched
     expect(result.agents['review']).toEqual({ model: 'sol' });
+  });
+
+  it.each([true, false])('preserves the saved Cursor row with proxy enabled = %s', proxyEnabled => {
+    const savedModel = 'cursor:paid';
+    const mapping: AgentMappingFile = { version: 1, agents: { code: { model: savedModel, effort: 'high' } } };
+    const row = buildRow({
+      name: 'code', shippedDefault: 'sonnet', savedModel, savedEffort: 'high',
+      modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], proxyEnabled, installed: true, inRegistry: true,
+    });
+
+    expect(JSON.stringify(mergeTuiRowsIntoMapping([row], mapping))).toBe(JSON.stringify(mapping));
   });
 
   it('dirty model row writes the new model', () => {

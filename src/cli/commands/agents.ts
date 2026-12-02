@@ -56,7 +56,7 @@ import {
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { isProxyEnabled, readRoutingProviders } from '../../core/proxy-state.js';
-import { isPaidModelName, parseQualifiedModel, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
+import { isPaidModelName, parseQualifiedModel, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 import { getAllAgentNames } from '../../core/plugins.js';
 import {
   getClaudeDirectory,
@@ -486,10 +486,11 @@ async function buildTuiState(
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>,
   proxyEnabled: boolean,
   catalog: ExternalModelCatalog,
+  enabledProviders: ReadonlySet<RoutingProviderId>,
   installDir: string,
 ): Promise<AgentsViewState> {
   // Build the cycle and picker-name map once — shared across all rows and all keypresses.
-  const modelCycle = buildModelCycle(catalog);
+  const modelCycle = buildModelCycle(catalog, enabledProviders);
   const pickerNameMap = buildPickerNameMap(catalog);
 
   // Foundation B: one readdir for install state of all agents.
@@ -911,12 +912,14 @@ export const agentsCommand = new Command('agents')
       }
     }
 
+    const { enabled: enabledProviders } = await readRoutingProviders(devflowDir);
     const tuiState = await buildTuiState(
       agentNames,
       mapping,
       shippedDefaults,
       proxyEnabled,
       catalog,
+      enabledProviders,
       installDir,
     );
 

@@ -4,11 +4,9 @@
  * CLI-layer view module; consumes src/core/ imports only.
  * Pure functions only — no process.exit(), no I/O.
  *
- * Model cycle (proxy ON):  default → haiku → sonnet → opus → fable →
- *                          <picker names in registry order> → default
- *                          Picker names: all aliases for each model; canonical id iff
- *                          the model has no aliases (zero-maintenance, catalog-driven).
- * Model cycle (proxy OFF): default → haiku → sonnet → opus → fable → default
+ * Model cycle: default → Claude aliases → enabled provider choices → default.
+ * Catalog rows offer aliases, or the canonical id if there are no aliases.
+ * Cursor offers only qualified ids from the catalog's base pool.
  * Effort cycle:            default → low → medium → high → xhigh → max → inherit → default
  * Worker rows (D-WORKER-AGENTS) cycle only what a worker accepts: the model
  * cycle is default and the Claude aliases, the effort cycle has no inherit.
@@ -46,6 +44,7 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { type ExternalModel, type ExternalModelCatalog } from '../../core/model-discovery.js';
+import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -74,9 +73,8 @@ export interface AgentRow {
   readonly dormantModel: string | null;
   /**
    * Non-null only when: proxy is on AND the saved model is absent from the
-   * main modelCycle (e.g. a retired canonical id). The per-row effective
-   * cycle is always [...modelCycle, offCyclePin] so the pin stays reachable
-   * after a full forward+backward navigation. Render shows '(unavailable)'.
+   * main modelCycle (e.g. a retired canonical id). The pin stays reachable
+   * as the last choice on this row only.
    */
   readonly offCyclePin: string | null;
   /** True when the agent's .md file is present in the install directory. */
@@ -104,7 +102,7 @@ export interface AgentsViewState {
   /**
    * Prebuilt flat cycle for all rows: ['default', ...claude, ...external].
    * Built once in buildTuiState; never reallocated per keypress (AC-P6).
-   * Per-row effective cycle may splice in offCyclePin when non-null.
+   * A non-null offCyclePin adds a final choice on its row only.
    */
   readonly modelCycle: readonly string[];
 }
@@ -189,31 +187,29 @@ export function buildPickerNameMap(
 }
 
 /**
- * Build the model cycle from a discovered catalog.
- * Exported so agents.ts can call it once and store the result in state.
- *
- * Cycle order (catalog known):
- *   default → haiku → sonnet → opus → fable →
- *   <picker names in registry order> → (wraps)
- *
- * Picker names are alias-only (canonical id only when no aliases exist),
- * produced by pickerNames(). catalog.selectableNames is NOT used here —
- * it is the --set validation allowlist, not the TUI picker subset.
- *
- * Cycle order (catalog unknown):
- *   default → haiku → sonnet → opus → fable → (wraps)
- *
- * Dormancy (proxy off + GPT model saved) does not shrink the cycle — external
- * models remain selectable so users can inspect and change dormant mappings.
- * The catalog itself controls what is in the cycle; see selectCatalog() in
- * agents.ts for how the proxy-off path supplies the cache-based catalog.
+ * Build one flat cycle at startup. After the Claude aliases, follow provider
+ * table order and preserve registry order within each provider. The proxy can
+ * be off: the cache still supplies choices for mappings saved before enable.
  */
 export function buildModelCycle(
   catalog: ExternalModelCatalog,
+  enabled: ReadonlySet<RoutingProviderId>,
 ): readonly string[] {
-  const base: readonly string[] = ['default', ...CLAUDE_MODEL_ALIASES];
-  if (!catalog.known) return base;
-  return [...base, ...pickerNames(catalog.models)];
+  const cycle: string[] = ['default', ...CLAUDE_MODEL_ALIASES];
+  if (!catalog.known) return cycle;
+
+  for (const provider of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
+    if (!enabled.has(provider)) continue;
+    const policy = ROUTING_PROVIDERS[provider];
+    if (policy.catalog === 'rows') {
+      for (const name of pickerNames(catalog.models.filter(model => model.provider === provider))) {
+        cycle.push(name);
+      }
+    } else if (policy.catalog === 'pool' && catalog.cursorPool !== null) {
+      for (const id of catalog.cursorPool) cycle.push(`${policy.qualifier}${id}`);
+    }
+  }
+  return cycle;
 }
 
 /**
@@ -231,16 +227,19 @@ export const EFFORT_CYCLE: readonly string[] = ['default', ...EFFORT_LEVELS, EFF
 const WORKER_MODEL_CYCLE: readonly string[] = ['default', ...CLAUDE_MODEL_ALIASES];
 const WORKER_EFFORT_CYCLE: readonly string[] = ['default', ...EFFORT_LEVELS];
 
-export function cycleNext(cycle: readonly string[], current: string): string {
+// Treat the off-cycle pin as a final stop without copying the cycle.
+export function cycleNext(cycle: readonly string[], current: string, pin: string | null = null): string {
   const idx = cycle.indexOf(current);
   if (idx === -1) return cycle[0];
-  return cycle[(idx + 1) % cycle.length];
+  return cycle[idx + 1] ?? pin ?? cycle[0];
 }
 
-export function cyclePrev(cycle: readonly string[], current: string): string {
+export function cyclePrev(cycle: readonly string[], current: string, pin: string | null = null): string {
   const idx = cycle.indexOf(current);
-  if (idx === -1) return cycle[cycle.length - 1];
-  return cycle[(idx - 1 + cycle.length) % cycle.length];
+  if (idx > 0) return cycle[idx - 1];
+  const last = cycle[cycle.length - 1];
+  if (current === pin) return last;
+  return pin ?? last;
 }
 
 /**
@@ -357,10 +356,8 @@ function replaceRow(
 /**
  * Return a new AgentRow with the named field cycled one step in the given direction.
  *
- * Model cycle uses the prebuilt state.modelCycle (no allocation per call for normal
- * rows). Off-cycle pin recovery: if row.offCyclePin is non-null, the effective cycle
- * for this row is [...modelCycle, offCyclePin], keeping the retired model reachable
- * after a full forward+backward navigation (AC-F4).
+ * Reuse the prebuilt cycle. The saved off-cycle pin stays reachable on its
+ * row without a second cycle array (AC-F4, AC-P6).
  *
  * Pure: no I/O, no side effects.
  */
@@ -373,20 +370,10 @@ function cycleField(
   if (field === 'model') {
     // A worker row cycles its own Claude-only stops, not the catalog cycle.
     const baseCycle = row.worker ? WORKER_MODEL_CYCLE : modelCycle;
-    // Build effective cycle: splice off-cycle pin at the end if present.
-    // This is the ≤ 1 array allocation case (AC-P6): only allocates when offCyclePin != null.
-    const effectiveCycle: readonly string[] =
-      row.offCyclePin !== null && isOffCycle(baseCycle, row.offCyclePin)
-        ? [...baseCycle, row.offCyclePin]
-        : baseCycle;
-
-    // cycleNext/cyclePrev handle the case where configuredModel is not in effectiveCycle
-    // by falling back to cycle[0] / cycle[last]. This is correct for the off-cycle case
-    // where configuredModel IS in effectiveCycle (we splice it in above).
     const next =
       dir === 'forward'
-        ? cycleNext(effectiveCycle, row.configuredModel)
-        : cyclePrev(effectiveCycle, row.configuredModel);
+        ? cycleNext(baseCycle, row.configuredModel, row.offCyclePin)
+        : cyclePrev(baseCycle, row.configuredModel, row.offCyclePin);
     return { ...row, configuredModel: next };
   } else {
     const effortCycle = row.worker ? WORKER_EFFORT_CYCLE : EFFORT_CYCLE;
