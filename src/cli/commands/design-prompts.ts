@@ -3,39 +3,42 @@
  *
  * The UI design check is opt-in and off by default, like the behavior rule, so the wizard
  * asks one two-action question (No is the default on a fresh machine) and nothing else.
- * The step lives in the Advanced path only: the Recommended path and every non-TTY path
- * carry the seeded value unchanged (off on a fresh machine and after --reset, the recorded
- * value on re-init) and take `--design` / `--no-design` as overrides.
+ * The step runs on both wizard paths through the shared gate table, like the compliance and
+ * gate-level steps: Advanced always asks, Recommended asks only when the Setup-mode prompt
+ * ran. `--recommended`, every non-TTY path and `--design` / `--no-design` never ask; the
+ * first two carry the seeded value unchanged (off on a fresh machine and after --reset, the
+ * recorded value on re-init) and the flags replace it.
  *
  * CLI-layer module over the shared prompt-IO seam (prompt-io.ts): the gate is a pure
- * predicate, all I/O goes through the injected `WizardPromptIO`, and runDesignStep never
- * calls process.exit() or throws — the caller owns the cancel idiom.
+ * predicate, all I/O goes through the injected `WizardPromptIO`, and neither runDesignStep
+ * nor resolveDesignForInit calls process.exit() or throws — the caller owns the cancel idiom.
  */
-import { clackNote, clackSelect, type WizardPromptIO } from './prompt-io.js';
+import {
+  clackNote,
+  clackSelect,
+  shouldRunPromptedWizardStep,
+  type WizardPromptIO,
+} from './prompt-io.js';
 
 // ── Gate predicate ─────────────────────────────────────────────────────────────
 
 /**
  * Whether the design check wizard step should run.
  *
- * Gate table:
+ * The gate table, keyed on modePromptShown and never on the mode name, is
+ * `shouldRunPromptedWizardStep` in prompt-io.ts: the one authority for both wizard paths,
+ * which reach it through resolveDesignForInit. `--design` / `--no-design` is the CLI
+ * override that suppresses the step on every path.
  *
- *   --design / --no-design passed   → no (the flag wins)
- *   no interactive terminal         → no (promptless contract preserved)
- *   Recommended path                → no (the seeded value is kept)
- *   Advanced path                   → yes
- *
- * Pure predicate — no side effects, fully testable without a TTY. The mode is an input,
- * not the call site's position, so the Recommended row stays reachable in tests.
+ * Pure predicate — no side effects, fully testable without a TTY.
  */
 export function shouldRunDesignStep(input: {
   mode: 'recommended' | 'advanced';
+  modePromptShown: boolean;
   isTTY: boolean;
   hasCliOverride: boolean;
 }): boolean {
-  if (input.hasCliOverride) return false;
-  if (!input.isTTY) return false;
-  return input.mode === 'advanced';
+  return shouldRunPromptedWizardStep(input);
 }
 
 // ── DI seam ────────────────────────────────────────────────────────────────────
@@ -102,4 +105,29 @@ export async function runDesignStep(opts: {
         enabled: false,
         messages: [{ level: 'info', text: 'UI design check: disabled — enable later with devflow design --enable' }],
       };
+}
+
+// ── Init decision ──────────────────────────────────────────────────────────────
+
+/**
+ * Decide the design switch for one init wizard path.
+ *
+ * Precedence: --design / --no-design > wizard answer > the seed (on only for a stored
+ * `true`; off on a fresh install and after --reset). Both wizard paths call this with their
+ * own `mode`; they share one gate, one prompt adapter and this one precedence site, so the
+ * paths cannot drift. `messages` is empty when no prompt ran.
+ */
+export async function resolveDesignForInit(opts: {
+  cliDesign: boolean | undefined;
+  seed: boolean;
+  mode: 'recommended' | 'advanced';
+  modePromptShown: boolean;
+  isTTY: boolean;
+  prompts: WizardPromptIO;
+}): Promise<DesignStepOutcome> {
+  const { cliDesign, seed, mode, modePromptShown, isTTY, prompts } = opts;
+  if (shouldRunDesignStep({ mode, modePromptShown, isTTY, hasCliOverride: cliDesign !== undefined })) {
+    return runDesignStep({ seed, prompts });
+  }
+  return { kind: 'resolved', enabled: cliDesign ?? seed, messages: [] };
 }

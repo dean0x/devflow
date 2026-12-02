@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **UI design check: designs made in Claude.** With the check on, `/implement` accepts a claude.ai artifact link that you type, in the command or earlier in the conversation. The main session downloads your own artifact or Claude Design canvas into a git-ignored `.devflow/design/` folder for Evaluate and removes it at the end of the run. `devflow init --design` / `--no-design` and an Advanced wizard step now set the check; it stays off by default.
+- **UI design check: designs made in Claude.** With the check on, `/implement` accepts a claude.ai artifact link that you type, in the command or earlier in the conversation. The main session downloads your own artifact or Claude Design canvas into a git-ignored `.devflow/design/` folder for Evaluate and removes it at the end of the run. `devflow init --design` / `--no-design` and a wizard step now set the check. The wizard asks in Advanced setup and when you pick Recommended at the Setup-mode prompt; `--recommended` and runs without a terminal keep the recorded value. It stays off by default.
 
 ---
 

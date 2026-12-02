@@ -57,7 +57,7 @@ export interface WizardPromptIO {
  *
  * A step that wires only the Recommended path is dead on every re-init, because re-init
  * is Advanced-only by construction, so each step calls this predicate from both paths.
- * The gate-level step delegates here. The attribution step is Advanced-only by design
+ * The gate-level and design steps delegate here. The attribution step is Advanced-only by design
  * and does not use this table.
  *
  * Pure predicate — no side effects, fully testable without a TTY.

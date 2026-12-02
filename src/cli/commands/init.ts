@@ -75,7 +75,7 @@ import {
 } from './compliance-prompts.js';
 import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
-import { shouldRunDesignStep, runDesignStep, buildClackDesignPrompts } from './design-prompts.js';
+import { resolveDesignForInit, buildClackDesignPrompts } from './design-prompts.js';
 import {
   applyTrackerSentinel,
   effectiveTrackerServers,
@@ -1437,8 +1437,9 @@ export const initCommand = new Command('init')
     // is the only command that changes the value; `init --reset` turns it back on.
     const tddEnabled = seed.features.tdd;
     // design: opt-in like behavior. Fresh installs and --reset → false (FEATURE_DEFAULTS.design);
-    // re-inits and the Recommended path keep the prior manifest value; only --design/--no-design
-    // and the Advanced wizard change it.
+    // re-inits keep the prior manifest value. Each wizard path assigns the value `runDesignStepAt`
+    // settles (--design/--no-design, then the wizard answer, then this seed); --recommended and
+    // the non-TTY fallback never prompt, so they keep it.
     let designEnabled = seed.features.design;
     // compliance: manifest-group (like proxy); seed from prior manifest value.
     // CLI override applied below in both Recommended and Advanced paths.
@@ -1553,6 +1554,39 @@ export const initCommand = new Command('init')
       return { level: outcome.level, carried: outcome.carried };
     };
 
+    /**
+     * Decide the design switch for one wizard path: --design/--no-design, else the wizard step
+     * (gated on modePromptShown), else the seed. resolveDesignForInit is the only precedence
+     * site, and both paths seed the prompt from the same value.
+     *
+     * emitMessages=false on Recommended, whose summary note prints the `UI design check:` row;
+     * Advanced has no summary recap, so the step's own outcome line is its surface there.
+     */
+    const runDesignStepAt = async (
+      mode: 'recommended' | 'advanced',
+      emitMessages: boolean,
+    ): Promise<boolean> => {
+      const outcome = await resolveDesignForInit({
+        cliDesign: options.design,
+        seed: seed.features.design,
+        mode,
+        modePromptShown,
+        isTTY: process.stdin.isTTY,
+        prompts: buildClackDesignPrompts(),
+      });
+      if (outcome.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      if (emitMessages) {
+        for (const msg of outcome.messages) {
+          if (msg.level === 'success') p.log.success(msg.text);
+          else p.log.info(msg.text);
+        }
+      }
+      return outcome.enabled;
+    };
+
     // Safe-delete detection (both paths need this)
     const platform = detectPlatform();
     const shell = detectShell();
@@ -1562,6 +1596,10 @@ export const initCommand = new Command('init')
 
     if (useRecommended) {
       // ── Recommended path ──
+
+      // UI design check — same gate as compliance, tracker and gate level, and asked before
+      // them, as on the Advanced path. --recommended and !isTTY keep the seeded value.
+      designEnabled = await runDesignStepAt('recommended', false);
 
       // B4: compliance wizard step — runs only when the Setup-mode prompt actually ran
       // (modePromptShown=true), preserving the promptless contracts of --recommended and !isTTY.
@@ -1618,7 +1656,7 @@ export const initCommand = new Command('init')
         rules: options.rules,
         proxy: options.proxy,
         behavior: options.behavior,
-        design: options.design,
+        // design is not passed: runDesignStepAt above already settled it.
         compliance: cliComplianceOverride ?? wizardCompliance,
         // Precedence: cliOverride ?? wizardResult ?? seed (applyCliToggles supplies the seed arm).
         tracker: cliTrackerOverride ?? wizardTracker,
@@ -1631,7 +1669,6 @@ export const initCommand = new Command('init')
       rulesEnabled = effectiveFeatures.rules;
       proxyEnabled = effectiveFeatures.proxy;
       behaviorEnabled = effectiveFeatures.behavior;
-      designEnabled = effectiveFeatures.design;
       complianceEnabled = effectiveFeatures.compliance.enabled;
       complianceFrameworks = effectiveFeatures.compliance.frameworks;
       trackerProvider = effectiveFeatures.tracker.provider;
@@ -1852,29 +1889,9 @@ export const initCommand = new Command('init')
         behaviorEnabled = options.behavior;
       }
 
-      // UI design check (Advanced-only; opt-in, default OFF). A skipped gate leaves the seeded
-      // value, which --design/--no-design replace.
-      if (shouldRunDesignStep({
-        mode: useRecommended ? 'recommended' : 'advanced',
-        isTTY: process.stdin.isTTY,
-        hasCliOverride: options.design !== undefined,
-      })) {
-        const designStep = await runDesignStep({
-          seed: designEnabled,
-          prompts: buildClackDesignPrompts(),
-        });
-        if (designStep.kind === 'cancelled') {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        designEnabled = designStep.enabled;
-        for (const msg of designStep.messages) {
-          if (msg.level === 'success') p.log.success(msg.text);
-          else p.log.info(msg.text);
-        }
-      } else if (options.design !== undefined) {
-        designEnabled = options.design;
-      }
+      // UI design check (opt-in, default OFF) — same gate as the Recommended path; re-init
+      // lands here.
+      designEnabled = await runDesignStepAt('advanced', true);
 
       // External model routing (Advanced-only; default OFF; never part of Recommended)
       if (options.proxy !== undefined) {
