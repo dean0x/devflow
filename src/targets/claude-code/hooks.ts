@@ -48,7 +48,7 @@ export function runHookCommand(devflowDir: string, marker: string): string {
  */
 export function endsWithAny(suffixes: readonly string[]): HookPredicate {
   return (hook) => {
-    const raw = hook?.command;
+    const raw = (hook as { command?: unknown }).command;
     if (typeof raw !== 'string') return false;
     const command = raw.trim().replace(/\\/g, '/');
     return suffixes.some((suffix) => command.endsWith(suffix));

@@ -409,6 +409,8 @@ export interface ProxyPreflightDeps {
   httpGet: (url: string, timeoutMs: number) => Promise<Result<string, string>>;
   /** Read settings.json content; throws on I/O error. */
   readSettingsJson: () => Promise<string>;
+  /** For enable only: check that settings can accept the env and hook writes. */
+  validateSettingsShape?: (settings: unknown) => boolean;
   /**
    * Spawn `node <binPath> doctor` with the given env; append stdout+stderr to logFile.
    * Resolves with the exit code (1 on timeout).
@@ -429,6 +431,8 @@ export interface PreflightResult {
   /** True when the port is already hosting our relay — skip spawn, adopt. */
   adopted: boolean;
 }
+
+const MALFORMED_ENABLE_SETTINGS = 'settings.json is malformed — fix it before enabling the proxy';
 
 /**
  * Preflight check ④ — settings.json readable and parseable, no foreign
@@ -454,13 +458,25 @@ async function checkSettingsEnv(
     return Err('Could not read settings.json — check file permissions');
   }
 
-  const parsed = parseProxySettings(settingsJson, 'enabling');
-  if (!parsed.ok) return parsed;
-  const gateway = checkProxyGateway(parsed.value, port);
-  if (!gateway.ok) return gateway;
+  let parsedSettings: Record<string, unknown>;
+  try {
+    parsedSettings = JSON.parse(settingsJson) as Record<string, unknown>;
+  } catch {
+    return Err(MALFORMED_ENABLE_SETTINGS);
+  }
+
+  if (deps.validateSettingsShape && !deps.validateSettingsShape(parsedSettings)) {
+    return Err(MALFORMED_ENABLE_SETTINGS);
+  }
+
+  if (readProxyEnvState(settingsJson, port) === 'foreign') {
+    return Err(
+      'An existing ANTHROPIC_BASE_URL in settings.json points to a different gateway — Devflow will not overwrite it',
+    );
+  }
 
   // API key warning (non-fatal)
-  const envBlock = parsed.value.env;
+  const envBlock = parsedSettings.env;
   if (
     typeof envBlock === 'object' &&
     envBlock !== null &&
@@ -1025,20 +1041,11 @@ function isSettingsObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseProxySettings(content: string, action: 'enabling' | 'disabling'): Result<Settings, string> {
-  const malformed = `settings.json is malformed — fix it before ${action} the proxy`;
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (!isSettingsObject(parsed)) return Err(malformed);
-    if (action === 'enabling') {
-      // JSON arrays do not retain named properties when written back to disk.
-      if (parsed.env !== undefined && !isSettingsObject(parsed.env)) return Err(malformed);
-      if (parsed.hooks !== undefined && !isSettingsObject(parsed.hooks)) return Err(malformed);
-    }
-    return Ok(parsed as Settings);
-  } catch {
-    return Err(malformed);
-  }
+function hasEnableSettingsShape(value: unknown): value is Record<string, unknown> {
+  // JSON arrays do not retain named properties when written back to disk.
+  return isSettingsObject(value) &&
+    (value.env === undefined || isSettingsObject(value.env)) &&
+    (value.hooks === undefined || isSettingsObject(value.hooks));
 }
 
 function checkProxyGateway(settings: Settings, port: number): Result<void, string> {
@@ -1049,10 +1056,7 @@ function checkProxyGateway(settings: Settings, port: number): Result<void, strin
   return Ok(undefined);
 }
 
-async function readProxySettings(
-  settingsPath: string,
-  action: 'enabling' | 'disabling',
-): Promise<Result<Settings, string>> {
+async function readEnableSettings(settingsPath: string): Promise<Result<Settings, string>> {
   let content: string;
   try {
     content = await fs.readFile(settingsPath, 'utf-8');
@@ -1060,17 +1064,14 @@ async function readProxySettings(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return Ok({});
     return Err('Could not read settings.json — check file permissions');
   }
-  return parseProxySettings(content, action);
-}
 
-async function applyDisableSettingsPass(
-  settingsPath: string,
-  managedPort: number | undefined,
-): Promise<Result<void, string>> {
-  const settings = await readProxySettings(settingsPath, 'disabling');
-  if (!settings.ok) return settings;
-  if (!applyProxyTeardownToSettings(settings.value, managedPort)) return Ok(undefined);
-  return writeProxySettings(settingsPath, settings.value);
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (hasEnableSettingsShape(parsed)) return Ok(parsed);
+  } catch {
+    return Err(MALFORMED_ENABLE_SETTINGS);
+  }
+  return Err(MALFORMED_ENABLE_SETTINGS);
 }
 
 async function writeProxySettings(settingsPath: string, settings: Settings): Promise<Result<void, string>> {
@@ -1093,7 +1094,7 @@ async function applyEnableSettingsPass(
   devflowDir: string,
   port: number,
 ): Promise<Result<void, string>> {
-  const settings = await readProxySettings(settingsPath, 'enabling');
+  const settings = await readEnableSettings(settingsPath);
   if (!settings.ok) return settings;
   const gateway = checkProxyGateway(settings.value, port);
   if (!gateway.ok) return gateway;
@@ -1104,7 +1105,7 @@ async function applyEnableSettingsPass(
     addProxyHooks(settings.value, devflowDir);
     _applyProxyEnvToObject(settings.value, port);
   } catch {
-    return Err('settings.json is malformed — fix it before enabling the proxy');
+    return Err(MALFORMED_ENABLE_SETTINGS);
   }
   return writeProxySettings(settingsPath, settings.value);
 }
@@ -1721,7 +1722,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     codexAuthPath,
     configPath,
     logPath,
-    preflightDeps,
+    { ...preflightDeps, validateSettingsShape: hasEnableSettingsShape },
   );
   if (!preflightResult.ok) {
     s.stop(color.red('Preflight failed'));
@@ -1902,11 +1903,29 @@ async function runDisable(): Promise<void> {
   const managedPort = priorState?.port ?? DEFAULT_PROXY_PORT;
 
   // Step 1: Settings pass (removeProxyHooks + stripProxyEnv, single atomic write)
-  const settings = await applyDisableSettingsPass(settingsPath, proxyManaged ? managedPort : undefined);
-  if (!settings.ok) {
-    p.log.error(settings.error);
+  let settingsContent: string;
+  try {
+    settingsContent = await fs.readFile(settingsPath, 'utf-8');
+  } catch {
+    settingsContent = '{}';
+  }
+
+  let parsedSettings: Settings;
+  try {
+    parsedSettings = JSON.parse(settingsContent) as Settings;
+  } catch {
+    p.log.error('settings.json is malformed — fix it before disabling the proxy');
     process.exitCode = 1;
     return;
+  }
+
+  if (applyProxyTeardownToSettings(parsedSettings, proxyManaged ? managedPort : undefined)) {
+    const written = await writeProxySettings(settingsPath, parsedSettings);
+    if (!written.ok) {
+      p.log.error(written.error);
+      process.exitCode = 1;
+      return;
+    }
   }
 
   // Step 2: Write proxy.json enabled:false (keep port/binPath/configPath)
