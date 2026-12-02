@@ -12,7 +12,7 @@
  *   Invalid effort values are dropped with a warning.
  *
  * Dormancy semantics:
- *   A mapping entry whose model is an external GPT model (classified via
+ *   A mapping entry whose model is external (classified via
  *   isDormantExternalModel — the complement of isClaudeModelName) materializes
  *   into frontmatter ONLY when proxyEnabled=true. When the proxy is disabled,
  *   the entry stays saved but the SHIPPED DEFAULT model is applied instead.
@@ -31,6 +31,7 @@ import {
   rewriteAgentFrontmatter,
   readFrontmatterModel,
   readFrontmatterEffort,
+  isValidAgentModelName,
   isValidModelName,
 } from './agent-frontmatter.js';
 import { agentSourceDirs, type AgentSourceDirs } from './assets.js';
@@ -499,11 +500,9 @@ export async function readAgentMapping(
     const worker = isWorkerAgent(name);
 
     if (typeof raw.model === 'string') {
-      // Tighten to the same charset used by rewriteAgentFrontmatter.
-      // The effort field is enum-validated below; model must be equally strict.
-      // An invalid entry is dropped with a warning rather than silently
-      // persisting and permanently poisoning that agent on every reapply.
-      if (!isValidModelName(raw.model)) {
+      // Match the frontmatter grammar for agents. Keep workers on bare names.
+      const validateModelName = worker ? isValidModelName : isValidAgentModelName;
+      if (!validateModelName(raw.model)) {
         warn(`agent-models: invalid-model name for agent "${name}" — dropping entry`);
       } else {
         const workerCheck = worker ? validateWorkerValue('model', raw.model) : undefined;

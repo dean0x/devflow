@@ -19,6 +19,7 @@ import { join } from 'path';
 import { promises as fs } from 'fs';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { readFileBytes } from './read-file-bytes.js';
+import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Result type (local; matches codebase pattern of per-module definitions)
@@ -42,7 +43,7 @@ function Err<E>(error: E): Result<never, E> {
 
 /** Default port for the Devflow proxy. */
 export const DEFAULT_PROXY_PORT = 4141;
-const MAX_PROXY_STATE_BYTES = 1024 * 1024;
+const MAX_PROXY_FILE_BYTES = 1024 * 1024;
 
 /**
  * State persisted to ~/.devflow/proxy.json.
@@ -79,7 +80,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 export async function readProxyState(devflowDir: string): Promise<Result<ProxyState, string>> {
   const statePath = join(devflowDir, 'proxy.json');
-  const bytes = await readFileBytes(statePath, MAX_PROXY_STATE_BYTES);
+  const bytes = await readFileBytes(statePath, MAX_PROXY_FILE_BYTES);
   if (bytes === 'absent') {
     return Ok({ version: 1, enabled: false, port: DEFAULT_PROXY_PORT,
       binPath: null, configPath: null, resolvedAt: null, devflowVersion: null });
@@ -104,6 +105,45 @@ export async function readProxyState(devflowDir: string): Promise<Result<ProxySt
   } catch {
     return Err(PROXY_STATE_PARSE_ERROR);
   }
+}
+
+/**
+ * D-PROVIDER-OPT-IN: A provider with block activation needs its own object
+ * in the routing config. Do not check its contents or sign-in state.
+ * An unreadable or invalid config keeps only the always-on provider.
+ */
+export async function readRoutingProviders(devflowDir: string): Promise<{
+  enabled: ReadonlySet<RoutingProviderId>;
+  cursorAllowsPaid: boolean;
+}> {
+  const bytes = await readFileBytes(join(devflowDir, 'proxy-routing.json'), MAX_PROXY_FILE_BYTES);
+  let providers: Record<string, unknown> = {};
+  if (typeof bytes !== 'string') {
+    try {
+      const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      const config: unknown = JSON.parse(content);
+      if (isPlainObject(config) && Object.hasOwn(config, 'providers') && isPlainObject(config.providers)) {
+        providers = config.providers;
+      }
+    } catch {
+      // Invalid UTF-8 or JSON leaves all opt-in providers off.
+    }
+  }
+
+  const enabled = new Set<RoutingProviderId>();
+  let cursorAllowsPaid = false;
+  for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
+    const { activation } = ROUTING_PROVIDERS[id];
+    if (activation === 'always') enabled.add(id);
+    if (activation !== 'block' || !Object.hasOwn(providers, id)) continue;
+    const block = providers[id];
+    if (!isPlainObject(block)) continue;
+    enabled.add(id);
+    if (id === 'cursor') {
+      cursorAllowsPaid = Object.hasOwn(block, 'allowPaidModels') && block.allowPaidModels === true;
+    }
+  }
+  return { enabled, cursorAllowsPaid };
 }
 
 /**

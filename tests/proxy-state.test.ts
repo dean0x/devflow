@@ -22,6 +22,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   classifyProxyBaseUrl,
+  readRoutingProviders,
   readProxyState,
   writeProxyState,
   buildRoutingConfigJson,
@@ -116,6 +117,70 @@ describe('readProxyState — read and parse errors', () => {
       ok: false,
       error: 'Cannot parse the Devflow proxy state file.',
     });
+  });
+});
+
+describe('readRoutingProviders', () => {
+  const routingConfig = () => path.join(tmpDir, 'proxy-routing.json');
+  const defaults = { enabled: new Set(['codex']), cursorAllowsPaid: false };
+
+  it('defaults to Codex and does not create a missing config', async () => {
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual(defaults);
+    expect(await fs.readdir(tmpDir)).toEqual([]);
+  });
+
+  it('adds only admitted provider blocks and leaves the config bytes intact', async () => {
+    const content = JSON.stringify({
+      providers: {
+        cursor: { allowPaidModels: true }, kimi: {}, gemini: {}, codex: false,
+        anthropic: {}, together: {}, Cursor: {}, unknown: {},
+      },
+    });
+    await fs.writeFile(routingConfig(), content);
+
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual({
+      enabled: new Set(['codex', 'cursor', 'kimi', 'gemini']), cursorAllowsPaid: true,
+    });
+    expect(await fs.readFile(routingConfig(), 'utf-8')).toBe(content);
+  });
+
+  it.each([
+    ['null', null], ['an array', []], ['a boolean', false], ['a string', 'enabled'],
+  ] as const)('ignores a provider block with %s', async (_label, value) => {
+    await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor: value, kimi: {} } }));
+
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual({
+      enabled: new Set(['codex', 'kimi']), cursorAllowsPaid: false,
+    });
+  });
+
+  it.each([{}, { allowPaidModels: false }, { allowPaidModels: 'true' }])(
+    'enables Cursor without paid access for %j', async (cursor) => {
+      await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor } }));
+
+      expect(await readRoutingProviders(tmpDir)).toStrictEqual({
+        enabled: new Set(['codex', 'cursor']), cursorAllowsPaid: false,
+      });
+    },
+  );
+
+  it.each([
+    ['malformed JSON', '{"providers":{"cursor":{"allowPaidModels":true}}'],
+    ['a non-object root', '[{"providers":{"kimi":{}}}]'],
+    ['a non-object providers field', '{"providers":[{"kimi":{}}]}'],
+    ['no providers field', '{}'],
+    ['a file over the read limit', '{"providers":{"gemini":{}}}'.padEnd(1024 * 1024 + 1)],
+    ['malformed UTF-8', Buffer.concat([
+      Buffer.from('{"providers":{"kimi":{}},"note":"'), Buffer.from([0xff]), Buffer.from('"}'),
+    ])],
+  ] as const)('defaults to Codex for %s', async (_label, content) => {
+    await fs.writeFile(routingConfig(), content);
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual(defaults);
+  });
+
+  it('defaults to Codex when the config path is a directory', async () => {
+    await fs.mkdir(routingConfig());
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual(defaults);
   });
 });
 
