@@ -54,7 +54,12 @@ export interface FeatureSeed {
    * other switches. `devflow tdd --enable|--disable` is the only command that sets it.
    */
   tdd: boolean;
-  /** Opt-in design check. Init keeps the prior choice unless the user requests a reset. */
+  /**
+   * UI design check switch — seeded from the manifest, off by default: only a boolean `true`
+   * is on. `--design` / `--no-design` and the wizard step change it (`resolveDesignForInit`
+   * decides, never applyCliToggles); `--recommended` and non-TTY runs keep it, and `--reset`
+   * seeds the default (off).
+   */
   design: boolean;
   /**
    * Compliance feature seed — seeded from the manifest (manifest-group, like proxy).
@@ -434,8 +439,9 @@ export function resolveResetGatedInputs(
  *
  * The machine gate level is not a toggle: `resolveGateLevelForInit` (gate-level-prompts.ts)
  * is the one place that decides it (--gate-level, then the wizard answer, then the stored
- * value), and init holds that decision itself. The result carries the seed's raw value only
- * to stay a complete FeatureSeed.
+ * value), and init holds that decision itself. The design switch is not a toggle either:
+ * `resolveDesignForInit` (design-prompts.ts) decides it the same way. The result carries the
+ * seed's raw values only to stay a complete FeatureSeed.
  */
 export function applyCliToggles(
   base: FeatureSeed,

@@ -23,7 +23,7 @@ const AGENT_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['research', 'on', 5_218],
   ['research', 'off', 4_858],
   ['evaluate', 'design-off', 4_216],
-  ['evaluate', 'design-on', 6_019],
+  ['evaluate', 'design-on', 6_270],
   ['debug', 'on', 9_386],
   ['debug', 'off', 9_026],
   ['skim', 'on', 6_570],

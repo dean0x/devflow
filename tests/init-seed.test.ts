@@ -762,6 +762,22 @@ describe('behavior seeding', () => {
   });
 });
 
+// ── design (applyCliToggles) ─────────────────────────────────────────────────
+// --design / --no-design and the wizard answer are settled in resolveDesignForInit alone
+// (design-prompts.test.ts), so applyCliToggles carries the seeded value through untouched.
+
+describe('design toggles', () => {
+  it('applyCliToggles takes no design switch: init decides it in resolveDesignForInit alone', () => {
+    // `as never`: the toggles type has no design, so a second precedence rule cannot be named.
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: false }, { design: true } as never).design).toBe(false);
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, { design: false } as never).design).toBe(true);
+  });
+
+  it('applyCliToggles keeps the seeded design value while it applies other toggles', () => {
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, design: true }, { hud: false }).design).toBe(true);
+  });
+});
+
 // ── tdd seeding (resolveSeedFeatures + applyCliToggles) ───────────────────────
 
 describe('tdd seeding', () => {

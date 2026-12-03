@@ -5,7 +5,7 @@ description: "Use when changing curation, compliance, tdd or design prompt varia
 category: architecture
 directories: [src/targets/claude-code/curation-install.ts, src/targets/claude-code/language-stamp.ts, src/cli/commands/curation.ts, src/cli/commands/compliance.ts, src/cli/commands/design.ts, src/targets/claude-code/installer.ts, src/core/assets.ts, src/core/curation-variants.ts, src/core/feature-switch.ts, src/core/installed-variants.ts, src/targets/claude-code/reference-converge.ts, src/targets/claude-code/linked-folder.ts]
 created: 2026-10-10
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # Installer prompt variants and Language-focus Stamp
@@ -33,7 +33,7 @@ updated: 2026-12-01
 - **KB-INV-10** `convergeReferences` is the fourth converge of `convergeVariantAxes`: with compliance off it overlays from the compliance-off tree and removes the posting files by exact name; with compliance on it restores them. An absent compliance-off root is a failure that writes nothing and never falls back to the on references. Its failures and `stillPosting` files fold into `posting`, so a reference that may still post is `left` or `unknown`, never `clear`. `devflow compliance --enable` exits 1 with an error line when the references converge leaves failures, and still records compliance as on.
 
 - **KB-AP-10** Never let a machine with any axis off install an on file for a host that has an arm on that axis: `requireVariantFiles` takes the exact off file from the pure `requiredVariantFiles(switches, hosts)` and refuses before any write when it is missing, when the build manifest is absent or invalid, or when the copy's source list would take another file. The converge likewise never falls back to an on source for a host that needs an off file, and with design off a missing build manifest stops the prompt converge (`notRun`).
-- **KB-INV-11** Design is the fourth axis and is OPT-IN: only a boolean `true` in `features.design` is on, and an absent or malformed key reads off and is never healed. The `installedVariants` record reads an absent `design` key as off (and an absent `tdd` key as on), so a record from before an axis existed stays readable; an absent `curation` or `compliance` key makes the record unknown. `devflow design --enable|--disable|--status` writes the switch first (`writeMachineFeature`), then calls `applyVariantToggle` with axis `design`; init keeps the stored choice (`applyCliToggles` copies the seed value and has no design flag), and only `--reset` returns it to off.
+- **KB-INV-11** Design is the fourth axis and is OPT-IN: only a boolean `true` in `features.design` is on, and an absent or malformed key reads off and is never healed. The `installedVariants` record reads an absent `design` key as off (and an absent `tdd` key as on), so a record from before an axis existed stays readable; an absent `curation` or `compliance` key makes the record unknown. `devflow design --enable|--disable|--status` writes the switch first (`writeMachineFeature`), then calls `applyVariantToggle` with axis `design`; in init, `resolveDesignForInit` (`design-prompts.ts`) is the one precedence site, flag then wizard answer then the stored seed (`applyCliToggles` takes no design value; when the wizard asks is in the installer-shadowing-wizard-flags KB), and `--reset` returns the seed to off.
 - **KB-INV-12** A design host has only a `design:on` arm in source: `design:off` is a build error, and a design-off file keeps the base text and gives no separate off text. Evaluate (`src/assets/agents/evaluate.mds`) is an MDS generator host with design arms, so its installed copy follows the design switch like any other host.
 
 ## Overview
@@ -100,4 +100,5 @@ Three pieces carry it:
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — hub: accessors, hard-error policy, `InstallReport`, selection-scoped skill install
 - `.devflow/features/installer-shadowing-init-seed/KNOWLEDGE.md` — where init settles the curation switch and orders `reapplyAgentMapping` after the converge
 - `.devflow/features/installer-shadowing-uninstall/KNOWLEDGE.md` — the selective phase that re-stamps `/code-review`
+- `.devflow/features/installer-shadowing-wizard-flags/KNOWLEDGE.md` — when the init wizard asks the design question and how `--design` / `--no-design` interact with it
 - `.devflow/features/curation-capture-system/KNOWLEDGE.md` — the machine feature switch, narrow-only repository switches and the build-side variant splitter
