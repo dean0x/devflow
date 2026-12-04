@@ -5,16 +5,17 @@ import {
   isPaidModelName,
   isRoutingProviderId,
   parseQualifiedModel,
+  providerSetupLines,
 } from '../src/core/routing-providers.js';
 
 describe('routing provider table', () => {
-  it('defines the labels, activation, catalog source and paid class for every provider', () => {
+  it('defines the labels, activation, catalog source, paid class and sign-in command for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription' },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription' },
-      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription' },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool' },
-      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified' },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login' },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login' },
+      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy' },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login' },
+      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null },
     });
   });
 
@@ -24,6 +25,35 @@ describe('routing provider table', () => {
 
   it.each(['Cursor', 'anthropic', 'kimee', 'constructor', '__proto__'])('does not recognize %s', (id) => {
     expect(isRoutingProviderId(id)).toBe(false);
+  });
+});
+
+describe('provider setup lines', () => {
+  it('names every opt-in provider that is off, with its sign-in, block and relay restart', () => {
+    expect(providerSetupLines(new Set(['codex']))).toEqual([
+      'Providers off: Kimi, Gemini, Cursor. To turn one on:',
+      '1. Sign in: kimi login (Kimi), agy (Gemini), agent login (Cursor).',
+      '2. Add its block under "providers" in ~/.devflow/proxy-routing.json:',
+      '   "kimi": {}, "gemini": {}, "cursor": {}',
+      '3. Run devflow proxy --disable, then devflow proxy --enable.',
+    ]);
+  });
+
+  it('names only the providers that are still off', () => {
+    const lines = providerSetupLines(new Set(['codex', 'kimi', 'cursor']));
+
+    expect(lines[0]).toBe('Providers off: Gemini. To turn one on:');
+    expect(lines[1]).toBe('1. Sign in: agy (Gemini).');
+    expect(lines[3]).toBe('   "gemini": {}');
+  });
+
+  it('is empty when every opt-in provider is on, and never names Codex or Together', () => {
+    expect(providerSetupLines(new Set(['codex', 'kimi', 'gemini', 'cursor']))).toEqual([]);
+    expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Codex|Together|codex login/);
+  });
+
+  it('keeps every line within 78 columns, so the picker shows it whole at 80 columns', () => {
+    for (const line of providerSetupLines(new Set())) expect(line.length).toBeLessThanOrEqual(78);
   });
 });
 

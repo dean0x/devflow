@@ -7,7 +7,14 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { renderFrame, buildModelCycle, formatAgentName, FIXED_ROWS } from '../src/cli/agents-view/index.js';
+import {
+  renderFrame,
+  buildModelCycle,
+  computeViewportHeight,
+  formatAgentName,
+  FIXED_ROWS,
+} from '../src/cli/agents-view/index.js';
+import { providerSetupLines } from '../src/core/routing-providers.js';
 import { stripAnsi, yellow } from '../src/hud/colors.js';
 import type { AgentsViewState, AgentRow } from '../src/cli/agents-view/state.js';
 import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
@@ -60,6 +67,8 @@ function makeState(
     viewportHeight: 10,
     proxyEnabled,
     modelCycle,
+    modelProviders: new Map(),
+    providerHint: [],
     ...stateOverrides,
   };
 }
@@ -342,7 +351,75 @@ describe('proxy-off with dormant row', () => {
     const state = makeState({ proxyEnabled: false });
     const lines = renderStripped(state);
     const text = lines.join('\n');
-    expect(text).toContain('devflow proxy --enable');
+    expect(text).toContain('Run devflow proxy --enable to use external models.');
+    expect(text).not.toContain('GPT');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Provider hint and provider labels (D-PROVIDER-SETUP-HINT, D-PICKER-PROVIDER-LABEL)
+// ---------------------------------------------------------------------------
+
+describe('provider hint and labels', () => {
+  const OFF_HINT = providerSetupLines(new Set(['codex']));
+
+  it('prints each provider hint line under the footer', () => {
+    const lines = renderStripped(makeState({ providerHint: OFF_HINT }));
+
+    expect(lines.slice(-OFF_HINT.length)).toEqual(OFF_HINT.map(line => `  ${line}`));
+  });
+
+  it('prints no provider hint line when every provider is on', () => {
+    const lines = renderStripped(makeState({ providerHint: [] }));
+
+    expect(lines.join('\n')).not.toContain('Providers off');
+  });
+
+  it.each([80, 60])('keeps the provider hint within %i columns', (cols) => {
+    const lines = renderStripped(makeState({ proxyEnabled: false, providerHint: OFF_HINT }), { rows: 24, cols });
+
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(cols);
+  });
+
+  it('shrinks the viewport by the provider hint lines', () => {
+    expect(computeViewportHeight(24, 0)).toBe(24 - FIXED_ROWS);
+    expect(computeViewportHeight(24, OFF_HINT.length)).toBe(24 - FIXED_ROWS - OFF_HINT.length);
+    expect(computeViewportHeight(10, OFF_HINT.length)).toBe(1);
+  });
+
+  it('shows the provider label after a bare external model, on and off the cursor', () => {
+    const modelCycle = ['default', 'opus', 'k3', 'sol'];
+    const state = makeState({
+      modelCycle,
+      modelProviders: new Map([['k3', 'Kimi'], ['sol', 'Codex']]),
+      rows: [
+        makeRow({ name: 'code', configuredModel: 'k3', originalModel: 'k3' }),
+        makeRow({ name: 'debug', configuredModel: 'sol', originalModel: 'default' }),
+      ],
+      cursor: 1,
+    });
+    const text = renderStripped(state).join('\n');
+
+    expect(text).toContain('k3 (Kimi)');
+    expect(text).toContain('‹ sol (Codex) ● ›');
+  });
+
+  it('drops a label that does not fit whole, and never labels a Claude model', () => {
+    const longName = 'gemini-4-hydrogen-medium';
+    const state = makeState({
+      modelCycle: ['default', 'opus', longName],
+      modelProviders: new Map([[longName, 'Gemini']]),
+      rows: [
+        makeRow({ name: 'code', configuredModel: longName, originalModel: longName }),
+        makeRow({ name: 'debug', configuredModel: 'opus', originalModel: 'opus' }),
+      ],
+      cursor: 0,
+    });
+    const text = renderStripped(state).join('\n');
+
+    expect(text).toContain(longName);
+    expect(text).not.toContain('(Gem');
+    expect(text).not.toMatch(/opus \(/);
   });
 });
 

@@ -4,16 +4,18 @@
  * CLI-layer view module; zero fs/tty imports.
  * Pure function, no process.exit(), no I/O.
  *
- * Layout (fixed lines = 9, viewport = dims.rows - 9):
+ * Layout (fixed lines = 9 + H, viewport = dims.rows - 9 - H):
  *   1  Title "  Devflow Agents" + right "proxy: enabled|disabled"
  *   2  (blank)
  *   3  Column header "    AGENT  MODEL  EFFORT  STATE"
  *   4  Scroll-up indicator "  ↑ N more" (blank if none)
  *   5+ Viewport rows
- *  -3  Scroll-down indicator "  ↓ N more" (blank if none)
- *  -2  (blank)
- *  -1  Unsaved count "  N unsaved changes" (blank if 0)
- *   0  Keybinding footer
+ *      Scroll-down indicator "  ↓ N more" (blank if none)
+ *      (blank)
+ *      Unsaved count "  N unsaved changes" (blank if 0)
+ *      Keybinding footer
+ *      Proxy hint (blank while the proxy is on)
+ *      H provider hint lines (state.providerHint, none when every provider is on)
  *
  * Columns (chars) — total 80 ≤ 80:
  *   PREFIX  :  2  (cursor mark "❯ " or "  ")
@@ -70,9 +72,12 @@ const MIN_VIEWPORT = 1;
 // Viewport height (exported so terminal.ts and agents.ts share one definition)
 // ---------------------------------------------------------------------------
 
-/** Return the number of data rows the terminal can display given its height. */
-export function computeViewportHeight(termRows: number): number {
-  return Math.max(MIN_VIEWPORT, termRows - FIXED_ROWS);
+/**
+ * Return the number of data rows the terminal can display given its height
+ * and the number of provider hint lines under the footer.
+ */
+export function computeViewportHeight(termRows: number, hintRows: number): number {
+  return Math.max(MIN_VIEWPORT, termRows - FIXED_ROWS - hintRows);
 }
 
 const COL_AGENT = 12;
@@ -149,6 +154,18 @@ interface RenderModelCellOptions {
   readonly isActive: boolean;
   readonly maxWidth: number;
   readonly modelCycle: readonly string[];
+  readonly modelProviders: ReadonlyMap<string, string>;
+}
+
+/**
+ * D-PICKER-PROVIDER-LABEL: Add the provider label after a bare external name,
+ * but only when the whole label fits in `room`. A clipped label would mislead,
+ * so a long name shows without one.
+ */
+function withProviderLabel(value: string, label: string | undefined, room: number): string {
+  if (label === undefined) return value;
+  const labelled = `${value} ${dim(`(${label})`)}`;
+  return stripAnsi(labelled).length <= room ? labelled : value;
 }
 
 /**
@@ -157,7 +174,8 @@ interface RenderModelCellOptions {
  * Three branches:
  *   1. configuredModel === 'default' → "default (shippedDefault)" [+ dormant hint]
  *   2. off-cycle bare agent name → "model (unavailable)"
- *   3. in-cycle name, qualified name or worker model → name without a hint
+ *   3. in-cycle name, qualified name or worker model → name, with the
+ *      provider label for a bare external name (D-PICKER-PROVIDER-LABEL)
  *
  * Dormant model: proxy off, saved external model → "default (hint) model saved".
  */
@@ -167,6 +185,7 @@ function renderModelCell({
   isActive,
   maxWidth,
   modelCycle,
+  modelProviders,
 }: RenderModelCellOptions): string {
   const dirty = isDirtyModel(row);
 
@@ -192,7 +211,15 @@ function renderModelCell({
   ) {
     valueStr = `${safeConfiguredModel} (unavailable)`;
   } else {
-    valueStr = safeConfiguredModel;
+    // The narrowest wrapper of this cell: tight "‹value●›" or the "● " mark.
+    let wrapperWidth = 0;
+    if (isCursor && isActive) wrapperWidth = dirty ? 3 : 2;
+    else if (isCursor && dirty) wrapperWidth = 2;
+    valueStr = withProviderLabel(
+      safeConfiguredModel,
+      modelProviders.get(row.configuredModel),
+      maxWidth - wrapperWidth,
+    );
   }
 
   let cell: string;
@@ -291,6 +318,8 @@ export function renderFrame(
     viewportOffset,
     proxyEnabled,
     modelCycle,
+    modelProviders,
+    providerHint,
   } = state;
 
   // state.viewportHeight is the single owner — clamped to a MIN so tests that
@@ -365,6 +394,7 @@ export function renderFrame(
         isActive: isCursor && activeField === 'model',
         maxWidth: modelW,
         modelCycle,
+        modelProviders,
       }),
       modelW,
     );
@@ -411,8 +441,9 @@ export function renderFrame(
   const keybindingsText = '  ↑↓ agent   tab field   ←→/space cycle   d default   enter save   esc cancel';
   const keybindingsLine = dim(truncateVisible(keybindingsText, dims.cols));
   const proxyHintLine = !proxyEnabled
-    ? dim('  devflow proxy --enable to activate GPT models')
+    ? dim(truncateVisible('  Run devflow proxy --enable to use external models.', dims.cols))
     : '';
+  const providerHintLines = providerHint.map(line => dim(truncateVisible(`  ${line}`, dims.cols)));
 
   // ---------------------------------------------------------------------------
   // Assemble
@@ -429,6 +460,7 @@ export function renderFrame(
     unsavedLine,
     keybindingsLine,
     proxyHintLine,
+    ...providerHintLines,
   ];
 
   return out;

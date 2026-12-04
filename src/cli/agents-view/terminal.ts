@@ -59,7 +59,7 @@ export async function runAgentsTui(
     renderFrame,
     onResize: (state, dims) => ({
       ...state,
-      viewportHeight: computeViewportHeight(dims.rows),
+      viewportHeight: computeViewportHeight(dims.rows, state.providerHint.length),
     }),
     signalAction: 'cancel',
     continueIntent: 'none',

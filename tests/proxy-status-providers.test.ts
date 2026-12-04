@@ -1,0 +1,92 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import * as p from '@clack/prompts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { providerSetupLines, type RoutingProviderId } from '../src/core/routing-providers.js';
+import { makeManifest } from './helpers.js';
+
+vi.mock('net', async (importOriginal) => {
+  const net = await importOriginal<typeof import('node:net')>();
+  return {
+    ...net,
+    createConnection: () => {
+      const socket = new net.Socket();
+      queueMicrotask(() => socket.destroy(new Error('Fixture: port closed')));
+      return socket;
+    },
+  };
+});
+
+vi.mock('@clack/prompts', () => ({
+  intro: vi.fn(),
+  note: vi.fn(),
+  log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+  spinner: vi.fn(() => ({ start: vi.fn(), stop: vi.fn(), message: vi.fn() })),
+}));
+
+let home: string;
+let previousExitCode: typeof process.exitCode;
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  home = mkdtempSync(join(tmpdir(), 'proxy-status-providers-'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, '.claude'));
+  previousExitCode = process.exitCode;
+  process.exitCode = 0;
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  process.exitCode = previousExitCode;
+  rmSync(home, { recursive: true, force: true });
+});
+
+function seedFile(relative: string, contents: string) {
+  const file = join(home, relative);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, contents);
+}
+
+async function statusInfo(providers: Record<string, unknown> | null): Promise<string[]> {
+  seedFile('.devflow/manifest.json', JSON.stringify(makeManifest()));
+  if (providers !== null) seedFile('.devflow/proxy-routing.json', JSON.stringify({ port: 4141, providers }));
+  const { proxyCommand } = await import('../src/cli/commands/proxy.js');
+  await proxyCommand.parseAsync(['--status'], { from: 'user' });
+  return vi.mocked(p.log.info).mock.calls.map(([message]) => String(message));
+}
+
+function hint(enabled: readonly RoutingProviderId[]): string {
+  return providerSetupLines(new Set(enabled)).join('\n');
+}
+
+describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
+  it('names every opt-in provider and the steps when only Codex is on', async () => {
+    const info = await statusInfo({ codex: {} });
+
+    expect(info).toContain(hint(['codex']));
+    expect(hint(['codex'])).toContain('Run devflow proxy --disable, then devflow proxy --enable.');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('names the same providers when the routing config does not exist', async () => {
+    const info = await statusInfo(null);
+
+    expect(info).toContain(hint(['codex']));
+  });
+
+  it('names only the providers that are still off', async () => {
+    const info = await statusInfo({ codex: {}, kimi: {} });
+
+    expect(info).toContain(hint(['codex', 'kimi']));
+    expect(info.join('\n')).toContain('Providers off: Gemini, Cursor.');
+  });
+
+  it('prints no provider hint when every opt-in provider is on', async () => {
+    const info = await statusInfo({ codex: {}, kimi: {}, gemini: {}, cursor: {} });
+
+    expect(info.join('\n')).not.toContain('Providers off');
+  });
+});

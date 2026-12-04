@@ -4,7 +4,7 @@
  * CLI-layer module group.
  */
 
-export { reduce, buildRow, buildModelCycle, pickerNames, buildPickerNameMap, isDirtyModel, isDirtyEffort, persistedModelFor, persistedEffortFor, unsavedCount, isOffCycle, rowState } from './state.js';
+export { reduce, buildRow, buildModelCycle, buildModelProviderLabels, pickerNames, buildPickerNameMap, isDirtyModel, isDirtyEffort, persistedModelFor, persistedEffortFor, unsavedCount, isOffCycle, rowState } from './state.js';
 export { renderFrame, FIXED_ROWS, computeViewportHeight, formatAgentName } from './render.js';
 export type {
   AgentRow,

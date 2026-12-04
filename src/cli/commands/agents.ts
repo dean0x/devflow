@@ -55,7 +55,14 @@ import {
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { isProxyEnabled, readRoutingProviders } from '../../core/proxy-state.js';
-import { isPaidModelName, parseQualifiedModel, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import {
+  isPaidModelName,
+  parseQualifiedModel,
+  providerSetupLines,
+  RELAY_RESTART_STEP,
+  ROUTING_PROVIDERS,
+  type RoutingProviderId,
+} from '../../core/routing-providers.js';
 import { getAllAgentNames } from '../../core/plugins.js';
 import {
   getClaudeDirectory,
@@ -64,6 +71,7 @@ import {
 import {
   buildRow,
   buildModelCycle,
+  buildModelProviderLabels,
   buildPickerNameMap,
   computeViewportHeight,
   isDirtyModel,
@@ -215,7 +223,9 @@ function buildSetWarnings(
   const { label, activation } = ROUTING_PROVIDERS[provider];
   if (activation === 'block') {
     if (!routing.enabled.has(provider)) {
-      warnings.push(`${label} is not turned on. Add a providers.${provider} block to ~/.devflow/proxy-routing.json.`);
+      warnings.push(
+        `${label} is not turned on. Add a providers.${provider} block to ~/.devflow/proxy-routing.json. ${RELAY_RESTART_STEP}`,
+      );
     }
     warnings.push(`${label} sign-in is required. Sign in before you use the Devflow proxy with this model.`);
   }
@@ -488,8 +498,10 @@ async function buildTuiState(
   enabledProviders: ReadonlySet<RoutingProviderId>,
   installDir: string,
 ): Promise<AgentsViewState> {
-  // Build the cycle and picker-name map once — shared across all rows and all keypresses.
+  // Build the cycle, its labels and the picker-name map once — shared across all rows and all keypresses.
   const modelCycle = buildModelCycle(catalog, enabledProviders);
+  const modelProviders = buildModelProviderLabels(catalog, enabledProviders);
+  const providerHint = providerSetupLines(enabledProviders);
   const pickerNameMap = buildPickerNameMap(catalog);
 
   // Foundation B: one readdir for install state of all agents.
@@ -556,9 +568,11 @@ async function buildTuiState(
     cursor: 0,
     activeField: 'model',
     viewportOffset: 0,
-    viewportHeight: computeViewportHeight(process.stdout.rows ?? 24),
+    viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, providerHint.length),
     proxyEnabled,
     modelCycle,
+    modelProviders,
+    providerHint,
   };
 }
 

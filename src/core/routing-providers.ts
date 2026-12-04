@@ -4,17 +4,54 @@
  * stays in the table for parity but is never admitted.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription' },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription' },
-  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription' },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool' },
-  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified' },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login' },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login' },
+  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy' },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login' },
+  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null },
 } as const;
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 
 export function isRoutingProviderId(id: string): id is RoutingProviderId {
   return Object.hasOwn(ROUTING_PROVIDERS, id);
+}
+
+/** A provider that is on only when the routing config has its block. */
+type OptInProviderId = {
+  [K in RoutingProviderId]: (typeof ROUTING_PROVIDERS)[K]['activation'] extends 'block' ? K : never;
+}[RoutingProviderId];
+
+function isOptInProviderId(id: RoutingProviderId): id is OptInProviderId {
+  return ROUTING_PROVIDERS[id].activation === 'block';
+}
+
+/** The relay reads the routing config only at start, so a changed config needs a restart. */
+export const RELAY_RESTART_STEP = 'Run devflow proxy --disable, then devflow proxy --enable.';
+
+/**
+ * D-PROVIDER-SETUP-HINT: The picker footer and `proxy --status` print these
+ * lines, so the two cannot drift. They name each opt-in provider that is off,
+ * in table order, and the steps that turn one on. Text only: devflow writes no
+ * provider block. Empty when every opt-in provider is on.
+ */
+export function providerSetupLines(enabled: ReadonlySet<RoutingProviderId>): readonly string[] {
+  const off = Object.keys(ROUTING_PROVIDERS)
+    .filter(isRoutingProviderId)
+    .filter(isOptInProviderId)
+    .filter(id => !enabled.has(id));
+  if (off.length === 0) return [];
+
+  const labels = off.map(id => ROUTING_PROVIDERS[id].label);
+  const signIns = off.map(id => `${ROUTING_PROVIDERS[id].signIn} (${ROUTING_PROVIDERS[id].label})`);
+  const blocks = off.map(id => `"${id}": {}`);
+  return [
+    `Providers off: ${labels.join(', ')}. To turn one on:`,
+    `1. Sign in: ${signIns.join(', ')}.`,
+    '2. Add its block under "providers" in ~/.devflow/proxy-routing.json:',
+    `   ${blocks.join(', ')}`,
+    `3. ${RELAY_RESTART_STEP}`,
+  ];
 }
 
 export const CURSOR_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
