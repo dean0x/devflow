@@ -209,6 +209,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.out).toContain(`providers.${provider}`);
       expect(result.out).toContain('Run devflow proxy --disable, then devflow proxy --enable.');
       expect(result.out).toContain(`${label} sign-in is required`);
+      expect(result.out.indexOf(`${label} sign-in is required`)).toBeLessThan(result.out.indexOf(`${label} is not turned on`));
       expect(result.out).not.toMatch(/subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
     });

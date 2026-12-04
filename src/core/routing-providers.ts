@@ -48,8 +48,8 @@ export function providerSetupLines(enabled: ReadonlySet<RoutingProviderId>): rea
   return [
     `Providers off: ${labels.join(', ')}. To turn one on:`,
     `1. Sign in: ${signIns.join(', ')}.`,
-    '2. Add its block under "providers" in ~/.devflow/proxy-routing.json:',
-    `   ${blocks.join(', ')}`,
+    '2. Edit ~/.devflow/proxy-routing.json (create it if missing; keep valid JSON).',
+    `   Under "providers", add its block: ${blocks.join(', ')}`,
     `3. ${RELAY_RESTART_STEP}`,
   ];
 }

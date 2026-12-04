@@ -214,7 +214,10 @@ export function buildModelProviderLabels(
 ): ReadonlyMap<string, string> {
   const labels = new Map<string, string>();
   for (const { name, provider } of externalChoices(catalog, enabled)) {
-    if (ROUTING_PROVIDERS[provider].qualifier === null) labels.set(name, ROUTING_PROVIDERS[provider].label);
+    // The first provider wins, as in providerOfName.
+    if (ROUTING_PROVIDERS[provider].qualifier === null && !labels.has(name)) {
+      labels.set(name, ROUTING_PROVIDERS[provider].label);
+    }
   }
   return labels;
 }

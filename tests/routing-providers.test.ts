@@ -33,8 +33,8 @@ describe('provider setup lines', () => {
     expect(providerSetupLines(new Set(['codex']))).toEqual([
       'Providers off: Kimi, Gemini, Cursor. To turn one on:',
       '1. Sign in: kimi login (Kimi), agy (Gemini), agent login (Cursor).',
-      '2. Add its block under "providers" in ~/.devflow/proxy-routing.json:',
-      '   "kimi": {}, "gemini": {}, "cursor": {}',
+      '2. Edit ~/.devflow/proxy-routing.json (create it if missing; keep valid JSON).',
+      '   Under "providers", add its block: "kimi": {}, "gemini": {}, "cursor": {}',
       '3. Run devflow proxy --disable, then devflow proxy --enable.',
     ]);
   });
@@ -44,7 +44,7 @@ describe('provider setup lines', () => {
 
     expect(lines[0]).toBe('Providers off: Gemini. To turn one on:');
     expect(lines[1]).toBe('1. Sign in: agy (Gemini).');
-    expect(lines[3]).toBe('   "gemini": {}');
+    expect(lines[3]).toBe('   Under "providers", add its block: "gemini": {}');
   });
 
   it('is empty when every opt-in provider is on, and never names Codex or Together', () => {
