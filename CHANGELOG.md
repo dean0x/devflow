@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.23.1] - 2026-12-04
+
 ### Changed
 
 - **Setup hints for off providers** ([#832](https://github.com/dean0x/devflow/issues/832)). The `devflow agents` picker and `devflow proxy --status` name each opt-in provider that is off. For each provider, they give the sign-in command, the block to add in `~/.devflow/proxy-routing.json`, and the relay restart. The picker shows the provider after a bare external model name, for example `k3 (Kimi)`. The hint for a disabled proxy names external models, not only GPT models.
@@ -2670,7 +2674,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.23.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.23.1...HEAD
+[3.23.1]: https://github.com/dean0x/devflow/compare/v3.23.0...v3.23.1
 [3.23.0]: https://github.com/dean0x/devflow/compare/v3.22.0...v3.23.0
 [3.22.0]: https://github.com/dean0x/devflow/compare/v3.21.2...v3.22.0
 [3.21.2]: https://github.com/dean0x/devflow/compare/v3.21.1...v3.21.2
