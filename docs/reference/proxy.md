@@ -18,6 +18,8 @@ External model routing is off by default. In the init wizard, only Advanced offe
 5. Run `devflow proxy --enable`.
 6. Start a new Claude Code session.
 
+`devflow agents` and `devflow proxy --status` name each optional provider that is off, with the sign-in command, the block to add, and the relay restart. A provider is off when `providers` has no object for it, or when the file is missing or is not valid JSON. When `devflow agents --set` saves a model of an off provider, its warning also gives the restart. The relay reads the routing config only when it starts. The `devflow agents` picker shows the provider after the bare external model name that a row selects, for example `k3 (Kimi)`, if the label fits in the column. A `cursor:` name carries its provider.
+
 A provider block without a valid sign-in can make `--enable` fail. Each route sends data to its vendor:
 
 - For Codex, OpenAI receives the agent conversation and tool results.

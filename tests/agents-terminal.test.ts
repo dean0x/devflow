@@ -46,6 +46,8 @@ function makeInitialState(): AgentsViewState {
     viewportHeight: 10,
     proxyEnabled: false,
     modelCycle: [],
+    modelProviders: new Map(),
+    providerHint: [],
   };
 }
 

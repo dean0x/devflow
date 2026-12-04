@@ -31,6 +31,7 @@ import {
   reduce,
   buildRow,
   buildModelCycle,
+  buildModelProviderLabels,
   EFFORT_CYCLE,
   cycleNext,
   cyclePrev,
@@ -152,6 +153,8 @@ function makeState(overrides: Partial<AgentsViewState> = {}): AgentsViewState {
     rows,
     proxyEnabled,
     modelCycle,
+    modelProviders: overrides.modelProviders ?? new Map(),
+    providerHint: overrides.providerHint ?? [],
   };
 }
 
@@ -336,6 +339,20 @@ describe('AC-F1: cycle order', () => {
     expect(cycle).toEqual([
       'default', ...CLAUDE_MODEL_ALIASES, 'sol', 'kimi', 'gemini-pro', 'cursor:auto', 'cursor:pool-fast',
     ]);
+  });
+
+  it('labels each bare external choice with its provider and leaves qualified names unlabelled', () => {
+    const enabled = new Set(['codex', 'kimi', 'gemini', 'cursor'] as const);
+    const labels = buildModelProviderLabels(PROVIDER_CATALOG, enabled);
+    const cycle = buildModelCycle(PROVIDER_CATALOG, enabled);
+
+    expect([...labels]).toEqual([['sol', 'Codex'], ['kimi', 'Kimi'], ['gemini-pro', 'Gemini']]);
+    expect(cycle.filter(name => name.startsWith('cursor:')).every(name => !labels.has(name))).toBe(true);
+  });
+
+  it('labels only the choices of enabled providers', () => {
+    expect([...buildModelProviderLabels(PROVIDER_CATALOG, new Set(['codex']))]).toEqual([['sol', 'Codex']]);
+    expect(buildModelProviderLabels({ known: false }, new Set(['codex', 'kimi'])).size).toBe(0);
   });
 
   it('omits provider choices when their blocks are absent', () => {

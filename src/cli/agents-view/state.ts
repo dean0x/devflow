@@ -5,6 +5,7 @@
  * Pure functions only — no process.exit(), no I/O.
  *
  * Model cycle: default → Claude aliases → enabled provider choices → default.
+ * Each bare external choice has a provider label in modelProviders.
  * Catalog rows offer aliases, or the canonical id if there are no aliases.
  * Cursor offers only qualified ids from the catalog's base pool.
  * Effort cycle:            default → low → medium → high → xhigh → max → inherit → default
@@ -105,6 +106,10 @@ export interface AgentsViewState {
    * A non-null offCyclePin adds a final choice on its row only.
    */
   readonly modelCycle: readonly string[];
+  /** Provider label of each bare external name in modelCycle. Built once with it. */
+  readonly modelProviders: ReadonlyMap<string, string>;
+  /** Footer lines that name each opt-in provider that is off (D-PROVIDER-SETUP-HINT). */
+  readonly providerHint: readonly string[];
 }
 
 export type Intent = 'none' | 'save' | 'cancel';
@@ -195,21 +200,48 @@ export function buildModelCycle(
   catalog: ExternalModelCatalog,
   enabled: ReadonlySet<RoutingProviderId>,
 ): readonly string[] {
-  const cycle: string[] = ['default', ...CLAUDE_MODEL_ALIASES];
-  if (!catalog.known) return cycle;
+  return ['default', ...CLAUDE_MODEL_ALIASES, ...externalChoices(catalog, enabled).map(choice => choice.name)];
+}
 
+/**
+ * D-PICKER-PROVIDER-LABEL: Map each bare external picker name to its provider
+ * label. A qualified name already carries its provider, so it gets no entry.
+ * Uses the same choices as buildModelCycle, so a name and its label cannot drift.
+ */
+export function buildModelProviderLabels(
+  catalog: ExternalModelCatalog,
+  enabled: ReadonlySet<RoutingProviderId>,
+): ReadonlyMap<string, string> {
+  const labels = new Map<string, string>();
+  for (const { name, provider } of externalChoices(catalog, enabled)) {
+    // The first provider wins, as in providerOfName.
+    if (ROUTING_PROVIDERS[provider].qualifier === null && !labels.has(name)) {
+      labels.set(name, ROUTING_PROVIDERS[provider].label);
+    }
+  }
+  return labels;
+}
+
+/** The external picker choices in provider table order, each with its provider. */
+function externalChoices(
+  catalog: ExternalModelCatalog,
+  enabled: ReadonlySet<RoutingProviderId>,
+): readonly { name: string; provider: RoutingProviderId }[] {
+  if (!catalog.known) return [];
+
+  const choices: { name: string; provider: RoutingProviderId }[] = [];
   for (const provider of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     if (!enabled.has(provider)) continue;
     const policy = ROUTING_PROVIDERS[provider];
     if (policy.catalog === 'rows') {
       for (const name of pickerNames(catalog.models.filter(model => model.provider === provider))) {
-        cycle.push(name);
+        choices.push({ name, provider });
       }
     } else if (policy.catalog === 'pool' && catalog.cursorPool !== null) {
-      for (const id of catalog.cursorPool) cycle.push(`${policy.qualifier}${id}`);
+      for (const id of catalog.cursorPool) choices.push({ name: `${policy.qualifier}${id}`, provider });
     }
   }
-  return cycle;
+  return choices;
 }
 
 /**

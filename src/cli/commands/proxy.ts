@@ -66,7 +66,7 @@ import {
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import { providerSetupLines, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
 import {
@@ -1623,6 +1623,8 @@ async function runStatus(): Promise<void> {
   const catalog = getExternalModelsCached(cacheDir);
   const { enabled } = await readRoutingProviders(devflowDir);
   p.log.info(formatExternalModelsLine(catalog, logPath, enabled));
+  const setupLines = providerSetupLines(enabled);
+  if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
 
   // Log path
   p.log.info(`Proxy log: ${color.dim(logPath)}`);
