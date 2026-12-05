@@ -26,7 +26,7 @@ import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
 import {
   canRemoveMovedProxyLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
-  withProxyUpdateLock, type ProxyUpdateLock,
+  proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock, type ProxyUpdateLockError,
 } from '../../core/proxy-update-lock.js';
 import { hudCacheDir } from '../../core/cache.js';
 import {
@@ -715,15 +715,13 @@ export type ConfirmPrompt = (opts: { message: string; initialValue?: boolean }) 
  *   4. devflowDir must reside inside $HOME
  *
  * Returns:
- *   - 'artifacts-only' — remove only manifest.json; leave the directory intact
- *   - 'prompt'         — interactive session with user-authored content; caller should ask
+ *   - 'artifacts-only' — remove install artifacts and keep user content
+ *   - 'prompt'         — ask before removal, then recheck under the update lock
  *
  * @D5 Precondition guard: any anomalous devflowDir falls back to 'artifacts-only' rather
  * than throwing — business logic must not throw (engineering rule). The explicit guard
  * makes the invariant present in production code, not only in tests (reliability rule).
- * @D6 The caller must NOT process.exit() after a cancel/decline response;
- * removeAllDevFlow has already run by the time the prompt fires, so removeDevFlowInstallArtifacts
- * must execute on every non-confirm path to leave a clean end-state.
+ * @D6 A decline or cancellation selects artifact removal, not a full wipe.
  * @D7 keepDocs gate: when the caller passes --keep-docs, the entire ~/.devflow dir cleanup
  * prompt is suppressed — artifacts-only regardless of isTTY or userContent. This prevents
  * --keep-docs from triggering prompts about skill shadows or preference-profile.md.
@@ -1674,10 +1672,17 @@ async function removeScopeSettings(
   mayChange: ChangeGuard = scope === 'local'
     ? legacyLocalChangeGuard(paths, 'settings.json not edited')
     : changeUserOwned,
-): Promise<void> {
+): Promise<boolean> {
   const settingsPath = path.join(paths.claudeDir, 'settings.json');
+  let original: string;
   try {
-    const original = await fs.readFile(settingsPath, 'utf-8');
+    original = await fs.readFile(settingsPath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    p.log.warn(`Could not read settings.json (${scope}).`);
+    return false;
+  }
+  try {
     let content = await removeAmbientHook(original, { purgeLegacyRule: scope === 'user' });
     content = removeMemoryHooks(content);
     content = removeCaptureHooks(content);
@@ -1693,14 +1698,19 @@ async function removeScopeSettings(
         content = JSON.stringify(settings, null, 2) + '\n';
       }
     }
-    if (content !== original && await mayChange(settingsPath) && (proxy?.stillHeld?.() ?? true)) {
+    if (content !== original && await mayChange(settingsPath)) {
+      if (proxy?.stillHeld?.() === false) return false;
       await writeSettingsFileAtomic(settingsPath, content);
       if (verbose) p.log.success(`Devflow hooks removed from settings.json (${scope})`);
     }
-  } catch { /* Absent, unreadable or invalid settings. */ }
+    return true;
+  } catch {
+    p.log.warn(`Could not update settings.json (${scope}). Fix the file or its permissions, then retry the uninstall.`);
+    return false;
+  }
 }
 
-type FullUninstallOutcome = 'complete' | 'deferred';
+type FullUninstallOutcome = 'complete' | 'deferred' | 'failed';
 
 /**
  * FULL PHASE (per scope): revert agent model overrides, remove all Devflow
@@ -1744,9 +1754,9 @@ export async function runFullPhaseForScope(opts: {
   ].map(name => path.join(devflowDir, name)).concat(devflowScriptsDir, hudCacheDir(devflowDir)));
 
   const paths = { claudeDir, devflowDir };
-  const removeSettings = async (handle?: ProxyUpdateLock): Promise<void> => {
+  const removeSettings = async (handle?: ProxyUpdateLock): Promise<boolean> => {
     const state = await proxyJsonExists(devflowDir) ? await readProxyState(devflowDir) : undefined;
-    await removeScopeSettings(scope, paths, verbose, {
+    return removeScopeSettings(scope, paths, verbose, {
       managedPort: state?.ok ? state.value.port : undefined,
       stillHeld: handle?.stillHeld,
     }, mayChange);
@@ -1782,15 +1792,22 @@ export async function runFullPhaseForScope(opts: {
     return 'deferred';
   };
 
+  const lockFailure = (error: ProxyUpdateLockError): FullUninstallOutcome | Promise<'deferred'> => {
+    if (error === 'busy') return deferRemoval();
+    p.log.error(proxyUpdateLockMessage(error));
+    return 'failed';
+  };
+
   const applyRemoval = async (handle: ProxyUpdateLock, wipe: boolean): Promise<FullUninstallOutcome> => {
     if (cleanupProviderState(handle, devflowDir, 'uninstall') === 'busy') return deferRemoval(handle);
-    await removeSettings(handle);
+    // Keep proxy.json and the installed hooks on a settings error so a retry can use the managed port.
+    if (!await removeSettings(handle)) return 'failed';
     await remove(handle, false, wipe);
     return handle.stillHeld() ? 'complete' : deferRemoval();
   };
 
   if (scope === 'local') {
-    await removeSettings();
+    if (!await removeSettings()) return 'failed';
     await remove();
     p.log.info('Local project data (memory, curation, features, docs) preserved');
     return 'complete';
@@ -1812,7 +1829,7 @@ export async function runFullPhaseForScope(opts: {
     }
     return { status };
   });
-  if (!plan.ok) return deferRemoval();
+  if (!plan.ok) return lockFailure(plan.error);
   if (plan.value.status !== 'confirm') {
     if (created && plan.value.status === 'complete') await removeEmptyDevflowRoot(devflowDir);
     return plan.value.status;
@@ -1838,7 +1855,7 @@ export async function runFullPhaseForScope(opts: {
     }
     return { status, wipe };
   });
-  if (!applied.ok) return deferRemoval();
+  if (!applied.ok) return lockFailure(applied.error);
   if (applied.value.status === 'complete' && applied.value.wipe && await removeEmptyDevflowRoot(devflowDir)) {
     p.log.success(`${devflowDir} removed`);
   }
@@ -2089,21 +2106,8 @@ export async function runCleanupPhase(opts: {
     // securityDecision === 'skip' when keepDocs is set — no message, no action
 
     if (shouldRemoveSecurity) {
-      // Strip from user settings (ENOENT-tolerant; atomic write via temp+rename).
-      // NOTE: unparseable user settings are detected as user=false by detectDenyState
-      // (JSON.parse failure sets unknown=true but not user=true), so this branch is
-      // only reached when the JSON is valid — stripUserDenyList will not throw.
-      // Unlike `devflow security --disable`, uninstall does NOT hard-fail on corrupt
-      // JSON; it silently skips the strip instead (user=false → guard below is false).
       if (detectedSecurity.user && userSettingsJsonForSecurity !== null) {
-        const { json: stripped, removed } = stripUserDenyList(
-          userSettingsJsonForSecurity,
-          DEVFLOW_HISTORICAL_DENY,
-        );
-        if (removed.length > 0) {
-          await writeSettingsFileAtomic(userSettingsPathForSecurity, stripped);
-          p.log.success(`Security deny list removed from user settings (${removed.length} entries)`);
-        }
+        await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity);
       }
       // Strip from managed settings (ENOENT-tolerant via removeManagedSettings)
       if (managedExistsForSecurity) {
@@ -2136,6 +2140,22 @@ export async function runCleanupPhase(opts: {
       p.log.info(`Safe-delete function preserved in ${profilePath} (non-interactive mode)`);
     }
   }
+}
+
+/** A reinstall can change settings during the deny-list prompt. Never replace its settings with the preview. */
+async function removeConfirmedUserDenyList(settingsPath: string, preview: string): Promise<void> {
+  const { devflowDir } = getInstallationPaths();
+  const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
+  const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
+    if (await fs.readFile(settingsPath, 'utf-8') !== preview || peekDoctorMarker(devflowDir) === 'busy') return false;
+    const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
+    if (!handle.stillHeld()) return false;
+    await writeSettingsFileAtomic(settingsPath, json);
+    p.log.success(`Security deny list removed from user settings (${removed.length} entries)`);
+    return true;
+  });
+  if (!result.ok || !result.value) p.log.warn('Could not confirm the change. The user deny list stays in place.');
+  if (created) await removeEmptyDevflowRoot(devflowDir);
 }
 
 export const uninstallCommand = new Command('uninstall')
@@ -2194,7 +2214,7 @@ export const uninstallCommand = new Command('uninstall')
         process.exit(1);
       }
     } else {
-      if (await isDevFlowInstalled(getClaudeDirectory())) {
+      if (await isDevFlowInstalled(getClaudeDirectory()) || (!isSelectiveUninstall && await proxyJsonExists(getInstallationPaths().devflowDir))) {
         scopesToUninstall.push('user');
       }
 
@@ -2257,7 +2277,7 @@ export const uninstallCommand = new Command('uninstall')
     // scopes, so the last line can say the removal was done in part. A refusal is reported, not a
     // failure: the exit status stays 0, as it does for a legacy install whose links were skipped.
     const refusedFolders = new Set<string>();
-    let fullOutcome: FullUninstallOutcome = 'complete';
+    let incomplete = false;
     for (const scope of scopesToUninstall) {
       const paths = await scopeInstallPaths(scope, gitRoot);
       if (paths === null) {
@@ -2289,8 +2309,8 @@ export const uninstallCommand = new Command('uninstall')
         }
       } else {
         const outcome = await runFullPhaseForScope({ scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs: !!options.keepDocs, isTTY: !!process.stdin.isTTY });
-        if (outcome === 'deferred') {
-          fullOutcome = outcome;
+        if (outcome !== 'complete') {
+          incomplete = true;
           continue;
         }
       }
@@ -2303,8 +2323,9 @@ export const uninstallCommand = new Command('uninstall')
     }
 
     // === CLEANUP EXTRAS (only for full uninstall) ===
-    if (fullOutcome === 'deferred') {
-      p.outro(color.yellow('Devflow uninstalled in part.'));
+    if (incomplete) {
+      process.exitCode = 1;
+      p.outro(color.yellow('Devflow uninstall did not complete.'));
       return;
     }
     if (!isSelectiveUninstall) {
