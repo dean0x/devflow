@@ -1168,7 +1168,7 @@ export const initCommand = new Command('init')
     // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
     let existingManifest: ManifestData | null = null;
     try {
-      existingManifest = await readManifest(devflowDir, { onWarning: (message) => p.log.warn(message) });
+      existingManifest = await readManifest(devflowDir, { heal: false, onWarning: (message) => p.log.warn(message) });
     } catch { /* unreadable manifest — seeded as a fresh install */ }
     // The stored machine gate level, and where it was found. readManifest() reads a manifest it
     // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
@@ -1421,6 +1421,7 @@ export const initCommand = new Command('init')
     // Fresh installs → false (FEATURE_DEFAULTS.proxy). Re-inits → prior manifest value.
     // --reset → false (resolveResetGatedInputs null-seeds the manifest).
     let proxyEnabled = seed.features.proxy;
+    let proxyChoice = options.proxy;
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1848,15 +1849,16 @@ export const initCommand = new Command('init')
           'Takes effect in new Claude Code sessions. Use `devflow agents` to configure.',
           'External Model Routing',
         );
-        const proxyChoice = await p.confirm({
+        const answer = await p.confirm({
           message: 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?',
           initialValue: seed.features.proxy,
         });
-        if (p.isCancel(proxyChoice)) {
+        if (p.isCancel(answer)) {
           p.cancel('Installation cancelled.');
           process.exit(0);
         }
-        proxyEnabled = proxyChoice;
+        proxyChoice = answer;
+        proxyEnabled = answer;
       }
 
       // Compliance feature (after proxy, before flags — runs in both Advanced and re-init paths).
@@ -2420,11 +2422,160 @@ export const initCommand = new Command('init')
 
     await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
+    // Write .devflow/config.json — facts about this repo. The machine switches for
+    // memory/curation/knowledge are the manifest's; a hand-written `features`
+    // object here only narrows them and is carried, never written
+    // (D-FEATURES-NARROW-ONLY; the managed write drops the retired top-level
+    // per-repo keys). A managed
+    // read-modify-write, not a whole-file write: init owns only reviewPublication,
+    // and every other key in the file — the hand-written per-repo `tracker`
+    // override first among them — is carried from disk, under --reset too
+    // (D-CONFIG-PRESERVE-UNMANAGED in feature-config.ts).
+    // A malformed or unreadable file is left untouched and named (D-CONFIG-NO-REPAIR).
+    if (gitRoot) {
+      const configWrite = await writeManagedConfig(gitRoot, {
+        // reviewPublication has no prompt, so it is carried over from the
+        // reset-gated snapshot rather than re-read from disk: seedConfig is null
+        // under --reset, which is what collapses the field back to 'auto' with
+        // every other feature (read the post-gate binding, not the file).
+        reviewPublication: seedConfig?.reviewPublication ?? DEFAULT_CONFIG.reviewPublication,
+      });
+      if (!configWrite.ok) p.log.warn(formatManagedConfigWriteError(configWrite.error));
+    }
+
+    // Configure HUD
+    const existingHud = loadHudConfig();
+    saveHudConfig({ ...existingHud, enabled: hudEnabled });
+
+    // File extras — into the projects the Recommended summary's .claudeignore row checked.
+    if (claudeignoreEnabled) {
+      const results = await Promise.all(
+        projectRoots(discoveredProjects, gitRoot).map(root => installClaudeignore(root, rootDir, verbose)),
+      );
+      if (discoveredProjects.length > 0) {
+        const created = results.filter(Boolean).length;
+        if (created > 0) {
+          p.log.success(`.claudeignore created in ${created} project(s)`);
+        } else {
+          p.log.info(`.claudeignore already exists in all ${discoveredProjects.length} project(s)`);
+        }
+      }
+    }
+    // Deterministically ensure .devflow/ is gitignored at the repo root — independent
+    // of every feature toggle. The always-on ensure-root-gitignore
+    // hook covers projects that never re-run init; this covers the init-time path so a
+    // fresh install never tracks .devflow/. Decoupled from memory.
+    if (gitRoot) {
+      await ensureDevflowGitignore(gitRoot, verbose);
+    }
+
+    // Safe-delete execution (decision was captured during prompt phase)
+    if (safeDeleteAction === 'install' && safeDeleteBlock && profilePath) {
+      await installToProfile(profilePath, safeDeleteBlock);
+    } else if (safeDeleteAction === 'upgrade' && safeDeleteBlock && profilePath) {
+      await removeFromProfile(profilePath);
+      await installToProfile(profilePath, safeDeleteBlock);
+    }
+
+    // ── Dedicated security step (always targets ~/.claude/settings.json for user mode) ──
+    // Runs AFTER managed-install so effective mode is known.
+    // Reads the current template deny list, asserts historical superset at install time.
+    {
+      const userSettingsPath = path.join(claudeDir, 'settings.json');
+
+      // Use canonical loadTemplateDenyEntries (avoids duplicating parse logic here).
+      const templateDeny = await loadTemplateDenyEntries(rootDir);
+      if (templateDeny.length > 0) {
+        // Catch any drift where a new template entry was not added to DEVFLOW_HISTORICAL_DENY
+        try { assertHistoricalDenySuperset(templateDeny); } catch (e) {
+          p.log.warn(`Security template drift: ${e instanceof Error ? e.message : e}`);
+        }
+      } else if (verbose) {
+        p.log.warn('Could not read managed-settings template; deny list unchanged');
+      }
+
+      if (securityMode === 'managed') {
+        if (managedSettingsConfirmed) {
+          // Managed path: attempt sudo write, fall back to user on failure
+          s.stop('Configuring managed settings (may prompt for sudo password)...');
+          const managed = await installManagedSettings(rootDir, verbose);
+          if (!managed) {
+            // Real fallback: actually write to user settings (not just a warning)
+            p.log.warn('Managed settings write failed — deny list written to user settings instead');
+            try {
+              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
+              securityMode = 'user'; // update so manifest reflects reality
+              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
+            } catch (e) {
+              p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
+            }
+          } else {
+            // Managed write succeeded — strip from user settings to avoid duplication.
+            // Uses the canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
+            const stripResult = await stripUserSecurityDenyList(userSettingsPath);
+            if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
+          }
+          s.start('Finalizing installation...');
+        } else {
+          // User declined sudo and chose the settings.json fallback.
+          // securityMode is 'managed' (from resolveSecurityAction or interactive choice) but
+          // managedSettingsConfirmed is false — honor the "fall back to settings.json" label
+          // by writing to user settings. Manifest will record 'user' to match reality.
+          if (templateDeny.length > 0) {
+            try {
+              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
+              securityMode = 'user'; // manifest must reflect where the deny list actually landed
+              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (declined managed)');
+            } catch (e) {
+              p.log.warn(`Could not write deny list to user settings: ${e instanceof Error ? e.message : e}`);
+            }
+          }
+        }
+      } else if (securityMode === 'user') {
+        // User mode (default): merge deny list into ~/.claude/settings.json
+        if (templateDeny.length > 0) {
+          try {
+            await applyUserSecurityDenyList(userSettingsPath, templateDeny);
+            if (verbose) p.log.success('Security deny list applied to ~/.claude/settings.json');
+          } catch (e) {
+            if (verbose) p.log.warn(`Could not apply security deny list: ${e instanceof Error ? e.message : e}`);
+          }
+        }
+      } else if (securityMode === 'none') {
+        // None: strip Devflow deny entries from EVERY location, as
+        // `devflow security --disable` does. User settings first, via the
+        // canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
+        const stripResult = await stripUserSecurityDenyList(userSettingsPath);
+        if (stripResult && verbose) p.log.info(`Security deny list removed (${stripResult.removed.length} entries stripped)`);
+        // Then managed settings, through the one removal security.ts also uses.
+        // Before this, `none` left the managed file in place: the deny list kept
+        // applying — at the highest precedence — while the manifest said `none`.
+        // A permission failure is reported, never thrown (the install already
+        // succeeded; the manifest records the choice and a re-run can retry).
+        if (managedDenyDetected) {
+          s.stop('Removing managed security settings (may prompt for sudo password)...');
+          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose));
+          if (managedMsg.level === 'warn') p.log.warn(managedMsg.text);
+          else if (verbose) p.log.info(managedMsg.text);
+          s.start('Finalizing installation...');
+        }
+      } else {
+        // Exhaustive guard — if TypeScript reaches here, a new SecurityMode variant was added
+        // without a matching branch — guards against stale references after rename/refactor.
+        const _exhaustive: never = securityMode;
+        void _exhaustive;
+      }
+    }
+
     const settingsPath = path.join(claudeDir, 'settings.json');
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
     const proxyUpdate = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async (handle) => {
       const prior = await readProxyState(devflowDir);
+      // An explicit choice wins. An inherited choice must use the state at acquisition.
+      const currentManifest = await readManifest(devflowDir, { heal: false });
+      proxyEnabled = proxyChoice ?? (!options.reset && currentManifest?.features.proxy === true &&
+        prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
       if (proxyEnabled) {
@@ -2578,7 +2729,69 @@ export const initCommand = new Command('init')
           'Manifest records intended state; run devflow init again to retry.',
         );
       }
-      return agentMappingLinks;
+      if (!handle.stillHeld()) return null;
+      // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
+      const now = new Date().toISOString();
+      const installRecord = installRecordFor(variantConverge.converged, switches);
+      const manifestData = {
+        version,
+        // Resolved above, before the install, because the skills install set is
+        // derived from it — one binding, so the manifest can never record a
+        // selection other than the one the assets were installed for.
+        plugins: effectivePluginNames,
+        scope: 'user' as const,
+        // Snapshot of known plugin names at this install — used by resolveSeedPlugins on next init
+        // to detect new non-optional plugins and auto-adopt them.
+        knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
+        features: {
+          ambient: ambientEnabled,
+          memory: memoryEnabled,
+          hud: hudEnabled,
+          knowledge: knowledgeEnabled,
+          curation: curationEnabled,
+          rules: rulesEnabled,
+          // FlagsRecord written directly — key-presence encodes "known".
+          // view-mode is encoded as flags['view-mode'] (the resolved final value).
+          flags: enabledFlags,
+          security: securityMode,
+          // Final resolved value — may be forced off by preflight failure.
+          proxy: proxyEnabled,
+          // Resolved behavior switch (D-BEHAVIOR-OPT-IN) — seeded from the prior manifest,
+          // overridden by --behavior/--no-behavior and the Advanced wizard. The rule file was
+          // converged above to match it.
+          behavior: behaviorEnabled,
+          // The tdd switch, carried from the prior manifest (on under --reset).
+          tdd: tddEnabled,
+          design: switches.design,
+          // Resolved compliance state — seeded from prior manifest, overridden by CLI flags
+          // and Advanced wizard selection. convergeComplianceArtifacts was called above.
+          // normalizeFrameworks: dedup + filter unknowns before persisting.
+          compliance: { enabled: complianceEnabled, frameworks: normalizeFrameworks(complianceFrameworks) },
+          // Resolved tracker selection. Already a validated TrackerProvider — it came
+          // through parseTrackerId (CLI), the typed wizard select, or the seed, which
+          // itself came through normalizeTrackerFeature on read.
+          tracker: { provider: trackerProvider, ...(trackerServers !== undefined ? { servers: trackerServers } : {}) },
+          // The machine gate level: --gate-level, the wizard answer, or the prior value raw
+          // (see where `gateDecision` is read above).
+          ...(gateDecision.level !== undefined ? { gateLevel: gateDecision.level } : {}),
+        },
+        installedAt: existingManifest?.installedAt ?? now,
+        updatedAt: now,
+        // The install record, written only after a converge that finished clean (AC-29): an
+        // unclean one leaves the field out, which reads as unknown and names `devflow init`.
+        ...(installRecord !== null ? { installedVariants: installRecord } : {}),
+      };
+      // ── Manifest write + tracker selection lifecycle (the ONE call site) ──────
+      // persistManifestThenConvergeTracker owns the ordering invariant: the
+      // tracker file-lifecycle owners in src/core/tracker.ts converge only against
+      // a provider the manifest actually persisted (D-TRACKER-CONVERGE).
+      const trackerLifecycle = await persistManifestThenConvergeTracker({
+        devflowDir,
+        claudeDir,
+        manifestData,
+        io: buildTrackerLifecycleIO(),
+      });
+      return { agentMappingLinks, trackerLifecycle, installRecord };
     });
     if (!proxyUpdate.ok || proxyUpdate.value === null) {
       s.stop('');
@@ -2586,152 +2799,7 @@ export const initCommand = new Command('init')
       process.exitCode = 1;
       return;
     }
-    const agentMappingLinks = proxyUpdate.value;
-
-    // Write .devflow/config.json — facts about this repo. The machine switches for
-    // memory/curation/knowledge are the manifest's; a hand-written `features`
-    // object here only narrows them and is carried, never written
-    // (D-FEATURES-NARROW-ONLY; the managed write drops the retired top-level
-    // per-repo keys). A managed
-    // read-modify-write, not a whole-file write: init owns only reviewPublication,
-    // and every other key in the file — the hand-written per-repo `tracker`
-    // override first among them — is carried from disk, under --reset too
-    // (D-CONFIG-PRESERVE-UNMANAGED in feature-config.ts).
-    // A malformed or unreadable file is left untouched and named (D-CONFIG-NO-REPAIR).
-    if (gitRoot) {
-      const configWrite = await writeManagedConfig(gitRoot, {
-        // reviewPublication has no prompt, so it is carried over from the
-        // reset-gated snapshot rather than re-read from disk: seedConfig is null
-        // under --reset, which is what collapses the field back to 'auto' with
-        // every other feature (read the post-gate binding, not the file).
-        reviewPublication: seedConfig?.reviewPublication ?? DEFAULT_CONFIG.reviewPublication,
-      });
-      if (!configWrite.ok) p.log.warn(formatManagedConfigWriteError(configWrite.error));
-    }
-
-    // Configure HUD
-    const existingHud = loadHudConfig();
-    saveHudConfig({ ...existingHud, enabled: hudEnabled });
-
-    // File extras — into the projects the Recommended summary's .claudeignore row checked.
-    if (claudeignoreEnabled) {
-      const results = await Promise.all(
-        projectRoots(discoveredProjects, gitRoot).map(root => installClaudeignore(root, rootDir, verbose)),
-      );
-      if (discoveredProjects.length > 0) {
-        const created = results.filter(Boolean).length;
-        if (created > 0) {
-          p.log.success(`.claudeignore created in ${created} project(s)`);
-        } else {
-          p.log.info(`.claudeignore already exists in all ${discoveredProjects.length} project(s)`);
-        }
-      }
-    }
-    // Deterministically ensure .devflow/ is gitignored at the repo root — independent
-    // of every feature toggle. The always-on ensure-root-gitignore
-    // hook covers projects that never re-run init; this covers the init-time path so a
-    // fresh install never tracks .devflow/. Decoupled from memory.
-    if (gitRoot) {
-      await ensureDevflowGitignore(gitRoot, verbose);
-    }
-
-    // Safe-delete execution (decision was captured during prompt phase)
-    if (safeDeleteAction === 'install' && safeDeleteBlock && profilePath) {
-      await installToProfile(profilePath, safeDeleteBlock);
-    } else if (safeDeleteAction === 'upgrade' && safeDeleteBlock && profilePath) {
-      await removeFromProfile(profilePath);
-      await installToProfile(profilePath, safeDeleteBlock);
-    }
-
-    // ── Dedicated security step (always targets ~/.claude/settings.json for user mode) ──
-    // Runs AFTER managed-install so effective mode is known.
-    // Reads the current template deny list, asserts historical superset at install time.
-    {
-      const userSettingsPath = path.join(claudeDir, 'settings.json');
-
-      // Use canonical loadTemplateDenyEntries (avoids duplicating parse logic here).
-      const templateDeny = await loadTemplateDenyEntries(rootDir);
-      if (templateDeny.length > 0) {
-        // Catch any drift where a new template entry was not added to DEVFLOW_HISTORICAL_DENY
-        try { assertHistoricalDenySuperset(templateDeny); } catch (e) {
-          p.log.warn(`Security template drift: ${e instanceof Error ? e.message : e}`);
-        }
-      } else if (verbose) {
-        p.log.warn('Could not read managed-settings template; deny list unchanged');
-      }
-
-      if (securityMode === 'managed') {
-        if (managedSettingsConfirmed) {
-          // Managed path: attempt sudo write, fall back to user on failure
-          s.stop('Configuring managed settings (may prompt for sudo password)...');
-          const managed = await installManagedSettings(rootDir, verbose);
-          if (!managed) {
-            // Real fallback: actually write to user settings (not just a warning)
-            p.log.warn('Managed settings write failed — deny list written to user settings instead');
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // update so manifest reflects reality
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
-            } catch (e) {
-              p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
-            }
-          } else {
-            // Managed write succeeded — strip from user settings to avoid duplication.
-            // Uses the canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
-            const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-            if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
-          }
-          s.start('Finalizing installation...');
-        } else {
-          // User declined sudo and chose the settings.json fallback.
-          // securityMode is 'managed' (from resolveSecurityAction or interactive choice) but
-          // managedSettingsConfirmed is false — honor the "fall back to settings.json" label
-          // by writing to user settings. Manifest will record 'user' to match reality.
-          if (templateDeny.length > 0) {
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // manifest must reflect where the deny list actually landed
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (declined managed)');
-            } catch (e) {
-              p.log.warn(`Could not write deny list to user settings: ${e instanceof Error ? e.message : e}`);
-            }
-          }
-        }
-      } else if (securityMode === 'user') {
-        // User mode (default): merge deny list into ~/.claude/settings.json
-        if (templateDeny.length > 0) {
-          try {
-            await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-            if (verbose) p.log.success('Security deny list applied to ~/.claude/settings.json');
-          } catch (e) {
-            if (verbose) p.log.warn(`Could not apply security deny list: ${e instanceof Error ? e.message : e}`);
-          }
-        }
-      } else if (securityMode === 'none') {
-        // None: strip Devflow deny entries from EVERY location, as
-        // `devflow security --disable` does. User settings first, via the
-        // canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
-        const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-        if (stripResult && verbose) p.log.info(`Security deny list removed (${stripResult.removed.length} entries stripped)`);
-        // Then managed settings, through the one removal security.ts also uses.
-        // Before this, `none` left the managed file in place: the deny list kept
-        // applying — at the highest precedence — while the manifest said `none`.
-        // A permission failure is reported, never thrown (the install already
-        // succeeded; the manifest records the choice and a re-run can retry).
-        if (managedDenyDetected) {
-          s.stop('Removing managed security settings (may prompt for sudo password)...');
-          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose));
-          if (managedMsg.level === 'warn') p.log.warn(managedMsg.text);
-          else if (verbose) p.log.info(managedMsg.text);
-          s.start('Finalizing installation...');
-        }
-      } else {
-        // Exhaustive guard — if TypeScript reaches here, a new SecurityMode variant was added
-        // without a matching branch — guards against stale references after rename/refactor.
-        const _exhaustive: never = securityMode;
-        void _exhaustive;
-      }
-    }
+    const { agentMappingLinks, trackerLifecycle, installRecord } = proxyUpdate.value;
 
     s.stop('Installation complete');
 
@@ -2842,67 +2910,6 @@ export const initCommand = new Command('init')
       p.log.info(`Deduplication: ${agentsMap.size} unique agents (from ${totalAgentDeclarations} declarations)`);
     }
 
-    // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
-    const now = new Date().toISOString();
-    const installRecord = installRecordFor(variantConverge.converged, switches);
-    const manifestData = {
-      version,
-      // Resolved above, before the install, because the skills install set is
-      // derived from it — one binding, so the manifest can never record a
-      // selection other than the one the assets were installed for.
-      plugins: effectivePluginNames,
-      scope: 'user' as const,
-      // Snapshot of known plugin names at this install — used by resolveSeedPlugins on next init
-      // to detect new non-optional plugins and auto-adopt them.
-      knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
-      features: {
-        ambient: ambientEnabled,
-        memory: memoryEnabled,
-        hud: hudEnabled,
-        knowledge: knowledgeEnabled,
-        curation: curationEnabled,
-        rules: rulesEnabled,
-        // FlagsRecord written directly — key-presence encodes "known".
-        // view-mode is encoded as flags['view-mode'] (the resolved final value).
-        flags: enabledFlags,
-        security: securityMode,
-        // Final resolved value — may be forced off by preflight failure.
-        proxy: proxyEnabled,
-        // Resolved behavior switch (D-BEHAVIOR-OPT-IN) — seeded from the prior manifest,
-        // overridden by --behavior/--no-behavior and the Advanced wizard. The rule file was
-        // converged above to match it.
-        behavior: behaviorEnabled,
-        // The tdd switch, carried from the prior manifest (on under --reset).
-        tdd: tddEnabled,
-        design: switches.design,
-        // Resolved compliance state — seeded from prior manifest, overridden by CLI flags
-        // and Advanced wizard selection. convergeComplianceArtifacts was called above.
-        // normalizeFrameworks: dedup + filter unknowns before persisting.
-        compliance: { enabled: complianceEnabled, frameworks: normalizeFrameworks(complianceFrameworks) },
-        // Resolved tracker selection. Already a validated TrackerProvider — it came
-        // through parseTrackerId (CLI), the typed wizard select, or the seed, which
-        // itself came through normalizeTrackerFeature on read.
-        tracker: { provider: trackerProvider, ...(trackerServers !== undefined ? { servers: trackerServers } : {}) },
-        // The machine gate level: --gate-level, the wizard answer, or the prior value raw
-        // (see where `gateDecision` is read above).
-        ...(gateDecision.level !== undefined ? { gateLevel: gateDecision.level } : {}),
-      },
-      installedAt: existingManifest?.installedAt ?? now,
-      updatedAt: now,
-      // The install record, written only after a converge that finished clean (AC-29): an
-      // unclean one leaves the field out, which reads as unknown and names `devflow init`.
-      ...(installRecord !== null ? { installedVariants: installRecord } : {}),
-    };
-    // ── Manifest write + tracker selection lifecycle (the ONE call site) ──────
-    // persistManifestThenConvergeTracker owns the ordering invariant: the
-    // tracker file-lifecycle owners in src/core/tracker.ts converge only against
-    // a provider the manifest actually persisted (D-TRACKER-CONVERGE).
-    const trackerLifecycle = await persistManifestThenConvergeTracker({
-      devflowDir,
-      claudeDir,
-      manifestData,
-      io: buildTrackerLifecycleIO(),
-    });
     for (const msg of trackerLifecycle.messages) {
       if (msg.level === 'warn') p.log.warn(msg.text);
       else p.log.info(msg.text);

@@ -366,6 +366,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const result = await enableWithRelay('0.13.0', 'success', { adopted: true });
     expect(result.healthReads).toBe(2);
     expect(result.doctorCalls).toBe('["doctor","--json"]\n');
+    const { readProviderState } = await import('../src/core/provider-state-file.js');
+    expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
     expect(process.exitCode).toBe(originalExitCode);
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
   });

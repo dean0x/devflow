@@ -13,7 +13,7 @@
  * identifiers (SUBSWITCH_CONFIG env var, health body checks) are fine.
  */
 
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { promises as fs, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import * as path from 'path';
@@ -54,6 +54,8 @@ import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge } from '../../core/proxy-log.js';
+import { refreshLocked, refreshProviderState } from '../../core/provider-refresh.js';
+import { isFresh, readProviderState } from '../../core/provider-state-file.js';
 import {
   reapplyAgentMapping,
   revertExternalAgents,
@@ -66,7 +68,7 @@ import {
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { providerSetupLines, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import { isRoutingProviderId, providerSetupLines, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
 import {
@@ -1132,6 +1134,8 @@ interface ProxyOptions {
   enable?: boolean;
   disable?: boolean;
   status?: boolean;
+  refreshState?: boolean;
+  ifStale?: boolean;
   port?: string;
 }
 
@@ -1140,8 +1144,23 @@ export const proxyCommand = new Command('proxy')
   .option('--enable', 'Enable external model routing via the Devflow proxy')
   .option('--disable', 'Disable external model routing')
   .option('--status', 'Show proxy status')
+  .option('--refresh-state', 'Refresh the provider sign-in states')
+  .addOption(new Option('--if-stale').hideHelp())
   .option('--port <n>', 'Port for the local relay (default: remembered or 4141)')
   .action(async (options: ProxyOptions) => {
+    if (options.ifStale && !options.refreshState || options.refreshState &&
+        (options.enable || options.disable || options.status || options.port !== undefined)) {
+      p.log.error('Use --refresh-state on its own or with --if-stale.');
+      process.exitCode = 1;
+      return;
+    }
+    if (options.refreshState) {
+      const result = await refreshProviderState(getDevFlowDirectory(), { ifStale: options.ifStale });
+      if (result === 'disabled') p.log.info('External model routing is off.');
+      else if (!options.ifStale && result === 'ok') p.log.info('Provider sign-in states are current.');
+      else if (!options.ifStale && result === 'pending') p.log.info('Provider check: pending.');
+      return;
+    }
     // No flag → show status
     const hasFlag = options.enable || options.disable || options.status;
     if (!hasFlag) {
@@ -1261,6 +1280,20 @@ async function runStatus(): Promise<void> {
   const catalog = getExternalModelsCached(cacheDir);
   const { enabled } = await readRoutingProviders(devflowDir);
   p.log.info(formatExternalModelsLine(catalog, logPath, enabled));
+  const now = Date.now();
+  const snapshot = readProviderState(devflowDir, now);
+  const state = snapshot.kind === 'valid' ? snapshot.value : null;
+  if (state?.checkStatus === 'pending') p.log.info('Provider check: pending.');
+  for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
+    const row = state?.providers.find(provider => provider.id === id);
+    const prefix = `${ROUTING_PROVIDERS[id].label}: routing ${enabled.has(id) ? 'on' : 'off'}`;
+    if (row === undefined || state === null || state.resultAt === null) {
+      p.log.info(`${prefix}, sign-in status unavailable`);
+    } else {
+      const age = Math.floor((now - state.resultAt) / 1000);
+      p.log.info(`${prefix}, ${row.state.replace('_', ' ')} (${age}s ago${isFresh(state, now) ? '' : ', stale'})`);
+    }
+  }
   const setupLines = providerSetupLines(enabled);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
 
@@ -1538,6 +1571,8 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     return;
   }
   const mappedCount = reapplyResult.updated.length;
+  const refreshed = await refreshLocked(handle, { doctorResult: verifyResult.value });
+  if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
 
   // Warm the model cache UNDER the spinner so the wait is visible and
   // attributed. Strictly non-fatal — a cache failure must never affect the

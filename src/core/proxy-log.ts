@@ -109,6 +109,14 @@ export async function openProxyLog(
   return handle;
 }
 
+/** Append a fixed diagnostic without changing the caller's result. */
+export async function logProxyDiagnostic(devflowDir: string, text: string): Promise<void> {
+  try {
+    const handle = await openProxyLog(path.join(devflowDir, 'logs', 'proxy.log'));
+    try { await handle.appendFile(`${text}\n`); } finally { await handle.close(); }
+  } catch { /* A diagnostic must not block routing. */ }
+}
+
 /**
  * Rotate proxy.log in-place when it exceeds PROXY_LOG_MAX_BYTES.
  *

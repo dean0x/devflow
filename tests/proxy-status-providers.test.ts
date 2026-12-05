@@ -75,6 +75,20 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(output.join('\n')).not.toContain('Codex auth');
     expect(vi.mocked(p.log.warn).mock.calls.flat().join('\n')).not.toContain('Codex auth');
   });
+  it('shows cached provider states and leaves the snapshot unchanged', async () => {
+    const state = JSON.stringify({ schema: 1, resultAt: Date.now() - 120_000, checkStatus: 'pending', pendingSince: Date.now(),
+      providers: [{ id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, active: true }], });
+    seedFile('.devflow/proxy-provider-state.json', state);
+    const file = join(home, '.devflow', 'proxy-provider-state.json');
+    const { chmodSync } = await import('node:fs');
+    chmodSync(file, 0o600);
+    const output = (await statusInfo(null)).join('\n');
+    expect(output).toMatch(/Codex: routing on, signed out .*stale/);
+    expect(output).toContain('Gemini: routing off, sign-in status unavailable');
+    expect(output).toContain('Provider check: pending');
+    expect(readFileSync(file, 'utf8')).toBe(state);
+  });
+
   it('names every opt-in provider and the steps when only Codex is on', async () => {
     const info = await statusInfo({ codex: {} });
 

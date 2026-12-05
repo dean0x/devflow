@@ -5,6 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
+import { isCanonicalUtc, isDoctorSignInState, type DoctorSignInState } from './provider-sign-in.js';
+export { isCanonicalUtc, type DoctorSignInState } from './provider-sign-in.js';
 import type { Result } from './proxy-state.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
@@ -17,8 +19,6 @@ export const DOCTOR_MARKER_NAME = '.proxy-doctor.json';
 const STDOUT_CAP = 16 * 1024;
 const STDERR_CAP = 2 * 1024;
 const MARKER_POLICY = { maxBytes: 1024, mode: 'private' } as const;
-const SIGN_IN_STATES = ['signed_in', 'expired', 'signed_out', 'unknown', 'not_checked'] as const;
-export type DoctorSignInState = typeof SIGN_IN_STATES[number];
 export type DoctorProviderRow = {
   readonly valid: boolean;
   readonly state: DoctorSignInState;
@@ -47,17 +47,10 @@ export function isDoctorVersionOk(version: unknown): boolean {
   return match?.[0] === version && (Number(match[1]) > 0 || Number(match[2]) >= 13);
 }
 
-export function isCanonicalUtc(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length !== 24) return false;
-  const time = new Date(value);
-  return Number.isFinite(time.getTime()) && time.toISOString() === value;
-}
-
 function parseRow(row: Record<string, unknown>): DoctorProviderRow {
   const { state, expiresAt, renewable } = row;
-  const known = SIGN_IN_STATES.find(value => value === state);
-  if (known === undefined || typeof renewable !== 'boolean' || (expiresAt !== null && !isCanonicalUtc(expiresAt))) return BAD_ROW;
-  return { valid: true, state: known, expiresAt, renewable };
+  if (!isDoctorSignInState(state) || typeof renewable !== 'boolean' || (expiresAt !== null && !isCanonicalUtc(expiresAt))) return BAD_ROW;
+  return { valid: true, state, expiresAt, renewable };
 }
 
 /** @D-DOCTOR-JSON-CONTRACT Parse one bounded object. A bad row is not sign-in evidence. */
@@ -134,6 +127,32 @@ function removeMarker(handle: ProxyUpdateLock, path: string, token: string): boo
   try { fs.unlinkSync(path); return true; } catch { return false; }
 }
 
+function reclaimDeadMarker(handle: ProxyUpdateLock, path: string, record: Marker, probe: (pid: number) => void): boolean {
+  if (!handle.stillHeld()) return false;
+  const moved = `${path}.stale-${randomBytes(16).toString('hex')}`;
+  fs.renameSync(path, moved);
+  const check = readMarker(moved);
+  if (!handle.stillHeld() || check.kind !== 'record' || check.record.token !== record.token || !isDead(check.record, probe)) {
+    // An exclusive restore cannot overwrite a new entry.
+    fs.linkSync(moved, path);
+    fs.unlinkSync(moved);
+    return false;
+  }
+  fs.unlinkSync(moved);
+  return true;
+}
+
+/** @D-DOCTOR-ADMISSION Remove a marker only after the same dead-child proof as admission. */
+export function cleanupDoctorMarker(handle: ProxyUpdateLock): 'done' | 'busy' {
+  if (!handle.stillHeld()) return 'busy';
+  const path = join(handle.devflowDir, DOCTOR_MARKER_NAME);
+  const current = readMarker(path);
+  if (current.kind === 'absent') return 'done';
+  if (current.kind !== 'record' || !isDead(current.record, probePid)) return 'busy';
+  try { return reclaimDeadMarker(handle, path, current.record, probePid) ? 'done' : 'busy'; }
+  catch { return 'busy'; }
+}
+
 /** @D-DOCTOR-ADMISSION Publish a complete reservation exclusively, under the update lock. */
 function reserve(handle: ProxyUpdateLock, path: string, probe: (pid: number) => void): Result<Marker, DoctorError> {
   try {
@@ -143,17 +162,8 @@ function reserve(handle: ProxyUpdateLock, path: string, probe: (pid: number) => 
     }
     const token = randomBytes(16).toString('hex');
     if (!handle.stillHeld()) return { ok: false, error: 'lock-lost' };
-    if (current.kind === 'record') {
-      const moved = `${path}.stale-${token}`;
-      fs.renameSync(path, moved);
-      const check = readMarker(moved);
-      if (check.kind !== 'record' || check.record.token !== current.record.token || !isDead(check.record, probe)) {
-        // An exclusive restore cannot overwrite a new entry.
-        fs.linkSync(moved, path);
-        fs.unlinkSync(moved);
-        return { ok: false, error: 'busy' };
-      }
-      fs.unlinkSync(moved);
+    if (current.kind === 'record' && !reclaimDeadMarker(handle, path, current.record, probe)) {
+      return { ok: false, error: 'busy' };
     }
     const record = { v: 1, token, phase: 'reserved', ownerPid: process.pid, childPid: null, at: Date.now() } as const;
     const temp = `${path}.new-${token}`;

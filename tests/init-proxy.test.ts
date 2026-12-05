@@ -20,7 +20,7 @@ import { execFile } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -114,6 +114,45 @@ describe('init routing configuration', () => {
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+
+  it('keeps a concurrent disable when init inherits the routing choice', async () => {
+    const cli = requireBuiltCli();
+    const env = sandboxEnv(home);
+    const manifest = path.join(machineDir, 'manifest.json');
+    const hook = path.join(home, 'pause-init.cjs');
+    const installed = makeManifest({ version: '3.23.1' });
+    await fs.writeFile(manifest, JSON.stringify({ ...installed, features: { ...installed.features, proxy: true } }));
+    await fs.writeFile(path.join(machineDir, 'proxy-routing.json'), JSON.stringify({ port }));
+    await fs.writeFile(hook, `
+      const fs = require('node:fs');
+      const { execFileSync } = require('node:child_process');
+      const readFile = fs.promises.readFile;
+      const rename = fs.promises.rename;
+      fs.promises.rename = async (from, to) => {
+        if (to === ${JSON.stringify(manifest)}) {
+          const holder = fs.readFileSync(${JSON.stringify(path.join(machineDir, '.proxy-update.lock', 'holder'))}, 'utf8');
+          if (!holder.startsWith(process.pid + ' ')) throw new Error('Init must hold the update lock');
+        }
+        return rename(from, to);
+      };
+      let disabled = false;
+      fs.promises.readFile = async (file, ...args) => {
+        const bytes = await readFile(file, ...args);
+        if (!disabled && file === ${JSON.stringify(manifest)}) {
+          disabled = true;
+          execFileSync(process.execPath, [${JSON.stringify(cli)}, 'proxy', '--disable'], { cwd: process.cwd(), env: process.env });
+        }
+        return bytes;
+      };
+    `);
+    await promisify(execFile)(process.execPath, ['--require', hook, cli, 'init', '--recommended', '--plugin', 'implement',
+      '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env });
+
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
+    expect(JSON.parse(await fs.readFile(manifest, 'utf8')).features.proxy).toBe(false);
+    expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
   });
 
   it.each(['link', 'wrong root', 'non-file', 'no log folder'])('turns off the saved state and settings for %s', async (kind) => {
