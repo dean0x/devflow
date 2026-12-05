@@ -22,6 +22,19 @@ import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
+import { addProxyHooks } from '../src/cli/commands/proxy.js';
+import type { Settings } from '../src/targets/claude-code/hooks.js';
+import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
+
+vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
+  const paths = await importOriginal<typeof import('../src/targets/claude-code/claude-paths.js')>();
+  return { ...paths, getManagedSettingsPath: vi.fn(paths.getManagedSettingsPath) };
+});
+
+vi.mock('@clack/prompts', async importOriginal => ({
+  ...await importOriginal<typeof clack>(),
+  confirm: vi.fn<typeof clack.confirm>(),
+}));
 
 /** Plant `<skillsDir>/python/SKILL.md` with the bytes a release of devflow installed: a bare legacy folder that devflow made. */
 async function plantReleasedPython(skillsDir: string): Promise<void> {
@@ -2624,18 +2637,97 @@ describe('full uninstall with a routing check', () => {
     }
   });
 
-  it('holds the update lock until the confirmed wipe removes its children', async () => {
-    const rm = fs.rm.bind(fs);
-    const duringRemoval = vi.fn();
-    vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
-      if (target === path.join(devflowDir, 'hud.json')) {
-        duringRemoval(await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => 'reinstall'));
-      }
-      return rm(target, options);
+  async function seedProxySettings(): Promise<string> {
+    const settings: Settings = {
+      env: {
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:4242',
+        CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
+      },
+    };
+    addProxyHooks(settings, devflowDir);
+    const contents = JSON.stringify(settings, null, 2) + '\n';
+    await fs.writeFile(path.join(claudeDir, 'settings.json'), contents);
+    return contents;
+  }
+
+  async function runCommand(wipe: boolean): Promise<void> {
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: wipe, configurable: true });
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(home);
+    const managedSettings = vi.mocked(getManagedSettingsPath).mockReturnValue(path.join(home, 'managed-settings.json'));
+    try {
+      (uninstallCommand as unknown as { _optionValues: Record<string, unknown> })._optionValues = {};
+      await uninstallCommand.parseAsync(['--scope', 'user'], { from: 'user' });
+    } finally {
+      managedSettings.mockReset();
+      cwd.mockRestore();
+      if (tty) Object.defineProperty(process.stdin, 'isTTY', tty);
+      else Reflect.deleteProperty(process.stdin, 'isTTY');
+    }
+  }
+
+  it.each([false, true])('defers routing settings and files for a live writer (full wipe: %s)', async wipe => {
+    const settings = await seedProxySettings();
+    const warn = vi.spyOn(clack.log, 'warn');
+    const release = Promise.withResolvers<void>();
+    const admitted = Promise.withResolvers<void>();
+    const startWriter = () => withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+      admitted.resolve();
+      await release.promise;
+      return handle.stillHeld();
     });
-    await run(true, async () => true);
-    expect(duringRemoval).toHaveBeenCalledWith({ ok: false, error: 'busy' });
-    await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    let writer = wipe ? undefined : startWriter();
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async () => {
+      writer = startWriter();
+      await admitted.promise;
+      return true;
+    });
+    try {
+      if (!wipe) await admitted.promise;
+      await runCommand(wipe);
+    } finally {
+      release.resolve();
+      await expect(writer).resolves.toEqual({ ok: true, value: true });
+    }
+
+    expect(warn.mock.calls.filter(([message]) => message === retry)).toHaveLength(1);
+    expect(confirm).toHaveBeenCalledTimes(wipe ? 1 : 0);
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8')).resolves.toBe(settings);
+    for (const name of [...writerFiles.slice(0, 3), 'proxy.json', 'hud.json']) {
+      await expect(fs.access(path.join(devflowDir, name))).resolves.toBeUndefined();
+    }
+    await expect(fs.readFile(agent, 'utf-8')).resolves.toBe('# Test agent\n');
+    await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([false, true])('removes routing settings under the update lock (full wipe: %s)', async wipe => {
+    await seedProxySettings();
+    const lockDir = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async () => {
+      await expect(fs.access(lockDir)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(fs.access(path.join(devflowDir, PROVIDER_STATE_FILE))).resolves.toBeUndefined();
+      return true;
+    });
+    const rename = fs.rename.bind(fs);
+    const holders: Array<string | null> = [];
+    vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+      if (target === path.join(claudeDir, 'settings.json')) {
+        holders.push(await fs.readFile(path.join(lockDir, 'holder'), 'utf-8').catch(() => null));
+      }
+      await rename(source, target);
+    });
+
+    await runCommand(wipe);
+
+    expect(confirm).toHaveBeenCalledTimes(wipe ? 1 : 0);
+    expect(holders).toEqual([expect.stringMatching(new RegExp(`^${process.pid} `))]);
+    const settings: unknown = JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'));
+    expect(settings).toEqual({});
+    for (const target of [lockDir, agent, ...writerFiles.map(name => path.join(devflowDir, name))]) {
+      await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    if (wipe) await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    else await expect(fs.access(path.join(devflowDir, 'hud.json'))).resolves.toBeUndefined();
   });
 });
 

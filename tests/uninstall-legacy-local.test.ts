@@ -445,8 +445,8 @@ describe('a symbolic link in a legacy local install is never deleted or written 
     return at;
   }
 
-  function fullPhase(): Promise<void> {
-    return runFullPhaseForScope({
+  async function fullPhase(): Promise<void> {
+    await runFullPhaseForScope({
       scope: 'local',
       claudeDir: path.join(repo, '.claude'),
       devflowDir: path.join(repo, '.devflow'),

@@ -66,7 +66,7 @@ describe('uninstall and the bare legacy skill folders', () => {
   });
 
   /** Run `fn` with stdout captured; returns what was written. */
-  async function captureStdout(fn: () => Promise<void>): Promise<string> {
+  async function captureStdout(fn: () => Promise<unknown>): Promise<string> {
     const written: string[] = [];
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
       written.push(String(chunk));
