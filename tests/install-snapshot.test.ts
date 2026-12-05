@@ -142,11 +142,15 @@ describe('snapshot normaliser (TP-3)', () => {
     expect(rendered).toContain('"version": "0.0.1"')
   })
 
-  it('collapses permissions.deny to its entry count and keeps every other key', () => {
-    const raw = JSON.stringify({ permissions: { deny: ['a', 'b', 'c'], allow: ['x'] }, tui: 'fullscreen' })
-    expect(JSON.parse(renderSettings(raw, buildNormaliser({}, VERSION)))).toEqual({
-      permissions: { deny: '<3 entries>', allow: ['x'] },
+  it('collapses permissions.deny and ignores the position of permissions', () => {
+    const permissions = { deny: ['a', 'b', 'c'], allow: ['x'] }
+    const n = buildNormaliser({}, VERSION)
+    const first = renderSettings(JSON.stringify({ permissions, tui: 'fullscreen' }), n)
+    const last = renderSettings(JSON.stringify({ tui: 'fullscreen', permissions }), n)
+    expect(first).toBe(last)
+    expect(JSON.parse(first)).toEqual({
       tui: 'fullscreen',
+      permissions: { deny: '<3 entries>', allow: ['x'] },
     })
   })
 })
