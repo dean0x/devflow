@@ -161,6 +161,71 @@ it('lets only one of two readers of the same dead holder enter', async () => {
   expect(existsSync(lock)).toBe(false);
 });
 
+it('admits just one of two breakers that found the same dead claim owner', async () => {
+  seedHolder(`42 ${token}`);
+  const claimToken = '1'.repeat(32);
+  writeFileSync(join(lock, `break-${token}`), `43 ${claimToken}`, { mode: 0o600 });
+  vi.spyOn(process, 'kill').mockImplementation((pid) => {
+    if (pid === process.pid) return true;
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  });
+  expect(peekProxyUpdateLock(dir)).toBe('free');
+  const gate = Promise.withResolvers<void>();
+  const winner = vi.fn(() => gate.promise);
+  const loser = vi.fn();
+  let first: ReturnType<typeof withProxyUpdateLock> | undefined;
+  let live: string | undefined;
+  const { linkSync } = await vi.importActual<typeof fs>('node:fs');
+  // Both readers reach the same vacant successor before either publishes a claim.
+  vi.spyOn(fs, 'linkSync').mockImplementationOnce((source, dest) => {
+    first = withProxyUpdateLock(dir, noWait, winner);
+    live = readFileSync(holder, 'utf8');
+    linkSync(source, dest);
+  });
+  try {
+    expect(await withProxyUpdateLock(dir, noWait, loser)).toEqual({ ok: false, error: 'busy' });
+    expect(winner).toHaveBeenCalledTimes(1);
+    expect(loser).not.toHaveBeenCalled();
+    expect(readFileSync(holder, 'utf8')).toBe(live);
+    expect(readFileSync(join(lock, `break-${claimToken}`), 'utf8')).toMatch(new RegExp(`^${process.pid} [a-f0-9]{32}$`));
+  } finally {
+    gate.resolve();
+    await first;
+  }
+  expect(existsSync(lock)).toBe(false);
+});
+
+it.each(['live', 'malformed', 'unreadable'] as const)('keeps a %s claim owner busy', async (kind) => {
+  const record = `42 ${token}`;
+  seedHolder(record);
+  const claim = join(lock, `break-${token}`);
+  const owner = kind === 'malformed' ? '' : `${process.pid} ${'1'.repeat(32)}`;
+  writeFileSync(claim, owner, { mode: kind === 'unreadable' ? 0o644 : 0o600 });
+  vi.spyOn(process, 'kill').mockImplementation((pid) => {
+    if (pid === process.pid) return true;
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  });
+  expect(peekProxyUpdateLock(dir)).toBe('busy');
+  const work = vi.fn();
+  expect(await withProxyUpdateLock(dir, noWait, work)).toEqual({ ok: false, error: 'busy' });
+  expect(work).not.toHaveBeenCalled();
+  expect(readFileSync(holder, 'utf8')).toBe(record);
+  expect(readFileSync(claim, 'utf8')).toBe(owner);
+});
+
+it('stops recovery after sixteen claims', async () => {
+  seedHolder(`42 ${token}`);
+  let parent = token;
+  for (let i = 1; i <= 16; i++) {
+    const child = i.toString(16).padStart(32, '0');
+    writeFileSync(join(lock, `break-${parent}`), `42 ${child}`, { mode: 0o600 });
+    parent = child;
+  }
+  probeFails('ESRCH');
+  expect(peekProxyUpdateLock(dir)).toBe('busy');
+  expect(await withProxyUpdateLock(dir, noWait, () => 'entered')).toEqual({ ok: false, error: 'busy' });
+});
+
 it('does not replace the same holder if its pid is live on recheck', async () => {
   const record = `42 ${token}`;
   seedHolder(record);
@@ -173,7 +238,8 @@ it('does not replace the same holder if its pid is live on recheck', async () =>
 
 it('reclaims an old folder that has only claim and temp files', async () => {
   mkdirSync(lock, { mode: 0o700 });
-  writeFileSync(join(lock, `break-${token}`), '');
+  writeFileSync(join(lock, `break-${token}`), `42 ${'1'.repeat(32)}`, { mode: 0o600 });
+  probeFails('ESRCH');
   writeFileSync(join(lock, `holder.tmp-${token}`), '');
   const old = new Date(Date.now() - PROXY_LOCK_EMPTY_AGE_MS - 1000);
   utimesSync(lock, old, old);

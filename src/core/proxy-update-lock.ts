@@ -11,6 +11,7 @@ export const PROXY_LOCK_POLL_MS = 25;
 const HOLDER = 'holder';
 const HOLDER_TEMP_PREFIX = `${HOLDER}.tmp-`;
 const CLAIM_PREFIX = 'break-';
+const MAX_CLAIM_DEPTH = 16;
 const MAX_LOCK_ENTRIES = 256;
 const HOLDER_POLICY = { maxBytes: 128, mode: 'private' } as const;
 const handleBrand = Symbol('proxy update lock');
@@ -28,7 +29,7 @@ type HeldEntry = { readonly token: string; readonly entry: fs.Stats };
 type LockState =
   | { readonly kind: 'absent' | 'busy' | 'unverified' }
   | { readonly kind: 'empty'; readonly entry: fs.Stats }
-  | { readonly kind: 'dead'; readonly entry: fs.Stats; readonly holder: Holder };
+  | { readonly kind: 'dead'; readonly entry: fs.Stats; readonly holder: Holder; readonly claim: string };
 
 export function proxyUpdateLockMessage(error: ProxyUpdateLockError): string {
   switch (error) {
@@ -85,7 +86,32 @@ function scanLockDir(dir: string, visit: (entry: fs.Dirent) => boolean): boolean
   }
 }
 
-function inspect(dir: string, isEmptyEntry = isLockArtifact): LockState {
+function readClaim(path: string): Holder | 'absent' | null {
+  const file = readOwnFileSync(path, HOLDER_POLICY);
+  if (file.kind === 'absent') return 'absent';
+  return file.kind === 'ok' ? parseHolder(file.bytes) : null;
+}
+
+function vacantClaim(dir: string, holder: Holder): string | null {
+  let token = holder.token;
+  for (let depth = 0; depth < MAX_CLAIM_DEPTH; depth++) {
+    const path = join(dir, `${CLAIM_PREFIX}${token}`);
+    const owner = readClaim(path);
+    if (owner === 'absent') return path;
+    if (owner === null || !isDead(owner.pid)) return null;
+    token = owner.token;
+  }
+  return null;
+}
+
+function abandonedArtifact(dir: string, entry: fs.Dirent): boolean {
+  if (!isLockArtifact(entry)) return false;
+  if (!entry.name.startsWith(CLAIM_PREFIX)) return true;
+  const owner = readClaim(join(dir, entry.name));
+  return owner !== 'absent' && owner !== null && isDead(owner.pid);
+}
+
+function inspect(dir: string, isEmptyEntry = abandonedArtifact): LockState {
   try {
     let entry: fs.Stats;
     try {
@@ -97,12 +123,13 @@ function inspect(dir: string, isEmptyEntry = isLockArtifact): LockState {
     const file = readOwnFileSync(join(dir, HOLDER), HOLDER_POLICY);
     if (file.kind === 'rejected') return { kind: 'unverified' };
     if (file.kind === 'absent') {
-      if (!scanLockDir(dir, isEmptyEntry)) return { kind: 'unverified' };
+      if (!scanLockDir(dir, (item) => isEmptyEntry(dir, item))) return { kind: 'unverified' };
       return Date.now() - entry.mtimeMs > PROXY_LOCK_EMPTY_AGE_MS ? { kind: 'empty', entry } : { kind: 'busy' };
     }
     const holder = parseHolder(file.bytes);
     if (holder === null) return { kind: 'unverified' };
-    return isDead(holder.pid) ? { kind: 'dead', entry, holder } : { kind: 'busy' };
+    const claim = isDead(holder.pid) ? vacantClaim(dir, holder) : null;
+    return claim === null ? { kind: 'busy' } : { kind: 'dead', entry, holder, claim };
   } catch {
     return { kind: 'unverified' };
   }
@@ -176,33 +203,25 @@ function writeNewHolder(dir: string, entry: fs.Stats, target: 'holder' | 'temp')
   }
 }
 
-function breakDead(dir: string, entry: fs.Stats, dead: Holder): LockResult<HeldEntry> {
-  if (!matchesDirectory(dir, entry)) return { ok: false, error: 'busy' };
-  const claim = join(dir, `${CLAIM_PREFIX}${dead.token}`);
-  try {
-    fs.closeSync(fs.openSync(claim, 'wx', 0o600));
-  } catch (err) {
-    return createError(err);
-  }
-  const path = join(dir, HOLDER);
-  const file = readOwnFileSync(path, HOLDER_POLICY);
-  const current = file.kind === 'ok' ? parseHolder(file.bytes) : null;
-  if (current?.token !== dead.token || current.pid !== dead.pid) {
-    if (current !== null && current.token !== dead.token && matchesDirectory(dir, entry)) removeFile(claim);
-    return { ok: false, error: 'busy' };
-  }
-  if (!isDead(current.pid) || !matchesDirectory(dir, entry)) return { ok: false, error: 'busy' };
-
-  // Only this claim owner can replace this dead holder. Publish without a gap.
-  const next = writeNewHolder(dir, entry, 'temp');
+function breakDead(dir: string, seen: Extract<LockState, { kind: 'dead' }>): LockResult<HeldEntry> {
+  if (!matchesDirectory(dir, seen.entry)) return { ok: false, error: 'busy' };
+  const next = writeNewHolder(dir, seen.entry, 'temp');
   if (!next.ok) return next;
   const source = join(dir, `${HOLDER_TEMP_PREFIX}${next.value.token}`);
+  const path = join(dir, HOLDER);
   try {
+    // Publish a complete claim exclusively. Keep it until release: only its owner's death permits a successor.
+    fs.linkSync(source, seen.claim);
+    const file = readOwnFileSync(path, HOLDER_POLICY);
+    const current = file.kind === 'ok' ? parseHolder(file.bytes) : null;
+    if (current?.token !== seen.holder.token || current.pid !== seen.holder.pid ||
+        !isDead(current.pid) || !matchesDirectory(dir, seen.entry)) return { ok: false, error: 'busy' };
     fs.renameSync(source, path);
     return next;
   } catch (err) {
-    if (matchesDirectory(dir, entry)) removeFile(source);
     return createError(err);
+  } finally {
+    if (matchesDirectory(dir, seen.entry)) removeFile(source);
   }
 }
 
@@ -229,7 +248,7 @@ function acquire(dir: string): LockResult<HeldEntry> {
   const seen = inspect(dir);
   switch (seen.kind) {
     case 'absent': return createLock(dir);
-    case 'dead': return breakDead(dir, seen.entry, seen.holder);
+    case 'dead': return breakDead(dir, seen);
     case 'empty': return matchesDirectory(dir, seen.entry)
       ? writeNewHolder(dir, seen.entry, 'holder') : { ok: false, error: 'busy' };
     case 'busy':
