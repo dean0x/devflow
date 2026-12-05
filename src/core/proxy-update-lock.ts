@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { readOwnFileSync } from './read-own-file.js';
 
 export const PROXY_UPDATE_LOCK_NAME = '.proxy-update.lock';
+export const PROXY_UPDATE_LOCK_STALE_PREFIX = `${PROXY_UPDATE_LOCK_NAME}.stale-`;
 export const PROXY_LOCK_EMPTY_AGE_MS = 5_000;
 export const PROXY_LOCK_WAIT_MS = 2_000;
 export const PROXY_LOCK_POLL_MS = 25;
@@ -89,6 +90,12 @@ export function peekProxyUpdateLock(devflowDir: string): 'free' | 'busy' {
   return state === 'absent' || state === 'stale' ? 'free' : 'busy';
 }
 
+/** @D-UPDATE-LOCK A stale-break directory can still contain a live or unverifiable holder. */
+export function canRemoveMovedProxyLock(handle: ProxyUpdateLock, name: string): boolean {
+  return name.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) && !name.includes('/') &&
+    !name.includes('\\') && handle.stillHeld() && inspect(join(handle.devflowDir, name)) === 'stale';
+}
+
 function removeLock(dir: string): void {
   try {
     try { fs.unlinkSync(join(dir, HOLDER)); } catch (err) {
@@ -101,7 +108,7 @@ function removeLock(dir: string): void {
 }
 
 function breakStale(dir: string): LockState {
-  const moved = `${dir}.stale-${process.pid}-${randomBytes(8).toString('hex')}`;
+  const moved = join(resolve(dir, '..'), `${PROXY_UPDATE_LOCK_STALE_PREFIX}${process.pid}-${randomBytes(8).toString('hex')}`);
   try {
     fs.renameSync(dir, moved);
   } catch (err) {

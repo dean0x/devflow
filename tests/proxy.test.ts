@@ -44,6 +44,39 @@ import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
+import { proxyCommand } from '../src/cli/commands/proxy.js';
+import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
+import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
+
+it.each([true, false])('disable removes the snapshot and preserves only a live doctor (alive: %s)', async alive => {
+  const home = await fsAsync.realpath(await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+  assertTempHome(home);
+  const dir = path.join(home, '.devflow');
+  const claudeDir = path.join(home, '.claude');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', claudeDir);
+  const exitCode = process.exitCode;
+  try {
+    await Promise.all([fsAsync.mkdir(dir), fsAsync.mkdir(claudeDir)]);
+    const marker = path.join(dir, DOCTOR_MARKER_NAME);
+    const snapshot = path.join(dir, PROVIDER_STATE_FILE);
+    const record = JSON.stringify({
+      v: 1, token: 'a'.repeat(32), phase: 'running', ownerPid: process.pid,
+      childPid: alive ? process.pid : 2_147_483_647, at: Date.now(),
+    });
+    await Promise.all([fsAsync.writeFile(marker, record, { mode: 0o600 }), fsAsync.writeFile(snapshot, '{}')]);
+    await proxyCommand.parseAsync(['--disable'], { from: 'user' });
+    await expect(fsAsync.access(snapshot)).rejects.toMatchObject({ code: 'ENOENT' });
+    if (alive) expect(await fsAsync.readFile(marker, 'utf8')).toBe(record);
+    else await expect(fsAsync.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  }
+});
 
 const DEVFLOW_DIR = '/home/test/.devflow';
 const DEFAULT_PORT = 4141;

@@ -17,6 +17,11 @@ import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { DEVFLOW_GITIGNORE_BLOCK, DEVFLOW_TRACKED_PATHS } from '../src/targets/claude-code/post-install.js';
 import { BACKUP_ROOT_NAME } from '../src/targets/claude-code/install-backup.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
+import { DOCTOR_MARKER_NAME, runDoctorJson } from '../src/core/doctor-json.js';
+import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { refreshProviderState } from '../src/core/provider-refresh.js';
+import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
 
 /** Plant `<skillsDir>/python/SKILL.md` with the bytes a release of devflow installed: a bare legacy folder that devflow made. */
 async function plantReleasedPython(skillsDir: string): Promise<void> {
@@ -2531,6 +2536,106 @@ describe('AC-26: dry-run and real selective uninstall agree on the retained set'
     ).not.toEqual(fromRegistry.skills);
     expect(fromManifest.skills).toContain('patterns');
     expect(fromRegistry.skills).not.toContain('patterns');
+  });
+});
+
+describe('full uninstall with a routing check', () => {
+  const retry = 'A routing check is still running; run devflow uninstall again after it ends.';
+  const writerFiles = ['agent-models.json', 'proxy-routing.json', PROVIDER_STATE_FILE, DOCTOR_MARKER_NAME];
+  let home: string;
+  let devflowDir: string;
+  let claudeDir: string;
+  let agent: string;
+
+  beforeEach(async () => {
+    home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+    assertTempHome(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    devflowDir = path.join(home, '.devflow');
+    claudeDir = path.join(home, '.claude');
+    agent = path.join(claudeDir, 'agents', 'devflow', 'code.md');
+    await Promise.all([fs.mkdir(devflowDir), fs.mkdir(path.dirname(agent), { recursive: true })]);
+    await Promise.all([
+      ...writerFiles.slice(0, 3).map(name => fs.writeFile(path.join(devflowDir, name), '{}', { mode: 0o600 })),
+      fs.writeFile(path.join(devflowDir, 'hud.json'), '{}'),
+      fs.writeFile(path.join(devflowDir, 'tokenmeter.json'), '{}'),
+      fs.writeFile(agent, '# Test agent\n'),
+      writeProxyState(devflowDir, buildProxyState({ enabled: true, port: 4242, binPath: null, configPath: null, devflowVersion: 'test', nodePath: null, cliPath: null })),
+    ]);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  const run = (isTTY: boolean, confirm?: ConfirmPrompt) => runFullPhaseForScope({
+    scope: 'user', claudeDir, devflowDir, devflowScriptsDir: path.join(devflowDir, 'scripts'),
+    verbose: false, keepDocs: false, isTTY, confirm,
+  });
+
+  const liveMarker = () => fs.writeFile(path.join(devflowDir, DOCTOR_MARKER_NAME), JSON.stringify({
+    v: 1, token: 'a'.repeat(32), phase: 'running', ownerPid: process.pid, childPid: process.pid, at: Date.now(),
+  }), { mode: 0o600 });
+
+  it.each([false, true])('defers writer artifacts if the doctor is live (interactive: %s)', async isTTY => {
+    const warn = vi.spyOn(clack.log, 'warn');
+    const confirm = vi.fn(async () => true);
+    await liveMarker();
+    await run(isTTY, confirm);
+    await Promise.all([...writerFiles.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(warn.mock.calls.filter(([message]) => message === retry)).toHaveLength(1);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('rechecks doctor admission after confirmation and prevents a second doctor after reinstall', async () => {
+    await run(true, async () => {
+      const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, liveMarker);
+      expect(locked.ok).toBe(true);
+      return true;
+    });
+    await fs.access(path.join(devflowDir, 'hud.json'));
+    await writeProxyState(devflowDir, buildProxyState({ enabled: true, port: 4242, binPath: null, configPath: null, devflowVersion: 'test', nodePath: null, cliPath: null }));
+    const spawn = vi.fn();
+    expect(await refreshProviderState(devflowDir, {}, {
+      resolveBin: async () => ({ ok: true, value: { binPath: process.execPath, npxWarning: false } }),
+      runDoctor: (handle, input) => runDoctorJson(handle, input, { spawn }),
+    })).toBe('pending');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('preserves a concurrent writer lock and removes its artifacts on retry', async () => {
+    const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+      await run(false);
+      expect(handle.stillHeld()).toBe(true);
+      await fs.access(agent);
+      await fs.writeFile(path.join(devflowDir, PROVIDER_STATE_FILE), '{}');
+    });
+    expect(locked.ok).toBe(true);
+    const stale = path.join(devflowDir, `${PROXY_UPDATE_LOCK_NAME}.stale-1-${'b'.repeat(16)}`);
+    await fs.mkdir(stale);
+    await fs.writeFile(path.join(stale, 'holder'), `2147483647 ${'b'.repeat(32)}`, { mode: 0o600 });
+    await run(false);
+    for (const target of [stale, agent, ...writerFiles.map(name => path.join(devflowDir, name))]) {
+      await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+
+  it('holds the update lock until the confirmed wipe removes its children', async () => {
+    const rm = fs.rm.bind(fs);
+    const duringRemoval = vi.fn();
+    vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (target === path.join(devflowDir, 'hud.json')) {
+        duringRemoval(await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => 'reinstall'));
+      }
+      return rm(target, options);
+    });
+    await run(true, async () => true);
+    expect(duringRemoval).toHaveBeenCalledWith({ ok: false, error: 'busy' });
+    await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
 

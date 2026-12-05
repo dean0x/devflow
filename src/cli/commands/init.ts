@@ -50,6 +50,8 @@ import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxy
 import { reapplyAgentMapping, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock } from '../../core/proxy-update-lock.js';
+import { cleanupProviderState } from '../../core/provider-refresh.js';
+import { logProxyDiagnostic } from '../../core/proxy-log.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
@@ -2571,6 +2573,9 @@ export const initCommand = new Command('init')
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
     const proxyUpdate = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async (handle) => {
+      if (options.reset && cleanupProviderState(handle, devflowDir, 'reset') === 'busy') {
+        await logProxyDiagnostic(devflowDir, '[provider cleanup] Could not finish reset cleanup.');
+      }
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
       const currentManifest = await readManifest(devflowDir, { heal: false });

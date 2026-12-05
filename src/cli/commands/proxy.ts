@@ -53,8 +53,8 @@ import {
 import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
-import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge } from '../../core/proxy-log.js';
-import { refreshLocked, refreshProviderState } from '../../core/provider-refresh.js';
+import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic } from '../../core/proxy-log.js';
+import { cleanupProviderState, refreshLocked, refreshProviderState } from '../../core/provider-refresh.js';
 import { isFresh, readProviderState } from '../../core/provider-state-file.js';
 import {
   reapplyAgentMapping,
@@ -1680,6 +1680,10 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
     p.log.error(`Could not write proxy state: ${writeDisabledResult.error}`);
     process.exitCode = 1;
     return;
+  }
+
+  if (cleanupProviderState(handle, devflowDir, 'disable') === 'busy') {
+    await logProxyDiagnostic(devflowDir, '[provider cleanup] Could not finish disable cleanup.');
   }
 
   // Step 3: Sync manifest
