@@ -29,7 +29,7 @@ vi.mock('net', async (importOriginal) => {
     ...net,
     createConnection: () => {
       const socket = new net.Socket();
-      queueMicrotask(() => socket.destroy(new Error('Fixture: port closed')));
+      queueMicrotask(() => socket.destroy(Object.assign(new Error('Fixture: port closed'), { code: 'ECONNREFUSED' })));
       return socket;
     },
   };

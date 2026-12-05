@@ -1346,7 +1346,22 @@ function checkProxyUpdateLock(handle: ProxyUpdateLock): boolean {
   return false;
 }
 
+async function checkEnableCodeMode(claudeDir: string, devflowDir: string): Promise<boolean> {
+  const signals = await readCodeModeSignals(claudeDir, devflowDir);
+  if (!signals.ok || signals.value.env === undefined) {
+    p.log.error(CODE_MODE_READ_FAILURE);
+  } else if (isCodeModeOn(signals.value.record, signals.value.env)) {
+    p.log.error(PROXY_ENABLE_REFUSAL);
+  } else {
+    return true;
+  }
+  process.exitCode = 1;
+  return false;
+}
+
 async function runEnable(portOption: string | undefined): Promise<void> {
+  // Refuse before the lock setup creates the machine directory. Check again under the lock.
+  if (!(await checkEnableCodeMode(getClaudeDirectory(), getDevFlowDirectory()))) return;
   await runProxyUpdate((handle) => runEnableLocked(handle, portOption));
 }
 
@@ -1372,17 +1387,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   const port = portResult.value;
 
-  const signals = await readCodeModeSignals(claudeDir, devflowDir);
-  if (!signals.ok || signals.value.env === undefined) {
-    p.log.error(CODE_MODE_READ_FAILURE);
-    process.exitCode = 1;
-    return;
-  }
-  if (isCodeModeOn(signals.value.record, signals.value.env)) {
-    p.log.error(PROXY_ENABLE_REFUSAL);
-    process.exitCode = 1;
-    return;
-  }
+  if (!(await checkEnableCodeMode(claudeDir, devflowDir))) return;
 
   const s = p.spinner();
   s.start('Running preflight checks...');
