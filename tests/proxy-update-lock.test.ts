@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -10,6 +11,8 @@ import {
   proxyUpdateLockMessage,
   withProxyUpdateLock,
 } from '../src/core/proxy-update-lock.js';
+
+vi.mock('node:fs', { spy: true });
 
 let dir: string;
 let lock: string;
@@ -41,8 +44,10 @@ function probeFails(code: string): void {
 
 it('replaces a dead holder and releases only its new record', async () => {
   seedHolder(`42 ${token}`);
+  const entry = lstatSync(lock);
   probeFails('ESRCH');
   const held = await withProxyUpdateLock(dir, noWait, (handle) => {
+    expect(lstatSync(lock).ino).toBe(entry.ino);
     expect(readFileSync(holder, 'utf8')).toMatch(new RegExp(`^${process.pid} [a-f0-9]{32}$`));
     expect(lstatSync(holder).mode & 0o777).toBe(0o600);
     return handle;
@@ -98,29 +103,92 @@ it('does not accept a symlink as the lock folder', async () => {
   expect(lstatSync(lock).isSymbolicLink()).toBe(true);
 });
 
-it('lets only one of two contenders enter after a dead holder', async () => {
+it('leaves a replacement live holder at its path after a stale probe', async () => {
   seedHolder(`42 ${token}`);
-  const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
-    if (pid === 42) throw Object.assign(new Error(), { code: 'ESRCH' });
-    return true;
+  const live = `${process.pid} ${'1'.repeat(32)}`;
+  vi.spyOn(process, 'kill').mockImplementationOnce(() => {
+    writeFileSync(holder, live);
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  }).mockReturnValue(true);
+  const { renameSync: rename } = await vi.importActual<typeof fs>('node:fs');
+  const observations: string[] = [];
+  vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    rename(from, to);
+    observations.push(existsSync(holder) ? readFileSync(holder, 'utf8') : 'absent');
   });
-  const [first, second] = await Promise.all([
-    withProxyUpdateLock(dir, noWait, (handle) => handle.stillHeld()),
-    withProxyUpdateLock(dir, noWait, (handle) => handle.stillHeld()),
-  ]);
-  expect([first, second]).toContainEqual({ ok: true, value: true });
-  expect([first, second]).toContainEqual({ ok: false, error: 'busy' });
-  expect(kill).toHaveBeenCalledWith(42, 0);
+
+  const work = vi.fn();
+  expect(await withProxyUpdateLock(dir, noWait, work)).toEqual({ ok: false, error: 'busy' });
+  expect(work).not.toHaveBeenCalled();
+  expect(observations).not.toContain('absent');
+  expect(readFileSync(holder, 'utf8')).toBe(live);
 });
 
-it('returns a moved lock when the holder is live on recheck', async () => {
+it('lets only one of two readers of the same dead holder enter', async () => {
+  seedHolder(`42 ${token}`);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const winner = vi.fn(async () => { await gate; });
+  const slow = vi.fn();
+  const other = vi.fn();
+  let live: string | undefined;
+  let first: ReturnType<typeof withProxyUpdateLock> | undefined;
+  let concurrent: ReturnType<typeof withProxyUpdateLock> | undefined;
+  const deadProbe = () => { throw Object.assign(new Error(), { code: 'ESRCH' }); };
+  vi.spyOn(process, 'kill').mockImplementationOnce(() => {
+    first = withProxyUpdateLock(dir, noWait, winner);
+    live = readFileSync(holder, 'utf8');
+    return deadProbe();
+  }).mockImplementation((pid) => pid === 42 ? deadProbe() : true);
+  const { renameSync: rename } = await vi.importActual<typeof fs>('node:fs');
+  vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    rename(from, to);
+    if (live !== undefined && !existsSync(holder)) concurrent = withProxyUpdateLock(dir, noWait, other);
+  });
+
+  try {
+    expect(await withProxyUpdateLock(dir, noWait, slow)).toEqual({ ok: false, error: 'busy' });
+    concurrent ??= withProxyUpdateLock(dir, noWait, other);
+    expect(await concurrent).toEqual({ ok: false, error: 'busy' });
+    expect(winner).toHaveBeenCalledTimes(1);
+    expect(slow).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+    expect(existsSync(holder) && readFileSync(holder, 'utf8')).toBe(live);
+  } finally {
+    release();
+    await first;
+  }
+  expect(existsSync(lock)).toBe(false);
+});
+
+it('does not replace the same holder if its pid is live on recheck', async () => {
   const record = `42 ${token}`;
   seedHolder(record);
   vi.spyOn(process, 'kill').mockImplementationOnce(() => {
     throw Object.assign(new Error(), { code: 'ESRCH' });
   }).mockReturnValue(true);
   expect(await withProxyUpdateLock(dir, noWait, () => 'entered')).toEqual({ ok: false, error: 'busy' });
-  expect(readFileSync(holder, 'utf8')).toBe(record);
+  expect(existsSync(holder) && readFileSync(holder, 'utf8')).toBe(record);
+});
+
+it('reclaims an old folder that has only claim and temp files', async () => {
+  mkdirSync(lock, { mode: 0o700 });
+  writeFileSync(join(lock, `break-${token}`), '');
+  writeFileSync(join(lock, `holder.tmp-${token}`), '');
+  const old = new Date(Date.now() - PROXY_LOCK_EMPTY_AGE_MS - 1000);
+  utimesSync(lock, old, old);
+  expect(await withProxyUpdateLock(dir, noWait, (handle) => handle.stillHeld())).toEqual({ ok: true, value: true });
+  expect(existsSync(lock)).toBe(false);
+});
+
+it.each(['openSync', 'writeFileSync'] as const)('returns lock-io and cleans up after a holder %s failure', async (operation) => {
+  vi.spyOn(fs, operation).mockImplementationOnce(() => {
+    throw Object.assign(new Error(), { code: 'EIO' });
+  });
+  const work = vi.fn();
+  expect(await withProxyUpdateLock(dir, noWait, work)).toEqual({ ok: false, error: 'lock-io' });
+  expect(work).not.toHaveBeenCalled();
+  expect(existsSync(lock)).toBe(false);
 });
 
 it('polls a live holder a fixed number of times and then returns busy', async () => {
