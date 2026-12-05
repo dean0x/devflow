@@ -18,6 +18,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as proxyState from '../src/core/proxy-state.js';
+import { getPackageRoot } from '../src/core/paths.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -273,7 +275,42 @@ describe('readRoutingProviders', () => {
 // writeProxyState → readProxyState round-trip (TEST-2)
 // ---------------------------------------------------------------------------
 
+describe('recordTrustedEntries', () => {
+  const nodePath = '/trusted/node';
+  const cliPath = path.join(getPackageRoot(), 'dist', 'cli.js');
+  const entry = path.join(path.dirname(cliPath), 'provider-session-start.js');
+
+  it.each(['accepted', 'outside', 'sidecar link', 'writable ancestor', 'wrong owner', 'absent node'])(
+    'records both paths or neither for %s', (kind) => {
+      const selectedCli = kind === 'outside' ? '/other/dist/cli.js' : cliPath;
+      const realpath = (file: string) => {
+        if (file === '/node-alias' && kind === 'absent node') throw new Error('missing');
+        if (file === '/node-alias') return nodePath;
+        return file === '/cli-alias' ? selectedCli : file;
+      };
+      const lstat = (file: string) => ({
+        uid: kind === 'wrong owner' && file === nodePath ? 987654321 : 0,
+        mode: kind === 'writable ancestor' && file === '/trusted' ? 0o775 : 0o755,
+        isFile: () => file === nodePath || file === selectedCli || (file === entry && kind !== 'sidecar link'),
+        isDirectory: () => file !== nodePath && file !== selectedCli && file !== entry,
+      });
+      expect(proxyState.recordTrustedEntries({ node: '/node-alias', cli: '/cli-alias', realpath, lstat }))
+        .toEqual(kind === 'accepted' ? { nodePath, cliPath } : { nodePath: null, cliPath: null });
+    },
+  );
+});
+
 describe('writeProxyState → readProxyState round-trip', () => {
+  it('stores the recorded entries with private mode, also when replacing an old state', async () => {
+    const file = path.join(tmpDir, 'proxy.json');
+    await fs.writeFile(file, '{}', { mode: 0o644 });
+    const entries = { nodePath: '/trusted/node', cliPath: '/trusted/dist/cli.js' };
+    await writeProxyState(tmpDir, buildProxyState({
+      enabled: true, port: 9090, binPath: null, configPath: null, devflowVersion: null, ...entries,
+    }));
+    expect(await readProxyState(tmpDir)).toMatchObject({ ok: true, value: entries });
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+  });
   it('preserves port, binPath, and configPath through a write-read cycle', async () => {
     const written = buildProxyState({
       enabled: true,
@@ -281,6 +318,7 @@ describe('writeProxyState → readProxyState round-trip', () => {
       binPath: '/usr/local/lib/node_modules/subswitch/dist/cli.js',
       configPath: `${tmpDir}/proxy-routing.json`,
       devflowVersion: '2.1.0',
+      nodePath: null, cliPath: null,
     });
 
     const writeResult = await writeProxyState(tmpDir, written);
@@ -307,6 +345,7 @@ describe('writeProxyState → readProxyState round-trip', () => {
       binPath: null,
       configPath: null,
       devflowVersion: null,
+      nodePath: null, cliPath: null,
     });
 
     await writeProxyState(tmpDir, written);
@@ -665,6 +704,7 @@ describe('AC-C5 — proxy.json with legacy models field', () => {
       binPath: readResult.value.binPath,
       configPath: readResult.value.configPath,
       devflowVersion: readResult.value.devflowVersion,
+      nodePath: null, cliPath: null,
     });
     await writeProxyState(tmpDir, newState);
 
@@ -717,7 +757,10 @@ describe('proxyJsonExists — FIX 2 (issue #313)', () => {
   });
 
   it('returns true for a full proxy.json written by writeProxyState', async () => {
-    const state = buildProxyState(DEFAULT_PROXY_PORT, '/path/relay.js', '/path/config.json', '0.2.0');
+    const state = buildProxyState({
+      enabled: true, port: DEFAULT_PROXY_PORT, binPath: '/path/relay.js', configPath: '/path/config.json',
+      devflowVersion: '0.2.0', nodePath: null, cliPath: null,
+    });
     await writeProxyState(tmpDir, state);
     const result = await proxyJsonExists(tmpDir);
     expect(result).toBe(true);

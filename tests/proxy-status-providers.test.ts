@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as p from '@clack/prompts';
@@ -63,6 +63,18 @@ function hint(enabled: readonly RoutingProviderId[]): string {
 }
 
 describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
+  it('does not inspect Codex sign-in outside the routing cache, even during an update', async () => {
+    const credentialPath = join(home, '.codex', 'auth.json');
+    mkdirSync(credentialPath, { recursive: true });
+    const lockHolder = `${process.pid} ${'a'.repeat(32)}`;
+    seedFile('.devflow/.proxy-update.lock/holder', lockHolder);
+    seedFile('.devflow/.proxy-doctor.json', '{}');
+    const output = await statusInfo(null);
+    expect(readFileSync(join(home, '.devflow/.proxy-update.lock/holder'), 'utf8')).toBe(lockHolder);
+    expect(readFileSync(join(home, '.devflow/.proxy-doctor.json'), 'utf8')).toBe('{}');
+    expect(output.join('\n')).not.toContain('Codex auth');
+    expect(vi.mocked(p.log.warn).mock.calls.flat().join('\n')).not.toContain('Codex auth');
+  });
   it('names every opt-in provider and the steps when only Codex is on', async () => {
     const info = await statusInfo({ codex: {} });
 

@@ -17,6 +17,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { createServer } from 'node:net';
 import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
@@ -60,27 +61,21 @@ const GPT_IDS = [
 const A_GPT_MODEL = GPT_IDS[0];
 
 /**
- * Single preflight deps factory — defaults to a passing configuration (port free,
- * codex auth present, bin resolved). Pass overrides for any field that should differ
+ * Single preflight deps factory — defaults to a passing configuration (port free, bin resolved). Pass overrides for any field that should differ
  * (e.g., a failing resolveProxyBin for the dormancy-ordering violation tests).
- *
- * spawnDoctor is retained in the interface for backward compat but is no longer
- * called by runProxyPreflight (doctor moved to runPostSpawnVerification post-spawn).
  */
 function makePreflightDeps(overrides: Partial<ProxyPreflightDeps> = {}): ProxyPreflightDeps {
   return {
     resolveProxyBin: () =>
       Promise.resolve({ ok: true, value: { binPath: '/path/relay.js', npxWarning: false } }),
-    fileExists: () => Promise.resolve(true),
-    tcpConnectable: () => Promise.resolve(false),
+    probeTcp: () => Promise.resolve('absent'),
     httpGet: () => Promise.resolve({ ok: false, error: 'not called when port free' }),
     readSettingsJson: () => Promise.resolve('{}'),
-    spawnDoctor: () => Promise.resolve(0),
     ...overrides,
   };
 }
 
-describe('init with an unusable routing config', () => {
+describe('init routing configuration', () => {
   let home: string;
   let machineDir: string;
   let settingsPath: string;
@@ -91,13 +86,35 @@ describe('init with an unusable routing config', () => {
     machineDir = path.join(home, '.devflow');
     settingsPath = path.join(home, '.claude', 'settings.json');
     await fs.mkdir(path.dirname(settingsPath));
-    await writeProxyState(machineDir, buildProxyState({ enabled: true, port, binPath: null, configPath: null, devflowVersion: null }));
+    await writeProxyState(machineDir, buildProxyState({ enabled: true, port, binPath: null, configPath: null, devflowVersion: null, nodePath: null, cliPath: null }));
     const settings = { env: { KEEP: 'yes' } };
     addProxyHooks(settings, machineDir);
     await fs.writeFile(settingsPath, applyProxyEnv(JSON.stringify(settings), port));
   });
 
   afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  it('keeps routing enabled without a Codex sign-in and writes private proxy state', async () => {
+    const server = createServer(socket => socket.once('data', () => {
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.13.0"}');
+    }));
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('Expected a loopback port');
+      const statePath = path.join(machineDir, 'proxy.json');
+      await fs.writeFile(statePath, JSON.stringify({ enabled: true, port: address.port }));
+      await fs.chmod(statePath, 0o644);
+      await promisify(execFile)(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
+        '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+      ], { cwd: home, env: sandboxEnv(home) });
+      expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true, port: address.port } });
+      expect((await fs.stat(statePath)).mode & 0o777).toBe(0o600);
+      await expect(fs.lstat(path.join(machineDir, '.proxy-doctor.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
 
   it.each(['link', 'wrong root', 'non-file', 'no log folder'])('turns off the saved state and settings for %s', async (kind) => {
     const config = path.join(machineDir, 'proxy-routing.json');
@@ -188,9 +205,9 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     // Step 1 — preflight (simulates init's preflight block with failing deps).
     const preflightResult = await runProxyPreflight(
       4141,
-      '/home/.codex/auth.json',
-      '/home/.devflow/proxy-routing.json',
-      '/home/.devflow/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -226,9 +243,9 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
 
     const preflightResult = await runProxyPreflight(
       4141,
-      '/home/.codex/auth.json',
-      '/home/.devflow/proxy-routing.json',
-      '/home/.devflow/logs/proxy.log',
+
+
+
       makePreflightDeps(),
     );
 
@@ -269,9 +286,9 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     // Now preflight fails — too late to prevent the violation.
     const preflightResult = await runProxyPreflight(
       4141,
-      '/home/.codex/auth.json',
-      '/home/.devflow/proxy-routing.json',
-      '/home/.devflow/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
     expect(preflightResult.ok).toBe(false);
@@ -323,7 +340,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
       port: 4141,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     const before = await readProxyState(devflowDir);
@@ -337,9 +354,9 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
     // Preflight fails.
     const preflightResult = await runProxyPreflight(
       4141,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -356,7 +373,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
           port: priorState.value.port,
           binPath: priorState.value.binPath,
           configPath: priorState.value.configPath,
-          devflowVersion: priorState.value.devflowVersion,
+          nodePath: null, cliPath: null,          devflowVersion: priorState.value.devflowVersion,
         }));
         expect(disableResult.ok).toBe(true);
       }
@@ -382,7 +399,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
       port: 4141,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     const priorState = await readProxyState(devflowDir);
@@ -390,9 +407,9 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
 
     const preflightResult = await runProxyPreflight(
       4141,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -405,7 +422,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
           port: priorState.value.port,
           binPath: priorState.value.binPath,
           configPath: priorState.value.configPath,
-          devflowVersion: priorState.value.devflowVersion,
+          nodePath: null, cliPath: null,          devflowVersion: priorState.value.devflowVersion,
         }));
       }
     }
@@ -451,7 +468,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
       port: REMEMBERED_PORT,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     // Init reads the remembered port (the REG-2 fix).
@@ -462,9 +479,9 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
     // Preflight passes on the effective port.
     const preflightResult = await runProxyPreflight(
       effectivePort,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps(),
     );
     expect(preflightResult.ok).toBe(true);
@@ -475,7 +492,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
         port: effectivePort, // REG-2: remembered port, not DEFAULT_PROXY_PORT
         binPath: preflightResult.value.binPath,
         configPath: '/path/proxy-routing.json',
-        devflowVersion: '2.0.0',
+        nodePath: null, cliPath: null,        devflowVersion: '2.0.0',
       }));
       expect(writeResult.ok).toBe(true);
     }
@@ -501,7 +518,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
       port: REMEMBERED_PORT,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     const priorState = await readProxyState(devflowDir);
@@ -510,9 +527,9 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
     let proxyEnabled = true;
     const preflightResult = await runProxyPreflight(
       effectivePort,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -524,7 +541,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
           port: priorState.value.port, // remembered port — not DEFAULT_PROXY_PORT
           binPath: priorState.value.binPath,
           configPath: priorState.value.configPath,
-          devflowVersion: priorState.value.devflowVersion,
+          nodePath: null, cliPath: null,          devflowVersion: priorState.value.devflowVersion,
         }));
       }
     }

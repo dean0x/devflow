@@ -15,11 +15,12 @@
  */
 
 import { createRequire } from 'module';
-import { join, resolve } from 'path';
-import { promises as fs } from 'fs';
+import { dirname, join, resolve } from 'path';
+import { promises as fs, realpathSync } from 'fs';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { getPackageRoot } from './paths.js';
 import { readFileBytes } from './read-file-bytes.js';
-import { readOwnFileSync, type OwnFileRead } from './read-own-file.js';
+import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead, type TrustedPathDeps } from './read-own-file.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
@@ -60,6 +61,8 @@ export interface ProxyState {
   readonly binPath: string | null;
   /** Absolute path to the routing config file, or null if not written yet. */
   readonly configPath: string | null;
+  readonly nodePath: string | null;
+  readonly cliPath: string | null;
   /** ISO timestamp of last state resolution, or null. */
   readonly resolvedAt: string | null;
   /** Devflow version at time of last state write, or null. */
@@ -86,7 +89,7 @@ export async function readProxyState(devflowDir: string): Promise<Result<ProxySt
   const bytes = await readFileBytes(statePath, MAX_PROXY_FILE_BYTES);
   if (bytes === 'absent') {
     return Ok({ version: 1, enabled: false, port: DEFAULT_PROXY_PORT,
-      binPath: null, configPath: null, resolvedAt: null, devflowVersion: null });
+      binPath: null, configPath: null, nodePath: null, cliPath: null, resolvedAt: null, devflowVersion: null });
   }
   if (typeof bytes === 'string') return Err('Cannot read the Devflow proxy state file.');
   try {
@@ -95,12 +98,17 @@ export async function readProxyState(devflowDir: string): Promise<Result<ProxySt
     if (!isPlainObject(data)) return Err(PROXY_STATE_PARSE_ERROR);
 
     // Tolerant parse: provide safe defaults for missing/invalid fields.
+    const { nodePath, cliPath } = data;
+    const hasEntries = typeof nodePath === 'string' && ancestorDirs(nodePath) !== null &&
+      typeof cliPath === 'string' && cliPath.endsWith('/dist/cli.js') && ancestorDirs(cliPath) !== null;
     const state: ProxyState = {
       version: 1,
       enabled: typeof data.enabled === 'boolean' ? data.enabled : false,
       port: typeof data.port === 'number' && data.port > 0 ? data.port : DEFAULT_PROXY_PORT,
       binPath: typeof data.binPath === 'string' ? data.binPath : null,
       configPath: typeof data.configPath === 'string' ? data.configPath : null,
+      nodePath: hasEntries ? nodePath : null,
+      cliPath: hasEntries ? cliPath : null,
       resolvedAt: typeof data.resolvedAt === 'string' ? data.resolvedAt : null,
       devflowVersion: typeof data.devflowVersion === 'string' ? data.devflowVersion : null,
     };
@@ -160,7 +168,7 @@ export async function writeProxyState(
   const statePath = join(devflowDir, 'proxy.json');
   try {
     await fs.mkdir(devflowDir, { recursive: true });
-    await writeFileAtomicExclusive(statePath, JSON.stringify(state, null, 2) + '\n');
+    await writeFileAtomicExclusive(statePath, JSON.stringify(state, null, 2) + '\n', { exactMode: 0o600 });
     return Ok(undefined);
   } catch (err: unknown) {
     return Err(`Failed to write proxy state: ${(err as Error).message}`);
@@ -421,6 +429,33 @@ export function buildRoutingConfigJson(
   return `${json.slice(0, -2)},\n  ${carried.join(',\n  ')}\n}\n`;
 }
 
+type RecordedEntries = Pick<ProxyState, 'nodePath' | 'cliPath'>;
+interface RecordEntriesDeps extends TrustedPathDeps {
+  readonly node?: string;
+  readonly cli?: string;
+  readonly realpath?: (file: string) => string;
+}
+
+/** @D-TRUSTED-ENTRIES Record both canonical entries only if the entire launch path is trusted. */
+export function recordTrustedEntries(deps: RecordEntriesDeps = {}): RecordedEntries {
+  const none = { nodePath: null, cliPath: null };
+  const cli = deps.cli ?? process.argv[1];
+  if (cli === undefined) return none;
+  try {
+    const realpath = deps.realpath ?? realpathSync;
+    const nodePath = realpath(deps.node ?? process.execPath);
+    const cliPath = realpath(cli);
+    const packageRoot = realpath(getPackageRoot());
+    if (cliPath !== join(packageRoot, 'dist', 'cli.js')) return none;
+    const entry = join(dirname(cliPath), 'provider-session-start.js');
+    const cliDirs = ancestorDirs(cliPath);
+    return checkTrustedPath(nodePath, ancestorDirs(nodePath), deps) &&
+      checkTrustedPath(cliPath, cliDirs, deps) && checkTrustedPath(entry, cliDirs, deps) ? { nodePath, cliPath } : none;
+  } catch {
+    return none;
+  }
+}
+
 /**
  * Build a complete ProxyState object with the current timestamp.
  * Pure constructor helper — no I/O.
@@ -431,13 +466,15 @@ export function buildProxyState(opts: {
   binPath: string | null;
   configPath: string | null;
   devflowVersion: string | null;
-}): ProxyState {
+} & RecordedEntries): ProxyState {
   return {
     version: 1,
     enabled: opts.enabled,
     port: opts.port,
     binPath: opts.binPath,
     configPath: opts.configPath,
+    nodePath: opts.nodePath,
+    cliPath: opts.cliPath,
     resolvedAt: new Date().toISOString(),
     devflowVersion: opts.devflowVersion,
   };

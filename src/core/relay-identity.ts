@@ -1,0 +1,95 @@
+import * as net from 'net';
+import * as http from 'http';
+import * as https from 'https';
+import { isDoctorVersionOk } from './doctor-json.js';
+import { proxyBaseUrl, type Result } from './proxy-state.js';
+
+const PROBE_TIMEOUT_MS = 2_000;
+const BODY_CAP_BYTES = 64 * 1024;
+export type RelayIdentityError = 'absent' | 'foreign' | 'unreadable';
+export type RelayIdentity = { readonly version: string | null; readonly relayClass: 'capable' | 'old' };
+type TcpState = 'connected' | 'absent' | 'unreadable';
+export interface RelayIdentityDeps {
+  readonly probeTcp: (port: number, timeoutMs: number) => Promise<TcpState>;
+  readonly httpGet: (url: string, timeoutMs: number) => Promise<Result<string>>;
+}
+
+function parseHealth(body: string): Record<string, unknown> | null {
+  if (Buffer.byteLength(body) > BODY_CAP_BYTES) return null;
+  try {
+    const data: unknown = JSON.parse(body);
+    if (data !== null && typeof data === 'object' && !Array.isArray(data)) return data as Record<string, unknown>;
+  } catch { /* The caller distinguishes unreadable responses from an absent listener. */ }
+  return null;
+}
+
+/** The internal health identity is not user-facing text. */
+export function isOurRelayBody(body: string | Record<string, unknown>): boolean {
+  const data = typeof body === 'string' ? parseHealth(body) : body;
+  return data !== null && Object.hasOwn(data, 'name') && data.name === 'subswitch';
+}
+
+export async function realProbeTcp(port: number, timeoutMs: number): Promise<TcpState> {
+  return new Promise(resolve => {
+    const socket = net.createConnection({ host: '127.0.0.1', port, timeout: timeoutMs });
+    const finish = (state: TcpState): void => { socket.destroy(); resolve(state); };
+    socket.once('connect', () => finish('connected'));
+    socket.once('error', (error: NodeJS.ErrnoException) => finish(error.code === 'ECONNREFUSED' ? 'absent' : 'unreadable'));
+    socket.once('timeout', () => finish('unreadable'));
+  });
+}
+
+/** Bound the wall time and response bytes, including responses that never end. */
+export async function realHttpGet(url: string, timeoutMs: number): Promise<Result<string>> {
+  const mod = url.startsWith('https://') ? https : http;
+  return new Promise(resolve => {
+    let settled = false;
+    const settle = (r: Result<string>): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(wallClock);
+      resolve(r);
+    };
+    const fail = (error: string): void => settle({ ok: false, error });
+    const wallClock = setTimeout(() => { req.destroy(); fail('deadline exceeded'); }, timeoutMs);
+    wallClock.unref();
+
+    const req = mod.get(url, { timeout: timeoutMs }, res => {
+      let bodyBytes = 0;
+      let body = '';
+      res.on('data', (chunk: Buffer) => {
+        bodyBytes += chunk.length;
+        if (bodyBytes > BODY_CAP_BYTES) {
+          res.destroy();
+          req.destroy();
+          fail('response too large');
+          return;
+        }
+        body += chunk.toString();
+      });
+      res.on('end', () => settle({ ok: true, value: body }));
+      res.on('error', (err: Error) => fail(err.message));
+    });
+    req.on('error', (err: Error) => fail(err.message));
+    req.on('timeout', () => { req.destroy(); fail('timeout'); });
+  });
+}
+
+/** @D-ENABLE-IDENTITY-PROOF Only a refused TCP connect proves that a port is free. */
+export async function verifyRelayIdentity(
+  port: number,
+  deps: RelayIdentityDeps = { probeTcp: realProbeTcp, httpGet: realHttpGet },
+): Promise<Result<RelayIdentity, RelayIdentityError>> {
+  try {
+    const listener = await deps.probeTcp(port, PROBE_TIMEOUT_MS);
+    if (listener !== 'connected') return { ok: false, error: listener };
+    const health = await deps.httpGet(`${proxyBaseUrl(port)}/__subswitch/health`, PROBE_TIMEOUT_MS);
+    const data = health.ok ? parseHealth(health.value) : null;
+    if (data === null) return { ok: false, error: 'unreadable' };
+    if (!isOurRelayBody(data)) return { ok: false, error: 'foreign' };
+    const version = typeof data.version === 'string' ? data.version : null;
+    return { ok: true, value: { version, relayClass: isDoctorVersionOk(version) ? 'capable' : 'old' } };
+  } catch {
+    return { ok: false, error: 'unreadable' };
+  }
+}

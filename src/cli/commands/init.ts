@@ -48,7 +48,7 @@ import { addCaptureHooks, removeCaptureHooks } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -1843,12 +1843,9 @@ export const initCommand = new Command('init')
         proxyEnabled = options.proxy;
       } else {
         p.note(
-          'Routes compatible agents through a local relay that forwards requests to\n' +
-          'GPT models via your OpenAI/Codex subscription.\n\n' +
-          'Requires the Codex CLI signed in (`codex login`). Takes effect in new\n' +
-          'Claude Code sessions. Disable leaves a running relay alone until reboot.\n\n' +
-          'GPT model assignments are preserved (dormant) while routing is off and\n' +
-          're-activate when you re-enable routing. Use `devflow agents` to configure.',
+          'Routes compatible agents through a local relay.\n' +
+          'Sign in to each provider that you want to use (for example `codex login`).\n' +
+          'Takes effect in new Claude Code sessions. Use `devflow agents` to configure.',
           'External Model Routing',
         );
         const proxyChoice = await p.confirm({
@@ -2445,22 +2442,22 @@ export const initCommand = new Command('init')
           proxyEnabled = false;
         } else {
           const { configPath } = routing.value;
-          const codexAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
           // Init creates settings.json. Preflight tolerates an absent file on this path.
           const preflight = await runProxyPreflight(
-            effectivePort, codexAuthPath, configPath, logPath,
+            effectivePort,
             buildRealPreflightDeps({ settingsPath, onWarn: (msg) => p.log.warn(msg), swallowSettingsReadError: true }),
           );
           if (!preflight.ok) {
             p.log.warn(
               `External model routing preflight failed: ${preflight.error}. ` +
-              'Routing disabled for this init — run `devflow proxy --enable` after signing in.',
+              'Routing is off for this init. Run `devflow proxy --enable` to retry.',
             );
             proxyEnabled = false;
           } else {
             if (!handle.stillHeld()) return null;
             const writeResult = await writeProxyState(devflowDir, buildProxyState({
               enabled: true, port: effectivePort, binPath: preflight.value.binPath, configPath, devflowVersion: version,
+              ...recordTrustedEntries(),
             }));
             if (!writeResult.ok) {
               p.log.warn(`Could not persist proxy state: ${writeResult.error}. Routing disabled for this init.`);
@@ -2473,7 +2470,7 @@ export const initCommand = new Command('init')
       // A refused config or failed preflight must not leave a saved enabled flag behind.
       if (!proxyEnabled && prior.ok && prior.value.enabled) {
         if (!handle.stillHeld()) return null;
-        const disableResult = await writeProxyState(devflowDir, buildProxyState({ ...prior.value, enabled: false }));
+        const disableResult = await writeProxyState(devflowDir, buildProxyState({ ...prior.value, enabled: false, nodePath: null, cliPath: null }));
         if (!disableResult.ok) p.log.warn(`Could not persist proxy disabled state: ${disableResult.error}.`);
       }
 

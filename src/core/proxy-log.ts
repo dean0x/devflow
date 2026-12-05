@@ -127,7 +127,7 @@ export async function openProxyLog(
  *   goes to an unlinked inode (orphaned fd). This function is therefore called
  *   ONLY from the runEnable path BEFORE spawnRelayAndWaitForPort — at that
  *   point no relay process exists and no fd is open on proxy.log.
- *   Never call this function from realSpawnDoctor or any post-spawn context.
+ *   Never rotate the log after relay start.
  *
  * Non-fatal: rotation failure (disk full, EPERM, read error) leaves the
  * original log untouched and the enable proceeds with an oversized log.

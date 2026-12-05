@@ -17,9 +17,6 @@ import { Command } from 'commander';
 import { promises as fs, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import * as path from 'path';
-import * as net from 'net';
-import * as http from 'http';
-import * as https from 'https';
 import { execFile, spawn as cpSpawn } from 'child_process';
 import { promisify } from 'node:util';
 import * as p from '@clack/prompts';
@@ -29,6 +26,7 @@ import {
   readRoutingProviders,
   writeProxyState,
   buildProxyState,
+  recordTrustedEntries,
   writeRoutingConfig,
   routingConfigWriteMessage,
   proxyBaseUrl,
@@ -38,6 +36,8 @@ import {
   resolveProxyBin,
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
+import { runDoctorJson, type DoctorResult } from '../../core/doctor-json.js';
+import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -54,8 +54,6 @@ import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge } from '../../core/proxy-log.js';
-import { inspectCodexAuth, classifyCodexAuthReadError, type CodexAuthState } from '../../core/codex-auth-inspect.js';
-import { stripAnsi } from '../../hud/colors.js';
 import {
   reapplyAgentMapping,
   revertExternalAgents,
@@ -74,7 +72,6 @@ import { formatLinksSummary } from './install-report.js';
 import {
   getClaudeDirectory,
   getDevFlowDirectory,
-  getHomeDirectory,
 } from '../../targets/claude-code/claude-paths.js';
 import {
   devflowHookOwner,
@@ -115,30 +112,11 @@ const isProxyHook = devflowHookOwner([PROXY_HOOK_MARKER]);
 /** The events the ensure-proxy hook is registered on. */
 const PROXY_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit'] as const;
 
-/** Timeout for individual TCP connect probes and HTTP health checks (ms). */
-const PROBE_TIMEOUT_MS = 2000;
-/**
- * Maximum length of the authMode field rendered by formatCodexAuthLine.
- *
- * Known values are 'chatgpt', 'apikey', 'unknown' (≤7 chars). A generous cap
- * of 32 accommodates any future mode strings while bounding hostile input from
- * the third-party ~/.codex/auth.json file. Matches the screenshot/bug-report
- * hygiene rationale applied to accountSuffix (6-char cap).
- */
-const AUTH_MODE_MAX_LEN = 32;
-/**
- * Maximum response body accepted by realHttpGet before aborting (64 KB).
- * Prevents unbounded memory growth on slow-trickle or misconfigured endpoints
- * (e.g. an SSE stream on the same port that --disable probes).
- */
-const BODY_CAP_BYTES = 64 * 1024;
 /** Bound the version probe without using a shell wrapper. */
 const RELAY_VERSION_TIMEOUT_MS = 1500;
 /** Deadline for the detach launcher to report readiness. */
 const RELAY_DETACH_DEADLINE_MS = 12_000;
 const execFileAsync = promisify(execFile);
-/** Timeout for the relay doctor subprocess (ms). */
-const DOCTOR_TIMEOUT_MS = 10_000;
 /**
  * Maximum number of relay port probes during the CLI spawn wait (5s at 100ms each).
  *
@@ -372,57 +350,19 @@ export function hasProxyHooks(input: string | Settings): boolean {
   return PROXY_HOOK_EVENTS.some((event) => hasHook(settings, event, isProxyHook));
 }
 
-// ─── Health-check identity helper ────────────────────────────────────────────
-
-/**
- * Return true when the raw health-check response body identifies our relay.
- *
- * The internal check `parsed['name'] === 'subswitch'` is correct here — 'subswitch'
- * is the internal package name (fine in code, not in user-facing output — see branding
- * note at the top of this file). Returns false on JSON parse failure, empty body, or a
- * mismatched name field.
- *
- * Note: the ensure-proxy shell hook has its own inline copy of this check — it is a
- * different language and cannot share the TypeScript module.
- */
-export function isOurRelayBody(body: string): boolean {
-  try {
-    const parsed = JSON.parse(body) as Record<string, unknown>;
-    return parsed['name'] === 'subswitch';
-  } catch {
-    return false;
-  }
-}
-
 // ─── Dependency injection interface for runProxyPreflight ─────────────────────
 
 /**
  * Injectable dependencies for runProxyPreflight.
  * All I/O is behind this interface so every preflight branch is unit-testable.
  */
-export interface ProxyPreflightDeps {
+export interface ProxyPreflightDeps extends RelayIdentityDeps {
   /** Resolve the routing runtime bin path and (when validated) version. */
   resolveProxyBin: () => Promise<Result<{ binPath: string; npxWarning: boolean; version?: string }, string>>;
-  /** Check if a file exists at the given path. */
-  fileExists: (p: string) => Promise<boolean>;
-  /** Attempt a TCP connect to 127.0.0.1:port; true = accepted, false = refused/timeout. */
-  tcpConnectable: (port: number, timeoutMs: number) => Promise<boolean>;
-  /** HTTP GET with timeout. Ok(body) = success; Err(reason) = failure or timeout. */
-  httpGet: (url: string, timeoutMs: number) => Promise<Result<string, string>>;
   /** Read settings.json content; throws on I/O error. */
   readSettingsJson: () => Promise<string>;
   /** For enable only: check that settings can accept the env and hook writes. */
   validateSettingsShape?: (settings: unknown) => boolean;
-  /**
-   * Spawn `node <binPath> doctor` with the given env; append stdout+stderr to logFile.
-   * Resolves with the exit code (1 on timeout).
-   */
-  spawnDoctor: (
-    binPath: string,
-    env: Record<string, string>,
-    timeoutMs: number,
-    logFile: string,
-  ) => Promise<number>;
   /** Called when a non-fatal warning is detected (e.g. ANTHROPIC_API_KEY present). */
   onWarn?: (msg: string) => void;
 }
@@ -460,14 +400,14 @@ async function checkSettingsEnv(
     return Err('Could not read settings.json — check file permissions');
   }
 
-  let parsedSettings: Record<string, unknown>;
+  let parsedSettings: unknown;
   try {
-    parsedSettings = JSON.parse(settingsJson) as Record<string, unknown>;
+    parsedSettings = JSON.parse(settingsJson);
   } catch {
     return Err(MALFORMED_ENABLE_SETTINGS);
   }
 
-  if (deps.validateSettingsShape && !deps.validateSettingsShape(parsedSettings)) {
+  if (!isSettingsObject(parsedSettings) || (deps.validateSettingsShape && !deps.validateSettingsShape(parsedSettings))) {
     return Err(MALFORMED_ENABLE_SETTINGS);
   }
 
@@ -493,210 +433,29 @@ async function checkSettingsEnv(
   return Ok(undefined);
 }
 
-/**
- * Run preflight checks before enabling the Devflow proxy.
- *
- * Checks (in order):
- * ① Routing runtime bin resolvable.
- * ② ~/.codex/auth.json exists.
- * ③ Port probe: free → OK; accepting → health check → adopt or fail.
- * ④ settings.json parseable; ANTHROPIC_BASE_URL not pointing elsewhere; API key warn.
- *    Runs on BOTH outcomes of ③ that can proceed — adopted relay and free port
- *    (D-EFR-5) — via the shared `checkSettingsEnv` helper.
- *
- * Doctor is deliberately excluded from preflight: the relay's doctor subcommand
- * probes the relay port — a not-yet-started relay makes that probe fail (exit 1). A
- * pre-spawn gate is therefore always unsatisfiable on a cold path. Doctor now runs in
- * runPostSpawnVerification, after the relay is confirmed up. See D-EFR-2.
- *
- * Returns Ok(PreflightResult) on success, Err(message) on any check failure.
- */
+/** @D-ENABLE-NO-SIGNIN Resolve the runtime and check the listener and settings without a provider sign-in. */
 export async function runProxyPreflight(
   port: number,
-  codexAuthPath: string,
-  configPath: string,
-  logPath: string,
   deps: ProxyPreflightDeps,
 ): Promise<Result<PreflightResult, string>> {
-  // ① Routing runtime bin
-  const binResult = await deps.resolveProxyBin();
-  if (!binResult.ok) return Err(binResult.error);
-  const { binPath, npxWarning } = binResult.value;
-
-  // ② Codex auth
-  const codexAuthExists = await deps.fileExists(codexAuthPath);
-  if (!codexAuthExists) {
-    return Err('Sign in to the Codex CLI first (codex login)');
+  const bin = await deps.resolveProxyBin();
+  if (!bin.ok) return bin;
+  const identity = await verifyRelayIdentity(port, deps);
+  if (!identity.ok && identity.error === 'foreign') {
+    return Err(`port ${port} is in use by another application — pick a different port with \`devflow proxy --enable --port <n>\``);
   }
-
-  // ③ Port probe
-  const portAccepting = await deps.tcpConnectable(port, PROBE_TIMEOUT_MS);
-  if (portAccepting) {
-    // Port is up — check health identity
-    const healthResult = await deps.httpGet(
-      `${proxyBaseUrl(port)}/__subswitch/health`,
-      PROBE_TIMEOUT_MS,
-    );
-    if (healthResult.ok && isOurRelayBody(healthResult.value)) {
-      // D-EFR-5: run check ④ BEFORE the adopted early-return. The old order
-      // (adopted-return first, settings check only when the port was free) let a
-      // healthy relay on the port silently skip the foreign-gateway refusal entirely.
-      const settingsCheck = await checkSettingsEnv(deps, port);
-      if (!settingsCheck.ok) return Err(settingsCheck.error);
-      return Ok({ binPath, npxWarning, adopted: true });
-    }
-    // Port accepting but health timed out, failed, or not our relay
-    return Err(
-      `port ${port} is in use by another application — pick a different port with \`devflow proxy --enable --port <n>\``,
-    );
+  if (!identity.ok && identity.error === 'unreadable') {
+    return Err(`Cannot verify the listener on port ${port}. Check the port before you retry.`);
   }
-  // Port refused — free to proceed
-
-  // ④ Settings.json check
-  const settingsCheck = await checkSettingsEnv(deps, port);
-  if (!settingsCheck.ok) return Err(settingsCheck.error);
-
-  return Ok({ binPath, npxWarning, adopted: false });
+  const settings = await checkSettingsEnv(deps, port);
+  if (!settings.ok) return settings;
+  return Ok({ binPath: bin.value.binPath, npxWarning: bin.value.npxWarning, adopted: identity.ok });
 }
 
 // ─── Production dependency implementations ────────────────────────────────────
 
-/** Production TCP connect implementation. */
 async function realTcpConnectable(port: number, timeoutMs: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.createConnection({ host: '127.0.0.1', port, timeout: timeoutMs });
-    socket.on('connect', () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.on('error', () => {
-      socket.destroy();
-      resolve(false);
-    });
-    socket.on('timeout', () => {
-      socket.destroy();
-      resolve(false);
-    });
-  });
-}
-
-/**
- * Production HTTP/HTTPS GET implementation — selects module from URL scheme.
- *
- * Three resource bounds:
- *   • Wall-clock total deadline: fires when 'end' never arrives (SSE / trickle server).
- *     `--disable` probes precisely the port Devflow no longer owns, so any local
- *     service that trickles bytes could pin the CLI forever without this bound.
- *   • 64 KB body cap: aborts before accumulating unbounded memory.
- *   • res.on('error') listener: response-stream errors are caught, not ignored.
- *
- * Exported for reliability tests.
- */
-export async function realHttpGet(url: string, timeoutMs: number): Promise<Result<string, string>> {
-  const mod = url.startsWith('https://') ? https : http;
-  return new Promise((resolve) => {
-    let settled = false;
-    const settle = (r: Result<string, string>): void => {
-      if (settled) return;
-      settled = true;
-      resolve(r);
-    };
-
-    // Wall-clock deadline — independent of the per-chunk socket idle timeout below.
-    const wallClock = setTimeout(() => {
-      req.destroy();
-      settle(Err('deadline exceeded'));
-    }, timeoutMs);
-    wallClock.unref();
-
-    const req = mod.get(url, { timeout: timeoutMs }, (res) => {
-      let bodyBytes = 0;
-      let body = '';
-      res.on('data', (chunk: Buffer) => {
-        bodyBytes += chunk.length;
-        if (bodyBytes > BODY_CAP_BYTES) {
-          res.destroy();
-          req.destroy();
-          clearTimeout(wallClock);
-          settle(Err('response too large'));
-          return;
-        }
-        body += chunk.toString();
-      });
-      res.on('end', () => {
-        clearTimeout(wallClock);
-        settle(Ok(body));
-      });
-      res.on('error', (err: Error) => {
-        clearTimeout(wallClock);
-        settle(Err(err.message));
-      });
-    });
-    req.on('error', (err: Error) => {
-      clearTimeout(wallClock);
-      settle(Err(err.message));
-    });
-    req.on('timeout', () => {
-      req.destroy();
-      clearTimeout(wallClock);
-      settle(Err('timeout'));
-    });
-  });
-}
-
-/** Production doctor subprocess implementation. */
-async function realSpawnDoctor(
-  binPath: string,
-  env: Record<string, string>,
-  timeoutMs: number,
-  logFile: string,
-): Promise<number> {
-  // openProxyLog: 0700 parent dir + 0600 file creation + best-effort chmod for
-  // pre-existing wider modes (SEC-2). Non-fatal on chmod failure.
-  const logFd = await openProxyLog(logFile);
-  try {
-    return await new Promise<number>((resolve) => {
-      const proc = cpSpawn(process.execPath, [binPath, 'doctor'], {
-        env,
-        stdio: ['ignore', logFd.fd, logFd.fd],
-      });
-      let resolved = false;
-      const timer = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          proc.kill(); // SIGTERM — ask the process to terminate gracefully
-          // A SIGTERM-trapping child keeps the event loop alive (no unref on
-          // proc here, since we are awaiting the promise). Schedule a SIGKILL escalation
-          // after a short grace period. The escalation timer is unref()'d so it never
-          // prevents the CLI from exiting on its own if the process exits first.
-          const sigkillTimer = setTimeout(() => {
-            try { proc.kill('SIGKILL'); } catch { /* already dead — ignore */ }
-          }, 2000);
-          sigkillTimer.unref();
-          resolve(1);
-        }
-      }, timeoutMs);
-      proc.on('close', (code) => {
-        if (!resolved) {
-          resolved = true;
-          clearTimeout(timer);
-          resolve(code ?? 1);
-        }
-      });
-      // OS-level spawn failure (EMFILE, ENOMEM, EAGAIN) must be handled — an
-      // unhandled 'error' event becomes an uncaught exception. Resolve(1) so the
-      // finally block closes logFd and callers get a clean failure path.
-      proc.on('error', () => {
-        if (!resolved) {
-          resolved = true;
-          clearTimeout(timer);
-          resolve(1);
-        }
-      });
-    });
-  } finally {
-    await logFd.close();
-  }
+  return (await realProbeTcp(port, timeoutMs)) === 'connected';
 }
 
 // ─── Production preflight deps factory ───────────────────────────────────────
@@ -730,15 +489,11 @@ export function buildRealPreflightDeps(opts: BuildRealPreflightDepsOptions): Pro
   const { settingsPath, onWarn, swallowSettingsReadError = false } = opts;
   return {
     resolveProxyBin,
-    fileExists: async (filePath: string) => {
-      try { await fs.access(filePath); return true; } catch { return false; }
-    },
-    tcpConnectable: realTcpConnectable,
+    probeTcp: realProbeTcp,
     httpGet: realHttpGet,
     readSettingsJson: swallowSettingsReadError
       ? async () => { try { return await fs.readFile(settingsPath, 'utf-8'); } catch { return '{}'; } }
       : () => fs.readFile(settingsPath, 'utf-8'),
-    spawnDoctor: realSpawnDoctor,
     onWarn,
   };
 }
@@ -967,71 +722,40 @@ function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps & { sto
 
 // ─── Post-spawn doctor verification ──────────────────────────────────────────
 
-/**
- * Injectable dependencies for runPostSpawnVerification.
- * All I/O is behind this interface so every doctor-gate branch is unit-testable.
- */
 export interface PostSpawnDoctorDeps {
-  /**
-   * Spawn `node <binPath> doctor` with the given env; append stdout+stderr to logFile.
-   * Resolves with the exit code (1 on timeout).
-   */
-  spawnDoctor: (
-    binPath: string,
-    env: Record<string, string>,
-    timeoutMs: number,
-    logFile: string,
-  ) => Promise<number>;
-  /**
-   * Kill the relay process by pid via SIGTERM. Must not throw — implementation wraps in try/catch.
-   * Called only if verification fails and this process started the relay directly.
-   */
-  killProcess: (pid: number) => void;
-  /** Turn routing off without a change to settings.json. */
-  writeDisabledProxyState: () => Promise<Result<void, string>>;
+  readonly verifyIdentity: typeof verifyRelayIdentity;
+  readonly runDoctor: typeof runDoctorJson;
+  readonly killProcess: (pid: number) => void;
+  readonly writeDisabledProxyState: () => Promise<Result<void, string>>;
 }
 
 function withRollbackFailure(message: string, rollback: Result<void, string>): string {
   return rollback.ok ? message : `${message}\n${rollback.error}`;
 }
 
-/**
- * Run `node <binPath> doctor` against the live relay and handle failure.
- *
- * @D-EFR-2 Doctor gates post-spawn, not pre-spawn: the relay's doctor subcommand
- *   probes the relay port to confirm it is running — a not-yet-started relay makes
- *   that probe fail (exit 1), so a pre-spawn gate is always unsatisfiable on a cold
- *   path (the port is down by definition before spawn). Moving the gate post-spawn
- *   means doctor runs against an already-live relay, turning "running: NO" into
- *   "running: YES" on the healthy path, validating codex auth and TLS reachability.
- *
- *   Only a relay that this process starts directly can receive a signal on rollback.
- *   A relay from preflight or the launcher can serve other live Claude Code sessions.
- *
- * @param spawnedPid PID of the relay this process started directly, if any.
- * @returns Ok(undefined) when doctor exits 0; Err(message) on failure. On failure the
- *          rollback (writeDisabledProxyState) and conditional kill are applied before
- *          returning — the caller does not need to do additional rollback.
- */
+/** @D-ENABLE-IDENTITY-PROOF Prove the listener again even when preflight adopted it. */
 export async function runPostSpawnVerification(
-  binPath: string,
-  configPath: string,
-  logPath: string,
-  spawnedPid: number | undefined,
+  handle: ProxyUpdateLock,
+  options: { port: number; binPath: string; configPath: string; logPath: string; spawnedPid: number | undefined },
   deps: PostSpawnDoctorDeps,
-): Promise<Result<undefined, string>> {
-  // SEC-2: allowlist env for doctor — matches the relay spawn composition.
-  const doctorEnv = { ...scrubChildEnv(), SUBSWITCH_CONFIG: configPath };
-  const doctorExit = await deps.spawnDoctor(binPath, doctorEnv, DOCTOR_TIMEOUT_MS, logPath).catch(() => 1);
-  if (doctorExit === 0) return Ok(undefined);
-
+): Promise<Result<DoctorResult, string>> {
+  const { port, binPath, configPath, logPath, spawnedPid } = options;
+  const identity = await deps.verifyIdentity(port);
+  let message = `Cannot verify the routing listener on port ${port}. See ${logPath}.`;
+  if (identity.ok) {
+    const doctor = await deps.runDoctor(handle, { binPath, configPath, devflowDir: handle.devflowDir });
+    if (doctor.ok && doctor.value.versionOk) return doctor;
+    if (!doctor.ok && doctor.error === 'busy') {
+      message = 'A routing check from an earlier run is still running; run the command again after it ends.';
+    } else if (!doctor.ok && doctor.error === 'deadline') {
+      message = `The routing check did not finish. See ${logPath}.`;
+    } else {
+      message = `Routing verification failed. See ${logPath}.`;
+    }
+  }
   const rollback = await deps.writeDisabledProxyState();
   if (spawnedPid !== undefined) deps.killProcess(spawnedPid);
-
-  const error = `Routing verification failed — see ${logPath}. ` +
-    'Sign in to each provider in the routing config, or remove its block. ' +
-    'If an agent model uses a provider without credentials, sign in or select a different model.';
-  return Err(withRollbackFailure(error, rollback));
+  return Err(withRollbackFailure(message, rollback));
 }
 
 // ─── Atomic settings passes ───────────────────────────────────────────────────
@@ -1186,7 +910,7 @@ export interface TerminateRelayDeps {
 // ─── Shared status/disable helpers ───────────────────────────────────────────
 
 /** Relay process state as observed by TCP probe + health check. */
-type ProcessState = 'down' | 'running-ours' | 'port-squatted';
+type ProcessState = 'down' | 'running-ours' | 'port-squatted' | 'unreadable';
 
 /**
  * Read and parse the relay PID file. Returns null on ENOENT, parse failure, or
@@ -1252,27 +976,8 @@ export async function terminateRelay(
     return 'not-running';
   }
 
-  // Step 3: confirm identity — all three signals must pass (D-EFR-5)
-  //
-  // Signal (a): TCP probe — confirms the port is accepting connections at all.
-  const portUp = await realTcpConnectable(port, PROBE_TIMEOUT_MS);
-  let identityConfirmed = false;
-  if (portUp) {
-    // Signal (b): health check — confirms the process on the port is our relay.
-    const healthResult = await realHttpGet(
-      `${proxyBaseUrl(port)}/__subswitch/health`,
-      PROBE_TIMEOUT_MS,
-    );
-    const healthOk = healthResult.ok && isOurRelayBody(healthResult.value);
-    if (healthOk) {
-      // Signal (c): PID-port binding — lsof confirms the pid-file PID owns the port.
-      // If lsof is absent, returns null → null !== pid → identityConfirmed stays false.
-      // Failing safe is strictly better than signalling the wrong process.
-      const listeningPid = await deps.resolveListeningPid(port);
-      identityConfirmed = listeningPid === pid;
-    }
-  }
-  if (!identityConfirmed) {
+  // Prove both the health identity and the PID that owns the listener.
+  if (!(await verifyRelayIdentity(port)).ok || await deps.resolveListeningPid(port) !== pid) {
     return 'identity-unconfirmed';
   }
 
@@ -1316,19 +1021,12 @@ export async function terminateRelay(
  * `--disable` for live-session continuity; it may outlive the disable operation).
  */
 async function resolveProcessState(port: number): Promise<ProcessState> {
-  const portUp = await realTcpConnectable(port, PROBE_TIMEOUT_MS);
-  if (!portUp) return 'down';
-  const healthResult = await realHttpGet(
-    `${proxyBaseUrl(port)}/__subswitch/health`,
-    PROBE_TIMEOUT_MS,
-  );
-  // Uses shared isOurRelayBody helper (same logic as runProxyPreflight)
-  if (healthResult.ok && isOurRelayBody(healthResult.value)) {
-    return 'running-ours';
-  }
-  // Port accepting but health timed out, failed, or not our relay
-  return 'port-squatted';
+  const identity = await verifyRelayIdentity(port);
+  if (identity.ok) return 'running-ours';
+  if (identity.error === 'absent') return 'down';
+  return identity.error === 'foreign' ? 'port-squatted' : 'unreadable';
 }
+
 
 /**
  * Pure: compute the process log line from resolved state.
@@ -1340,6 +1038,7 @@ function formatProcessLine(
   pidFromFile: number | null,
   port: number,
 ): { level: 'info' | 'warn'; msg: string } | null {
+  if (processState === 'unreadable') return { level: 'warn', msg: `Process: cannot verify the listener on port ${port}` };
   if (pidFromFile !== null) {
     if (pidAlive) {
       if (processState === 'running-ours') {
@@ -1404,53 +1103,6 @@ export function formatExternalModelsLine(
   }
   return `External models: ${color.cyan(names.join(', '))}`;
 }
-
-/**
- * Pure formatter for the Codex auth status line shown by `devflow proxy --status`.
- *
- * Returns `{level, msg}` — level encodes the warn-on-unreadable rule so callers
- * need not re-derive it from `state.kind`. `unreadable` is the only state the user
- * must act on (the relay rejects requests at that point while a bare file-existence
- * check still reported success). Expiry is informational: the relay refreshes the
- * access token on its own, so an expired stamp on a healthy install is normal.
- *
- * @param now  Injected for deterministic tests; pass `new Date()` in production.
- */
-export function formatCodexAuthLine(
-  state: CodexAuthState,
-  authPath: string,
-  now: Date,
-): { level: 'info' | 'warn'; msg: string } {
-  switch (state.kind) {
-    case 'absent':
-      return { level: 'info', msg: `Codex auth: ${color.dim('absent')} — run codex login` };
-    case 'unreadable':
-      return {
-        level: 'warn',
-        msg: `Codex auth: ${color.red(`unreadable (${state.reason})`)} at ${authPath} — run codex login`,
-      };
-    case 'present': {
-      // authMode comes from the third-party ~/.codex/auth.json; strip
-      // ANSI escapes and cap length before embedding in terminal output.
-      const safeAuthMode = stripAnsi(state.authMode).slice(0, AUTH_MODE_MAX_LEN);
-      const identity = `${safeAuthMode}, ${state.accountSuffix}`;
-      const present = `Codex auth: ${color.green('present')} (${identity})`;
-      if (state.expiresAt === undefined) return { level: 'info', msg: present };
-      const stamp = state.expiresAt.toISOString().slice(0, 10);
-      const msg = state.expiresAt.getTime() <= now.getTime()
-        ? `${present} — access token expired ${stamp}, refreshes on next request`
-        : `${present} — access token valid through ${stamp}`;
-      return { level: 'info', msg };
-    }
-    default: {
-      const exhaustive: never = state;
-      void exhaustive;
-      return { level: 'info', msg: '' };
-    }
-  }
-}
-
-// ─── Port resolution ──────────────────────────────────────────────────────────
 
 /**
  * Resolve the effective port for enable.
@@ -1519,10 +1171,8 @@ async function runStatus(): Promise<void> {
   const devflowDir = getDevFlowDirectory();
   const claudeDir = getClaudeDirectory();
   const settingsPath = path.join(claudeDir, 'settings.json');
-  const home = getHomeDirectory();
   const logPath = path.join(devflowDir, 'logs', 'proxy.log');
   const pidPath = path.join(devflowDir, 'proxy.pid');
-  const codexAuthPath = path.join(home, '.codex', 'auth.json');
 
   p.intro(color.bgBlue(color.white(' Devflow Proxy Status ')));
 
@@ -1595,22 +1245,6 @@ async function runStatus(): Promise<void> {
     trafficOn: isTrafficOn(record, env),
   })) p.log.warn(line);
 
-  // Codex auth — inspect contents, not just existence. A file the relay would
-  // reject (bad JSON, no account id) 401s every request while an existence check
-  // still reports "present"; that gap is what this check closes.
-  let codexAuth: CodexAuthState;
-  try {
-    codexAuth = inspectCodexAuth(await fs.readFile(codexAuthPath, 'utf-8'));
-  } catch (err) {
-    codexAuth = classifyCodexAuthReadError(err);
-  }
-  const codexAuthLine = formatCodexAuthLine(codexAuth, codexAuthPath, new Date());
-  if (codexAuthLine.level === 'warn') {
-    p.log.warn(codexAuthLine.msg);
-  } else {
-    p.log.info(codexAuthLine.msg);
-  }
-
   // Agent mapping count
   const mappingResult = await readAgentMapping(devflowDir);
   if (mappingResult.ok) {
@@ -1682,8 +1316,6 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const claudeDir = getClaudeDirectory();
   const settingsPath = path.join(claudeDir, 'settings.json');
   const installDir = path.join(claudeDir, 'agents', 'devflow');
-  const home = getHomeDirectory();
-  const codexAuthPath = path.join(home, '.codex', 'auth.json');
   const logPath = path.join(devflowDir, 'logs', 'proxy.log');
   const pidPath = path.join(devflowDir, 'proxy.pid');
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
@@ -1735,8 +1367,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     return;
   }
 
-  // Step 3: Preflight checks (①–④: bin, codex auth, port probe, settings)
-  // preflightDeps is saved so spawnDoctor can be reused in step 6 (post-spawn verification).
+  // Step 3: Check runtime, listener and settings.
   const preflightDeps = buildRealPreflightDeps({
     settingsPath,
     // runEnable propagates settings read errors (init.ts swallows — see swallowSettingsReadError)
@@ -1745,9 +1376,6 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   });
   const preflightResult = await runProxyPreflight(
     port,
-    codexAuthPath,
-    configPath,
-    logPath,
     { ...preflightDeps, validateSettingsShape: hasEnableSettingsShape },
   );
   if (!preflightResult.ok) {
@@ -1772,6 +1400,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
       binPath,
       configPath,
       devflowVersion: getDevflowVersion(),
+      nodePath: null, cliPath: null,
     }));
     if (!state.ok) failures.push(`Proxy state: ${state.error}`);
 
@@ -1813,6 +1442,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     binPath,
     configPath,
     devflowVersion: getDevflowVersion(),
+    ...recordTrustedEntries(),
   });
   if (!handle.stillHeld()) {
     s.stop('');
@@ -1850,16 +1480,14 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   const { spawnedPid } = spawnResult;
 
-  // Step 6: Post-spawn doctor verification — runs against the live relay (see D-EFR-2).
-  // Relay is confirmed up before this runs, so "running: YES" is the expected outcome.
+  // Step 6: Prove listener identity and validate routing before the settings pass.
   s.message('Verifying routing connection...');
   const verifyResult = await runPostSpawnVerification(
-    binPath,
-    configPath,
-    logPath,
-    spawnedPid,
+    handle,
+    { port, binPath, configPath, logPath, spawnedPid },
     {
-      spawnDoctor: preflightDeps.spawnDoctor,
+      verifyIdentity: verifyRelayIdentity,
+      runDoctor: runDoctorJson,
       killProcess: spawnDeps.stopSpawnedRelay,
       writeDisabledProxyState: rollbackProxyState,
     },
@@ -2003,6 +1631,7 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
     binPath: priorState?.binPath ?? null,
     configPath: priorState?.configPath ?? null,
     devflowVersion: getDevflowVersion(),
+    nodePath: null, cliPath: null,
   });
   if (!checkProxyUpdateLock(handle)) return;
   const writeDisabledResult = await writeProxyState(devflowDir, disabledState);

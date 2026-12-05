@@ -646,7 +646,7 @@ describe('init on→off re-init transitions', () => {
       'utf-8',
     );
     const written = await writeProxyState(devflowDir(), buildProxyState({
-      enabled: true, port: DEFAULT_PROXY_PORT, binPath: null, configPath: null, devflowVersion: null,
+      enabled: true, port: DEFAULT_PROXY_PORT, binPath: null, configPath: null, devflowVersion: null, nodePath: null, cliPath: null,
     }));
     expect(written.ok).toBe(true);
     const manifest = JSON.parse(await readManifestRaw()) as { features: Record<string, unknown> };
