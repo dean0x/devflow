@@ -29,7 +29,8 @@ import {
   readRoutingProviders,
   writeProxyState,
   buildProxyState,
-  buildRoutingConfigJson,
+  writeRoutingConfig,
+  routingConfigWriteMessage,
   proxyBaseUrl,
   classifyProxyBaseUrl,
   readProxyEnvState,
@@ -37,6 +38,7 @@ import {
   resolveProxyBin,
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
+import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
   PROXY_ENABLE_REFUSAL,
@@ -1087,6 +1089,7 @@ async function writeProxySettings(settingsPath: string, settings: Settings): Pro
  * Returns Ok(undefined) on success, Err(reason) on hard failure.
  */
 async function applyEnableSettingsPass(
+  handle: ProxyUpdateLock,
   settingsPath: string,
   devflowDir: string,
   port: number,
@@ -1104,6 +1107,7 @@ async function applyEnableSettingsPass(
   } catch {
     return Err(MALFORMED_ENABLE_SETTINGS);
   }
+  if (!handle.stillHeld()) return Err(routingConfigWriteMessage('lock-lost'));
   return writeProxySettings(settingsPath, settings.value);
 }
 
@@ -1646,14 +1650,40 @@ async function runStatus(): Promise<void> {
 
 // ─── Enable ───────────────────────────────────────────────────────────────────
 
-async function runEnable(portOption: string | undefined): Promise<void> {
+async function runProxyUpdate(work: (handle: ProxyUpdateLock) => Promise<void>): Promise<void> {
   const devflowDir = getDevFlowDirectory();
+  try {
+    await fs.mkdir(devflowDir, { recursive: true });
+  } catch {
+    p.log.error(proxyUpdateLockMessage('lock-io'));
+    process.exitCode = 1;
+    return;
+  }
+  const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, work);
+  if (!result.ok) {
+    p.log.error(proxyUpdateLockMessage(result.error));
+    process.exitCode = 1;
+  }
+}
+
+function checkProxyUpdateLock(handle: ProxyUpdateLock): boolean {
+  if (handle.stillHeld()) return true;
+  p.log.error(routingConfigWriteMessage('lock-lost'));
+  process.exitCode = 1;
+  return false;
+}
+
+async function runEnable(portOption: string | undefined): Promise<void> {
+  await runProxyUpdate((handle) => runEnableLocked(handle, portOption));
+}
+
+async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | undefined): Promise<void> {
+  const { devflowDir } = handle;
   const claudeDir = getClaudeDirectory();
   const settingsPath = path.join(claudeDir, 'settings.json');
   const installDir = path.join(claudeDir, 'agents', 'devflow');
   const home = getHomeDirectory();
   const codexAuthPath = path.join(home, '.codex', 'auth.json');
-  const configPath = path.join(devflowDir, 'proxy-routing.json');
   const logPath = path.join(devflowDir, 'logs', 'proxy.log');
   const pidPath = path.join(devflowDir, 'proxy.pid');
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
@@ -1687,24 +1717,20 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   s.start('Running preflight checks...');
 
   // Step 2: Write routing config
-  await fs.mkdir(devflowDir, { recursive: true });
-  // SEC-2: mode 0o700 for the logs directory (new directories only; pre-existing
-  // dirs are unaffected by mkdir). openProxyLog handles individual file mode.
-  await fs.mkdir(path.join(devflowDir, 'logs'), { recursive: true, mode: 0o700 });
-
-  // Read existing routing config to preserve user-added anthropic/limits/logLevel/providers
-  // blocks. A missing or malformed file falls back to clean defaults inside
-  // buildRoutingConfigJson (non-fatal).
-  let existingRoutingContent: string | undefined;
+  const routing = await writeRoutingConfig(handle, devflowDir, port);
+  if (!routing.ok) {
+    s.stop('');
+    p.log.error(routingConfigWriteMessage(routing.error));
+    process.exitCode = 1;
+    return;
+  }
+  const { configPath } = routing.value;
+  // SEC-2: restrict the new log folder. openProxyLog sets the individual file mode.
   try {
-    existingRoutingContent = await fs.readFile(configPath, 'utf-8');
-  } catch { /* ENOENT or EACCES — fall through to clean defaults */ }
-
-  try {
-    await fs.writeFile(configPath, buildRoutingConfigJson(port, existingRoutingContent), 'utf-8');
-  } catch (err) {
-    s.stop(color.red('Failed to write routing config'));
-    p.log.error(`Could not write routing config: ${err instanceof Error ? err.message : String(err)}`);
+    await fs.mkdir(path.join(devflowDir, 'logs'), { recursive: true, mode: 0o700 });
+  } catch {
+    s.stop('');
+    p.log.error('Cannot create the proxy log folder.');
     process.exitCode = 1;
     return;
   }
@@ -1739,6 +1765,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
    */
   const rollbackProxyState = async (): Promise<Result<void, string>> => {
     const failures: string[] = [];
+    if (!handle.stillHeld()) return Err(routingConfigWriteMessage('lock-lost'));
     const state = await writeProxyState(devflowDir, buildProxyState({
       enabled: false,
       port: priorState?.port ?? port,
@@ -1748,12 +1775,14 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     }));
     if (!state.ok) failures.push(`Proxy state: ${state.error}`);
 
+    if (!handle.stillHeld()) return Err(routingConfigWriteMessage('lock-lost'));
     try {
       await syncManifestFeature(devflowDir, 'proxy', false);
     } catch (err) {
       failures.push(`Manifest: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    if (!handle.stillHeld()) return Err(routingConfigWriteMessage('lock-lost'));
     try {
       const agents = await revertExternalAgents({ installDir, devflowDir });
       for (const { message } of formatLinksSummary(agents)) p.log.warn(message);
@@ -1785,6 +1814,11 @@ async function runEnable(portOption: string | undefined): Promise<void> {
     configPath,
     devflowVersion: getDevflowVersion(),
   });
+  if (!handle.stillHeld()) {
+    s.stop('');
+    reportEnableFailure(routingConfigWriteMessage('lock-lost'));
+    return;
+  }
   const writeStateResult = await writeProxyState(devflowDir, newState);
   if (!writeStateResult.ok) {
     s.stop(color.red('Failed to write proxy state'));
@@ -1840,7 +1874,7 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   s.message('Updating settings...');
 
   // Step 7: Atomic settings mutation
-  const settingsResult = await applyEnableSettingsPass(settingsPath, devflowDir, port);
+  const settingsResult = await applyEnableSettingsPass(handle, settingsPath, devflowDir, port);
   if (!settingsResult.ok) {
     const rollback = await rollbackProxyState();
     if (spawnedPid !== undefined) spawnDeps.stopSpawnedRelay();
@@ -1850,14 +1884,31 @@ async function runEnable(portOption: string | undefined): Promise<void> {
   }
 
   // Step 8: Sync manifest
+  if (!handle.stillHeld()) {
+    s.stop('');
+    reportEnableFailure(routingConfigWriteMessage('lock-lost'));
+    return;
+  }
   await syncManifestFeature(devflowDir, 'proxy', true);
 
   // Step 9: Reapply agent mapping
+  if (!handle.stillHeld()) {
+    s.stop('');
+    reportEnableFailure(routingConfigWriteMessage('lock-lost'));
+    return;
+  }
   const reapplyResult = await reapplyAgentMapping({
     proxyEnabled: true,
     installDir,
     devflowDir,
   });
+  if (reapplyResult.failed.length > 0 || reapplyResult.refusedFolders.length > 0) {
+    s.stop('');
+    for (const { message } of formatLinksSummary(reapplyResult)) p.log.warn(message);
+    p.log.error('Cannot reapply the saved agent mapping.');
+    process.exitCode = 1;
+    return;
+  }
   const mappedCount = reapplyResult.updated.length;
 
   // Warm the model cache UNDER the spinner so the wait is visible and
@@ -1893,7 +1944,11 @@ async function runEnable(portOption: string | undefined): Promise<void> {
 // ─── Disable ──────────────────────────────────────────────────────────────────
 
 async function runDisable(): Promise<void> {
-  const devflowDir = getDevFlowDirectory();
+  await runProxyUpdate(runDisableLocked);
+}
+
+async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
+  const { devflowDir } = handle;
   const claudeDir = getClaudeDirectory();
   const settingsPath = path.join(claudeDir, 'settings.json');
   const installDir = path.join(claudeDir, 'agents', 'devflow');
@@ -1932,6 +1987,7 @@ async function runDisable(): Promise<void> {
   }
 
   if (applyProxyTeardownToSettings(parsedSettings, proxyManaged ? managedPort : undefined)) {
+    if (!checkProxyUpdateLock(handle)) return;
     const written = await writeProxySettings(settingsPath, parsedSettings);
     if (!written.ok) {
       p.log.error(written.error);
@@ -1948,6 +2004,7 @@ async function runDisable(): Promise<void> {
     configPath: priorState?.configPath ?? null,
     devflowVersion: getDevflowVersion(),
   });
+  if (!checkProxyUpdateLock(handle)) return;
   const writeDisabledResult = await writeProxyState(devflowDir, disabledState);
   if (!writeDisabledResult.ok) {
     p.log.error(`Could not write proxy state: ${writeDisabledResult.error}`);
@@ -1956,13 +2013,19 @@ async function runDisable(): Promise<void> {
   }
 
   // Step 3: Sync manifest
+  if (!checkProxyUpdateLock(handle)) return;
   await syncManifestFeature(devflowDir, 'proxy', false);
 
   // Step 4: Revert external agents to shipped defaults
+  if (!checkProxyUpdateLock(handle)) return;
   const revertResult = await revertExternalAgents({ installDir, devflowDir });
   for (const { message } of formatLinksSummary(revertResult)) p.log.warn(message);
-
-  p.log.success('External model routing disabled');
+  if (revertResult.failed.length > 0 || revertResult.refusedFolders.length > 0) {
+    p.log.error('Cannot restore all installed agents.');
+    process.exitCode = 1;
+  } else {
+    p.log.success('External model routing disabled');
+  }
 
   // Step 5: Terminate the relay process.
   // Identity is confirmed via TCP + health before signalling — a recycled PID

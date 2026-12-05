@@ -249,6 +249,50 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectManifestAndAgentsOff(result, expectedMapping);
   }
 
+  it.each(['link', 'directory', 'wrong root', 'malformed lock'])('refuses enable before preflight for %s', async (kind) => {
+    home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-refusal-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, 'client-config'));
+    const machineDir = path.join(home, '.devflow');
+    const config = path.join(machineDir, 'proxy-routing.json');
+    const target = path.join(home, 'target');
+    await fs.mkdir(machineDir);
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const preflight = vi.spyOn(proxyState, 'resolveProxyBin');
+    if (kind === 'link') {
+      await fs.writeFile(target, '{"port":5021}');
+      await fs.symlink(target, config);
+    } else if (kind === 'directory') {
+      await fs.mkdir(config);
+    } else if (kind === 'wrong root') {
+      await fs.writeFile(config, '[]');
+    } else {
+      const lock = path.join(machineDir, '.proxy-update.lock');
+      await fs.mkdir(lock);
+      await fs.writeFile(path.join(lock, 'holder'), 'invalid', { mode: 0o600 });
+    }
+
+    await parseProxy('--enable', '--port', '5022');
+    expect(process.exitCode).toBe(1);
+    expect(preflight).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith({
+      link: 'Replace the routing-config link with a regular file.',
+      directory: 'Cannot read the routing config. No change was made.',
+      'wrong root': 'Cannot parse the routing config. No change was made.',
+      'malformed lock': 'Devflow cannot verify the update lock. No change was made.',
+    }[kind]);
+    if (kind === 'link') {
+      expect(await fs.readlink(config)).toBe(target);
+      expect(await fs.readFile(target, 'utf8')).toBe('{"port":5021}');
+    } else if (kind === 'directory') {
+      expect((await fs.lstat(config)).isDirectory()).toBe(true);
+    } else if (kind === 'wrong root') {
+      expect(await fs.readFile(config, 'utf8')).toBe('[]');
+    } else {
+      expect(existsSync(config)).toBe(false);
+    }
+  });
+
   it.each(['relay v0.9.0', '0.10.0', '1.0.0'])('starts with detach for version %s and records the relay PID', async (version) => {
     const { machineDir, port, call, log, pid } = await enableWithRelay(version);
     expect(call).toMatchObject({
@@ -455,6 +499,13 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectRoutingOff(result, mappingBytes);
     expect(error.mock.calls).toEqual([[expect.stringContaining('Proxy failed to start')]]);
     expect(error.mock.calls[0][0]).not.toContain('Could not complete proxy rollback');
+  });
+
+  it('reports failure when enable cannot reapply the saved mapping', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    await enableWithRelay('0.9.0', 'success', { prior: 'managed', mappingBytes: '{' });
+    expect(error).toHaveBeenCalledWith('Cannot reapply the saved agent mapping.');
+    expect(process.exitCode).toBe(1);
   });
 
   it('reports the agent mapping read failure that prevented agent restoration', async () => {

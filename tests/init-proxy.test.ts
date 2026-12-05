@@ -16,11 +16,14 @@
  * every reapply path triggers a file write, making 'updated' assertions stable.
  */
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { requireBuiltCli, sandboxEnv } from './helpers.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { runProxyPreflight, type ProxyPreflightDeps } from '../src/cli/commands/proxy.js';
+import { addProxyHooks, applyProxyEnv, runProxyPreflight, type ProxyPreflightDeps } from '../src/cli/commands/proxy.js';
 import { reapplyAgentMapping, saveAgentMapping, type AgentMappingFile } from '../src/core/agent-models.js';
 import {
   readProxyState,
@@ -76,6 +79,72 @@ function makePreflightDeps(overrides: Partial<ProxyPreflightDeps> = {}): ProxyPr
     ...overrides,
   };
 }
+
+describe('init with an unusable routing config', () => {
+  let home: string;
+  let machineDir: string;
+  let settingsPath: string;
+  const port = 5021;
+
+  beforeEach(async () => {
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'init-proxy-refusal-'));
+    machineDir = path.join(home, '.devflow');
+    settingsPath = path.join(home, '.claude', 'settings.json');
+    await fs.mkdir(path.dirname(settingsPath));
+    await writeProxyState(machineDir, buildProxyState({ enabled: true, port, binPath: null, configPath: null, devflowVersion: null }));
+    const settings = { env: { KEEP: 'yes' } };
+    addProxyHooks(settings, machineDir);
+    await fs.writeFile(settingsPath, applyProxyEnv(JSON.stringify(settings), port));
+  });
+
+  afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  it.each(['link', 'wrong root', 'non-file', 'no log folder'])('turns off the saved state and settings for %s', async (kind) => {
+    const config = path.join(machineDir, 'proxy-routing.json');
+    const target = path.join(home, 'target');
+    if (kind === 'link') {
+      await fs.writeFile(target, '{"port":5022}');
+      await fs.symlink(target, config);
+    } else if (kind === 'wrong root') {
+      await fs.writeFile(config, '[]');
+    } else if (kind === 'non-file') {
+      await fs.mkdir(config);
+    } else {
+      await fs.writeFile(path.join(machineDir, 'logs'), 'not a folder');
+    }
+
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, [
+      requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--proxy', '--no-hud',
+      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env: sandboxEnv(home) });
+
+    const text = stdout + stderr;
+    const warning = {
+      link: 'Replace the routing-config link with a regular file.',
+      'wrong root': 'Cannot parse the routing config.',
+      'non-file': 'Cannot read the routing config.',
+      'no log folder': 'Cannot create the proxy log folder.',
+    }[kind];
+    expect(text).toContain(warning);
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
+    const settings = await fs.readFile(settingsPath, 'utf8');
+    expect(settings).not.toContain('ensure-proxy');
+    const { env } = JSON.parse(settings);
+    expect(env.KEEP).toBe('yes');
+    expect(env).not.toHaveProperty('ANTHROPIC_BASE_URL');
+    expect(env).not.toHaveProperty('CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT');
+    if (kind === 'link') {
+      expect(await fs.readlink(config)).toBe(target);
+      expect(await fs.readFile(target, 'utf8')).toBe('{"port":5022}');
+    } else if (kind === 'wrong root') {
+      expect(await fs.readFile(config, 'utf8')).toBe('[]');
+    } else if (kind === 'non-file') {
+      expect((await fs.lstat(config)).isDirectory()).toBe(true);
+    } else {
+      await expect(fs.lstat(config)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+});
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
 

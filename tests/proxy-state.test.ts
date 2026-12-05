@@ -16,7 +16,8 @@
  *  - RUNTIME_VERSION_RE: path-traversal and length-limit rejection (AC-S4)
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -26,6 +27,7 @@ import {
   readProxyState,
   writeProxyState,
   buildRoutingConfigJson,
+  writeRoutingConfig,
   buildProxyState,
   proxyJsonExists,
   DEFAULT_PROXY_PORT,
@@ -44,6 +46,89 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('writeRoutingConfig', () => {
+  const port = 5021;
+  const file = () => path.join(tmpDir, 'proxy-routing.json');
+
+  function update() {
+    return withProxyUpdateLock(tmpDir, { wait: 'none' }, (handle) => writeRoutingConfig(handle, tmpDir, port));
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('creates only the user routing config in mode 0600 and skips an identical rewrite', async () => {
+    expect(await update()).toEqual({ ok: true, value: { ok: true, value: { configPath: file(), changed: true } } });
+    const first = await fs.stat(file());
+    expect(first.mode & 0o777).toBe(0o600);
+    expect(await fs.readFile(file(), 'utf8')).toBe(buildRoutingConfigJson(port));
+    expect(await update()).toMatchObject({ ok: true, value: { ok: true, value: { changed: false } } });
+    expect(await fs.stat(file())).toMatchObject({ dev: first.dev, ino: first.ino, mtimeMs: first.mtimeMs });
+    expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it.each(['{', '[]', 'null', '5', Buffer.from([0x7b, 0xff, 0x7d])])('keeps invalid config bytes %j', async (input) => {
+    await fs.writeFile(file(), input);
+    expect(await update()).toEqual({ ok: true, value: { ok: false, error: 'invalid-config' } });
+    expect(await fs.readFile(file())).toEqual(Buffer.from(input));
+  });
+
+  it('does not replace an unreadable non-file', async () => {
+    await fs.mkdir(file());
+    expect(await update()).toEqual({ ok: true, value: { ok: false, error: 'unreadable-config' } });
+    expect((await fs.lstat(file())).isDirectory()).toBe(true);
+  });
+
+  it.each(['dangling', 'change', 'no change'])('keeps the link and target (%s)', async (state) => {
+    const target = path.join(tmpDir, 'target');
+    const bytes = buildRoutingConfigJson(state === 'no change' ? port : port + 1);
+    if (state !== 'dangling') await fs.writeFile(target, bytes);
+    await fs.symlink(target, file());
+    const expected = state === 'no change'
+      ? { ok: true, value: { configPath: file(), changed: false } } : { ok: false, error: 'linked-config' };
+    expect(await update()).toEqual({ ok: true, value: expected });
+    expect(await fs.readlink(file())).toBe(target);
+    if (state === 'dangling') await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    else expect(await fs.readFile(target, 'utf8')).toBe(bytes);
+  });
+
+  it.each(['replace', 'edit'])('refuses to write if the live entry changes (%s)', async (action) => {
+    const initial = buildRoutingConfigJson(port + 1);
+    const replacement = action === 'replace' ? initial : '{"port":6200}';
+    const incoming = path.join(tmpDir, 'incoming');
+    await fs.writeFile(file(), initial);
+    await fs.writeFile(incoming, replacement);
+    const chmod = fs.chmod;
+    vi.spyOn(fs, 'chmod').mockImplementationOnce(async (target, mode) => {
+      await chmod(target, mode);
+      if (action === 'replace') await fs.rename(incoming, file());
+      else await fs.writeFile(file(), replacement);
+    });
+    expect(await update()).toEqual({ ok: true, value: { ok: false, error: 'live-changed' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(replacement);
+    expect((await fs.readdir(tmpDir)).filter((name) => name.includes('.tmp.'))).toEqual([]);
+  });
+
+  it('keeps the fallback and hint member bytes during full setup', async () => {
+    const fallback = String.raw`"authFallbacks": { "kimi-k2" : "sonnet" }`;
+    const hints = String.raw`"hints": { "notEnabled" : "A comma, a } and a quote \"." }`;
+    await fs.writeFile(file(), `{ "port":5000, ${fallback}, ${hints}, "providers":{"kimi":{}} }`);
+    expect(await update()).toMatchObject({ ok: true, value: { ok: true, value: { changed: true } } });
+    const output = await fs.readFile(file(), 'utf8');
+    expect(output).toContain(fallback);
+    expect(output).toContain(hints);
+    expect(JSON.parse(output)).toMatchObject({ port, providers: { kimi: {} } });
+  });
+
+  it('refuses to use a handle acquired for another directory', async () => {
+    const project = path.join(tmpDir, 'project');
+    await fs.mkdir(project);
+    const result = await withProxyUpdateLock(tmpDir, { wait: 'none' }, (handle) =>
+      writeRoutingConfig(handle, project, port));
+    expect(result).toEqual({ ok: true, value: { ok: false, error: 'lock-lost' } });
+    expect(await fs.readdir(project)).toEqual([]);
+  });
 });
 
 describe('proxy URL classification', () => {

@@ -15,10 +15,12 @@
  */
 
 import { createRequire } from 'module';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { promises as fs } from 'fs';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { readFileBytes } from './read-file-bytes.js';
+import { readOwnFileSync, type OwnFileRead } from './read-own-file.js';
+import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -44,6 +46,7 @@ function Err<E>(error: E): Result<never, E> {
 /** Default port for the Devflow proxy. */
 export const DEFAULT_PROXY_PORT = 4141;
 const MAX_PROXY_FILE_BYTES = 1024 * 1024;
+const ROUTING_FILE_POLICY = { maxBytes: MAX_PROXY_FILE_BYTES, mode: 'any' } as const;
 
 /**
  * State persisted to ~/.devflow/proxy.json.
@@ -164,6 +167,80 @@ export async function writeProxyState(
   }
 }
 
+export type RoutingConfigWriteError =
+  | 'invalid-port' | 'lock-lost' | 'linked-config' | 'unreadable-config' | 'invalid-config' | 'live-changed' | 'write-failed';
+
+export function routingConfigWriteMessage(error: RoutingConfigWriteError): string {
+  switch (error) {
+    case 'invalid-port': return 'The routing port is invalid. No change was made.';
+    case 'lock-lost': return 'Devflow no longer holds the update lock.';
+    case 'linked-config': return 'Replace the routing-config link with a regular file.';
+    case 'unreadable-config': return 'Cannot read the routing config. No change was made.';
+    case 'invalid-config': return 'Cannot parse the routing config. No change was made.';
+    case 'live-changed': return 'The routing config changed during the update. No change was made.';
+    case 'write-failed': return 'Cannot write the routing config.';
+  }
+}
+
+function decodeRoutingObject(bytes: Buffer): string | null {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    const parsed: unknown = JSON.parse(text);
+    return isPlainObject(parsed) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+function sameRoutingEntry(base: OwnFileRead, live: OwnFileRead): boolean {
+  if (base.kind === 'absent') return live.kind === 'absent';
+  return base.kind === 'ok' && live.kind === 'ok' &&
+    base.identity.dev === live.identity.dev && base.identity.ino === live.identity.ino && base.bytes.equals(live.bytes);
+}
+
+/**
+ * @D-ROUTING-WRITER Full setup writes only the machine config under its update lock.
+ * @D-NO-LINK-WRITE A link can satisfy the request with equal bytes, but never receives a write.
+ */
+export async function writeRoutingConfig(
+  handle: ProxyUpdateLock, devflowDir: string, port: number,
+): Promise<Result<{ configPath: string; changed: boolean }, RoutingConfigWriteError>> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return Err('invalid-port');
+  if (handle.devflowDir !== resolve(devflowDir) || !handle.stillHeld()) return Err('lock-lost');
+  const configPath = join(handle.devflowDir, 'proxy-routing.json');
+  const base = readOwnFileSync(configPath, ROUTING_FILE_POLICY);
+  const opts = { preserveFallbackMembers: true } as const;
+  if (base.kind === 'rejected') {
+    if (base.reason !== 'link') return Err('unreadable-config');
+    const target = await readFileBytes(configPath, MAX_PROXY_FILE_BYTES);
+    if (typeof target === 'string') return Err('linked-config');
+    const existing = decodeRoutingObject(target);
+    if (existing === null || !target.equals(Buffer.from(buildRoutingConfigJson(port, existing, opts)))) {
+      return Err('linked-config');
+    }
+    return handle.stillHeld() ? Ok({ configPath, changed: false }) : Err('lock-lost');
+  }
+
+  const existing = base.kind === 'ok' ? decodeRoutingObject(base.bytes) : undefined;
+  if (existing === null) return Err('invalid-config');
+  const next = buildRoutingConfigJson(port, existing, opts);
+  if (base.kind === 'ok' && base.bytes.equals(Buffer.from(next))) return Ok({ configPath, changed: false });
+
+  let refused: RoutingConfigWriteError = 'live-changed';
+  try {
+    const written = await writeFileAtomicExclusive(configPath, next, { exactMode: 0o600 }, () => {
+      if (!handle.stillHeld()) {
+        refused = 'lock-lost';
+        return false;
+      }
+      return sameRoutingEntry(base, readOwnFileSync(configPath, ROUTING_FILE_POLICY));
+    });
+    return written ? Ok({ configPath, changed: true }) : Err(refused);
+  } catch {
+    return Err('write-failed');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------
@@ -223,6 +300,35 @@ const ROUTING_CONFIG_REJECTED_SUBKEYS: Readonly<Record<'anthropic' | 'limits', r
   ],
 };
 
+/** Extract the last source span for each fallback member from an already parsed JSON object. */
+function fallbackMembers(source: string): readonly string[] {
+  const members = new Map<string, string>();
+  let depth = 1;
+  let quoted = false;
+  let start = source.indexOf('{') + 1;
+  let colon = -1;
+  for (let i = start; i < source.length; i++) {
+    const char = source[i];
+    if (quoted && char === '\\') {
+      i++;
+    } else if (char === '"') {
+      quoted = !quoted;
+    } else if (!quoted) {
+      if (depth === 1 && ((char === ',' || char === '}') && colon !== -1)) {
+        const key: unknown = JSON.parse(source.slice(start, colon));
+        if (key === 'authFallbacks' || key === 'hints') members.set(key, source.slice(start, i).trim());
+        start = i + 1;
+        colon = -1;
+      } else if (depth === 1 && char === ':') {
+        colon = i;
+      }
+      if (char === '{' || char === '[') depth++;
+      if (char === '}' || char === ']') depth--;
+    }
+  }
+  return [...members.values()];
+}
+
 /**
  * Build the routing config JSON for ~/.devflow/proxy-routing.json.
  *
@@ -237,14 +343,20 @@ const ROUTING_CONFIG_REJECTED_SUBKEYS: Readonly<Record<'anthropic' | 'limits', r
  * Pure core-layer function — no I/O.
  * @D-EFR-4: see note above for the strict top-key constraint.
  */
-export function buildRoutingConfigJson(port: number, existingContent?: string): string {
+export function buildRoutingConfigJson(
+  port: number, existingContent?: string, opts?: { readonly preserveFallbackMembers: boolean },
+): string {
+  let carried: readonly string[] = [];
   // Parse existing config tolerantly; a malformed file falls back to clean defaults.
   const preserved: Record<string, unknown> = {};
   if (existingContent !== undefined) {
     try {
-      const parsed = JSON.parse(existingContent) as unknown;
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const parsed: unknown = JSON.parse(existingContent);
+      if (isPlainObject(parsed)) {
+        if (opts?.preserveFallbackMembers && (Object.hasOwn(parsed, 'authFallbacks') || Object.hasOwn(parsed, 'hints'))) {
+          carried = fallbackMembers(existingContent);
+        }
+        for (const [k, v] of Object.entries(parsed)) {
           // Only preserve the carried top-level keys; port is always ours.
           if (ROUTING_CONFIG_ALLOWED_TOP_KEYS.has(k) && k !== 'port') {
             preserved[k] = v;
@@ -304,7 +416,9 @@ export function buildRoutingConfigJson(port: number, existingContent?: string): 
     }
   }
 
-  return JSON.stringify(config, null, 2) + '\n';
+  const json = JSON.stringify(config, null, 2);
+  if (carried.length === 0) return json + '\n';
+  return `${json.slice(0, -2)},\n  ${carried.join(',\n  ')}\n}\n`;
 }
 
 /**
