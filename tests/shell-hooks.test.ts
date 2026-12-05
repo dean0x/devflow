@@ -5285,7 +5285,7 @@ describe('ensure-proxy behavioral tests', () => {
     expect(parsed).toHaveProperty('hookSpecificOutput');
     const output = parsed['hookSpecificOutput'] as Record<string, unknown>;
     expect((output['additionalContext'] as string)).toContain('[Devflow proxy]');
-    expect((output['additionalContext'] as string)).toContain('routing config not found');
+    expect((output['additionalContext'] as string)).toContain('relay binary not found');
     expect((output['additionalContext'] as string)).not.toContain('subswitch');
   });
 
@@ -5296,7 +5296,7 @@ describe('ensure-proxy behavioral tests', () => {
     const parsed = JSON.parse(stdout) as Record<string, unknown>;
     const output = parsed['hookSpecificOutput'] as Record<string, unknown>;
     expect(output['additionalContext'] as string).toContain('[Devflow proxy]');
-    expect(output['additionalContext'] as string).toContain('routing config not found');
+    expect(output['additionalContext'] as string).toContain('relay binary not found');
   });
 
   it('emits SessionStart warning when configPath is null (bin exists)', async () => {
@@ -6108,18 +6108,90 @@ exec /usr/bin/mktemp "$@"
     });
   });
 
-  it('does not try a runtime on PATH when a persisted entry is stale', async () => {
+  // ── FIX 4 (issue #313): stale binPath re-resolution ─────────────────────────
+  // Keep PATH free of the developer's install so each case reaches the branch it names.
+  describe('FIX 4 — stale binPath re-resolution (issue #313)', () => {
+    /** The SessionStart additionalContext the hook printed; fails if it did not print one. */
+    function sessionContext(stdout: string): string {
+      const parsed = JSON.parse(stdout) as Record<string, unknown>;
+      const output = parsed['hookSpecificOutput'] as Record<string, unknown>;
+      expect(output, 'hook printed no hookSpecificOutput').toBeDefined();
+      return output['additionalContext'] as string;
+    }
+
+    it('always exits 0 when binPath is stale (regression: no crash)', async () => {
+      writeProxyJson({
+        enabled: true,
+        port: await allocateFreePort(),
+        binPath: '/this/stale/path/does/not/exist/relay.js',
+      });
+      const result = runHook(PROXY_HOOK, SESSION_INPUT, homeDir, withoutRelayResolvers());
+      expect(result.exitCode).toBe(0);
+      expect(sessionContext(result.stdout)).toContain('relay binary not found');
+    });
+
+    it('emits relay-binary-not-found warning when re-resolution fails', async () => {
+      writeProxyJson({
+        enabled: true,
+        port: await allocateFreePort(),
+        binPath: '/stale/relay.js',
+      });
+      const result = runHook(PROXY_HOOK, SESSION_INPUT, homeDir, withoutRelayResolvers());
+      expect(result.exitCode).toBe(0);
+      const context = sessionContext(result.stdout);
+      expect(context).toContain('[Devflow proxy]');
+      expect(context).toContain('relay binary not found');
+      const log = fs.readFileSync(path.join(homeDir, '.devflow', 'logs', 'proxy.log'), 'utf-8');
+      expect(log).toContain('re-resolution failed');
+    });
+
+    it('heals (exits 0, no binary warning) when strategy-b finds subswitch via PATH', async () => {
+      // Without configPath the hook stops at the next prerequisite, before it can run this file.
+      const fakeBinDir = path.join(tmpDir, 'shadow-bin');
+      fs.mkdirSync(fakeBinDir);
+      const fakeSubswitch = path.join(fakeBinDir, 'subswitch');
+      fs.writeFileSync(fakeSubswitch, '#!/bin/sh\nexec true\n', { mode: 0o755 });
+
+      writeProxyJson({
+        enabled: true,
+        port: await allocateFreePort(),
+        binPath: '/stale/relay.js',
+      });
+      const hermetic = withoutRelayResolvers();
+      const result = runHook(PROXY_HOOK, SESSION_INPUT, homeDir,
+        { PATH: `${fakeBinDir}${path.delimiter}${hermetic.PATH}` });
+
+      expect(result.exitCode).toBe(0);
+      const context = sessionContext(result.stdout);
+      expect(context).not.toContain('relay binary not found');
+      expect(context).toContain('routing config not found');
+      const log = fs.readFileSync(path.join(homeDir, '.devflow', 'logs', 'proxy.log'), 'utf-8');
+      expect(log).toContain(`re-resolved binPath via command -v subswitch: ${fakeSubswitch}`);
+    });
+  });
+
+  // A missing relay path can use legacy re-resolution. The version retry cannot.
+  it('does not try a runtime on PATH when the saved relay version is unsupported', async () => {
     const bin = path.join(tmpDir, 'path-bin');
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'subswitch'), '#!/bin/bash\n: > "$HOME/path-relay-ran"\nprintf "0.13.0\\n"\n', { mode: 0o700 });
+    fs.writeFileSync(path.join(bin, 'subswitch'), `#!/usr/bin/env node
+require('node:fs').writeFileSync(require('node:path').join(process.env.HOME, 'path-relay-ran'), '');
+console.log('0.13.0');
+`, { mode: 0o700 });
     const port = await allocateFreePort();
     const configPath = path.join(tmpDir, 'config.json');
+    const binPath = path.join(tmpDir, 'old-relay.cjs');
     fs.writeFileSync(configPath, '{}');
-    writeProxyJson({ enabled: true, port, configPath, binPath: path.join(tmpDir, 'missing.js') });
-    const result = runHook(PROXY_HOOK, SESSION_INPUT, homeDir, { PATH: `${bin}:${process.env.PATH ?? ''}` });
+    fs.writeFileSync(binPath, "console.log('0.12.0');\n");
+    writeProxyJson({ enabled: true, port, configPath, binPath });
+    const hermetic = withoutRelayResolvers();
+    const result = runHook(PROXY_HOOK, SESSION_INPUT, homeDir,
+      { PATH: `${bin}${path.delimiter}${hermetic.PATH}` });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('relay failed to start');
     expect(fs.existsSync(path.join(homeDir, 'path-relay-ran'))).toBe(false);
+    expect(fs.readFileSync(path.join(homeDir, '.devflow', 'logs', 'proxy.log'), 'utf-8'))
+      .not.toContain('attempting re-resolution');
   });
 
 });

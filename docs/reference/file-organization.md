@@ -45,7 +45,7 @@ devflow/
 │   │   ├── index.ts                  # Entry point: stdin → gather → render → stdout
 │   │   ├── render.ts                 # Smart multi-line layout assembly
 │   │   ├── config.ts                 # HUD_COMPONENTS, loadConfig, saveConfig
-│   │   └── components/               # 17 component renderers
+│   │   └── components/               # 18 component renderers
 │   ├── targets/claude-code/          # Claude Code install target
 │   │   ├── installer.ts              # installViaFileCopy, composeScripts, installScripts
 │   │   ├── claude-paths.ts           # getInstallationPaths

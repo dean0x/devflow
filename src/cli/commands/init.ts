@@ -1846,9 +1846,12 @@ export const initCommand = new Command('init')
         proxyEnabled = options.proxy;
       } else {
         p.note(
-          'Routes compatible agents through a local relay.\n' +
-          'Sign in to each provider that you want to use (for example `codex login`).\n' +
-          'Takes effect in new Claude Code sessions. Use `devflow agents` to configure.',
+          'Routes compatible agents through a local relay that forwards requests to\n' +
+          'GPT models via your OpenAI/Codex subscription.\n\n' +
+          'Sign in to each provider that you want to use (for example `codex login`). ' +
+          'Takes effect in new\nClaude Code sessions. Disable leaves a running relay alone until reboot.\n\n' +
+          'GPT model assignments are preserved (dormant) while routing is off and\n' +
+          're-activate when you re-enable routing. Use `devflow agents` to configure.',
           'External Model Routing',
         );
         const answer = await p.confirm({
