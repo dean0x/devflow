@@ -16,6 +16,11 @@ import { stripAnsi } from '../src/hud/colors.js';
 import { probeTrackedArea, TRACKED_AREAS_SCRIPT_NAME } from '../src/core/tracked-areas.js';
 import type { StdinData } from '../src/hud/types.js';
 import { sandboxEnv } from './helpers.js';
+import { parseDoctorJson } from '../src/core/doctor-json.js';
+import { refreshLocked } from '../src/core/provider-refresh.js';
+import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 const ROW = JSON.stringify({
   id: 'obs_installed_layout',
@@ -90,6 +95,42 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     expect(fs.existsSync(path.join(scripts, 'node_modules'))).toBe(false);
     expect(fs.existsSync(path.join(scripts, '..', 'package.json'))).toBe(false);
     expect(fs.existsSync(path.join(scripts, '..', '..', 'package.json'))).toBe(false);
+  });
+
+  it('shows only enabled, validated provider snapshots from the installed HUD', async () => {
+    const routingHome = fs.mkdtempSync(path.join(tmp, 'routing-home-'));
+    const devflowDir = path.join(routingHome, '.devflow');
+    const configPath = path.join(devflowDir, 'proxy-routing.json');
+    fs.mkdirSync(devflowDir, { mode: 0o700 });
+    const opts = { home: routingHome };
+    const flag = (enabled: boolean) => writeProxyState(devflowDir, buildProxyState({ enabled, port: 4242, configPath,
+      binPath: null, nodePath: null, cliPath: null, devflowVersion: null }));
+    const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
+      { id: 'codex', state: 'signed_in', expiresAt: null, renewable: false },
+      { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
+    ] })), 0);
+    if (!evidence.ok) throw new Error('Expected valid doctor result');
+    const publish = () => withProxyUpdateLock(devflowDir, { wait: 'none' },
+      handle => refreshLocked(handle, { doctorResult: evidence.value }));
+
+    await flag(true);
+    expect(runInstalledHud(tmp, opts)).not.toContain('Providers:');
+    fs.writeFileSync(configPath, '{"providers":{"kimi":{}}}');
+    expect(await publish()).toEqual({ ok: true, value: 'ok' });
+    expect(runInstalledHud(tmp, opts)).toContain('Providers: Codex, Kimi');
+    expect(fs.existsSync(path.join(scripts, 'core', 'provider-state-file.js'))).toBe(true);
+    expect(fs.existsSync(path.join(scripts, 'core', 'read-own-file.js'))).toBe(true);
+
+    await flag(false);
+    expect(runInstalledHud(tmp, opts)).not.toContain('Providers:');
+    await flag(true);
+    fs.rmSync(configPath);
+    fs.mkdirSync(configPath);
+    expect(await publish()).toEqual({ ok: true, value: 'ok' });
+    expect(runInstalledHud(tmp, opts).split('\n')).toContain('Providers: Codex');
+
+    fs.chmodSync(path.join(devflowDir, PROVIDER_STATE_FILE), 0o644);
+    expect(runInstalledHud(tmp, opts)).not.toContain('Providers:');
   });
 
   it('prints a status line with the curation counts for a project git does not track', () => {
