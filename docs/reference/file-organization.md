@@ -449,7 +449,14 @@ Skills are removed individually rather than by namespace directory, because `~/.
 | Costs | `~/.devflow/costs/` | Session cost history |
 | Cache | `~/.devflow/cache/` | Model-discovery and HUD component caches |
 | Codex quota tool path | `~/.devflow/tokenmeter.json` | Path that the HUD uses to run `tokenmeter hud` |
-| Proxy state | `~/.devflow/proxy.json`, `proxy-routing.json`, `proxy.pid`, `.proxy-spawn.lock/` | Relay runtime state |
+| Proxy state | `~/.devflow/proxy.json`, `proxy-routing.json`, `proxy.pid`, `.proxy-spawn.lock/` | Relay runtime state. `proxy.json` can also record the Node.js and Devflow paths for the session-start entry. |
+| Provider state | `~/.devflow/proxy-provider-state.json` | Sign-in snapshot for `proxy --status` and the HUD. This file is separate from `cache/`. |
+| Provider check marker | `~/.devflow/.proxy-doctor.json` | Records a check reservation or the process for an active check. |
+| Routing update lock | `~/.devflow/.proxy-update.lock/` | Serializes changes to routing state, the routing config, and the provider snapshot. |
 | Manifest lock | `~/.devflow/manifest.json.lock/`, `manifest.json.lock.stale-<pid>-<12 hex>/` | A lock directory (it holds one `holder` token file) that a crash, or a failed cleanup of a stale break, leaves behind. Only a real directory of exactly that name goes |
+
+The provider session-start entry is `dist/provider-session-start.js` in the installed package, next to `dist/cli.js`. It is not an install artifact in `~/.devflow/`.
+
+If a routing update or provider check is active, uninstall keeps the routing files and defers the full wipe. Retry after the check or update ends.
 
 User-authored files (`~/.devflow/skills/`, `~/.devflow/rules/`, `preference-profile.md`, the per-provider tracker conventions in `~/.devflow/tracker/`, an earlier release's `tracker.md` and its `tracker.md.{provider}.bak` copies, `curation.json` and the older `learning.json`, `hud.json`) are **never** removed by `removeDevFlowInstallArtifacts` — only by a confirmed full `~/.devflow/` wipe in an interactive session.

@@ -34,6 +34,16 @@ can detect silently broken assumptions before they cause hard-to-diagnose failur
 | Working memory uses `session_id` from the JSON input of UserPromptSubmit, Stop and PostToolUse to pair turns within the same session. | 2026-11-23 | If the events omit the field, memory rows carry no ID. These turns pair only with other rows with no ID. The header does not show the multi-session advice for these rows. |
 | UNVERIFIED: Claude Code passes `model: cursor:composer-2.5` from agent frontmatter to the relay unchanged. The routing runtime 0.12.0 README documents this model for a Claude Code subagent. A live check on 2026-12-02 found that Claude Code 2.1.334 sent an agent-file model name unchanged for the main session and a Task subagent. That check did not test a model name with a colon. Devflow did not verify this locally. | 2026-12-02 (recorded, not verified) | If Claude Code rejects the `cursor:` name or changes it, the relay does not route the request to the selected Cursor model. |
 
+## External model routing
+
+| Assumption | Date verified | Observable symptom if it drifts |
+|---|---|---|
+| The 0.13.0 relay health response includes a `name` and a `version` field. | 2026-12-06 (version field unverified on the published relay) | Devflow can recognize the relay but treats a missing or unsupported version as old. The session hook asks for a restart. |
+| In relay 0.13.0, `doctor --json` returns one schema-1 object with `schema`, `version`, `checkedAt`, and `providers`. Each provider row has `id`, `enabled`, `state`, `expiresAt`, and `renewable`. The check needs no running relay and exits 0 even if a provider is signed out. | 2026-12-06 (contract only; published relay unverified) | A rejected result stops enable before the settings change. A refresh does not replace the last result with a new one. |
+| On macOS, relay 0.13.0 reports Gemini sign-in even without a Gemini block and does not show a system prompt for that check. | 2026-12-06 (contract only; published relay unverified) | Gemini status can stay unavailable while routing for Gemini is off. |
+| The HUD uses measured `stderr` columns only on a TTY. With no measured width, it shows the full providers segment. | 2026-12-06 (code and tests; real Claude Code width path unverified) | In a narrow Claude Code terminal, the HUD can show the full form if the status-line process receives no measured width. |
+| The session-start entry needs recorded, absolute Node.js and Devflow paths. Their files and parent directories must belong to the current user or root and must not permit writes by group or others. | 2026-12-06 (code and tests; install locations vary) | Some install locations cannot run the background refresh. If the paths moved, run `devflow proxy --enable` or `devflow init` once. |
+
 ## MCP surfaces
 
 Devflow reaches Jira and Linear through MCP tools only — never a hand-built HTTP request, never a substituted CLI, never a tracker credential read out of the environment. Five properties of that surface are assumed rather than asserted, because none of them can be checked from inside the repository.
