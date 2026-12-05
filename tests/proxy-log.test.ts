@@ -324,7 +324,7 @@ describe('proxy-log', () => {
 
     // ── DRIFT-GUARD: bash hook allowlist mirrors scrubChildEnv ──────────────
 
-    it('DRIFT-GUARD: ensure-proxy _RELAY_ENV conditionally appends NODE_EXTRA_CA_CERTS', () => {
+    it('DRIFT-GUARD: ensure-proxy and the runtime caller use the same base allowlist', () => {
       // Both relay spawn paths (TS CLI via scrubChildEnv and bash hook via _RELAY_ENV)
       // must allow the same base vars. This test reads ensure-proxy source and verifies
       // the conditional NODE_EXTRA_CA_CERTS append exists, catching future one-sided
@@ -341,6 +341,11 @@ describe('proxy-log', () => {
         '../src/assets/scripts/hooks/ensure-proxy',
       );
       const hookSource = fsSync.readFileSync(hookPath, 'utf-8');
+      const base = hookSource.split('\n').filter(line => /^\s*_BASE_ENV(?:\+)?=/.test(line)).join('\n');
+      const shellKeys = [...base.matchAll(/"([A-Z_]+)=\$/g)].map(match => match[1]).sort();
+      for (const key of shellKeys) vi.stubEnv(key, 'fixture');
+      expect(shellKeys).toEqual(Object.keys(scrubChildEnv()).sort());
+      expect(hookSource).toContain('_RELAY_ENV=("${_BASE_ENV[@]}" "SUBSWITCH_CONFIG=$PROXY_CONFIG")');
 
       // The unconditional if-guard must be present (not just in a comment).
       // Pattern chosen to be unambiguously a code line: the test/conditional itself.

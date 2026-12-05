@@ -1136,6 +1136,7 @@ interface ProxyOptions {
   status?: boolean;
   refreshState?: boolean;
   ifStale?: boolean;
+  claudeConfigDir?: string;
   port?: string;
 }
 
@@ -1146,16 +1147,21 @@ export const proxyCommand = new Command('proxy')
   .option('--status', 'Show proxy status')
   .option('--refresh-state', 'Refresh the provider sign-in states')
   .addOption(new Option('--if-stale').hideHelp())
+  .addOption(new Option('--claude-config-dir <dir>').hideHelp())
   .option('--port <n>', 'Port for the local relay (default: remembered or 4141)')
   .action(async (options: ProxyOptions) => {
-    if (options.ifStale && !options.refreshState || options.refreshState &&
-        (options.enable || options.disable || options.status || options.port !== undefined)) {
+    if ((options.ifStale && !options.refreshState) ||
+        (options.claudeConfigDir !== undefined && (!options.ifStale || !path.isAbsolute(options.claudeConfigDir))) ||
+        (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
       p.log.error('Use --refresh-state on its own or with --if-stale.');
       process.exitCode = 1;
       return;
     }
     if (options.refreshState) {
-      const result = await refreshProviderState(getDevFlowDirectory(), { ifStale: options.ifStale });
+      const result = await refreshProviderState(getDevFlowDirectory(), {
+        ifStale: options.ifStale,
+        claudeDir: options.claudeConfigDir ?? getClaudeDirectory(),
+      });
       if (result === 'disabled') p.log.info('External model routing is off.');
       else if (!options.ifStale && result === 'ok') p.log.info('Provider sign-in states are current.');
       else if (!options.ifStale && result === 'pending') p.log.info('Provider check: pending.');

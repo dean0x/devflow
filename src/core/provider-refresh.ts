@@ -10,6 +10,8 @@ import { isRoutingProviderId, ROUTING_PROVIDERS } from './routing-providers.js';
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
 export interface ProviderRefreshOptions {
   readonly ifStale?: boolean;
+  /** Install root for the frontmatter writer. Never pass it to the routing runtime. */
+  readonly claudeDir?: string;
 }
 export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly doctorResult?: DoctorResult;
