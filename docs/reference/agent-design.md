@@ -125,6 +125,10 @@ npx devflow-kit agents --reset --yes                    # Skip confirmation prom
 
 **Dormancy:** When external model routing is off, agents use their shipped model instead of a saved external model. The TUI shows the saved value with a dim note, for example `sol saved`. `devflow proxy --enable` applies the saved model. `devflow proxy --disable` restores the shipped model but keeps the saved choice. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
 
+**Named fallback rules:** `agent-models.json` keeps the Claude primary choice, ordered `fallback` targets, and any `triggers` override. It does not store the generated `devflow-` name. Agents with the same Claude model ID, ordered targets, and triggers share one rule, its provider choices, and its cooldown.
+
+Devflow writes the rule name to `model:` only if the routing file contains the enabled rule and a verified listener confirms the same source and Claude model ID. Without that proof, Devflow writes the Claude primary. Init does not derive rules. The next refresh can update the file. Start a new session to use updated agent files. See [fallback options and states](../cli-reference.md#named-agent-fallbacks).
+
 **When adding a new agent:** the shipped model and effort in frontmatter are the default; if users have overridden them via `agent-models.json`, `reapplyAgentMapping` will apply their override on the next `devflow init`.
 
 **Spawns never name a model:** a spawn that passes `model=` (or a workflow `agent()` call that passes `opts.model`) overrides the installed frontmatter at spawn time, so a user's override for that agent never reaches it. Leave the model to the frontmatter; `tests/guards/spawn-no-hardcoded-model.test.ts` fails on any spawn in the prompt sources that names one.

@@ -45,6 +45,9 @@ updated: 2026-12-06
 - **KB-INV-15** The TUI save merges row deltas: only dirty fields of dirty rows change, and a row whose saved value moved since the editor opened is skipped whole and reported.
 - **KB-AP-16** Never read the mapping, an agent file or a model cache entry without a size or count limit. These reads run under the lock, so a large or hostile input must fail fast.
 
+- **KB-INV-16** Use a named fallback in frontmatter only if the enabled rule in the committed file and a verified listener agree.
+- **KB-INV-17** Agent saves do not write routing config. If effective fallback inputs change with the proxy on, request one detached refresh after lock release.
+
 ## Overview
 
 `~/.devflow/agent-models.json` records per-agent model and effort overrides (and the memory worker's). `reapplyAgentMappingLocked` materializes them into installed agent frontmatter under `~/.claude/agents/devflow/`; `devflow agents` (`--list`, `--set`, `--reset` and an interactive TUI) edits them; `provider-fallback.ts` says which providers can serve a saved model; `model-discovery.ts` supplies the live external model catalog from the relay runtime. Every write path runs under the proxy update lock. The proxy lifecycle that decides dormancy is in `.devflow/features/external-model-routing/KNOWLEDGE.md`.
@@ -115,6 +118,8 @@ The reapply is idempotent: it walks every registry agent plus any mapped name, c
 - **Init gating**: `init.ts` skips the reapply when the mapping has no agent entries (`hasAgentMappingEntries`) and the proxy is off, since every agent already has shipped defaults from the file copy and the walk would write nothing. Disable and revert paths always run the full walk. It must run **after** preflight resolves the final `proxyEnabled` (KB-INV-3): running earlier would leave GPT ids in frontmatter when preflight fails.
 - **`carryAgentOverrides(source, installed)`** (D-AGENT-OVERRIDE-CARRY, used by the curation-variant converge in `curation-install.ts`): the installed text for an agent is the variant source wearing the installed copy's `model:` and `effort:`, so a converge never opens a window with default models and a no-op converge writes nothing. It is an optimization, never the authority: `reapplyAgentMapping` reads `agent-models.json` afterwards and wins on disagreement. It returns the source unchanged when either side lacks well-formed frontmatter, the installed model is empty or fails the charset, or its effort is not an `EFFORT_LEVELS` member.
 
+**Named fallback gate (KB-INV-16).** `fallback-rules.ts` derives a shared name from the Claude ID, ordered targets, and triggers. The mapping stores the inputs only. A supported refresh can set `namedSources` after the candidate commits and a bounded health poll confirms it. The committed rule must be enabled. The verified listener must report the same enabled source and Claude ID. Otherwise, reapply uses the Claude primary. Init does not derive rules. The next refresh can derive them. `--list` uses the file and caches only. `proxy --status` uses verified health for live state.
+
 ### Locked saves (`--set`, `--reset`, TUI save)
 
 All three go through `withAgentUpdate(devflowDir, edit)` in `agents.ts`:
@@ -124,6 +129,9 @@ All three go through `withAgentUpdate(devflowDir, edit)` in `agents.ts`:
 3. `edit` builds the new mapping: `--set` runs `validateSetArgs` (no discovery) and `applySetMapping`; `--reset` uses an empty mapping, after `--yes` or a TTY confirm (a non-TTY run without `--yes` fails); the TUI uses `mergeTuiRowsIntoMapping`.
 4. `saveAndReapply` writes the mapping with `saveAgentMapping(..., handle)` only if it is a new object (sibling temp file and rename; the lock is checked again before the commit). Then `reapplyAgentMappingLocked` runs on the same `mapping`, `view` and `catalog`. A `failed` or `refusedFolders` result gives `Devflow could not apply the saved mapping.` and exit 1.
 5. After a good `--set`, the warnings and the pool mark print.
+6. After lock release, request one detached `proxy --refresh-state` without `--if-stale` if the proxy is on and the effective primary, targets, or triggers changed. Use `launchProviderRefresh` from `provider-session-start.ts` with the verified CLI path. The child reads the latest mapping and proxy state under its own lock. A busy lock, launch failure, or concurrent disable does not undo the save. The session-start refresh can apply it later.
+
+`--fallback default`, reset, and a TUI change to an external primary clear the fallback and triggers. The refresh retires the old rule. A retired rule sends requests to the Claude primary only. Retired rules count toward `MAX_ROUTING_RULES`. Under slot pressure, reuse only a retired slot that no installed agent file names.
 
 A `--set` name must be a registry agent, a worker or an existing mapping key (a legacy name is renamed first).
 
@@ -208,7 +216,7 @@ A pure-reducer, pure-renderer, thin-shell split:
 - **Test seams**: `Result<T,E>`, `ParsedCatalog`, `SPAWN_TIMEOUT_MS` and `SIGKILL_GRACE_MS` are exported; tests derive timing bounds from the constants rather than mirroring literals.
 - **`ExternalModelCatalog`** is a discriminated union: `{ known: true; models; aliasToId; selectableNames; cursorPool; source } | { known: false }` (the known arm is `ParsedCatalog` plus `source`).
 
-**Who reads what.** The relay's `models --json` supplies model names and the Cursor base pool; the picker offers family aliases, or the id when a row has no alias. The TUI calls `discoverExternalModels` when the proxy is on and the cache when it is off. `--set`, `--list` and the locked reads use `getExternalModelsCached`. On a cache miss `--set` accepts valid bare names, so a user can save before enable. Enable warms the cache before the provider refresh; a discovery failure does not stop enable. `--list` and `--reset` never start discovery.
+**Who reads what.** The relay's `models --json` supplies model names and the Cursor base pool; the picker offers family aliases, or the id when a row has no alias. The TUI calls `discoverExternalModels` when the proxy is on and the cache when it is off. `--set`, `--list` and the locked reads use `getExternalModelsCached`. On a cache miss `--set` accepts valid bare names, so a user can save before enable. Plain enable requests an external catalog warm-up in the provider refresh. If a fallback is saved, the refresh uses both catalogs for the checked relay version. If either cache is cold or for another version, the refresh requests that catalog at most once per pass. The Claude catalog comes from `models --json --client codex`. Init and agent saves use caches for fallback validation. The TUI can still discover external models when it opens. `--list` and `--reset` do not start discovery in their own process.
 
 ## Anti-Patterns
 
