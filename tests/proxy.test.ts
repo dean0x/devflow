@@ -49,6 +49,7 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
+import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
@@ -176,6 +177,24 @@ describe('proxy status fallback rules', () => {
     expect(lines()).toContain('Your routing rule user-first needs a main-session name.');
     expect(lines()).toContain('Your routing rule opus needs the Kimi routing block.');
     expect(await fsAsync.readFile(file)).toEqual(before);
+  });
+
+  it('reports a rejected repair without another doctor or a change to user rules', async () => {
+    const dir = path.join(home, '.devflow');
+    const file = path.join(dir, 'proxy-routing.json');
+    await routing({ modelRedirects: { [source]: managed, opus: { primary: 'anthropic', triggers: ['unknown'] } } });
+    const before = await fsAsync.readFile(file);
+    const runDoctor = vi.fn(async () => ({ ok: false, error: 'config-error' } as const));
+    const outcome = await refreshProviderState(dir, {}, { runDoctor,
+      resolveBin: async () => ({ ok: true, value: { binPath: 'unused', npxWarning: false } }),
+      log: async () => {},
+    });
+    expect(outcome).toBe('pending');
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(lines()).toContain('The last check rejected the config with Devflow rules retired. Check your routing settings.');
+    expect(runDoctor).toHaveBeenCalledTimes(2);
+    expect(await fsAsync.readFile(file)).toEqual(before);
+    expect(cpSpawn).not.toHaveBeenCalled();
   });
 
   it('adds no lines or probes for an empty rule set', async () => {

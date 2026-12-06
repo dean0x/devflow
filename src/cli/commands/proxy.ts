@@ -1340,7 +1340,7 @@ async function runStatus(): Promise<void> {
   const view = await readProviderView(devflowDir);
   const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value)).filter(entry => entry.fallback !== undefined).length : 0;
   const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
-  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health));
+  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health), view.ruleRepairRejected);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
   const enabled = new Set<RoutingProviderId>();
@@ -1372,13 +1372,16 @@ async function runStatus(): Promise<void> {
 }
 
 /** D-FALLBACK-STATUS: Keep the original status output when no fallback or routing rule exists. */
-function reportFallbackStatus(agents: number, rules: ReturnType<typeof describeRoutingRules>): void {
+function reportFallbackStatus(agents: number, rules: ReturnType<typeof describeRoutingRules>, repairRejected = false): void {
   const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? '' : 's'}`;
   if (agents + rules.managed + rules.user > 0) {
     p.log.info(`Fallbacks: ${count(agents, 'agent')}, ${count(rules.managed, 'Devflow rule')}, ${count(rules.user, 'user rule')}.`);
   }
   if (rules.mainSession.length > 0) p.log.info(`Main-session routing rules: ${rules.mainSession.join(', ')}.`);
   if (rules.managed > 0) p.log.info(`Devflow fallback rules: ${rules.state}.`);
+  if (repairRejected && rules.managed + rules.user > 0) {
+    p.log.warn('The last check rejected the config with Devflow rules retired. Check your routing settings.');
+  }
   for (const warning of rules.warnings) p.log.warn(warning);
 }
 

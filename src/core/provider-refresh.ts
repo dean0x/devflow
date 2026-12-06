@@ -149,12 +149,12 @@ async function publish(
 
 function pendingState(
   prior: ProviderState | null, routing: ReadonlySet<RoutingProviderId>, override: OverrideRead,
-  preserveNotice: boolean,
+  preserveNotice: boolean, ruleRepairRejected = false,
 ): ProviderStatePublication {
   const active = (id: RoutingProviderId) => routing.has(id) && decideMode(id, override).mode !== 'off';
   return { schema: 1, resultAt: prior?.resultAt ?? null, checkStatus: 'pending', pendingSince: Date.now(),
     providers: prior?.providers.map(row => ({ ...row, active: active(row.id) })) ?? [],
-    notice: preserveNotice ? prior?.notice ?? null : null };
+    notice: preserveNotice ? prior?.notice ?? null : null, ...(ruleRepairRejected ? { ruleRepairRejected: true } : {}) };
 }
 
 type CommitOutcome =
@@ -372,8 +372,8 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   }
   const offEffects = opts.explicitOff === undefined ? null :
     await applyEffects(id => id === opts.explicitOff ? 'default' : 'keep', noAdds, unaffected);
-  const finishPending = (blocks: ReadonlySet<RoutingProviderId>, preserveNotice: boolean) =>
-    publish(handle, pendingState(prior, blocks, override, preserveNotice && opts.explicitOff === undefined), log);
+  const finishPending = (blocks: ReadonlySet<RoutingProviderId>, preserveNotice: boolean, ruleRepairRejected = false) =>
+    publish(handle, pendingState(prior, blocks, override, preserveNotice && opts.explicitOff === undefined, ruleRepairRejected), log);
   let demoted = offEffects !== null && unaffected.size === 0;
   const demote = async () => {
     if (demoted || (!hasOwned && !hasFallback)) return;
@@ -404,9 +404,9 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     return finishPending(fresh.ok ? fresh.value.enabled : alwaysOn, false);
   }
   if (!live.ok && live.error === 'config-error' && hasOwned) {
-    await repairOwnedRouting(handle, { base, check, recheck, log, resolveBin, claudeDir, demote }, deps);
+    const repair = await repairOwnedRouting(handle, { base, check, recheck, log, resolveBin, claudeDir, demote }, deps);
     await demote();
-    return finishPending(routing.value.enabled, false);
+    return finishPending(routing.value.enabled, false, repair.kind === 'failed' && repair.candidateConfigError);
   }
   if (!live.ok || !live.value.versionOk) {
     await demote();
