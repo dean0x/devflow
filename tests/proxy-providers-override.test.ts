@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OVERRIDE_FILE, readOverride, writeOverride } from '../src/core/proxy-providers-override.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
@@ -55,7 +56,7 @@ it('refuses to replace an unreadable file that contains another provider’s cho
   expect(readFileSync(file, 'utf8')).toBe(bytes);
 });
 
-it('writes exact mode 0600 and keeps the other choices when one entry is removed', async () => {
+it('writes exact mode 0600 and replaces the whole map', async () => {
   writeFileSync(file, bytes, { mode: 0o400 });
   const result = await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { kimi: 'off' }));
   expect(result).toEqual({ ok: true, value: { ok: true, value: undefined } });
@@ -64,8 +65,11 @@ it('writes exact mode 0600 and keeps the other choices when one entry is removed
 });
 
 it('permits calls to the writer only from the proxy command', () => {
-  const root = new URL('../src/', import.meta.url);
-  const allowed = ['cli/commands/proxy.ts', 'core/proxy-providers-override.ts'];
-  const otherFiles = walkFiles(root.pathname, path => path.endsWith('.ts') && !allowed.includes(path.slice(root.pathname.length)));
-  expect(otherFiles.filter(path => /\bwriteOverride\b/.test(readFileSync(path, 'utf8')))).toEqual([]);
+  const root = fileURLToPath(new URL('../src/', import.meta.url));
+  const files = walkFiles(root, file => file.endsWith('.ts'));
+  expect(files.length).toBeGreaterThan(0);
+  const writerFiles = files.filter(file => /\bwriteOverride\b/.test(readFileSync(file, 'utf8')));
+  expect(writerFiles.map(file => relative(root, file))).toEqual([
+    'cli/commands/proxy.ts', 'core/proxy-providers-override.ts',
+  ]);
 });
