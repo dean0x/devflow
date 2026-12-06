@@ -28,6 +28,7 @@ import {
   resolveEffective,
   countExternalMappedAgents,
   readInstalledAgentNames,
+  readInstalledFallbackSources,
   reapplyAgentMapping,
   revertExternalAgents,
   loadShippedAgentDefaults,
@@ -993,6 +994,12 @@ describe('readInstalledAgentNames', () => {
     await fs.writeFile(filePath, 'I am a file', 'utf-8');
     const result = await readInstalledAgentNames(filePath);
     expect(result.size).toBe(0);
+  });
+
+  it.each(['---\nmodel: "devflow-old"\n---\n', '---\nmodel: devflow-old\n'])('protects retired slots when the installed model is uncertain', async content => {
+    const sources = new Set(['devflow-old']);
+    await fs.writeFile(path.join(tmpInstall, 'custom.md'), content);
+    expect(readInstalledFallbackSources(tmpInstall, sources)).toEqual(sources);
   });
 
   it('returns names of .md files in a valid directory', async () => {

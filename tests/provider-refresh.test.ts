@@ -797,9 +797,58 @@ it('does not promote an existing live source if the commit loses the file identi
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
 });
 
-it('uses the doctor binary version to repair a removed Claude primary without a saved fallback', async () => {
+it('keeps a confirmed Kimi fallback when a different provider turns off', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, providers: { kimi: {} }, modelRedirects: namedRules }));
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    await writeOverride(handle, { codex: 'off' });
+    return refreshLocked(handle, { claudeDir, explicitOff: 'codex', context: 'explicit' }, harness);
+  });
+  expect(result).toEqual({ ok: true, value: 'ok' });
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
+});
+
+it('keeps a stale rule when an installed agent still names it after reapply', async () => {
+  const { claudeDir } = await namedAgent(namedSource);
+  writeFileSync(join(claudeDir, 'agents', 'devflow', 'custom.md'), `---\nmodel: ${namedSource}\n---\n`);
+  const base = JSON.stringify({ port: 60132, modelRedirects: namedRules });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
+  await refreshProviderState(dir, { claudeDir }, { ...namedHarness(), readClaudeCatalog: () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }) });
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('keeps a retired slot that an agent starts to use during the candidate check', async () => {
+  const { claudeDir } = await namedAgent();
+  const old = 'devflow-previous';
+  const user = Object.fromEntries(Array.from({ length: 15 }, (_, index) => [`user-${index}`, { target: 'codex:sol' }]));
+  const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, modelRedirects: {
+    ...user, [old]: { ...namedRule, enabled: false },
+  } });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(report({})).mockImplementationOnce(async () => {
+    writeFileSync(join(claudeDir, 'agents', 'devflow', 'custom.md'), `---\nmodel: ${old}\n---\n`);
+    return report({});
+  });
+  await refreshProviderState(dir, { claudeDir }, namedHarness());
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('restores the Claude primary when the routing file cannot be read', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  writeFileSync(config, '{');
+  expect(await refreshProviderState(dir, { claudeDir }, namedHarness())).toBe('pending');
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  expect(readFileSync(config, 'utf8')).toBe('{');
+  expect(deps.runDoctor).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('uses the doctor binary version to repair a removed Claude primary without a saved fallback (retired: %s)', async retired => {
   const { claudeDir, path } = await agent('sonnet', namedSource);
-  const base = { port: 60132, hints: hint, modelRedirects: { ...userRules, ...namedRules } };
+  const base = { port: 60132, hints: hint, modelRedirects: { ...userRules, [namedSource]: retired ? { ...namedRule, enabled: false } : namedRule } };
   writeFileSync(config, JSON.stringify(base));
   deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
   const harness = namedHarness(() => ({ version: '0.14.0' }));

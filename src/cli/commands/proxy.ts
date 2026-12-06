@@ -1707,7 +1707,10 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
     /** D-FALLBACK-ENABLE-HEAL: Repair only devflow rules. The candidate gets one check under this lock. */
     const repair = await repairOwnedRouting(handle, {
-      base: doctorBase, check, resolveBin: async () => Ok(preflightResult.value),
+      base: doctorBase, check, claudeDir, resolveBin: async () => Ok(preflightResult.value),
+      demote: async () => {
+        await reapplyAgentMappingLocked(handle, { installDir, devflowDir, proxyEnabled: true, agentGate: () => 'keep', linkPolicy: 'skip' });
+      },
       recheck: async () => sameRoutingListener(initial, await verifyRelayIdentity(port)),
       log: message => logProxyDiagnostic(devflowDir, `[proxy enable] ${message}`),
     });

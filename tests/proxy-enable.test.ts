@@ -244,7 +244,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.writeFile(routingPath, routingBeforeEnable);
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
       await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', staleSource));
-      await fs.writeFile(mappingPath, JSON.stringify({ version: 1, agents: { explore: named } }));
+      await fs.writeFile(mappingPath, options.mappingBytes ?? JSON.stringify({ version: 1, agents: { explore: named } }));
       vi.spyOn(modelDiscovery, 'discoverClaudeModels').mockResolvedValue(claudeCatalog);
       discoverExternal.mockResolvedValue(externalCatalog);
     }
@@ -689,6 +689,14 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.agent).toContain('model: sonnet\n');
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  it('keeps a referenced rule if enable cannot restore the agent primary', async () => {
+    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, repair: 'stale', mappingBytes: '{' });
+    expect(process.exitCode).toBe(1);
+    expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
+    expect(result.routingBytes).toBe(result.routingBeforeEnable);
+    expect(result.agent).toContain(`model: ${staleSource}\n`);
   });
 
   it('repairs only managed rules and preserves user rules and blocks in order', async () => {
