@@ -122,6 +122,15 @@ describe('readAgentMapping', () => {
     }
   });
 
+  it('reads a mapping through a symbolic link', async () => {
+    const mapping = { version: 1, agents: { review: { model: 'opus' } } };
+    const target = path.join(dir, 'mapping.json');
+    await fs.writeFile(target, JSON.stringify(mapping));
+    await fs.symlink(target, path.join(dir, 'agent-models.json'));
+
+    expect(await readAgentMapping(dir)).toEqual({ ok: true, value: mapping });
+  });
+
   it('round trips the primary, ordered fallbacks and triggers without a derived name', async () => {
     const data = { version: 1, agents: { code: {
       model: 'claude-opus-4-7', effort: 'high', fallback: ['kimi-k2', 'sol'], triggers: ['limit', 'server_error'],

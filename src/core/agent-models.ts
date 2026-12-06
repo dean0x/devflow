@@ -369,10 +369,10 @@ export type ParseEnvelopeResult =
  * Pure I/O; does not mutate the file.
  */
 export async function parseAgentMappingEnvelope(filePath: string): Promise<ParseEnvelopeResult> {
-  const read = readOwnFileSync(filePath, { maxBytes: MAX_MAPPING_BYTES, mode: 'any' });
-  if (read.kind === 'absent') return { kind: 'skip' };
-  if (read.kind === 'rejected') return { kind: 'warn', message: `cannot read ${filePath}: ${read.reason}` };
-  const raw = read.bytes.toString('utf8');
+  const bytes = await readFileBytes(filePath, MAX_MAPPING_BYTES);
+  if (bytes === 'absent') return { kind: 'skip' };
+  if (typeof bytes === 'string') return { kind: 'warn', message: `cannot read ${filePath}: ${bytes}` };
+  const raw = bytes.toString('utf8');
 
   // Strip BOM (U+FEFF) — some Windows editors prepend it to JSON files.
   const content = raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw;
