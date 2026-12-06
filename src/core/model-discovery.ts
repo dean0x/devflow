@@ -481,11 +481,13 @@ async function pruneOldEntries(cacheDir: string, prefix: string): Promise<void> 
  * invariant; discovery runs while the relay is up.
  * Non-fatal: a log-write failure must never surface to the caller.
  */
-async function appendToLog(logPath: string, msg: string): Promise<void> {
+export async function appendDiscoveryLog(logPath: string, msg: string): Promise<void> {
   try {
     const handle = await openProxyLog(logPath);
     try {
-      const line = `${msg}\n`;
+      // Remove control characters before you add the log line separator.
+      // eslint-disable-next-line no-control-regex
+      const line = `${msg.replace(/[\x00-\x1f\x7f]/g, ' ')}\n`;
       // Encode first, then slice bytes — slicing the JS string first would
       // slice UTF-16 code units before encoding, allowing up to ~4× the intended
       // byte cap for non-ASCII content.
@@ -630,10 +632,10 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
         }
         return { known: true, ...parsed.value, source: 'live' };
       }
-      await appendToLog(logPath, `[model-discovery] parse failed: ${parsed.error}`);
+      await appendDiscoveryLog(logPath, `[model-discovery] parse failed: ${parsed.error}`);
     } else {
       const reason = result.timedOut ? 'spawn timed out' : `spawn exited ${result.exitCode}`;
-      await appendToLog(logPath, `[model-discovery] ${reason}`);
+      await appendDiscoveryLog(logPath, `[model-discovery] ${reason}`);
     }
 
     const stale = spec.allowOtherVersions && deps?.requiredVersion === undefined ? newestEntry(cacheDir, spec) : current;

@@ -736,10 +736,7 @@ describe('getExternalModelsCached', () => {
   });
 
   it('returns source:stale-cache for an expired entry', async () => {
-    // Write an expired entry (1ms TTL) and wait for expiry.
-    // getExternalModelsCached never deletes on expiry — findStaleFallback still finds
-    // the file and returns it as 'stale-cache'. Removing findStaleFallback would cause
-    // result.known to be false, making the hard assert below fail.
+    // Wait for expiry. The cache reader can still use an expired entry.
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.1.0`, VALID_PAYLOAD, 1);
     await new Promise((r) => setTimeout(r, 10));
     const result = getExternalModelsCached(cacheDir);
@@ -784,6 +781,17 @@ describe('getExternalModelsCached', () => {
     );
     const result = getExternalModelsCached(cacheDir);
     expect(result.known).toBe(false);
+  });
+
+  it('uses the older valid catalog when the newest entry has a corrupt payload', async () => {
+    const timestamp = Date.now() - CACHE_TTL_MS;
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.1.0`, VALID_PAYLOAD, 1, timestamp);
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.2.0`, '{', 1, timestamp + 1);
+
+    const result = getExternalModelsCached(cacheDir);
+    expect(result.known && [result.source, result.models.map(model => model.id)]).toEqual([
+      'stale-cache', ['gpt-5.6-sol', 'gpt-5.4-terra'],
+    ]);
   });
 });
 
@@ -850,6 +858,44 @@ describe('Claude model discovery', () => {
     });
     expect(result).toEqual({ known: false });
   });
+
+  it.each([
+    {
+      catalog: 'Claude', discover: discovery.discoverClaudeModels, live: payload,
+      prefix: 'claude-models-v1-', otherPrefix: CACHE_KEY_PREFIX, other: VALID_PAYLOAD,
+    },
+    {
+      catalog: 'external', discover: discoverExternalModels, live: VALID_PAYLOAD,
+      prefix: CACHE_KEY_PREFIX, otherPrefix: 'claude-models-v1-', other: payload,
+    },
+  ])('prunes only the $catalog catalog after a live write', async ({ discover, live, prefix, otherPrefix, other }) => {
+    const timestamp = Date.now() - 10;
+    const versions = ['0.4.0', '0.3.0', '0.2.0', '0.1.0'];
+    for (const [index, cachedVersion] of versions.entries()) {
+      await writeCache(cacheDir, `${prefix}${cachedVersion}`, live, CACHE_TTL_MS, timestamp + index);
+      await writeCache(cacheDir, `${otherPrefix}${cachedVersion}`, other, CACHE_TTL_MS, timestamp + index);
+    }
+    const otherFiles = versions.map(cachedVersion => `${otherPrefix}${cachedVersion}.json`);
+    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([
+      ...otherFiles, ...versions.map(cachedVersion => `${prefix}${cachedVersion}.json`),
+    ].sort());
+
+    const result = await discover(cacheDir, logPath, {
+      resolveProxyBin,
+      spawnAndCollect: async () => ({ exitCode: 0, stdout: live, timedOut: false }),
+    });
+
+    expect(result).toMatchObject({ known: true, source: 'live' });
+    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([
+      ...otherFiles, `${prefix}0.1.0.json`, `${prefix}0.2.0.json`, `${prefix}${version}.json`,
+    ].sort());
+  });
+});
+
+it('writes one discovery log line with control characters replaced by spaces', async () => {
+  await discovery.appendDiscoveryLog(logPath, '[model-discovery] parse failed: first\nsecond\rthird\tlast\x7f.');
+
+  expect(await fsAsync.readFile(logPath, 'utf8')).toBe('[model-discovery] parse failed: first second third last .\n');
 });
 
 describe('discoverExternalModels — injectable deps (no real binary)', () => {
@@ -897,9 +943,7 @@ describe('discoverExternalModels — injectable deps (no real binary)', () => {
   });
 
   it('falls back to stale-cache when live spawn fails', async () => {
-    // Write an expired entry (1ms TTL) — findStaleFallback finds it regardless of TTL.
-    // Removing findStaleFallback would make result.known false, failing the hard assert
-    // below and proving the test is no longer vacuous.
+    // The stale lookup can use an expired entry after a live failure.
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.1.0`, VALID_PAYLOAD, 1);
     await new Promise((r) => setTimeout(r, 10));
 
@@ -1593,10 +1637,8 @@ describe('T4: Real-binary stub — stale-cache fallback on spawn failure', () =>
   beforeAll(warmNodeStub, COLD_EXEC_WARM_HOOK_MS);
   const sigtermStub = useSigtermIgnoringStub();
 
-  // Pre-seed a stale cache entry so the stale-cache outcome is deterministic.
-  // Uses a different version key from the stubs (0.2.0) so it is skipped by the
-  // fresh-cache check but found by findStaleFallback. findStaleFallback ignores TTL
-  // (ignoreExpiry semantics) so any non-future-timestamped entry is eligible.
+  // Use a different cache key from the stubs (0.2.0) to avoid a fresh-cache hit.
+  // The stale lookup can use a valid entry from another version after a live failure.
   beforeEach(async () => {
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}stale`, VALID_PAYLOAD, CACHE_TTL_MS);
   });
