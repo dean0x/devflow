@@ -19,7 +19,7 @@ import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, rea
 import { logProxyDiagnostic } from './proxy-log.js';
 import { OVERRIDE_FILE, readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
-  readProxyState, readRoutingBase, resolveProxyBin, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
+  readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
 import { verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
@@ -46,6 +46,7 @@ export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly doctorResult?: DoctorResult;
   /** The live config that enable supplied to its doctor. */
   readonly doctorBase?: OwnFileRead;
+  readonly routingRepaired?: boolean;
   readonly context?: 'refresh' | 'explicit';
   readonly warmExternalCatalog?: boolean;
   readonly explicitOff?: Exclude<RoutingProviderId, 'together'>;
@@ -111,7 +112,7 @@ function ownedRules(redirects: unknown): Readonly<Record<string, unknown>> {
   return object(redirects) ? Object.fromEntries(Object.entries(redirects).filter(([key]) => key.startsWith(FALLBACK_SOURCE_PREFIX))) : noRules;
 }
 
-function sameListener(initial: Listener, current: Listener): boolean {
+export function sameRoutingListener(initial: Listener, current: Listener): boolean {
   if (!initial.ok) return !current.ok && initial.error === current.error;
   return current.ok && initial.value.relayClass === current.value.relayClass &&
     initial.value.version === current.value.version && initial.value.nonce === current.value.nonce;
@@ -128,7 +129,7 @@ async function confirmNamedSources(identify: Identify, initial: Listener, agentS
     const budget = Math.ceil(deadline - clock.now());
     if (budget <= 0) break;
     const current = await identify(budget);
-    if (!current.ok || !sameListener(initial, current) || clock.now() >= deadline) break;
+    if (!current.ok || !sameRoutingListener(initial, current) || clock.now() >= deadline) break;
     const named = gateNamedSources({ agentSources, committedRules, relayClass: current.value.relayClass,
       live: parseLiveRedirectSources(current.value.health) });
     if (!changed || named.size === agentSources.size) return named;
@@ -157,9 +158,9 @@ function pendingState(
 }
 
 type CommitOutcome =
-  | { kind: 'committed'; result: DoctorResult }
+  | { kind: 'committed'; result: DoctorResult; base: OwnFileRead }
   | { kind: 'unchanged' }
-  | { kind: 'failed'; fresh: OwnFileRead; pending: boolean };
+  | { kind: 'failed'; fresh: OwnFileRead; pending: boolean; candidateConfigError: boolean };
 
 /** @D-REFRESH-COMMIT Release only old values before the edit. Claim only after the live rename. */
 async function deliverChange(
@@ -167,13 +168,13 @@ async function deliverChange(
   check: Check, recheck: () => Promise<boolean>, log: Diagnostic, stage: typeof writeRoutingConfigHot,
 ): Promise<CommitOutcome> {
   const released = await releaseOwned(handle, plan.release);
-  const fail = async (reason: string, pending = false): Promise<CommitOutcome> => {
+  const fail = async (reason: string, pending = false, candidateConfigError = false): Promise<CommitOutcome> => {
     const fresh = readRoutingBase(handle.devflowDir);
     const routing = inspectRoutingBase(fresh);
     const restored = released.ok && plan.release.length > 0 && owned.kind === 'valid' && routing.ok
       ? await restoreAfterFailure(handle, plan.release, owned.map, routing.value.authFallbacks) : null;
     await log(`Cannot update the routing config: ${reason}.${restored?.ok === false ? ` Cannot restore ownership: ${restored.error}.` : ''}`);
-    return { kind: 'failed', fresh, pending: pending || !routing.ok || !sameRoutingEntry(base, fresh) };
+    return { kind: 'failed', fresh, pending: pending || !routing.ok || !sameRoutingEntry(base, fresh), candidateConfigError };
   };
   if (!released.ok) return fail(released.error);
   const staged = await stage(handle, change, base);
@@ -186,13 +187,46 @@ async function deliverChange(
     const discarded = await discardCandidate(candidate);
     const reason = checked.ok ? 'candidate version' : checked.error;
     const unavailable = !checked.ok && checked.error !== 'invalid-json' && checked.error !== 'exit-failed' && checked.error !== 'config-error';
-    return fail(discarded.ok ? reason : `${reason}; cannot discard candidate`, unavailable);
+    return fail(discarded.ok ? reason : `${reason}; cannot discard candidate`, unavailable,
+      !checked.ok && checked.error === 'config-error');
   }
   const committed = await commitCandidate(handle, candidate, base, recheck);
   if (!committed.ok) return fail(committed.error);
   const claimed = await claimOwned(handle, plan.claim);
   if (!claimed.ok) await log(`Cannot record committed routing values: ${claimed.error}.`);
-  return { kind: 'committed', result: checked.value };
+  return { kind: 'committed', result: checked.value, base: routingCandidateEntry(candidate) };
+}
+
+export function hasOwnedRoutingRules(base: OwnFileRead): boolean {
+  const routing = inspectRoutingBase(base);
+  return routing.ok && Object.keys(ownedRules(routing.value.modelRedirects)).length > 0;
+}
+
+/** D-FALLBACK-REFRESH: Check one retirement-only candidate. Never infer sign-in from exit 2. */
+export async function repairOwnedRouting(handle: ProxyUpdateLock, opts: {
+  readonly base: OwnFileRead;
+  readonly check: Check;
+  readonly recheck: () => Promise<boolean>;
+  readonly resolveBin: typeof resolveProxyBin;
+  readonly log: Diagnostic;
+}, deps: Pick<ProviderRefreshDeps, 'readClaudeCatalog' | 'discoverClaudeCatalog'> = {}): Promise<CommitOutcome> {
+  const { base, check, recheck, resolveBin, log } = opts;
+  const routing = inspectRoutingBase(base);
+  if (!routing.ok || !object(routing.value.modelRedirects) ||
+      Object.keys(ownedRules(routing.value.modelRedirects)).length === 0 ||
+      !sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return { kind: 'unchanged' };
+
+  const runtime = await resolveBin();
+  const version = runtime.ok ? runtime.value.version : undefined;
+  const cacheDir = modelCacheDir(handle.devflowDir);
+  let claude = version === undefined ? { known: false as const } : (deps.readClaudeCatalog ?? getClaudeModelsCached)(cacheDir, version);
+  if (!claude.known && version !== undefined) {
+    claude = await (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, join(handle.devflowDir, 'logs', 'proxy.log'),
+      { requiredVersion: version, resolveProxyBin: resolveBin });
+  }
+  const authFallbacks = routing.value.authFallbacks;
+  return deliverChange(handle, base, { addBlocks: noAdds, authFallbacks, devflowRedirects: retireOwnedRedirects(routing.value.modelRedirects, claude) },
+    { next: authFallbacks, claim: {}, release: [], dropped: 0 }, { kind: 'absent' }, check, recheck, log, writeRoutingConfigHot);
 }
 
 function nextNotice(prior: ProviderNotice | null | undefined, items: readonly NoticeItem[], now: number): ProviderNotice | null {
@@ -300,7 +334,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   };
   const initialListener = await identify();
   const relay = initialListener.ok ? initialListener.value.relayClass : initialListener.error;
-  const recheck = async () => sameListener(initialListener, await identify());
+  const recheck = async () => sameRoutingListener(initialListener, await identify());
   const { check, resolveBin } = makeCheck(handle, deps);
   const stage = opts.stageChange ?? writeRoutingConfigHot;
   const redirects = routing.value.modelRedirects;
@@ -327,20 +361,10 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     await demote();
     return finishPending(fresh.ok ? fresh.value.enabled : alwaysOn, false);
   }
-  /** D-FALLBACK-REFRESH: Config errors are not sign-in evidence. Try one retirement-only candidate. */
-  if (!live.ok && live.error === 'config-error' && object(redirects) && Object.values(existingOwned).some(
+  if (!live.ok && live.error === 'config-error' && Object.values(existingOwned).some(
     rule => object(rule) && rule.enabled !== false,
   )) {
-    const runtime = await resolveBin();
-    const version = runtime.ok ? runtime.value.version : undefined;
-    let claude = version === undefined ? { known: false as const } : readClaude(cacheDir, version);
-    if (!claude.known && version !== undefined) {
-      claude = await (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, logPath, { requiredVersion: version, resolveProxyBin: resolveBin });
-    }
-    const retired = retireOwnedRedirects(redirects, claude);
-    const authFallbacks = routing.value.authFallbacks;
-    await deliverChange(handle, base, { addBlocks: noAdds, authFallbacks, devflowRedirects: retired },
-      { next: authFallbacks, claim: {}, release: [], dropped: 0 }, { kind: 'absent' }, check, recheck, log, writeRoutingConfigHot);
+    await repairOwnedRouting(handle, { base, check, recheck, log, resolveBin }, deps);
     await demote();
     return finishPending(routing.value.enabled, false);
   }
@@ -357,7 +381,8 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   let added = noAdds;
   let named = noSources;
 
-  if (opts.explicitOff === undefined && delivery.kind === 'propose') {
+  // A repair pass reapplies the primary. The next refresh can propose new rules or blocks.
+  if (!opts.routingRepaired && opts.explicitOff === undefined && delivery.kind === 'propose') {
     const owned = readOwned(devflowDir);
     const defaults = await getDefaults();
     const proposed = new Set([...blocks, ...delivery.addBlocks]);

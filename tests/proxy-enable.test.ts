@@ -70,6 +70,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   const windowEnv = 'CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT';
   const mapping = '{ "version": 1, "agents": { "explore": { "model": "gemini-3-pro" } } }\n';
   const pinnedAgent = '---\nname: Explore\nmodel: gemini-3-pro\neffort: high\n---\n\nbody\n';
+  const staleSource = 'devflow-revoked';
+  const userRules = { 'custom-z': { target: 'kimi:kimi-k2' }, 'custom-a': { target: 'codex:sol' } };
+  const userBlocks = { kimi: { custom: { z: 1, a: 2 } }, gemini: { custom: { y: 3, b: 4 } } };
+  const userDataError = 'The routing config has an error in user data.';
 
   afterEach(async () => {
     process.exitCode = originalExitCode;
@@ -112,6 +116,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       mappingBytes?: string;
       deferredOff?: boolean | 'keep-user-block';
       namedFallback?: boolean;
+      repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -135,7 +140,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     vi.stubEnv('HOME', home);
     vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
     vi.stubEnv('NODE_OPTIONS', '--trace-warnings');
-    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath, npxWarning: false } });
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath, npxWarning: false, version } });
     const discoverExternal = vi.spyOn(modelDiscovery, 'discoverExternalModels').mockResolvedValue({ known: false });
     const primary = 'claude-sonnet-4-6';
     const named = {
@@ -223,6 +228,26 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         } }));
       }
     }
+    const repair = options.repair;
+    let routingBeforeEnable: string | undefined;
+    if (repair !== undefined) {
+      const redirects = {
+        ...(repair === 'mixed' ? userRules : {}),
+        ...(repair === 'bad-user' || repair === 'user-only' ? { 'user-bad': { target: 'missing:model' } } : {}),
+        ...(repair === 'user-only' ? {} : {
+          [staleSource]: { primary: 'anthropic', claudeModel: 'claude-revoked', fallbacks: [{ target: 'codex:sol' }], enabled: false },
+        }),
+      };
+      routingBeforeEnable = proxyState.buildRoutingConfigJson(port, JSON.stringify({
+        providers: repair === 'mixed' ? userBlocks : undefined, modelRedirects: redirects,
+      }), { preserveFallbackMembers: true });
+      await fs.writeFile(routingPath, routingBeforeEnable);
+      await fs.mkdir(path.dirname(agentPath), { recursive: true });
+      await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', staleSource));
+      await fs.writeFile(mappingPath, JSON.stringify({ version: 1, agents: { explore: named } }));
+      vi.spyOn(modelDiscovery, 'discoverClaudeModels').mockResolvedValue(claudeCatalog);
+      discoverExternal.mockResolvedValue(externalCatalog);
+    }
     const readyPath = path.join(home, 'ready');
     const doctorCalls = path.join(home, 'doctor-calls');
     const finishedPath = path.join(home, 'launcher-finished');
@@ -232,17 +257,27 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const mode = ${JSON.stringify(mode)};
       const readyPath = ${JSON.stringify(readyPath)};
       if (args[0] === '--version') return console.log(${JSON.stringify(version)});
+      const redirects = () => JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, 'utf8')).modelRedirects ?? {};
       if (args[0] === 'doctor') {
         const settings = ${JSON.stringify(options.settingsAfterStart)};
         if (settings) fs.writeFileSync(${JSON.stringify(settingsPath)}, JSON.stringify(settings));
         fs.appendFileSync(${JSON.stringify(doctorCalls)}, JSON.stringify(args) + '\\n');
         if (mode === 'doctor_fails') { process.exitCode = 1; return; }
+        if (${JSON.stringify(repair)} !== undefined) {
+          const rules = redirects();
+          if (rules[${JSON.stringify(staleSource)}] || rules['user-bad']) { process.exitCode = 2; return; }
+          if (${JSON.stringify(repair)} === 'retry-fails') { process.exitCode = 1; return; }
+        }
         console.log(JSON.stringify({ schema: 1, version: '0.13.0', checkedAt: '2026-12-05T10:00:00.000Z',
           providers: [{ id: 'codex', enabled: true, state: 'signed_out', expiresAt: null, renewable: false }],
         }));
         return;
       }
       if (args[0] === 'serve') {
+        if (${JSON.stringify(repair)} === 'stale' && redirects()[${JSON.stringify(staleSource)}]) {
+          process.exitCode = 2;
+          return;
+        }
         fs.writeFileSync(${JSON.stringify(callPath)}, JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
           config: process.env.SUBSWITCH_CONFIG, nodeOptions: process.env.NODE_OPTIONS ?? null,
           blocks: JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, 'utf8')).providers }));
@@ -298,6 +333,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       machineDir, port, call, log, pid, finishedPath, priorPort, settingsPath, settingsBeforeEnable, healthReads,
       doctorCalls: await fs.readFile(doctorCalls, 'utf-8').catch(() => ''),
       settingsBytes: await fs.readFile(settingsPath, 'utf-8'),
+      routingBeforeEnable, routingBytes: await fs.readFile(routingPath, 'utf-8'),
       agent: await fs.readFile(agentPath, 'utf-8').catch(() => undefined),
       mappingBytes: await fs.readFile(mappingPath, 'utf-8').catch(() => undefined),
     };
@@ -642,6 +678,47 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(modelDiscovery.discoverExternalModels).toHaveBeenCalledTimes(1);
     expect(modelDiscovery.discoverClaudeModels).toHaveBeenCalledTimes(1);
     expect(agent).toMatch(/model: devflow-sonnet-4-6-[a-f0-9]{8}\n/);
+  });
+
+  it('repairs a revoked Claude model before a cold launch and reapplies the Claude primary', async () => {
+    const result = await enableWithRelay('0.13.0', 'success', { repair: 'stale' });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(result.call).toBeDefined();
+    expect(result.routingBytes).not.toContain(staleSource);
+    expect(JSON.parse(result.routingBytes).modelRedirects).toBeUndefined();
+    expect(result.agent).toContain('model: sonnet\n');
+    expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  it('repairs only managed rules and preserves user rules and blocks in order', async () => {
+    const result = await enableWithRelay('0.13.0', 'success', { repair: 'mixed', adopted: true });
+    expect(process.exitCode).toBe(originalExitCode);
+    const routing = JSON.parse(result.routingBytes);
+    expect(routing.modelRedirects).toStrictEqual(userRules);
+    expect(Object.keys(routing.modelRedirects)).toEqual(Object.keys(userRules));
+    expect(routing.providers).toStrictEqual(userBlocks);
+    expect(Object.keys(routing.providers)).toEqual(Object.keys(userBlocks));
+    expect(Object.keys(routing.providers.kimi.custom)).toEqual(['z', 'a']);
+    expect(Object.keys(routing.providers.gemini.custom)).toEqual(['y', 'b']);
+  });
+
+  it.each([
+    ['bad-user', 2, true],
+    ['user-only', 1, false],
+    ['retry-fails', 2, false],
+  ] as const)('fails enable without a routing write for %s', async (repair, checks, reportsUserData) => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.13.0', 'success', { repair, adopted: true });
+    expect(process.exitCode).toBe(1);
+    expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(checks));
+    expect(result.routingBytes).toBe(result.routingBeforeEnable);
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
+    const lines = error.mock.calls.flat().join('\n').split('\n');
+    expect(lines.filter(line => line === userDataError)).toHaveLength(reportsUserData ? 1 : 0);
+    expect(lines).toContainEqual(expect.stringContaining('Routing verification failed. See '));
+    expect(lines.join('\n')).not.toMatch(/subswitch|sign in/i);
   });
 
   it('keeps the block a user rule needs with a stored off and warns once', async () => {

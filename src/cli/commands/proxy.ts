@@ -25,6 +25,7 @@ import {
   readProxyState,
   applyExplicitBlockChange,
   readRoutingBase,
+  sameRoutingEntry,
   writeRoutingConfigHot,
   writeProxyState,
   buildProxyState,
@@ -38,8 +39,8 @@ import {
   resolveProxyBin,
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
-import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorResult } from '../../core/doctor-json.js';
-import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
+import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
+import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -56,7 +57,8 @@ import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic } from '../../core/proxy-log.js';
-import { cleanupProviderState, refreshLocked, refreshProviderState, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
+import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
+  sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
@@ -375,6 +377,7 @@ export interface ProxyPreflightDeps extends RelayIdentityDeps {
 export interface PreflightResult {
   binPath: string;
   npxWarning: boolean;
+  version?: string;
   /** True when the port is already hosting our relay — skip spawn, adopt. */
   adopted: boolean;
 }
@@ -454,7 +457,7 @@ export async function runProxyPreflight(
   }
   const settings = await checkSettingsEnv(deps, port);
   if (!settings.ok) return settings;
-  return Ok({ binPath: bin.value.binPath, npxWarning: bin.value.npxWarning, adopted: identity.ok });
+  return Ok({ ...bin.value, adopted: identity.ok });
 }
 
 // ─── Production dependency implementations ────────────────────────────────────
@@ -727,11 +730,24 @@ function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps & { sto
 
 // ─── Post-spawn doctor verification ──────────────────────────────────────────
 
+type EnableDoctorError = DoctorError | 'user-config' | 'live-changed' | 'bad-version';
+type EnableDoctorCheck = Result<DoctorResult, EnableDoctorError>;
+
 export interface PostSpawnDoctorDeps {
   readonly verifyIdentity: typeof verifyRelayIdentity;
   readonly runDoctor: typeof runDoctorJson;
+  readonly checkRouting?: (identity: RelayIdentity) => Promise<EnableDoctorCheck>;
   readonly killProcess: (pid: number) => void;
   readonly writeDisabledProxyState: () => Promise<Result<void, string>>;
+}
+
+function enableDoctorMessage(error: EnableDoctorError, logPath: string): string {
+  if (error === 'busy') return 'A routing check from an earlier run is still running; run the command again after it ends.';
+  if (error === 'unknown') return DOCTOR_UNKNOWN_MESSAGE;
+  if (error === 'deadline') return `The routing check did not finish. See ${logPath}.`;
+  if (error === 'live-changed') return routingConfigWriteMessage(error);
+  const failed = `Routing verification failed. See ${logPath}.`;
+  return error === 'user-config' ? `${failed}\nThe routing config has an error in user data.` : failed;
 }
 
 function withRollbackFailure(message: string, rollback: Result<void, string>): string {
@@ -748,17 +764,9 @@ export async function runPostSpawnVerification(
   const identity = await deps.verifyIdentity(port);
   let message = `Cannot verify the routing listener on port ${port}. See ${logPath}.`;
   if (identity.ok) {
-    const doctor = await deps.runDoctor(handle, { binPath, configPath, devflowDir: handle.devflowDir });
+    const doctor = await (deps.checkRouting?.(identity.value) ?? deps.runDoctor(handle, { binPath, configPath, devflowDir: handle.devflowDir }));
     if (doctor.ok && doctor.value.versionOk) return doctor;
-    if (!doctor.ok && doctor.error === 'busy') {
-      message = 'A routing check from an earlier run is still running; run the command again after it ends.';
-    } else if (!doctor.ok && doctor.error === 'unknown') {
-      message = DOCTOR_UNKNOWN_MESSAGE;
-    } else if (!doctor.ok && doctor.error === 'deadline') {
-      message = `The routing check did not finish. See ${logPath}.`;
-    } else {
-      message = `Routing verification failed. See ${logPath}.`;
-    }
+    message = enableDoctorMessage(doctor.ok ? 'bad-version' : doctor.error, logPath);
   }
   const rollback = await deps.writeDisabledProxyState();
   if (spawnedPid !== undefined) deps.killProcess(spawnedPid);
@@ -1660,6 +1668,37 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     return;
   }
 
+  let doctorBase = readRoutingBase(devflowDir);
+  let routingRepaired = false;
+  const checkRouting = async (initial: Awaited<ReturnType<typeof verifyRelayIdentity>>): Promise<EnableDoctorCheck> => {
+    const check = (input: string) => runDoctorJson(handle, { binPath, configPath: input, devflowDir });
+    const doctor = await check(configPath);
+    if (doctor.ok || doctor.error !== 'config-error') return doctor;
+
+    /** D-FALLBACK-ENABLE-HEAL: Repair only devflow rules. The candidate gets one check under this lock. */
+    const repair = await repairOwnedRouting(handle, {
+      base: doctorBase, check, resolveBin: async () => Ok(preflightResult.value),
+      recheck: async () => sameRoutingListener(initial, await verifyRelayIdentity(port)),
+      log: message => logProxyDiagnostic(devflowDir, `[proxy enable] ${message}`),
+    });
+    if (repair.kind === 'committed') {
+      doctorBase = repair.base;
+      routingRepaired = true;
+      return Ok(repair.result);
+    }
+    return repair.kind === 'failed' && repair.candidateConfigError ? Err('user-config') : doctor;
+  };
+
+  /** D-FALLBACK-ENABLE-HEAL: A stale rule can block launch. Check its file before cold start. */
+  const coldCheck = !adopted && hasOwnedRoutingRules(doctorBase)
+    ? await checkRouting({ ok: false, error: 'absent' }) : undefined;
+  if (coldCheck !== undefined && (!coldCheck.ok || !coldCheck.value.versionOk)) {
+    const rollback = await rollbackProxyState();
+    s.stop(color.red('Routing verification failed'));
+    reportEnableFailure(withRollbackFailure(enableDoctorMessage(coldCheck.ok ? 'bad-version' : coldCheck.error, logPath), rollback));
+    return;
+  }
+
   // Step 5: Spawn relay and wait for port
   if (!adopted) {
     s.message('Starting relay...');
@@ -1685,13 +1724,18 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   // Step 6: Prove listener identity and validate routing before the settings pass.
   s.message('Verifying routing connection...');
-  const doctorBase = readRoutingBase(devflowDir);
   const verifyResult = await runPostSpawnVerification(
     handle,
     { port, binPath, configPath, logPath, spawnedPid },
     {
       verifyIdentity: verifyRelayIdentity,
       runDoctor: runDoctorJson,
+      checkRouting: async identity => {
+        const current = readRoutingBase(devflowDir);
+        if (coldCheck !== undefined) return sameRoutingEntry(doctorBase, current) ? coldCheck : Err('live-changed');
+        doctorBase = current;
+        return checkRouting({ ok: true, value: identity });
+      },
       killProcess: spawnDeps.stopSpawnedRelay,
       writeDisabledProxyState: rollbackProxyState,
     },
@@ -1733,7 +1777,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   s.message('Updating routing models...');
   let effects: ProviderRefreshEffects | undefined;
   const refreshed = await refreshLocked(handle, {
-    claudeDir, doctorBase, doctorResult: verifyResult.value, context: 'explicit',
+    claudeDir, doctorBase, doctorResult: verifyResult.value, routingRepaired, context: 'explicit',
     warmExternalCatalog: true, onEffects: result => { effects = result; },
   });
   if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');

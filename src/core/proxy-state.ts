@@ -306,6 +306,10 @@ const candidateBrand = Symbol('routing candidate');
 export type RoutingCandidate = Readonly<{
   kind: 'candidate'; path: string; [candidateBrand]: Extract<OwnFileRead, { kind: 'ok' }>;
 }>;
+export function routingCandidateEntry(candidate: RoutingCandidate): OwnFileRead {
+  return candidate[candidateBrand];
+}
+
 export type HotChange = Readonly<{
   addBlocks: readonly OptInProviderId[];
   authFallbacks: LiveFallbacks;
