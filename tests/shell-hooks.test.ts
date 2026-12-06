@@ -5199,7 +5199,7 @@ describe('ensure-proxy behavioral tests', () => {
     prompt: 'hello world',
   };
 
-  it.each(['trusted', 'linked', 'writable', 'writable state', 'relative', 'prompt', 'disabled'])('checks the session launch for %s', async (kind) => {
+  it.each(['trusted', 'notice delivery', 'linked', 'writable', 'writable state', 'relative', 'prompt', 'disabled'])('checks the session launch for %s', async (kind) => {
     const trusted = fs.mkdtempSync(path.join(fs.realpathSync(process.cwd()), '.provider-hook-'));
     try {
       const dist = path.join(trusted, 'dist');
@@ -5209,7 +5209,18 @@ describe('ensure-proxy behavioral tests', () => {
       const nodePath = path.join(trusted, 'node');
       fs.writeFileSync(nodePath, '#!/bin/bash\nexec /bin/bash "$@"\n', { mode: 0o700 });
       const entry = path.join(dist, 'provider-session-start.js');
-      fs.writeFileSync(entry, 'printf "%s\\n" "$PWD" > entry-ran\nprintf "Provider notice\\tready"');
+      if (kind === 'notice delivery') {
+        const builtEntry = path.resolve('dist/provider-session-start.js');
+        const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+        fs.writeFileSync(entry, `printf '%s\\n' "$PWD" > entry-ran\nexec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
+        const now = Date.now();
+        fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
+          schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
+          notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'cursor', agents: 0 }] },
+        }), { mode: 0o600 });
+      } else {
+        fs.writeFileSync(entry, 'printf "%s\\n" "$PWD" > entry-ran\nprintf "Provider notice\\tready"');
+      }
       if (kind === 'linked') {
         fs.renameSync(cliPath, `${cliPath}.target`);
         fs.symlinkSync(`${cliPath}.target`, cliPath);
@@ -5229,11 +5240,12 @@ describe('ensure-proxy behavioral tests', () => {
         { PATH: bin, NODE_OPTIONS: '--trace-warnings' });
       const called = fs.existsSync(path.join(homeDir, '.devflow', 'entry-ran'));
       const log = path.join(homeDir, '.devflow', 'logs', 'proxy.log');
-      expect(called, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : result.stderr).toBe(kind === 'trusted');
+      expect(called, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : result.stderr).toBe(kind === 'trusted' || kind === 'notice delivery');
       expect(result.exitCode).toBe(0);
-      if (kind === 'trusted') {
+      if (kind === 'trusted' || kind === 'notice delivery') {
         expect(JSON.parse(result.stdout)).toEqual({
-          systemMessage: 'Provider notice ready',
+          systemMessage: kind === 'trusted' ? 'Provider notice ready' :
+            'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
           hookSpecificOutput: {
             hookEventName: 'SessionStart',
             additionalContext: expect.stringContaining('Warning: relay binary not found'),

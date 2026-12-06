@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runSessionStart } from '../src/provider-session-start.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { readProviderState, writeProviderState, type ProviderNotice } from '../src/core/provider-state-file.js';
 
 let devflowDir: string;
 const unref = vi.fn();
@@ -62,6 +63,141 @@ it('exits zero and logs a fixed diagnostic on launch failure', async () => {
   spawnRefresh.mockImplementationOnce(() => { throw new Error('inert test detail'); });
   expect(await runSessionStart(deps())).toBe(0);
   expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, '[provider session start] Cannot launch provider refresh.');
+});
+
+const claimDir = () => join(devflowDir, '.proxy-notice-seen');
+const occurrence = (at: number, suffix = 'a') => `${at.toString(36)}-${suffix.repeat(16)}`;
+const fallBack = (id: string): ProviderNotice => ({ occurrence: id, items: [{ kind: 'fell-back', provider: 'kimi', agents: 2 }] });
+
+async function publish(resultAt: number, notice: ProviderNotice | null) {
+  const wrote = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle => writeProviderState(handle, {
+    schema: 1, checkStatus: 'ok', resultAt, pendingSince: null, providers: [], notice,
+  }));
+  expect(wrote).toEqual({ ok: true, value: { ok: true, value: undefined } });
+}
+
+it('prints one notice for two parallel starts and creates private claims', async () => {
+  const now = Date.now();
+  const id = occurrence(now);
+  const print = vi.fn();
+  await publish(now, { occurrence: id, items: [
+    { kind: 'turned-on', provider: 'cursor', agents: 0 },
+    { kind: 'written-back', provider: 'gemini', agents: 1 },
+    { kind: 'fell-back', provider: 'kimi', agents: 2 },
+  ] });
+
+  await Promise.all([runSessionStart({ ...deps(), print }), runSessionStart({ ...deps(), print })]);
+  await runSessionStart({ ...deps(), print });
+
+  expect(print).toHaveBeenCalledExactlyOnceWith([
+    'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
+    'Gemini: The saved model is active for 1 agent. To turn it off, run devflow proxy --provider gemini --off.',
+    'Kimi: 2 agents use their default model. To sign in, run kimi login.',
+  ].join('\n'));
+  expect(statSync(claimDir()).mode & 0o777).toBe(0o700);
+  expect(statSync(join(claimDir(), id)).mode & 0o777).toBe(0o700);
+  expect(spawnRefresh).not.toHaveBeenCalled();
+});
+
+it('shows a recurring problem after an unseen clear and refuses a delayed old reader', async () => {
+  const now = Date.now();
+  const oldId = occurrence(now - 2);
+  const currentId = occurrence(now);
+  const print = vi.fn();
+  await publish(now - 2, fallBack(oldId));
+  await runSessionStart({ ...deps(), print });
+  let markObserved = () => {};
+  let resume = () => {};
+  const observed = new Promise<void>(resolve => { markObserved = resolve; });
+  const paused = new Promise<void>(resolve => { resume = resolve; });
+  const delayed = runSessionStart({ ...deps(), print, readSnapshot: async dir => {
+    const older = readProviderState(dir);
+    markObserved();
+    await paused;
+    return older;
+  } });
+
+  try {
+    await Promise.race([observed, delayed]);
+    expect(existsSync(join(claimDir(), oldId))).toBe(true);
+    await publish(now - 1, null);
+    await publish(now, fallBack(currentId));
+    await runSessionStart({ ...deps(), print });
+    expect(readdirSync(claimDir())).toEqual([currentId]);
+  } finally {
+    resume();
+    await delayed;
+  }
+  expect(print).toHaveBeenCalledTimes(2);
+  expect(readdirSync(claimDir())).toEqual([currentId]);
+});
+
+it('claims and prints the snapshot before launching a refresh', async () => {
+  const at = Date.now() - 61_000;
+  const id = occurrence(at);
+  await publish(at, fallBack(id));
+  const print = vi.fn();
+  spawnRefresh.mockImplementationOnce(() => {
+    expect(print).toHaveBeenCalledOnce();
+    expect(existsSync(join(claimDir(), id))).toBe(true);
+    return Object.assign(new EventEmitter(), { unref });
+  });
+
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(spawnRefresh).toHaveBeenCalledOnce();
+  expect(log).not.toHaveBeenCalled();
+});
+
+it('prunes at most 64 entries and leaves same-time and newer claims in place', async () => {
+  const now = Date.now();
+  const id = occurrence(now - 1);
+  const keep = [occurrence(now), occurrence(now - 1, 'b'), 'not-an-occurrence'];
+  mkdirSync(claimDir(), { mode: 0o700 });
+  for (const name of keep) mkdirSync(join(claimDir(), name), { mode: 0o700 });
+  for (let index = 2; index <= 67; index++) mkdirSync(join(claimDir(), occurrence(now - index)), { mode: 0o700 });
+  await publish(now, fallBack(id));
+
+  const print = vi.fn();
+  await runSessionStart({ ...deps(), print });
+
+  expect(print).toHaveBeenCalledOnce();
+  const remaining = readdirSync(claimDir());
+  expect(remaining).toEqual(expect.arrayContaining([id, ...keep]));
+  expect(remaining.length).toBeGreaterThanOrEqual(keep.length + 1 + 66 - 64);
+  expect(remaining.length).toBeLessThan(keep.length + 1 + 66);
+});
+
+it.each(['free text', 'unknown kind'])('rejects a notice with %s and logs once', async kind => {
+  const now = Date.now();
+  const notice = fallBack(occurrence(now));
+  const items = kind === 'free text' ? [{ ...notice.items[0], text: 'inert text' }] : [{ ...notice.items[0], kind: 'bogus' }];
+  writeFileSync(join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+    schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [], notice: { ...notice, items },
+  }), { mode: 0o600 });
+
+  const print = vi.fn();
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(print).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, '[provider session start] Invalid provider state.');
+  expect(existsSync(claimDir())).toBe(false);
+});
+
+it.each(['link', 'writable'])('does not claim through a %s claim folder', async kind => {
+  const now = Date.now();
+  const outside = join(devflowDir, 'other');
+  mkdirSync(outside, { mode: 0o700 });
+  if (kind === 'link') symlinkSync(outside, claimDir());
+  else {
+    mkdirSync(claimDir(), { mode: 0o700 });
+    chmodSync(claimDir(), 0o770);
+  }
+  await publish(now, fallBack(occurrence(now)));
+
+  const print = vi.fn();
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(print).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledOnce();
+  expect(readdirSync(claimDir())).toEqual([]);
 });
 
 it('does not import CLI modules or Commander', () => {

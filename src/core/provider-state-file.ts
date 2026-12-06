@@ -8,6 +8,7 @@ import { readOwnFileSync } from './read-own-file.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
 export const PROVIDER_STATE_FILE = 'proxy-provider-state.json';
+export const PROVIDER_NOTICE_CLAIM_DIR = '.proxy-notice-seen';
 export const PROVIDER_REFRESH_MIN_INTERVAL_MS = 60_000;
 export const PROVIDER_STATE_MAX_AGE_MS = 6 * 60 * 60_000;
 const filePolicy = { maxBytes: 16 * 1024, mode: 'exact-0600' } as const;
@@ -59,15 +60,21 @@ function parseNoticeItem(value: unknown): NoticeItem | null {
   return { kind, provider, agents };
 }
 
+/** @D-PROVIDER-NOTICE Parse the same name in a snapshot and in the claim folder. */
+export function parseNoticeOccurrenceTime(occurrence: string): number | null {
+  const time = /^([0-9a-z]{1,11})-[0-9a-f]{16}$/u.exec(occurrence)?.[1];
+  if (time === undefined || occurrence.length !== time.length + 17) return null;
+  const published = Number.parseInt(time, 36);
+  return Number.isSafeInteger(published) && published.toString(36) === time ? published : null;
+}
+
 /** @D-PROVIDER-NOTICE The occurrence can name an earlier publication of the same items. */
 function parseNotice(value: unknown, resultAt: unknown): ProviderNotice | null {
   if (!hasExactKeys(value, ['occurrence', 'items']) || typeof resultAt !== 'number') return null;
   const { occurrence, items } = value;
   if (typeof occurrence !== 'string' || !Array.isArray(items) || items.length === 0 || items.length > MAX_NOTICE_ITEMS) return null;
-  const time = /^([0-9a-z]{1,11})-[0-9a-f]{16}$/u.exec(occurrence)?.[1];
-  if (time === undefined || occurrence.length !== time.length + 17) return null;
-  const published = Number.parseInt(time, 36);
-  if (!isTime(published, resultAt) || published.toString(36) !== time) return null;
+  const published = parseNoticeOccurrenceTime(occurrence);
+  if (published === null || published > resultAt) return null;
   const parsed: NoticeItem[] = [];
   for (const item of items as unknown[]) {
     const row = parseNoticeItem(item);
