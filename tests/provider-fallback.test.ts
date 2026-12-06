@@ -206,6 +206,12 @@ it('uses only committed adds, model changes, and new problems for bounded notice
     'Kimi: The saved model is active for 2 agents. To turn it off, run devflow proxy --provider kimi --off.',
     'Cursor: 4 agents use their default model. To sign in, run agent login.',
   ]);
-  expect(Buffer.byteLength(renderNotice(Array.from({ length: 20 }, () => ({ kind: 'written-back', provider: 'cursor', agents: 999 }))))).toBeLessThanOrEqual(1024);
   expect(text).not.toMatch(/restart|terms|allowPaidModels|proxy-routing\.json/);
+});
+
+it('renders only the first eight notice items', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({ kind: 'written-back', provider: 'cursor', agents: index + 2 }) as const);
+  expect(renderNotice(items).split('\n')).toEqual([2, 3, 4, 5, 6, 7, 8, 9].map(agents =>
+    `Cursor: The saved model is active for ${agents} agents. To turn it off, run devflow proxy --provider cursor --off.`,
+  ));
 });
