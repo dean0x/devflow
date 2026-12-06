@@ -309,7 +309,7 @@ export type RoutingCandidate = Readonly<{
 export type HotChange = Readonly<{
   addBlocks: readonly OptInProviderId[];
   authFallbacks: LiveFallbacks;
-  hints: Readonly<{ notEnabled: typeof HINT_NOT_ENABLED }>;
+  hints?: Readonly<{ notEnabled: typeof HINT_NOT_ENABLED }>;
   devflowRedirects?: Readonly<Record<string, RedirectRule>>;
 }>;
 export type CandidateCommitError = 'live-changed' | 'premise-changed' | 'not-held' | 'candidate-changed' | 'write-failed';
@@ -341,6 +341,7 @@ function parseRoutingBase(base: OwnFileRead): Result<string, HotWriteError> {
 /** Read decisions from the same no-follow bytes that a hot edit would replace. */
 export function inspectRoutingBase(base: OwnFileRead): Result<{
   enabled: ReadonlySet<RoutingProviderId>; authFallbacks: LiveFallbacks; modelRedirects?: unknown;
+  providerAliases: ReadonlySet<string>; codexIngressAliases: ReadonlySet<string>; routes: ReadonlySet<string>;
 }, HotWriteError> {
   const parsed = decodeRoutingBase(base);
   if (!parsed.ok) return parsed;
@@ -349,7 +350,13 @@ export function inspectRoutingBase(base: OwnFileRead): Result<{
   if (!isPlainObject(providers) || !isPlainObject(fallbacks)) return Err('invalid-config');
   if (Object.entries(providers).some(([id, value]) => isRoutingProviderId(id) && isOptInProviderId(id) && !isPlainObject(value))) return Err('invalid-config');
   const config = parsed.value.config;
+  const ingress = isPlainObject(config.codexIngress) ? config.codexIngress.claude : undefined;
+  const keys = (value: unknown) => isPlainObject(value) ? Object.keys(value) : [];
+  // D-FALLBACK-REFRESH: Use the loader's collision domains from the exact candidate base.
   return Ok({ enabled: routingProviderFlags(providers).enabled, authFallbacks: fallbacks,
+    providerAliases: new Set(Object.values(providers).flatMap(block => isPlainObject(block) ? keys(block.aliases) : [])),
+    codexIngressAliases: new Set(isPlainObject(ingress) ? keys(ingress.aliases) : []),
+    routes: new Set(keys(config.routes)),
     ...(Object.hasOwn(config, 'modelRedirects') ? { modelRedirects: config.modelRedirects } : {}),
   });
 }
@@ -419,8 +426,8 @@ function validHotChange(change: HotChange): boolean {
       Object.entries(change.devflowRedirects).every(([key, value]) => isOwnedRedirectRule(key, value)))) &&
     Array.isArray(change.addBlocks) && change.addBlocks.length <= 3 &&
     change.addBlocks.every(id => isRoutingProviderId(id) && isOptInProviderId(id)) &&
-    isPlainObject(change.authFallbacks) && isPlainObject(change.hints) &&
-    Object.keys(change.hints).length === 1 && change.hints.notEnabled === HINT_NOT_ENABLED;
+    isPlainObject(change.authFallbacks) && (change.hints === undefined || (isPlainObject(change.hints) &&
+    Object.keys(change.hints).length === 1 && change.hints.notEnabled === HINT_NOT_ENABLED));
 }
 
 function providerPatch(source: string, ids: readonly OptInProviderId[]): string | null {
@@ -476,8 +483,8 @@ export async function writeRoutingConfigHot(
   if (withProviders === null) return Err('invalid-config');
   const withFallbacks = fallbackPatch(withProviders, change.authFallbacks);
   if (withFallbacks === null) return Err('invalid-hot-change');
-  const hints = memberObject(withFallbacks, 'hints');
-  const withHints = hints !== null && !Object.hasOwn(hints.values, 'notEnabled')
+  const hints = change.hints === undefined ? null : memberObject(withFallbacks, 'hints');
+  const withHints = change.hints !== undefined && hints !== null && !Object.hasOwn(hints.values, 'notEnabled')
     ? patchObject(withFallbacks, new Map([['hints', patchObject(hints.source, new Map([
       ['notEnabled', JSON.stringify(change.hints.notEnabled)],
     ]))]])) : withFallbacks;

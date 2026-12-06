@@ -202,6 +202,9 @@ export interface ModelDiscoveryDeps {
    */
   resolveProxyBin?(): Promise<ResolveProxyBinResult>;
 
+  /** D-CLAUDE-CATALOG: A named fallback must use the validator's catalog version. */
+  readonly requiredVersion?: string;
+
   /**
    * Spawn the routing runtime and collect stdout.
    * The production implementation:
@@ -605,6 +608,7 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
     const bin = await (deps?.resolveProxyBin ?? resolveProxyBin)();
     if (!bin.ok) return { known: false };
     const { binPath, version } = bin.value;
+    if (deps?.requiredVersion !== undefined && version !== deps.requiredVersion) return { known: false };
     const key = cacheKey(spec, version);
     const current = key === undefined ? null : readDiscoveryEntry(cacheDir, `${key}.json`);
     if (current !== null && isFresh(current)) {
@@ -632,7 +636,7 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
       await appendToLog(logPath, `[model-discovery] ${reason}`);
     }
 
-    const stale = spec.allowOtherVersions ? newestEntry(cacheDir, spec) : current;
+    const stale = spec.allowOtherVersions && deps?.requiredVersion === undefined ? newestEntry(cacheDir, spec) : current;
     if (stale !== null) {
       const parsed = spec.parse(stale.data);
       if (parsed.ok) return { known: true, ...parsed.value, source: 'stale-cache' };

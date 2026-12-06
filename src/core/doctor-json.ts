@@ -28,9 +28,10 @@ export type DoctorProviderRow = {
 };
 export type DoctorResult = {
   readonly versionOk: boolean;
+  readonly version?: string;
   readonly providers: Readonly<Record<RoutingProviderId, DoctorProviderRow>>;
 };
-export type DoctorError = 'invalid-json' | 'exit-failed' | 'overflow' | 'busy' | 'unknown' | 'marker-io' | 'lock-lost' | 'spawn-failed' | 'deadline';
+export type DoctorError = 'invalid-json' | 'config-error' | 'exit-failed' | 'overflow' | 'busy' | 'unknown' | 'marker-io' | 'lock-lost' | 'spawn-failed' | 'deadline';
 const BAD_ROW: DoctorProviderRow = Object.freeze({ valid: false, state: 'unknown', expiresAt: null, renewable: false });
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -56,7 +57,8 @@ function parseRow(row: Record<string, unknown>): DoctorProviderRow {
 
 /** @D-DOCTOR-JSON-CONTRACT Parse one bounded object. A bad row is not sign-in evidence. */
 export function parseDoctorJson(bytes: Buffer, exitCode: number | null): Result<DoctorResult, DoctorError> {
-  if (exitCode !== 0) return { ok: false, error: 'exit-failed' };
+  // D-FALLBACK-REFRESH: Only the config-error exit can authorize a retirement repair.
+  if (exitCode !== 0) return { ok: false, error: exitCode === 2 ? 'config-error' : 'exit-failed' };
   if (bytes.length > STDOUT_CAP) return { ok: false, error: 'overflow' };
   let value: unknown;
   try { value = decode(bytes); } catch { return { ok: false, error: 'invalid-json' }; }
@@ -71,7 +73,8 @@ export function parseDoctorJson(bytes: Buffer, exitCode: number | null): Result<
     providers[row.id] = seen.has(row.id) ? BAD_ROW : parseRow(row);
     seen.add(row.id);
   }
-  return { ok: true, value: { providers, versionOk: isDoctorVersionOk(value.version) } };
+  const version = typeof value.version === 'string' ? value.version : undefined;
+  return { ok: true, value: { providers, versionOk: isDoctorVersionOk(version), version } };
 }
 
 type Marker = Readonly<{ v: 1; token: string; ownerPid: number; at: number } & (

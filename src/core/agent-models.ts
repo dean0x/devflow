@@ -23,7 +23,7 @@
  *   (no cycles)
  */
 
-import { lstatSync, promises as fs } from 'fs';
+import { lstatSync, opendirSync, promises as fs } from 'fs';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
@@ -346,6 +346,7 @@ export function canonicaliseAgentKeys<T>(
 const MAX_AGENT_FILE_BYTES = 1024 * 1024;
 const MAX_MAPPING_BYTES = 256 * 1024;
 const MAX_MAPPING_ROWS = 1024;
+const MAX_INSTALLED_AGENT_ENTRIES = 1024;
 
 export type ParseEnvelopeResult =
   | { kind: 'skip' }
@@ -560,6 +561,31 @@ export async function readAgentMapping(
 
 // ---------------------------------------------------------------------------
 // readInstalledAgentNames
+
+/** D-FALLBACK-REFRESH: Uncertain reads forbid reuse of retired slots. */
+export function readInstalledFallbackSources(installDir: string, sources: ReadonlySet<string>): ReadonlySet<string> {
+  try {
+    if (!lstatSync(installDir).isDirectory()) return sources;
+    const directory = opendirSync(installDir);
+    const found = new Set<string>();
+    try {
+      for (let index = 0; index < MAX_INSTALLED_AGENT_ENTRIES; index++) {
+        const entry = directory.readSync();
+        if (entry === null) return found;
+        if (!entry.name.endsWith('.md')) continue;
+        const file = readOwnFileSync(path.join(installDir, entry.name), { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
+        if (file.kind !== 'ok') return sources;
+        const model = readFrontmatterModel(file.bytes.toString('utf8'));
+        if (model.ok && sources.has(model.value)) found.add(model.value);
+      }
+    } finally {
+      directory.closeSync();
+    }
+  } catch {
+    return sources;
+  }
+  return sources;
+}
 // ---------------------------------------------------------------------------
 
 /**

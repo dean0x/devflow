@@ -109,7 +109,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       settingsBeforeStart?: string;
       settingsAfterStart?: Record<string, unknown>;
       mappingBytes?: string;
-      deferredOff?: boolean;
+      deferredOff?: boolean | 'keep-user-block';
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -190,6 +190,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await parseProxy('--provider', 'kimi', '--off');
       expect(JSON.parse(await fs.readFile(routingPath, 'utf8'))).toMatchObject({ providers: { kimi: { custom: true } } });
       expect(await fs.readFile(path.join(machineDir, 'proxy-providers.json'), 'utf8')).toContain('"kimi":"off"');
+      if (options.deferredOff === 'keep-user-block') {
+        await fs.writeFile(routingPath, JSON.stringify({ providers: { kimi: { custom: true } }, modelRedirects: {
+          opus: { target: 'kimi:kimi-model' },
+          'devflow-old': { primary: 'anthropic', claudeModel: 'claude-sonnet-4-6', fallbacks: [{ target: 'kimi:kimi-model' }] },
+        } }));
+      }
     }
     const readyPath = path.join(home, 'ready');
     const doctorCalls = path.join(home, 'doctor-calls');
@@ -601,6 +607,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(process.exitCode).toBe(originalExitCode);
     expect(result.call?.blocks).toEqual({ gemini: { custom: true } });
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
+  });
+
+  it('keeps the block a user rule needs with a stored off and warns once', async () => {
+    const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
+    const { machineDir, call } = await enableWithRelay('0.13.0', 'success', { deferredOff: 'keep-user-block' });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(call?.blocks).toEqual({ kimi: { custom: true } });
+    const routing = JSON.parse(await fs.readFile(path.join(machineDir, 'proxy-routing.json'), 'utf8'));
+    expect(routing.modelRedirects).toMatchObject({ opus: { target: 'kimi:kimi-model' }, 'devflow-old': { enabled: false } });
+    expect(warn.mock.calls.filter(([line]) => line ===
+      'Your routing rule opus uses Kimi. Remove or disable that rule, then run the command again.')).toHaveLength(1);
   });
 
   it('does not ask for Gemini consent or write an override on enable', async () => {

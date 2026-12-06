@@ -365,11 +365,11 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
 }
 
 /** D-ROUTING-REDIRECTS-CARRY: Keep a Claude rewrite for every managed rule with a valid shape. */
-export function retireOwnedRedirects(redirects: JsonRecord): Readonly<Record<string, RedirectRule>> {
+export function retireOwnedRedirects(redirects: JsonRecord, catalog?: ClaudeFallbackCatalog): Readonly<Record<string, RedirectRule>> {
   const retired = new Map<string, RedirectRule>();
   for (const [source, value] of Object.entries(redirects)) {
     const rule = readOwnedRule(source, value);
-    if (rule !== undefined) retired.set(source, retireRule(value, rule));
+    if (rule !== undefined && (!catalog?.known || catalog.ids.has(rule.claudeModel))) retired.set(source, retireRule(value, rule));
   }
   return Object.fromEntries(sortedEntries(retired));
 }
@@ -377,8 +377,9 @@ export function retireOwnedRedirects(redirects: JsonRecord): Readonly<Record<str
 /** D-HOT-FENCE-REDIRECTS: Admit only managed rule bodies. The candidate doctor checks resolution. */
 export function isOwnedRedirectRule(source: string, value: unknown): value is RedirectRule {
   const rule = readOwnedRule(source, value);
-  return rule !== undefined && isRecord(value) && (value.enabled === undefined || value.enabled === false)
-    && matchesStoredBody(value, rule);
+  if (rule === undefined || !isRecord(value) || (value.enabled !== undefined && value.enabled !== false)) return false;
+  const { enabled: _enabled, ...body } = rule;
+  return matchesStoredBody(value, body);
 }
 
 /** D-FALLBACK-USER-RULES: Retire only owned rules. Keep all user entries in place. */

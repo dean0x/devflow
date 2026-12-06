@@ -1419,9 +1419,12 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   });
 }
 
-async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId): Promise<'removed' | 'unchanged' | 'failed'> {
-  const removed = await applyExplicitBlockChange(handle, { remove: id }, readRoutingBase(handle.devflowDir));
-  if (removed.ok) return removed.value.kind;
+async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId | 'codex', storedOff?: true): Promise<'removed' | 'unchanged' | 'failed'> {
+  const removed = await applyExplicitBlockChange(handle, storedOff ? { remove: id, storedOff } : { remove: id }, readRoutingBase(handle.devflowDir));
+  if (removed.ok) {
+    if (removed.value.warning !== undefined) p.log.warn(removed.value.warning);
+    return removed.value.kind;
+  }
   proxyUpdateError(`Cannot remove the ${ROUTING_PROVIDERS[id].label} routing block (${removed.error}).`);
   return 'failed';
 }
@@ -1574,10 +1577,11 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const removed: OptInProviderId[] = [];
   let removalFailed = false;
   if (override.kind === 'valid') {
-    for (const id of Object.keys(override.map).filter(isRoutingProviderId).filter(isOptInProviderId)) {
-      if (override.map[id] !== 'off') continue;
-      const change = await removeProviderBlock(handle, id);
-      if (change === 'removed') removed.push(id);
+    // D-FALLBACK-REFRESH: A stored off keeps blocks that enabled user rules need.
+    for (const id of Object.keys(override.map).filter(isRoutingProviderId)) {
+      if ((id !== 'codex' && !isOptInProviderId(id)) || override.map[id] !== 'off') continue;
+      const change = await removeProviderBlock(handle, id, true);
+      if (change === 'removed' && isOptInProviderId(id)) removed.push(id);
       if (change === 'failed') removalFailed = true;
     }
   }
