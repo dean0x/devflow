@@ -5,8 +5,8 @@
  * characters outside the MODEL_NAME_RE charset (S1) and that stripAnsi
  * neutralises terminal-escape sequences of all kinds (S2).
  *
- * AC-S1: rewriteAgentFrontmatter must return Err('invalid-model') for every
- *        payload; the file content returned must be the original — no write.
+ * AC-S1: rewriteAgentFrontmatter must refuse invalid model names without a write.
+ * AC-S1b: rewriteAgentFrontmatter must refuse invalid effort levels without a write.
  * AC-S2: stripAnsi must reduce every terminal-escape payload to plain text.
  */
 
@@ -218,67 +218,20 @@ describe('qualified agent model frontmatter', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// AC-S1b — rewriteAgentFrontmatter effort injection guard (C2-SEC-4)
-//
-// String.prototype.replace() with a string replacement expands $&, $`, $',
-// and $1 as special patterns.  The effort rewrite path must use a replacement
-// FUNCTION so these characters are written verbatim (defence-in-depth).
-//
-// Note: callers (agents.ts) enum-validate effort against EFFORT_LEVELS before
-// reaching this module, so hostile effort values are not reachable in production.
-// These tests guard the module boundary independently (belt-and-braces).
-// ---------------------------------------------------------------------------
-
-describe('AC-S1b — effort field safe replacement (no $-pattern expansion)', () => {
-  // Base fixture with an existing effort line to exercise the replace path.
-  const withEffort = '---\nmodel: sonnet\neffort: low\n---\ndescription: test agent\n';
-  // Base fixture WITHOUT an effort line to exercise the insert path.
-  const noEffort = '---\nmodel: sonnet\n---\ndescription: test agent\n';
-
-  it('writes $& literally on effort replace (not the full-match expansion)', () => {
-    // Without a replacement function, "$&" expands to the entire EFFORT_RE match
-    // (e.g. "effort: low"), yielding "effort: loweffort: lowhigh" — a corruption.
-    const result = rewriteAgentFrontmatter(withEffort, { model: 'sonnet', effort: 'low$&high' });
-    expect(result.ok).toBe(true);
-    const content = result.ok ? result.value.content : withEffort;
-    expect(content).toContain('effort: low$&high');
-    // Regression guard: the $& expansion artefact must not appear.
-    expect(content).not.toContain('effort: loweffort:');
-  });
-
-  it('writes $` literally on effort replace (pre-match expansion pattern)', () => {
-    const result = rewriteAgentFrontmatter(withEffort, { model: 'sonnet', effort: 'a$`b' });
-    expect(result.ok).toBe(true);
-    const content = result.ok ? result.value.content : withEffort;
-    expect(content).toContain('effort: a$`b');
-  });
-
-  it("writes $' literally on effort replace (post-match expansion pattern)", () => {
-    const result = rewriteAgentFrontmatter(withEffort, { model: 'sonnet', effort: "a$'b" });
-    expect(result.ok).toBe(true);
-    const content = result.ok ? result.value.content : withEffort;
-    expect(content).toContain("effort: a$'b");
-  });
-
-  it('writes $1 literally on effort replace (capture-group expansion pattern)', () => {
-    // $1 expands to the first capture group of EFFORT_RE (the current effort value).
-    // Without a replacement function, "prefix$1suffix" would expand the captured
-    // group rather than write the literal dollar-one.
-    const result = rewriteAgentFrontmatter(withEffort, { model: 'sonnet', effort: 'pre$1suf' });
-    expect(result.ok).toBe(true);
-    const content = result.ok ? result.value.content : withEffort;
-    expect(content).toContain('effort: pre$1suf');
-  });
-
-  it('writes $& literally on effort INSERT (fresh line, already uses fn replacement)', () => {
-    // The insert path (no existing effort line) already uses a function replacement.
-    // This test locks that behaviour so it cannot regress to a string replacement.
-    const result = rewriteAgentFrontmatter(noEffort, { model: 'sonnet', effort: 'low$&high' });
-    expect(result.ok).toBe(true);
-    const content = result.ok ? result.value.content : noEffort;
-    expect(content).toContain('effort: low$&high');
-  });
+describe.each([
+  ['insert', makeAgent('sonnet')],
+  ['replace', '---\nmodel: sonnet\neffort: low\n---\ndescription: test agent\n'],
+])('rewriteAgentFrontmatter — effort %s', (_operation, original) => {
+  it.each(['high\n', 'unknown', 'inherit', 'default', 'low$&high', 'a$`b', "a$'b", 'pre$1suf'])(
+    'refuses effort %j and keeps the original bytes',
+    (effort) => {
+      const result = rewriteAgentFrontmatter(original, { model: 'opus', effort });
+      expect({ result, content: result.ok ? result.value.content : original }).toEqual({
+        result: { ok: false, error: 'invalid-effort' },
+        content: original,
+      });
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

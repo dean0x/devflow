@@ -40,6 +40,9 @@ import {
   readFrontmatterEffort,
   isValidAgentModelName,
   isValidModelName,
+  EFFORT_LEVELS,
+  isEffortLevel,
+  type EffortLevel,
 } from './agent-frontmatter.js';
 import { agentSourceDirs, type AgentSourceDirs } from './assets.js';
 import { getAllAgentNames } from './plugins.js';
@@ -64,29 +67,10 @@ function Err<E>(error: E): Result<never, E> {
 }
 
 // ---------------------------------------------------------------------------
-// Constants
+// Stored effort
 // ---------------------------------------------------------------------------
 
-/**
- * Valid effort level identifiers.
- * Invalid values are dropped with a warning on mapping read.
- */
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-
-/** Literal union of valid effort level identifiers. */
-export type EffortLevel = typeof EFFORT_LEVELS[number];
-
-/**
- * Membership set typed as ReadonlySet<string> so .has() accepts a plain
- * string argument without a cast — TypeScript's Set<T>.has() requires T, and
- * EFFORT_LEVELS[number] is a literal union, not string.
- */
-const EFFORT_LEVELS_SET: ReadonlySet<string> = new Set(EFFORT_LEVELS);
-
-/** True when `value` is one of EFFORT_LEVELS (narrows string to EffortLevel). */
-export function isEffortLevel(value: string): value is EffortLevel {
-  return EFFORT_LEVELS_SET.has(value);
-}
+export { EFFORT_LEVELS, isEffortLevel, type EffortLevel };
 
 /**
  * D-SHIPPED-EFFORT: the stored effort value that drops an agent's effort line
@@ -1083,7 +1067,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
           );
           return { bucket: 'invalid-mapping', localWarnings };
         }
-        return fail(`reapplyAgentMapping: malformed frontmatter in ${agentName}.md (${rewriteResult.error})`);
+        return fail(`reapplyAgentMapping: cannot rewrite frontmatter in ${agentName}.md (${rewriteResult.error})`);
       }
 
       const reportDefault = () => {
