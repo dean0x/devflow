@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as prompts from '@clack/prompts';
 import { stripAnsi } from '../src/hud/colors.js';
 import {
   agentsCommand,
@@ -24,7 +25,7 @@ import {
 } from '../src/cli/commands/agents.js';
 import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
 import { rowState } from '../src/cli/agents-view/state.js';
-import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as proxyLock from '../src/core/proxy-update-lock.js';
 import {
   EFFORT_LEVELS,
   type AgentMappingFile,
@@ -35,6 +36,8 @@ import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
 import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
 import * as terminal from '../src/cli/agents-view/terminal.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
+
+vi.mock('@clack/prompts', { spy: true });
 
 // ---------------------------------------------------------------------------
 // validateSetArgs
@@ -443,7 +446,7 @@ describe('agents TUI saves and provider view', () => {
 
   it.each([false, true])('keeps concurrent edits and skips a conflicting row (conflict: %s)', async conflict => {
     const result = await runTui(async state => {
-      const update = await withProxyUpdateLock(devflowDir(), { wait: 'none' }, () => writeMapping(conflict ? 'opus' : 'sonnet', 'haiku'));
+      const update = await proxyLock.withProxyUpdateLock(devflowDir(), { wait: 'none' }, () => writeMapping(conflict ? 'opus' : 'sonnet', 'haiku'));
       expect(update.ok).toBe(true);
       return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) } };
     });
@@ -454,6 +457,37 @@ describe('agents TUI saves and provider view', () => {
       agents: { code: { model: conflict ? 'opus' : 'haiku' }, review: { model: 'haiku' } },
     });
     expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
+  });
+
+  it.each([false, true])('retries a busy save with the edited rows and original snapshot (conflict: %s)', async conflict => {
+    vi.spyOn(proxyLock, 'withProxyUpdateLock').mockResolvedValueOnce({ ok: false, error: 'busy' });
+    const retry = vi.mocked(prompts.confirm).mockReset().mockImplementationOnce(async () => {
+      await writeMapping(conflict ? 'opus' : 'sonnet', 'haiku');
+      return true;
+    });
+
+    const result = await runTui(async state => ({
+      action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) },
+    }));
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(result.exitCode).toBe(conflict ? 1 : undefined);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({
+      agents: { code: { model: conflict ? 'opus' : 'haiku' }, review: { model: 'haiku' } },
+    });
+  });
+
+  it.each([false, true])('reports unsaved edits when the user declines or the retry stays busy (retry: %s)', async retrySave => {
+    vi.spyOn(proxyLock, 'withProxyUpdateLock').mockResolvedValue({ ok: false, error: 'busy' });
+    vi.mocked(prompts.confirm).mockReset().mockResolvedValueOnce(retrySave);
+
+    const result = await runTui(async state => ({
+      action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) },
+    }));
+
+    expect(result.out).toContain('Edits were not saved.');
+    expect(result.exitCode).toBe(retrySave ? 1 : undefined);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'sonnet' } } });
   });
 
   it('uses the disabled proxy flag on save even when the picker could offer an external model', async () => {

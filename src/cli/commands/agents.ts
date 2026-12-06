@@ -57,7 +57,7 @@ import {
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { readProviderView, type ProviderView } from '../../core/provider-fallback.js';
-import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
+import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   isPaidModelName,
   parseQualifiedModel,
@@ -636,21 +636,25 @@ interface AgentUpdate {
   readonly catalog: ExternalModelCatalog;
 }
 
+const AGENT_UPDATE_BUSY = Symbol('agent update lock busy');
+type AgentUpdateResult<T> = Result<T, string | typeof AGENT_UPDATE_BUSY>;
+
 /** @D-AGENT-SAVE-LOCK Read the shared inputs only after the lock is held. */
-async function withAgentUpdate<T>(devflowDir: string, edit: (update: AgentUpdate) => Promise<Result<T>>): Promise<Result<T>> {
+async function withAgentUpdate<T>(devflowDir: string, edit: (update: AgentUpdate) => Promise<Result<T>>): Promise<AgentUpdateResult<T>> {
   try {
     await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
   } catch {
     return Err(proxyUpdateLockMessage('lock-io'));
   }
-  const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
+  const result = await withProxyUpdateLock(devflowDir, proxyRefreshWaitOptions(p.log.info), async handle => {
     const mapping = await readAgentMapping(devflowDir, { onWarning: p.log.warn });
     if (!mapping.ok) return Err(`Failed to read agent mapping: ${mapping.error}`);
     const view = await readProviderView(devflowDir);
     const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
     return edit({ handle, mapping: mapping.value, view, catalog });
   });
-  return result.ok ? result.value : Err(proxyUpdateLockMessage(result.error));
+  if (result.ok) return result.value;
+  return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
 }
 
 async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile): Promise<Result<ReapplyResult>> {
@@ -667,9 +671,9 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   return Ok(result);
 }
 
-function reportUpdate(result: Result<ReapplyResult>, reset = false): void {
+function reportUpdate(result: AgentUpdateResult<ReapplyResult>, reset = false): void {
   if (!result.ok) {
-    p.log.error(result.error);
+    p.log.error(result.error === AGENT_UPDATE_BUSY ? proxyUpdateLockMessage('busy') : result.error);
     process.exitCode = 1;
     return;
   }
@@ -686,7 +690,7 @@ function applyTuiSave(
   snapshot: AgentMappingFile,
   devflowDir: string,
   installDir: string,
-): Promise<Result<ReapplyResult>> {
+): Promise<AgentUpdateResult<ReapplyResult>> {
   return withAgentUpdate(devflowDir, async update => {
     const { mapping, conflicts } = mergeTuiRowsIntoMapping(tuiState.rows, snapshot, update.mapping);
     for (const name of conflicts) p.log.warn(`${stripAnsi(name)} changed since the editor opened. Kept the current value.`);
@@ -907,5 +911,20 @@ export const agentsCommand = new Command('agents')
       return;
     }
 
-    reportUpdate(await applyTuiSave(result.state, mapping, devflowDir, installDir));
+    const saved = await applyTuiSave(result.state, mapping, devflowDir, installDir);
+    if (saved.ok || saved.error !== AGENT_UPDATE_BUSY) {
+      reportUpdate(saved);
+      return;
+    }
+
+    const retry = await p.confirm({ message: 'The update lock is still busy. Retry the save?', initialValue: true });
+    if (retry !== true) {
+      p.outro('Edits were not saved.');
+      return;
+    }
+
+    const retried = await applyTuiSave(result.state, mapping, devflowDir, installDir);
+    reportUpdate(!retried.ok && retried.error === AGENT_UPDATE_BUSY
+      ? Err('The update lock is still busy. Edits were not saved.')
+      : retried);
   });

@@ -13,11 +13,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { promises as fs } from 'fs';
+import { promises as fs, rmdirSync, unlinkSync } from 'node:fs';
 import * as os from 'os';
 import * as path from 'path';
 import { readAgentMapping } from '../src/core/agent-models.js';
-import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { PROXY_LOCK_POLL_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-update-lock.js';
 import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
 import { stripAnsi } from '../src/hud/colors.js';
 
@@ -304,11 +304,48 @@ describe('devflow agents (in process, temp HOME)', () => {
     expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'opus' }, review: { effort: 'low' } } });
   });
 
-  it.each([['--reset', '--yes'], ['--set', 'code', '--model', 'opus']])('refuses a busy lock for %s before saving', async (...args) => {
-    const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => run(...args));
+  async function runWithHeldLock(releaseAfterMs: number | null, ...args: string[]) {
+    const lock = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+    const holder = path.join(lock, 'holder');
+    await fs.mkdir(lock, { mode: 0o700 });
+    await fs.writeFile(holder, `${process.pid} ${'a'.repeat(32)}`, { mode: 0o600 });
 
-    expect(result).toMatchObject({ ok: true, value: { exitCode: 1, out: expect.stringContaining('another devflow proxy update is running') } });
-    if (result.ok) expect(result.value.out).not.toMatch(/Reset complete|Updated \d+ agent/);
+    const realTimeout = globalThis.setTimeout;
+    let waited = 0;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((wake, delay, ...values) => {
+      if (delay !== PROXY_LOCK_POLL_MS) return realTimeout(wake, delay, ...values);
+      waited += delay;
+      if (waited === releaseAfterMs) {
+        unlinkSync(holder);
+        rmdirSync(lock);
+      }
+      return realTimeout(wake, 0, ...values);
+    });
+    return { ...await run(...args), waited };
+  }
+
+  const lockCases = [
+    { flag: '--reset', args: ['--reset', '--yes'], agents: {} },
+    { flag: '--set', args: ['--set', 'code', '--model', 'opus'], agents: { code: { model: 'opus' } } },
+  ];
+
+  it.each(lockCases)('$flag saves after a background check that takes more than two seconds', async ({ args, agents }) => {
+    const result = await runWithHeldLock(2_025, ...args);
+
+    expect(result.exitCode, result.out).toBeUndefined();
+    expect(result.waited).toBe(2_025);
+    expect(result.out.match(/Waiting for a background check to finish/g)).toHaveLength(1);
+    expect(await readMapping()).toEqual({ version: 1, agents });
+  });
+
+  it.each(lockCases)('$flag exits without saving if the lock stays busy past the full wait', async ({ args }) => {
+    const result = await runWithHeldLock(null, ...args);
+
+    expect(result.waited).toBe(32_000);
+    expect(result.exitCode).toBe(1);
+    expect(result.out).toContain('another devflow proxy update is running');
+    expect(result.out.match(/Waiting for a background check to finish/g)).toHaveLength(1);
+    expect(result.out).not.toMatch(/Reset complete|Updated \d+ agent/);
     await expect(fs.access(mappingFile)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

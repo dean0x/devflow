@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DOCTOR_POLL_DEADLINE_MS } from './doctor-json.js';
 import { readOwnFileSync } from './read-own-file.js';
 
 export const PROXY_UPDATE_LOCK_NAME = '.proxy-update.lock';
@@ -8,6 +9,8 @@ export const PROXY_UPDATE_LOCK_STALE_PREFIX = `${PROXY_UPDATE_LOCK_NAME}.stale-`
 export const PROXY_LOCK_EMPTY_AGE_MS = 5_000;
 export const PROXY_LOCK_WAIT_MS = 2_000;
 export const PROXY_LOCK_POLL_MS = 25;
+// Wait for one routing check, plus the normal lock wait for state writes.
+const PROXY_REFRESH_LOCK_WAIT_MS = DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_WAIT_MS;
 const HOLDER = 'holder';
 const HOLDER_TEMP_PREFIX = `${HOLDER}.tmp-`;
 const CLAIM_PREFIX = 'break-';
@@ -30,6 +33,14 @@ type LockState =
   | { readonly kind: 'absent' | 'busy' | 'unverified' }
   | { readonly kind: 'empty'; readonly entry: fs.Stats }
   | { readonly kind: 'dead'; readonly entry: fs.Stats; readonly holder: Holder; readonly claim: string };
+
+export function proxyRefreshWaitOptions(report: (message: string) => void) {
+  return {
+    wait: 'extended',
+    waitMs: PROXY_REFRESH_LOCK_WAIT_MS,
+    onBusy: () => report('Waiting for a background check to finish'),
+  } as const;
+}
 
 export function proxyUpdateLockMessage(error: ProxyUpdateLockError, context: 'update' | 'init' = 'update'): string {
   const unchanged = context === 'init' ? '' : ' No change was made.';
