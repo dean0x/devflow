@@ -121,6 +121,7 @@ describe('init routing configuration', () => {
     const env = sandboxEnv(home);
     const manifest = path.join(machineDir, 'manifest.json');
     const hook = path.join(home, 'pause-init.cjs');
+    const initRename = path.join(home, 'init-manifest-written');
     const installed = makeManifest({ version: '3.23.1' });
     await fs.writeFile(manifest, JSON.stringify({ ...installed, features: { ...installed.features, proxy: true } }));
     await fs.writeFile(path.join(machineDir, 'proxy-routing.json'), JSON.stringify({ port }));
@@ -130,11 +131,11 @@ describe('init routing configuration', () => {
       const readFile = fs.promises.readFile;
       const rename = fs.promises.rename;
       fs.promises.rename = async (from, to) => {
-        if (to === ${JSON.stringify(manifest)}) {
-          const holder = fs.readFileSync(${JSON.stringify(path.join(machineDir, '.proxy-update.lock', 'holder'))}, 'utf8');
-          if (!holder.startsWith(process.pid + ' ')) throw new Error('Init must hold the update lock');
-        }
-        return rename(from, to);
+        if (to !== ${JSON.stringify(manifest)}) return rename(from, to);
+        const holder = fs.readFileSync(${JSON.stringify(path.join(machineDir, '.proxy-update.lock', 'holder'))}, 'utf8');
+        if (!holder.startsWith(process.pid + ' ')) throw new Error('Init must hold the update lock');
+        await rename(from, to);
+        fs.writeFileSync(${JSON.stringify(initRename)}, 'written');
       };
       let disabled = false;
       fs.promises.readFile = async (file, ...args) => {
@@ -150,6 +151,7 @@ describe('init routing configuration', () => {
       '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
     ], { cwd: home, env });
 
+    await expect(fs.readFile(initRename, 'utf8')).resolves.toBe('written');
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
     expect(JSON.parse(await fs.readFile(manifest, 'utf8')).features.proxy).toBe(false);
     expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
