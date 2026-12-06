@@ -1,14 +1,16 @@
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
  * It mirrors the runtime provider ids, except Anthropic passthrough. Together
- * stays in the table for parity but is never admitted.
+ * stays in the table for parity but is never admitted. The fallback column
+ * mirrors FALLBACK_CAPABLE by credential kind in the relay's src/model-redirect.ts.
+ * The column excludes Together because its fallback requires metered opt-in.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login' },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login' },
-  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy' },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login' },
-  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login', fallback: true },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login', fallback: true },
+  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy', fallback: false },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false },
+  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null, fallback: false },
 } as const;
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
