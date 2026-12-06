@@ -83,6 +83,11 @@ Devflow selects the highest shipped default among agents with that saved model: 
 If a Sonnet agent and an Opus agent share one external model, its entry names Opus. Each agent keeps its own shipped default.
 Agent saves and resets do not update these entries. Run a supported refresh to update them.
 
+With a supported relay, a request falls back to the Claude model in its `authFallbacks` entry if the provider has no sign-in.
+The same rule applies if the sign-in has expired and cannot renew, or if the provider rejects it on the last attempt (401).
+If the model has no fallback entry, the relay returns the error.
+A 403 does not indicate a sign-in failure. The relay returns the same error and does not fall back.
+
 ### Provider sign-in status
 
 `devflow proxy --status` checks the live listener and shows provider modes and cached sign-in states. The provider view uses both the config and the saved mode.
