@@ -70,6 +70,7 @@ import {
   type ExternalModelCatalog,
   type ModelDiscoveryDeps,
 } from '../src/core/model-discovery.js';
+import * as discovery from '../src/core/model-discovery.js';
 import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { scrubChildEnv } from '../src/core/proxy-log.js';
@@ -789,6 +790,67 @@ describe('getExternalModelsCached', () => {
 // ---------------------------------------------------------------------------
 // discoverExternalModels — injectable dep tests (no real process spawn)
 // ---------------------------------------------------------------------------
+
+describe('Claude model discovery', () => {
+  const rows = [
+    { id: 'claude-opus-4-7', provider: 'claude', registered: true, aliases: ['opus', 'custom'] },
+    { id: 'claude-fable-5', provider: 'claude', registered: true, aliases: ['fable'] },
+    { id: 'claude-sonnet-4-6', provider: 'claude', registered: true, aliases: ['sonnet'] },
+    { id: 'claude-haiku-4-5', provider: 'claude', registered: true, aliases: ['haiku'] },
+  ];
+  const envelope = { schemaVersion: 2, kind: 'models', client: 'codex', models: rows };
+  const payload = JSON.stringify(envelope);
+  const version = '0.13.0';
+  const resolveProxyBin: ModelDiscoveryDeps['resolveProxyBin'] = async () => ({
+    ok: true, value: { binPath: '/fake/bin', npxWarning: false, version },
+  });
+
+  it('reads registered Claude ids and shipped family aliases only', () => {
+    const parsed = discovery.parseClaudeModelsJson(JSON.stringify({ ...envelope, models: [
+      null, { ...rows[0], id: 'not-claude' }, { ...rows[0], id: 'claude-external', provider: 'codex' },
+      { ...rows[0], id: 'claude-user', registered: false }, { ...rows[0], id: 'claude-\ninvalid' }, ...rows,
+    ] }));
+    expect(parsed).toEqual({ ok: true, value: {
+      ids: new Set(rows.map(row => row.id)),
+      aliasToId: new Map(rows.map(row => [row.aliases[0], row.id])),
+    } });
+  });
+
+  it.each(['{', JSON.stringify({ ...envelope, schemaVersion: 1 }), JSON.stringify({ ...envelope, kind: 'doctor' }),
+    JSON.stringify({ ...envelope, client: 'claude' }), JSON.stringify({ ...envelope, models: [null] }),
+  ])('returns an error for an invalid catalog: %s', raw => {
+    expect(discovery.parseClaudeModelsJson(raw)).toMatchObject({ ok: false });
+  });
+
+  it('uses isolated Codex catalog discovery and caches by relay version', async () => {
+    const calls: Parameters<NonNullable<ModelDiscoveryDeps['spawnAndCollect']>>[0][] = [];
+    const deps: ModelDiscoveryDeps = {
+      resolveProxyBin,
+      spawnAndCollect: async opts => {
+        calls.push(opts);
+        return { exitCode: 0, stdout: payload, timedOut: false };
+      },
+    };
+    expect(discovery.getClaudeModelsCached(cacheDir)).toEqual({ known: false });
+    expect(await discovery.discoverClaudeModels(cacheDir, logPath, deps)).toMatchObject({ known: true });
+    expect(await discovery.discoverClaudeModels(cacheDir, logPath, deps)).toMatchObject({ known: true });
+    expect(calls).toEqual([expect.objectContaining({ argv: ['models', '--json', '--client', 'codex'], cwd: os.tmpdir() })]);
+    expect(calls[0]?.env).toMatchObject({ XDG_CONFIG_HOME: cacheDir });
+    expect(calls[0]?.env).not.toHaveProperty('SUBSWITCH_CONFIG');
+    expect(await fsAsync.readdir(cacheDir)).toEqual([`claude-models-v1-${version}.json`]);
+    expect(discovery.getClaudeModelsCached(cacheDir, version)).toMatchObject({ known: true });
+    expect(discovery.getClaudeModelsCached(cacheDir, '0.12.0')).toEqual({ known: false });
+    expect(getExternalModelsCached(cacheDir)).toEqual({ known: false });
+  });
+
+  it('degrades to unknown after a failed live discovery for a different version', async () => {
+    await writeCache(cacheDir, 'claude-models-v1-0.12.0', payload, CACHE_TTL_MS);
+    const result = await discovery.discoverClaudeModels(cacheDir, logPath, {
+      resolveProxyBin, spawnAndCollect: async () => ({ exitCode: 2, stdout: payload, timedOut: false }),
+    });
+    expect(result).toEqual({ known: false });
+  });
+});
 
 describe('discoverExternalModels — injectable deps (no real binary)', () => {
   it('returns known:false when resolveProxyBin returns an error (no binary)', async () => {
