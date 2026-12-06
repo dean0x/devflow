@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as p from '@clack/prompts';
@@ -137,6 +137,28 @@ describe('proxy --enable with Code Mode', () => {
     await run('--enable');
     expect(vi.mocked(p.log.error).mock.calls).toEqual([[binUnavailable]]);
     expect(resolveBin).toHaveBeenCalledOnce();
+  });
+
+  it('refuses before preflight when Code Mode turns on under the update lock', async () => {
+    const lockHolder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+    const readsUnderLock: boolean[] = [];
+    seedManifest({});
+    vi.doMock('../src/core/code-mode.js', async (importOriginal) => ({
+      ...await importOriginal<typeof import('../src/core/code-mode.js')>(),
+      readCodeModeSignals: async () => {
+        const locked = existsSync(lockHolder);
+        readsUnderLock.push(locked);
+        return { ok: true, value: { env: {}, record: locked ? codeOn : null, proxyOn: false } };
+      },
+    }));
+
+    await run('--enable');
+
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(PROXY_ENABLE_REFUSAL);
+    expect(process.exitCode).toBe(1);
+    expect(resolveBin).not.toHaveBeenCalled();
+    expect(existsSync(join(home, '.devflow', 'proxy-routing.json'))).toBe(false);
+    expect(readsUnderLock).toEqual([false, true]);
   });
 
   it('refuses without side effects if the signal reader fails', async () => {
