@@ -20,6 +20,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { getPackageRoot } from '../src/core/paths.js';
+import { claimOwned, readOwned } from '../src/core/routing-owned.js';
+import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -130,6 +132,107 @@ describe('writeRoutingConfig', () => {
       writeRoutingConfig(handle, project, port));
     expect(result).toEqual({ ok: true, value: { ok: false, error: 'lock-lost' } });
     expect(await fs.readdir(project)).toEqual([]);
+  });
+});
+
+describe('hot routing config', () => {
+  const file = () => path.join(tmpDir, 'proxy-routing.json');
+  const existing = '{ "port": 5021, "providers": { "cursor": { "allowPaidModels" : false } }, "limits": { "maxBodyBytes" : 10 }, "other": 1e999 }';
+  const change = { addBlocks: ['kimi', 'gemini', 'cursor'], authFallbacks: { 'kimi-k2': { claudeModel: 'sonnet' } }, hints: { notEnabled: HINT_NOT_ENABLED } } as const;
+
+  async function run<T>(work: (handle: import('../src/core/proxy-update-lock.js').ProxyUpdateLock) => Promise<T>) {
+    expect(Object.keys(proxyState)).toContain('readRoutingBase');
+    const result = await withProxyUpdateLock(tmpDir, { wait: 'none' }, work);
+    if (!result.ok) throw new Error(result.error);
+    return result.value;
+  }
+
+  it('stages only hot changes and preserves the literal bytes of existing blocks and other keys', async () => {
+    await fs.writeFile(file(), existing);
+    await run(async handle => {
+      const base = proxyState.readRoutingBase(handle.devflowDir);
+      const staged = await proxyState.writeRoutingConfigHot(handle, change, base);
+      expect(staged).toMatchObject({ ok: true, value: { kind: 'candidate', path: expect.stringMatching(/proxy-routing\.json\.candidate-\d+-[a-f0-9]+$/) } });
+      if (!staged.ok || staged.value.kind !== 'candidate') return;
+      const candidate = staged.value;
+      expect(path.dirname(candidate.path)).toBe(handle.devflowDir);
+      expect((await fs.stat(candidate.path)).mode & 0o777).toBe(0o600);
+      expect(await fs.readFile(file(), 'utf8')).toBe(existing);
+      expect(await proxyState.commitCandidate(handle, candidate, base, async () => true)).toEqual({ ok: true, value: undefined });
+    });
+    const text = await fs.readFile(file(), 'utf8');
+    expect(text).toContain('"cursor": { "allowPaidModels" : false }');
+    expect(text).toContain('"limits": { "maxBodyBytes" : 10 }');
+    expect(text).toContain('"other": 1e999');
+    expect(JSON.parse(text)).toMatchObject({ port: 5021, providers: { kimi: {}, gemini: {}, cursor: { allowPaidModels: false } }, authFallbacks: change.authFallbacks });
+    expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it.each([{ port: 1234 }, { limits: {} }, { addBlocks: ['codex'] }, { hints: { notEnabled: 'change' } }])('rejects a change outside the hot set: %j', async extra => {
+    await fs.writeFile(file(), existing);
+    const result = await run(handle => proxyState.writeRoutingConfigHot(handle,
+      { ...change, ...extra } as typeof change, proxyState.readRoutingBase(handle.devflowDir)));
+    expect(result).toEqual({ ok: false, error: 'invalid-hot-change' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(existing);
+    expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it.each(['uncertain', 'old', 'edit', 'replace', 'candidate-edit'] as const)('discards a candidate if its premise fails: %s', async cause => {
+    await fs.writeFile(file(), existing);
+    const result = await run(async handle => {
+      const base = proxyState.readRoutingBase(handle.devflowDir);
+      const staged = await proxyState.writeRoutingConfigHot(handle, change, base);
+      if (!staged.ok || staged.value.kind !== 'candidate') throw new Error('Expected a candidate');
+      const candidate = staged.value;
+      return proxyState.commitCandidate(handle, candidate, base, async () => {
+        if (cause === 'edit') await fs.writeFile(file(), '{}');
+        if (cause === 'replace') {
+          const incoming = path.join(tmpDir, 'incoming');
+          await fs.writeFile(incoming, existing);
+          await fs.rename(incoming, file());
+        }
+        if (cause === 'candidate-edit') await fs.writeFile(candidate.path, '{}');
+        return cause !== 'old' && cause !== 'uncertain';
+      });
+    });
+    const error = { uncertain: 'premise-changed', old: 'premise-changed', edit: 'live-changed', replace: 'live-changed', 'candidate-edit': 'candidate-changed' }[cause];
+    expect(result).toEqual({ ok: false, error });
+    expect(await fs.readFile(file(), 'utf8')).toBe(cause === 'edit' ? '{}' : existing);
+    expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it.each(['dangling', 'valid'])('refuses a %s link without a candidate', async state => {
+    const target = path.join(tmpDir, 'target');
+    if (state === 'valid') await fs.writeFile(target, existing);
+    await fs.symlink(target, file());
+    expect(await run(handle => proxyState.writeRoutingConfigHot(handle, change, proxyState.readRoutingBase(handle.devflowDir))))
+      .toEqual({ ok: false, error: 'linked-config' });
+    expect(await fs.readlink(file())).toBe(target);
+    if (state === 'valid') expect(await fs.readFile(target, 'utf8')).toBe(existing);
+  });
+
+  it('preserves a user hint and skips a candidate if no bytes need to change', async () => {
+    const source = '{ "providers": {"kimi": {}}, "hints": { "notEnabled" : "My hint" } }';
+    await fs.writeFile(file(), source);
+    expect(await run(handle => proxyState.writeRoutingConfigHot(handle, {
+      ...change, addBlocks: ['kimi'], authFallbacks: {},
+    }, proxyState.readRoutingBase(handle.devflowDir)))).toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+    expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it('removes only the explicit block and matching owned keys without a doctor', async () => {
+    await fs.writeFile(file(), '{ "port": 5021, "providers": { "cursor": {}, "kimi": {} }, "authFallbacks": { "cursor:owned": {"claudeModel":"opus"}, "cursor:edited": {"claudeModel":"haiku"}, "cursor:user": {"claudeModel":"sonnet"} } }');
+    const owned = { 'cursor:owned': { claudeModel: 'opus' }, 'cursor:edited': { claudeModel: 'opus' } } as const;
+    const outcome = await run(async handle => {
+      expect(await claimOwned(handle, owned)).toMatchObject({ ok: true });
+      return proxyState.applyExplicitBlockChange(handle, { remove: 'cursor' }, proxyState.readRoutingBase(handle.devflowDir));
+    });
+    expect(outcome).toEqual({ ok: true, value: { kind: 'removed' } });
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({
+      port: 5021, providers: { kimi: {} }, authFallbacks: { 'cursor:edited': { claudeModel: 'haiku' }, 'cursor:user': { claudeModel: 'sonnet' } },
+    });
+    expect(readOwned(tmpDir)).toEqual({ kind: 'valid', map: {} });
   });
 });
 

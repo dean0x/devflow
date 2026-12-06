@@ -17,12 +17,18 @@
 import { createRequire } from 'module';
 import { dirname, join, resolve } from 'path';
 import { promises as fs, realpathSync } from 'fs';
+import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { isValidAgentModelName } from './agent-frontmatter.js';
+import { modelCacheDir } from './cache.js';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { getPackageRoot } from './paths.js';
 import { readFileBytes } from './read-file-bytes.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead, type TrustedPathDeps } from './read-own-file.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
-import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
+import { readOwned, releaseOwned, restoreAfterFailure, type LiveFallbacks, type OwnedWriteError } from './routing-owned.js';
+import { FALLBACK_RANK, HINT_NOT_ENABLED, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS,
+  type OptInProviderId, type RoutingProviderId } from './routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Result type (local; matches codebase pattern of per-module definitions)
@@ -234,6 +240,13 @@ export async function writeRoutingConfig(
   const next = buildRoutingConfigJson(port, existing, opts);
   if (base.kind === 'ok' && base.bytes.equals(Buffer.from(next))) return Ok({ configPath, changed: false });
 
+  const result = await writeRoutingBytes(handle, configPath, next, base);
+  return result.ok ? Ok({ configPath, changed: true }) : result;
+}
+
+async function writeRoutingBytes(
+  handle: ProxyUpdateLock, configPath: string, next: string, base: OwnFileRead,
+): Promise<Result<void, RoutingConfigWriteError>> {
   let refused: RoutingConfigWriteError = 'live-changed';
   try {
     const written = await writeFileAtomicExclusive(configPath, next, { exactMode: 0o600 }, () => {
@@ -243,10 +256,228 @@ export async function writeRoutingConfig(
       }
       return sameRoutingEntry(base, readOwnFileSync(configPath, ROUTING_FILE_POLICY));
     });
-    return written ? Ok({ configPath, changed: true }) : Err(refused);
+    return written ? Ok(undefined) : Err(refused);
   } catch {
     return Err('write-failed');
   }
+}
+
+const ROUTING_CONFIG = 'proxy-routing.json';
+const CANDIDATE_POLICY = { ...ROUTING_FILE_POLICY, mode: 'exact-0600' } as const;
+const candidateBrand = Symbol('routing candidate');
+export type RoutingCandidate = Readonly<{
+  kind: 'candidate'; path: string; [candidateBrand]: Extract<OwnFileRead, { kind: 'ok' }>;
+}>;
+export type HotChange = Readonly<{
+  addBlocks: readonly OptInProviderId[];
+  authFallbacks: LiveFallbacks;
+  hints: Readonly<{ notEnabled: typeof HINT_NOT_ENABLED }>;
+}>;
+export type CandidateCommitError = 'live-changed' | 'premise-changed' | 'not-held' | 'candidate-changed' | 'write-failed';
+export type HotWriteError = RoutingConfigWriteError | 'invalid-hot-change';
+export type HotWriteOutcome = RoutingCandidate | { readonly kind: 'unchanged' };
+export type ExplicitBlockChange = { readonly add: OptInProviderId; readonly remove?: never } |
+  { readonly remove: OptInProviderId; readonly add?: never };
+export type ExplicitBlockError = HotWriteError | OwnedWriteError | 'restore-failed';
+const unchanged = { kind: 'unchanged' } as const;
+
+/** @D-ROUTING-HOT-WRITE Read the live entry without following links. Read again after a failed commit. */
+export function readRoutingBase(devflowDir: string): OwnFileRead {
+  return readOwnFileSync(join(devflowDir, ROUTING_CONFIG), ROUTING_FILE_POLICY);
+}
+
+function parseRoutingBase(base: OwnFileRead): Result<string, HotWriteError> {
+  if (base.kind === 'rejected') return Err(base.reason === 'link' ? 'linked-config' : 'unreadable-config');
+  if (base.kind === 'absent') return Ok('{}');
+  const source = decodeRoutingObject(base.bytes);
+  return source === null ? Err('invalid-config') : Ok(source);
+}
+
+/** Keep the source spans of every unchanged member, even when its value cannot round-trip. */
+function patchObject(source: string, patch: ReadonlyMap<string, string | undefined>): string {
+  if (patch.size === 0) return source;
+  const kept = objectMembers(source).filter(([key]) => !patch.has(key)).map(([, member]) => member);
+  for (const [key, value] of patch) {
+    if (value !== undefined) kept.push(`${JSON.stringify(key)}: ${value}`);
+  }
+  return `{${kept.length > 0 ? `\n${kept.join(',\n')}\n` : ''}}`;
+}
+
+function memberObject(source: string, key: string): { source: string; values: Record<string, unknown> } | null {
+  const member = objectMembers(source).filter(([name]) => name === key).at(-1);
+  const text = member === undefined ? '{}' : member[2];
+  const values: unknown = JSON.parse(text);
+  return isPlainObject(values) ? { source: text, values } : null;
+}
+
+async function stageCandidate(
+  handle: ProxyUpdateLock, base: OwnFileRead, source: string, next: string,
+): Promise<Result<HotWriteOutcome, HotWriteError>> {
+  if (!handle.stillHeld()) return Err('lock-lost');
+  if (!sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return Err('live-changed');
+  if (next === source) return Ok(unchanged);
+  if (Buffer.byteLength(next) > MAX_PROXY_FILE_BYTES) return Err('invalid-hot-change');
+  const path = join(handle.devflowDir, `${ROUTING_CONFIG}.candidate-${process.pid}-${randomBytes(8).toString('hex')}`);
+  let created = false;
+  let staged = false;
+  try {
+    const file = await fs.open(path, 'wx', 0o600);
+    created = true;
+    try {
+      await file.chmod(0o600);
+      await file.writeFile(next, 'utf8');
+    } finally {
+      await file.close();
+    }
+    if (!handle.stillHeld()) return Err('lock-lost');
+    const entry = readOwnFileSync(path, CANDIDATE_POLICY);
+    if (entry.kind !== 'ok' || !entry.bytes.equals(Buffer.from(next))) return Err('write-failed');
+    staged = true;
+    return Ok({ kind: 'candidate', path, [candidateBrand]: entry });
+  } catch {
+    return Err('write-failed');
+  } finally {
+    if (created && !staged) await fs.unlink(path).catch(() => undefined);
+  }
+}
+
+function validHotChange(change: HotChange): boolean {
+  return isPlainObject(change) && Object.keys(change).length === 3 &&
+    Array.isArray(change.addBlocks) && change.addBlocks.length <= 3 &&
+    change.addBlocks.every(id => isRoutingProviderId(id) && isOptInProviderId(id)) &&
+    isPlainObject(change.authFallbacks) && isPlainObject(change.hints) &&
+    Object.keys(change.hints).length === 1 && change.hints.notEnabled === HINT_NOT_ENABLED;
+}
+
+function providerPatch(source: string, ids: readonly OptInProviderId[]): string | null {
+  if (ids.length === 0) return source;
+  const providers = memberObject(source, 'providers');
+  if (providers === null) return null;
+  const adds = new Map(ids.filter(id => !Object.hasOwn(providers.values, id)).map(id => [id, '{}']));
+  return adds.size === 0 ? source : patchObject(source, new Map([['providers', patchObject(providers.source, adds)]]));
+}
+
+function fallbackPatch(source: string, next: LiveFallbacks): string | null {
+  const live = memberObject(source, 'authFallbacks');
+  if (live === null) return null;
+  const patch = new Map<string, string | undefined>();
+  for (const key of Object.keys(live.values)) {
+    if (!Object.hasOwn(next, key)) patch.set(key, undefined);
+  }
+  for (const [key, value] of Object.entries(next)) {
+    if (Object.hasOwn(live.values, key) && isDeepStrictEqual(live.values[key], value)) continue;
+    if (!isValidAgentModelName(key) || !isPlainObject(value) || Object.keys(value).length !== 1 ||
+        !Object.hasOwn(value, 'claudeModel') || !FALLBACK_RANK.some(alias => alias === value.claudeModel)) return null;
+    patch.set(key, JSON.stringify(value));
+  }
+  if (patch.size === 0) return source;
+  return Object.keys(next).length > 64 ? null :
+    patchObject(source, new Map([['authFallbacks', patchObject(live.source, patch)]]));
+}
+
+/** @D-ROUTING-HOT-WRITE Only stage hot keys. Leave the live entry for the candidate check. */
+export async function writeRoutingConfigHot(
+  handle: ProxyUpdateLock, change: HotChange, base: OwnFileRead,
+): Promise<Result<HotWriteOutcome, HotWriteError>> {
+  if (!handle.stillHeld()) return Err('lock-lost');
+  if (!validHotChange(change)) return Err('invalid-hot-change');
+  const parsed = parseRoutingBase(base);
+  if (!parsed.ok) return parsed;
+  const withProviders = providerPatch(parsed.value, change.addBlocks);
+  if (withProviders === null) return Err('invalid-config');
+  const withFallbacks = fallbackPatch(withProviders, change.authFallbacks);
+  if (withFallbacks === null) return Err('invalid-hot-change');
+  const hints = memberObject(withFallbacks, 'hints');
+  const next = hints !== null && !Object.hasOwn(hints.values, 'notEnabled')
+    ? patchObject(withFallbacks, new Map([['hints', patchObject(hints.source, new Map([
+      ['notEnabled', JSON.stringify(change.hints.notEnabled)],
+    ]))]])) : withFallbacks;
+  return stageCandidate(handle, base, parsed.value, next);
+}
+
+/** @D-ROUTING-HOT-WRITE Discard a staged candidate if the doctor's result does not authorize a commit. */
+export async function discardCandidate(candidate: RoutingCandidate): Promise<Result<void, 'write-failed'>> {
+  try {
+    await fs.unlink(candidate.path);
+    return Ok(undefined);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? Ok(undefined) : Err('write-failed');
+  }
+}
+
+/** @D-ROUTING-HOT-WRITE Call only with a valid candidate doctor result. Check the live entry last. */
+export async function commitCandidate(
+  handle: ProxyUpdateLock, candidate: RoutingCandidate, base: OwnFileRead, recheck: () => boolean | Promise<boolean>,
+): Promise<Result<void, CandidateCommitError>> {
+  if (dirname(candidate.path) !== handle.devflowDir) return Err('candidate-changed');
+  let committed = false;
+  try {
+    if (!handle.stillHeld()) return Err('not-held');
+    try {
+      if (!await recheck()) return Err('premise-changed');
+    } catch {
+      return Err('premise-changed');
+    }
+    if (!sameRoutingEntry(candidate[candidateBrand], readOwnFileSync(candidate.path, CANDIDATE_POLICY))) return Err('candidate-changed');
+    if (!handle.stillHeld()) return Err('not-held');
+    if (!sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return Err('live-changed');
+    await fs.rename(candidate.path, join(handle.devflowDir, ROUTING_CONFIG));
+    committed = true;
+    return Ok(undefined);
+  } catch {
+    return Err('write-failed');
+  } finally {
+    if (!committed) await discardCandidate(candidate);
+  }
+}
+
+/** @D-ROUTING-HOT-WRITE An explicit removal needs no doctor. An add still needs a candidate check. */
+export async function applyExplicitBlockChange(
+  handle: ProxyUpdateLock, change: ExplicitBlockChange, base: OwnFileRead,
+): Promise<Result<HotWriteOutcome | { readonly kind: 'removed' }, ExplicitBlockError>> {
+  if (!handle.stillHeld()) return Err('lock-lost');
+  const id = change.add ?? change.remove;
+  if (Object.keys(change).length !== 1 || !isRoutingProviderId(id) || !isOptInProviderId(id)) return Err('invalid-hot-change');
+  const parsed = parseRoutingBase(base);
+  if (!parsed.ok) return parsed;
+  const source = parsed.value;
+  if (change.add !== undefined) {
+    const next = providerPatch(source, [id]);
+    return next === null ? Err('invalid-config') : stageCandidate(handle, base, source, next);
+  }
+
+  const providers = memberObject(source, 'providers');
+  const fallbacks = memberObject(source, 'authFallbacks');
+  const owned = readOwned(handle.devflowDir);
+  const released: string[] = [];
+  const patch = new Map<string, string | undefined>();
+  if (providers !== null && Object.hasOwn(providers.values, id)) {
+    patch.set('providers', patchObject(providers.source, new Map([[id, undefined]])));
+  }
+  if (owned.kind === 'valid' && fallbacks !== null && Object.keys(owned.map).length > 0) {
+    const { getExternalModelsCached, providerOfName } = await import('./model-discovery.js');
+    const catalog = getExternalModelsCached(modelCacheDir(handle.devflowDir));
+    const drop = new Map<string, undefined>();
+    for (const [key, value] of Object.entries(owned.map)) {
+      if (providerOfName(catalog, key) !== id) continue;
+      released.push(key);
+      if (Object.hasOwn(fallbacks.values, key) && isDeepStrictEqual(fallbacks.values[key], value)) drop.set(key, undefined);
+    }
+    if (drop.size > 0) patch.set('authFallbacks', patchObject(fallbacks.source, drop));
+  }
+  if (!sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return Err('live-changed');
+  const next = patchObject(source, patch);
+  const release = await releaseOwned(handle, released);
+  if (!release.ok) return release;
+  if (next === source) return Ok(unchanged);
+  const write = await writeRoutingBytes(handle, join(handle.devflowDir, ROUTING_CONFIG), next, base);
+  if (write.ok) return Ok({ kind: 'removed' });
+  const fresh = parseRoutingBase(readRoutingBase(handle.devflowDir));
+  if (owned.kind === 'valid' && released.length > 0 && fresh.ok) {
+    const current = memberObject(fresh.value, 'authFallbacks');
+    if (current !== null && !(await restoreAfterFailure(handle, released, owned.map, current.values)).ok) return Err('restore-failed');
+  }
+  return write;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,9 +539,9 @@ const ROUTING_CONFIG_REJECTED_SUBKEYS: Readonly<Record<'anthropic' | 'limits', r
   ],
 };
 
-/** Extract the last source span for each fallback member from an already parsed JSON object. */
-function fallbackMembers(source: string): readonly string[] {
-  const members = new Map<string, string>();
+/** Extract each member and value span from an already parsed JSON object. */
+function objectMembers(source: string): readonly [key: string, member: string, value: string][] {
+  const members: [string, string, string][] = [];
   let depth = 1;
   let quoted = false;
   let start = source.indexOf('{') + 1;
@@ -324,7 +555,7 @@ function fallbackMembers(source: string): readonly string[] {
     } else if (!quoted) {
       if (depth === 1 && ((char === ',' || char === '}') && colon !== -1)) {
         const key: unknown = JSON.parse(source.slice(start, colon));
-        if (key === 'authFallbacks' || key === 'hints') members.set(key, source.slice(start, i).trim());
+        if (typeof key === 'string') members.push([key, source.slice(start, i).trim(), source.slice(colon + 1, i).trim()]);
         start = i + 1;
         colon = -1;
       } else if (depth === 1 && char === ':') {
@@ -333,6 +564,15 @@ function fallbackMembers(source: string): readonly string[] {
       if (char === '{' || char === '[') depth++;
       if (char === '}' || char === ']') depth--;
     }
+  }
+  return members;
+}
+
+/** Extract the last source span for each fallback member. */
+function fallbackMembers(source: string): readonly string[] {
+  const members = new Map<string, string>();
+  for (const [key, member] of objectMembers(source)) {
+    if (key === 'authFallbacks' || key === 'hints') members.set(key, member);
   }
   return [...members.values()];
 }
