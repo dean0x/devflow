@@ -162,6 +162,22 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
+    it.each(['linked entry', 'excess entries'])('uses no pool mark for a cache with %s', async scenario => {
+      await seedCatalog(['free-test']);
+      const cache = modelCacheDir(devflowDir);
+      if (scenario === 'linked entry') {
+        const entry = path.join(cache, 'external-models-v1-test.json');
+        const target = path.join(home, 'saved-catalog.json');
+        await fs.rename(entry, target);
+        await fs.symlink(target, entry);
+      } else {
+        await Promise.all(Array.from({ length: 128 }, (_, i) => fs.writeFile(path.join(cache, `other-${i}`), '')));
+      }
+      const result = await run('--set', 'code', '--model', 'cursor:outside');
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out).not.toContain('Outside the cached Cursor base pool.');
+    });
+
     it('gives the same dormant save with and without the hidden flag', async () => {
       const agentPath = path.join(installDir, 'code.md');
       const content = '---\nname: Code\nmodel: sonnet\n---\n';

@@ -40,6 +40,8 @@ export interface ProviderRefreshEffects {
 }
 export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly doctorResult?: DoctorResult;
+  /** The live config that enable supplied to its doctor. */
+  readonly doctorBase?: OwnFileRead;
   readonly context?: 'refresh' | 'explicit';
   readonly explicitOff?: Exclude<RoutingProviderId, 'together'>;
   readonly stageChange?: typeof writeRoutingConfigHot;
@@ -220,8 +222,8 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const offEffects = opts.explicitOff === undefined ? null :
     await applyEffects(id => id === opts.explicitOff ? 'default' : 'keep');
   const finishPending = (blocks: ReadonlySet<RoutingProviderId>, preserveNotice: boolean) =>
-    publish(handle, pendingState(prior, blocks, override, preserveNotice), log);
-  const base = readRoutingBase(devflowDir);
+    publish(handle, pendingState(prior, blocks, override, preserveNotice && opts.explicitOff === undefined), log);
+  const base = opts.doctorBase ?? readRoutingBase(devflowDir);
   const routing = inspectRoutingBase(base);
   if (!routing.ok) {
     await log(`Cannot read the routing config: ${routing.error}.`);

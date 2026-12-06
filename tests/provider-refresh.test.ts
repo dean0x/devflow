@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DOCTOR_MARKER_NAME, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
 import { cleanupProviderState, refreshLocked, refreshProviderState } from '../src/core/provider-refresh.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
-import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
+import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
 import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import.meta.url));
@@ -72,6 +72,23 @@ it('publishes normalized sign-in states from enable without a second doctor or a
     { id: 'gemini', state: 'unknown', expiresAt: null, renewable: false, active: false },
   ]) } });
   expect(readFileSync(join(dir, PROVIDER_STATE_FILE), 'utf8')).not.toContain('inert marker');
+});
+
+it('discards enable evidence if the live config changed before the refresh', async () => {
+  const opts = await agent();
+  const live = report({ kimi: 'signed_in' });
+  if (!live.ok) throw new Error('Expected valid fixture');
+  const edited = '{"port":60132}';
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    const doctorBase = readRoutingBase(dir);
+    writeFileSync(config, edited);
+    return refreshLocked(handle, { ...opts, doctorBase, doctorResult: live.value, context: 'explicit' }, hotDeps);
+  });
+  expect(result).toEqual({ ok: true, value: 'pending' });
+  expect(deps.runDoctor).not.toHaveBeenCalled();
+  expect(readFileSync(config, 'utf8')).toBe(edited);
+  expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'pending', notice: null } });
 });
 
 it('skips writes when the lock is busy or disable wins before a locked call', async () => {
@@ -407,6 +424,19 @@ it.each(['[', 'malformed', Buffer.from([0xff])])('leaves invalid routing input %
   expect(await refreshProviderState(dir, {}, hotDeps)).toBe('pending');
   expect(readFileSync(config)).toEqual(Buffer.from(base));
   expect(deps.log).toHaveBeenCalledTimes(1);
+});
+
+it('clears an earlier turn-on notice when an off check is pending', async () => {
+  writeFileSync(config, '{"port":60132}');
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
+  await refreshProviderState(dir, {}, hotDeps);
+  expect(currentNotice()?.items).toContainEqual({ kind: 'turned-on', provider: 'kimi', agents: 0 });
+  deps.runDoctor.mockResolvedValue({ ok: false, error: 'busy' });
+  await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    await writeOverride(handle, { kimi: 'off' });
+    await refreshLocked(handle, { explicitOff: 'kimi' }, hotDeps);
+  });
+  expect(currentNotice()).toBeNull();
 });
 
 it('does not promote a saved choice with an unreadable override', async () => {

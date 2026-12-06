@@ -1668,6 +1668,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   // Step 6: Prove listener identity and validate routing before the settings pass.
   s.message('Verifying routing connection...');
+  const doctorBase = readRoutingBase(devflowDir);
   const verifyResult = await runPostSpawnVerification(
     handle,
     { port, binPath, configPath, logPath, spawnedPid },
@@ -1717,7 +1718,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   let effects: ProviderRefreshEffects | undefined;
   const refreshed = await refreshLocked(handle, {
-    claudeDir, doctorResult: verifyResult.value, context: 'explicit', onEffects: result => { effects = result; },
+    claudeDir, doctorBase, doctorResult: verifyResult.value, context: 'explicit', onEffects: result => { effects = result; },
   });
   if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
   if (effects?.agentApplyFailed) {

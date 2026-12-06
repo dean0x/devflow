@@ -30,6 +30,7 @@ import { readProviderView, type FrontmatterGate, type ProviderView } from './pro
 import { isProxyEnabled } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
+import { readFileBytes } from './read-file-bytes.js';
 import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { isDormantExternalModel, isClaudeModelName, CLAUDE_MODEL_ALIASES } from './external-models.js';
@@ -357,6 +358,10 @@ export function canonicaliseAgentKeys<T>(
 // parseAgentMappingEnvelope — raw envelope reader for migrations
 // ---------------------------------------------------------------------------
 
+const MAX_AGENT_FILE_BYTES = 1024 * 1024;
+const MAX_MAPPING_BYTES = 256 * 1024;
+const MAX_MAPPING_ROWS = 1024;
+
 export type ParseEnvelopeResult =
   | { kind: 'skip' }
   | { kind: 'warn'; message: string }
@@ -378,14 +383,10 @@ export type ParseEnvelopeResult =
  * Pure I/O; does not mutate the file.
  */
 export async function parseAgentMappingEnvelope(filePath: string): Promise<ParseEnvelopeResult> {
-  let raw: string;
-  try {
-    raw = await fs.readFile(filePath, 'utf-8');
-  } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return { kind: 'skip' };
-    return { kind: 'warn', message: `cannot read ${filePath}: ${(err as Error).message}` };
-  }
+  const bytes = await readFileBytes(filePath, MAX_MAPPING_BYTES);
+  if (bytes === 'absent') return { kind: 'skip' };
+  if (typeof bytes === 'string') return { kind: 'warn', message: `cannot read ${filePath}: ${bytes}` };
+  const raw = bytes.toString('utf8');
 
   // Strip BOM (U+FEFF) — some Windows editors prepend it to JSON files.
   const content = raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw;
@@ -411,6 +412,9 @@ export async function parseAgentMappingEnvelope(filePath: string): Promise<Parse
     return { kind: 'warn', message: `${filePath} has non-object agents field — skipping` };
   }
 
+  if (Object.keys(rawAgents).length > MAX_MAPPING_ROWS) {
+    return { kind: 'warn', message: `${filePath} has too many agent rows — skipping` };
+  }
   return { kind: 'ok', envelope, rawAgents: rawAgents as Record<string, unknown> };
 }
 
@@ -595,7 +599,9 @@ export async function saveAgentMapping(
   const filePath = path.join(devflowDir, 'agent-models.json');
   const lockLost = 'Devflow no longer holds the update lock.';
   try {
+    if (Object.keys(mapping.agents).length > MAX_MAPPING_ROWS) return Err('Too many agent mapping rows.');
     const text = JSON.stringify(mapping, null, 2) + '\n';
+    if (Buffer.byteLength(text) > MAX_MAPPING_BYTES) return Err('The agent mapping is too large.');
     if (handle === undefined) {
       await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
       await writeFileAtomicExclusive(filePath, text);
@@ -1027,7 +1033,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
       // A corrupted or adversarial agent-models.json could contain path-traversal keys
       // such as '../../etc/passwd'; this check prevents any filesystem access beyond
       // opts.installDir. Degrade-not-throw: this emits a warning and skips gracefully.
-      if (!isContainedIn(opts.installDir, mdFileName(agentName))) {
+      if (path.basename(agentName) !== agentName || !isContainedIn(opts.installDir, mdFileName(agentName))) {
         localWarn(
           `reapplyAgentMapping: agent name "${agentName}" resolves outside the install ` +
           `directory — skipped (containment guard)`,
@@ -1039,7 +1045,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
       let currentContent: string;
       try {
         if (skipLinks) {
-          const read = readOwnFileSync(installPath, { maxBytes: 1024 * 1024, mode: 'any' });
+          const read = readOwnFileSync(installPath, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
           if (read.kind === 'absent') return { bucket: 'skipped', localWarnings };
           if (read.kind === 'rejected') {
             if (read.reason !== 'link') return fail(`Cannot read ${agentName}.md.`);
@@ -1048,7 +1054,10 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
           }
           currentContent = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read.bytes);
         } else {
-          currentContent = await fs.readFile(installPath, 'utf-8');
+          const bytes = await readFileBytes(installPath, MAX_AGENT_FILE_BYTES);
+          if (bytes === 'absent') return { bucket: 'skipped', localWarnings };
+          if (typeof bytes === 'string') return fail(`Cannot read ${agentName}.md.`);
+          currentContent = bytes.toString('utf8');
         }
       } catch (err: unknown) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { bucket: 'skipped', localWarnings };

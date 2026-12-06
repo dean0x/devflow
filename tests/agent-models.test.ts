@@ -93,6 +93,17 @@ describe('readAgentMapping', () => {
     }
   });
 
+  it('rejects a mapping beyond the byte or row limit', async () => {
+    const file = path.join(dir, 'agent-models.json');
+    const agents = Object.fromEntries(Array.from({ length: 1025 }, (_, index) => [`agent-${index}`, {}]));
+    for (const text of [' '.repeat(256 * 1024 + 1), JSON.stringify({ version: 1, agents })]) {
+      await fs.writeFile(file, text);
+      expect((await readAgentMapping(dir)).ok).toBe(false);
+      expect(await fs.readFile(file, 'utf8')).toBe(text);
+    }
+    expect((await saveAgentMapping(dir, { version: 1, agents })).ok).toBe(false);
+  });
+
   it('parses a valid mapping file', async () => {
     const data: AgentMappingFile = {
       version: 1,
@@ -599,6 +610,17 @@ describe('reapplyAgentMapping', async () => {
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'keep', linkPolicy: 'skip' }));
     expect(result).toMatchObject({ ok: true, value: { updated: ['code'], updatedModel: [] } });
     expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model:   ${cursorModel}\neffort: low`);
+  });
+
+  it('only applies mappings to direct children of the agent folder', async () => {
+    const name = 'subfolder/example';
+    await fs.mkdir(path.join(tmpInstallDir, 'subfolder'));
+    const nested = path.join(tmpInstallDir, `${name}.md`);
+    await fs.writeFile(nested, codeShippedFrontmatter);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { [name]: { model: 'haiku' } } });
+    const result = await reapplyAgentMapping(reapplyOpts());
+    expect(result.skippedMissing).toContain(name);
+    expect(await fs.readFile(nested, 'utf8')).toBe(codeShippedFrontmatter);
   });
 
   it('leaves a linked agent and its target alone in the refresh', async () => {
