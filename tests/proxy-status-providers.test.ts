@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -48,12 +48,15 @@ afterEach(() => {
 
 function seedFile(relative: string, contents: string) {
   const file = join(home, relative);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, contents);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, contents, { mode: 0o600 });
 }
 
 async function statusInfo(providers: Record<string, unknown> | null): Promise<string[]> {
   seedFile('.devflow/manifest.json', JSON.stringify(makeManifest()));
+  if (!existsSync(join(home, '.devflow/proxy.json'))) {
+    seedFile('.devflow/proxy.json', JSON.stringify({ enabled: true, port: 49200 }));
+  }
   if (providers !== null) seedFile('.devflow/proxy-routing.json', JSON.stringify({ port: 4141, providers }));
   const { proxyCommand } = await import('../src/cli/commands/proxy.js');
   await proxyCommand.parseAsync(['--status'], { from: 'user' });
@@ -96,6 +99,40 @@ it('warns when the listener accepts a connection but sends no health reply', asy
 });
 
 describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
+  it('shows stored and default modes, even when a block is still present for an off', async () => {
+    seedFile('.devflow/proxy.json', JSON.stringify({ enabled: true, port: 49200 }));
+    seedFile('.devflow/proxy-providers.json', JSON.stringify({ version: 1, providers: { kimi: 'off', gemini: 'on' } }));
+    const output = (await statusInfo({ kimi: {}, cursor: {} })).join('\n');
+    expect(output).toContain('Kimi: routing off, mode off (stored)');
+    expect(output).toContain('Gemini: routing off, mode on (stored)');
+    expect(output).toContain('Cursor: routing on, mode auto (default)');
+    expect(output).toContain('Codex: routing on, mode auto (default)');
+    expect(output).toContain('devflow proxy --provider kimi --on');
+  });
+
+  it('shows Kimi off after the provider command saves off and removes its block', async () => {
+    await statusInfo({ kimi: {} });
+    const { proxyCommand } = await import('../src/cli/commands/proxy.js');
+    const runtime = await import('../src/core/proxy-state.js');
+    vi.spyOn(runtime, 'resolveProxyBin').mockResolvedValueOnce({ ok: false, error: 'missing runtime' });
+    proxyCommand.setOptionValue('status', undefined);
+    await proxyCommand.parseAsync(['--provider', 'kimi', '--off'], { from: 'user' });
+    expect(process.exitCode).toBe(0);
+    proxyCommand.setOptionValue('provider', undefined);
+    proxyCommand.setOptionValue('off', undefined);
+    vi.mocked(p.log.info).mockClear();
+    const output = (await statusInfo(null)).join('\n');
+    expect(output).toContain('Kimi: routing off, mode off (stored)');
+    vi.restoreAllMocks();
+  });
+
+  it('reports an unreadable mode and makes no setup suggestion for that provider', async () => {
+    seedFile('.devflow/proxy.json', JSON.stringify({ enabled: true, port: 49200 }));
+    seedFile('.devflow/proxy-providers.json', '{');
+    const output = (await statusInfo(null)).join('\n');
+    expect(output).toContain('Kimi: routing off, mode unknown (unreadable)');
+    expect(output).not.toContain('turns on at the next routing check');
+  });
   it('does not inspect Codex sign-in outside the routing cache, even during an update', async () => {
     const credentialPath = join(home, '.codex', 'auth.json');
     mkdirSync(credentialPath, { recursive: true });
@@ -113,11 +150,9 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
       providers: [{ id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, active: true }], });
     seedFile('.devflow/proxy-provider-state.json', state);
     const file = join(home, '.devflow', 'proxy-provider-state.json');
-    const { chmodSync } = await import('node:fs');
-    chmodSync(file, 0o600);
     const output = (await statusInfo(null)).join('\n');
-    expect(output).toMatch(/Codex: routing on, signed out .*stale/);
-    expect(output).toContain('Gemini: routing off, sign-in status unavailable');
+    expect(output).toMatch(/Codex: routing on, mode auto \(default\), signed out .*stale/);
+    expect(output).toContain('Gemini: routing off, mode auto (default), sign-in status unavailable');
     expect(output).toContain('Provider check: pending');
     expect(readFileSync(file, 'utf8')).toBe(state);
   });

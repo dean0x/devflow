@@ -174,6 +174,56 @@ describe('init routing configuration', () => {
     }
   });
 
+  it('keeps fallback members byte for byte and asks no Gemini question in a terminal', async () => {
+    const listener = createServer(socket => socket.once('data', () => {
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.13.0"}');
+    }));
+    await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      const address = listener.address();
+      if (address === null || typeof address === 'string') throw new Error('Expected a loopback port');
+      await fs.writeFile(path.join(machineDir, 'proxy.json'), JSON.stringify({ enabled: true, port: address.port }));
+      const routing = path.join(machineDir, 'proxy-routing.json');
+      const fallbacks = '"authFallbacks" : { "cursor:model" : { "claudeModel" : "sonnet" } }';
+      const hints = '"hints" : { "notEnabled" : "User text" }';
+      await fs.writeFile(routing, `{${fallbacks},${hints}}`);
+      const terminal = path.join(home, 'terminal.mjs');
+      await fs.writeFile(terminal, `
+        import { registerHooks, syncBuiltinESMExports } from 'node:module';
+        import child from 'node:child_process';
+        import { writeFileSync } from 'node:fs';
+        Object.defineProperties(process.stdin, { isTTY: { value: true }, setRawMode: { value: () => process.stdin } });
+        registerHooks({ resolve(specifier, context, next) {
+          if (specifier !== '@clack/prompts') return next(specifier, context);
+          const original = JSON.stringify(next(specifier, context).url);
+          const code = 'export * from ' + original + '; export function confirm() { throw Error("Unexpected prompt"); }';
+          return { url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true };
+        } });
+        for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
+          const original = child[method];
+          child[method] = (file, args, ...rest) => {
+            if (Array.isArray(args) && args.some(arg => ['doctor', 'models', 'serve'].includes(arg))) {
+              writeFileSync(${JSON.stringify(path.join(home, 'unexpected-relay-command'))}, 'ran');
+            }
+            return original(file, args, ...rest);
+          };
+        }
+        syncBuiltinESMExports();
+      `);
+      const result = await promisify(execFile)(process.execPath, ['--import', terminal, requireBuiltCli(), 'init',
+        '--recommended', '--plugin', 'implement', '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation',
+        '--no-knowledge', '--no-rules'], { cwd: home, env: sandboxEnv(home) });
+      const saved = await fs.readFile(routing, 'utf8');
+      expect(saved).toContain(fallbacks);
+      expect(saved).toContain(hints);
+      expect(result.stdout + result.stderr).not.toMatch(/Gemini.*(?:terms|consent)|Unexpected prompt/i);
+      await expect(fs.lstat(path.join(machineDir, 'proxy-providers.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(fs.lstat(path.join(home, 'unexpected-relay-command'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await new Promise<void>(resolve => listener.close(() => resolve()));
+    }
+  });
+
   it('keeps a concurrent disable when init inherits the routing choice', async () => {
     const cli = requireBuiltCli();
     const env = sandboxEnv(home);

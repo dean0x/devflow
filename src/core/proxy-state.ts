@@ -441,10 +441,18 @@ export async function commitCandidate(
   }
 }
 
-/** @D-ROUTING-HOT-WRITE An explicit removal needs no doctor. An add still needs a candidate check. */
+type ExplicitRemovalOutcome = { readonly kind: 'unchanged' | 'removed' };
+
+/** @D-ROUTING-HOT-WRITE Put an explicit add and its hot keys in the same checked candidate. */
+export function applyExplicitBlockChange(
+  handle: ProxyUpdateLock, change: { readonly add: OptInProviderId }, base: OwnFileRead, hot?: HotChange,
+): Promise<Result<HotWriteOutcome, HotWriteError>>;
+export function applyExplicitBlockChange(
+  handle: ProxyUpdateLock, change: { readonly remove: OptInProviderId }, base: OwnFileRead,
+): Promise<Result<ExplicitRemovalOutcome, ExplicitBlockError>>;
 export async function applyExplicitBlockChange(
-  handle: ProxyUpdateLock, change: ExplicitBlockChange, base: OwnFileRead,
-): Promise<Result<HotWriteOutcome | { readonly kind: 'removed' }, ExplicitBlockError>> {
+  handle: ProxyUpdateLock, change: ExplicitBlockChange, base: OwnFileRead, hot?: HotChange,
+): Promise<Result<HotWriteOutcome | ExplicitRemovalOutcome, ExplicitBlockError>> {
   if (!handle.stillHeld()) return Err('lock-lost');
   const id = change.add ?? change.remove;
   if (Object.keys(change).length !== 1 || !isRoutingProviderId(id) || !isOptInProviderId(id)) return Err('invalid-hot-change');
@@ -452,6 +460,10 @@ export async function applyExplicitBlockChange(
   if (!parsed.ok) return parsed;
   const source = parsed.value;
   if (change.add !== undefined) {
+    if (hot !== undefined) {
+      if (!hot.addBlocks.includes(id)) return Err('invalid-hot-change');
+      return writeRoutingConfigHot(handle, hot, base);
+    }
     const next = providerPatch(source, [id]);
     return next === null ? Err('invalid-config') : stageCandidate(handle, base, source, next);
   }

@@ -49,7 +49,7 @@ export function normalizeEvidence(id: RoutingProviderId, context: ProviderContex
   const ageMs = resultAt === null ? null : now - resultAt;
   if (!isFresh(snapshot.value, now)) {
     const segment = snapshot.value.checkStatus === 'pending' && providers.length === 0 ? 'checking' : 'stale';
-    return { kind: 'nodata', state: row?.state ?? 'unknown', ageMs, segment };
+    return { kind: 'nodata', state: row?.state ?? 'unknown', ageMs: row === undefined ? null : ageMs, segment };
   }
   return classifyEvidence(row, now, ageMs);
 }
@@ -144,10 +144,12 @@ export function buildProviderView(
 }
 
 /** @D-PROVIDER-DECISION-ORDER Read the current provider view. Never write or run a check. */
-export async function readProviderView(devflowDir: string, now = Date.now()): Promise<ProviderView> {
+export async function readProviderView(devflowDir: string, now = Date.now()): Promise<ProviderView & { readonly checkPending: boolean }> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
   const { enabled } = await readRoutingProviders(devflowDir);
-  return buildProviderView(proxyEnabled, readOverride(devflowDir), enabled, { kind: 'reader', snapshot: readProviderState(devflowDir, now) }, now);
+  const snapshot = readProviderState(devflowDir, now);
+  const view = buildProviderView(proxyEnabled, readOverride(devflowDir), enabled, { kind: 'reader', snapshot }, now);
+  return { ...view, checkPending: snapshot.kind === 'valid' && snapshot.value.checkStatus === 'pending' };
 }
 
 export interface AgentFallbackChoice {
