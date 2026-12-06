@@ -739,7 +739,9 @@ it.each([false, true])('retires cleared or reset rules but preserves user keys (
   await saveAgentMapping(dir, { version: 1, agents: reset ? {} : { review: { model: 'sonnet' } } });
   writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, providers: { kimi: {} }, modelRedirects: { ...userRules, ...namedRules } }));
   await refreshProviderState(dir, { claudeDir }, namedHarness());
-  expect(routingData()).toMatchObject({ modelRedirects: { ...userRules, [namedSource]: { ...namedRule, enabled: false } } });
+  const { modelRedirects } = JSON.parse(readFileSync(config, 'utf8'));
+  expect(modelRedirects).toStrictEqual({ ...userRules, [namedSource]: { ...namedRule, enabled: false } });
+  expect(Object.keys(modelRedirects)).toEqual([...Object.keys(userRules), namedSource]);
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
 });
 
@@ -821,11 +823,11 @@ it('retires a Codex rule under off and reenables the same source under auto', as
   writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, modelRedirects: rules }));
   await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { codex: 'off' }));
   await refreshProviderState(dir, { claudeDir }, harness);
-  expect(routingData()).toMatchObject({ modelRedirects: { [source]: { enabled: false } } });
+  expect(routingData()).toHaveProperty('modelRedirects', { [source]: { ...rules[source], enabled: false } });
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
   await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, {}));
   await refreshProviderState(dir, { claudeDir }, harness);
-  expect(routingData()).toMatchObject({ modelRedirects: rules });
+  expect(routingData()).toHaveProperty('modelRedirects', rules);
   expect(readFileSync(path, 'utf8')).toContain(`model: ${source}\n`);
 });
 

@@ -13,12 +13,14 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { existsSync, promises as fs } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import * as proxyState from '../src/core/proxy-state.js';
 import * as modelDiscovery from '../src/core/model-discovery.js';
+import * as doctorJson from '../src/core/doctor-json.js';
+import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { deriveFallbackRules } from '../src/core/fallback-rules.js';
 import * as atomic from '../src/core/fs-atomic.js';
 import * as proxyLog from '../src/core/proxy-log.js';
@@ -102,6 +104,23 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     return proxyCommand.parseAsync(args, { from: 'user' });
   }
 
+  function listen(server: Server, port = 0): Promise<number> {
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => {
+        const address = server.address();
+        if (!address || typeof address === 'string') reject(new Error('no free port'));
+        else resolve(address.port);
+      });
+    });
+  }
+
+  function closeListener(server: Server): Promise<void> {
+    return new Promise((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+    });
+  }
+
   async function enableWithRelay(
     version: string,
     mode: 'success' | 'detach_fails' | 'no_listener' | 'late' | 'doctor_fails' = 'success',
@@ -109,6 +128,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       reportedPid?: string;
       prior?: 'managed' | 'user-env';
       adopted?: boolean;
+      restartAfterCandidateCheck?: boolean;
+      routingAfterStart?: string;
       health?: 'foreign' | 'unreadable';
       marker?: 'running' | 'reserved-live' | 'reserved-dead';
       settingsBeforeStart?: string;
@@ -142,6 +163,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     vi.stubEnv('NODE_OPTIONS', '--trace-warnings');
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath, npxWarning: false, version } });
     const discoverExternal = vi.spyOn(modelDiscovery, 'discoverExternalModels').mockResolvedValue({ known: false });
+    const discoverClaude = vi.spyOn(modelDiscovery, 'discoverClaudeModels').mockResolvedValue({ known: false });
     const primary = 'claude-sonnet-4-6';
     const named = {
       model: 'sonnet', fallback: ['sol'],
@@ -156,33 +178,36 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const namedSource = agentSources.get('explore') ?? '';
     if (options.namedFallback) {
       discoverExternal.mockResolvedValue(externalCatalog);
-      vi.spyOn(modelDiscovery, 'discoverClaudeModels').mockResolvedValue(claudeCatalog);
+      discoverClaude.mockResolvedValue(claudeCatalog);
     }
 
     let healthReads = 0;
-    const listener = createServer((socket) => {
+    const makeListener = (nonce: string) => createServer(socket => {
       socket.once('data', () => {
         healthReads++;
         if (healthReads > 1 && options.health === 'unreadable') { socket.destroy(); return; }
         const name = healthReads > 1 && options.health === 'foreign' ? 'other' : 'subswitch';
         const modelRedirects = options.namedFallback && healthReads >= 5
           ? [{ source: namedSource, kind: 'primary', enabled: true, claudeModel: primary, fallbacks: 1 }] : undefined;
-        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.13.0', nonce: '1'.repeat(32), modelRedirects })}`);
+        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.13.0', nonce, modelRedirects })}`);
       });
     });
-    const port = await new Promise<number>((resolve, reject) => {
-      listener.once('error', reject);
-      listener.listen(0, '127.0.0.1', () => {
-        const address = listener.address();
-        if (!address || typeof address === 'string') reject(new Error('no free port'));
-        else resolve(address.port);
+    const listener = makeListener('1'.repeat(32));
+    const port = await listen(listener);
+    if (options.adopted) closeAdoptedListener = () => closeListener(listener);
+    else await closeListener(listener);
+    if (options.restartAfterCandidateCheck) {
+      const runDoctor = doctorJson.runDoctorJson;
+      vi.spyOn(doctorJson, 'runDoctorJson').mockImplementationOnce(runDoctor).mockImplementationOnce(async (...args) => {
+        const checked = await runDoctor(...args);
+        await closeListener(listener);
+        closeAdoptedListener = undefined;
+        const replacement = makeListener('2'.repeat(32));
+        await listen(replacement, port);
+        closeAdoptedListener = () => closeListener(replacement);
+        return checked;
       });
-    });
-    const closeListener = () => new Promise<void>((resolve, reject) => {
-      listener.close((error) => error ? reject(error) : resolve());
-    });
-    if (options.adopted) closeAdoptedListener = closeListener;
-    else await closeListener();
+    }
     expect(port).not.toBe(4141);
     const settingsPath = path.join(configDir, 'settings.json');
     const mappingPath = path.join(machineDir, 'agent-models.json');
@@ -245,7 +270,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
       await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', staleSource));
       await fs.writeFile(mappingPath, options.mappingBytes ?? JSON.stringify({ version: 1, agents: { explore: named } }));
-      vi.spyOn(modelDiscovery, 'discoverClaudeModels').mockResolvedValue(claudeCatalog);
+      discoverClaude.mockResolvedValue(claudeCatalog);
       discoverExternal.mockResolvedValue(externalCatalog);
     }
     const readyPath = path.join(home, 'ready');
@@ -281,6 +306,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         fs.writeFileSync(${JSON.stringify(callPath)}, JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
           config: process.env.SUBSWITCH_CONFIG, nodeOptions: process.env.NODE_OPTIONS ?? null,
           blocks: JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, 'utf8')).providers }));
+        const routingAfterStart = ${JSON.stringify(options.routingAfterStart)};
+        if (routingAfterStart !== undefined) {
+          const config = process.env.SUBSWITCH_CONFIG;
+          fs.writeFileSync(config + '.replacement', routingAfterStart);
+          fs.renameSync(config + '.replacement', config);
+        }
         if (!args.includes('--detach')) console.log('legacy start output');
         else {
           if (mode === 'detach_fails') { process.exitCode = 1; return; }
@@ -311,9 +342,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const shouldStop = () => fs.existsSync(stopPath) || !fs.existsSync(home);
       if (shouldStop()) return;
       fs.writeFileSync(${JSON.stringify(path.join(home, 'listener-pid'))}, String(process.pid));
+      const nonce = require('node:crypto').randomBytes(16).toString('hex');
       const server = require('node:net').createServer((socket) => socket.once('data', () => {
         const name = ${JSON.stringify(options.health)} === 'foreign' ? 'other' : 'subswitch';
-        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.13.0' }));
+        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.13.0', nonce }));
       })).listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
       const stop = setInterval(() => { if (shouldStop()) server.close(); }, 20);
       const deadline = setTimeout(() => server.close(), 10000);
@@ -671,6 +703,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
   });
 
+  it('warms only the external catalog on plain enable, not on plain refresh', async () => {
+    const { machineDir } = await enableWithRelay('0.13.0', 'success', { adopted: true });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(modelDiscovery.discoverExternalModels).toHaveBeenCalledOnce();
+    expect(modelDiscovery.discoverClaudeModels).not.toHaveBeenCalled();
+
+    expect(await refreshProviderState(machineDir, {})).toBe('ok');
+    expect(modelDiscovery.discoverExternalModels).toHaveBeenCalledOnce();
+    expect(modelDiscovery.discoverClaudeModels).not.toHaveBeenCalled();
+  });
+
   it('checks and confirms a retired rule on enable with one discovery per catalog', async () => {
     const { agent, doctorCalls } = await enableWithRelay('0.13.0', 'success', { adopted: true, namedFallback: true });
     expect(process.exitCode).toBe(originalExitCode);
@@ -689,6 +732,30 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.agent).toContain('model: sonnet\n');
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  it('rejects the cold check if the routing file changes at launch', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const routingAfterStart = '{"providers":{"kimi":{"custom":true}}}\n';
+    const result = await enableWithRelay('0.13.0', 'success', {
+      repair: 'stale', routingAfterStart, settingsBeforeStart: '{"env":{"MY_VAR":"keep"}}\n',
+    });
+
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('The routing config changed during the update. No change was made.'));
+    expect(process.exitCode).toBe(1);
+    expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(result.routingBytes).toBe(routingAfterStart);
+  });
+
+  it('does not commit the repair if a same-version relay replaces the listener', async () => {
+    const result = await enableWithRelay('0.13.0', 'success', { repair: 'mixed', adopted: true, restartAfterCandidateCheck: true });
+
+    expect(result.routingBytes).toBe(result.routingBeforeEnable);
+    expect(process.exitCode).toBe(1);
+    expect(result.healthReads).toBe(3);
+    expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
   });
 
   it('keeps a referenced rule if enable cannot restore the agent primary', async () => {
@@ -735,7 +802,13 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(process.exitCode).toBe(originalExitCode);
     expect(call?.blocks).toEqual({ kimi: { custom: true } });
     const routing = JSON.parse(await fs.readFile(path.join(machineDir, 'proxy-routing.json'), 'utf8'));
-    expect(routing.modelRedirects).toMatchObject({ opus: { target: 'kimi:kimi-model' }, 'devflow-old': { enabled: false } });
+    expect(routing.modelRedirects).toStrictEqual({
+      opus: { target: 'kimi:kimi-model' },
+      'devflow-old': {
+        primary: 'anthropic', claudeModel: 'claude-sonnet-4-6', fallbacks: [{ target: 'kimi:kimi-model' }], enabled: false,
+      },
+    });
+    expect(Object.keys(routing.modelRedirects)).toEqual(['opus', 'devflow-old']);
     expect(warn.mock.calls.filter(([line]) => line ===
       'Your routing rule opus uses Kimi. Remove or disable that rule, then run the command again.')).toHaveLength(1);
   });

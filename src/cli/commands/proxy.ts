@@ -734,6 +734,8 @@ function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps & { sto
 
 // ─── Post-spawn doctor verification ──────────────────────────────────────────
 
+const ENABLE_IDENTITY_BUDGET_MS = 2_000;
+
 type EnableDoctorError = DoctorError | 'user-config' | 'live-changed' | 'bad-version';
 type EnableDoctorCheck = Result<DoctorResult, EnableDoctorError>;
 
@@ -765,7 +767,7 @@ export async function runPostSpawnVerification(
   deps: PostSpawnDoctorDeps,
 ): Promise<Result<DoctorResult, string>> {
   const { port, binPath, configPath, logPath, spawnedPid } = options;
-  const identity = await deps.verifyIdentity(port);
+  const identity = await deps.verifyIdentity(port, undefined, ENABLE_IDENTITY_BUDGET_MS);
   let message = `Cannot verify the routing listener on port ${port}. See ${logPath}.`;
   if (identity.ok) {
     const doctor = await (deps.checkRouting?.(identity.value) ?? deps.runDoctor(handle, { binPath, configPath, devflowDir: handle.devflowDir }));
@@ -1715,7 +1717,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
       demote: async () => {
         await reapplyAgentMappingLocked(handle, { installDir, devflowDir, proxyEnabled: true, agentGate: () => 'keep', linkPolicy: 'skip' });
       },
-      recheck: async () => sameRoutingListener(initial, await verifyRelayIdentity(port)),
+      recheck: async () => sameRoutingListener(initial, await verifyRelayIdentity(port, undefined, ENABLE_IDENTITY_BUDGET_MS)),
       log: message => logProxyDiagnostic(devflowDir, `[proxy enable] ${message}`),
     });
     if (repair.kind === 'committed') {
