@@ -270,7 +270,9 @@ function acquire(dir: string): LockResult<HeldEntry> {
  */
 export async function withProxyUpdateLock<T>(
   devflowDir: string,
-  options: { readonly wait: 'none' | 'bounded' },
+  options:
+    | { readonly wait: 'none' | 'bounded' }
+    | { readonly wait: 'extended'; readonly waitMs: number; readonly onBusy: () => void },
   work: (lock: ProxyUpdateLock) => T | Promise<T>,
 ): Promise<LockResult<T>> {
   try {
@@ -280,14 +282,25 @@ export async function withProxyUpdateLock<T>(
       return { ok: false, error: isDirectoryOwnedByUser(rootEntry) ? 'root-writable' : 'unverified' };
     }
     const dir = join(root, PROXY_UPDATE_LOCK_NAME);
-    const tries = options.wait === 'none' ? 1 : PROXY_LOCK_WAIT_MS / PROXY_LOCK_POLL_MS + 1;
+    const waitMs = options.wait === 'extended' ? options.waitMs : PROXY_LOCK_WAIT_MS;
+    if (!Number.isSafeInteger(waitMs) || waitMs < 0) return { ok: false, error: 'lock-io' };
+    const retries = options.wait === 'none' ? 0 : Math.ceil(waitMs / PROXY_LOCK_POLL_MS);
+    const normalRetries = PROXY_LOCK_WAIT_MS / PROXY_LOCK_POLL_MS;
+    let announced = false;
     let error: ProxyUpdateLockError = 'busy';
-    for (let attempt = 0; attempt < tries; attempt++) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
       const result = acquire(dir);
       if (!result.ok) {
         error = result.error;
-        if (error === 'lock-io') break;
-        if (attempt + 1 < tries) await new Promise<void>((resolve) => setTimeout(resolve, PROXY_LOCK_POLL_MS));
+        if (error === 'lock-io' || attempt === retries) break;
+        // Give a new holder time to publish its record, but extend the wait only on busy.
+        if (error === 'unverified' && attempt >= normalRetries) break;
+        if (error === 'busy' && options.wait === 'extended' && !announced) {
+          options.onBusy();
+          announced = true;
+        }
+        const delay = Math.min(waitMs - attempt * PROXY_LOCK_POLL_MS, PROXY_LOCK_POLL_MS);
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
         continue;
       }
       const { token, entry } = result.value;

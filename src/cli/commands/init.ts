@@ -49,7 +49,8 @@ import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
-import { proxyUpdateLockMessage, withProxyUpdateLock } from '../../core/proxy-update-lock.js';
+import { PROXY_LOCK_WAIT_MS, proxyUpdateLockMessage, withProxyUpdateLock } from '../../core/proxy-update-lock.js';
+import { DOCTOR_POLL_DEADLINE_MS } from '../../core/doctor-json.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
@@ -995,6 +996,9 @@ async function discoverRepoRoots(claudeDir: string, homeDir: string): Promise<st
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+/** Allow the one routing check in refreshLocked, plus the normal lock wait for setup and state writes. */
+const INIT_PROXY_LOCK_WAIT_MS = DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_WAIT_MS;
 
 export const initCommand = new Command('init')
   .description('Initialize Devflow for Claude Code')
@@ -2575,7 +2579,15 @@ export const initCommand = new Command('init')
     const settingsPath = path.join(claudeDir, 'settings.json');
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
-    const proxyUpdate = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async (handle) => {
+    let waitedForProxyUpdate = false;
+    const proxyUpdate = await withProxyUpdateLock(devflowDir, {
+      wait: 'extended',
+      waitMs: INIT_PROXY_LOCK_WAIT_MS,
+      onBusy: () => {
+        s.stop('Waiting for a background check to finish');
+        waitedForProxyUpdate = true;
+      },
+    }, async (handle) => {
       if (options.reset && cleanupProviderState(handle, devflowDir, 'reset') !== 'done') {
         await logProxyDiagnostic(devflowDir, '[provider cleanup] Could not finish reset cleanup.');
       }
@@ -2802,7 +2814,7 @@ export const initCommand = new Command('init')
       return { agentMappingLinks, trackerLifecycle, installRecord };
     });
     if (!proxyUpdate.ok || proxyUpdate.value === null) {
-      s.stop('');
+      if (!waitedForProxyUpdate) s.stop('');
       const reason = proxyUpdate.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(proxyUpdate.error, 'init');
       p.log.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
       process.exitCode = 1;
@@ -2810,7 +2822,8 @@ export const initCommand = new Command('init')
     }
     const { agentMappingLinks, trackerLifecycle, installRecord } = proxyUpdate.value;
 
-    s.stop('Installation complete');
+    if (waitedForProxyUpdate) p.log.success('Installation complete');
+    else s.stop('Installation complete');
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {

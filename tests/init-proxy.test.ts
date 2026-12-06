@@ -16,7 +16,7 @@
  * every reapply path triggers a file write, making 'updated' assertions stable.
  */
 
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -26,6 +26,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { addProxyHooks, applyProxyEnv, runProxyPreflight, type ProxyPreflightDeps } from '../src/cli/commands/proxy.js';
 import { reapplyAgentMapping, saveAgentMapping, type AgentMappingFile } from '../src/core/agent-models.js';
+import { DOCTOR_POLL_DEADLINE_MS } from '../src/core/doctor-json.js';
+import { PROXY_LOCK_POLL_MS, PROXY_LOCK_WAIT_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-update-lock.js';
 import {
   readProxyState,
   writeProxyState,
@@ -93,6 +95,60 @@ describe('init routing configuration', () => {
   });
 
   afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  async function initWithHeldUpdateLock(releaseAfterMs: number | null) {
+    const lock = path.join(machineDir, PROXY_UPDATE_LOCK_NAME);
+    const holder = path.join(lock, 'holder');
+    const hook = path.join(home, 'fast-forward-lock-polls.cjs');
+    const elapsed = path.join(home, 'lock-wait-ms');
+    await fs.mkdir(lock, { mode: 0o700 });
+    await fs.writeFile(holder, `${process.pid} ${'a'.repeat(32)}`, { mode: 0o600 });
+    await fs.writeFile(hook, `
+      const fs = require('node:fs');
+      const holder = ${JSON.stringify(holder)};
+      const realTimeout = globalThis.setTimeout;
+      let waited = 0;
+      globalThis.setTimeout = (wake, ms, ...args) => {
+        if (ms !== ${PROXY_LOCK_POLL_MS} || !fs.existsSync(holder)) return realTimeout(wake, ms, ...args);
+        waited += ms;
+        if (waited === ${JSON.stringify(releaseAfterMs)}) {
+          fs.unlinkSync(holder);
+          fs.rmdirSync(${JSON.stringify(lock)});
+        }
+        return setImmediate(wake, ...args);
+      };
+      process.on('exit', () => fs.writeFileSync(${JSON.stringify(elapsed)}, String(waited)));
+    `);
+    const { status, stdout, stderr, error } = spawnSync(process.execPath, [
+      '--require', hook, requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--no-proxy',
+      '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
+    if (error) throw error;
+    return { status, output: stdout + stderr, waited: Number(await fs.readFile(elapsed, 'utf8')) };
+  }
+
+  it('waits for a background check and saves the manifest after the lock is released', async () => {
+    const releaseAfterMs = DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_POLL_MS;
+    const { status, output, waited } = await initWithHeldUpdateLock(releaseAfterMs);
+
+    expect(status, output).toBe(0);
+    expect(waited).toBe(releaseAfterMs);
+    expect(output.match(/Waiting for a background check to finish$/gm) ?? [], output).toHaveLength(1);
+    expect(JSON.parse(await fs.readFile(path.join(machineDir, 'manifest.json'), 'utf8'))).toMatchObject({
+      plugins: expect.arrayContaining(['devflow-implement']), features: { proxy: false },
+    });
+  });
+
+  it('reports the existing failure after the full wait if the update lock stays busy', async () => {
+    const { status, output, waited } = await initWithHeldUpdateLock(null);
+
+    expect(waited).toBe(DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_WAIT_MS);
+    expect(status).toBe(1);
+    expect(output.match(/Waiting for a background check to finish$/gm) ?? [], output).toHaveLength(1);
+    expect(output).toContain('another devflow proxy update is running');
+    expect(output).toContain('Devflow installed files. Run `devflow init` again to finish.');
+    await expect(fs.stat(path.join(machineDir, 'manifest.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 
   it('keeps routing enabled without a Codex sign-in and writes private proxy state', async () => {
     const server = createServer(socket => socket.once('data', () => {
