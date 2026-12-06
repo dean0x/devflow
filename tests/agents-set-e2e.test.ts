@@ -13,6 +13,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:net';
+import { EventEmitter, once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { getPackageRoot } from '../src/core/paths.js';
 import { promises as fs, rmdirSync, unlinkSync } from 'node:fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -21,7 +26,13 @@ import { PROXY_LOCK_POLL_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-up
 import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
 import { stripAnsi } from '../src/hud/colors.js';
 
-const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
+const { spawn, identify, trustedEntries } = vi.hoisted(() => ({ spawn: vi.fn(), identify: vi.fn(), trustedEntries: vi.fn() }));
+vi.mock('../src/core/relay-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/core/relay-identity.js')>(), verifyRelayIdentity: identify,
+}));
+vi.mock('../src/core/proxy-state.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/core/proxy-state.js')>(), recordTrustedEntries: trustedEntries,
+}));
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(),
   spawn,
@@ -53,6 +64,9 @@ describe('devflow agents (in process, temp HOME)', () => {
     process.env.HOME = home;
     process.env.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
     process.exitCode = undefined;
+    spawn.mockReset();
+    identify.mockReset().mockResolvedValue({ ok: false, error: 'absent' });
+    trustedEntries.mockReset().mockReturnValue({ nodePath: null, cliPath: null });
   });
 
   afterEach(async () => {
@@ -118,6 +132,214 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.exitCode).toBe(1);
       expect(result.out).toContain('inherit');
       expect(await fs.readFile(mappingFile, 'utf-8')).toBe(before);
+    });
+  });
+
+  describe('named fallbacks', () => {
+    const primary = 'claude-sonnet-5-5';
+    const rule = { primary: 'anthropic', claudeModel: primary, fallbacks: [{ target: 'codex:sol' }] };
+    const source = `devflow-sonnet-5-5-${createHash('sha256').update(JSON.stringify(rule)).digest('hex').slice(0, 8)}`;
+    const routingFile = () => path.join(devflowDir, 'proxy-routing.json');
+    const proxyFile = () => path.join(devflowDir, 'proxy.json');
+    const saved = { version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'], triggers: ['limit', 'overload'] } } };
+
+    async function enable(): Promise<number> {
+      const socket = createServer();
+      socket.listen(0, '127.0.0.1');
+      const listening = once(socket, 'listening');
+      try {
+        await listening;
+        const address = socket.address();
+        if (address === null || typeof address === 'string') throw new Error('Expected a local port');
+        expect(address.port).not.toBe(4141);
+        await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: address.port }));
+        return address.port;
+      } finally {
+        await new Promise<void>(resolve => socket.close(() => resolve()));
+      }
+    }
+
+    async function cache() {
+      const dir = modelCacheDir(devflowDir);
+      await fs.mkdir(dir, { recursive: true });
+      const put = (name: string, data: unknown) => fs.writeFile(path.join(dir, `${name}-test.json`), JSON.stringify({
+        data: JSON.stringify(data), timestamp: Date.now(), ttl: MAX_TTL_MS,
+      }));
+      await put('external-models-v1', { schemaVersion: 1, kind: 'models', models: [
+        { id: 'gpt-test', provider: 'codex', aliases: [{ name: 'sol' }], routable: true, retired: false },
+        { id: 'kimi-test', provider: 'kimi', aliases: [{ name: 'k-test' }], routable: true, retired: false },
+        { id: 'gemini-test', provider: 'gemini', routable: true, retired: false },
+      ], cursor: { qualifier: 'cursor:', basePool: ['cursor-test'] } });
+      await put('claude-models-v1', { schemaVersion: 2, kind: 'models', client: 'codex', models: [
+        { id: primary, provider: 'claude', registered: true, aliases: ['sonnet'] },
+        { id: 'claude-opus-test', provider: 'claude', registered: true, aliases: ['opus'] },
+      ] });
+    }
+
+    it('saves ordered targets with the shipped primary and prints the three facts', async () => {
+      await cache();
+      await fs.writeFile(path.join(installDir, 'code.md'), '---\nname: Code\nmodel: sonnet\n---\n');
+      const result = await run('--set', 'code', '--fallback', 'sol,k-test');
+      expect(result.exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { fallback: ['sol', 'k-test'] } } });
+      expect(await fs.readFile(path.join(installDir, 'code.md'), 'utf8')).toMatch(/^model: sonnet$/m);
+      expect(result.out).toContain('The fallback provider receives the full request.');
+      expect(result.out).toContain('Overload and server_error make a fallback more frequent.');
+      expect(result.out).toContain('A clear stops the fallback for new sessions.');
+      expect(result.out).toContain('The fallback turns on when the proxy is on.');
+      expect(result.out).toContain('kimi login');
+      expect(result.out).not.toMatch(/subswitch|restart|paid/i);
+      expect(identify).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it.each(['opus', primary])('stores the typed Claude primary %s with the fallback', async model => {
+      await cache();
+      expect((await run('--set', 'code', '--model', model, '--fallback', 'sol')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model, fallback: ['sol'] } } });
+    });
+
+    it.each([
+      ['empty list', ['--fallback', ''], 'bare model names'],
+      ['empty item', ['--fallback', 'sol,'], 'bare model names'],
+      ['four targets', ['--fallback', 'a,b,c,d'], '1 to 3'],
+      ['repeated target', ['--fallback', 'sol,sol'], 'only once'],
+      ['alias and ID', ['--fallback', 'sol,gpt-test'], 'only once'],
+      ['qualified target', ['--fallback', 'codex:sol'], 'bare model names'],
+      ['Cursor', ['--fallback', 'cursor-test'], 'cannot use Cursor as a fallback. Available providers: Codex, Kimi.'],
+      ['Gemini', ['--fallback', 'gemini-test'], 'cannot use Gemini as a fallback. Available providers: Codex, Kimi.'],
+      ['Together', ['--fallback', 'together-test'], 'is not available.'],
+      ['clear with triggers', ['--fallback', 'default', '--triggers', 'limit'], 'clear'],
+      ['external primary', ['--model', 'gpt-test'], '--fallback default'],
+      ['inherited primary', ['--model', 'inherit'], 'Claude model'],
+      ['no limit', ['--triggers', 'overload'], 'Set limit'],
+      ['repeated trigger', ['--triggers', 'limit,limit'], 'Set limit'],
+      ['unknown trigger', ['--triggers', 'limit,other'], 'Set limit'],
+    ] as const)('refuses %s without a mapping write', async (_name, args, message) => {
+      await cache();
+      const bytes = JSON.stringify(saved) + '\n';
+      await fs.writeFile(mappingFile, bytes);
+      const result = await run('--set', 'code', ...args);
+      expect(result.exitCode).toBe(1);
+      expect(result.out).toContain(message);
+      expect(result.out).not.toMatch(/subswitch|restart|paid/i);
+      expect(await fs.readFile(mappingFile, 'utf8')).toBe(bytes);
+    });
+
+    it.each([['code', '--triggers'], ['memory', '--triggers'], ['memory', '--fallback']])(
+      'refuses %s %s without a mapping', async (agent, option) => {
+        const result = await run('--set', agent, option, option === '--fallback' ? 'sol' : 'limit');
+        expect(result.exitCode).toBe(1);
+        expect(existsSync(mappingFile)).toBe(false);
+      },
+    );
+
+    it.each(['gemini-test', 'cursor-test', 'together-test'])('saves %s without a provider check on cold catalogs', async target => {
+      const result = await run('--set', 'code', '--model', primary, '--fallback', target);
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out).toContain('Fallback catalog unavailable.');
+      expect(result.out).toContain('Claude catalog unavailable.');
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('keeps a fallback on model default and effort edits, and clears triggers separately', async () => {
+      await fs.writeFile(mappingFile, JSON.stringify(saved));
+      expect((await run('--set', 'code', '--model', 'default')).exitCode).toBeUndefined();
+      expect((await run('--set', 'code', '--effort', 'high')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { fallback: ['sol'], triggers: ['limit', 'overload'], effort: 'high' } } });
+      expect((await run('--set', 'code', '--triggers', 'default')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { fallback: ['sol'], effort: 'high' } } });
+    });
+
+    it('clears a fallback and triggers in the same edit as an external primary', async () => {
+      await fs.writeFile(mappingFile, JSON.stringify(saved));
+      expect((await run('--set', 'code', '--model', 'gpt-test', '--fallback', 'default')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'gpt-test' } } });
+    });
+
+    it('reports the count and refuses a seventeenth rule before any write', async () => {
+      await cache();
+      const routing = JSON.stringify({ modelRedirects: Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`user-${i}`, {}])) });
+      const before = JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } });
+      await fs.writeFile(mappingFile, before);
+      await fs.writeFile(routingFile(), routing, { mode: 0o600 });
+      expect((await run('--set', 'review', '--model', primary, '--fallback', 'sol')).exitCode).toBeUndefined();
+      const shared = await fs.readFile(mappingFile, 'utf8');
+      const rejected = await run('--set', 'review', '--model', 'opus');
+      expect(rejected.exitCode).toBe(1);
+      expect(rejected.out).toMatch(/17.*16/);
+      expect(await fs.readFile(mappingFile, 'utf8')).toBe(shared);
+      expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
+    });
+
+    it('lists file and cache states without a health request', async () => {
+      await cache();
+      const noFallback = (await run('--list')).out;
+      expect(noFallback).not.toContain('Fallbacks');
+      await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } }));
+      expect((await run('--list')).out).toContain('sol — proxy off');
+      await enable();
+      expect((await run('--list')).out).toContain('sol — saved');
+      await fs.writeFile(routingFile(), JSON.stringify({ modelRedirects: { [source]: rule } }), { mode: 0o600 });
+      expect((await run('--list')).out).toContain('sol — configured');
+      await fs.writeFile(routingFile(), JSON.stringify({ modelRedirects: { [source]: { ...rule, enabled: false } } }));
+      expect((await run('--list')).out).toContain('sol — retired');
+      await fs.writeFile(mappingFile, JSON.stringify({ ...saved, agents: { code: { fallback: ['gemini-test'], triggers: ['limit', 'overload'] } } }));
+      expect((await run('--list')).out).toContain('gemini-test (triggers: limit,overload) — dropped:');
+      expect(identify).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('reapplies only the matching live rule and leaves the routing file intact on clear', async () => {
+      const port = await enable();
+      await cache();
+      const routing = JSON.stringify({ modelRedirects: { [source]: rule, opus: { target: 'user-route' } } });
+      await fs.writeFile(routingFile(), routing, { mode: 0o600 });
+      const agentFile = path.join(installDir, 'code.md');
+      await fs.writeFile(agentFile, '---\nname: Code\nmodel: sonnet\n---\n');
+      identify.mockResolvedValue({ ok: true, value: { relayClass: 'capable', nonce: 'a'.repeat(32), health: {
+        modelRedirects: [{ source, claudeModel: primary, kind: 'primary', enabled: true }],
+      } } });
+      expect((await run('--set', 'code', '--model', 'sonnet', '--fallback', 'sol')).exitCode).toBeUndefined();
+      expect(identify).toHaveBeenCalledTimes(1);
+      expect(identify.mock.calls[0]?.[0]).toBe(port);
+      expect(await fs.readFile(agentFile, 'utf8')).toContain(`model: ${source}\n`);
+      expect((await run('--set', 'code', '--fallback', 'default')).exitCode).toBeUndefined();
+      expect(await fs.readFile(agentFile, 'utf8')).toMatch(/^model: sonnet$/m);
+      expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
+    });
+
+    it('launches one unthrottled refresh after set and reset, not after a no-op or effort edit', async () => {
+      await enable();
+      await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+        schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, providers: [],
+      }), { mode: 0o600 });
+      const cli = path.join(getPackageRoot(), 'dist', 'cli.js');
+      trustedEntries.mockReturnValue({ nodePath: process.execPath, cliPath: cli });
+      const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+      spawn.mockImplementation(() => {
+        expect(existsSync(path.join(devflowDir, PROXY_UPDATE_LOCK_NAME))).toBe(false);
+        return child;
+      });
+      const result = await run('--set', 'code', '--fallback', 'sol');
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out).toContain('Saved. Devflow turns the fallback on in the background. Check with `devflow agents --list`.');
+      expect((await run('--set', 'code', '--fallback', 'sol')).exitCode).toBeUndefined();
+      expect((await run('--set', 'code', '--effort', 'high')).exitCode).toBeUndefined();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      const [exe, args, opts] = spawn.mock.calls[0] ?? [];
+      expect(exe).toBe(process.execPath);
+      expect(args).toEqual([cli, 'proxy', '--refresh-state', '--claude-config-dir', path.join(home, '.claude')]);
+      expect(opts).toMatchObject({ cwd: devflowDir, stdio: 'ignore', detached: true, env: { HOME: home } });
+      expect(opts.env).not.toHaveProperty('NODE_OPTIONS');
+      child.emit('error', new Error('inert test child'));
+      const routing = '{"modelRedirects":{"opus":{"target":"user-route"}}}\n';
+      await fs.writeFile(routingFile(), routing, { mode: 0o600 });
+      expect((await run('--reset', '--yes')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: {} });
+      expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(child.unref).toHaveBeenCalledTimes(2);
     });
   });
 

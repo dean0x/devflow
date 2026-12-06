@@ -366,8 +366,8 @@ export function inspectRoutingBase(base: OwnFileRead): Result<{
 }
 
 /** Read the redirect value from the same bounded reader used for writes. */
-export function readRoutingRules(devflowDir: string): Result<unknown, HotWriteError> {
-  const parsed = decodeRoutingBase(readRoutingBase(devflowDir));
+export function readRoutingRules(devflowDir: string, base = readRoutingBase(devflowDir)): Result<unknown, HotWriteError> {
+  const parsed = decodeRoutingBase(base);
   if (!parsed.ok) return parsed;
   const config = parsed.value.config;
   return Ok(Object.hasOwn(config, 'modelRedirects') ? config.modelRedirects : undefined);

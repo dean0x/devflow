@@ -166,12 +166,17 @@ describe('validateSetArgs', () => {
     }
   });
 
-  it('rejects when neither model nor effort is provided', () => {
-    const result = validateSetArgs({});
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain('model');
-    }
+  it('names all four options when no edit is given', () => {
+    expect(validateSetArgs({})).toEqual({
+      ok: false, error: 'Specify at least one of --model, --effort, --fallback or --triggers',
+    });
+  });
+
+  it('offers per-agent fallback options but no main-session option', () => {
+    const help = agentsCommand.helpInformation();
+    expect(help).toContain('--fallback <models>');
+    expect(help).toContain('--triggers <triggers>');
+    expect(help).not.toMatch(/--(?:allow-paid|main-session|redirect|source)|subswitch|restart/i);
   });
 
   it('accepts all claude aliases', () => {
@@ -501,6 +506,32 @@ describe('agents TUI saves and provider view', () => {
     expect(result.exitCode).toBeUndefined();
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'kimi-test' } } });
     expect(await fs.readFile(agentFile(), 'utf-8')).toMatch(/^model: sonnet$/m);
+  });
+
+  it.each(['kimi-test', 'opus', 'default'])('updates the fallback fields on a TUI model edit to %s', async model => {
+    await signIn('signed_in');
+    const savedFallback = { fallback: ['k-test'], triggers: ['limit', 'overload'] };
+    const untouched = { model: 'opus', ...savedFallback };
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', ...savedFallback }, review: untouched } }));
+    const result = await runTui(async state => ({ action: 'save', state: { ...state,
+      rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: model } : row) },
+    }));
+    const newCode = model === 'kimi-test' ? { model } : { ...(model === 'default' ? {} : { model }), ...savedFallback };
+    expect(result.exitCode).toBeUndefined();
+    expect(result.out.includes('Cleared the fallback for code.')).toBe(model === 'kimi-test');
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8'))).toEqual({ version: 1, agents: { code: newCode, review: untouched } });
+    expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
+  });
+
+  it('skips a TUI row if only its fallback changed after the editor opened', async () => {
+    const latest = { version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] }, review: { model: 'opus' } } };
+    const result = await runTui(async state => {
+      await fs.writeFile(mappingFile(), JSON.stringify(latest));
+      return { action: 'save', state: { ...state,
+        rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) } };
+    });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8'))).toEqual(latest);
   });
 
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {

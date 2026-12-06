@@ -21,6 +21,16 @@
  */
 
 import { promises as fs } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries } from '../../core/proxy-state.js';
+import { verifyRelayIdentity } from '../../core/relay-identity.js';
+import { launchProviderRefresh } from '../../provider-session-start.js';
+import {
+  countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
+  gateNamedSources, MAX_ROUTING_RULES, parseFallbackList, parseLiveRedirectSources, parseTriggers,
+  validateFallbackPrimary, validateFallbackTargets,
+  type DeriveFallbackRulesInput, type FallbackRuleState, type FallbackTrigger,
+} from '../../core/fallback-rules.js';
 import { Command, Option } from 'commander';
 import * as path from 'path';
 import * as p from '@clack/prompts';
@@ -39,6 +49,7 @@ import {
   type ReapplyResult,
   loadShippedAgentDefaults,
   readInstalledAgentNames,
+  readInstalledFallbackSources,
   validateWorkerValue,
   type AgentMappingFile,
   type AgentMapping,
@@ -86,7 +97,9 @@ import {
 import { stripAnsi } from '../../hud/colors.js';
 import {
   discoverExternalModels,
+  getClaudeModelsCached,
   getExternalModelsCached,
+  type ClaudeFallbackCatalog,
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
@@ -113,6 +126,54 @@ function Err<E>(error: E): Result<never, E> {
 export interface SetArgs {
   model?: string;
   effort?: string;
+  fallback?: string;
+  triggers?: string;
+}
+
+type ParsedSetArgs = Pick<SetArgs, 'model' | 'effort'> & {
+  fallback?: readonly string[] | 'default';
+  triggers?: readonly FallbackTrigger[] | 'default';
+  warnings?: readonly string[];
+};
+
+interface FallbackSetContext {
+  readonly entry?: AgentMapping;
+  readonly shippedModel?: string;
+  readonly claudeCatalog: ClaudeFallbackCatalog;
+  readonly view: ReaderView;
+}
+
+/** D-FALLBACK-SAVE: Parse only the edited fields. Keep independent model and effort edits. */
+function parseSetFallback(args: SetArgs, context: FallbackSetContext | undefined, catalog: ExternalModelCatalog): Result<ParsedSetArgs> {
+  const { model, effort, fallback, triggers } = args;
+  const patch: ParsedSetArgs = { model, effort };
+  if (fallback === 'default') {
+    if (triggers !== undefined) return Err('Do not set --triggers when you clear the fallback.');
+    return Ok({ ...patch, fallback });
+  }
+  const saved = context?.entry?.fallback;
+  if (triggers !== undefined && fallback === undefined && saved === undefined) return Err('Set a fallback before you set --triggers.');
+  if (fallback === undefined && (saved === undefined || (model === undefined && triggers === undefined))) return Ok(patch);
+  const primary = model === 'default' ? context?.shippedModel : model ?? context?.entry?.model ?? context?.shippedModel;
+  if (model !== undefined && isDormantExternalModel(model, false)) return Err('Set a Claude model or clear the fallback with --fallback default.');
+  const check = validateFallbackPrimary(primary, context?.claudeCatalog ?? { known: false });
+  if (!check.ok) return check;
+  const warnings = [...check.value.warnings];
+  if (fallback !== undefined) {
+    const names = parseFallbackList(fallback);
+    if (!names.ok) return names;
+    const targets = validateFallbackTargets(names.value, catalog, context?.view);
+    if (!targets.ok) return targets;
+    warnings.push(...targets.value.warnings);
+    patch.fallback = names.value;
+  }
+  if (triggers === 'default') patch.triggers = triggers;
+  else if (triggers !== undefined) {
+    const parsed = parseTriggers(triggers);
+    if (!parsed.ok) return parsed;
+    patch.triggers = parsed.value;
+  }
+  return Ok({ ...patch, warnings });
 }
 
 const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with an alphanumeric character ' +
@@ -158,16 +219,20 @@ export function validateSetArgs(
   args: SetArgs,
   catalog: ExternalModelCatalog = { known: false },
   agentName?: string,
-): Result<SetArgs> {
-  const { model, effort } = args;
-
-  if (model === undefined && effort === undefined) {
-    return Err('Specify at least one of --model or --effort');
+  fallbackContext?: FallbackSetContext,
+): Result<ParsedSetArgs> {
+  const { model, effort, fallback, triggers } = args;
+  if (model === undefined && effort === undefined && fallback === undefined && triggers === undefined) {
+    return Err('Specify at least one of --model, --effort, --fallback or --triggers');
   }
 
   const worker = agentName !== undefined && isWorkerAgent(agentName);
+  if (worker && (fallback !== undefined || triggers !== undefined)) return Err('The memory worker does not support fallbacks or triggers.');
+  const parsed = parseSetFallback(args, fallbackContext, catalog);
+  if (!parsed.ok) return parsed;
 
-  if (model !== undefined) {
+  const primaryChecked = parsed.value.warnings !== undefined;
+  if (model !== undefined && !primaryChecked) {
     if (worker && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
     const check = worker ? validateWorkerValue('model', model) : validateAgentSetModel(model, catalog);
     if (!check.ok) return Err(check.error);
@@ -187,7 +252,7 @@ export function validateSetArgs(
     }
   }
 
-  return Ok(args);
+  return parsed;
 }
 
 type ReaderView = Awaited<ReturnType<typeof readProviderView>>;
@@ -242,7 +307,7 @@ function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (
 export function applySetMapping(
   mapping: AgentMappingFile,
   agentName: string,
-  args: SetArgs,
+  args: ParsedSetArgs,
 ): AgentMappingFile {
   const existing: AgentMapping = { ...mapping.agents[agentName] };
 
@@ -264,13 +329,14 @@ export function applySetMapping(
     }
   }
 
-  return {
-    version: 1,
-    agents: {
-      ...mapping.agents,
-      [agentName]: existing,
-    },
-  };
+  if (args.fallback === 'default') {
+    delete existing.fallback;
+    delete existing.triggers;
+  } else if (args.fallback !== undefined) existing.fallback = args.fallback;
+  if (args.triggers === 'default') delete existing.triggers;
+  else if (args.triggers !== undefined) existing.triggers = args.triggers;
+
+  return { version: 1, agents: { ...mapping.agents, [agentName]: existing } };
 }
 
 // ---------------------------------------------------------------------------
@@ -287,6 +353,9 @@ export interface ListRow {
   /** The effort the shipped source carries, if any; shown as `default (<effort>)` when `effort` is 'default'. */
   shippedEffort?: EffortLevel;
   state: AgentState;
+  fallback?: readonly string[];
+  triggers?: readonly FallbackTrigger[];
+  fallbackState?: FallbackRuleState;
 }
 
 export interface BuildListRowsInput {
@@ -296,6 +365,7 @@ export interface BuildListRowsInput {
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>;
   proxyEnabled: boolean;
   providerUsable?: (model: string) => boolean;
+  fallbackStates?: ReadonlyMap<string, FallbackRuleState>;
 }
 
 /**
@@ -319,7 +389,10 @@ export async function buildListRows(
     const installed = installedNames.has(name);
     // inRegistry is always true here — agentNames comes from the registry.
     const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true });
-    return { name, defaultModel, configured, effort, shippedEffort, state };
+    return { name, defaultModel, configured, effort, shippedEffort, state,
+      ...(entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
+        fallbackState: input.fallbackStates?.get(name) ?? { kind: proxyEnabled ? 'saved' : 'proxy off' } }),
+    };
   });
 
   return rows;
@@ -450,6 +523,13 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     `${installed}/${agentRows.length} installed · ${configured} configured · proxy: ${proxyLabel}`
   );
 
+  const fallbacks = rows.flatMap(({ name, fallback, triggers, fallbackState }) => {
+    if (fallback === undefined || fallbackState === undefined) return [];
+    const triggerText = triggers === undefined ? '' : ` (triggers: ${triggers.join(',')})`;
+    const state = fallbackState.kind === 'dropped' ? `dropped: ${fallbackState.reason}` : fallbackState.kind;
+    return [`${stripAnsi(name)}: ${fallback.join(',')}${triggerText} — ${state}`];
+  });
+  if (fallbacks.length > 0) lines.push('', 'Fallbacks', ...fallbacks);
   return lines.join('\n');
 }
 
@@ -582,9 +662,10 @@ export function mergeTuiRowsIntoMapping(
   rows: readonly AgentRow[],
   snapshot: AgentMappingFile,
   current: AgentMappingFile,
-): { mapping: AgentMappingFile; conflicts: string[] } {
+): { mapping: AgentMappingFile; conflicts: string[]; clearedFallbacks: string[] } {
   const newAgents: Record<string, AgentMapping> = { ...current.agents };
   const conflicts: string[] = [];
+  const clearedFallbacks: string[] = [];
   let changed = false;
 
   for (const row of rows) {
@@ -594,7 +675,7 @@ export function mergeTuiRowsIntoMapping(
 
     const base = snapshot.agents[row.name];
     const live = current.agents[row.name];
-    if (base?.model !== live?.model || base?.effort !== live?.effort) {
+    if (!isDeepStrictEqual(base, live)) {
       conflicts.push(row.name);
       continue;
     }
@@ -607,6 +688,12 @@ export function mergeTuiRowsIntoMapping(
         delete entry.model;
       } else {
         entry.model = persistedModel;
+      }
+      /** D-FALLBACK-TUI: Only an edited external primary clears the fallback fields. */
+      if (entry.fallback !== undefined && isDormantExternalModel(entry.model, false)) {
+        delete entry.fallback;
+        delete entry.triggers;
+        clearedFallbacks.push(row.name);
       }
     }
     if (effortDirty) {
@@ -626,7 +713,38 @@ export function mergeTuiRowsIntoMapping(
     }
   }
 
-  return { mapping: changed ? { version: 1, agents: newAgents } : current, conflicts };
+  return { mapping: changed ? { version: 1, agents: newAgents } : current, conflicts, clearedFallbacks };
+}
+
+function hasAgentFallback(mapping: AgentMappingFile, names: readonly string[]): boolean {
+  return names.some(name => mapping.agents[name]?.fallback !== undefined);
+}
+
+type FallbackContext = Pick<DeriveFallbackRulesInput, 'agentNames' | 'shippedDefaults' | 'claudeCatalog'>;
+
+/** D-FALLBACK-SAVE: Use the same bounded routing snapshot for capacity, collisions and reapply. */
+function readFallbackRouting(devflowDir: string, installDir: string) {
+  const base = readRoutingBase(devflowDir);
+  const rules = readRoutingRules(devflowDir, base);
+  const redirects = rules.ok && typeof rules.value === 'object' && rules.value !== null && !Array.isArray(rules.value)
+    ? Object.fromEntries(Object.entries(rules.value)) as Readonly<Record<string, unknown>> : {};
+  const ownedNames = new Set(Object.keys(redirects).filter(name => name.startsWith(FALLBACK_SOURCE_PREFIX)));
+  const routing = inspectRoutingBase(base);
+  return {
+    rules, redirects, ownedNames,
+    existingRedirects: rules.ok ? rules.value : null,
+    installedSources: ownedNames.size === 0 ? ownedNames : readInstalledFallbackSources(installDir, ownedNames),
+    proposedBlocks: routing.ok ? routing.value.enabled : new Set<never>(),
+    providerAliases: routing.ok ? routing.value.providerAliases : undefined,
+    codexIngressAliases: routing.ok ? routing.value.codexIngressAliases : undefined,
+    routes: routing.ok ? routing.value.routes : undefined,
+  };
+}
+
+function ruleDeriveInput(context: FallbackContext, mapping: AgentMappingFile, view: ReaderView,
+  externalCatalog: ExternalModelCatalog, routing: ReturnType<typeof readFallbackRouting>): DeriveFallbackRulesInput {
+  const providerModes = Object.fromEntries(Object.entries(view.providers).map(([id, row]) => [id, row.mode]));
+  return { ...context, ...routing, mapping: agentOnlyMapping(mapping), externalCatalog, providerModes };
 }
 
 interface AgentUpdate {
@@ -634,13 +752,21 @@ interface AgentUpdate {
   readonly mapping: AgentMappingFile;
   readonly view: ReaderView;
   readonly catalog: ExternalModelCatalog;
+  readonly agentNames: readonly string[];
+  readonly getFallbackContext: () => Promise<FallbackContext>;
+}
+
+interface SavedAgentUpdate {
+  readonly reapply: Result<ReapplyResult>;
+  readonly refresh: boolean;
 }
 
 const AGENT_UPDATE_BUSY = Symbol('agent update lock busy');
 type AgentUpdateResult<T> = Result<T, string | typeof AGENT_UPDATE_BUSY>;
 
 /** @D-AGENT-SAVE-LOCK Read the shared inputs only after the lock is held. */
-async function withAgentUpdate<T>(devflowDir: string, edit: (update: AgentUpdate) => Promise<Result<T>>): Promise<AgentUpdateResult<T>> {
+async function withAgentUpdate(devflowDir: string, claudeDir: string,
+  edit: (update: AgentUpdate) => Promise<Result<SavedAgentUpdate>>): Promise<AgentUpdateResult<ReapplyResult>> {
   try {
     await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
   } catch {
@@ -650,25 +776,83 @@ async function withAgentUpdate<T>(devflowDir: string, edit: (update: AgentUpdate
     const mapping = await readAgentMapping(devflowDir, { onWarning: p.log.warn });
     if (!mapping.ok) return Err(`Failed to read agent mapping: ${mapping.error}`);
     const view = await readProviderView(devflowDir);
-    const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
-    return edit({ handle, mapping: mapping.value, view, catalog });
+    const cacheDir = modelCacheDir(devflowDir);
+    const catalog = getExternalModelsCached(cacheDir);
+    const agentNames = getAllAgentNames();
+    let fallbackContext: Promise<FallbackContext> | undefined;
+    const getFallbackContext = () => fallbackContext ??= loadShippedAgentDefaults(undefined, { onWarning: p.log.warn })
+      .then(shippedDefaults => ({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) }));
+    return edit({ handle, mapping: mapping.value, view, catalog, agentNames, getFallbackContext });
   });
-  if (result.ok) return result.value;
-  return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
+  if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
+  if (!result.value.ok) return result.value;
+  if (result.value.value.refresh) {
+    /** D-FALLBACK-SAVE: The child takes its own lock and reads the latest data. Launch only after release. */
+    const { cliPath } = recordTrustedEntries();
+    if (cliPath !== null) {
+      try {
+        launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ });
+      } catch { /* A failed launch does not undo a save. */ }
+    }
+    p.log.info('Saved. Devflow turns the fallback on in the background. Check with `devflow agents --list`.');
+  }
+  return result.value.value.reapply;
 }
 
-async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile): Promise<Result<ReapplyResult>> {
-  const { handle, view, catalog } = update;
+/** D-FALLBACK-LIVE-GATE: A cache-only save can keep a name only with one fresh, bounded identity proof. */
+async function readSavedNamedSources(devflowDir: string, inputs: DeriveFallbackRulesInput,
+  redirects: Readonly<Record<string, unknown>>): Promise<ReadonlyMap<string, string> | undefined> {
+  const { agentSources } = deriveFallbackRules(inputs);
+  const candidates = new Map([...agentSources].filter(([, source]) => Object.hasOwn(redirects, source)));
+  if (candidates.size === 0) return undefined;
+  const proxy = await readProxyState(devflowDir);
+  if (!proxy.ok || !proxy.value.enabled) return undefined;
+  const { port } = proxy.value;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  const proof = await verifyRelayIdentity(port, undefined, 2_000);
+  if (!proof.ok || proof.value.nonce === undefined) return undefined;
+  return gateNamedSources({ agentSources: candidates, committedRules: redirects, relayClass: proof.value.relayClass,
+    live: parseLiveRedirectSources(proof.value.health) });
+}
+
+async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile,
+  admissionAgent?: string): Promise<Result<SavedAgentUpdate>> {
+  const { handle, view, catalog, agentNames } = update;
+  const proxyEnabled = view.phase !== 'disabled';
+  const hasFallback = hasAgentFallback(mapping, agentNames);
+  const context = hasFallback || hasAgentFallback(update.mapping, agentNames) ? await update.getFallbackContext() : undefined;
+  const changed = context === undefined ? [] : agentNames.filter(name => {
+    const { shippedDefaults, claudeCatalog } = context;
+    const shippedModel = shippedDefaults[name]?.model;
+    return !isDeepStrictEqual(fallbackRuleInput(update.mapping.agents[name], shippedModel, claudeCatalog),
+      fallbackRuleInput(mapping.agents[name], shippedModel, claudeCatalog));
+  });
+  let namedSources: ReadonlyMap<string, string> | undefined;
+  if (context !== undefined && hasFallback) {
+    const checkCap = admissionAgent !== undefined && changed.includes(admissionAgent) && mapping.agents[admissionAgent]?.fallback !== undefined;
+    if (checkCap || proxyEnabled) {
+      const routing = readFallbackRouting(handle.devflowDir, installDir);
+      const inputs = ruleDeriveInput(context, mapping, view, catalog, routing);
+      if (checkCap) {
+        if (!routing.rules.ok) return Err('Cannot read the routing rules to check the fallback limit.');
+        const count = countFallbackRuleSlots(inputs);
+        if (count > MAX_ROUTING_RULES) return Err(`This edit needs ${count} routing rules. The limit is ${MAX_ROUTING_RULES}.`);
+      }
+      if (proxyEnabled && routing.ownedNames.size > 0) namedSources = await readSavedNamedSources(handle.devflowDir, inputs, routing.redirects);
+    }
+  }
   if (mapping !== update.mapping) {
     const saved = await saveAgentMapping(handle.devflowDir, mapping, handle);
     if (!saved.ok) return Err(`Failed to save mapping: ${saved.error}`);
   }
   const result = await reapplyAgentMappingLocked(handle, {
-    devflowDir: handle.devflowDir, installDir, proxyEnabled: view.phase !== 'disabled', view, catalog, mapping,
+    devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, mapping, namedSources,
+    shippedDefaults: context?.shippedDefaults,
   });
   for (const warning of result.warnings) p.log.warn(warning);
-  if (result.failed.length > 0 || result.refusedFolders.length > 0) return Err('Devflow could not apply the saved mapping.');
-  return Ok(result);
+  const reapply = result.failed.length > 0 || result.refusedFolders.length > 0
+    ? Err('Devflow could not apply the saved mapping.') : Ok(result);
+  return Ok({ reapply, refresh: proxyEnabled && changed.length > 0 });
 }
 
 function reportUpdate(result: AgentUpdateResult<ReapplyResult>, reset = false): void {
@@ -689,13 +873,18 @@ function applyTuiSave(
   tuiState: AgentsViewState,
   snapshot: AgentMappingFile,
   devflowDir: string,
+  claudeDir: string,
   installDir: string,
 ): Promise<AgentUpdateResult<ReapplyResult>> {
-  return withAgentUpdate(devflowDir, async update => {
-    const { mapping, conflicts } = mergeTuiRowsIntoMapping(tuiState.rows, snapshot, update.mapping);
+  return withAgentUpdate(devflowDir, claudeDir, async update => {
+    const { mapping, conflicts, clearedFallbacks } = mergeTuiRowsIntoMapping(tuiState.rows, snapshot, update.mapping);
     for (const name of conflicts) p.log.warn(`${stripAnsi(name)} changed since the editor opened. Kept the current value.`);
     const result = await saveAndReapply(update, installDir, mapping);
-    if (result.ok && conflicts.length > 0) return Err('Devflow skipped conflicting rows.');
+    if (!result.ok) return result;
+    for (const name of clearedFallbacks) p.log.info(`Cleared the fallback for ${stripAnsi(name)}.`);
+    if (result.value.reapply.ok && conflicts.length > 0) {
+      return Ok({ ...result.value, reapply: Err('Devflow skipped conflicting rows.') });
+    }
     return result;
   });
 }
@@ -704,11 +893,9 @@ function applyTuiSave(
 // Command
 // ---------------------------------------------------------------------------
 
-interface AgentsOptions {
+interface AgentsOptions extends SetArgs {
   list?: boolean;
   set?: string;
-  model?: string;
-  effort?: string;
   reset?: boolean;
   yes?: boolean;
 }
@@ -718,7 +905,9 @@ export const agentsCommand = new Command('agents')
     'Manage per-agent model/effort assignments for external model routing'
   )
   .option('--list', 'List all agents with their current configuration')
-  .option('--set <agent>', 'Set model/effort for a specific agent')
+  .option('--set <agent>', 'Set options for a specific agent')
+  .option('--fallback <models>', 'Set 1 to 3 bare fallback models, or default to clear (use with --set)')
+  .option('--triggers <triggers>', 'Set limit, overload or server_error, or default to clear (use with --set)')
   .option('--model <model>', 'Model to assign (use with --set)')
   .addOption(new Option('--allow-paid').hideHelp())
   .option(
@@ -754,7 +943,7 @@ export const agentsCommand = new Command('agents')
       } else {
         const answer = await p.confirm({
           message:
-            'Reset all agent model/effort customisations to shipped defaults?',
+            'Reset all agent options to the shipped defaults?',
           initialValue: false,
         });
         if (p.isCancel(answer)) {
@@ -769,7 +958,7 @@ export const agentsCommand = new Command('agents')
         return;
       }
 
-      const result = await withAgentUpdate(devflowDir, update => saveAndReapply(update, installDir, { version: 1, agents: {} }));
+      const result = await withAgentUpdate(devflowDir, claudeDir, update => saveAndReapply(update, installDir, { version: 1, agents: {} }));
       reportUpdate(result, true);
       return;
     }
@@ -785,23 +974,37 @@ export const agentsCommand = new Command('agents')
         agentName = canonical;
       }
 
-      const result = await withAgentUpdate(devflowDir, async update => {
+      const result = await withAgentUpdate(devflowDir, claudeDir, async update => {
         const { mapping, catalog, view } = update;
-        const allKnown = new Set([...getAllAgentNames(), ...Object.keys(WORKER_AGENTS), ...Object.keys(mapping.agents)]);
+        const allKnown = new Set([...update.agentNames, ...Object.keys(WORKER_AGENTS), ...Object.keys(mapping.agents)]);
         if (!allKnown.has(agentName)) {
           return Err(`Unknown agent "${stripAnsi(agentName)}". Valid: ${[...allKnown].sort().join(', ')}`);
         }
-        const validation = validateSetArgs({ model: options.model, effort: options.effort }, catalog, agentName);
+        const entry = mapping.agents[agentName];
+        const fallback = !isWorkerAgent(agentName) && (options.fallback !== undefined && options.fallback !== 'default' || entry?.fallback !== undefined)
+          ? await update.getFallbackContext() : undefined;
+        const validation = validateSetArgs(options, catalog, agentName, fallback === undefined ? undefined : {
+          entry, shippedModel: fallback.shippedDefaults[agentName]?.model, claudeCatalog: fallback.claudeCatalog, view,
+        });
         if (!validation.ok) return validation;
 
-        const saved = await saveAndReapply(update, installDir, applySetMapping(mapping, agentName, validation.value));
-        const { model } = validation.value;
-        if (saved.ok && model !== undefined && !isWorkerAgent(agentName)) {
+        const saved = await saveAndReapply(update, installDir, applySetMapping(mapping, agentName, validation.value), agentName);
+        if (!saved.ok) return saved;
+        const { model, warnings } = validation.value;
+        for (const warning of warnings ?? []) p.log.warn(warning);
+        if (model !== undefined && !isWorkerAgent(agentName)) {
           for (const warning of buildSetWarnings(model, catalog, view)) p.log.warn(warning);
           /** @D-CURSOR-POOL-MARK A fresh known pool reports membership. It cannot block a save. */
           if (catalog.known && catalog.source === 'cache' && catalog.cursorPool !== null && isPaidModelName(model, catalog.cursorPool)) {
             p.log.info('Outside the cached Cursor base pool.');
           }
+        }
+        /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */
+        if (options.fallback !== undefined) {
+          p.log.info('The fallback provider receives the full request.');
+          p.log.info('Overload and server_error make a fallback more frequent.');
+          p.log.info('A clear stops the fallback for new sessions.');
+          if (options.fallback !== 'default' && view.phase === 'disabled') p.log.info('The fallback turns on when the proxy is on.');
         }
         return saved;
       });
@@ -826,8 +1029,11 @@ export const agentsCommand = new Command('agents')
 
     if (options.list || !isInteractive) {
       const catalog = getExternalModelsCached(cacheDir);
+      const fallbackStates = proxyEnabled && hasAgentFallback(mapping, agentNames)
+        ? describeFallbackRules(ruleDeriveInput({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) },
+          mapping, view, catalog, readFallbackRouting(devflowDir, installDir))) : undefined;
       const rows = await buildListRows({
-        agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
+        agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog), fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
       if (options.list) return;
@@ -911,7 +1117,7 @@ export const agentsCommand = new Command('agents')
       return;
     }
 
-    const saved = await applyTuiSave(result.state, mapping, devflowDir, installDir);
+    const saved = await applyTuiSave(result.state, mapping, devflowDir, claudeDir, installDir);
     if (saved.ok || saved.error !== AGENT_UPDATE_BUSY) {
       reportUpdate(saved);
       return;
@@ -923,7 +1129,7 @@ export const agentsCommand = new Command('agents')
       return;
     }
 
-    const retried = await applyTuiSave(result.state, mapping, devflowDir, installDir);
+    const retried = await applyTuiSave(result.state, mapping, devflowDir, claudeDir, installDir);
     reportUpdate(!retried.ok && retried.error === AGENT_UPDATE_BUSY
       ? Err('The update lock is still busy. Edits were not saved.')
       : retried);

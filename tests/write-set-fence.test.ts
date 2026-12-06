@@ -368,7 +368,17 @@ export const FENCE_ROWS: readonly FenceRow[] = [
     args: ['agents', '--set', 'code', '--model', 'sonnet'], allow: [AGENT_MODELS], mustWrite: true,
     seed: sb => seedFile(sb, '.devflow/proxy-routing.json', '{"authFallbacks":{"cursor:sample":"sonnet"},"hints":{"notEnabled":"Example."}}\n'),
   },
-  { args: ['agents', '--reset', '--yes'], allow: [AGENT_MODELS], mustWrite: true },
+  {
+    args: ['agents', '--set', 'code', '--fallback', 'sol'], allow: [AGENT_MODELS], mustWrite: true,
+    seed: sb => seedFile(sb, '.devflow/proxy-routing.json', '{"modelRedirects":{"opus":{"target":"user-route"}}}\n'),
+  },
+  {
+    args: ['agents', '--reset', '--yes'], allow: [AGENT_MODELS], mustWrite: true,
+    seed: sb => {
+      seedFile(sb, '.devflow/agent-models.json', '{"version":1,"agents":{"code":{"fallback":["sol"]}}}\n')
+      seedFile(sb, '.devflow/proxy-routing.json', '{"modelRedirects":{"opus":{"target":"user-route"}}}\n')
+    },
+  },
   { args: ['agents', '--list'], allow: NONE, mustWrite: false },
 
   // The tree diff counts files that remain after the command, not its lock or doctor marker.

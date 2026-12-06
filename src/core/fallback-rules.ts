@@ -124,10 +124,14 @@ function resolveTargets(names: readonly string[], catalog: ExternalModelCatalog)
   const targets: ResolvedTarget[] = [];
   for (const name of checked.value) {
     const provider = providerOfName(catalog, name);
-    const id = catalog.aliasToId.get(name);
-    if (provider === null || id === undefined) return err(`Fallback model ${name} is not available.`);
+    if (provider === null) {
+      const reason = catalog.cursorPool?.includes(name) === true ? capabilityError('cursor') : undefined;
+      return err(reason ?? `Fallback model ${name} is not available.`);
+    }
     const reason = capabilityError(provider);
     if (reason !== undefined) return err(reason);
+    const id = catalog.aliasToId.get(name);
+    if (id === undefined) return err(`Fallback model ${name} is not available.`);
     const canonical = `${provider}:${id}`;
     if (seen.has(canonical)) return err('Use each fallback model only once, also when it has an alias.');
     seen.add(canonical);
@@ -226,19 +230,40 @@ function targetIsEligible(input: DeriveFallbackRulesInput, provider: RoutingProv
   return (mode === 'on' || mode === 'auto') && (activation === 'always' || input.proposedBlocks.has(provider));
 }
 
-function deriveBody(input: DeriveFallbackRulesInput, model: string | undefined, names: readonly string[],
-  triggers: readonly FallbackTrigger[] | undefined): Result<RuleBody> {
+const CATALOGS_UNAVAILABLE = 'Fallback requires both model catalogs.';
+
+type FallbackEntry = DeriveFallbackRulesInput['mapping'][string];
+type FallbackInput = readonly [string | undefined, readonly string[], readonly FallbackTrigger[] | undefined];
+
+/** D-FALLBACK-SAVE: Compare the effective primary and the exact ordered rule inputs, not effort. */
+export function fallbackRuleInput(entry: FallbackEntry | undefined, shippedModel: string | undefined,
+  catalog: ClaudeFallbackCatalog): FallbackInput | undefined {
+  if (entry?.fallback === undefined) return undefined;
+  const model = entry.model ?? shippedModel;
+  const primary = catalog.known && model !== undefined ? catalog.aliasToId.get(model) ?? model : model;
+  return [primary, entry.fallback, entry.triggers];
+}
+
+function resolveRule(input: Pick<DeriveFallbackRulesInput, 'externalCatalog' | 'claudeCatalog'>,
+  [model, names, triggers]: FallbackInput): Result<{ body: RuleBody; targets: readonly ResolvedTarget[] } | null> {
   const primary = validateFallbackPrimary(model, input.claudeCatalog);
   if (!primary.ok) return primary;
   const targets = resolveTargets(names, input.externalCatalog);
   if (!targets.ok) return targets;
-  if (primary.value.claudeModel === null || targets.value === null) return err('Fallback requires both model catalogs.');
-  const inactive = targets.value.find(({ provider }) => !targetIsEligible(input, provider));
-  if (inactive !== undefined) return err(`${ROUTING_PROVIDERS[inactive.provider].label} is not active for fallback.`);
+  if (primary.value.claudeModel === null || targets.value === null) return ok(null);
   const body: RuleBody = { primary: 'anthropic', claudeModel: primary.value.claudeModel, fallbacks: targets.value.map(({ target }) => ({ target })) };
-  if (triggers === undefined) return ok(body);
+  if (triggers === undefined) return ok({ body, targets: targets.value });
   const checked = checkTriggers(triggers);
-  return checked.ok ? ok({ ...body, triggers: checked.value }) : checked;
+  return checked.ok ? ok({ body: { ...body, triggers: checked.value }, targets: targets.value }) : checked;
+}
+
+function deriveBody(input: DeriveFallbackRulesInput, ruleInput: FallbackInput): Result<RuleBody> {
+  const resolved = resolveRule(input, ruleInput);
+  if (!resolved.ok) return resolved;
+  if (resolved.value === null) return err(CATALOGS_UNAVAILABLE);
+  const inactive = resolved.value.targets.find(({ provider }) => !targetIsEligible(input, provider));
+  if (inactive !== undefined) return err(`${ROUTING_PROVIDERS[inactive.provider].label} is not active for fallback.`);
+  return ok(resolved.value.body);
 }
 
 /** D-FALLBACK-RULES: Use a fixed field order for the body and keep the full hash suffix. */
@@ -292,13 +317,13 @@ function collectProposals(input: DeriveFallbackRulesInput, existing: JsonRecord 
   const dropped = new Map<string, string>();
   const proposals = new Map<string, { body: RuleBody; canonical: string; agents: string[] }>();
   for (const agent of [...new Set(input.agentNames)].sort()) {
-    const entry = own(input.mapping, agent);
-    if (entry?.fallback === undefined) continue;
+    const ruleInput = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog);
+    if (ruleInput === undefined) continue;
     if (existing === undefined && input.existingRedirects !== undefined) {
       dropped.set(agent, 'Routing rules are not an object.');
       continue;
     }
-    const body = deriveBody(input, entry.model ?? own(input.shippedDefaults, agent)?.model, entry.fallback, entry.triggers);
+    const body = deriveBody(input, ruleInput);
     if (!body.ok) {
       dropped.set(agent, body.error);
       continue;
@@ -362,6 +387,51 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
     userRuleKeys,
     mainSessionUserRules: userRuleKeys.filter(key => RESERVED_SOURCE_RE.test(key)),
   };
+}
+
+/** D-FALLBACK-CAPACITY: Reserve space even for saved rules that await a catalog or provider. */
+export function countFallbackRuleSlots(input: Pick<DeriveFallbackRulesInput,
+  'agentNames' | 'mapping' | 'shippedDefaults' | 'externalCatalog' | 'claudeCatalog' | 'existingRedirects' | 'installedSources'>): number {
+  const { history, userRuleKeys } = indexExistingRules(isRecord(input.existingRedirects) ? input.existingRedirects : undefined);
+  const desired = new Set<string>();
+  for (const agent of input.agentNames) {
+    const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog);
+    if (choice === undefined) continue;
+    const resolved = resolveRule(input, choice);
+    if (!resolved.ok) continue;
+    const body = resolved.value?.body;
+    desired.add(body === undefined ? JSON.stringify(choice) : nameRule(body, JSON.stringify(body)));
+  }
+  // An enabled source takes a slot even when the next pass will retire it.
+  const kept = [...history].filter(([source, rule]) => !desired.has(source)
+    && (rule.enabled !== false || input.installedSources.has(source)));
+  return userRuleKeys.length + desired.size + kept.length;
+}
+
+export type FallbackRuleState = { kind: 'saved' | 'configured' | 'retired' | 'proxy off' }
+  | { kind: 'dropped'; reason: string };
+
+/** D-FALLBACK-LIST: Report file state, not listener state. A cold catalog cannot disprove a save. */
+export function describeFallbackRules(input: DeriveFallbackRulesInput): ReadonlyMap<string, FallbackRuleState> {
+  const { dropped } = deriveFallbackRules(input);
+  const committed = isRecord(input.existingRedirects) ? input.existingRedirects : undefined;
+  const states = new Map<string, FallbackRuleState>();
+  for (const agent of input.agentNames) {
+    const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog);
+    if (choice === undefined) continue;
+    const resolved = resolveRule(input, choice);
+    if (committed !== undefined && resolved.ok && resolved.value !== null) {
+      const { body } = resolved.value;
+      const stored = own(committed, nameRule(body, JSON.stringify(body)));
+      if (matchesStoredBody(stored, body)) {
+        states.set(agent, { kind: stored.enabled === false ? 'retired' : 'configured' });
+        continue;
+      }
+    }
+    const reason = dropped.get(agent);
+    states.set(agent, reason === undefined || reason === CATALOGS_UNAVAILABLE ? { kind: 'saved' } : { kind: 'dropped', reason });
+  }
+  return states;
 }
 
 /** D-ROUTING-REDIRECTS-CARRY: Keep a Claude rewrite for every managed rule with a valid shape. */
