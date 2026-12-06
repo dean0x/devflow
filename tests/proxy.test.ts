@@ -122,7 +122,7 @@ describe('proxy status fallback rules', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
     for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(p.log, level).mockImplementation(() => {});
     vi.mocked(cpSpawn).mockClear().mockImplementation(() => { throw new Error('Status must not start a child process'); });
-    payload = { name: 'subswitch', version: '0.13.0' };
+    payload = { name: 'subswitch', version: '0.13.0', nonce: 'a'.repeat(32) };
     healthGet.mockReset().mockImplementation(async () => ({ ok: true, value: JSON.stringify(payload) }));
     vi.spyOn(identity, 'verifyRelayIdentity').mockImplementation(port => verify(port, { probeTcp: async () => 'connected', httpGet: healthGet }));
     await fsAsync.mkdir(path.join(home, '.devflow'));
@@ -176,6 +176,17 @@ describe('proxy status fallback rules', () => {
     await proxyCommand.parseAsync(['--status'], { from: 'user' });
     expect(lines()).toContain('Your routing rule user-first needs a main-session name.');
     expect(lines()).toContain('Your routing rule opus needs the Kimi routing block.');
+    expect(await fsAsync.readFile(file)).toEqual(before);
+  });
+
+  it('escapes an invalid user rule name in the status warning and keeps the config bytes', async () => {
+    await routing({ modelRedirects: { ['user\n\u009b"é']: { target: 'kimi:k2' } } });
+    const file = path.join(home, '.devflow/proxy-routing.json');
+    const before = await fsAsync.readFile(file);
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(vi.mocked(p.log.warn).mock.calls.filter(([line]) => line.startsWith('Your routing rule '))).toEqual([
+      ['Your routing rule "user\\n\\u009b\\"\\u00e9" has an invalid name.'],
+    ]);
     expect(await fsAsync.readFile(file)).toEqual(before);
   });
 
@@ -881,20 +892,62 @@ describe('runProxyPreflight', () => {
 });
 
 describe('verifyRelayIdentity', () => {
+  const port = 49_202;
+  const nonce = '0a'.repeat(16);
+  const health = { name: 'subswitch', version: '0.13.0', nonce };
+
   it.each(['absent', 'unreadable'] as const)('keeps the %s listener class without an HTTP request', async (status) => {
     const httpGet = vi.fn();
-    expect(await verifyRelayIdentity(DEFAULT_PORT, { probeTcp: async () => status, httpGet }))
+    expect(await verifyRelayIdentity(port, { probeTcp: async () => status, httpGet }))
       .toEqual({ ok: false, error: status });
     expect(httpGet).not.toHaveBeenCalled();
   });
 
-  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0-rc', 'old'], ['0.13.0', 'capable']])(
-    'classifies a proven relay with health version %s as %s', async (version, relayClass) => {
-      expect(await verifyRelayIdentity(DEFAULT_PORT, {
-        probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version }) }),
-      })).toMatchObject({ ok: true, value: { version, relayClass } });
+  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0-rc', 'old'], ['0.13.0', 'capable']] as const)(
+    'classifies health version %s as %s without a top-level nonce when no budget is given', async (version, relayClass) => {
+      const payload = { ...health, version };
+      expect(await verifyRelayIdentity(port, {
+        probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify(payload) }),
+      })).toStrictEqual({ ok: true, value: { version, relayClass, health: payload } });
     },
   );
+
+  describe('with a health budget', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([
+      ['absent', {}],
+      ['short', { nonce: '1'.repeat(31) }],
+      ['uppercase', { nonce: 'A'.repeat(32) }],
+      ['numeric', { nonce: 1 }],
+    ] as const)('omits the top-level nonce when the health nonce is %s', async (_, nonceField) => {
+      const payload = { name: health.name, version: health.version, ...nonceField };
+      expect(await verifyRelayIdentity(port, {
+        probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify(payload) }),
+      }, 10)).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', health: payload } });
+    });
+
+    it('exposes a valid nonce when the probe leaves time for the health request', async () => {
+      const httpGet = vi.fn(async () => ({ ok: true, value: JSON.stringify(health) } as const));
+      const result = await verifyRelayIdentity(port, {
+        probeTcp: async () => { vi.advanceTimersByTime(3); return 'connected'; },
+        httpGet,
+      }, 10);
+      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', health, nonce } });
+      expect(httpGet).toHaveBeenCalledExactlyOnceWith(expect.any(String), 7);
+    });
+
+    it('skips the health request when the probe spends the entire budget', async () => {
+      const httpGet = vi.fn(async () => ({ ok: true, value: JSON.stringify(health) } as const));
+      const result = await verifyRelayIdentity(port, {
+        probeTcp: async () => { vi.advanceTimersByTime(10); return 'connected'; },
+        httpGet,
+      }, 10);
+      expect(result).toStrictEqual({ ok: false, error: 'unreadable' });
+      expect(httpGet).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('runPostSpawnVerification', () => {

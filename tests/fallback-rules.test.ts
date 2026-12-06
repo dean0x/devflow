@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MODEL_NAME_RE } from '../src/core/agent-frontmatter.js';
 import {
-  countFallbackRuleSlots, deriveFallbackRules, describeRoutingRules, FALLBACK_SOURCE_RE, gateNamedSources,
+  countFallbackRuleSlots, deriveFallbackRules, describeRoutingRules, displayRuleSource, FALLBACK_SOURCE_RE, gateNamedSources,
   parseFallbackList, parseLiveRedirectSources, parseTriggers,
   removeRulesForProvider, RESERVED_SOURCE_RE, validateFallbackPrimary, validateFallbackTargets,
   type DeriveFallbackRulesInput,
@@ -286,6 +286,18 @@ describe('countFallbackRuleSlots', () => {
   ])('counts fallback slots for an $state source', ({ stored, installedSources, slots }) => {
     expect(countFallbackRuleSlots(inputs({ mapping: {}, existingRedirects: { [source]: stored }, installedSources })))
       .toBe(slots);
+  });
+});
+
+describe('displayRuleSource', () => {
+  it.each([
+    ['control', 'user\nname', String.raw`"user\nname"`],
+    ['C1', 'user\u009bname', String.raw`"user\u009bname"`],
+    ['quote', 'user"name', String.raw`"user\"name"`],
+    ['non-ASCII', 'café', '"caf\\u00e9"'],
+    ['overlength', 'x'.repeat(200), `"${'x'.repeat(128)}"`],
+  ])('escapes an invalid name with %s input', (_, source, expected) => {
+    expect(displayRuleSource(source)).toBe(expected);
   });
 });
 

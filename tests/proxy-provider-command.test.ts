@@ -182,6 +182,19 @@ describe('explicit provider effects', () => {
     expect(p.log.error).toHaveBeenCalledExactlyOnceWith(`Your routing rule opus uses ${id === 'kimi' ? 'Kimi' : 'Codex'}. Remove or disable that rule, then run the command again.`);
   });
 
+  it('escapes an invalid user rule name in the off refusal and keeps the config bytes', async () => {
+    seed(routing, { providers: { kimi: {} }, modelRedirects: { ['user\n\u009b"é']: rule } });
+    seed(override, { version: 1, providers: { kimi: 'on' } });
+    const before = [bytes(routing), bytes(override)];
+    await run('kimi', '--off');
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(
+      'Your routing rule "user\\n\\u009b\\"\\u00e9" uses Kimi. Remove or disable that rule, then run the command again.',
+    );
+    expect([bytes(routing), bytes(override)]).toEqual(before);
+    expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['kimi', rule, codexRule, 2], ['codex', codexRule, rule, 1],
   ] as const)('retires only newly affected rules on %s off with no doctor result', async (id, affected, other, count) => {
