@@ -27,18 +27,23 @@ it.each([
   expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
 });
 
-it('refuses wrong modes, links and files over 16 KiB', () => {
+it('refuses wrong modes and links', () => {
   const target = join(dir, 'target');
   writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
   chmodSync(file, 0o644);
-  expect(readProviderState(dir, now).kind).toBe('invalid');
-  writeFileSync(file, ' '.repeat(16 * 1024 + 1), { mode: 0o600 });
-  chmodSync(file, 0o600);
   expect(readProviderState(dir, now).kind).toBe('invalid');
   rmSync(file);
   writeFileSync(target, JSON.stringify(state), { mode: 0o600 });
   symlinkSync(target, file);
   expect(readProviderState(dir, now).kind).toBe('invalid');
+});
+
+it('accepts a valid 16 KiB snapshot but rejects one byte more', () => {
+  const atLimit = JSON.stringify(state).padEnd(16 * 1024, ' ');
+  writeFileSync(file, atLimit, { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: state });
+  writeFileSync(file, atLimit + ' ');
+  expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
 });
 
 it('writes one private snapshot and refuses a released handle', async () => {
