@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isValidModelName } from './agent-frontmatter.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
-import { providerOfName, type ExternalModelCatalog } from './model-discovery.js';
+import { isClaudeCatalogId, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
 import type { LiveRelayClass, ProviderViewRow } from './provider-fallback.js';
 import {
   HINT_NOT_ENABLED, parseQualifiedModel, providerSetupLine, ROUTING_PROVIDERS,
@@ -52,10 +52,6 @@ function sortedEntries<T>(rows: ReadonlyMap<string, T>): [string, T][] {
   });
 }
 
-function isClaudeId(value: unknown): value is string {
-  return typeof value === 'string' && value.startsWith(CLAUDE_PREFIX) && isValidModelName(value);
-}
-
 function isOwnedSource(source: string): boolean {
   return source.startsWith(FALLBACK_SOURCE_PREFIX);
 }
@@ -73,16 +69,24 @@ function capabilityError(provider: RoutingProviderId): string | undefined {
 }
 
 /** D-FALLBACK-RULES: Accept one to three distinct bare names in the given order. */
-function checkFallbackNames(names: readonly string[]): Result<readonly string[]> {
+function checkFallbackNames(names: readonly unknown[]): Result<readonly string[]> {
   if (names.length < 1 || names.length > MAX_FALLBACKS) return err(`Set 1 to ${MAX_FALLBACKS} fallback models.`);
+  const checked = new Set<string>();
   for (const name of names) {
-    if (isValidModelName(name)) continue;
-    const qualified = parseQualifiedModel(name);
-    const reason = qualified.ok ? capabilityError(qualified.value.provider) : undefined;
-    return err(reason ?? 'Use bare model names for fallbacks.');
+    if (typeof name !== 'string') return err('Use bare model names for fallbacks.');
+    if (!isValidModelName(name)) {
+      const qualified = parseQualifiedModel(name);
+      const reason = qualified.ok ? capabilityError(qualified.value.provider) : undefined;
+      return err(reason ?? 'Use bare model names for fallbacks.');
+    }
+    if (checked.has(name)) return err('Use each fallback model only once.');
+    checked.add(name);
   }
-  if (new Set(names).size !== names.length) return err('Use each fallback model only once.');
-  return ok([...names]);
+  return ok([...checked]);
+}
+
+export function parseStoredFallbacks(raw: unknown): Result<readonly string[]> {
+  return Array.isArray(raw) ? checkFallbackNames(raw) : err('Use a list of fallback models.');
 }
 
 export function parseFallbackList(raw: string): Result<readonly string[]> {
@@ -100,6 +104,10 @@ function checkTriggers(values: readonly unknown[]): Result<readonly FallbackTrig
     return err('Set limit and, if necessary, overload or server_error. Do not repeat a trigger.');
   }
   return ok(triggers);
+}
+
+export function parseStoredTriggers(raw: unknown): Result<readonly FallbackTrigger[]> {
+  return Array.isArray(raw) ? checkTriggers(raw) : err('Use a list of fallback triggers.');
 }
 
 export function parseTriggers(raw: string): Result<readonly FallbackTrigger[]> {
@@ -148,23 +156,19 @@ export function validateFallbackTargets(names: readonly string[], catalog: Exter
   return ok({ targets: result.value.map(({ target }) => target), warnings: [...warnings] });
 }
 
-export type ClaudeFallbackCatalog = { readonly known: false } | {
-  readonly known: true;
-  readonly ids: ReadonlySet<string>;
-  readonly aliasToId: ReadonlyMap<string, string>;
-};
+export type { ClaudeFallbackCatalog } from './model-discovery.js';
 
 /** D-FALLBACK-RULES: Resolve a Claude alias or exact catalog ID. Never resolve inherit. */
 export function validateFallbackPrimary(model: string | undefined, claudeCatalog: ClaudeFallbackCatalog): Result<{
   readonly claudeModel: string | null;
   readonly warnings: readonly string[];
 }> {
-  if (model === undefined || (!CLAUDE_ALIASES.has(model) && !isClaudeId(model))) {
+  if (model === undefined || (!CLAUDE_ALIASES.has(model) && !isClaudeCatalogId(model))) {
     return err('Set a Claude model as the primary model for a fallback.');
   }
   if (!claudeCatalog.known) return ok({ claudeModel: null, warnings: ['Claude catalog unavailable. Devflow will check the primary model later.'] });
   const id = CLAUDE_ALIASES.has(model) ? claudeCatalog.aliasToId.get(model) : model;
-  if (!isClaudeId(id) || !claudeCatalog.ids.has(id)) return err(`Claude model ${model} is not available.`);
+  if (!isClaudeCatalogId(id) || !claudeCatalog.ids.has(id)) return err(`Claude model ${model} is not available.`);
   return ok({ claudeModel: id, warnings: [] });
 }
 
@@ -180,7 +184,7 @@ export type RedirectRule = RuleBody & { readonly enabled?: false };
 function readOwnedRule(source: string, value: unknown): RedirectRule | undefined {
   if (!isNamedSource(source) || !isRecord(value)) return undefined;
   const { primary, claudeModel, fallbacks, triggers, enabled } = value;
-  if (primary !== 'anthropic' || !isClaudeId(claudeModel) || !Array.isArray(fallbacks)
+  if (primary !== 'anthropic' || !isClaudeCatalogId(claudeModel) || !Array.isArray(fallbacks)
       || fallbacks.length < 1 || fallbacks.length > MAX_FALLBACKS
       || (enabled !== undefined && typeof enabled !== 'boolean')) return undefined;
   const targets: { target: string }[] = [];
@@ -360,6 +364,23 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
   };
 }
 
+/** D-ROUTING-REDIRECTS-CARRY: Keep a Claude rewrite for every managed rule with a valid shape. */
+export function retireOwnedRedirects(redirects: JsonRecord): Readonly<Record<string, RedirectRule>> {
+  const retired = new Map<string, RedirectRule>();
+  for (const [source, value] of Object.entries(redirects)) {
+    const rule = readOwnedRule(source, value);
+    if (rule !== undefined) retired.set(source, retireRule(value, rule));
+  }
+  return Object.fromEntries(sortedEntries(retired));
+}
+
+/** D-HOT-FENCE-REDIRECTS: Admit only managed rule bodies. The candidate doctor checks resolution. */
+export function isOwnedRedirectRule(source: string, value: unknown): value is RedirectRule {
+  const rule = readOwnedRule(source, value);
+  return rule !== undefined && isRecord(value) && (value.enabled === undefined || value.enabled === false)
+    && matchesStoredBody(value, rule);
+}
+
 /** D-FALLBACK-USER-RULES: Retire only owned rules. Keep all user entries in place. */
 export function removeRulesForProvider(redirects: JsonRecord, providerId: RoutingProviderId): JsonRecord {
   return Object.fromEntries(Object.entries(redirects).map(([source, value]) => {
@@ -381,7 +402,7 @@ export function parseLiveRedirectSources(body: unknown): ReadonlyMap<string, str
     if (!isRecord(entry) || typeof entry.source !== 'string' || !isNamedSource(entry.source)) continue;
     if (seen.has(entry.source)) return new Map();
     seen.add(entry.source);
-    if (entry.kind === 'primary' && entry.enabled === true && isClaudeId(entry.claudeModel)) {
+    if (entry.kind === 'primary' && entry.enabled === true && isClaudeCatalogId(entry.claudeModel)) {
       live.set(entry.source, entry.claudeModel);
     }
   }
