@@ -8,7 +8,7 @@ import { readOwned, ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
 import { OVERRIDE_FILE, writeOverride } from '../src/core/proxy-providers-override.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -17,10 +17,12 @@ import { cleanupProviderState, refreshLocked, refreshProviderState } from '../sr
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
 import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
 import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { assertTempHome } from './setup/home-isolation.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import.meta.url));
 const hint = { notEnabled: HINT_NOT_ENABLED };
-const routing = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint });
+const port = 60132;
+const routing = JSON.stringify({ port, providers: { kimi: {} }, hints: hint });
 const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
   { id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, extra: 'inert marker' },
   { id: 'kimi', state: 'unknown', expiresAt: null, renewable: false },
@@ -36,11 +38,13 @@ const deps = {
 };
 
 async function setEnabled(enabled: boolean) {
-  await writeProxyState(dir, buildProxyState({ enabled, port: 60132, configPath: config, binPath: null,
+  expect(port).not.toBe(4141);
+  await writeProxyState(dir, buildProxyState({ enabled, port, configPath: config, binPath: null,
     nodePath: null, cliPath: null, devflowVersion: null }));
 }
 
 beforeEach(async () => {
+  assertTempHome(homedir());
   dir = mkdtempSync(join(tmpdir(), 'provider-refresh-'));
   config = join(dir, 'proxy-routing.json');
   marker = join(dir, DOCTOR_MARKER_NAME);
