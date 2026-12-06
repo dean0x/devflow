@@ -324,6 +324,23 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
     });
 
+    it('keeps the Claude primary if the routing file changes during the save health check', async () => {
+      await enable();
+      await cache();
+      await fs.writeFile(routingFile(), JSON.stringify({ modelRedirects: { [source]: rule } }), { mode: 0o600 });
+      const agentFile = path.join(installDir, 'code.md');
+      await fs.writeFile(agentFile, '---\nname: Code\nmodel: sonnet\n---\n');
+      identify.mockImplementationOnce(async () => {
+        await fs.writeFile(routingFile(), '{}');
+        return { ok: true, value: { relayClass: 'capable', nonce: 'a'.repeat(32), health: {
+          modelRedirects: [{ source, claudeModel: primary, kind: 'primary', enabled: true }],
+        } } };
+      });
+      expect((await run('--set', 'code', '--fallback', 'sol')).exitCode).toBeUndefined();
+      expect(identify).toHaveBeenCalledOnce();
+      expect(await fs.readFile(agentFile, 'utf8')).toMatch(/^model: sonnet$/m);
+    });
+
     it('launches one unthrottled refresh after set and reset, not after a no-op or effort edit', async () => {
       await enable();
       await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({

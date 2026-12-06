@@ -22,7 +22,7 @@
 
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries } from '../../core/proxy-state.js';
+import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, sameRoutingEntry } from '../../core/proxy-state.js';
 import { verifyRelayIdentity } from '../../core/relay-identity.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
@@ -732,7 +732,7 @@ function readFallbackRouting(devflowDir: string, installDir: string) {
   const ownedNames = new Set(Object.keys(redirects).filter(name => name.startsWith(FALLBACK_SOURCE_PREFIX)));
   const routing = inspectRoutingBase(base);
   return {
-    rules, redirects, ownedNames,
+    base, rules, redirects, ownedNames,
     existingRedirects: rules.ok ? rules.value : null,
     installedSources: ownedNames.size === 0 ? ownedNames : readInstalledFallbackSources(installDir, ownedNames),
     proposedBlocks: routing.ok ? routing.value.enabled : new Set<never>(),
@@ -828,7 +828,7 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
     return !isDeepStrictEqual(fallbackRuleInput(update.mapping.agents[name], shippedModel, claudeCatalog),
       fallbackRuleInput(mapping.agents[name], shippedModel, claudeCatalog));
   });
-  let namedSources: ReadonlyMap<string, string> | undefined;
+  let proof: { base: ReturnType<typeof readRoutingBase>; named?: ReadonlyMap<string, string> } | undefined;
   if (context !== undefined && hasFallback) {
     const checkCap = admissionAgent !== undefined && changed.includes(admissionAgent) && mapping.agents[admissionAgent]?.fallback !== undefined;
     if (checkCap || proxyEnabled) {
@@ -839,13 +839,17 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
         const count = countFallbackRuleSlots(inputs);
         if (count > MAX_ROUTING_RULES) return Err(`This edit needs ${count} routing rules. The limit is ${MAX_ROUTING_RULES}.`);
       }
-      if (proxyEnabled && routing.ownedNames.size > 0) namedSources = await readSavedNamedSources(handle.devflowDir, inputs, routing.redirects);
+      if (proxyEnabled && routing.ownedNames.size > 0) {
+        proof = { base: routing.base, named: await readSavedNamedSources(handle.devflowDir, inputs, routing.redirects) };
+      }
     }
   }
   if (mapping !== update.mapping) {
     const saved = await saveAgentMapping(handle.devflowDir, mapping, handle);
     if (!saved.ok) return Err(`Failed to save mapping: ${saved.error}`);
   }
+  // D-FALLBACK-LIVE-GATE: Drop the health proof if a file edit changed its premise.
+  const namedSources = proof?.named !== undefined && sameRoutingEntry(proof.base, readRoutingBase(handle.devflowDir)) ? proof.named : undefined;
   const result = await reapplyAgentMappingLocked(handle, {
     devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, mapping, namedSources,
     shippedDefaults: context?.shippedDefaults,
