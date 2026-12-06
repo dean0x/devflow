@@ -67,7 +67,6 @@ import {
 } from '../../core/agent-models.js';
 import {
   getExternalModelsCached,
-  discoverExternalModels,
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
@@ -1515,7 +1514,6 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const installDir = path.join(claudeDir, 'agents', 'devflow');
   const logPath = path.join(devflowDir, 'logs', 'proxy.log');
   const pidPath = path.join(devflowDir, 'proxy.pid');
-  const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
 
   // Only a pre-existing state file gives rollback a managed port.
   const proxyManaged = await proxyJsonExists(devflowDir);
@@ -1731,13 +1729,12 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   await syncManifestFeature(devflowDir, 'proxy', true);
 
-  // Step 9: Warm model names before the locked pass computes fallback keys and agent effects.
-  s.message('Warming model cache...');
-  await discoverExternalModels(cacheDir, logPath).catch(() => { /* non-fatal */ });
-
+  // Step 9: Let the locked pass warm the catalogs it needs.
+  s.message('Updating routing models...');
   let effects: ProviderRefreshEffects | undefined;
   const refreshed = await refreshLocked(handle, {
-    claudeDir, doctorBase, doctorResult: verifyResult.value, context: 'explicit', onEffects: result => { effects = result; },
+    claudeDir, doctorBase, doctorResult: verifyResult.value, context: 'explicit',
+    warmExternalCatalog: true, onEffects: result => { effects = result; },
   });
   if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
   if (effects?.agentApplyFailed) {

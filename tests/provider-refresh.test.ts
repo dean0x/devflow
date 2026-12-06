@@ -29,7 +29,7 @@ let dir: string;
 let marker: string;
 let config: string;
 const deps = {
-  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false } } as const)),
+  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.13.0' } } as const)),
   runDoctor: vi.fn<typeof runDoctorJson>(),
   log: vi.fn(async () => {}),
   verifyIdentity: identity(),
@@ -760,4 +760,55 @@ it('does not repair on another non-zero doctor exit', async () => {
   await refreshProviderState(dir, {}, namedHarness());
   expect(deps.runDoctor).toHaveBeenCalledTimes(1);
   expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('retires a Codex rule under off and reenables the same source under auto', async () => {
+  const { claudeDir, path } = await agent('sonnet');
+  const external: ExternalModelCatalog = { ...catalog, models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
+    aliasToId: new Map([['codex-model', 'codex-model'], ['sol', 'codex-model']]) };
+  const mapping = { review: { fallback: ['sol'] } };
+  await saveAgentMapping(dir, { version: 1, agents: mapping });
+  const { rules, agentSources } = deriveFallbackRules({ mapping, agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },
+    externalCatalog: external, claudeCatalog, proposedBlocks: new Set(), providerModes: { codex: 'auto' }, installedSources: new Set() });
+  const source = agentSources.get('review') ?? '';
+  const harness = { ...namedHarness(() => ({ modelRedirects: [{ ...liveRow, source }] })), readCatalog: () => external };
+  writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, modelRedirects: rules }));
+  await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { codex: 'off' }));
+  await refreshProviderState(dir, { claudeDir }, harness);
+  expect(routingData()).toMatchObject({ modelRedirects: { [source]: { enabled: false } } });
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, {}));
+  await refreshProviderState(dir, { claudeDir }, harness);
+  expect(routingData()).toMatchObject({ modelRedirects: rules });
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${source}\n`);
+});
+
+it('does not promote an existing live source if the commit loses the file identity', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, modelRedirects: namedRules });
+  writeFileSync(config, base);
+  deps.runDoctor.mockImplementationOnce(async () => report({})).mockImplementationOnce(async () => {
+    writeFileSync(config, `${base}\n`);
+    return report({});
+  });
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('pending');
+  expect(readFileSync(config, 'utf8')).toBe(`${base}\n`);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+});
+
+it('uses the doctor binary version to repair a removed Claude primary without a saved fallback', async () => {
+  const { claudeDir, path } = await agent('sonnet', namedSource);
+  const base = { port: 60132, hints: hint, modelRedirects: { ...userRules, ...namedRules } };
+  writeFileSync(config, JSON.stringify(base));
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
+  const harness = namedHarness(() => ({ version: '0.14.0' }));
+  const readClaudeCatalog = vi.fn(() => ({ known: false } as const));
+  const discoverClaudeCatalog = vi.fn(async () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }));
+  await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog, discoverClaudeCatalog,
+    resolveBin: async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.13.0' } }) });
+  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.13.0');
+  expect(discoverClaudeCatalog).toHaveBeenCalledTimes(1);
+  expect(routingData()).toStrictEqual({ ...base, modelRedirects: userRules });
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
 });

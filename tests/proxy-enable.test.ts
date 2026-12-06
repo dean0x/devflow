@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import * as proxyState from '../src/core/proxy-state.js';
 import * as modelDiscovery from '../src/core/model-discovery.js';
+import { deriveFallbackRules } from '../src/core/fallback-rules.js';
 import * as atomic from '../src/core/fs-atomic.js';
 import * as proxyLog from '../src/core/proxy-log.js';
 import * as linkedFolder from '../src/targets/claude-code/linked-folder.js';
@@ -110,6 +111,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       settingsAfterStart?: Record<string, unknown>;
       mappingBytes?: string;
       deferredOff?: boolean | 'keep-user-block';
+      namedFallback?: boolean;
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -134,7 +136,23 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
     vi.stubEnv('NODE_OPTIONS', '--trace-warnings');
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath, npxWarning: false } });
-    vi.spyOn(modelDiscovery, 'discoverExternalModels').mockRejectedValue(new Error('no model catalog in this fixture'));
+    const discoverExternal = vi.spyOn(modelDiscovery, 'discoverExternalModels').mockResolvedValue({ known: false });
+    const primary = 'claude-sonnet-4-6';
+    const named = {
+      model: 'sonnet', fallback: ['sol'],
+    };
+    const claudeCatalog = { known: true, source: 'cache', ids: new Set([primary]), aliasToId: new Map([['sonnet', primary]]) } as const;
+    const externalCatalog = { known: true, source: 'cache', cursorPool: null,
+      models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
+      aliasToId: new Map([['sol', 'codex-model']]), selectableNames: ['sol'] } as const;
+    const { rules: namedRules, agentSources } = deriveFallbackRules({ agentNames: ['explore'], mapping: { explore: named },
+      shippedDefaults: {}, externalCatalog, claudeCatalog, proposedBlocks: new Set(), providerModes: { codex: 'on' }, installedSources: new Set(),
+    });
+    const namedSource = agentSources.get('explore') ?? '';
+    if (options.namedFallback) {
+      discoverExternal.mockResolvedValue(externalCatalog);
+      vi.spyOn(modelDiscovery, 'discoverClaudeModels').mockResolvedValue(claudeCatalog);
+    }
 
     let healthReads = 0;
     const listener = createServer((socket) => {
@@ -142,7 +160,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         healthReads++;
         if (healthReads > 1 && options.health === 'unreadable') { socket.destroy(); return; }
         const name = healthReads > 1 && options.health === 'foreign' ? 'other' : 'subswitch';
-        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.13.0' })}`);
+        const modelRedirects = options.namedFallback && healthReads >= 5
+          ? [{ source: namedSource, kind: 'primary', enabled: true, claudeModel: primary, fallbacks: 1 }] : undefined;
+        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.13.0', nonce: '1'.repeat(32), modelRedirects })}`);
       });
     });
     const port = await new Promise<number>((resolve, reject) => {
@@ -184,6 +204,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
     }
     const routingPath = path.join(machineDir, 'proxy-routing.json');
+    if (options.namedFallback) {
+      await fs.writeFile(routingPath, JSON.stringify({ modelRedirects: namedRules }));
+      await fs.mkdir(path.dirname(agentPath), { recursive: true });
+      await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', namedSource));
+      await fs.writeFile(mappingPath, JSON.stringify({ version: 1, agents: { explore: named } }));
+    }
     if (options.deferredOff) {
       await fs.writeFile(routingPath, '{"providers":{"kimi":{"custom":true},"gemini":{"custom":true}}}');
       await parseProxy('--disable');
@@ -607,6 +633,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(process.exitCode).toBe(originalExitCode);
     expect(result.call?.blocks).toEqual({ gemini: { custom: true } });
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
+  });
+
+  it('checks and confirms a retired rule on enable with one discovery per catalog', async () => {
+    const { agent, doctorCalls } = await enableWithRelay('0.13.0', 'success', { adopted: true, namedFallback: true });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(doctorCalls.trim().split('\n')).toHaveLength(2);
+    expect(modelDiscovery.discoverExternalModels).toHaveBeenCalledTimes(1);
+    expect(modelDiscovery.discoverClaudeModels).toHaveBeenCalledTimes(1);
+    expect(agent).toMatch(/model: devflow-sonnet-4-6-[a-f0-9]{8}\n/);
   });
 
   it('keeps the block a user rule needs with a stored off and warns once', async () => {

@@ -47,6 +47,7 @@ export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   /** The live config that enable supplied to its doctor. */
   readonly doctorBase?: OwnFileRead;
   readonly context?: 'refresh' | 'explicit';
+  readonly warmExternalCatalog?: boolean;
   readonly explicitOff?: Exclude<RoutingProviderId, 'together'>;
   readonly stageChange?: typeof writeRoutingConfigHot;
   readonly onEffects?: (effects: ProviderRefreshEffects) => void;
@@ -77,15 +78,16 @@ export async function refreshProviderState(devflowDir: string, opts: ProviderRef
   return 'failed';
 }
 
-function makeCheck(handle: ProxyUpdateLock, deps: ProviderRefreshDeps): Check {
+function makeCheck(handle: ProxyUpdateLock, deps: ProviderRefreshDeps) {
   // Resolve lazily: enable can supply its live result and need no candidate.
   let runtime: ReturnType<typeof resolveProxyBin> | undefined;
-  return async configPath => {
-    runtime ??= (deps.resolveBin ?? resolveProxyBin)();
-    const resolved = await runtime;
+  const resolveBin = () => runtime ??= (deps.resolveBin ?? resolveProxyBin)();
+  const check: Check = async configPath => {
+    const resolved = await resolveBin();
     if (!resolved.ok) return { ok: false, error: 'spawn-failed' };
     return (deps.runDoctor ?? runDoctorJson)(handle, { binPath: resolved.value.binPath, configPath, devflowDir: handle.devflowDir });
   };
+  return { check, resolveBin };
 }
 
 type Listener = { readonly ok: true; readonly value: RelayIdentity } | { readonly ok: false; readonly error: RelayIdentityError };
@@ -267,7 +269,10 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const choicesByName = mapping.ok ? agentOnlyMapping(mapping.value) : {};
   const hasFallback = Object.values(choicesByName).some(entry => entry.fallback !== undefined);
   const claudeDir = opts.claudeDir !== undefined && isAbsolute(opts.claudeDir) ? opts.claudeDir : undefined;
-  let catalog = readCatalog(cacheDir);
+  // D-FALLBACK-REFRESH: Keep the plain enable warm-up, but let named rules request each catalog once.
+  const warmed = opts.warmExternalCatalog && !hasFallback
+    ? await (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath) : undefined;
+  let catalog = warmed?.known ? warmed : readCatalog(cacheDir);
   let defaults: ReturnType<typeof loadShippedAgentDefaults> | undefined;
   const getDefaults = () => defaults ??= loadShippedAgentDefaults(deps.agentSourceDirs);
   const applyEffects = async (gate: (id: RoutingProviderId) => FrontmatterGate, added = noAdds, named = noSources) => {
@@ -296,7 +301,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const initialListener = await identify();
   const relay = initialListener.ok ? initialListener.value.relayClass : initialListener.error;
   const recheck = async () => sameListener(initialListener, await identify());
-  const check = makeCheck(handle, deps);
+  const { check, resolveBin } = makeCheck(handle, deps);
   const stage = opts.stageChange ?? writeRoutingConfigHot;
   const redirects = routing.value.modelRedirects;
   const existingOwned = ownedRules(redirects);
@@ -326,12 +331,11 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (!live.ok && live.error === 'config-error' && object(redirects) && Object.values(existingOwned).some(
     rule => object(rule) && rule.enabled !== false,
   )) {
-    const runtime = initialListener.ok && initialListener.value.relayClass === 'capable'
-      ? { ok: true as const, value: initialListener.value } : await (deps.resolveBin ?? resolveProxyBin)();
-    const version = runtime.ok ? runtime.value.version ?? undefined : undefined;
+    const runtime = await resolveBin();
+    const version = runtime.ok ? runtime.value.version : undefined;
     let claude = version === undefined ? { known: false as const } : readClaude(cacheDir, version);
-    if (!claude.known && version !== undefined && hasFallback) {
-      claude = await (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, logPath, { requiredVersion: version });
+    if (!claude.known && version !== undefined) {
+      claude = await (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, logPath, { requiredVersion: version, resolveProxyBin: resolveBin });
     }
     const retired = retireOwnedRedirects(redirects, claude);
     const authFallbacks = routing.value.authFallbacks;
