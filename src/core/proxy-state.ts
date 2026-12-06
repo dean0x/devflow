@@ -713,7 +713,8 @@ function objectMembers(source: string): readonly [key: string, member: string, v
 }
 
 /** D-ROUTING-REDIRECTS-CARRY: Full setup retires owned rules and carries user values in order. */
-function carriedRoutingMembers(source: string, preserveFallbackMembers: boolean, modelRedirects: unknown): readonly string[] {
+function carriedRoutingMembers(source: string, preserveFallbackMembers: boolean, modelRedirects: unknown) {
+  let retired = false;
   const members = new Map<string, string>();
   for (const [key, member] of objectMembers(source)) {
     if (key === 'modelRedirects' || (preserveFallbackMembers && (key === 'authFallbacks' || key === 'hints'))) members.set(key, member);
@@ -723,13 +724,14 @@ function carriedRoutingMembers(source: string, preserveFallbackMembers: boolean,
     if (live !== null) {
       const patch = redirectPatch(live, retireOwnedRedirects(modelRedirects));
       if (patch.has('modelRedirects')) {
+        retired = true;
         const value = patch.get('modelRedirects');
         if (value === undefined) members.delete('modelRedirects');
         else members.set('modelRedirects', `"modelRedirects": ${value}`);
       }
     }
   }
-  return [...members.values()];
+  return { members: [...members.values()], retired };
 }
 
 /**
@@ -749,13 +751,15 @@ function carriedRoutingMembers(source: string, preserveFallbackMembers: boolean,
 export function buildRoutingConfigJson(
   port: number, existingContent?: string, opts?: { readonly preserveFallbackMembers: boolean },
 ): string {
-  let carried: readonly string[] = [];
+  let carried: ReturnType<typeof carriedRoutingMembers> = { members: [], retired: false };
+  let rulesBase: Record<string, unknown> | undefined;
   // Parse existing config tolerantly; a malformed file falls back to clean defaults.
   const preserved: Record<string, unknown> = {};
   if (existingContent !== undefined) {
     try {
       const parsed: unknown = JSON.parse(existingContent);
       if (isPlainObject(parsed)) {
+        if (Object.hasOwn(parsed, 'modelRedirects')) rulesBase = parsed;
         for (const [k, v] of Object.entries(parsed)) {
           // Only preserve the carried top-level keys; port is always ours.
           if (ROUTING_CONFIG_ALLOWED_TOP_KEYS.has(k) && k !== 'port') {
@@ -820,9 +824,14 @@ export function buildRoutingConfigJson(
     }
   }
 
+  // D-ROUTING-REDIRECTS-CARRY: Keep the original bytes when full setup has no edit to make.
+  if (existingContent !== undefined && rulesBase !== undefined && !carried.retired) {
+    const entries = Object.entries(config);
+    if (Object.keys(rulesBase).length === entries.length + carried.members.length &&
+        entries.every(([key, value]) => Object.hasOwn(rulesBase, key) && isDeepStrictEqual(rulesBase[key], value))) return existingContent;
+  }
   const json = JSON.stringify(config, null, 2);
-  if (carried.length === 0) return json + '\n';
-  return `${json.slice(0, -2)},\n  ${carried.join(',\n  ')}\n}\n`;
+  return carried.members.length === 0 ? json + '\n' : `${json.slice(0, -2)},\n  ${carried.members.join(',\n  ')}\n}\n`;
 }
 
 type RecordedEntries = Pick<ProxyState, 'nodePath' | 'cliPath'>;

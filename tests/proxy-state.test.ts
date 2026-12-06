@@ -143,6 +143,15 @@ describe('writeRoutingConfig', () => {
     expect(await fs.readFile(file(), 'utf8')).toBe(output);
   });
 
+  it('keeps the exact rule file when the port and rule values need no change', async () => {
+    const before = `{ "modelRedirects" : {"opus":{"target":"codex:sol"}}, "port" : ${port} }\n`;
+    await fs.writeFile(file(), before);
+    const { ino } = await fs.stat(file());
+    expect(await update()).toMatchObject({ value: { ok: true, value: { changed: false } } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(before);
+    expect((await fs.stat(file())).ino).toBe(ino);
+  });
+
   it.each([null, [], 'user value', 12])('keeps a non-object redirect value in full setup: %j', async value => {
     await fs.writeFile(file(), JSON.stringify({ modelRedirects: value }));
     await update();
