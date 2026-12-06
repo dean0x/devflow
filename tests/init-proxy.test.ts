@@ -224,6 +224,33 @@ describe('init routing configuration', () => {
     }
   });
 
+  it('keeps user rule values and order and disables devflow rules during init', async () => {
+    const listener = createServer(socket => socket.once('data', () => {
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.13.0"}');
+    }));
+    await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      const address = listener.address();
+      if (address === null || typeof address === 'string') throw new Error('Expected a loopback port');
+      expect(address.port).not.toBe(4141);
+      await fs.writeFile(path.join(machineDir, 'proxy.json'), JSON.stringify({ enabled: true, port: address.port }));
+      const routing = path.join(machineDir, 'proxy-routing.json');
+      const userRules = { 'z-user': { target: 'kimi:k2', enabled: true }, opus: { target: 'codex:sol' } };
+      const devflowRule = { primary: 'anthropic', claudeModel: 'claude-sonnet-4-6', fallbacks: [{ target: 'kimi:k2' }], enabled: true };
+      await fs.writeFile(routing, JSON.stringify({ modelRedirects: { ...userRules, 'devflow-old': devflowRule } }));
+
+      await promisify(execFile)(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
+        '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+      ], { cwd: home, env: sandboxEnv(home) });
+
+      const { modelRedirects } = JSON.parse(await fs.readFile(routing, 'utf8'));
+      expect(modelRedirects).toEqual({ ...userRules, 'devflow-old': { ...devflowRule, enabled: false } });
+      expect(Object.keys(modelRedirects)).toEqual([...Object.keys(userRules), 'devflow-old']);
+    } finally {
+      await new Promise<void>(resolve => listener.close(() => resolve()));
+    }
+  });
+
   it('keeps a concurrent disable when init inherits the routing choice', async () => {
     const cli = requireBuiltCli();
     const env = sandboxEnv(home);
