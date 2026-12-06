@@ -47,7 +47,8 @@ updated: 2026-12-06
 - **KB-INV-20** A `reserved` doctor marker whose owner pid is dead is `unknown`, not `busy`: owner death does not prove the child stopped. Never clear a marker on age, owner death or confirmation alone; only a `running` marker with a dead child pid is cleared. The child pid handoff is one synchronous atomic rename, with no yield after spawn. Enable, uninstall, deny-list removal and manual refresh print the one `DOCTOR_UNKNOWN_MESSAGE`, which names `~/.devflow/.proxy-doctor.json`.
 
 - **KB-INV-21** Full setup carries user `modelRedirects` keys in order and retires Devflow rules. The hot fence admits edits to `devflow-` keys only.
-- **KB-INV-22** A config error gives no sign-in evidence. Allow one repair candidate and one check of that candidate. Change only Devflow rules.
+- **KB-INV-22** A config error gives no sign-in evidence. Allow one repair candidate and one check of that candidate. Change only Devflow rules. A refresh candidate rejected for config gets one retry with no rule changes; `ruleChangesSkipped` stays until a full rule refresh succeeds.
+- **KB-INV-23** Both enable identity reads (post-spawn check and repair `recheck`) pass `ENABLE_IDENTITY_BUDGET_MS`, so the health nonce is compared and a same-version relay swap during repair is refused. The relay sets one nonce per process at serve start.
 
 ## Overview
 
@@ -90,12 +91,14 @@ Devflow pins the routing runtime exactly in `package.json`. `isOurRelayBody` che
 3. Run `runProxyPreflight`. Check the binary, the port or listener identity, and settings on both paths. No Codex sign-in is necessary.
 4. Write enabled `proxy.json` with the resolved `binPath` and, if verified, the paths from `recordTrustedEntries`.
 5. If preflight did not adopt the relay, call `spawnRelayAndWaitForPort`. It starts the relay with an allowlisted environment and checks the port. The hook knowledge base covers the other start path.
-6. `runPostSpawnVerification` confirms the live listener's identity before it admits a `versionOk` result from JSON doctor. Sign-in states do not decide enable success. On failure, roll back and signal only the relay that this run started (KB-INV-4, KB-INV-14). If it can remain up, `reportEnableFailure` names the port to check before a retry.
+6. `runPostSpawnVerification` confirms the live listener's identity (read with the health budget, KB-INV-23) before it admits a `versionOk` result from JSON doctor. Sign-in states do not decide enable success. On failure, roll back and signal only the relay that this run started (KB-INV-4, KB-INV-14). If it can remain up, `reportEnableFailure` names the port to check before a retry.
 7. `applyEnableSettingsPass()` (internal): reads settings through `readEnableSettings` (shape guard, KB-AP-13), refuses a foreign `ANTHROPIC_BASE_URL` (`checkProxyGateway`), then `removeProxyHooks`, `_stripProxyEnvFromObject(s, port)`, `addProxyHooks`, `_applyProxyEnvToObject` — **all four calls, then one atomic write** (`writeProxySettings`, shared with disable). `_applyProxyEnvToObject` sets `ANTHROPIC_BASE_URL` to `http://127.0.0.1:<port>` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1`, each condition evaluated independently (D-P4-1). `addProxyHooks` registers `ensure-proxy` on `SessionStart` and `UserPromptSubmit` with a 15 s timeout, idempotently, and repairs a half-registered state. A hook is Devflow's only when its command ends in `/scripts/hooks/run-hook ensure-proxy` (D-EXACT-HOOK-OWNER); removal takes single hooks, so others in a shared group stay. A failed write rolls back (KB-INV-14).
 8. Sync the manifest.
 9. Call `refreshLocked` with the accepted result. It warms the external cache on plain enable. If the mapping has fallbacks, it requests the catalogs it needs instead. A discovery failure does not stop enable.
 
-**Config repair (KB-INV-22).** On a cold start with Devflow keys, check before launch and reuse the result after listener verification. On adoption, check after listener verification. If the check returns a config error, allow one repair and one retry on its candidate. Retire valid Devflow rules and omit those with invalid shape or a known missing Claude ID. If the retry fails, do not commit the repair or change user rules. If the repair commits, the enable pass reapplies the Claude primary and defers new rules to a later refresh. A normal refresh can also attempt one repair if a config error occurs with enabled Devflow rules. It does not use that pass as sign-in evidence.
+**Config repair (KB-INV-22).** On a cold start with Devflow keys, check before launch and reuse the result after listener verification. On adoption, check after listener verification. If the check returns a config error, allow one repair and one retry on its candidate. Retire valid Devflow rules and omit those with invalid shape or a known missing Claude ID. If the retry fails, commit nothing. If it commits, the enable pass reapplies the Claude primary and defers new rules to a later refresh. A normal refresh that meets a config error with changed Devflow rules retries once without them (below). Neither pass is sign-in evidence.
+
+**Rule-skip retry (KB-INV-22).** `refreshLocked` retries only when the candidate carried rule changes, the failure was a candidate config error (not pending), the lock is still held and the routing entry still equals the base. The retry keeps provider block adds and sign-in fallbacks. Named agent sources count only where the committed rule equals the derived rule, so agents on rejected rules stay on Claude. A successful retry sets `ruleChangesSkipped` in the snapshot (valid only as `true`; a pending write keeps it); a later commit with known catalogs clears it. `readProviderView` gives `fallbackRuleWarning` only while the proxy is on, and `proxy --status` prints it as one warning line. It is separate from the pending-only `ruleRepairRejected` flag.
 
 **Known limit:** disable, init and uninstall treat the existence of `proxy.json` as proof that Devflow wrote `ANTHROPIC_BASE_URL` (D-STRIP-1). A rolled-back enable leaves `proxy.json` with `enabled:false`, so those paths still treat it as Devflow-managed; the env strip still removes the URL only when it equals the managed port's URL.
 
@@ -198,7 +201,7 @@ Only an absent file starts with the port alone. A read or parse error leaves the
 - `limits.maxUpstreamSockets` (moved to `anthropic.maxUpstreamSockets`)
 - `limits.streamIdleTimeoutMs`, `limits.requestTimeoutMs`, `limits.maxSseEventBytes` (moved under `providers.codex.*`)
 
-Keys retired before the earliest baseline are deliberately absent: only keys reachable in a config written by a previously pinned devflow belong on the list.
+Only keys reachable in a config written by a previously pinned devflow belong on the list.
 
 **Relay upgrade checks.** Compare the full legacy key table with `ROUTING_CONFIG_REJECTED_SUBKEYS` at each pin change. Check the `ROUTING_PROVIDERS.fallback` column and `RESERVED_SOURCE_RE` against the new relay. Check both model catalogs, which include the Claude rows from `models --json --client codex`. Run `tests/fallback-rules-relay.test.ts` to check the mirrored contracts and rule resolution.
 
@@ -223,14 +226,14 @@ There is no override-confirm prompt: the merge is purely additive (Devflow entri
 
 ## Anti-Patterns
 
-- **KB-AP-3** — The port can change owners between preflight and the settings pass. The second identity check covers both the start and adoption paths. JSON doctor answers a separate question about the runtime and its providers.
+- **KB-AP-3** — The port can change owners between preflight and the settings pass. The second identity check covers both the start and adoption paths. JSON doctor answers a separate question about the runtime and its providers. The nonce (KB-INV-23) also catches a same-version swap.
 - **KB-AP-4** — `tests/integration/**` is excluded from `npm test` by `vitest.config.ts`, and CI runs only `npm run build && npm test`, so a real-binary test placed there never executes in CI (D-EFR-3). Place real-binary tests in `tests/`.
 - **KB-AP-6** — With `proxyJsonExists()` as the gate, a machine that never had the proxy is never touched; `readProxyState()` makes "absent" and "present at the default port" indistinguishable.
 
 ## Gotchas
 
 - **KB-AP-8** — `resolveProxyBin()` uses `createRequire(import.meta.url)` to resolve the relay from Devflow's dependencies, not the user's project.
-- **KB-AP-9** — Reap stub relays with `afterEach`/`onTestFinished`, SIGTERM then SIGKILL, and confirm death with `process.kill(pid, 0)`. The incident: orphaned stub relays accumulated over weeks and produced spurious failures in memory-pipeline and capture-hook tests that were repeatedly misdiagnosed as product defects.
+- **KB-AP-9** — Reap stub relays with `afterEach`/`onTestFinished`, SIGTERM then SIGKILL, and confirm death with `process.kill(pid, 0)`. Orphans once caused spurious failures in unrelated memory and capture-hook tests.
 - **KB-AP-11** — `readProxyState` returns `Err` with fixed text (`Cannot read the Devflow proxy state file.` or `Cannot parse the Devflow proxy state file.`), so callers can print it without leaking a path or errno. `tests/proxy-state.test.ts` pins the fixed texts with literals: the parse text for invalid JSON, and the read text for a directory at `proxy.json`, an oversize file and a file at the Devflow directory path. Change a text only with that test. A caller that needs "unreadable means on" (the Code Mode reader) checks `!proxy.ok`; one that wants defaults must not treat `Err` as absent. A hand-damaged `proxy.json` is an `Err`, so it shows as proxy-on in the Code Mode checks.
 - **KB-AP-14, KB-INV-18** — `stillHeld()` compares the folder identity, so replacing the folder would break a live writer's handle without telling it. The claim file makes the break exclusive while the folder stays put.
 - **KB-INV-19** — A `deferred` or `failed` outcome in any scope marks the uninstall incomplete: exit code 1, an outro that says so, and no cleanup phase. `tests/uninstall-logic.test.ts` pins the live-writer cases.
