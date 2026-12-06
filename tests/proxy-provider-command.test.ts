@@ -167,11 +167,14 @@ describe('explicit provider effects', () => {
     seed(owned, { version: 1, authFallbacks: { 'kimi-fixture': sonnet, 'gpt-fixture': sonnet } });
     pin('kimi-fixture');
     const saved = bytes(mapping);
+    let agentAtDoctor: string | undefined;
     vi.mocked(doctor.runDoctorJson).mockImplementation(async () => {
-      expect(bytes(agent)).toContain('model: sonnet');
+      agentAtDoctor ??= bytes(agent);
       return { ok: false, error };
     });
     await run('kimi', '--off');
+    expect(doctor.runDoctorJson).toHaveBeenCalled();
+    expect(agentAtDoctor).toContain('\nmodel: sonnet\n');
     expect(process.exitCode).toBe(0);
     expect(json(routing)).toEqual({ providers: { gemini: { custom: true } },
       authFallbacks: { 'gpt-fixture': sonnet, 'user-kimi': { claudeModel: 'haiku' } } });
