@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MODEL_NAME_RE } from '../src/core/agent-frontmatter.js';
 import {
-  deriveFallbackRules, gateNamedSources, parseFallbackList, parseLiveRedirectSources, parseTriggers,
-  removeRulesForProvider, validateFallbackPrimary, validateFallbackTargets,
+  deriveFallbackRules, FALLBACK_SOURCE_RE, gateNamedSources, parseFallbackList, parseLiveRedirectSources, parseTriggers,
+  removeRulesForProvider, RESERVED_SOURCE_RE, validateFallbackPrimary, validateFallbackTargets,
   type DeriveFallbackRulesInput,
 } from '../src/core/fallback-rules.js';
 import type { ExternalModel, ExternalModelCatalog } from '../src/core/model-discovery.js';
@@ -39,9 +39,7 @@ const rule = { primary: 'anthropic', claudeModel: primary, fallbacks: [{ target:
 const source = 'devflow-sonnet-4-5-8893995c';
 const userRules = Object.fromEntries(Array.from({ length: 15 }, (_, index) => [`user-${index}`, {}]));
 
-function deriveCleared() {
-  return deriveFallbackRules(inputs({ mapping: {}, existingRedirects: { [source]: rule } }));
-}
+const clearedInput = inputs({ mapping: {}, existingRedirects: { [source]: rule } });
 
 describe('fallback input', () => {
   it('keeps target order and normalizes trigger order', () => {
@@ -104,6 +102,36 @@ describe('fallback input', () => {
 });
 
 describe('deriveFallbackRules', () => {
+  const orderedInput = inputs({
+    agentNames: ['plain', 'reverse', 'set'], mapping: {
+      plain: { model: 'sonnet', fallback: ['gpt-test', 'k-test'] },
+      reverse: { model: 'sonnet', fallback: ['k-test', 'gpt-test'] },
+      set: { model: 'sonnet', fallback: ['gpt-test', 'k-test'], triggers: ['limit', 'overload'] },
+    },
+  });
+  const longModel = `claude-${'a'.repeat(57)}`;
+  const longInput = inputs({
+    mapping: { code: { model: longModel, fallback: ['sol'] } }, claudeCatalog: { ...claudeCatalog, ids: new Set([longModel]) },
+  });
+  const userRulesInput = inputs({ existingRedirects: { other: {}, 'opus[1m]': {}, best: {} } });
+
+  it('emits valid named sources and only primary rule fields across the derive fixtures', () => {
+    for (const fixture of [inputs(), orderedInput, longInput, userRulesInput, clearedInput]) {
+      const { rules, agentSources } = deriveFallbackRules(fixture);
+      const activeSources = new Set(agentSources.values());
+      for (const name of [...Object.keys(rules), ...activeSources]) {
+        expect(name).not.toMatch(RESERVED_SOURCE_RE);
+        expect(name).toMatch(FALLBACK_SOURCE_RE);
+        expect(name.length).toBeLessThanOrEqual(64);
+      }
+      for (const [name, body] of Object.entries(rules)) {
+        expect(body).not.toHaveProperty('target');
+        expect(body).not.toHaveProperty('metered');
+        if (body.enabled !== false || activeSources.has(name)) expect(body).not.toHaveProperty('enabled');
+      }
+    }
+  });
+
   it('shares a rule for the same effective settings and uses only roster agents', () => {
     const result = deriveFallbackRules(inputs({
       agentNames: ['review', 'code'],
@@ -114,13 +142,7 @@ describe('deriveFallbackRules', () => {
   });
 
   it('preserves ordered targets and emits triggers only when stored', () => {
-    const result = deriveFallbackRules(inputs({
-      agentNames: ['plain', 'reverse', 'set'], mapping: {
-        plain: { model: 'sonnet', fallback: ['gpt-test', 'k-test'] },
-        reverse: { model: 'sonnet', fallback: ['k-test', 'gpt-test'] },
-        set: { model: 'sonnet', fallback: ['gpt-test', 'k-test'], triggers: ['limit', 'overload'] },
-      },
-    }));
+    const result = deriveFallbackRules(orderedInput);
     const get = (agent: string) => result.rules[result.agentSources.get(agent) ?? ''];
     expect(get('plain')).toEqual({ ...rule, fallbacks: [{ target: 'codex:gpt-test' }, { target: 'kimi:k-test' }] });
     expect(get('reverse')?.fallbacks).toEqual([{ target: 'kimi:k-test' }, { target: 'codex:gpt-test' }]);
@@ -129,10 +151,7 @@ describe('deriveFallbackRules', () => {
   });
 
   it('keeps long names within the agent and relay name grammars', () => {
-    const model = `claude-${'a'.repeat(57)}`;
-    const result = deriveFallbackRules(inputs({
-      mapping: { code: { model, fallback: ['sol'] } }, claudeCatalog: { ...claudeCatalog, ids: new Set([model]) },
-    }));
+    const result = deriveFallbackRules(longInput);
     const name = result.agentSources.get('code') ?? '';
     expect(name).toMatch(/^devflow-a{47}-[a-f0-9]{8}$/);
     expect(name).toMatch(MODEL_NAME_RE);
@@ -201,7 +220,7 @@ describe('deriveFallbackRules', () => {
     expect(result.userRuleKeys).toEqual([...Object.keys(userRules), '__proto__']);
     expect(result.rules).toEqual({});
     expect(result.dropped.get('code')).toMatch(/16/);
-    const report = deriveFallbackRules(inputs({ existingRedirects: { other: {}, 'opus[1m]': {}, best: {} } }));
+    const report = deriveFallbackRules(userRulesInput);
     expect(report.mainSessionUserRules).toEqual(['opus[1m]', 'best']);
   });
 
@@ -210,7 +229,7 @@ describe('deriveFallbackRules', () => {
   });
 
   it('retires an old rule when the setting clears, changes targets or changes triggers', () => {
-    expect(deriveCleared().rules).toEqual({ [source]: { ...rule, enabled: false } });
+    expect(deriveFallbackRules(clearedInput).rules).toEqual({ [source]: { ...rule, enabled: false } });
     for (const setting of [{ fallback: ['k-test'] }, { fallback: ['sol'], triggers: ['limit'] as const }]) {
       const result = deriveFallbackRules(inputs({ mapping: { code: setting }, existingRedirects: { [source]: rule } }));
       expect(result.rules[source]).toEqual({ ...rule, enabled: false });
@@ -263,18 +282,14 @@ describe('live source gate', () => {
   const live = new Map([[source, primary]]);
   const gate = { agentSources: new Map([['code', source]]), committedRules: { [source]: rule }, relayClass: 'capable', live } as const;
 
-  it('reads only enabled owned primary entries from the health body', () => {
-    const modelRedirects = [liveRow, { ...liveRow, source: 'sonnet' }, { ...liveRow, source: 'devflow-off', enabled: false },
+  it('reads only enabled owned primary entries and ignores the fallback count', () => {
+    const modelRedirects = [{ ...liveRow, fallbacks: 0 }, { ...liveRow, source: 'sonnet' }, { ...liveRow, source: 'devflow-off', enabled: false },
       { ...liveRow, source: 'devflow-direct', kind: 'on' }, null, { ...liveRow, source: 'devflow-invalid', claudeModel: null }];
     expect(parseLiveRedirectSources({ modelRedirects })).toEqual(live);
   });
 
   it.each([null, {}, { modelRedirects: [liveRow, liveRow] }, { modelRedirects: Array(17).fill(liveRow) }])('ignores a missing, conflicting or oversize health payload', body => {
     expect(parseLiveRedirectSources(body).size).toBe(0);
-  });
-
-  it.each([undefined, [rule.fallbacks[0]], 0, 1.5, 4])('ignores a primary health row with an invalid count: %j', fallbacks => {
-    expect(parseLiveRedirectSources({ modelRedirects: [{ ...liveRow, fallbacks }] }).size).toBe(0);
   });
 
   it.each([

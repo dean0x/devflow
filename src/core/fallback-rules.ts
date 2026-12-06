@@ -371,7 +371,7 @@ export function removeRulesForProvider(redirects: JsonRecord, providerId: Routin
   }));
 }
 
-/** D-FALLBACK-LIVE-GATE: Read the bounded health summary. The fallbacks count is not proof. */
+/** D-FALLBACK-LIVE-GATE: Read enabled named primary rows from the bounded health summary. Ignore the fallbacks count. */
 export function parseLiveRedirectSources(body: unknown): ReadonlyMap<string, string> {
   const entries = isRecord(body) ? own(body, 'modelRedirects') : undefined;
   const live = new Map<string, string>();
@@ -381,9 +381,7 @@ export function parseLiveRedirectSources(body: unknown): ReadonlyMap<string, str
     if (!isRecord(entry) || typeof entry.source !== 'string' || !isNamedSource(entry.source)) continue;
     if (seen.has(entry.source)) return new Map();
     seen.add(entry.source);
-    const count = entry.fallbacks;
-    if (entry.kind === 'primary' && entry.enabled === true && isClaudeId(entry.claudeModel)
-        && typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= MAX_FALLBACKS) {
+    if (entry.kind === 'primary' && entry.enabled === true && isClaudeId(entry.claudeModel)) {
       live.set(entry.source, entry.claudeModel);
     }
   }
