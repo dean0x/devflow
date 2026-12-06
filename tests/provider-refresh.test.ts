@@ -812,3 +812,16 @@ it('uses the doctor binary version to repair a removed Claude primary without a 
   expect(routingData()).toStrictEqual({ ...base, modelRedirects: userRules });
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
 });
+
+it('does not promote a partial set when the reload poll reaches its limit', async () => {
+  const { claudeDir, path } = await namedAgent();
+  const code = '---\nname: Code\nmodel: sonnet\n---\nCode.\n';
+  writeFileSync(join(dir, 'shipped', 'code.md'), code);
+  writeFileSync(join(claudeDir, 'agents', 'devflow', 'code.md'), code);
+  await saveAgentMapping(dir, { version: 1, agents: { ...namedMapping,
+    code: { fallback: ['kimi-model'], triggers: ['limit', 'overload'] } } });
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  await refreshProviderState(dir, { claudeDir }, harness);
+  expect(harness.httpGet).toHaveBeenCalledTimes(12);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+});

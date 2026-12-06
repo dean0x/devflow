@@ -131,8 +131,8 @@ async function confirmNamedSources(identify: Identify, initial: Listener, agentS
     if (!current.ok || !sameListener(initial, current) || clock.now() >= deadline) break;
     const named = gateNamedSources({ agentSources, committedRules, relayClass: current.value.relayClass,
       live: parseLiveRedirectSources(current.value.health) });
-    if (named.size === agentSources.size || i + 1 === checks) return named;
-    await clock.sleep(Math.min(HEALTH_INTERVAL_MS, Math.max(0, deadline - clock.now())));
+    if (!changed || named.size === agentSources.size) return named;
+    if (i + 1 < checks) await clock.sleep(Math.min(HEALTH_INTERVAL_MS, Math.max(0, deadline - clock.now())));
   }
   return noSources;
 }
