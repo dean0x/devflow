@@ -11,6 +11,12 @@ import { FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDER
   type ProviderMode, type RoutingProviderId } from './routing-providers.js';
 
 const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
+export function fallbackRuleWarning(snapshot: ProviderStateRead): string | undefined {
+  if (snapshot.kind === 'valid' && snapshot.value.ruleChangesSkipped) {
+    return 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
+  }
+  return undefined;
+}
 export type LiveRelayClass = 'absent' | 'capable' | 'old' | 'foreign' | 'unreadable';
 export type ProviderContext =
   | { readonly kind: 'reader'; readonly snapshot: ProviderStateRead }
@@ -147,14 +153,19 @@ export function buildProviderView(
 export async function readProviderView(devflowDir: string, now = Date.now()): Promise<ProviderView & {
   readonly checkPending: boolean;
   readonly ruleRepairRejected?: true;
+  readonly fallbackRuleWarning?: string;
   readonly configured: ReadonlySet<RoutingProviderId>;
 }> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
   const { enabled: configured } = await readRoutingProviders(devflowDir);
   const snapshot = readProviderState(devflowDir, now);
   const view = buildProviderView(proxyEnabled, readOverride(devflowDir), configured, { kind: 'reader', snapshot }, now);
-  const pending = snapshot.kind === 'valid' && snapshot.value.checkStatus === 'pending' ? snapshot.value : undefined;
-  return { ...view, configured, checkPending: pending !== undefined, ...(pending?.ruleRepairRejected ? { ruleRepairRejected: true } : {}) };
+  const state = snapshot.kind === 'valid' ? snapshot.value : undefined;
+  const pending = state?.checkStatus === 'pending' ? state : undefined;
+  const warning = proxyEnabled ? fallbackRuleWarning(snapshot) : undefined;
+  return { ...view, configured, checkPending: pending !== undefined,
+    ...(pending?.ruleRepairRejected ? { ruleRepairRejected: true } : {}),
+    ...(warning === undefined ? {} : { fallbackRuleWarning: warning }) };
 }
 
 export interface AgentFallbackChoice {

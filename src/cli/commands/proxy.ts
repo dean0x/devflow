@@ -1341,6 +1341,7 @@ async function runStatus(): Promise<void> {
   const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value)).filter(entry => entry.fallback !== undefined).length : 0;
   const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
   reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health), view.ruleRepairRejected);
+  if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
   const enabled = new Set<RoutingProviderId>();

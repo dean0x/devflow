@@ -563,11 +563,17 @@ export async function readAgentMapping(
 // readInstalledAgentNames
 
 /** D-FALLBACK-REFRESH: Uncertain reads forbid reuse of retired slots. */
-export function readInstalledFallbackSources(installDir: string, sources: ReadonlySet<string>): ReadonlySet<string> {
+export function readInstalledFallbackSources(installDir: string, sources: ReadonlySet<string>,
+  onUncertain?: (entry?: string) => void,
+): ReadonlySet<string> {
+  const protect = (entry?: string) => {
+    onUncertain?.(entry);
+    return sources;
+  };
   try {
     const folder = lstatSync(installDir, { throwIfNoEntry: false });
     if (folder === undefined) return new Set();
-    if (!folder.isDirectory()) return sources;
+    if (!folder.isDirectory()) return protect();
     const directory = opendirSync(installDir);
     const found = new Set<string>();
     try {
@@ -576,19 +582,19 @@ export function readInstalledFallbackSources(installDir: string, sources: Readon
         if (entry === null) return found;
         if (!entry.name.endsWith('.md')) continue;
         const file = readOwnFileSync(path.join(installDir, entry.name), { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
-        if (file.kind !== 'ok') return sources;
+        if (file.kind !== 'ok') return protect(entry.name);
         const model = readFrontmatterModel(file.bytes.toString('utf8'));
         // Non-canonical YAML can still name a source. Do not reclaim its slot on a guess.
-        if (!model.ok || !isValidAgentModelName(model.value)) return sources;
+        if (!model.ok || !isValidAgentModelName(model.value)) return protect(entry.name);
         if (sources.has(model.value)) found.add(model.value);
       }
     } finally {
       directory.closeSync();
     }
   } catch {
-    return sources;
+    return protect();
   }
-  return sources;
+  return protect();
 }
 // ---------------------------------------------------------------------------
 

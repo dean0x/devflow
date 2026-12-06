@@ -8,7 +8,7 @@ import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInsta
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
-import { deriveFallbackRules, FALLBACK_SOURCE_PREFIX, gateNamedSources, parseLiveRedirectSources,
+import { deriveFallbackRules, displayRuleSource, FALLBACK_SOURCE_PREFIX, gateNamedSources, parseLiveRedirectSources,
   retireOwnedRedirects } from './fallback-rules.js';
 import { discoverClaudeModels, discoverExternalModels, getClaudeModelsCached, getExternalModelsCached,
   providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
@@ -154,7 +154,8 @@ function pendingState(
   const active = (id: RoutingProviderId) => routing.has(id) && decideMode(id, override).mode !== 'off';
   return { schema: 1, resultAt: prior?.resultAt ?? null, checkStatus: 'pending', pendingSince: Date.now(),
     providers: prior?.providers.map(row => ({ ...row, active: active(row.id) })) ?? [],
-    notice: preserveNotice ? prior?.notice ?? null : null, ...(ruleRepairRejected ? { ruleRepairRejected: true } : {}) };
+    notice: preserveNotice ? prior?.notice ?? null : null, ...(ruleRepairRejected ? { ruleRepairRejected: true } : {}),
+    ...(prior?.ruleChangesSkipped ? { ruleChangesSkipped: true } : {}) };
 }
 
 type CommitOutcome =
@@ -174,7 +175,7 @@ async function deliverChange(
     const restored = released.ok && plan.release.length > 0 && owned.kind === 'valid' && routing.ok
       ? await restoreAfterFailure(handle, plan.release, owned.map, routing.value.authFallbacks) : null;
     await log(`Cannot update the routing config: ${reason}.${restored?.ok === false ? ` Cannot restore ownership: ${restored.error}.` : ''}`);
-    return { kind: 'failed', fresh, pending: pending || !routing.ok || !sameRoutingEntry(base, fresh), candidateConfigError };
+    return { kind: 'failed', fresh, pending: pending || restored?.ok === false || !routing.ok || !sameRoutingEntry(base, fresh), candidateConfigError };
   };
   if (!released.ok) return fail(released.error);
   const staged = await stage(handle, change, base);
@@ -187,7 +188,7 @@ async function deliverChange(
     const discarded = await discardCandidate(candidate);
     const reason = checked.ok ? 'candidate version' : checked.error;
     const unavailable = !checked.ok && checked.error !== 'invalid-json' && checked.error !== 'exit-failed' && checked.error !== 'config-error';
-    return fail(discarded.ok ? reason : `${reason}; cannot discard candidate`, unavailable,
+    return fail(discarded.ok ? reason : `${reason}; cannot discard candidate`, unavailable || !discarded.ok,
       !checked.ok && checked.error === 'config-error');
   }
   const committed = await commitCandidate(handle, candidate, base, recheck);
@@ -204,16 +205,29 @@ export function hasOwnedRoutingRules(base: OwnFileRead): boolean {
 
 /** D-FALLBACK-REFRESH: Recheck retired slots after the candidate check. Never remove a name still in use. */
 function guardRuleRemoval(existing: Readonly<Record<string, unknown>>, next: HotChange['devflowRedirects'],
-  claudeDir: string | undefined, recheck: () => Promise<boolean>, demote?: () => Promise<void>): () => Promise<boolean> {
+  claudeDir: string | undefined, recheck: () => Promise<boolean>, log: Diagnostic,
+  demote?: () => Promise<void>,
+): () => Promise<boolean> {
   const removed = new Set(next === undefined ? [] : Object.keys(existing).filter(name => !Object.hasOwn(next, name)));
   if (removed.size === 0) return recheck;
   return async () => {
     if (claudeDir === undefined || !await recheck()) return false;
     const installDir = join(claudeDir, 'agents', 'devflow');
-    if (readInstalledFallbackSources(installDir, removed).size === 0) return true;
-    if (demote === undefined) return false;
-    await demote();
-    return await recheck() && readInstalledFallbackSources(installDir, removed).size === 0;
+    let uncertain: string | undefined;
+    const safeToRemove = () => {
+      uncertain = undefined;
+      return readInstalledFallbackSources(installDir, removed, entry => {
+        uncertain = entry === undefined ? 'the installed agent folder' : `agent file ${displayRuleSource(entry.slice(0, 80))}`;
+      }).size === 0;
+    };
+    if (safeToRemove()) return true;
+    if (demote !== undefined) {
+      await demote();
+      if (!await recheck()) return false;
+      if (safeToRemove()) return true;
+    }
+    if (uncertain !== undefined) await log(`Kept fallback rules because Devflow could not check ${uncertain}.`);
+    return false;
   };
 }
 
@@ -243,7 +257,7 @@ export async function repairOwnedRouting(handle: ProxyUpdateLock, opts: {
   }
   const authFallbacks = routing.value.authFallbacks;
   const devflowRedirects = retireOwnedRedirects(routing.value.modelRedirects, claude);
-  const canCommit = guardRuleRemoval(ownedRules(routing.value.modelRedirects), devflowRedirects, opts.claudeDir, recheck, opts.demote);
+  const canCommit = guardRuleRemoval(ownedRules(routing.value.modelRedirects), devflowRedirects, opts.claudeDir, recheck, log, opts.demote);
   return deliverChange(handle, base, { addBlocks: noAdds, authFallbacks, devflowRedirects },
     { next: authFallbacks, claim: {}, release: [], dropped: 0 }, { kind: 'absent' }, check, canCommit, log, writeRoutingConfigHot);
 }
@@ -420,6 +434,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   let evidence = live.value;
   let added = noAdds;
   let named = noSources;
+  let ruleChangesSkipped = prior?.ruleChangesSkipped;
 
   // A repair pass reapplies the primary. The next refresh can propose new rules or blocks.
   if (!opts.routingRepaired && opts.explicitOff === undefined && delivery.kind === 'propose') {
@@ -447,9 +462,19 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
       return !mapping.ok || provider === null || providers[provider].mode === 'off' || providers[provider].mode === 'unknown';
     });
     if (plan.dropped > 0) await log(`Dropped ${plan.dropped} fallback entries at the routing limit.`);
-    const canCommit = guardRuleRemoval(existingOwned, devflowRedirects, claudeDir, recheck);
-    const changed = await deliverChange(handle, base, { addBlocks: delivery.addBlocks, authFallbacks: plan.next,
-      hints: { notEnabled: HINT_NOT_ENABLED }, devflowRedirects }, plan, owned, check, canCommit, log, stage);
+    const canCommit = guardRuleRemoval(existingOwned, devflowRedirects, claudeDir, recheck, log);
+    const providerChange: HotChange = { addBlocks: delivery.addBlocks, authFallbacks: plan.next, hints: { notEnabled: HINT_NOT_ENABLED } };
+    let changed = await deliverChange(handle, base, { ...providerChange, devflowRedirects }, plan, owned, check, canCommit, log, stage);
+    /** D-FALLBACK-REFRESH: Retry once on the same base with no rule changes. The rejected check gives no sign-in evidence. */
+    const retryWithoutRules = devflowRedirects !== undefined && changed.kind === 'failed' && changed.candidateConfigError &&
+      !changed.pending && handle.stillHeld() && sameRoutingEntry(base, readRoutingBase(devflowDir));
+    if (retryWithoutRules) changed = await deliverChange(handle, base, providerChange, plan, owned, check, recheck, log, stage);
+    if (changed.kind !== 'failed') {
+      if (retryWithoutRules) ruleChangesSkipped = true;
+      else if (mapping.ok && (!hasFallback || (derived !== undefined && fallbackCatalog.known && claudeCatalog.known))) {
+        ruleChangesSkipped = undefined;
+      }
+    }
     if (changed.kind === 'committed') {
       blocks = proposed;
       added = delivery.addBlocks;
@@ -464,11 +489,13 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
       }
     }
     if (changed.kind !== 'failed' && derived !== undefined && derived.agentSources.size > 0) {
-      const committedBase = changed.kind === 'unchanged' ? base : readRoutingBase(devflowDir);
+      const committedBase = changed.kind === 'unchanged' ? base : changed.base;
       const committed = inspectRoutingBase(committedBase);
-      if (committed.ok) {
-        named = await confirmNamedSources(identify, initialListener, derived.agentSources, ownedRules(committed.value.modelRedirects),
-          changed.kind === 'committed' && devflowRedirects !== undefined, deps.healthClock ?? healthClock);
+      if (committed.ok && sameRoutingEntry(committedBase, readRoutingBase(devflowDir))) {
+        const agentSources = retryWithoutRules ? new Map([...derived.agentSources].filter(([, source]) =>
+          isDeepStrictEqual(existingOwned[source], derived.rules[source]))) : derived.agentSources;
+        named = await confirmNamedSources(identify, initialListener, agentSources, ownedRules(committed.value.modelRedirects),
+          !retryWithoutRules && changed.kind === 'committed' && devflowRedirects !== undefined, deps.healthClock ?? healthClock);
         if (!sameRoutingEntry(committedBase, readRoutingBase(devflowDir))) named = noSources;
       }
     }
@@ -491,7 +518,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
       const { expiresAt, renewable } = evidence.providers[id];
       return { id, state: view.providers[id].evidence.state, expiresAt, renewable,
         active: view.providers[id].active && view.providers[id].mode !== 'off' };
-    }), notice: nextNotice(prior?.notice, items, resultAt) }, log);
+    }), notice: nextNotice(prior?.notice, items, resultAt), ...(ruleChangesSkipped ? { ruleChangesSkipped: true } : {}) }, log);
 }
 
 /** @D-PROVIDER-CLEANUP-OWNER Keep owned values until uninstall. Defer all writer artifacts if uninstall cannot clear the marker. */

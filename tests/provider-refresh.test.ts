@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { saveAgentMapping } from '../src/core/agent-models.js';
 import type { ClaudeModelsCatalog, ExternalModelCatalog } from '../src/core/model-discovery.js';
 import { deriveFallbackRules } from '../src/core/fallback-rules.js';
@@ -645,16 +645,58 @@ it('checks one candidate with both a Kimi block and a named rule, then waits for
   expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
 });
 
-it('keeps both the Kimi block and rule out when the candidate fails', async () => {
+it('commits the Kimi block and sign-in fallback without the rejected rule, then clears the warning after recovery', async () => {
   const { claudeDir, path } = await namedAgent(namedSource);
-  const base = JSON.stringify({ port: 60132, hints: hint });
-  writeFileSync(config, base);
+  writeFileSync(join(dir, 'shipped', 'code.md'), '---\nname: Code\nmodel: sonnet\n---\n');
+  await saveAgentMapping(dir, { version: 1, agents: { ...namedMapping, code: { model: 'kimi-model' } } });
+  const retiredRules = { ...userRules, 'devflow-previous': { ...namedRule, enabled: false } };
+  const base = { port, hints: hint, modelRedirects: retiredRules };
+  writeFileSync(config, JSON.stringify(base));
+  const checked = report({ kimi: 'signed_in' });
+  const candidates: unknown[] = [];
+  deps.runDoctor.mockImplementation(async (_, input) => {
+    if (input.configPath === config) return checked;
+    candidates.push(JSON.parse(readFileSync(input.configPath, 'utf8')));
+    return candidates.length === 1 ? parseDoctorJson(Buffer.alloc(0), 2) : checked;
+  });
   const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
-  deps.runDoctor.mockResolvedValueOnce(report({ kimi: 'signed_in' })).mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2));
-  await refreshProviderState(dir, { claudeDir }, harness);
-  expect(readFileSync(config, 'utf8')).toBe(base);
-  expect(harness.httpGet).toHaveBeenCalledTimes(1);
+
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  const partial = { ...base, providers: { kimi: {} }, authFallbacks: { 'kimi-model': kimiFallback } };
+  const full = { ...partial, modelRedirects: { ...retiredRules, ...namedRules } };
+  expect(candidates).toEqual([full, partial]);
+  expect(routingData()).toEqual(partial);
+  expect(Object.keys(JSON.parse(readFileSync(config, 'utf8')).modelRedirects)).toEqual(Object.keys(retiredRules));
+  expect(readOwned(dir)).toEqual({ kind: 'valid', map: partial.authFallbacks });
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok', ruleChangesSkipped: true } });
+
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 1));
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('pending');
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'pending', ruleChangesSkipped: true } });
+
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  expect(routingData()).toEqual(full);
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
+  const recovered = readProviderState(dir);
+  expect(recovered).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
+  expect(recovered).not.toHaveProperty('value.ruleChangesSkipped');
+});
+
+it.each([1, 2])('does not retry rule changes after exit %i with a failed check or a different base', async exit => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  const base = JSON.stringify({ port, hints: hint });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(report({ kimi: 'signed_in' })).mockImplementationOnce(async () => {
+    if (exit === 2) writeFileSync(config, `${base}\n`);
+    return parseDoctorJson(Buffer.alloc(0), exit);
+  });
+
+  expect(await refreshProviderState(dir, { claudeDir }, namedHarness())).toBe(exit === 2 ? 'pending' : 'ok');
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(config, 'utf8')).toBe(exit === 2 ? `${base}\n` : base);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  expect(readProviderState(dir)).not.toHaveProperty('value.ruleChangesSkipped');
 });
 
 it.each(['absent', 'old', 'foreign', 'replacement', 'oversize', 'non-JSON', 'disabled', 'wrong primary'])(
@@ -822,6 +864,28 @@ it('keeps a stale rule when an installed agent still names it after reapply', as
   await refreshProviderState(dir, { claudeDir }, { ...namedHarness(), readClaudeCatalog: () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }) });
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
   expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('reports the linked agent that blocks rule removal and keeps the link and rule intact', async () => {
+  const { claudeDir } = await namedAgent(namedSource);
+  const target = join(dir, 'link-target.md');
+  const content = `---\nmodel: ${namedSource}\n---\n`;
+  writeFileSync(target, content);
+  const link = join(claudeDir, 'agents', 'devflow', `agent\n\u009b${'x'.repeat(125)}.md`);
+  symlinkSync(target, link);
+  const base = JSON.stringify({ port, modelRedirects: namedRules });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
+  const harness = namedHarness();
+  await refreshProviderState(dir, { claudeDir }, { ...harness,
+    readClaudeCatalog: () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }) });
+
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readFileSync(target, 'utf8')).toBe(content);
+  expect(readlinkSync(link)).toBe(target);
+  expect(deps.log.mock.calls.flat().filter(line => line.includes('Kept fallback rules'))).toEqual([
+    `[provider refresh] Kept fallback rules because Devflow could not check agent file "agent\\n\\u009b${'x'.repeat(73)}".`,
+  ]);
 });
 
 it('keeps a retired slot that an agent starts to use during the candidate check', async () => {

@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
+import { PassThrough } from 'node:stream';
 import * as path from 'path';
 import * as os from 'os';
 import * as prompts from '@clack/prompts';
@@ -553,6 +554,39 @@ describe('agents TUI saves and provider view', () => {
     });
     expect(result.exitCode).toBe(1);
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8'))).toEqual(latest);
+  });
+
+  it.each(['--list', 'picker'])('shows one partial-refresh warning on %s until recovery', async surface => {
+    const stateFile = path.join(devflowDir(), 'proxy-provider-state.json');
+    await signIn('signed_in');
+    const recovered = await fs.readFile(stateFile, 'utf8');
+    await fs.writeFile(stateFile, JSON.stringify({ ...JSON.parse(recovered), ruleChangesSkipped: true }));
+    const warningLines = (text: string) => stripAnsi(text).split('\n').map(line => line.trim()).filter(line => line.includes('skipped fallback'));
+    const show = async () => {
+      if (surface === '--list') {
+        const chunks: string[] = [];
+        const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
+        try {
+          await agentsCommand.parseAsync(['--list'], { from: 'user' });
+          return warningLines(chunks.join(''));
+        } finally {
+          agentsCommand.setOptionValue('list', undefined);
+          output.mockRestore();
+        }
+      }
+      const run = terminal.runAgentsTui;
+      const stdin = new PassThrough();
+      const stdout = Object.assign(new PassThrough(), { rows: 24, columns: 80 });
+      const chunks: string[] = [];
+      stdout.on('data', chunk => chunks.push(String(chunk)));
+      stdout.once('data', () => setImmediate(() => stdin.emit('keypress', '\x1b', { name: 'escape' })));
+      await runTui(state => run(state, { stdin, stdout }));
+      return warningLines(chunks.join(''));
+    };
+
+    expect(await show()).toEqual(['Warning: Devflow skipped fallback rules. Affected agents stay on Claude.']);
+    await fs.writeFile(stateFile, recovered);
+    expect(await show()).toEqual([]);
   });
 
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {

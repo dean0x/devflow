@@ -1041,6 +1041,7 @@ export const agentsCommand = new Command('agents')
         agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog), fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
+      if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);
       if (options.list) return;
       process.stderr.write(
         'Note: interactive view requires a terminal. Use --list for non-TTY output.\n'

@@ -197,6 +197,21 @@ describe('proxy status fallback rules', () => {
     expect(cpSpawn).not.toHaveBeenCalled();
   });
 
+  it('shows one warning after a partial refresh and no warning after recovery', async () => {
+    const stateFile = path.join(home, '.devflow', PROVIDER_STATE_FILE);
+    const state = { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, providers: [] };
+    const warning = 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
+    await routing({ providers: { kimi: {} } });
+    await fsAsync.writeFile(stateFile, JSON.stringify({ ...state, ruleChangesSkipped: true }), { mode: 0o600 });
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(lines().filter(line => line.includes('skipped fallback'))).toEqual([warning]);
+
+    vi.clearAllMocks();
+    await fsAsync.writeFile(stateFile, JSON.stringify(state));
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(lines().filter(line => line.includes('skipped fallback'))).toEqual([]);
+  });
+
   it('adds no lines or probes for an empty rule set', async () => {
     await routing({});
     await proxyCommand.parseAsync(['--status'], { from: 'user' });
