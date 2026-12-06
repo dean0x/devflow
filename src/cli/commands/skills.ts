@@ -172,7 +172,7 @@ export async function runSkillsAction(
     }
 
     // Create shadow directory (unprefixed) and copy original as reference backup
-    await fs.mkdir(path.join(devflowDir, 'skills'), { recursive: true });
+    await fs.mkdir(path.join(devflowDir, 'skills'), { recursive: true, mode: 0o700 });
     await copyDirectory(seedDir, shadowDir);
 
     p.log.success(`Shadowed ${color.cyan(bareName)}`);

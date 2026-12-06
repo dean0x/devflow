@@ -622,7 +622,7 @@ export async function applyTrackerSentinel(
     if (provider === DEFAULT_TRACKER_PROVIDER) {
       await fs.rm(sentinel, { force: true });
     } else {
-      await fs.mkdir(devflowDir, { recursive: true });
+      await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
       await fs.writeFile(sentinel, `${provider}\n`, 'utf-8');
     }
     return { ok: true, value: undefined };

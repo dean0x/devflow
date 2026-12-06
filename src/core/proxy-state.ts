@@ -167,7 +167,7 @@ export async function writeProxyState(
 ): Promise<Result<void, string>> {
   const statePath = join(devflowDir, 'proxy.json');
   try {
-    await fs.mkdir(devflowDir, { recursive: true });
+    await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
     await writeFileAtomicExclusive(statePath, JSON.stringify(state, null, 2) + '\n', { exactMode: 0o600 });
     return Ok(undefined);
   } catch (err: unknown) {

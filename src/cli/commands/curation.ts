@@ -576,7 +576,7 @@ async function handleConfigure(): Promise<void> {
 
   if (scope === 'global') {
     const globalDir = getDevFlowDirectory();
-    await fs.mkdir(globalDir, { recursive: true });
+    await fs.mkdir(globalDir, { recursive: true, mode: 0o700 });
     const globalConfigPath = getGlobalCurateTuningConfigPath(globalDir);
     await fs.writeFile(globalConfigPath, configJson, 'utf-8');
     p.log.success(`Global config written to ${color.dim(globalConfigPath)}`);

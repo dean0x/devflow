@@ -1326,7 +1326,7 @@ async function runStatus(): Promise<void> {
 async function runProxyUpdate(work: (handle: ProxyUpdateLock) => Promise<void>): Promise<void> {
   const devflowDir = getDevFlowDirectory();
   try {
-    await fs.mkdir(devflowDir, { recursive: true });
+    await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
   } catch {
     p.log.error(proxyUpdateLockMessage('lock-io'));
     process.exitCode = 1;

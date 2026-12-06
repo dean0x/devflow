@@ -2803,7 +2803,8 @@ export const initCommand = new Command('init')
     });
     if (!proxyUpdate.ok || proxyUpdate.value === null) {
       s.stop('');
-      p.log.error(proxyUpdate.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(proxyUpdate.error));
+      const reason = proxyUpdate.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(proxyUpdate.error, 'init');
+      p.log.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
       process.exitCode = 1;
       return;
     }

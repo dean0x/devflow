@@ -103,6 +103,38 @@ it('does not accept a symlink as the lock folder', async () => {
   expect(lstatSync(lock).isSymbolicLink()).toBe(true);
 });
 
+it.each([0o775, 0o702])('refuses a machine folder with group or other write access (%i)', async (mode) => {
+  chmodSync(dir, mode);
+  const work = vi.fn();
+
+  expect(await withProxyUpdateLock(dir, noWait, work)).toEqual({ ok: false, error: 'root-writable' });
+  expect(work).not.toHaveBeenCalled();
+  expect(lstatSync(dir).mode & 0o777).toBe(mode);
+  expect(existsSync(lock)).toBe(false);
+});
+
+it('refuses a link to the machine folder without changing its target', async () => {
+  const link = join(dir, 'machine-link');
+  symlinkSync(dir, link, 'dir');
+  const work = vi.fn();
+
+  expect(await withProxyUpdateLock(link, noWait, work)).toEqual({ ok: false, error: 'unverified' });
+  expect(work).not.toHaveBeenCalled();
+  expect(existsSync(lock)).toBe(false);
+});
+
+it('keeps the plain refusal for a machine folder with a different owner', async () => {
+  chmodSync(dir, 0o775);
+  const entry = lstatSync(dir);
+  entry.uid += 1;
+  vi.spyOn(fs, 'lstatSync').mockReturnValueOnce(entry);
+  const work = vi.fn();
+
+  expect(await withProxyUpdateLock(dir, noWait, work)).toEqual({ ok: false, error: 'unverified' });
+  expect(work).not.toHaveBeenCalled();
+  expect(existsSync(lock)).toBe(false);
+});
+
 it('leaves a replacement live holder at its path after a stale probe', async () => {
   seedHolder(`42 ${token}`);
   const live = `${process.pid} ${'1'.repeat(32)}`;

@@ -1757,7 +1757,7 @@ function collectRelativeImports(source: string): string[] {
  *   ~/.devflow/scripts/hud.sh           (HUD entry script)
  */
 export async function composeScripts(scriptsTarget: string): Promise<void> {
-  await fs.mkdir(scriptsTarget, { recursive: true });
+  await fs.mkdir(scriptsTarget, { recursive: true, mode: 0o700 });
 
   // (a) src/assets/scripts/ verbatim
   //

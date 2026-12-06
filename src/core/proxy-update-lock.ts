@@ -22,7 +22,7 @@ export interface ProxyUpdateLock {
   readonly stillHeld: () => boolean;
 }
 
-export type ProxyUpdateLockError = 'busy' | 'unverified' | 'lock-io' | 'work-failed';
+export type ProxyUpdateLockError = 'busy' | 'unverified' | 'root-writable' | 'lock-io' | 'work-failed';
 type LockResult<T> = { ok: true; value: T } | { ok: false; error: ProxyUpdateLockError };
 type Holder = { readonly pid: number; readonly token: string };
 type HeldEntry = { readonly token: string; readonly entry: fs.Stats };
@@ -31,11 +31,14 @@ type LockState =
   | { readonly kind: 'empty'; readonly entry: fs.Stats }
   | { readonly kind: 'dead'; readonly entry: fs.Stats; readonly holder: Holder; readonly claim: string };
 
-export function proxyUpdateLockMessage(error: ProxyUpdateLockError): string {
+export function proxyUpdateLockMessage(error: ProxyUpdateLockError, context: 'update' | 'init' = 'update'): string {
+  const unchanged = context === 'init' ? '' : ' No change was made.';
   switch (error) {
     case 'busy': return 'another devflow proxy update is running';
-    case 'unverified': return 'Devflow cannot verify the update lock. No change was made.';
-    case 'lock-io': return 'Devflow cannot use the update lock. No change was made.';
+    case 'unverified': return `Devflow cannot verify the update lock.${unchanged}`;
+    case 'root-writable': return 'The Devflow folder allows group or other write access. Run `chmod go-w ~/.devflow`.' +
+      (context === 'init' ? '' : ' Run the command again.');
+    case 'lock-io': return `Devflow cannot use the update lock.${unchanged}`;
     case 'work-failed': return 'The Devflow proxy update failed.';
   }
 }
@@ -44,8 +47,12 @@ function errorCode(err: unknown): string | undefined {
   return (err as NodeJS.ErrnoException | undefined)?.code;
 }
 
+function isDirectoryOwnedByUser(stat: fs.Stats): boolean {
+  return stat.isDirectory() && stat.uid === process.getuid?.();
+}
+
 function isOwnDirectory(stat: fs.Stats): boolean {
-  return stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o022) === 0;
+  return isDirectoryOwnedByUser(stat) && (stat.mode & 0o022) === 0;
 }
 
 function sameEntry(a: fs.Stats, b: fs.Stats): boolean {
@@ -268,7 +275,10 @@ export async function withProxyUpdateLock<T>(
 ): Promise<LockResult<T>> {
   try {
     const root = resolve(devflowDir);
-    if (!isOwnDirectory(fs.lstatSync(root))) return { ok: false, error: 'unverified' };
+    const rootEntry = fs.lstatSync(root);
+    if (!isOwnDirectory(rootEntry)) {
+      return { ok: false, error: isDirectoryOwnedByUser(rootEntry) ? 'root-writable' : 'unverified' };
+    }
     const dir = join(root, PROXY_UPDATE_LOCK_NAME);
     const tries = options.wait === 'none' ? 1 : PROXY_LOCK_WAIT_MS / PROXY_LOCK_POLL_MS + 1;
     let error: ProxyUpdateLockError = 'busy';
