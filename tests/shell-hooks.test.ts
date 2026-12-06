@@ -318,6 +318,21 @@ describe('json-helper.js operations', () => {
       }
     });
 
+    it('ensure-proxy keeps both session output methods inside emit_session', () => {
+      const source = fs.readFileSync(path.join(HOOKS_DIR, 'ensure-proxy'), 'utf-8');
+      const emitter = source.match(/^emit_session\(\) \{\n([\s\S]*?)^\}/m)?.[1] ?? '';
+      const perl = emitter.match(/^ *\/usr\/bin\/env -i \/usr\/bin\/perl -MJSON::PP -e '\n([\s\S]*?)^ *' /m)?.[1] ?? '';
+      const codeLines = (text: string) => text.split('\n').map(line => line.trim()).filter(line => !line.startsWith('#'));
+      const helperSites = (text: string) => codeLines(text).filter(line => /\bjson_session_output\b/.test(line));
+      const rawSites = (text: string) => codeLines(text).filter(line => /\b(hookSpecificOutput|systemMessage)\b/.test(line));
+
+      expect(helperSites(emitter)).toEqual(['json_session_output "$context" "$SESSION_NOTICE"']);
+      expect(helperSites(source)).toEqual(helperSites(emitter));
+      expect(rawSites(perl)).toEqual([expect.stringContaining('$out{hookSpecificOutput}'), expect.stringContaining('$out{systemMessage}')]);
+      expect(rawSites(source)).toEqual(rawSites(perl));
+      expect(perl).toContain('print JSON::PP->new->encode(\\%out);');
+    });
+
     it('session-start-memory passes exactly the context and the message, both quoted variables, at each of its two output sites (the paused area and the run)', () => {
       const source = fs.readFileSync(path.join(HOOKS_DIR, 'session-start-memory'), 'utf-8');
       const sites = source.split('\n').filter(line => /^\s*json_session_output\b/.test(line));
@@ -5216,8 +5231,17 @@ describe('ensure-proxy behavioral tests', () => {
       const log = path.join(homeDir, '.devflow', 'logs', 'proxy.log');
       expect(called, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : result.stderr).toBe(kind === 'trusted');
       expect(result.exitCode).toBe(0);
-      if (kind === 'trusted') expect(JSON.parse(result.stdout).systemMessage).toBe('Provider notice ready');
-      else expect(result.stdout).not.toContain('Provider notice');
+      if (kind === 'trusted') {
+        expect(JSON.parse(result.stdout)).toEqual({
+          systemMessage: 'Provider notice ready',
+          hookSpecificOutput: {
+            hookEventName: 'SessionStart',
+            additionalContext: expect.stringContaining('Warning: relay binary not found'),
+          },
+        });
+      } else {
+        expect(result.stdout).not.toContain('Provider notice');
+      }
     } finally {
       fs.rmSync(trusted, { recursive: true, force: true });
     }
