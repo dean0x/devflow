@@ -880,6 +880,11 @@ export interface LockedReapplyOptions extends ReapplyOptions {
   /** Refresh gate for saved external models only. */
   agentGate?: (agentName: string, model: string) => FrontmatterGate;
   linkPolicy?: 'skip' | 'replace';
+  /** Use the same locked inputs for routing keys and agent effects. */
+  mapping?: AgentMappingFile;
+  shippedDefaults?: Readonly<Record<string, ShippedAgentDefault>>;
+  /** Report an installed agent only after its shipped default is in effect. */
+  onDefault?: (agentName: string) => void;
 }
 
 export interface ReapplyResult {
@@ -969,7 +974,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
     return { ...emptyReapply(warnings), refusedFolders: folderLinks.refusedFolders };
   }
 
-  const mappingResult = await readAgentMapping(opts.devflowDir, { onWarning: warn });
+  const mappingResult = opts.mapping === undefined ? await readAgentMapping(opts.devflowDir, { onWarning: warn }) : Ok(opts.mapping);
   if (!mappingResult.ok) {
     const error = `reapplyAgentMapping: failed to read mapping — ${mappingResult.error}`;
     warn(error);
@@ -977,7 +982,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
   }
   const mapping = mappingResult.value;
 
-  const shippedDefaults = await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
+  const shippedDefaults = opts.shippedDefaults ?? await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
 
   // Build the union of: all registered agent names + all names in the mapping
   // (so agents not yet in the registry but configured are also processed).
@@ -1064,7 +1069,11 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         return fail(`reapplyAgentMapping: malformed frontmatter in ${agentName}.md (${rewriteResult.error})`);
       }
 
+      const reportDefault = () => {
+        if (modelGate === 'default' && model !== undefined) opts.onDefault?.(agentName);
+      };
       if (!rewriteResult.value.changed) {
+        reportDefault();
         return { bucket: 'unchanged', localWarnings };
       }
 
@@ -1073,6 +1082,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         const written = await writeFileReplacingLink(installPath, rewriteResult.value.content, links, () =>
           handle.stillHeld() && lstatSync(opts.installDir).isDirectory() && (!skipLinks || lstatSync(installPath).isFile()));
         if (!written) return fail(`Cannot commit the update to ${agentName}.md.`);
+        reportDefault();
         const original = readFrontmatterModel(currentContent);
         const modelChanged = model !== undefined && original.ok && original.value !== model;
         return { bucket: 'updated', localWarnings, replacedLinks: links.replacedLinks, modelChanged };

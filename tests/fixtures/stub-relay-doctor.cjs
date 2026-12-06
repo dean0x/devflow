@@ -13,6 +13,12 @@ switch (scenario.mode) {
     }));
     process.stdout.write(response);
     break;
+  case 'refresh-reject':
+    if (scenario.providers?.kimi !== undefined) process.stdout.write('invalid candidate');
+    else process.stdout.write(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
+      { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
+    ] }));
+    break;
   case 'overflow':
     process.stderr.write(`first\u001b[31m${'x'.repeat(4096)}last`);
     process.stdout.write('x'.repeat(256 * 1024));

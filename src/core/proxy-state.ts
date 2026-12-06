@@ -134,19 +134,11 @@ export async function readRoutingProviders(devflowDir: string): Promise<{
   cursorAllowsPaid: boolean;
 }> {
   const bytes = await readFileBytes(join(devflowDir, 'proxy-routing.json'), MAX_PROXY_FILE_BYTES);
-  let providers: Record<string, unknown> = {};
-  if (typeof bytes !== 'string') {
-    try {
-      const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-      const config: unknown = JSON.parse(content);
-      if (isPlainObject(config) && Object.hasOwn(config, 'providers') && isPlainObject(config.providers)) {
-        providers = config.providers;
-      }
-    } catch {
-      // Invalid UTF-8 or JSON leaves all opt-in providers off.
-    }
-  }
+  const config = typeof bytes === 'string' ? {} : (decodeRoutingObject(bytes)?.config ?? {});
+  return routingProviderFlags(Object.hasOwn(config, 'providers') && isPlainObject(config.providers) ? config.providers : {});
+}
 
+function routingProviderFlags(providers: Record<string, unknown>) {
   const enabled = new Set<RoutingProviderId>();
   let cursorAllowsPaid = false;
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
@@ -196,17 +188,17 @@ export function routingConfigWriteMessage(error: RoutingConfigWriteError): strin
   }
 }
 
-function decodeRoutingObject(bytes: Buffer): string | null {
+function decodeRoutingObject(bytes: Buffer): { source: string; config: Record<string, unknown> } | null {
   try {
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     const parsed: unknown = JSON.parse(text);
-    return isPlainObject(parsed) ? text : null;
+    return isPlainObject(parsed) ? { source: text, config: parsed } : null;
   } catch {
     return null;
   }
 }
 
-function sameRoutingEntry(base: OwnFileRead, live: OwnFileRead): boolean {
+export function sameRoutingEntry(base: OwnFileRead, live: OwnFileRead): boolean {
   if (base.kind === 'absent') return live.kind === 'absent';
   return base.kind === 'ok' && live.kind === 'ok' &&
     base.identity.dev === live.identity.dev && base.identity.ino === live.identity.ino && base.bytes.equals(live.bytes);
@@ -229,7 +221,7 @@ export async function writeRoutingConfig(
     const target = await readFileBytes(configPath, MAX_PROXY_FILE_BYTES);
     if (typeof target === 'string') return Err('linked-config');
     const existing = decodeRoutingObject(target);
-    if (existing === null || !target.equals(Buffer.from(buildRoutingConfigJson(port, existing, opts)))) {
+    if (existing === null || !target.equals(Buffer.from(buildRoutingConfigJson(port, existing.source, opts)))) {
       return Err('linked-config');
     }
     return handle.stillHeld() ? Ok({ configPath, changed: false }) : Err('lock-lost');
@@ -237,7 +229,7 @@ export async function writeRoutingConfig(
 
   const existing = base.kind === 'ok' ? decodeRoutingObject(base.bytes) : undefined;
   if (existing === null) return Err('invalid-config');
-  const next = buildRoutingConfigJson(port, existing, opts);
+  const next = buildRoutingConfigJson(port, existing?.source, opts);
   if (base.kind === 'ok' && base.bytes.equals(Buffer.from(next))) return Ok({ configPath, changed: false });
 
   const result = await writeRoutingBytes(handle, configPath, next, base);
@@ -286,11 +278,29 @@ export function readRoutingBase(devflowDir: string): OwnFileRead {
   return readOwnFileSync(join(devflowDir, ROUTING_CONFIG), ROUTING_FILE_POLICY);
 }
 
-function parseRoutingBase(base: OwnFileRead): Result<string, HotWriteError> {
+function decodeRoutingBase(base: OwnFileRead): Result<NonNullable<ReturnType<typeof decodeRoutingObject>>, HotWriteError> {
   if (base.kind === 'rejected') return Err(base.reason === 'link' ? 'linked-config' : 'unreadable-config');
-  if (base.kind === 'absent') return Ok('{}');
-  const source = decodeRoutingObject(base.bytes);
-  return source === null ? Err('invalid-config') : Ok(source);
+  if (base.kind === 'absent') return Ok({ source: '{}', config: {} });
+  const document = decodeRoutingObject(base.bytes);
+  return document === null ? Err('invalid-config') : Ok(document);
+}
+
+function parseRoutingBase(base: OwnFileRead): Result<string, HotWriteError> {
+  const parsed = decodeRoutingBase(base);
+  return parsed.ok ? Ok(parsed.value.source) : parsed;
+}
+
+/** Read decisions from the same no-follow bytes that a hot edit would replace. */
+export function inspectRoutingBase(base: OwnFileRead): Result<{
+  enabled: ReadonlySet<RoutingProviderId>; authFallbacks: LiveFallbacks;
+}, HotWriteError> {
+  const parsed = decodeRoutingBase(base);
+  if (!parsed.ok) return parsed;
+  const providers = Object.hasOwn(parsed.value.config, 'providers') ? parsed.value.config.providers : {};
+  const fallbacks = Object.hasOwn(parsed.value.config, 'authFallbacks') ? parsed.value.config.authFallbacks : {};
+  if (!isPlainObject(providers) || !isPlainObject(fallbacks)) return Err('invalid-config');
+  if (Object.entries(providers).some(([id, value]) => isRoutingProviderId(id) && isOptInProviderId(id) && !isPlainObject(value))) return Err('invalid-config');
+  return Ok({ enabled: routingProviderFlags(providers).enabled, authFallbacks: fallbacks });
 }
 
 /** Keep the source spans of every unchanged member, even when its value cannot round-trip. */

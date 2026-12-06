@@ -7,7 +7,8 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 const now = Date.parse('2026-12-05T10:00:00.000Z');
 const provider = { id: 'codex', state: 'signed_in', expiresAt: null, renewable: true, active: true } as const;
-const state = { schema: 1, resultAt: now - 60_000, checkStatus: 'ok', pendingSince: null, providers: [provider] } as const;
+const legacy = { schema: 1, resultAt: now - 60_000, checkStatus: 'ok', pendingSince: null, providers: [provider] } as const;
+const state = { ...legacy, notice: null } as const;
 let dir: string;
 let file: string;
 
@@ -24,6 +25,38 @@ it.each([
   ['future pending time', { checkStatus: 'pending', pendingSince: now + 1 }],
 ])('rejects %s', (_, change) => {
   writeFileSync(file, JSON.stringify({ ...state, ...change }), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
+});
+
+const notice = {
+  occurrence: `${state.resultAt.toString(36)}-0123456789abcdef`,
+  items: [{ kind: 'fell-back', provider: 'codex', agents: 1 }],
+} as const;
+
+it('reads a schema 1 snapshot that has no notice field', () => {
+  writeFileSync(file, JSON.stringify(legacy), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: legacy });
+});
+
+it('reads typed notice data and accepts a retained occurrence from an earlier result', () => {
+  const snapshot = { ...state, resultAt: now, notice };
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: snapshot });
+});
+
+it.each([
+  { ...notice, occurrence: `../../${notice.occurrence}` },
+  { ...notice, occurrence: `${(state.resultAt + 1).toString(36)}-0123456789abcdef` },
+  { ...notice, items: [] },
+  { ...notice, items: Array(9).fill(notice.items[0]) },
+  { ...notice, items: [{ ...notice.items[0], provider: '__proto__' }] },
+  { ...notice, items: [{ ...notice.items[0], kind: 'unknown' }] },
+  { ...notice, items: [{ ...notice.items[0], agents: 1.5 }] },
+  { ...notice, items: [{ ...notice.items[0], agents: -1 }] },
+  { ...notice, items: [{ ...notice.items[0], agents: 1000 }] },
+  { ...notice, items: [{ ...notice.items[0], text: 'inert' }] },
+])('rejects invalid notice data: %j', invalid => {
+  writeFileSync(file, JSON.stringify({ ...state, notice: invalid }), { mode: 0o600 });
   expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
 });
 

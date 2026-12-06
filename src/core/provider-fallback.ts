@@ -2,7 +2,7 @@ import { isValidAgentModelName } from './agent-frontmatter.js';
 import type { DoctorProviderRow, DoctorResult } from './doctor-json.js';
 import { isDormantExternalModel } from './external-models.js';
 import { providerOfName, type ExternalModelCatalog } from './model-discovery.js';
-import { isFresh, readProviderState, type ProviderStateRead } from './provider-state-file.js';
+import { isFresh, MAX_NOTICE_AGENTS, MAX_NOTICE_ITEMS, readProviderState, type ProviderStateRead } from './provider-state-file.js';
 import type { DoctorSignInState } from './provider-sign-in.js';
 import { readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readRoutingProviders } from './proxy-state.js';
@@ -186,9 +186,7 @@ export interface NoticeEffects {
   readonly previousProblems: ReadonlySet<RoutingProviderId>;
   readonly currentProblems: ReadonlySet<RoutingProviderId>;
 }
-const MAX_NOTICE_ITEMS = 8;
 const MAX_NOTICE_BYTES = 1024;
-const MAX_NOTICE_AGENTS = 999;
 
 function agentCount(count: number | undefined): number {
   return count !== undefined && Number.isSafeInteger(count) ? Math.max(0, Math.min(count, MAX_NOTICE_AGENTS)) : 0;
