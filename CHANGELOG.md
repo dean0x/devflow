@@ -9,12 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Provider sign-in status** ([#833](https://github.com/dean0x/devflow/issues/833)). `devflow proxy --status` shows cached provider sign-in states. Run `devflow proxy --refresh-state` for a fresh check. The HUD shows sign-in status for active providers.
+- **Provider modes** ([#833](https://github.com/dean0x/devflow/issues/833)). Use `devflow proxy --provider <id>` to see the mode and sign-in state. Use `--on`, `--off`, or `--auto` to select a mode. `devflow proxy --status` and the HUD show cached sign-in states. Run `devflow proxy --refresh-state` for a fresh check with a supported relay. A session notice gives the effect of a provider change and a command to act on it.
 
 ### Changed
 
-- **External model routing setup** ([#833](https://github.com/dean0x/devflow/issues/833)). Enable and init no longer need a Codex sign-in. Devflow updates the machine routing config atomically. It keeps the file on a read or parse error and does not write through links or replace them.
-- **External model routing runtime** ([#833](https://github.com/dean0x/devflow/issues/833)). Update the external model routing runtime to 0.13.0. After an upgrade, run `devflow proxy --enable` once to restore the background sign-in check.
+- **External model routing setup** ([#833](https://github.com/dean0x/devflow/issues/833)). Enable and init do not need a Codex sign-in. Devflow keeps the existing routing config if it cannot update it. After an upgrade, run `devflow proxy --enable` or `devflow init` once to record the paths for background checks.
+- **External model choices** ([#833](https://github.com/dean0x/devflow/issues/833)). `devflow agents --set` saves a valid choice even when the provider is signed out. It marks a Cursor model outside a fresh cached base pool. The picker can keep a saved model on its row.
 
 ---
 

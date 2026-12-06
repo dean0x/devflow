@@ -358,11 +358,11 @@ An entry's content changes only by re-projection from its log row (D-LOG-CONTENT
 
 ## HUD (Heads-Up Display)
 
-The HUD (`dist/hud/index.js`) is a configurable TypeScript status line. `HUD_COMPONENTS` in `src/hud/config.ts` lists these 15 default components:
+The HUD (`dist/hud/index.js`) is a configurable TypeScript status line. `HUD_COMPONENTS` in `src/hud/config.ts` lists the default components:
 
 - Directory, Git branch, Git ahead/behind, diff stats, release info, and worktree count.
 - Model, context usage, version badge, and session cost.
-- Usage quota, Codex quota, todo progress, config counts, and curation counts.
+- Usage quota, Codex quota, provider sign-in state, todo progress, config counts, and curation counts.
 
 The HUD stores `{ enabled, detail, forecast }` in `~/.devflow/hud.json`. Use `devflow hud` with `--status`, `--enable`, `--disable`, `--detail`, `--no-detail`, `--forecast`, or `--no-forecast`.
 
@@ -450,9 +450,12 @@ Skills are removed individually rather than by namespace directory, because `~/.
 | Cache | `~/.devflow/cache/` | Model-discovery and HUD component caches |
 | Codex quota tool path | `~/.devflow/tokenmeter.json` | Path that the HUD uses to run `tokenmeter hud` |
 | Proxy state | `~/.devflow/proxy.json`, `proxy-routing.json`, `proxy.pid`, `.proxy-spawn.lock/` | Relay runtime state. `proxy.json` can also record the Node.js and Devflow paths for the session-start entry. |
-| Provider state | `~/.devflow/proxy-provider-state.json` | Sign-in snapshot for `proxy --status` and the HUD. This file is separate from `cache/`. |
+| Provider state | `~/.devflow/proxy-provider-state.json` | Sign-in snapshot for `proxy --status` and the HUD. It also holds the session notice. |
+| Provider modes | `~/.devflow/proxy-providers.json` | Saves provider mode overrides. No override means `auto`. |
+| Fallback ownership | `~/.devflow/proxy-routing-owned.json` | Records the exact fallback values that Devflow wrote. |
+| Provider notice claims | `~/.devflow/.proxy-notice-seen/` | Lets only one session show each notice. |
 | Provider check marker | `~/.devflow/.proxy-doctor.json` | Records a check reservation or the process for an active check. |
-| Routing update lock | `~/.devflow/.proxy-update.lock/` | Serializes changes to routing state, the routing config, and the provider snapshot. |
+| Routing update lock | `~/.devflow/.proxy-update.lock/` | Serializes changes to the config, provider records, and agent model files. |
 | Manifest lock | `~/.devflow/manifest.json.lock/`, `manifest.json.lock.stale-<pid>-<12 hex>/` | A lock directory (it holds one `holder` token file) that a crash, or a failed cleanup of a stale break, leaves behind. Only a real directory of exactly that name goes |
 
 The provider session-start entry is `dist/provider-session-start.js` in the installed package, next to `dist/cli.js`. It is not an install artifact in `~/.devflow/`.

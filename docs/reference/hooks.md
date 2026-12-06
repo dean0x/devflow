@@ -38,9 +38,13 @@ One ledger per repository (D-LEDGER-MAIN-WORKTREE) keeps ADR/PF numbering contin
 
 `ensure-proxy` uses the saved proxy state at `SessionStart`. It exits on `UserPromptSubmit` before it reads that state. If routing is off, it takes no action. If the port is open and `curl` is available, the hook checks the listener's health response.
 
-The hook uses the recorded Node.js and Devflow paths to run `provider-session-start.js`. If it cannot verify the paths, it skips the entry and logs the result. It does not use `PATH` for this entry. The entry checks the snapshot age and whether another update or check is active. When a refresh is due, it starts a separate process and does not wait for doctor. The refresh updates sign-in status only.
+The hook uses the recorded Node.js and Devflow paths to run `provider-session-start.js`. If it cannot verify the paths, it skips the entry and logs the result. It does not use `PATH` for this entry.
 
-If the hook identifies a live relay with an old or missing version, it leaves the relay up. It asks you to run `devflow proxy --disable`, then `devflow proxy --enable`. For a cold start, the hook requires relay version 0.13.0 or later. If the selected binary does not pass the version check, the hook checks the relay from Devflow's own package. If it cannot use that copy either, it reports that the relay did not start.
+The entry checks the saved notice, snapshot age, and whether an update or check is active. If a refresh is due, the entry starts a separate process and does not wait for the check. The refresh can update the machine config, installed agent files, and sign-in snapshot.
+
+A notice reports a provider activation, a restored model choice, or a new sign-in problem that leaves agents on their default models. It gives only the effect and a command for the user. The entry claims the notice under the update lock in `~/.devflow/.proxy-notice-seen/`. Only one session shows each notice. The hook sends it as `systemMessage`, not as agent context.
+
+If the hook identifies a live relay with an old or missing version, it leaves the relay up. It asks you to run `devflow proxy --disable`, then `devflow proxy --enable`. A cold start requires a supported relay. If the selected binary fails its version check, the hook checks the relay from Devflow's own package. If neither passes, the hook reports that the relay did not start.
 
 ## Working Memory
 
