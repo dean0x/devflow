@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as net from 'net';
 import { createRequire } from 'module';
 import { REMINDER_TEMPLATE } from './fixtures/ambient-templates.js';
+import { requireBuiltCli } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson } from '../src/core/proxy-state.js';
 import { CURSOR_MODEL_ID_RE } from '../src/core/routing-providers.js';
@@ -5210,7 +5211,7 @@ describe('ensure-proxy behavioral tests', () => {
       fs.writeFileSync(nodePath, '#!/bin/bash\nexec /bin/bash "$@"\n', { mode: 0o700 });
       const entry = path.join(dist, 'provider-session-start.js');
       if (kind === 'notice delivery') {
-        const builtEntry = path.resolve('dist/provider-session-start.js');
+        const builtEntry = path.join(path.dirname(requireBuiltCli()), 'provider-session-start.js');
         const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
         fs.writeFileSync(entry, `printf '%s\\n' "$PWD" > entry-ran\nexec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
         const now = Date.now();
