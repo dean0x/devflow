@@ -102,7 +102,7 @@ export async function verifyRelayIdentity(
     const nonce = healthBudgetMs !== undefined && typeof data.nonce === 'string' && /^[a-f0-9]{32}$/.test(data.nonce)
       ? data.nonce : undefined;
     return { ok: true, value: { version, relayClass: isDoctorVersionOk(version) ? 'capable' : 'old',
-      ...(nonce === undefined ? {} : { nonce, health: data }) } };
+      health: data, ...(nonce === undefined ? {} : { nonce }) } };
   } catch {
     return { ok: false, error: 'unreadable' };
   }

@@ -15,6 +15,7 @@ import * as os from 'os';
 import * as net from 'net';
 import * as http from 'http';
 import { spawn as cpSpawn } from 'child_process';
+import * as p from '@clack/prompts';
 import color from 'picocolors';
 import {
   applyProxyEnv,
@@ -43,6 +44,7 @@ import { writeCache } from '../src/core/cache.js';
 import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
+import * as identity from '../src/core/relay-identity.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
@@ -90,6 +92,104 @@ it.each([true, false])('disable removes the snapshot and preserves only a live d
     vi.unstubAllEnvs();
     await fsAsync.rm(home, { recursive: true, force: true });
   }
+});
+
+vi.mock('child_process', async importOriginal => {
+  const real = await importOriginal<typeof import('child_process')>();
+  return { ...real, spawn: vi.fn(real.spawn) };
+});
+
+describe('proxy status fallback rules', () => {
+  let home: string;
+  let payload: object;
+  const healthGet = vi.fn<ProxyPreflightDeps['httpGet']>();
+  const verify = verifyRelayIdentity;
+  const source = 'devflow-sonnet-fixture';
+  const claudeModel = 'claude-sonnet-4-6';
+  const managed = { primary: 'anthropic', claudeModel, fallbacks: [{ target: 'codex:sol' }] };
+  const routing = (rules: object) => fsAsync.writeFile(path.join(home, '.devflow/proxy-routing.json'), JSON.stringify(rules), { mode: 0o600 });
+  const lines = () => [p.log.info, p.log.warn, p.log.error].flatMap(fn => vi.mocked(fn).mock.calls.flat());
+  const resetOptions = () => {
+    for (const option of proxyCommand.options) proxyCommand.setOptionValue(option.attributeName(), undefined);
+  };
+
+  beforeEach(async () => {
+    home = await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX));
+    assertTempHome(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
+    for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(p.log, level).mockImplementation(() => {});
+    vi.mocked(cpSpawn).mockClear().mockImplementation(() => { throw new Error('Status must not start a child process'); });
+    payload = { name: 'subswitch', version: '0.13.0' };
+    healthGet.mockReset().mockImplementation(async () => ({ ok: true, value: JSON.stringify(payload) }));
+    vi.spyOn(identity, 'verifyRelayIdentity').mockImplementation(port => verify(port, { probeTcp: async () => 'connected', httpGet: healthGet }));
+    await fsAsync.mkdir(path.join(home, '.devflow'));
+    await fsAsync.writeFile(path.join(home, '.devflow/proxy.json'), JSON.stringify({ enabled: true, port: 49_201 }), { mode: 0o600 });
+    resetOptions();
+  });
+
+  afterEach(async () => {
+    resetOptions();
+    vi.mocked(cpSpawn).mockReset();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['live', { version: '0.13.0', modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel, fallbacks: 1 }] }],
+    ['awaiting reload', { version: '0.13.0' }],
+    ['awaiting reload', { version: '0.13.0', modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel: 'claude-opus-4-6', fallbacks: 1 }] }],
+    ['awaiting reload', { version: '0.13.0', modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel, fallbacks: 1 },
+      { source: 'devflow-removed', kind: 'primary', enabled: true, claudeModel, fallbacks: 1 }] }],
+    ['not confirmed', { version: '0.13.0', modelRedirects: {} }],
+    ['not confirmed', { version: '0.12.0' }],
+    ['not confirmed', { version: '0.13.0', name: 'other' }],
+  ] as const)('reports %s from the existing listener check (%j)', async (state, health) => {
+    payload = { ...payload, ...health };
+    const dir = path.join(home, '.devflow');
+    await fsAsync.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
+      explore: { fallback: ['sol'] }, plan: { fallback: ['sol'] },
+    } }), { mode: 0o600 });
+    await routing({ modelRedirects: { [source]: managed, 'devflow-retired': { ...managed, enabled: false },
+      opus: { target: 'codex:sol' }, 'user-plan': managed } });
+    const files = await fsAsync.readdir(dir);
+    const before = await Promise.all(files.map(file => fsAsync.readFile(path.join(dir, file))));
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(lines()).toContain('Fallbacks: 2 agents, 2 Devflow rules, 2 user rules.');
+    expect(lines()).toContain('Main-session routing rules: opus.');
+    expect(lines()).toContain(`Devflow fallback rules: ${state}.`);
+    expect(lines().join('\n')).not.toMatch(/subswitch|restart|paid|workspace/i);
+    expect(identity.verifyRelayIdentity).toHaveBeenCalledOnce();
+    expect(healthGet).toHaveBeenCalledOnce();
+    expect(cpSpawn).not.toHaveBeenCalled();
+    expect(await fsAsync.readdir(dir)).toEqual(files);
+    expect(await Promise.all(files.map(file => fsAsync.readFile(path.join(dir, file))))).toEqual(before);
+  });
+
+  it('names a bad user rule and keeps its bytes', async () => {
+    await routing({ modelRedirects: { 'user-first': { target: 'together:sample', metered: true }, opus: { target: 'kimi:k2' } } });
+    const file = path.join(home, '.devflow/proxy-routing.json');
+    const before = await fsAsync.readFile(file);
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(lines()).toContain('Your routing rule user-first needs a main-session name.');
+    expect(lines()).toContain('Your routing rule opus needs the Kimi routing block.');
+    expect(await fsAsync.readFile(file)).toEqual(before);
+  });
+
+  it('adds no lines or probes for an empty rule set', async () => {
+    await routing({});
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    const withoutRules = lines();
+    expect(withoutRules.join('\n')).not.toMatch(/Fallbacks:|fallback rules:|Main-session routing rules:/i);
+    vi.clearAllMocks();
+    await routing({ modelRedirects: {} });
+    await proxyCommand.parseAsync(['--status'], { from: 'user' });
+    expect(lines()).toEqual(withoutRules);
+    expect(healthGet).toHaveBeenCalledOnce();
+    expect(cpSpawn).not.toHaveBeenCalled();
+  });
 });
 
 const DEVFLOW_DIR = '/home/test/.devflow';
@@ -758,7 +858,7 @@ describe('verifyRelayIdentity', () => {
     'classifies a proven relay with health version %s as %s', async (version, relayClass) => {
       expect(await verifyRelayIdentity(DEFAULT_PORT, {
         probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version }) }),
-      })).toEqual({ ok: true, value: { version, relayClass } });
+      })).toMatchObject({ ok: true, value: { version, relayClass } });
     },
   );
 });

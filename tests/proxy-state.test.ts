@@ -301,7 +301,7 @@ describe('hot routing config', () => {
     const modelRedirects = { ...userRules, 'devflow-a': kimiRule, 'devflow-b': codexRule };
     await fs.writeFile(file(), JSON.stringify({ providers: { kimi: {} }, modelRedirects }));
     expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'kimi' }, proxyState.readRoutingBase(tmpDir))))
-      .toEqual({ ok: true, value: { kind: 'removed' } });
+      .toEqual({ ok: true, value: { kind: 'removed', retiredRules: 1 } });
     expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: {}, modelRedirects: {
       ...modelRedirects, 'devflow-a': { ...kimiRule, enabled: false },
     } });
@@ -316,7 +316,7 @@ describe('hot routing config', () => {
       .toEqual({ ok: false, error: message });
     expect(await fs.readFile(file(), 'utf8')).toBe(source);
     expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'kimi', storedOff: true }, proxyState.readRoutingBase(tmpDir))))
-      .toEqual({ ok: true, value: { kind: 'unchanged', warning: message } });
+      .toEqual({ ok: true, value: { kind: 'unchanged', warning: message, retiredRules: 1 } });
     expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { kimi: {} }, modelRedirects: {
       ...modelRedirects, 'devflow-a': { ...kimiRule, enabled: false },
     } });

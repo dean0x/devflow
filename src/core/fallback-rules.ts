@@ -5,7 +5,7 @@ import { CLAUDE_MODEL_ALIASES } from './external-models.js';
 import { isClaudeCatalogId, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
 import type { LiveRelayClass, ProviderViewRow } from './provider-fallback.js';
 import {
-  HINT_NOT_ENABLED, parseQualifiedModel, providerSetupLine, ROUTING_PROVIDERS,
+  HINT_NOT_ENABLED, isOptInProviderId, isRoutingProviderId, parseQualifiedModel, providerSetupLine, ROUTING_PROVIDERS,
   type ProviderMode, type RoutingProviderId,
 } from './routing-providers.js';
 
@@ -463,21 +463,104 @@ export function removeRulesForProvider(redirects: JsonRecord, providerId: Routin
   }));
 }
 
-/** D-FALLBACK-LIVE-GATE: Read enabled named primary rows from the bounded health summary. Ignore the fallbacks count. */
-export function parseLiveRedirectSources(body: unknown): ReadonlyMap<string, string> {
-  const entries = isRecord(body) ? own(body, 'modelRedirects') : undefined;
-  const live = new Map<string, string>();
-  if (!Array.isArray(entries) || entries.length > MAX_ROUTING_RULES) return live;
-  const seen = new Set<string>();
-  for (const entry of entries as readonly unknown[]) {
-    if (!isRecord(entry) || typeof entry.source !== 'string' || !isNamedSource(entry.source)) continue;
-    if (seen.has(entry.source)) return new Map();
-    seen.add(entry.source);
-    if (entry.kind === 'primary' && entry.enabled === true && isClaudeCatalogId(entry.claudeModel)) {
-      live.set(entry.source, entry.claudeModel);
+/** D-FALLBACK-USER-RULES: Escape any invalid name before it reaches the terminal. */
+export function displayRuleSource(source: string): string {
+  if (FALLBACK_SOURCE_RE.exec(source)?.[0] === source) return source;
+  return JSON.stringify(source.slice(0, 128)).replace(/[^\x20-\x7e]/g, char =>
+    `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/** D-FALLBACK-USER-RULES: Targets of disabled user rules do not need a provider block. */
+export function userRuleTargets(rule: unknown): readonly string[] {
+  if (!isRecord(rule) || rule.enabled === false) return [];
+  const fallbacks: readonly unknown[] = Array.isArray(rule.fallbacks) ? rule.fallbacks : [];
+  return [rule.target, ...fallbacks.map(entry => isRecord(entry) ? entry.target : undefined)]
+    .filter((target): target is string => typeof target === 'string');
+}
+
+/** D-FALLBACK-STATUS: Name file errors that do not need a check by the relay. */
+function userRuleProblem(source: string, rule: unknown, configured: ReadonlySet<RoutingProviderId>): string | undefined {
+  const reserved = RESERVED_SOURCE_RE.test(source);
+  if (!isRecord(rule)) return 'must be an object';
+  if (Object.hasOwn(rule, 'target') && !reserved) return 'needs a main-session name';
+  if (rule.primary === 'anthropic' && !reserved && !isClaudeCatalogId(rule.claudeModel)) return 'needs a Claude model ID';
+  for (const target of userRuleTargets(rule)) {
+    const separator = target.indexOf(':');
+    const id = target.slice(0, separator);
+    if (separator < 1 || separator === target.length - 1 || !isRoutingProviderId(id)) return 'needs a provider-qualified target';
+    if (isOptInProviderId(id) && !configured.has(id)) return `needs the ${ROUTING_PROVIDERS[id].label} routing block`;
+  }
+  return undefined;
+}
+
+/** D-FALLBACK-STATUS: Use counts from the file and live state only from a verified health body. */
+export function describeRoutingRules(redirects: unknown, configured: ReadonlySet<RoutingProviderId>, health: unknown): {
+  readonly managed: number;
+  readonly user: number;
+  readonly mainSession: readonly string[];
+  readonly warnings: readonly string[];
+  readonly state: 'live' | 'awaiting reload' | 'not confirmed';
+} {
+  let managed = 0;
+  let user = 0;
+  let invalidManaged = false;
+  const mainSession: string[] = [];
+  const warnings: string[] = [];
+  const expected = new Map<string, string>();
+  if (redirects !== undefined && !isRecord(redirects)) warnings.push('Routing rules must be an object.');
+  for (const [source, value] of Object.entries(isRecord(redirects) ? redirects : {})) {
+    if (isOwnedSource(source)) {
+      managed++;
+      const rule = readOwnedRule(source, value);
+      if (rule === undefined) invalidManaged = true;
+      else if (rule.enabled !== false) expected.set(source, rule.claudeModel);
+    } else {
+      user++;
+      if (FALLBACK_SOURCE_RE.exec(source)?.[0] !== source) {
+        warnings.push(`Your routing rule ${displayRuleSource(source)} has an invalid name.`);
+        continue;
+      }
+      if (RESERVED_SOURCE_RE.test(source)) mainSession.push(source);
+      const problem = userRuleProblem(source, value, configured);
+      if (problem !== undefined) warnings.push(`Your routing rule ${source} ${problem}.`);
     }
   }
+  const live = managed === 0 || invalidManaged ? undefined : readLiveRedirectSources(health, true);
+  let state: 'live' | 'awaiting reload' | 'not confirmed' = 'not confirmed';
+  if (live !== undefined) state = isDeepStrictEqual(live, expected) ? 'live' : 'awaiting reload';
+  return { managed, user, mainSession, warnings, state };
+}
+
+/** D-FALLBACK-LIVE-GATE: A missing summary means no rules. Reject malformed summaries. */
+function readLiveRedirectSources(body: unknown, strict = false): ReadonlyMap<string, string> | undefined {
+  if (!isRecord(body)) return undefined;
+  const entries = own(body, 'modelRedirects');
+  const live = new Map<string, string>();
+  if (entries === undefined) return live;
+  if (!Array.isArray(entries) || entries.length > MAX_ROUTING_RULES) return undefined;
+  const seen = new Set<string>();
+  for (const entry of entries as readonly unknown[]) {
+    if (!isRecord(entry) || typeof entry.source !== 'string') {
+      if (strict) return undefined;
+      continue;
+    }
+    if (!isOwnedSource(entry.source)) continue;
+    if (!isNamedSource(entry.source)) {
+      if (strict) return undefined;
+      continue;
+    }
+    if (seen.has(entry.source)) return undefined;
+    seen.add(entry.source);
+    if (entry.kind === 'primary' && typeof entry.enabled === 'boolean' && isClaudeCatalogId(entry.claudeModel)) {
+      if (entry.enabled) live.set(entry.source, entry.claudeModel);
+    } else if (strict) return undefined;
+  }
   return live;
+}
+
+/** D-FALLBACK-LIVE-GATE: Only enabled primary rows can promote an agent. */
+export function parseLiveRedirectSources(body: unknown): ReadonlyMap<string, string> {
+  return readLiveRedirectSources(body) ?? new Map();
 }
 
 /** D-FALLBACK-LIVE-GATE: Use the name only when the verified relay and the committed file agree. */

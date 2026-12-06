@@ -25,6 +25,8 @@ import {
   readProxyState,
   applyExplicitBlockChange,
   readRoutingBase,
+  readRoutingRules,
+  userRuleConflict,
   sameRoutingEntry,
   writeRoutingConfigHot,
   writeProxyState,
@@ -62,8 +64,10 @@ import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProvi
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
+import { describeRoutingRules } from '../../core/fallback-rules.js';
 import {
   reapplyAgentMappingLocked,
+  agentOnlyMapping,
   countExternalMappedAgents,
   readAgentMapping,
 } from '../../core/agent-models.js';
@@ -1037,14 +1041,13 @@ export async function terminateRelay(
 }
 
 /**
- * Probe relay process state via TCP connect + health identity check.
+ * Resolve relay process state from the existing TCP and health identity check.
  * Always probes — does not short-circuit when the feature is disabled.
  * This ensures `--status` surfaces the divergence case where the feature is
  * disabled but the relay process is still listening (the relay is not killed on
  * `--disable` for live-session continuity; it may outlive the disable operation).
  */
-async function resolveProcessState(port: number): Promise<ProcessState> {
-  const identity = await verifyRelayIdentity(port);
+function resolveProcessState(identity: Awaited<ReturnType<typeof verifyRelayIdentity>>): ProcessState {
   if (identity.ok) return 'running-ours';
   if (identity.error === 'absent') return 'down';
   return identity.error === 'foreign' ? 'port-squatted' : 'unreadable';
@@ -1274,7 +1277,9 @@ async function runStatus(): Promise<void> {
   // Process state — always probe regardless of featureEnabled so that the
   // divergence case (feature disabled but relay still running) is visible.
   const port = proxyState?.port ?? DEFAULT_PROXY_PORT;
-  const processState = await resolveProcessState(port);
+  const rules = readRoutingRules(devflowDir);
+  const identity = await verifyRelayIdentity(port);
+  const processState = resolveProcessState(identity);
 
   // Divergence: feature is disabled but the relay is still responding.
   // This is the expected state immediately after `--disable` — the relay
@@ -1333,6 +1338,9 @@ async function runStatus(): Promise<void> {
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
   const catalog = getExternalModelsCached(cacheDir);
   const view = await readProviderView(devflowDir);
+  const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value)).filter(entry => entry.fallback !== undefined).length : 0;
+  const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
+  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health));
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
   const enabled = new Set<RoutingProviderId>();
@@ -1361,6 +1369,17 @@ async function runStatus(): Promise<void> {
       'Management',
     );
   }
+}
+
+/** D-FALLBACK-STATUS: Keep the original status output when no fallback or routing rule exists. */
+function reportFallbackStatus(agents: number, rules: ReturnType<typeof describeRoutingRules>): void {
+  const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? '' : 's'}`;
+  if (agents + rules.managed + rules.user > 0) {
+    p.log.info(`Fallbacks: ${count(agents, 'agent')}, ${count(rules.managed, 'Devflow rule')}, ${count(rules.user, 'user rule')}.`);
+  }
+  if (rules.mainSession.length > 0) p.log.info(`Main-session routing rules: ${rules.mainSession.join(', ')}.`);
+  if (rules.managed > 0) p.log.info(`Devflow fallback rules: ${rules.state}.`);
+  for (const warning of rules.warnings) p.log.warn(warning);
 }
 
 function formatProviderMode(row: ProviderViewRow): string {
@@ -1395,6 +1414,13 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   await runProxyUpdate(async handle => {
     const proxy = await readProxyState(devflowDir);
     if (!proxy.ok) return proxyUpdateError(proxy.error);
+    // D-FALLBACK-USER-RULES: Refuse an off that conflicts with a user rule before the mode write.
+    const offBase = mode === 'off' ? readRoutingBase(devflowDir) : undefined;
+    if (offBase !== undefined) {
+      const rules = readRoutingRules(devflowDir, offBase);
+      const conflict = rules.ok ? userRuleConflict(rules.value, id) : undefined;
+      if (conflict !== undefined) return proxyUpdateError(conflict);
+    }
     const override = readOverride(devflowDir);
     if (override.kind === 'unreadable') return proxyUpdateError('Cannot read provider settings. No change was made.');
     const next: { -readonly [K in keyof OverrideMap]: OverrideMap[K] } = { ...(override.kind === 'valid' ? override.map : {}) };
@@ -1409,8 +1435,8 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     p.log.info(`${label}: saved mode ${mode}.`);
 
     const block = isOptInProviderId(id) ? id : undefined;
-    const removed = mode === 'off' && block !== undefined
-      ? await removeProviderBlock(handle, block) : 'unchanged';
+    // D-FALLBACK-PROVIDER-OFF: Codex has no block, but its named fallbacks still need retirement.
+    const removed = offBase === undefined ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
     let effects: ProviderRefreshEffects | undefined;
     const refreshed = await refreshLocked(handle, {
       claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined,
@@ -1426,10 +1452,14 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   });
 }
 
-async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId | 'codex', storedOff?: true): Promise<'removed' | 'unchanged' | 'failed'> {
-  const removed = await applyExplicitBlockChange(handle, storedOff ? { remove: id, storedOff } : { remove: id }, readRoutingBase(handle.devflowDir));
+async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId | 'codex', storedOff?: true,
+  base = readRoutingBase(handle.devflowDir),
+): Promise<'removed' | 'unchanged' | 'failed'> {
+  const removed = await applyExplicitBlockChange(handle, storedOff ? { remove: id, storedOff } : { remove: id }, base);
   if (removed.ok) {
     if (removed.value.warning !== undefined) p.log.warn(removed.value.warning);
+    const { retiredRules } = removed.value;
+    if (!storedOff && retiredRules !== undefined) p.log.info(`Turned off ${retiredRules} fallback ${retiredRules === 1 ? 'rule' : 'rules'}.`);
     return removed.value.kind;
   }
   proxyUpdateError(`Cannot remove the ${ROUTING_PROVIDERS[id].label} routing block (${removed.error}).`);

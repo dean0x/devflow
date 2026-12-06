@@ -22,8 +22,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { isValidAgentModelName } from './agent-frontmatter.js';
 import { modelCacheDir } from './cache.js';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
-import { FALLBACK_SOURCE_PREFIX, FALLBACK_SOURCE_RE, isOwnedRedirectRule, MAX_ROUTING_RULES,
-  removeRulesForProvider, retireOwnedRedirects, type RedirectRule } from './fallback-rules.js';
+import { displayRuleSource, FALLBACK_SOURCE_PREFIX, isOwnedRedirectRule, MAX_ROUTING_RULES,
+  removeRulesForProvider, retireOwnedRedirects, userRuleTargets, type RedirectRule } from './fallback-rules.js';
 import { getPackageRoot } from './paths.js';
 import { readFileBytes } from './read-file-bytes.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead, type TrustedPathDeps } from './read-own-file.js';
@@ -534,17 +534,14 @@ export async function commitCandidate(
   }
 }
 
-type ExplicitRemovalOutcome = { readonly kind: 'unchanged' | 'removed'; readonly warning?: UserRuleConflict };
+type ExplicitRemovalOutcome = { readonly kind: 'unchanged' | 'removed'; readonly warning?: UserRuleConflict; readonly retiredRules?: number };
 
-/** D-ROUTING-REDIRECTS-CARRY: Never remove a block that an enabled user rule needs. */
-function userRuleConflict(redirects: Readonly<Record<string, unknown>>, id: OptInProviderId): UserRuleConflict | undefined {
-  const usesProvider = (target: unknown): boolean => typeof target === 'string' && target.startsWith(`${id}:`);
+/** D-ROUTING-REDIRECTS-CARRY: Check user rules before an explicit off or a block removal. */
+export function userRuleConflict(redirects: unknown, id: OptInProviderId | 'codex'): UserRuleConflict | undefined {
+  if (!isPlainObject(redirects)) return undefined;
   for (const [source, rule] of Object.entries(redirects)) {
-    if (source.startsWith(FALLBACK_SOURCE_PREFIX) || !isPlainObject(rule) || rule.enabled === false) continue;
-    if (!usesProvider(rule.target) && !(Array.isArray(rule.fallbacks) && rule.fallbacks.some(
-      (entry: unknown) => isPlainObject(entry) && usesProvider(entry.target),
-    ))) continue;
-    const name = FALLBACK_SOURCE_RE.test(source) ? source : JSON.stringify(source.slice(0, 128));
+    if (source.startsWith(FALLBACK_SOURCE_PREFIX) || !userRuleTargets(rule).some(target => target.startsWith(`${id}:`))) continue;
+    const name = displayRuleSource(source);
     return `Your routing rule ${name} uses ${ROUTING_PROVIDERS[id].label}. Remove or disable that rule, then run the command again.`;
   }
   return undefined;
@@ -580,7 +577,7 @@ export async function applyExplicitBlockChange(
       !Object.keys(change).every(key => key === 'remove' || (key === 'storedOff' && change.storedOff === true))) return Err('invalid-hot-change');
   if (!sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return Err('live-changed');
   const redirects = memberObject(source, 'modelRedirects');
-  const warning = redirects === null || id === 'codex' ? undefined : userRuleConflict(redirects.values, id);
+  const warning = id === 'codex' && change.storedOff ? undefined : userRuleConflict(redirects?.values, id);
   if (warning !== undefined && change.storedOff !== true) return Err(warning);
 
   const providers = memberObject(source, 'providers');
@@ -588,13 +585,15 @@ export async function applyExplicitBlockChange(
   const owned = readOwned(handle.devflowDir);
   const released: string[] = [];
   const patch = new Map<string, string | undefined>();
+  let retiredRules = 0;
   if (redirects !== null) {
     const retired = removeRulesForProvider(redirects.values, id);
-    const removed = new Map<string, string>();
+    const changed = new Map<string, string>();
     for (const [key, value] of Object.entries(retired)) {
-      if (value !== redirects.values[key]) removed.set(key, JSON.stringify(value));
+      if (value !== redirects.values[key]) changed.set(key, JSON.stringify(value));
     }
-    if (removed.size > 0) patch.set('modelRedirects', patchObject(redirects.source, removed));
+    retiredRules = changed.size;
+    if (retiredRules > 0) patch.set('modelRedirects', patchObject(redirects.source, changed));
   }
   if (warning === undefined && id !== 'codex' && providers !== null && Object.hasOwn(providers.values, id)) {
     patch.set('providers', patchObject(providers.source, new Map([[id, undefined]])));
@@ -616,7 +615,8 @@ export async function applyExplicitBlockChange(
   if (!release.ok) return release;
   if (next === source) return Ok(warning === undefined ? unchanged : { ...unchanged, warning });
   const write = await writeRoutingBytes(handle, join(handle.devflowDir, ROUTING_CONFIG), next, base);
-  if (write.ok) return Ok(warning === undefined ? { kind: 'removed' } : { ...unchanged, warning });
+  if (write.ok) return Ok({ kind: patch.has('providers') || patch.has('authFallbacks') ? 'removed' : 'unchanged',
+    ...(warning === undefined ? {} : { warning }), ...(retiredRules > 0 ? { retiredRules } : {}) });
   const fresh = parseRoutingBase(readRoutingBase(handle.devflowDir));
   if (owned.kind === 'valid' && released.length > 0 && fresh.ok) {
     const current = memberObject(fresh.value, 'authFallbacks');
