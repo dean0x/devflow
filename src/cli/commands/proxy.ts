@@ -845,6 +845,8 @@ async function applyEnableSettingsPass(
 
 // ─── PID-to-port identity binding ─────────────────────────────────────────────
 
+const LISTENER_PID_POLL_DEADLINE_MS = 2_000;
+
 /**
  * Resolve the PID of the process currently listening on the given TCP port.
  *
@@ -868,7 +870,7 @@ async function applyEnableSettingsPass(
  *
  * Returns null when:
  *   • Platform is not darwin or linux
- *   • lsof is not on PATH or returns a non-zero exit code (EPERM, etc.)
+ *   • lsof is not on PATH, fails, or gives no result by the poll deadline
  *   • Zero processes are listening on the port
  *   • More than one PID is returned (ambiguous — fail safe)
  *   • The single returned value is not a valid positive integer
@@ -886,12 +888,24 @@ async function realResolveListeningPid(port: number): Promise<number | null> {
     proc.stdout.on('data', (chunk: Buffer) => {
       if (stdout !== undefined) stdout = stdout.length + chunk.length <= 32 ? stdout + chunk.toString() : undefined;
     });
-    proc.on('error', () => resolve(null));
-    proc.on('close', (code) => {
+    // The deadline limits Devflow's wait for evidence, not the life of the probe.
+    const timer = setTimeout(() => {
+      proc.stdout.destroy();
+      proc.unref();
+      proc.removeListener('close', onClose);
+      resolve(null);
+    }, LISTENER_PID_POLL_DEADLINE_MS);
+    const finish = (pid: number | null): void => {
+      clearTimeout(timer);
+      resolve(pid);
+    };
+    const onClose = (code: number | null): void => {
       const text = stdout?.trim() ?? '';
       const pid = code === 0 && /^[1-9][0-9]{0,9}$/.test(text) ? Number(text) : 0;
-      resolve(pid > 0 && pid <= 0x7fffffff ? pid : null);
-    });
+      finish(pid > 0 && pid <= 0x7fffffff ? pid : null);
+    };
+    proc.once('error', () => finish(null));
+    proc.once('close', onClose);
   });
 }
 
