@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { walkFiles } from './helpers.js';
+import * as routing from '../src/core/routing-providers.js';
 import { isValidAgentModelName, isValidModelName, isValidQualifiedModelName } from '../src/core/agent-frontmatter.js';
 import {
   ROUTING_PROVIDERS,
@@ -29,32 +33,47 @@ describe('routing provider table', () => {
 });
 
 describe('provider setup lines', () => {
-  it('names every opt-in provider that is off, with its sign-in, block and relay restart', () => {
-    expect(providerSetupLines(new Set(['codex']))).toEqual([
-      'Providers off: Kimi, Gemini, Cursor. To turn one on:',
-      '1. Sign in: kimi login (Kimi), agy (Gemini), agent login (Cursor).',
-      '2. Edit ~/.devflow/proxy-routing.json (create it if missing; keep valid JSON).',
-      '   Under "providers", add its block: "kimi": {}, "gemini": {}, "cursor": {}',
-      '3. Run devflow proxy --disable, then devflow proxy --enable.',
+  it('shows stored off first, then fresh not_checked, then the automatic sign-in step', () => {
+    expect(providerSetupLines(new Set(['codex', 'kimi']), {
+      kimi: { mode: 'off', evidence: { kind: 'not_checked' } },
+      gemini: { mode: 'auto', evidence: { kind: 'not_checked' } },
+      cursor: { mode: 'auto', evidence: { kind: 'nodata' } },
+    })).toEqual([
+      'Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.',
+      'Gemini: sign-in status unavailable.',
+      'Cursor turns on at the next routing check after you sign in: agent login.',
     ]);
   });
 
-  it('names only the providers that are still off', () => {
-    const lines = providerSetupLines(new Set(['codex', 'kimi', 'cursor']));
-
-    expect(lines[0]).toBe('Providers off: Gemini. To turn one on:');
-    expect(lines[1]).toBe('1. Sign in: agy (Gemini).');
-    expect(lines[3]).toBe('   Under "providers", add its block: "gemini": {}');
+  it('names only providers that need a sign-in', () => {
+    expect(providerSetupLines(new Set(['codex', 'kimi', 'cursor']))).toEqual([
+      'Gemini turns on at the next routing check after you sign in: agy.',
+    ]);
   });
 
-  it('is empty when every opt-in provider is on, and never names Codex or Together', () => {
+  it('is empty when every opt-in provider is on, and excludes Together', () => {
     expect(providerSetupLines(new Set(['codex', 'kimi', 'gemini', 'cursor']))).toEqual([]);
     expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Codex|Together|codex login/);
   });
+});
 
-  it('keeps every line within 78 columns, so the picker shows it whole at 80 columns', () => {
-    for (const line of providerSetupLines(new Set())) expect(line.length).toBeLessThanOrEqual(78);
-  });
+it('uses a fixed, bounded hint with the optional provider command', () => {
+  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Run `devflow proxy --provider {id} --on`.');
+});
+
+it('reserves the re-enable notice for the old relay (TP-192)', () => {
+  const root = fileURLToPath(new URL('../src/', import.meta.url));
+  const occurrences: string[] = [];
+  const legacy = 'RELAY_RESTART_STEP';
+  const phrase = 'proxy --disable, then';
+  for (const file of walkFiles(root, () => true)) {
+    const text = readFileSync(file, 'utf8');
+    if (text.includes(legacy)) occurrences.push(file.slice(root.length));
+    for (const line of text.split('\n').filter(line => line.includes(phrase))) {
+      occurrences.push(line.includes('OLD_RELAY_NOTICE') ? 'OLD_RELAY_NOTICE' : file.slice(root.length));
+    }
+  }
+  expect(occurrences.sort()).toEqual(['OLD_RELAY_NOTICE', 'assets/scripts/hooks/ensure-proxy']);
 });
 
 describe('qualified model names', () => {

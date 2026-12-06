@@ -372,7 +372,7 @@ describe('provider hint and labels', () => {
   it('prints no provider hint line when every provider is on', () => {
     const lines = renderStripped(makeState({ providerHint: [] }));
 
-    expect(lines.join('\n')).not.toContain('Providers off');
+    expect(lines.join('\n')).not.toContain('turns on at the next routing check');
   });
 
   it.each([80, 60])('keeps the provider hint within %i columns', (cols) => {

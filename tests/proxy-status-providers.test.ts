@@ -126,7 +126,7 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     const info = await statusInfo({ codex: {} });
 
     expect(info).toContain(hint(['codex']));
-    expect(hint(['codex'])).toContain('Run devflow proxy --disable, then devflow proxy --enable.');
+    expect(info.join('\n')).not.toMatch(/proxy-routing\.json|proxy --disable, then|allowPaidModels/);
     expect(process.exitCode).toBe(0);
   });
 
@@ -140,12 +140,14 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     const info = await statusInfo({ codex: {}, kimi: {} });
 
     expect(info).toContain(hint(['codex', 'kimi']));
-    expect(info.join('\n')).toContain('Providers off: Gemini, Cursor.');
+    expect(info.join('\n')).toContain('Gemini turns on at the next routing check');
+    expect(info.join('\n')).toContain('Cursor turns on at the next routing check');
+    expect(info.join('\n')).not.toContain('Kimi turns on at the next routing check');
   });
 
   it('prints no provider hint when every opt-in provider is on', async () => {
     const info = await statusInfo({ codex: {}, kimi: {}, gemini: {}, cursor: {} });
 
-    expect(info.join('\n')).not.toContain('Providers off');
+    expect(info.join('\n')).not.toContain('turns on at the next routing check');
   });
 });

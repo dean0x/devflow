@@ -164,10 +164,9 @@ describe('devflow agents (in process, temp HOME)', () => {
       const agent = '---\nname: Code\nmodel: sonnet\n---\n';
       await fs.writeFile(agentPath, agent);
 
-      await expect(run('--set', 'code', '--model', 'cursor:paid-test', '--allow-paid')).resolves.toMatchObject({
-        exitCode: undefined,
-        out: expect.stringContaining('providers.cursor.allowPaidModels'),
-      });
+      const saved = await run('--set', 'code', '--model', 'cursor:paid-test', '--allow-paid');
+      expect(saved.exitCode).toBeUndefined();
+      expect(saved.out).not.toContain('allowPaidModels');
 
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'cursor:paid-test' } } });
       expect(await fs.readFile(agentPath, 'utf-8')).toMatch(/^model: sonnet$/m);
@@ -196,20 +195,17 @@ describe('devflow agents (in process, temp HOME)', () => {
     });
 
     it.each([
-      ['k-test', 'Kimi', 'kimi'],
-      ['gemini-test', 'Gemini', 'gemini'],
-      ['cursor:free-test', 'Cursor', 'cursor'],
-    ])('saves %s before provider setup and prints the setup steps', async (model, label, provider) => {
+      ['k-test', 'Kimi'],
+      ['gemini-test', 'Gemini'],
+      ['cursor:free-test', 'Cursor'],
+    ])('saves %s before provider setup and prints the sign-in step', async (model, label) => {
       await seedCatalog();
 
       const result = await run('--set', 'code', '--model', model);
 
       expect(result.exitCode).toBeUndefined();
-      expect(result.out).toContain(`${label} is not turned on`);
-      expect(result.out).toContain(`providers.${provider}`);
-      expect(result.out).toContain('Run devflow proxy --disable, then devflow proxy --enable.');
-      expect(result.out).toContain(`${label} sign-in is required`);
-      expect(result.out.indexOf(`${label} sign-in is required`)).toBeLessThan(result.out.indexOf(`${label} is not turned on`));
+      expect(result.out).toContain(`${label} turns on at the next routing check after you sign in:`);
+      expect(result.out).not.toMatch(/proxy-routing\.json|proxy --disable, then|allowPaidModels/);
       expect(result.out).not.toMatch(/subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
     });

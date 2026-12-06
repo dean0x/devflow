@@ -58,8 +58,8 @@ import { isProxyEnabled, readRoutingProviders } from '../../core/proxy-state.js'
 import {
   isPaidModelName,
   parseQualifiedModel,
+  providerSetupLine,
   providerSetupLines,
-  RELAY_RESTART_STEP,
   ROUTING_PROVIDERS,
   type RoutingProviderId,
 } from '../../core/routing-providers.js';
@@ -222,16 +222,8 @@ function buildSetWarnings(
   if (provider === null) return warnings;
   const { label, activation } = ROUTING_PROVIDERS[provider];
   if (activation === 'block') {
-    warnings.push(`${label} sign-in is required. Sign in before you use the Devflow proxy with this model.`);
-    if (!routing.enabled.has(provider)) {
-      warnings.push(
-        `${label} is not turned on. After sign-in, add a providers.${provider} block to ~/.devflow/proxy-routing.json. ` +
-        RELAY_RESTART_STEP,
-      );
-    }
-  }
-  if (provider === 'cursor' && !routing.cursorAllowsPaid && isPaidModelName(model, catalog.known ? catalog.cursorPool : null)) {
-    warnings.push(`Paid ${label} model saved. To use it, set providers.cursor.allowPaidModels to true in ~/.devflow/proxy-routing.json.`);
+    const setup = providerSetupLine(provider, routing.enabled.has(provider));
+    warnings.push(setup ?? `${label} sign-in is required. To sign in, run ${ROUTING_PROVIDERS[provider].signIn}.`);
   }
   return warnings;
 }

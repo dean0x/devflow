@@ -1,0 +1,235 @@
+import { isValidAgentModelName } from './agent-frontmatter.js';
+import type { DoctorProviderRow, DoctorResult } from './doctor-json.js';
+import { isDormantExternalModel } from './external-models.js';
+import { providerOfName, type ExternalModelCatalog } from './model-discovery.js';
+import { isFresh, readProviderState, type ProviderStateRead } from './provider-state-file.js';
+import type { DoctorSignInState } from './provider-sign-in.js';
+import { readOverride, type OverrideRead } from './proxy-providers-override.js';
+import { isProxyEnabled, readRoutingProviders } from './proxy-state.js';
+import type { FallbackMap, FallbackValue } from './routing-owned.js';
+import { FALLBACK_RANK, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
+  type ProviderMode, type RoutingProviderId } from './routing-providers.js';
+
+const providerIds = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
+export type LiveRelayClass = 'absent' | 'capable' | 'old' | 'foreign' | 'unreadable';
+export type ProviderContext =
+  | { readonly kind: 'reader'; readonly snapshot: ProviderStateRead }
+  | { readonly kind: 'refresh' | 'explicit'; readonly result: DoctorResult | null; readonly relay: LiveRelayClass };
+type SignInEvidence =
+  | { readonly kind: 'ok' | 'problem' | 'not_checked'; readonly validRow: true }
+  | { readonly kind: 'unknown'; readonly validRow: boolean };
+export type Evidence = SignInEvidence | { readonly kind: 'norun' } |
+  { readonly kind: 'nodata'; readonly segment: 'hidden' | 'checking' | 'stale' };
+type EvidenceDetail = Evidence & { readonly state: DoctorSignInState; readonly ageMs: number | null };
+
+function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now: number, ageMs: number | null): EvidenceDetail {
+  if (row === undefined) return { kind: 'unknown', validRow: false, state: 'unknown', ageMs }; // E3
+  let { state } = row;
+  if (state === 'signed_in' && !row.renewable && row.expiresAt !== null && Date.parse(row.expiresAt) < now) state = 'expired'; // E4
+  switch (state) {
+    case 'expired':
+    case 'signed_out': return { kind: 'problem', validRow: true, state, ageMs }; // E5
+    case 'signed_in': return { kind: 'ok', validRow: true, state, ageMs }; // E6
+    case 'unknown': return { kind: 'unknown', validRow: true, state, ageMs }; // E7
+    case 'not_checked': return { kind: 'not_checked', validRow: true, state, ageMs }; // E8
+  }
+}
+
+/** @D-PROVIDER-DECISION-ORDER E1–E8. Keep bad-row provenance separate from a reported unknown. */
+export function normalizeEvidence(id: RoutingProviderId, context: ProviderContext, now: number): EvidenceDetail {
+  if (context.kind !== 'reader') {
+    if (context.result?.versionOk !== true) return { kind: 'norun', state: 'unknown', ageMs: null }; // E1
+    const row = context.result.providers[id];
+    return classifyEvidence(row.valid ? row : undefined, now, null);
+  }
+  const { snapshot } = context;
+  if (snapshot.kind !== 'valid') return { kind: 'nodata', state: 'unknown', ageMs: null, segment: 'hidden' }; // E2
+  const row = snapshot.value.providers.find(provider => provider.id === id);
+  const { resultAt, providers } = snapshot.value;
+  const ageMs = resultAt === null ? null : now - resultAt;
+  if (!isFresh(snapshot.value, now)) {
+    const segment = snapshot.value.checkStatus === 'pending' && providers.length === 0 ? 'checking' : 'stale';
+    return { kind: 'nodata', state: row?.state ?? 'unknown', ageMs, segment };
+  }
+  return classifyEvidence(row, now, ageMs);
+}
+
+export type ModeDecision = Readonly<{ mode: ProviderMode; source: 'stored' | 'default' | 'unreadable' | 'policy' }>;
+
+/** @D-PROVIDER-DECISION-ORDER M1–M6. Block presence does not change the default mode. */
+export function decideMode(id: RoutingProviderId, override: OverrideRead): ModeDecision {
+  if (ROUTING_PROVIDERS[id].activation === 'never') return { mode: 'never', source: 'policy' };
+  if (override.kind === 'unreadable') return { mode: 'unknown', source: 'unreadable' };
+  if (override.kind === 'valid' && id !== 'together' && Object.hasOwn(override.map, id)) {
+    const mode = override.map[id];
+    if (mode !== undefined) return { mode, source: 'stored' };
+  }
+  return { mode: 'auto', source: 'default' };
+}
+
+/** @D-PROVIDER-AUTO-STICKY X1–X9. A proposal can add a block, but cannot replace or remove one. */
+export function decideAdd(id: RoutingProviderId, block: boolean, mode: ProviderMode, evidence: Evidence): OptInProviderId | null {
+  if (!isOptInProviderId(id) || block || (mode !== 'on' && mode !== 'auto')) return null;
+  if (evidence.kind === 'norun' || evidence.kind === 'nodata' || !evidence.validRow) return null;
+  return mode === 'on' || evidence.kind === 'ok' ? id : null;
+}
+
+export type RelayDelivery = { readonly kind: 'none' } |
+  { readonly kind: 'propose'; readonly addBlocks: readonly OptInProviderId[] };
+
+/** @D-PROVIDER-DECISION-ORDER D1, D3. The gate applies to all hot keys, not only the adds. */
+export function decideDelivery(relay: LiveRelayClass, addBlocks: readonly OptInProviderId[]): RelayDelivery {
+  return relay === 'capable' || relay === 'absent' ? { kind: 'propose', addBlocks } : { kind: 'none' };
+}
+
+export type FrontmatterGate = 'default' | 'keep' | 'external' | 'n/a';
+type ProviderOutputs = Readonly<{
+  usable: boolean;
+  gate: FrontmatterGate;
+  segment: 'hidden' | 'problem' | 'name' | 'unknown' | 'checking' | 'stale';
+  restoreExternal: boolean;
+}>;
+const hidden = { usable: false, segment: 'hidden', restoreExternal: false } as const;
+
+/** @D-PROVIDER-DECISION-ORDER O1–O8. Use the committed block, not an eligible add. */
+export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evidence): ProviderOutputs {
+  if (mode === 'off') return { ...hidden, gate: 'default' };
+  if (mode === 'never') return { ...hidden, gate: 'n/a' };
+  if (!active) return { ...hidden, gate: 'default' };
+  if (mode === 'unknown') return { ...hidden, gate: 'keep', segment: 'unknown' };
+  switch (evidence.kind) {
+    case 'problem': return { ...hidden, gate: 'default', segment: 'problem' };
+    case 'ok': return { usable: true, gate: 'external', segment: 'name', restoreExternal: true };
+    case 'unknown':
+    case 'not_checked': return { ...hidden, usable: true, gate: 'keep', segment: 'unknown' };
+    case 'nodata': return { ...hidden, usable: true, gate: 'n/a', segment: evidence.segment };
+    case 'norun': return { ...hidden, gate: 'keep' };
+  }
+}
+
+export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail }>;
+export interface ProviderView {
+  readonly phase: 'disabled' | 'pending' | 'ready';
+  readonly providers: Readonly<Record<RoutingProviderId, ProviderViewRow>>;
+  readonly usable: ReadonlySet<RoutingProviderId>;
+  readonly delivery: RelayDelivery;
+}
+
+function isActive(id: RoutingProviderId, blocks: ReadonlySet<RoutingProviderId>): boolean {
+  const { activation } = ROUTING_PROVIDERS[id];
+  return activation === 'always' || (activation === 'block' && blocks.has(id));
+}
+
+/** @D-PROVIDER-DECISION-ORDER P1/P2, M, R, X, D, O. A reader never proposes a routing change. */
+export function buildProviderView(
+  proxyEnabled: boolean, override: OverrideRead, committedBlocks: ReadonlySet<RoutingProviderId>, context: ProviderContext, now: number,
+): ProviderView {
+  const phase = !proxyEnabled ? 'disabled' : context.kind === 'refresh' && context.result?.versionOk !== true ? 'pending' : 'ready';
+  const inputs = providerIds.map(id => ({ id, mode: decideMode(id, override), evidence: normalizeEvidence(id, context, now) }));
+  const adds = phase === 'ready' && context.kind !== 'reader' ? inputs.flatMap(({ id, mode, evidence }) => {
+    const added = decideAdd(id, committedBlocks.has(id), mode.mode, evidence);
+    return added === null ? [] : [added];
+  }) : [];
+  const delivery = phase === 'ready' && context.kind !== 'reader' && context.result?.versionOk === true
+    ? decideDelivery(context.relay, adds) : { kind: 'none' } as const;
+  const usable = new Set<RoutingProviderId>();
+  const providers = Object.fromEntries(inputs.map(({ id, mode, evidence }): [RoutingProviderId, ProviderViewRow] => {
+    const active = proxyEnabled && isActive(id, committedBlocks);
+    const output = phase === 'ready' ? decideOutputs(mode.mode, active, evidence)
+      : { ...hidden, gate: phase === 'disabled' && mode.mode !== 'never' ? 'default' : 'n/a' } as const;
+    if (output.usable) usable.add(id);
+    return [id, { ...mode, ...output, active, evidence }];
+  })) as Record<RoutingProviderId, ProviderViewRow>; // inputs contains every table id.
+  return { phase, delivery, providers, usable };
+}
+
+/** @D-PROVIDER-DECISION-ORDER Read the current provider view. Never write or run a check. */
+export async function readProviderView(devflowDir: string, now = Date.now()): Promise<ProviderView> {
+  const proxyEnabled = await isProxyEnabled(devflowDir);
+  const { enabled } = await readRoutingProviders(devflowDir);
+  return buildProviderView(proxyEnabled, readOverride(devflowDir), enabled, { kind: 'reader', snapshot: readProviderState(devflowDir, now) }, now);
+}
+
+export interface AgentFallbackChoice {
+  readonly model: string | undefined;
+  readonly shippedDefault: string;
+}
+
+/** @D-FALLBACK-OWNER Use proposed blocks for relay keys and committed blocks for agent effects. */
+export function buildAuthFallbacks(
+  proposedBlocks: ReadonlySet<RoutingProviderId>, choices: readonly AgentFallbackChoice[], catalog: ExternalModelCatalog, override: OverrideRead,
+): FallbackMap {
+  const selected = new Map<string, FallbackValue>();
+  for (const { model, shippedDefault } of choices) {
+    if (model === undefined || !isDormantExternalModel(model, false) || !isValidAgentModelName(model)) continue;
+    const provider = providerOfName(catalog, model);
+    if (provider === null || !isActive(provider, proposedBlocks)) continue;
+    const { mode } = decideMode(provider, override);
+    if (mode !== 'auto' && mode !== 'on') continue;
+    const target = FALLBACK_RANK.find(alias => alias === shippedDefault);
+    if (target === undefined) continue;
+    const prior = selected.get(model);
+    if (prior === undefined || FALLBACK_RANK.indexOf(target) < FALLBACK_RANK.indexOf(prior.claudeModel)) {
+      selected.set(model, { claudeModel: target });
+    }
+  }
+  return Object.fromEntries(selected);
+}
+
+export type NoticeKind = 'turned-on' | 'written-back' | 'fell-back';
+export type NoticeItem = Readonly<{ kind: NoticeKind; provider: RoutingProviderId; agents: number }>;
+type AgentCounts = Readonly<Partial<Record<RoutingProviderId, number>>>;
+export interface NoticeEffects {
+  readonly committedAdds: ReadonlySet<OptInProviderId>;
+  readonly writtenBack: AgentCounts;
+  readonly onDefault: AgentCounts;
+  readonly previousProblems: ReadonlySet<RoutingProviderId>;
+  readonly currentProblems: ReadonlySet<RoutingProviderId>;
+}
+const MAX_NOTICE_ITEMS = 8;
+const MAX_NOTICE_BYTES = 1024;
+const MAX_NOTICE_AGENTS = 999;
+
+function agentCount(count: number | undefined): number {
+  return count !== undefined && Number.isSafeInteger(count) ? Math.max(0, Math.min(count, MAX_NOTICE_AGENTS)) : 0;
+}
+
+/** @D-NOTICE-TEMPLATES Report only committed effects and new problems. */
+export function buildNoticeItems(effects: NoticeEffects): readonly NoticeItem[] {
+  const items: NoticeItem[] = [];
+  for (const provider of providerIds) {
+    const { activation } = ROUTING_PROVIDERS[provider];
+    if (activation === 'never') continue;
+    if (isOptInProviderId(provider) && effects.committedAdds.has(provider)) items.push({ kind: 'turned-on', provider, agents: 0 });
+    const writtenBack = agentCount(effects.writtenBack[provider]);
+    if (writtenBack > 0) items.push({ kind: 'written-back', provider, agents: writtenBack });
+    const onDefault = agentCount(effects.onDefault[provider]);
+    if (onDefault > 0 && effects.currentProblems.has(provider) && !effects.previousProblems.has(provider)) {
+      items.push({ kind: 'fell-back', provider, agents: onDefault });
+    }
+  }
+  return items.slice(0, MAX_NOTICE_ITEMS);
+}
+
+/** @D-NOTICE-TEMPLATES Format only table values and bounded counts. */
+export function renderNotice(items: readonly NoticeItem[]): string {
+  const lines: string[] = [];
+  let bytes = 0;
+  for (const { kind, provider, agents } of items.slice(0, MAX_NOTICE_ITEMS)) {
+    if (!isRoutingProviderId(provider)) continue;
+    const { label, signIn } = ROUTING_PROVIDERS[provider];
+    if (signIn === null || agentCount(agents) !== agents) continue;
+    const stop = `To turn it off, run devflow proxy --provider ${provider} --off.`;
+    let line: string;
+    switch (kind) {
+      case 'turned-on': line = `${label} is on. ${stop}`; break;
+      case 'written-back': line = `${label}: The saved model is active for ${agents} ${agents === 1 ? 'agent' : 'agents'}. ${stop}`; break;
+      case 'fell-back': line = `${label}: ${agents} ${agents === 1 ? 'agent uses its' : 'agents use their'} default model. To sign in, run ${signIn}.`; break;
+      default: { const unrecognized: never = kind; void unrecognized; continue; }
+    }
+    bytes += Buffer.byteLength(line) + (lines.length > 0 ? 1 : 0);
+    if (bytes > MAX_NOTICE_BYTES) break;
+    lines.push(line);
+  }
+  return lines.join('\n');
+}
