@@ -26,7 +26,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { addProxyHooks, applyProxyEnv, runProxyPreflight, type ProxyPreflightDeps } from '../src/cli/commands/proxy.js';
 import { reapplyAgentMapping, saveAgentMapping, type AgentMappingFile } from '../src/core/agent-models.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { DOCTOR_POLL_DEADLINE_MS } from '../src/core/doctor-json.js';
+import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { PROXY_LOCK_POLL_MS, PROXY_LOCK_WAIT_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-update-lock.js';
 import {
   readProxyState,
@@ -292,6 +294,15 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
       agents: { [agentName]: { model: A_GPT_MODEL } },
     };
     await saveAgentMapping(devflowDir, mapping);
+    await writeProxyState(devflowDir, buildProxyState({ enabled: true, port: DEFAULT_PROXY_PORT, configPath: null,
+      binPath: null, nodePath: null, cliPath: null, devflowVersion: null }));
+    await writeCache(modelCacheDir(devflowDir), 'external-models-v1-init-fixture', JSON.stringify({
+      schemaVersion: 1, kind: 'models', models: [{ id: A_GPT_MODEL, provider: 'codex', routable: true, retired: false }],
+    }), 60_000);
+    await fs.writeFile(path.join(devflowDir, PROVIDER_STATE_FILE), JSON.stringify({
+      schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'codex', state: 'signed_in', expiresAt: null, renewable: false, active: true }],
+    }), { mode: 0o600 });
   }
 
   it('CORRECT ORDER: failing preflight → proxyEnabled=false → reapply enforces dormancy (no GPT model)', async () => {
