@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
 import { isCanonicalUtc, isDoctorSignInState, type DoctorSignInState } from './provider-sign-in.js';
 export { isCanonicalUtc, type DoctorSignInState } from './provider-sign-in.js';
@@ -16,6 +15,8 @@ export const DOCTOR_JSON_ARGV = ['doctor', '--json'] as const;
 export const DOCTOR_POLL_DEADLINE_MS = 30_000;
 export const DOCTOR_POLL_INTERVAL_MS = 100;
 export const DOCTOR_MARKER_NAME = '.proxy-doctor.json';
+export const DOCTOR_UNKNOWN_MESSAGE = 'The routing check state is unknown. Make sure no routing check process remains. ' +
+  `Then delete ~/.devflow/${DOCTOR_MARKER_NAME}. Run the command again.`;
 const STDOUT_CAP = 16 * 1024;
 const STDERR_CAP = 2 * 1024;
 const MARKER_POLICY = { maxBytes: 1024, mode: 'private' } as const;
@@ -29,7 +30,7 @@ export type DoctorResult = {
   readonly versionOk: boolean;
   readonly providers: Readonly<Record<RoutingProviderId, DoctorProviderRow>>;
 };
-export type DoctorError = 'invalid-json' | 'exit-failed' | 'overflow' | 'busy' | 'marker-io' | 'lock-lost' | 'spawn-failed' | 'deadline';
+export type DoctorError = 'invalid-json' | 'exit-failed' | 'overflow' | 'busy' | 'unknown' | 'marker-io' | 'lock-lost' | 'spawn-failed' | 'deadline';
 const BAD_ROW: DoctorProviderRow = Object.freeze({ valid: false, state: 'unknown', expiresAt: null, renewable: false });
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -103,17 +104,25 @@ function readMarker(path: string): MarkerRead {
 
 function probePid(pid: number): void { process.kill(pid, 0); }
 
-function isDead(record: Marker, probe: (pid: number) => void): boolean {
-  // A reserved record can outlive its owner and still have a live child.
-  if (record.phase !== 'running') return false;
-  try { probe(record.childPid); } catch (err) { return (err as NodeJS.ErrnoException | null)?.code === 'ESRCH'; }
+function isPidDead(pid: number, probe: (pid: number) => void): boolean {
+  try { probe(pid); } catch (err) { return (err as NodeJS.ErrnoException | null)?.code === 'ESRCH'; }
   return false;
 }
 
+type MarkerStatus = 'free' | 'busy' | 'unknown';
+
+function markerStatus(marker: MarkerRead, probe: (pid: number) => void): MarkerStatus {
+  if (marker.kind === 'absent') return 'free';
+  if (marker.kind !== 'record') return 'busy';
+  const { record } = marker;
+  if (record.phase === 'running') return isPidDead(record.childPid, probe) ? 'free' : 'busy';
+  // Owner death does not prove the child stopped. Keep the reservation.
+  return isPidDead(record.ownerPid, probe) ? 'unknown' : 'busy';
+}
+
 /** @D-DOCTOR-ADMISSION This read-only hint does not grant admission. */
-export function peekDoctorMarker(devflowDir: string): 'free' | 'busy' {
-  const marker = readMarker(join(devflowDir, DOCTOR_MARKER_NAME));
-  return marker.kind === 'absent' || (marker.kind === 'record' && isDead(marker.record, probePid)) ? 'free' : 'busy';
+export function peekDoctorMarker(devflowDir: string): MarkerStatus {
+  return markerStatus(readMarker(join(devflowDir, DOCTOR_MARKER_NAME)), probePid);
 }
 
 function ownsMarker(handle: ProxyUpdateLock, path: string, token: string): boolean {
@@ -132,7 +141,7 @@ function reclaimDeadMarker(handle: ProxyUpdateLock, path: string, record: Marker
   const moved = `${path}.stale-${randomBytes(16).toString('hex')}`;
   fs.renameSync(path, moved);
   const check = readMarker(moved);
-  if (!handle.stillHeld() || check.kind !== 'record' || check.record.token !== record.token || !isDead(check.record, probe)) {
+  if (!handle.stillHeld() || check.kind !== 'record' || check.record.token !== record.token || markerStatus(check, probe) !== 'free') {
     // An exclusive restore cannot overwrite a new entry.
     fs.linkSync(moved, path);
     fs.unlinkSync(moved);
@@ -143,44 +152,56 @@ function reclaimDeadMarker(handle: ProxyUpdateLock, path: string, record: Marker
 }
 
 /** @D-DOCTOR-ADMISSION Remove a marker only after the same dead-child proof as admission. */
-export function cleanupDoctorMarker(handle: ProxyUpdateLock): 'done' | 'busy' {
+export function cleanupDoctorMarker(handle: ProxyUpdateLock): 'done' | 'busy' | 'unknown' {
   if (!handle.stillHeld()) return 'busy';
   const path = join(handle.devflowDir, DOCTOR_MARKER_NAME);
   const current = readMarker(path);
-  if (current.kind === 'absent') return 'done';
-  if (current.kind !== 'record' || !isDead(current.record, probePid)) return 'busy';
+  const status = markerStatus(current, probePid);
+  if (status !== 'free') return status;
+  if (current.kind !== 'record') return 'done';
   try { return reclaimDeadMarker(handle, path, current.record, probePid) ? 'done' : 'busy'; }
   catch { return 'busy'; }
+}
+
+/** @D-DOCTOR-ADMISSION Link the reservation exclusively. Replace it atomically with the child PID. */
+function publishMarker(path: string, record: Marker, canCommit: () => boolean): boolean {
+  const temp = `${path}.new-${record.token}`;
+  const fd = fs.openSync(temp, 'wx', 0o600);
+  let moved = false;
+  try {
+    try {
+      fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, JSON.stringify(record));
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (!canCommit()) return false;
+    if (record.phase === 'reserved') {
+      fs.linkSync(temp, path);
+    } else {
+      fs.renameSync(temp, path);
+      moved = true;
+    }
+    return true;
+  } finally {
+    if (!moved) fs.unlinkSync(temp);
+  }
 }
 
 /** @D-DOCTOR-ADMISSION Publish a complete reservation exclusively, under the update lock. */
 function reserve(handle: ProxyUpdateLock, path: string, probe: (pid: number) => void): Result<Marker, DoctorError> {
   try {
     const current = readMarker(path);
-    if (current.kind === 'invalid' || (current.kind === 'record' && !isDead(current.record, probe))) {
-      return { ok: false, error: 'busy' };
-    }
+    const status = markerStatus(current, probe);
+    if (status !== 'free') return { ok: false, error: status };
     const token = randomBytes(16).toString('hex');
     if (!handle.stillHeld()) return { ok: false, error: 'lock-lost' };
     if (current.kind === 'record' && !reclaimDeadMarker(handle, path, current.record, probe)) {
       return { ok: false, error: 'busy' };
     }
     const record = { v: 1, token, phase: 'reserved', ownerPid: process.pid, childPid: null, at: Date.now() } as const;
-    const temp = `${path}.new-${token}`;
-    const fd = fs.openSync(temp, 'wx', 0o600);
-    try {
-      try {
-        fs.fchmodSync(fd, 0o600);
-        fs.writeFileSync(fd, JSON.stringify(record));
-      } finally {
-        fs.closeSync(fd);
-      }
-      if (!handle.stillHeld()) return { ok: false, error: 'lock-lost' };
-      fs.linkSync(temp, path);
-      return { ok: true, value: record };
-    } finally {
-      fs.unlinkSync(temp);
-    }
+    if (!publishMarker(path, record, handle.stillHeld)) return { ok: false, error: 'lock-lost' };
+    return { ok: true, value: record };
   } catch (err) {
     return { ok: false, error: (err as NodeJS.ErrnoException | null)?.code === 'EEXIST' ? 'busy' : 'marker-io' };
   }
@@ -235,6 +256,16 @@ export async function runDoctorJson(
     return { ok: false, error: 'spawn-failed' };
   }
 
+  // No async yield between the reservation and this PID handoff.
+  const pid = child.pid;
+  let recorded = false;
+  if (isPid(pid)) {
+    try {
+      recorded = publishMarker(markerPath, { ...reservation.value, phase: 'running', childPid: pid },
+        () => ownsMarker(handle, markerPath, token));
+    } catch { /* Keep the reservation if the handoff fails. */ }
+  }
+
   const stdout = Buffer.alloc(STDOUT_CAP);
   const stderr = Buffer.alloc(STDERR_CAP);
   let outLength = 0;
@@ -254,16 +285,6 @@ export async function runDoctorJson(
   child.stderr?.on('data', (chunk: Buffer) => { errLength += chunk.copy(stderr, errLength); });
   child.stdout?.on('error', () => { spawnFailed = true; wake?.(); });
   child.stderr?.on('error', () => {});
-
-  const pid = child.pid;
-  let recorded = false;
-  if (isPid(pid)) {
-    try {
-      recorded = await writeFileAtomicExclusive(markerPath, JSON.stringify({
-        ...reservation.value, phase: 'running', childPid: pid,
-      }), { exactMode: 0o600 }, () => ownsMarker(handle, markerPath, token));
-    } catch { /* The reservation stays busy if the handoff cannot be proved. */ }
-  }
 
   const pollOnce = (ms: number): Promise<void> => {
     let cancel: (() => void) | undefined;

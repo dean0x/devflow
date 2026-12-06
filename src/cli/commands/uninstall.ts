@@ -21,7 +21,7 @@ import { removeHudStatusLine } from './hud.js';
 import { removeContextHook } from './context.js';
 import { applyProxyTeardownToSettings } from './proxy.js';
 import { readProxyState, proxyJsonExists } from '../../core/proxy-state.js';
-import { DOCTOR_MARKER_NAME, peekDoctorMarker } from '../../core/doctor-json.js';
+import { DOCTOR_MARKER_NAME, DOCTOR_UNKNOWN_MESSAGE, peekDoctorMarker } from '../../core/doctor-json.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
 import {
@@ -1786,9 +1786,10 @@ export async function runFullPhaseForScope(opts: {
     }
   };
 
-  const deferRemoval = async (handle?: ProxyUpdateLock): Promise<'deferred'> => {
+  const deferRemoval = async (handle?: ProxyUpdateLock, state: 'busy' | 'unknown' = 'busy'): Promise<'deferred'> => {
     await remove(handle, true);
-    p.log.warn('A routing check is still running; run devflow uninstall again after it ends.');
+    p.log.warn(state === 'unknown' ? DOCTOR_UNKNOWN_MESSAGE :
+      'A routing check is still running; run devflow uninstall again after it ends.');
     return 'deferred';
   };
 
@@ -1799,7 +1800,8 @@ export async function runFullPhaseForScope(opts: {
   };
 
   const applyRemoval = async (handle: ProxyUpdateLock, wipe: boolean): Promise<FullUninstallOutcome> => {
-    if (cleanupProviderState(handle, devflowDir, 'uninstall') === 'busy') return deferRemoval(handle);
+    const cleanup = cleanupProviderState(handle, devflowDir, 'uninstall');
+    if (cleanup !== 'done') return deferRemoval(handle, cleanup);
     // Keep proxy.json and the installed hooks on a settings error so a retry can use the managed port.
     if (!await removeSettings(handle)) return 'failed';
     await remove(handle, false, wipe);
@@ -1817,7 +1819,8 @@ export async function runFullPhaseForScope(opts: {
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
   const plan = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
     // Inspect without deleting. A full wipe needs confirmation and a fresh check.
-    if (peekDoctorMarker(devflowDir) === 'busy') return { status: await deferRemoval(handle) };
+    const marker = peekDoctorMarker(devflowDir);
+    if (marker !== 'free') return { status: await deferRemoval(handle, marker) };
     const userContent = await enumerateUserDevFlowContent(devflowDir);
     if (resolveDevflowDirCleanup({ isTTY, userContent, devflowDir, homeDir: os.homedir(), keepDocs }) === 'prompt') {
       const { dev, ino } = await fs.lstat(devflowDir);
@@ -2147,14 +2150,18 @@ async function removeConfirmedUserDenyList(settingsPath: string, preview: string
   const { devflowDir } = getInstallationPaths();
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
   const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
-    if (await fs.readFile(settingsPath, 'utf-8') !== preview || peekDoctorMarker(devflowDir) === 'busy') return false;
+    const current = await fs.readFile(settingsPath, 'utf-8');
+    const marker = peekDoctorMarker(devflowDir);
+    if (marker === 'unknown') return 'unknown';
+    if (current !== preview || marker !== 'free') return 'refused';
     const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
-    if (!handle.stillHeld()) return false;
+    if (!handle.stillHeld()) return 'refused';
     await writeSettingsFileAtomic(settingsPath, json);
     p.log.success(`Security deny list removed from user settings (${removed.length} entries)`);
-    return true;
+    return 'removed';
   });
-  if (!result.ok || !result.value) p.log.warn('Could not confirm the change. The user deny list stays in place.');
+  if (result.ok && result.value === 'unknown') p.log.warn(`The user deny list stays in place. ${DOCTOR_UNKNOWN_MESSAGE}`);
+  else if (!result.ok || result.value !== 'removed') p.log.warn('Could not confirm the change. The user deny list stays in place.');
   if (created) await removeEmptyDevflowRoot(devflowDir);
 }
 

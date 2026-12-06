@@ -2554,6 +2554,7 @@ describe('AC-26: dry-run and real selective uninstall agree on the retained set'
 
 describe('full uninstall with a routing check', () => {
   const retry = 'A routing check is still running; run devflow uninstall again after it ends.';
+  const recovery = 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.';
   const writerFiles = ['agent-models.json', 'proxy-routing.json', PROVIDER_STATE_FILE, DOCTOR_MARKER_NAME];
   let home: string;
   let devflowDir: string;
@@ -2602,6 +2603,27 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(warn.mock.calls.filter(([message]) => message === retry)).toHaveLength(1);
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  const orphanedMarker = () => fs.writeFile(path.join(devflowDir, DOCTOR_MARKER_NAME), JSON.stringify({
+    v: 1, token: 'a'.repeat(32), phase: 'reserved', ownerPid: 987654321, childPid: null, at: 0,
+  }), { mode: 0o600 });
+
+  it.each([false, true])('defers an unknown check and gives manual recovery steps (after confirmation: %s)', async afterConfirm => {
+    const warn = vi.spyOn(clack.log, 'warn');
+    const settings = await seedProxySettings();
+    if (!afterConfirm) await orphanedMarker();
+    const confirm = vi.fn(async () => {
+      await orphanedMarker();
+      return true;
+    });
+
+    expect(await run(true, confirm)).toBe('deferred');
+    expect(confirm).toHaveBeenCalledTimes(afterConfirm ? 1 : 0);
+    expect(warn).toHaveBeenCalledWith(recovery);
+    await Promise.all([...writerFiles.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8')).resolves.toBe(settings);
+    await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('rechecks doctor admission after confirmation and prevents a second doctor after reinstall', async () => {
@@ -2767,7 +2789,10 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.access(path.join(devflowDir, PROXY_UPDATE_LOCK_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('keeps the deny list if a doctor starts during its removal prompt', async () => {
+  it.each([
+    [false, 'Could not confirm the change. The user deny list stays in place.'],
+    [true, `The user deny list stays in place. ${recovery}`],
+  ] as const)('keeps the deny list if the check cannot be cleared during its removal prompt (unknown: %s)', async (unknown, warning) => {
     const settingsPath = path.join(claudeDir, 'settings.json');
     const settings = JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } });
     await fs.writeFile(settingsPath, settings);
@@ -2776,15 +2801,16 @@ describe('full uninstall with a routing check', () => {
     const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
       if (!message.startsWith('Remove Devflow security deny list')) return false;
       preview = await fs.readFile(settingsPath, 'utf-8');
-      await liveMarker();
+      await (unknown ? orphanedMarker() : liveMarker());
       return true;
     });
 
     expect(await runCommand(true)).toBe(0);
 
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Remove Devflow security deny list') }));
-    expect(warn).toHaveBeenCalledWith('Could not confirm the change. The user deny list stays in place.');
+    expect(warn).toHaveBeenCalledWith(warning);
     await expect(fs.readFile(settingsPath, 'utf-8')).resolves.toBe(preview);
+    await fs.access(path.join(devflowDir, DOCTOR_MARKER_NAME));
   });
 
   it('removes the deny list under the update lock and leaves no Devflow root after a full wipe', async () => {

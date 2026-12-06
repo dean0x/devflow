@@ -137,6 +137,25 @@ describe('doctor admission and child collection', () => {
     expect(launch).not.toHaveBeenCalled();
   });
 
+  it('keeps a live reservation busy', async () => {
+    mark('reserved', process.pid);
+    expect(doctor.peekDoctorMarker(devflowDir)).toBe('busy');
+    expect(await run()).toEqual({ ok: true, value: { ok: false, error: 'busy' } });
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('publishes the child PID before the event loop resumes after spawn', async () => {
+    const seen = Promise.withResolvers<string>();
+    const result = run({ spawn: (...args) => {
+      const launched = launch(...args);
+      void Promise.resolve().then(() => fs.readFileSync(marker, 'utf8')).then(seen.resolve, seen.reject);
+      return launched;
+    } });
+    const [runResult, record] = await Promise.all([result, seen.promise]);
+    expect(runResult).toMatchObject({ ok: true, value: { ok: true } });
+    expect(JSON.parse(record)).toMatchObject({ phase: 'running', childPid: launch.mock.results[0]?.value.pid });
+  });
+
   it('holds an uncertain handoff even after ten minutes and after the child exits', async () => {
     execFileSync('mkfifo', [release]);
     fs.writeFileSync(configPath, JSON.stringify({ mode: 'wait', release }));
@@ -145,13 +164,20 @@ describe('doctor admission and child collection', () => {
     });
     const closed = new Promise(resolve => child?.once('close', resolve));
     mark('reserved', 987654321, Date.now() - 11 * 60_000);
-    expect(doctor.peekDoctorMarker(devflowDir)).toBe('busy');
-    expect(await run()).toEqual({ ok: true, value: { ok: false, error: 'busy' } });
-    expect(child.exitCode).toBeNull();
-    expect(launch).not.toHaveBeenCalled();
+    const record = fs.readFileSync(marker, 'utf8');
+    const stateWhileLive = doctor.peekDoctorMarker(devflowDir);
+    const resultWhileLive = await run();
+    const childWasLive = child.exitCode === null;
     await fs.promises.writeFile(release, 'done');
     await closed;
-    expect(doctor.peekDoctorMarker(devflowDir)).toBe('busy');
+
+    expect(stateWhileLive).toBe('unknown');
+    expect(resultWhileLive).toEqual({ ok: true, value: { ok: false, error: 'unknown' } });
+    expect(childWasLive).toBe(true);
+    expect(doctor.peekDoctorMarker(devflowDir)).toBe('unknown');
+    expect(await run()).toEqual({ ok: true, value: { ok: false, error: 'unknown' } });
+    expect(launch).not.toHaveBeenCalled();
+    expect(fs.readFileSync(marker, 'utf8')).toBe(record);
   });
 
   it('admits exactly one concurrent caller after proof that the old child is dead', async () => {

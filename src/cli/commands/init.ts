@@ -2576,7 +2576,7 @@ export const initCommand = new Command('init')
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
     const proxyUpdate = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async (handle) => {
-      if (options.reset && cleanupProviderState(handle, devflowDir, 'reset') === 'busy') {
+      if (options.reset && cleanupProviderState(handle, devflowDir, 'reset') !== 'done') {
         await logProxyDiagnostic(devflowDir, '[provider cleanup] Could not finish reset cleanup.');
       }
       const prior = await readProxyState(devflowDir);

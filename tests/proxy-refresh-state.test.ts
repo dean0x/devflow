@@ -80,6 +80,7 @@ it.each([
   ['disabled', 'External model routing is off.'],
   ['ok', 'Provider sign-in states are current.'],
   ['pending', 'Provider check: pending.'],
+  ['unknown', 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.'],
 ] as const)('reports the %s result of a manual refresh', async (outcome, message) => {
   refresh.mockResolvedValue(outcome);
 

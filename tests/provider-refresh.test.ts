@@ -100,6 +100,19 @@ it('starts no doctor with a live marker, and uninstall preserves the snapshot an
   expect(readFileSync(marker, 'utf8')).toBe(record);
 });
 
+it('reports an unknown check without replacing the snapshot or clearing the reservation', async () => {
+  await refreshProviderState(dir, {}, deps);
+  const snapshot = readFileSync(join(dir, PROVIDER_STATE_FILE), 'utf8');
+  const record = JSON.stringify({ v: 1, token: 'a'.repeat(32), ownerPid: 987654321, at: 0, phase: 'reserved', childPid: null });
+  writeFileSync(marker, record, { mode: 0o600 });
+
+  expect(await refreshProviderState(dir, {}, { ...deps, runDoctor: runDoctorJson })).toBe('unknown');
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'uninstall')))
+    .toEqual({ ok: true, value: 'unknown' });
+  expect(readFileSync(join(dir, PROVIDER_STATE_FILE), 'utf8')).toBe(snapshot);
+  expect(readFileSync(marker, 'utf8')).toBe(record);
+});
+
 it('does not clear an uncertain handoff during reset', async () => {
   writeFileSync(marker, '{"v":1}', { mode: 0o600 });
   await withProxyUpdateLock(dir, { wait: 'none' }, handle => {

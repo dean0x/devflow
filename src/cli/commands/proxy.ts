@@ -36,7 +36,7 @@ import {
   resolveProxyBin,
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
-import { runDoctorJson, type DoctorResult } from '../../core/doctor-json.js';
+import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorResult } from '../../core/doctor-json.js';
 import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
@@ -749,6 +749,8 @@ export async function runPostSpawnVerification(
     if (doctor.ok && doctor.value.versionOk) return doctor;
     if (!doctor.ok && doctor.error === 'busy') {
       message = 'A routing check from an earlier run is still running; run the command again after it ends.';
+    } else if (!doctor.ok && doctor.error === 'unknown') {
+      message = DOCTOR_UNKNOWN_MESSAGE;
     } else if (!doctor.ok && doctor.error === 'deadline') {
       message = `The routing check did not finish. See ${logPath}.`;
     } else {
@@ -1165,6 +1167,7 @@ export const proxyCommand = new Command('proxy')
       if (result === 'disabled') p.log.info('External model routing is off.');
       else if (!options.ifStale && result === 'ok') p.log.info('Provider sign-in states are current.');
       else if (!options.ifStale && result === 'pending') p.log.info('Provider check: pending.');
+      else if (!options.ifStale && result === 'unknown') p.log.info(DOCTOR_UNKNOWN_MESSAGE);
       return;
     }
     // No flag → show status
@@ -1687,7 +1690,7 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
     return;
   }
 
-  if (cleanupProviderState(handle, devflowDir, 'disable') === 'busy') {
+  if (cleanupProviderState(handle, devflowDir, 'disable') !== 'done') {
     await logProxyDiagnostic(devflowDir, '[provider cleanup] Could not finish disable cleanup.');
   }
 

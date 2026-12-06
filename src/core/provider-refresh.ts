@@ -21,7 +21,7 @@ export interface ProviderRefreshDeps {
   readonly runDoctor?: typeof runDoctorJson;
   readonly log?: typeof logProxyDiagnostic;
 }
-export type ProviderRefreshOutcome = 'disabled' | 'busy' | 'fresh' | 'ok' | 'pending' | 'failed';
+export type ProviderRefreshOutcome = 'disabled' | 'busy' | 'unknown' | 'fresh' | 'ok' | 'pending' | 'failed';
 
 /** @D-REFRESH-RUNNER Check state once without waiting for other writers. */
 export async function refreshProviderState(devflowDir: string, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps = {}): Promise<ProviderRefreshOutcome> {
@@ -50,6 +50,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
         binPath: runtime.value.binPath, configPath: join(devflowDir, 'proxy-routing.json'), devflowDir,
       });
       if (result.ok) evidence = result.value;
+      else if (result.error === 'unknown') return 'unknown';
     }
   }
 
@@ -71,11 +72,12 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   return 'failed';
 }
 
-/** @D-PROVIDER-CLEANUP-OWNER Uninstall defers the entire writer keep set on busy. */
-export function cleanupProviderState(handle: ProxyUpdateLock, devflowDir: string, mode: 'disable' | 'reset' | 'uninstall'): 'done' | 'busy' {
+/** @D-PROVIDER-CLEANUP-OWNER Uninstall defers the entire writer keep set unless the marker is clear. */
+export function cleanupProviderState(handle: ProxyUpdateLock, devflowDir: string, mode: 'disable' | 'reset' | 'uninstall'): 'done' | 'busy' | 'unknown' {
   if (resolve(devflowDir) !== handle.devflowDir || !handle.stillHeld()) return 'busy';
   const marker = cleanupDoctorMarker(handle);
-  if ((mode === 'uninstall' && marker === 'busy') || !handle.stillHeld()) return 'busy';
+  if (mode === 'uninstall' && marker !== 'done') return marker;
+  if (!handle.stillHeld()) return 'busy';
   try { unlinkSync(join(devflowDir, PROVIDER_STATE_FILE)); }
   catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return 'busy'; }
   return marker;

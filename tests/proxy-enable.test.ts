@@ -101,7 +101,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       prior?: 'managed' | 'user-env';
       adopted?: boolean;
       health?: 'foreign' | 'unreadable';
-      busy?: boolean;
+      marker?: 'running' | 'reserved-live' | 'reserved-dead';
       settingsBeforeStart?: string;
       settingsAfterStart?: Record<string, unknown>;
       mappingBytes?: string;
@@ -116,9 +116,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     await fs.mkdir(configDir);
     await fs.writeFile(path.join(configDir, 'settings.json'), options.settingsBeforeStart ?? '{}');
-    if (options.busy) {
+    if (options.marker) {
+      const running = options.marker === 'running';
       await fs.writeFile(path.join(machineDir, '.proxy-doctor.json'), JSON.stringify({
-        v: 1, token: 'a'.repeat(32), phase: 'running', ownerPid: process.pid, childPid: process.pid, at: Date.now(),
+        v: 1, token: 'a'.repeat(32), phase: running ? 'running' : 'reserved',
+        ownerPid: options.marker === 'reserved-dead' ? 987654321 : process.pid,
+        childPid: running ? process.pid : null, at: Date.now(),
       }), { mode: 0o600 });
     }
     await fs.writeFile(logPath, 'original log\n');
@@ -391,12 +394,17 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectRoutingOff(result);
   });
 
-  it('does not run another doctor when its marker names a live child', async () => {
+  const busyCheck = 'A routing check from an earlier run is still running; run the command again after it ends.';
+  it.each([
+    ['running', busyCheck],
+    ['reserved-live', busyCheck],
+    ['reserved-dead', 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.'],
+  ] as const)('does not start another check and reports the %s marker', async (marker, message) => {
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, busy: true, prior: 'managed' });
+    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, marker, prior: 'managed' });
     expect(result.doctorCalls).toBe('');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('A routing check from an earlier run is still running; run the command again after it ends.'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(message));
     await expectRoutingOff(result);
   });
 
