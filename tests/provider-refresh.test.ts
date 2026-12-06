@@ -5,7 +5,7 @@ import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 import type { DoctorSignInState } from '../src/core/provider-sign-in.js';
 import { readOwned, ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
-import { writeOverride } from '../src/core/proxy-providers-override.js';
+import { OVERRIDE_FILE, writeOverride } from '../src/core/proxy-providers-override.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DOCTOR_MARKER_NAME, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
 import { cleanupProviderState, refreshLocked, refreshProviderState } from '../src/core/provider-refresh.js';
-import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
 import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
@@ -120,6 +120,45 @@ it('reports an unknown check without replacing the snapshot or clearing the rese
     .toEqual({ ok: true, value: 'unknown' });
   expect(readFileSync(join(dir, PROVIDER_STATE_FILE), 'utf8')).toBe(snapshot);
   expect(readFileSync(marker, 'utf8')).toBe(record);
+});
+
+it('uninstall clears the provider records and claim folder without the artifact sweep', async () => {
+  const files = [OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_STATE_FILE].map(name => join(dir, name));
+  const claims = join(dir, PROVIDER_NOTICE_CLAIM_DIR);
+  for (const file of files) writeFileSync(file, '{}', { mode: 0o600 });
+  mkdirSync(join(claims, 'abc-0123456789abcdef'), { recursive: true, mode: 0o700 });
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'uninstall')))
+    .toEqual({ ok: true, value: 'done' });
+  for (const target of [...files, claims]) expect(existsSync(target)).toBe(false);
+});
+
+it('reset removes provider artifact links without changing their targets', async () => {
+  const targetDir = join(dir, 'user-dir');
+  const override = join(dir, OVERRIDE_FILE);
+  const claims = join(dir, PROVIDER_NOTICE_CLAIM_DIR);
+  mkdirSync(targetDir);
+  symlinkSync(config, override);
+  symlinkSync(targetDir, claims);
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'reset')))
+    .toEqual({ ok: true, value: 'done' });
+  expect(existsSync(override)).toBe(false);
+  expect(existsSync(claims)).toBe(false);
+  expect(readFileSync(config, 'utf8')).toBe(routing);
+  expect(readdirSync(targetDir)).toEqual([]);
+});
+
+it('reset reports a removal failure but still clears the independent notice claims', async () => {
+  const override = join(dir, OVERRIDE_FILE);
+  const claims = join(dir, PROVIDER_NOTICE_CLAIM_DIR);
+  mkdirSync(override);
+  mkdirSync(claims);
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'reset')))
+    .toEqual({ ok: true, value: 'busy' });
+  expect(existsSync(claims)).toBe(false);
+  expect(readdirSync(override)).toEqual([]);
 });
 
 it('does not clear an uncertain handoff during reset', async () => {

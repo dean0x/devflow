@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { unlinkSync } from 'node:fs';
+import { rmSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, reapplyAgentMappingLocked,
@@ -10,16 +10,16 @@ import { cleanupDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-
 import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
 import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode, normalizeEvidence, type LiveRelayClass,
   type FrontmatterGate, type NoticeItem } from './provider-fallback.js';
-import { isRefreshThrottled, PROVIDER_STATE_FILE, readProviderState, writeProviderState,
+import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState, writeProviderState,
   type ProviderNotice, type ProviderState, type ProviderStatePublication } from './provider-state-file.js';
 import { logProxyDiagnostic } from './proxy-log.js';
-import { readOverride, type OverrideRead } from './proxy-providers-override.js';
+import { OVERRIDE_FILE, readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, readProxyState, readRoutingBase,
   resolveProxyBin, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
 import { verifyRelayIdentity } from './relay-identity.js';
-import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure,
+import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
 import { HINT_NOT_ENABLED, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
   type RoutingProviderId } from './routing-providers.js';
@@ -300,13 +300,25 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     }), notice: nextNotice(prior?.notice, items, resultAt) }, log);
 }
 
-/** @D-PROVIDER-CLEANUP-OWNER Uninstall defers the entire writer keep set unless the marker is clear. */
+/** @D-PROVIDER-CLEANUP-OWNER Keep owned values until uninstall. Defer all writer artifacts if uninstall cannot clear the marker. */
 export function cleanupProviderState(handle: ProxyUpdateLock, devflowDir: string, mode: 'disable' | 'reset' | 'uninstall'): 'done' | 'busy' | 'unknown' {
   if (resolve(devflowDir) !== handle.devflowDir || !handle.stillHeld()) return 'busy';
   const marker = cleanupDoctorMarker(handle);
   if (mode === 'uninstall' && marker !== 'done') return marker;
-  if (!handle.stillHeld()) return 'busy';
-  try { unlinkSync(join(devflowDir, PROVIDER_STATE_FILE)); }
-  catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return 'busy'; }
-  return marker;
+
+  const paths = [PROVIDER_STATE_FILE];
+  if (mode !== 'disable') paths.push(OVERRIDE_FILE, PROVIDER_NOTICE_CLAIM_DIR);
+  if (mode === 'uninstall') paths.push(ROUTING_OWNED_FILE);
+  let failed = false;
+  for (const name of paths) {
+    if (!handle.stillHeld()) return 'busy';
+    const target = join(handle.devflowDir, name);
+    try {
+      if (name === PROVIDER_NOTICE_CLAIM_DIR) rmSync(target, { recursive: true, force: true });
+      else unlinkSync(target);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') failed = true;
+    }
+  }
+  return failed ? 'busy' : marker;
 }

@@ -23,7 +23,9 @@ import { applyProxyTeardownToSettings } from './proxy.js';
 import { readProxyState, proxyJsonExists } from '../../core/proxy-state.js';
 import { DOCTOR_MARKER_NAME, DOCTOR_UNKNOWN_MESSAGE, peekDoctorMarker } from '../../core/doctor-json.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
-import { PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
+import { OVERRIDE_FILE } from '../../core/proxy-providers-override.js';
+import { ROUTING_OWNED_FILE } from '../../core/routing-owned.js';
 import {
   canRemoveMovedProxyLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
   proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock, type ProxyUpdateLockError,
@@ -1040,6 +1042,9 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
     { relPath: 'proxy.pid' },
     { relPath: '.proxy-spawn.lock', isDir: true },
     { relPath: PROVIDER_STATE_FILE },
+    { relPath: OVERRIDE_FILE },
+    { relPath: ROUTING_OWNED_FILE },
+    { relPath: PROVIDER_NOTICE_CLAIM_DIR, isDir: true },
     { relPath: DOCTOR_MARKER_NAME },
     { relPath: PROXY_UPDATE_LOCK_NAME, isDir: true },
     { relPath: PROXY_UPDATE_LOCK_STALE_PREFIX, isDir: true, isPrefix: true, realDirOnly: true },
@@ -1750,7 +1755,7 @@ export async function runFullPhaseForScope(opts: {
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   const writerPaths = new Set([
     'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', 'proxy.pid',
-    '.proxy-spawn.lock', PROVIDER_STATE_FILE, 'logs',
+    '.proxy-spawn.lock', PROVIDER_STATE_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs',
   ].map(name => path.join(devflowDir, name)).concat(devflowScriptsDir, hudCacheDir(devflowDir)));
 
   const paths = { claudeDir, devflowDir };

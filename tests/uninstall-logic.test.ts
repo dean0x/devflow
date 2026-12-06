@@ -18,7 +18,9 @@ import { DEVFLOW_GITIGNORE_BLOCK, DEVFLOW_TRACKED_PATHS, DEVFLOW_HISTORICAL_DENY
 import { BACKUP_ROOT_NAME } from '../src/targets/claude-code/install-backup.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import { DOCTOR_MARKER_NAME, runDoctorJson } from '../src/core/doctor-json.js';
-import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
+import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
@@ -1882,6 +1884,12 @@ describe('installArtifactPaths (A4)', () => {
     expect(entry?.isDir).toBeFalsy();
   });
 
+  it('lists the provider records and notice folder for artifact-only removal', () => {
+    expect(installArtifactPaths('/tmp/x')).toEqual(expect.arrayContaining([
+      { relPath: OVERRIDE_FILE }, { relPath: ROUTING_OWNED_FILE }, { relPath: PROVIDER_NOTICE_CLAIM_DIR, isDir: true },
+    ]));
+  });
+
   it('includes logs as a directory artifact', () => {
     const entries = installArtifactPaths('/tmp/x');
     const entry = entries.find(e => e.relPath === 'logs');
@@ -2555,7 +2563,9 @@ describe('AC-26: dry-run and real selective uninstall agree on the retained set'
 describe('full uninstall with a routing check', () => {
   const retry = 'A routing check is still running; run devflow uninstall again after it ends.';
   const recovery = 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.';
-  const writerFiles = ['agent-models.json', 'proxy-routing.json', PROVIDER_STATE_FILE, DOCTOR_MARKER_NAME];
+  const writerFiles = ['agent-models.json', 'proxy-routing.json', PROVIDER_STATE_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE];
+  const writerArtifacts = [...writerFiles, PROVIDER_NOTICE_CLAIM_DIR, DOCTOR_MARKER_NAME];
+  const claimPath = (dir: string) => path.join(dir, PROVIDER_NOTICE_CLAIM_DIR, 'abc-0123456789abcdef');
   let home: string;
   let devflowDir: string;
   let claudeDir: string;
@@ -2571,7 +2581,8 @@ describe('full uninstall with a routing check', () => {
     agent = path.join(claudeDir, 'agents', 'devflow', 'code.md');
     await Promise.all([fs.mkdir(devflowDir), fs.mkdir(path.dirname(agent), { recursive: true })]);
     await Promise.all([
-      ...writerFiles.slice(0, 3).map(name => fs.writeFile(path.join(devflowDir, name), '{}', { mode: 0o600 })),
+      ...writerFiles.map(name => fs.writeFile(path.join(devflowDir, name), '{}', { mode: 0o600 })),
+      fs.mkdir(claimPath(devflowDir), { recursive: true, mode: 0o700 }),
       fs.writeFile(path.join(devflowDir, 'hud.json'), '{}'),
       fs.writeFile(path.join(devflowDir, 'tokenmeter.json'), '{}'),
       fs.writeFile(agent, '# Test agent\n'),
@@ -2599,7 +2610,8 @@ describe('full uninstall with a routing check', () => {
     const confirm = vi.fn(async () => true);
     await liveMarker();
     await run(isTTY, confirm);
-    await Promise.all([...writerFiles.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await Promise.all([...writerArtifacts.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await expect(fs.access(claimPath(devflowDir))).resolves.toBeUndefined();
     await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(warn.mock.calls.filter(([message]) => message === retry)).toHaveLength(1);
     expect(confirm).not.toHaveBeenCalled();
@@ -2621,7 +2633,8 @@ describe('full uninstall with a routing check', () => {
     expect(await run(true, confirm)).toBe('deferred');
     expect(confirm).toHaveBeenCalledTimes(afterConfirm ? 1 : 0);
     expect(warn).toHaveBeenCalledWith(recovery);
-    await Promise.all([...writerFiles.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await Promise.all([...writerArtifacts.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await expect(fs.access(claimPath(devflowDir))).resolves.toBeUndefined();
     await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8')).resolves.toBe(settings);
     await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -2654,7 +2667,7 @@ describe('full uninstall with a routing check', () => {
     await fs.mkdir(stale);
     await fs.writeFile(path.join(stale, 'holder'), `2147483647 ${'b'.repeat(32)}`, { mode: 0o600 });
     await run(false);
-    for (const target of [stale, agent, ...writerFiles.map(name => path.join(devflowDir, name))]) {
+    for (const target of [stale, agent, ...writerArtifacts.map(name => path.join(devflowDir, name))]) {
       await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
     }
   });
@@ -2719,7 +2732,8 @@ describe('full uninstall with a routing check', () => {
     expect(warn.mock.calls.filter(([message]) => message === retry)).toHaveLength(1);
     expect(confirm).toHaveBeenCalledTimes(wipe ? 1 : 0);
     await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8')).resolves.toBe(settings);
-    for (const name of [...writerFiles.slice(0, 3), 'proxy.json', 'hud.json']) {
+    await expect(fs.access(claimPath(devflowDir))).resolves.toBeUndefined();
+    for (const name of [...writerFiles, 'proxy.json', 'hud.json']) {
       await expect(fs.access(path.join(devflowDir, name))).resolves.toBeUndefined();
     }
     await expect(fs.readFile(agent, 'utf-8')).resolves.toBe('# Test agent\n');
@@ -2872,7 +2886,7 @@ describe('full uninstall with a routing check', () => {
     expect(holders).toEqual([expect.stringMatching(new RegExp(`^${process.pid} `))]);
     const settings: unknown = JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'));
     expect(settings).toEqual({});
-    for (const target of [lockDir, agent, ...writerFiles.map(name => path.join(devflowDir, name))]) {
+    for (const target of [lockDir, agent, ...writerArtifacts.map(name => path.join(devflowDir, name))]) {
       await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
     }
     if (wipe) await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
