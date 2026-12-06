@@ -925,6 +925,23 @@ describe('resolveInstallArtifactPaths (the staged-file family)', () => {
       .resolves.toBe('---\nprovider: jira\n---\n');
   });
 
+  it('removes only regular routing candidates from the preserved folder', async () => {
+    const prefix = 'proxy-routing.json.candidate-2147483647-';
+    const orphan = `${prefix}${'0'.repeat(16)}`;
+    const link = `${prefix}${'1'.repeat(16)}`;
+    const directory = `${prefix}${'2'.repeat(16)}`;
+    const lookalike = `${orphan}.bak`;
+    await fs.writeFile(path.join(tmpDir, orphan), '{}', { mode: 0o600 });
+    await fs.writeFile(path.join(tmpDir, lookalike), 'user content');
+    await fs.symlink(lookalike, path.join(tmpDir, link));
+    await fs.mkdir(path.join(tmpDir, directory));
+
+    await removeDevFlowInstallArtifacts(tmpDir, false);
+
+    expect((await fs.readdir(tmpDir)).sort()).toEqual([link, directory, lookalike].sort());
+    await expect(fs.readFile(path.join(tmpDir, lookalike), 'utf8')).resolves.toBe('user content');
+  });
+
   it('the dry-run preview names an orphaned stage it is about to remove', async () => {
     const orphan = path.join(tmpDir, `${TRACKER_STAGED_PREFIX}Pq77Rs`);
     await fs.writeFile(orphan, 'scrubbed', 'utf-8');
@@ -2563,7 +2580,8 @@ describe('AC-26: dry-run and real selective uninstall agree on the retained set'
 describe('full uninstall with a routing check', () => {
   const retry = 'A routing check is still running; run devflow uninstall again after it ends.';
   const recovery = 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.';
-  const writerFiles = ['agent-models.json', 'proxy-routing.json', PROVIDER_STATE_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE];
+  const writerFiles = ['agent-models.json', 'proxy-routing.json', `proxy-routing.json.candidate-${process.pid}-${'0'.repeat(16)}`,
+    PROVIDER_STATE_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE];
   const writerArtifacts = [...writerFiles, PROVIDER_NOTICE_CLAIM_DIR, DOCTOR_MARKER_NAME];
   const claimPath = (dir: string) => path.join(dir, PROVIDER_NOTICE_CLAIM_DIR, 'abc-0123456789abcdef');
   let home: string;

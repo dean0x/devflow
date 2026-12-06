@@ -16,7 +16,7 @@
 
 import { createRequire } from 'module';
 import { dirname, join, resolve } from 'path';
-import { promises as fs, realpathSync } from 'fs';
+import { lstatSync, opendirSync, promises as fs, realpathSync, unlinkSync } from 'fs';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isValidAgentModelName } from './agent-frontmatter.js';
@@ -250,7 +250,56 @@ async function writeRoutingBytes(
 }
 
 const ROUTING_CONFIG = 'proxy-routing.json';
+export const ROUTING_CANDIDATE_PREFIX = `${ROUTING_CONFIG}.candidate-`;
+const CANDIDATE_RANDOM_BYTES = 8;
+const CANDIDATE_SUFFIX = new RegExp(`^([1-9][0-9]{0,9})-[a-f0-9]{${CANDIDATE_RANDOM_BYTES * 2}}$`);
+const MAX_CANDIDATE_SCAN_ENTRIES = 256;
 const CANDIDATE_POLICY = { ...ROUTING_FILE_POLICY, mode: 'exact-0600' } as const;
+
+/** Match only a basename that the candidate writer can produce. */
+export function routingCandidatePid(name: string): number | null {
+  if (!name.startsWith(ROUTING_CANDIDATE_PREFIX)) return null;
+  const suffix = name.slice(ROUTING_CANDIDATE_PREFIX.length);
+  const match = CANDIDATE_SUFFIX.exec(suffix);
+  if (match === null || match[0] !== suffix) return null;
+  const pid = Number(match[1]);
+  return pid <= 0x7fff_ffff ? pid : null;
+}
+
+function candidateOwnerIsDead(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === 'ESRCH';
+  }
+}
+
+/** Remove abandoned candidates under the update lock. A scan error does not block refresh. */
+export function pruneAbandonedRoutingCandidates(handle: ProxyUpdateLock): void {
+  if (!handle.stillHeld()) return;
+  try {
+    const dir = opendirSync(handle.devflowDir);
+    try {
+      for (let i = 0; i < MAX_CANDIDATE_SCAN_ENTRIES; i++) {
+        const entry = dir.readSync();
+        if (entry === null) return;
+        if (!entry.isFile()) continue;
+        const pid = routingCandidatePid(entry.name);
+        if (pid === null || !candidateOwnerIsDead(pid)) continue;
+        const candidate = join(handle.devflowDir, entry.name);
+        try {
+          if (!lstatSync(candidate).isFile()) continue;
+          if (!handle.stillHeld()) return;
+          unlinkSync(candidate);
+        } catch { /* Keep an entry that cannot be verified or removed. */ }
+      }
+    } finally {
+      dir.closeSync();
+    }
+  } catch { /* A directory scan is best effort. */ }
+}
+
 const candidateBrand = Symbol('routing candidate');
 export type RoutingCandidate = Readonly<{
   kind: 'candidate'; path: string; [candidateBrand]: Extract<OwnFileRead, { kind: 'ok' }>;
@@ -322,7 +371,7 @@ async function stageCandidate(
   if (!sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return Err('live-changed');
   if (next === source) return Ok(unchanged);
   if (Buffer.byteLength(next) > MAX_PROXY_FILE_BYTES) return Err('invalid-hot-change');
-  const path = join(handle.devflowDir, `${ROUTING_CONFIG}.candidate-${process.pid}-${randomBytes(8).toString('hex')}`);
+  const path = join(handle.devflowDir, `${ROUTING_CANDIDATE_PREFIX}${process.pid}-${randomBytes(CANDIDATE_RANDOM_BYTES).toString('hex')}`);
   let created = false;
   let staged = false;
   try {

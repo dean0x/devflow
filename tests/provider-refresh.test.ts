@@ -58,6 +58,61 @@ it('admits one doctor across concurrent throttled calls and rechecks the throttl
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
 });
 
+it('removes only regular routing candidates whose owner is dead', async () => {
+  const deadPid = 2147483647;
+  const candidate = (pid: number, suffix: string) => `proxy-routing.json.candidate-${pid}-${suffix}`;
+  const dead = candidate(deadPid, '0'.repeat(16));
+  const link = candidate(deadPid, '1'.repeat(16));
+  const directory = candidate(deadPid, '2'.repeat(16));
+  const lookalikes = [candidate(deadPid, '3'.repeat(15)), `${dead}.bak`, `${dead}\n`, candidate(0, '0'.repeat(16)),
+    candidate(2147483648, '0'.repeat(16))];
+  const kept = [candidate(process.pid, '0'.repeat(16)), candidate(2147483646, '0'.repeat(16)), ...lookalikes];
+  for (const name of [dead, ...kept]) writeFileSync(join(dir, name), routing, { mode: 0o600 });
+  mkdirSync(join(dir, directory));
+  symlinkSync(config, join(dir, link));
+  const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+    if (signal !== 0) throw new Error('Expected a process existence check');
+    if (pid === process.pid) return true;
+    throw Object.assign(new Error(), { code: pid === deadPid ? 'ESRCH' : 'EPERM' });
+  });
+
+  try {
+    expect(await refreshProviderState(dir, {}, deps)).toBe('ok');
+  } finally { kill.mockRestore(); }
+
+  expect(readdirSync(dir).filter(name => name.startsWith('proxy-routing.json.candidate-')).sort())
+    .toEqual([...kept, link, directory].sort());
+  expect(readFileSync(config, 'utf8')).toBe(routing);
+});
+
+it('keeps an abandoned candidate while a doctor can still use it', async () => {
+  const candidate = join(dir, `proxy-routing.json.candidate-2147483647-${'0'.repeat(16)}`);
+  writeFileSync(candidate, routing, { mode: 0o600 });
+  writeFileSync(marker, JSON.stringify({ v: 1, token: 'a'.repeat(32), phase: 'running',
+    ownerPid: 2147483647, childPid: process.pid, at: Date.now() }), { mode: 0o600 });
+  const kill = vi.spyOn(process, 'kill').mockImplementation(pid => {
+    if (pid === process.pid) return true;
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  });
+  try {
+    await refreshProviderState(dir, {}, deps);
+  } finally { kill.mockRestore(); }
+  expect(readFileSync(candidate, 'utf8')).toBe(routing);
+});
+
+it('limits the number of routing candidates checked per refresh', async () => {
+  for (let i = 0; i < 257; i++) {
+    writeFileSync(join(dir, `proxy-routing.json.candidate-2147483647-${i.toString(16).padStart(16, '0')}`), routing, { mode: 0o600 });
+  }
+  const kill = vi.spyOn(process, 'kill').mockImplementation(() => { throw Object.assign(new Error(), { code: 'ESRCH' }); });
+  try {
+    await refreshProviderState(dir, {}, deps);
+  } finally { kill.mockRestore(); }
+  const left = readdirSync(dir).filter(name => name.startsWith('proxy-routing.json.candidate-')).length;
+  expect(left).toBeGreaterThan(0);
+  expect(left).toBeLessThan(257);
+});
+
 it('publishes normalized sign-in states from enable without a second doctor or any routing write', async () => {
   if (!evidence.ok) throw new Error('Expected valid fixture');
   expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
@@ -406,6 +461,25 @@ it('releases ownership before checks and never claims a proposed value after a r
   await refreshProviderState(dir, {}, hotDeps);
   expect(readOwned(dir)).toEqual({ kind: 'valid', map: {} });
   expect(routingData()).toMatchObject({ authFallbacks: { 'kimi-model': kimiFallback } });
+});
+
+it('restores ownership when the candidate check fails and the live fallback stays the same', async () => {
+  const owned = { 'kimi-model': kimiFallback };
+  const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: owned });
+  writeFileSync(config, base);
+  setOwned(owned);
+  expect(await saveAgentMapping(dir, { version: 1, agents: {} })).toMatchObject({ ok: true });
+  let duringCheck: ReturnType<typeof readOwned> | undefined;
+  deps.runDoctor.mockResolvedValueOnce(evidence).mockImplementationOnce(async () => {
+    duringCheck = readOwned(dir);
+    return { ok: false, error: 'invalid-json' };
+  });
+
+  await refreshProviderState(dir, {}, hotDeps);
+
+  expect(duringCheck).toEqual({ kind: 'valid', map: {} });
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readOwned(dir)).toEqual({ kind: 'valid', map: owned });
 });
 
 it.each([1, 64])('keeps %i user values with an invalid ownership record', async count => {

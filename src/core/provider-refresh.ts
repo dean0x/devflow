@@ -6,7 +6,7 @@ import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, reapplyAg
   type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
-import { cleanupDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
+import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
 import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
 import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode, normalizeEvidence, type LiveRelayClass,
   type FrontmatterGate, type NoticeItem } from './provider-fallback.js';
@@ -14,8 +14,8 @@ import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, rea
   type ProviderNotice, type ProviderState, type ProviderStatePublication } from './provider-state-file.js';
 import { logProxyDiagnostic } from './proxy-log.js';
 import { OVERRIDE_FILE, readOverride, type OverrideRead } from './proxy-providers-override.js';
-import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, readProxyState, readRoutingBase,
-  resolveProxyBin, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
+import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
+  readProxyState, readRoutingBase, resolveProxyBin, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
 import { verifyRelayIdentity } from './relay-identity.js';
@@ -204,6 +204,8 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const previous = readProviderState(devflowDir);
   const prior = previous.kind === 'valid' ? previous.value : null;
   if (opts.ifStale && prior !== null && isRefreshThrottled(prior)) return 'fresh';
+  // A doctor can outlive the writer that staged its input.
+  if (peekDoctorMarker(devflowDir) === 'free') pruneAbandonedRoutingCandidates(handle);
 
   const log: Diagnostic = message => (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] ${message}`);
   const override = readOverride(devflowDir);

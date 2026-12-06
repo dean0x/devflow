@@ -20,7 +20,7 @@ import { removeDreamHook } from './legacy-hooks.js';
 import { removeHudStatusLine } from './hud.js';
 import { removeContextHook } from './context.js';
 import { applyProxyTeardownToSettings } from './proxy.js';
-import { readProxyState, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, proxyJsonExists, ROUTING_CANDIDATE_PREFIX, routingCandidatePid } from '../../core/proxy-state.js';
 import { DOCTOR_MARKER_NAME, DOCTOR_UNKNOWN_MESSAGE, peekDoctorMarker } from '../../core/doctor-json.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
@@ -893,7 +893,7 @@ export interface InstallArtifactEntry {
    * For a prefix entry: the whole basename must also match this shape. A child that
    * starts with the prefix but has another shape is not a Devflow artifact.
    */
-  shape?: RegExp;
+  shape?: RegExp | ((name: string) => boolean);
   /**
    * For a prefix entry: the child must be a real directory. A link or a file with a
    * matching name is left alone, whatever it points at.
@@ -932,6 +932,8 @@ const CURATION_MOVE_LOCK_SHAPE = moveFileShape(MOVE_LOCK_SUFFIX);
  * move and is not matched here.
  */
 const CURATION_MOVE_JOURNAL_SHAPE = moveFileShape(MOVE_JOURNAL_SUFFIX);
+
+const isRoutingCandidateName = (name: string): boolean => routingCandidatePid(name) !== null;
 
 /**
  * The manifest lock, a directory in the machine directory (manifest-lock.ts), and the
@@ -990,7 +992,7 @@ export async function resolveInstallArtifactPaths(
     }
     for (const child of children) {
       if (!child.startsWith(entry.relPath)) continue;
-      if (entry.shape !== undefined && !entry.shape.test(child)) continue;
+      if (entry.shape !== undefined && !(typeof entry.shape === 'function' ? entry.shape(child) : entry.shape.test(child))) continue;
       if (entry.realDirOnly === true && !(await isRealDirectory(devflowDir, child))) continue;
       if (entry.realFileOnly === true && !(await isRegularFile(devflowDir, child))) continue;
       resolved.push({ relPath: child, isDir: entry.isDir });
@@ -1039,6 +1041,7 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
     // proxy artifacts
     { relPath: 'proxy.json' },
     { relPath: 'proxy-routing.json' },
+    { relPath: ROUTING_CANDIDATE_PREFIX, isPrefix: true, realFileOnly: true, shape: isRoutingCandidateName },
     { relPath: 'proxy.pid' },
     { relPath: '.proxy-spawn.lock', isDir: true },
     { relPath: PROVIDER_STATE_FILE },
@@ -1774,7 +1777,8 @@ export async function runFullPhaseForScope(opts: {
       if (handle !== undefined && !handle.stillHeld()) return false;
       const relPath = path.relative(devflowDir, target);
       return !defer || !(writerPaths.has(target) || relPath.startsWith(MANIFEST_LOCK_NAME) ||
-        target === agentsInstallDir || isContainedIn(agentsInstallDir, path.relative(agentsInstallDir, target)));
+        relPath.startsWith(ROUTING_CANDIDATE_PREFIX) || target === agentsInstallDir ||
+        isContainedIn(agentsInstallDir, path.relative(agentsInstallDir, target)));
     };
     // Revert only real agent folders. A link is removed as a link, without rewriting its target.
     try {

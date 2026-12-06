@@ -141,7 +141,6 @@ describe('hot routing config', () => {
   const change = { addBlocks: ['kimi', 'gemini', 'cursor'], authFallbacks: { 'kimi-k2': { claudeModel: 'sonnet' } }, hints: { notEnabled: HINT_NOT_ENABLED } } as const;
 
   async function run<T>(work: (handle: import('../src/core/proxy-update-lock.js').ProxyUpdateLock) => Promise<T>) {
-    expect(Object.keys(proxyState)).toContain('readRoutingBase');
     const result = await withProxyUpdateLock(tmpDir, { wait: 'none' }, work);
     if (!result.ok) throw new Error(result.error);
     return result.value;
@@ -233,6 +232,28 @@ describe('hot routing config', () => {
       port: 5021, providers: { kimi: {} }, authFallbacks: { 'cursor:edited': { claudeModel: 'haiku' }, 'cursor:user': { claudeModel: 'sonnet' } },
     });
     expect(readOwned(tmpDir)).toEqual({ kind: 'valid', map: {} });
+  });
+
+  it('restores ownership when the explicit removal cannot replace the live config', async () => {
+    const owned = { 'cursor:owned': { claudeModel: 'opus' } } as const;
+    const base = JSON.stringify({ port: 5021, providers: { cursor: {} }, authFallbacks: owned });
+    await fs.writeFile(file(), base);
+    await run(async handle => expect(await claimOwned(handle, owned)).toMatchObject({ ok: true }));
+    const rename = fs.rename;
+    let duringRename: ReturnType<typeof readOwned> | undefined;
+    const io = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to !== file()) return rename(from, to);
+      duringRename = readOwned(tmpDir);
+      throw new Error('inert fixture');
+    });
+    try {
+      expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'cursor' }, proxyState.readRoutingBase(tmpDir))))
+        .toEqual({ ok: false, error: 'write-failed' });
+    } finally { io.mockRestore(); }
+
+    expect(duringRename).toEqual({ kind: 'valid', map: {} });
+    expect(await fs.readFile(file(), 'utf8')).toBe(base);
+    expect(readOwned(tmpDir)).toEqual({ kind: 'valid', map: owned });
   });
 });
 

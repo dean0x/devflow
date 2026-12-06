@@ -605,7 +605,6 @@ describe('reapplyAgentMapping', async () => {
     await seedCursor('unknown');
     await fs.writeFile(codeFile(), original);
     await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel, effort: 'low' } } });
-    expect(reapplyAgentMappingLocked).toBeTypeOf('function');
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'keep', linkPolicy: 'skip' }));
     expect(result).toMatchObject({ ok: true, value: { updated: ['code'], updatedModel: [] } });
@@ -629,7 +628,6 @@ describe('reapplyAgentMapping', async () => {
     await fs.writeFile(target, routed());
     await fs.symlink(target, codeFile());
     await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
-    expect(reapplyAgentMappingLocked).toBeTypeOf('function');
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), linkPolicy: 'skip', agentGate: () => 'default' }));
     expect(result).toMatchObject({ ok: true, value: { updated: [], warnings: [expect.stringContaining('link')] } });
