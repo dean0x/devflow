@@ -1011,6 +1011,24 @@ describe('readInstalledAgentNames', () => {
     expect(readInstalledFallbackSources(tmpInstall, sources)).toEqual(sources);
   });
 
+  it('protects every fallback source when the install path is a file', async () => {
+    const sources = ['devflow-one', 'devflow-two'];
+    const filePath = path.join(tmpInstall, 'not-a-dir');
+    await fs.writeFile(filePath, 'I am a file', 'utf-8');
+
+    expect(readInstalledFallbackSources(filePath, new Set(sources))).toEqual(new Set(sources));
+  });
+
+  it('protects every fallback source when the install directory has 1025 unrelated entries', async () => {
+    const sources = ['devflow-one', 'devflow-two'];
+    expect(readInstalledFallbackSources(tmpInstall, new Set(sources))).toEqual(new Set());
+    for (let index = 0; index < 1025; index++) {
+      await fs.writeFile(path.join(tmpInstall, `${index}.txt`), '');
+    }
+
+    expect(readInstalledFallbackSources(tmpInstall, new Set(sources))).toEqual(new Set(sources));
+  });
+
   it('returns names of .md files in a valid directory', async () => {
     await fs.writeFile(path.join(tmpInstall, 'code.md'), '', 'utf-8');
     await fs.writeFile(path.join(tmpInstall, 'review.md'), '', 'utf-8');
