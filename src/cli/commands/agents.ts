@@ -793,18 +793,16 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
     if (cliPath !== null) {
       try {
         launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ });
+        p.log.info('Saved. Devflow requested a background refresh. Check with `devflow agents --list`.');
       } catch { /* A failed launch does not undo a save. */ }
     }
-    p.log.info('Saved. Devflow turns the fallback on in the background. Check with `devflow agents --list`.');
   }
   return result.value.value.reapply;
 }
 
 /** D-FALLBACK-LIVE-GATE: A cache-only save can keep a name only with one fresh, bounded identity proof. */
-async function readSavedNamedSources(devflowDir: string, inputs: DeriveFallbackRulesInput,
+async function readSavedNamedSources(devflowDir: string, candidates: ReadonlyMap<string, string>,
   redirects: Readonly<Record<string, unknown>>): Promise<ReadonlyMap<string, string> | undefined> {
-  const { agentSources } = deriveFallbackRules(inputs);
-  const candidates = new Map([...agentSources].filter(([, source]) => Object.hasOwn(redirects, source)));
   if (candidates.size === 0) return undefined;
   const proxy = await readProxyState(devflowDir);
   if (!proxy.ok || !proxy.value.enabled) return undefined;
@@ -828,7 +826,11 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
     return !isDeepStrictEqual(fallbackRuleInput(update.mapping.agents[name], shippedModel, claudeCatalog),
       fallbackRuleInput(mapping.agents[name], shippedModel, claudeCatalog));
   });
-  let proof: { base: ReturnType<typeof readRoutingBase>; named?: ReadonlyMap<string, string> } | undefined;
+  let proof: {
+    base: ReturnType<typeof readRoutingBase>;
+    named?: ReadonlyMap<string, string>;
+    installedCandidates: ReadonlySet<string>;
+  } | undefined;
   if (context !== undefined && hasFallback) {
     const checkCap = admissionAgent !== undefined && changed.includes(admissionAgent) && mapping.agents[admissionAgent]?.fallback !== undefined;
     if (checkCap || proxyEnabled) {
@@ -840,7 +842,10 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
         if (count > MAX_ROUTING_RULES) return Err(`This edit needs ${count} routing rules. The limit is ${MAX_ROUTING_RULES}.`);
       }
       if (proxyEnabled && routing.ownedNames.size > 0) {
-        proof = { base: routing.base, named: await readSavedNamedSources(handle.devflowDir, inputs, routing.redirects) };
+        const { agentSources } = deriveFallbackRules(inputs);
+        const candidates = new Map([...agentSources].filter(([, source]) => Object.hasOwn(routing.redirects, source)));
+        const installedCandidates = new Set([...candidates].filter(([, source]) => routing.installedSources.has(source)).map(([name]) => name));
+        proof = { base: routing.base, installedCandidates, named: await readSavedNamedSources(handle.devflowDir, candidates, routing.redirects) };
       }
     }
   }
@@ -857,7 +862,9 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   for (const warning of result.warnings) p.log.warn(warning);
   const reapply = result.failed.length > 0 || result.refusedFolders.length > 0
     ? Err('Devflow could not apply the saved mapping.') : Ok(result);
-  return Ok({ reapply, refresh: proxyEnabled && changed.length > 0 });
+  // Recover only if the save rewrote a model that had an installed candidate but no current proof.
+  const demoted = result.updatedModel.some(name => proof?.installedCandidates.has(name) === true && !namedSources?.has(name));
+  return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted) });
 }
 
 function reportUpdate(result: AgentUpdateResult<ReapplyResult>, reset = false): void {

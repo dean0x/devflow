@@ -239,6 +239,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.exitCode).toBeUndefined();
       expect(result.out).toContain('Fallback catalog unavailable.');
       expect(result.out).toContain('Claude catalog unavailable.');
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: primary, fallback: [target] } } });
       expect(spawn).not.toHaveBeenCalled();
     });
 
@@ -285,6 +286,23 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(rejected.out).toMatch(/17.*16/);
       expect(await fs.readFile(mappingFile, 'utf8')).toBe(shared);
       expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
+    });
+
+    it('refuses a changed fallback when the limit check cannot read the routing rules', async () => {
+      await enable();
+      await cache();
+      const before = JSON.stringify(saved) + '\n';
+      await fs.writeFile(mappingFile, before);
+      await fs.writeFile(routingFile(), '{', { mode: 0o600 });
+      trustedEntries.mockReturnValue({ nodePath: process.execPath, cliPath: path.join(getPackageRoot(), 'dist', 'cli.js') });
+
+      const result = await run('--set', 'code', '--fallback', 'k-test');
+
+      expect(result.exitCode).toBe(1);
+      expect(result.out).toContain('Cannot read the routing rules to check the fallback limit.');
+      expect(await fs.readFile(mappingFile, 'utf8')).toBe(before);
+      expect(trustedEntries).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     it('lists file and cache states without a health request', async () => {
@@ -341,6 +359,57 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await fs.readFile(agentFile, 'utf8')).toMatch(/^model: sonnet$/m);
     });
 
+    it.each(['unavailable', 'no nonce', 'no matching live rule', 'routing changed', 'confirmed'] as const)(
+      'rechecks a named fallback on an unrelated save (%s)', async health => {
+        await enable();
+        await cache();
+        const routing = JSON.stringify({ modelRedirects: { [source]: rule } });
+        await fs.writeFile(routingFile(), routing, { mode: 0o600 });
+        const agentFile = path.join(installDir, 'code.md');
+        await fs.writeFile(agentFile, `---\nname: Code\nmodel: ${source}\n---\n`);
+        const mapping = { version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } };
+        await fs.writeFile(mappingFile, JSON.stringify(mapping));
+        const cli = path.join(getPackageRoot(), 'dist', 'cli.js');
+        trustedEntries.mockReturnValue({ nodePath: process.execPath, cliPath: cli });
+        const lockPresent: boolean[] = [];
+        spawn.mockImplementation(() => {
+          lockPresent.push(existsSync(path.join(devflowDir, PROXY_UPDATE_LOCK_NAME)));
+          return Object.assign(new EventEmitter(), { unref: vi.fn() });
+        });
+        identify.mockImplementationOnce(async () => {
+          if (health === 'unavailable') return { ok: false, error: 'absent' };
+          if (health === 'routing changed') await fs.writeFile(routingFile(), '{}');
+          return { ok: true, value: { relayClass: 'capable', nonce: health === 'no nonce' ? undefined : 'a'.repeat(32), health: {
+            modelRedirects: health === 'no matching live rule' ? [] : [{ source, claudeModel: primary, kind: 'primary', enabled: true }],
+          } } };
+        });
+
+        const result = await run('--set', 'code', '--effort', 'high');
+
+        const confirmed = health === 'confirmed';
+        expect(result.exitCode).toBeUndefined();
+        expect(identify).toHaveBeenCalledOnce();
+        expect(await readMapping()).toEqual({ version: 1, agents: { code: { ...mapping.agents.code, effort: 'high' } } });
+        expect(await fs.readFile(agentFile, 'utf8')).toContain(`model: ${confirmed ? source : 'sonnet'}\n`);
+        expect(await fs.readFile(routingFile(), 'utf8')).toBe(health === 'routing changed' ? '{}' : routing);
+        expect(lockPresent).toEqual(confirmed ? [] : [false]);
+      },
+    );
+
+    it('saves a fallback without a refresh claim if the CLI path is not trusted', async () => {
+      await enable();
+      await cache();
+      trustedEntries.mockReturnValue({ nodePath: process.execPath, cliPath: null });
+
+      const result = await run('--set', 'code', '--model', 'sonnet', '--fallback', 'sol');
+
+      expect(result.exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } });
+      expect(trustedEntries).toHaveBeenCalledOnce();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(result.out).not.toMatch(/background|refresh/i);
+    });
+
     it('launches one unthrottled refresh after set and reset, not after a no-op or effort edit', async () => {
       await enable();
       await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
@@ -355,7 +424,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       });
       const result = await run('--set', 'code', '--fallback', 'sol');
       expect(result.exitCode).toBeUndefined();
-      expect(result.out).toContain('Saved. Devflow turns the fallback on in the background. Check with `devflow agents --list`.');
+      expect(result.out).toContain('Saved. Devflow requested a background refresh. Check with `devflow agents --list`.');
       expect((await run('--set', 'code', '--fallback', 'sol')).exitCode).toBeUndefined();
       expect((await run('--set', 'code', '--effort', 'high')).exitCode).toBeUndefined();
       expect(spawn).toHaveBeenCalledTimes(1);
