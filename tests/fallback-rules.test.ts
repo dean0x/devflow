@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MODEL_NAME_RE } from '../src/core/agent-frontmatter.js';
 import {
-  deriveFallbackRules, FALLBACK_SOURCE_RE, gateNamedSources, parseFallbackList, parseLiveRedirectSources, parseTriggers,
+  countFallbackRuleSlots, deriveFallbackRules, describeRoutingRules, FALLBACK_SOURCE_RE, gateNamedSources,
+  parseFallbackList, parseLiveRedirectSources, parseTriggers,
   removeRulesForProvider, RESERVED_SOURCE_RE, validateFallbackPrimary, validateFallbackTargets,
   type DeriveFallbackRulesInput,
 } from '../src/core/fallback-rules.js';
@@ -275,6 +276,30 @@ it('keeps stored field and trigger order when a rule retires or stays retired', 
     expect(JSON.stringify(removeRulesForProvider(existingRedirects, 'codex'))).toBe(expected);
     expect(JSON.stringify(deriveFallbackRules(inputs({ mapping: {}, existingRedirects })).rules)).toBe(expected);
   }
+});
+
+describe('countFallbackRuleSlots', () => {
+  it.each([
+    { state: 'unused retired', stored: { ...rule, enabled: false }, installedSources: new Set<string>(), slots: 0 },
+    { state: 'installed retired', stored: { ...rule, enabled: false }, installedSources: new Set([source]), slots: 1 },
+    { state: 'enabled obsolete', stored: rule, installedSources: new Set<string>(), slots: 1 },
+  ])('counts fallback slots for an $state source', ({ stored, installedSources, slots }) => {
+    expect(countFallbackRuleSlots(inputs({ mapping: {}, existingRedirects: { [source]: stored }, installedSources })))
+      .toBe(slots);
+  });
+});
+
+describe('describeRoutingRules', () => {
+  it('does not confirm a malformed managed rule even when the health summary is valid', () => {
+    const health = { modelRedirects: [{ kind: 'primary', source, claudeModel: primary, enabled: false, fallbacks: 1 }] };
+    const configured = new Set(['codex'] as const);
+    expect(describeRoutingRules({ [source]: { ...rule, enabled: false } }, configured, health).state).toBe('live');
+    expect(describeRoutingRules({ [source]: { ...rule, primary: 'other' } }, configured, health).state).toBe('not confirmed');
+  });
+
+  it('warns when the routing rules value is not an object', () => {
+    expect(describeRoutingRules([], new Set(), {}).warnings).toEqual(['Routing rules must be an object.']);
+  });
 });
 
 describe('live source gate', () => {
