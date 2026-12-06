@@ -172,6 +172,18 @@ describe('deriveFallbackRules', () => {
     expect(result.dropped.get('code')).toMatch(/collides/);
   });
 
+  it('does not treat Cursor pool membership as a route', () => {
+    const externalCatalog = { ...catalog(), cursorPool: [source] };
+    expect(deriveFallbackRules(inputs({ externalCatalog })).rules).toEqual({ [source]: rule });
+  });
+
+  it('does not reuse a stored name with a different target policy', () => {
+    const stored = { ...rule, fallbacks: [{ target: 'codex:sol', metered: true }] };
+    const result = deriveFallbackRules(inputs({ existingRedirects: { [source]: stored } }));
+    expect(result.dropped.get('code')).toMatch(/collides/);
+    expect(result.agentSources.size).toBe(0);
+  });
+
   it('keeps the first agent when two different bodies have the same name', () => {
     const early = 'fixture-73571';
     const late = 'fixture-149961';
@@ -235,6 +247,17 @@ it('retires only owned rules with a target on the removed provider', () => {
   expect(redirects[source]).toEqual(rule);
 });
 
+it('keeps stored field and trigger order when a rule retires or stays retired', () => {
+  const previous = { enabled: true, triggers: ['server_error', 'limit'], ...rule };
+  const redirects = { [source]: previous };
+  const retired = { [source]: { ...previous, enabled: false } };
+  const expected = JSON.stringify(retired);
+  for (const existingRedirects of [redirects, retired]) {
+    expect(JSON.stringify(removeRulesForProvider(existingRedirects, 'codex'))).toBe(expected);
+    expect(JSON.stringify(deriveFallbackRules(inputs({ mapping: {}, existingRedirects })).rules)).toBe(expected);
+  }
+});
+
 describe('live source gate', () => {
   const liveRow = { kind: 'primary', source, claudeModel: primary, enabled: true, fallbacks: 1 };
   const live = new Map([[source, primary]]);
@@ -248,6 +271,18 @@ describe('live source gate', () => {
 
   it.each([null, {}, { modelRedirects: [liveRow, liveRow] }, { modelRedirects: Array(17).fill(liveRow) }])('ignores a missing, conflicting or oversize health payload', body => {
     expect(parseLiveRedirectSources(body).size).toBe(0);
+  });
+
+  it.each([undefined, [rule.fallbacks[0]], 0, 1.5, 4])('ignores a primary health row with an invalid count: %j', fallbacks => {
+    expect(parseLiveRedirectSources({ modelRedirects: [{ ...liveRow, fallbacks }] }).size).toBe(0);
+  });
+
+  it.each([
+    { ...rule, fallbacks: [{ target: 'kimi:k-test' }] },
+    { ...rule, triggers: ['limit'] },
+    { ...rule, fallbacks: [{ target: 'codex:sol', metered: true }] },
+  ])('does not name a source when the committed body differs: %j', changed => {
+    expect(gateNamedSources({ ...gate, committedRules: { [source]: changed } }).size).toBe(0);
   });
 
   it('names a committed enabled rule only with matching live confirmation', () => {

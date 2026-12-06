@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { isValidModelName } from './agent-frontmatter.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
 import { providerOfName, type ExternalModelCatalog } from './model-discovery.js';
@@ -246,19 +247,30 @@ function nameRule(body: RuleBody, canonical: string): string {
 function hasRouteCollision(input: DeriveFallbackRulesInput, source: string): boolean {
   const { externalCatalog, claudeCatalog, providerAliases, codexIngressAliases, routes } = input;
   return providerAliases?.has(source) === true || codexIngressAliases?.has(source) === true || routes?.has(source) === true
-    || (externalCatalog.known && (externalCatalog.aliasToId.has(source) || externalCatalog.cursorPool?.includes(source) === true))
+    || (externalCatalog.known && externalCatalog.aliasToId.has(source))
     || (claudeCatalog.known && (claudeCatalog.ids.has(source) || claudeCatalog.aliasToId.has(source)));
 }
 
-/** D-FALLBACK-USER-RULES: Count own user keys in file order. Return only Devflow's next rules. */
-export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
-  readonly rules: Readonly<Record<string, RedirectRule>>;
-  readonly agentSources: ReadonlyMap<string, string>;
-  readonly dropped: ReadonlyMap<string, string>;
-  readonly userRuleKeys: readonly string[];
-  readonly mainSessionUserRules: readonly string[];
-} {
-  const existing = isRecord(input.existingRedirects) ? input.existingRedirects : undefined;
+/** D-FALLBACK-LIVE-GATE: Compare the complete body. Only the enable flag can differ. */
+function matchesStoredBody(value: unknown, body: RuleBody): value is RuleBody & { readonly enabled?: boolean } {
+  if (!isRecord(value)) return false;
+  const { enabled, ...fields }: Record<string, unknown> = value;
+  if (fields.triggers !== undefined) {
+    if (!Array.isArray(fields.triggers)) return false;
+    const triggers = checkTriggers(fields.triggers);
+    if (!triggers.ok) return false;
+    fields.triggers = triggers.value;
+  }
+  return (enabled === undefined || typeof enabled === 'boolean') && isDeepStrictEqual(fields, body);
+}
+
+/** D-FALLBACK-USER-RULES: Keep the stored field and trigger order when a managed rule retires. */
+function retireRule(stored: unknown, rule: RedirectRule): RedirectRule {
+  const { enabled: _enabled, ...body } = rule;
+  return { ...(matchesStoredBody(stored, body) ? stored : body), enabled: false };
+}
+
+function indexExistingRules(existing: JsonRecord | undefined) {
   const userRuleKeys: string[] = [];
   const history = new Map<string, RedirectRule>();
   for (const [source, value] of Object.entries(existing ?? {})) {
@@ -269,6 +281,10 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
     }
   }
 
+  return { history, userRuleKeys };
+}
+
+function collectProposals(input: DeriveFallbackRulesInput, existing: JsonRecord | undefined) {
   const dropped = new Map<string, string>();
   const proposals = new Map<string, { body: RuleBody; canonical: string; agents: string[] }>();
   for (const agent of [...new Set(input.agentNames)].sort()) {
@@ -286,11 +302,9 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
     const canonical = JSON.stringify(body.value);
     const source = nameRule(body.value, canonical);
     const prior = proposals.get(source);
-    const old = history.get(source);
-    const oldBody = old === undefined ? undefined : { ...old, enabled: undefined };
     if (!isNamedSource(source) || hasRouteCollision(input, source)
         || (prior !== undefined && prior.canonical !== canonical)
-        || (existing !== undefined && Object.hasOwn(existing, source) && JSON.stringify(oldBody) !== canonical)) {
+        || (existing !== undefined && Object.hasOwn(existing, source) && !matchesStoredBody(existing[source], body.value))) {
       dropped.set(agent, 'The fallback source collides with another route.');
       continue;
     }
@@ -298,11 +312,25 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
     else prior.agents.push(agent);
   }
 
+  return { proposals, dropped };
+}
+
+/** D-FALLBACK-USER-RULES: Count own user keys in file order. Return only Devflow's next rules. */
+export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
+  readonly rules: Readonly<Record<string, RedirectRule>>;
+  readonly agentSources: ReadonlyMap<string, string>;
+  readonly dropped: ReadonlyMap<string, string>;
+  readonly userRuleKeys: readonly string[];
+  readonly mainSessionUserRules: readonly string[];
+} {
+  const existing = isRecord(input.existingRedirects) ? input.existingRedirects : undefined;
+  const { history, userRuleKeys } = indexExistingRules(existing);
+  const { proposals, dropped } = collectProposals(input, existing);
   /** D-FALLBACK-RULES: Retire stale rules. Reuse an unreferenced retired slot only under cap pressure. */
   const next = new Map<string, RedirectRule>();
   const reclaimable: string[] = [];
   for (const [source, rule] of sortedEntries(history)) {
-    next.set(source, { ...rule, enabled: false });
+    next.set(source, retireRule(existing?.[source], rule));
     if (rule.enabled === false && !proposals.has(source) && !input.installedSources.has(source)) reclaimable.push(source);
   }
   const agentSources = new Map<string, string>();
@@ -336,8 +364,10 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
 export function removeRulesForProvider(redirects: JsonRecord, providerId: RoutingProviderId): JsonRecord {
   return Object.fromEntries(Object.entries(redirects).map(([source, value]) => {
     const rule = readOwnedRule(source, value);
-    return [source, rule?.fallbacks.some(({ target }) => target.startsWith(`${providerId}:`)) === true
-      ? { ...rule, enabled: false } : value];
+    if (rule === undefined || rule.enabled === false || !rule.fallbacks.some(({ target }) => target.startsWith(`${providerId}:`))) {
+      return [source, value];
+    }
+    return [source, retireRule(value, rule)];
   }));
 }
 
@@ -351,7 +381,11 @@ export function parseLiveRedirectSources(body: unknown): ReadonlyMap<string, str
     if (!isRecord(entry) || typeof entry.source !== 'string' || !isNamedSource(entry.source)) continue;
     if (seen.has(entry.source)) return new Map();
     seen.add(entry.source);
-    if (entry.kind === 'primary' && entry.enabled === true && isClaudeId(entry.claudeModel)) live.set(entry.source, entry.claudeModel);
+    const count = entry.fallbacks;
+    if (entry.kind === 'primary' && entry.enabled === true && isClaudeId(entry.claudeModel)
+        && typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= MAX_FALLBACKS) {
+      live.set(entry.source, entry.claudeModel);
+    }
   }
   return live;
 }
@@ -366,8 +400,10 @@ export function gateNamedSources(input: {
   const named = new Map<string, string>();
   if (input.relayClass !== 'capable') return named;
   for (const [agent, source] of input.agentSources) {
-    const rule = readOwnedRule(source, own(input.committedRules, source));
-    if (rule !== undefined && rule.enabled !== false && input.live.get(source) === rule.claudeModel) named.set(agent, source);
+    const stored = own(input.committedRules, source);
+    const rule = readOwnedRule(source, stored);
+    if (rule === undefined || rule.enabled === false || input.live.get(source) !== rule.claudeModel) continue;
+    if (matchesStoredBody(stored, rule) && nameRule(rule, JSON.stringify(rule)) === source) named.set(agent, source);
   }
   return named;
 }
