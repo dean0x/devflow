@@ -529,6 +529,23 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectRoutingOff(result);
   });
 
+  it('reports both the settings write failure and the state rollback failure', async () => {
+    const writeState = proxyState.writeProxyState;
+    vi.spyOn(proxyState, 'writeProxyState').mockImplementationOnce(writeState)
+      .mockResolvedValueOnce({ ok: false, error: 'state write failed' });
+    vi.spyOn(atomic, 'writeSettingsFileAtomic').mockRejectedValueOnce(new Error('settings write failed'));
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+
+    const result = await enableWithRelay('0.13.0', 'success', { prior: 'managed', adopted: true });
+
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(
+      /^Could not write settings\.json: settings write failed\nCould not complete proxy rollback\.[^\n]*\nProxy state: state write failed(?:\n|$)/,
+    ));
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    await expectManifestAndAgentsOff(result);
+  });
+
   it('reports a state rollback failure once and still restores the manifest and agent', async () => {
     const writeState = proxyState.writeProxyState;
     vi.spyOn(proxyState, 'writeProxyState').mockImplementationOnce(writeState)

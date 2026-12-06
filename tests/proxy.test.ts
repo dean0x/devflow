@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { once } from 'node:events';
 import { promises as fsAsync } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -791,6 +792,20 @@ describe('runPostSpawnVerification', () => {
     expect(deps.writeDisabledProxyState).toHaveBeenCalledOnce();
     expect(deps.killProcess).not.toHaveBeenCalled();
   });
+
+  it('appends the rollback error to the routing verification error', async () => {
+    const writeDisabledProxyState = vi.fn().mockResolvedValue({ ok: false, error: 'state write failed' });
+    const { result } = await verify(undefined, {
+      runDoctor: vi.fn().mockResolvedValue({ ok: true, value: { versionOk: false } }),
+      writeDisabledProxyState,
+    });
+
+    expect(writeDisabledProxyState).toHaveBeenCalledOnce();
+    expect(result).toEqual({
+      ok: true,
+      value: { ok: false, error: 'Routing verification failed. See /test/proxy.log.\nstate write failed' },
+    });
+  });
 });
 
 // ─── isOurRelayBody ──────────────────────────────────────────────────────────
@@ -1306,6 +1321,47 @@ describe('terminateRelay — PID-port identity gate (D-EFR-5)', () => {
   afterEach(async () => {
     await fsAsync.rm(tmpDir, { recursive: true, force: true });
   });
+
+  it('keeps a live PID and its file when the port owner matches but health proof fails', async () => {
+    const healthRead = vi.fn();
+    const server = net.createServer(socket => {
+      socket.setTimeout(2_000, () => socket.destroy());
+      socket.on('error', () => socket.destroy());
+      socket.once('data', () => {
+        healthRead();
+        socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"other"}');
+      });
+    });
+    try {
+      await once(server.listen(0, '127.0.0.1'), 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No test port');
+
+      const child = cpSpawn(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], { stdio: 'ignore' });
+      const closed = new Promise<void>(resolve => child.once('close', resolve));
+      try {
+        await once(child, 'spawn');
+        const childPid = child.pid;
+        if (childPid === undefined) throw new Error('No test PID');
+        const pidPath = path.join(tmpDir, 'proxy.pid');
+        await fsAsync.writeFile(pidPath, String(childPid), 'utf-8');
+
+        const result = await terminateRelay(pidPath, path.join(tmpDir, '.proxy-spawn.lock'), address.port, {
+          resolveListeningPid: async () => childPid,
+        });
+
+        expect(result).toBe('identity-unconfirmed');
+        expect(healthRead).toHaveBeenCalledOnce();
+        expect(() => process.kill(childPid, 0)).not.toThrow();
+        await expect(fsAsync.readFile(pidPath, 'utf-8')).resolves.toBe(String(childPid));
+      } finally {
+        child.kill();
+        await closed;
+      }
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  }, 10_000);
 
   it('returns identity-unconfirmed and does NOT signal when lsof returns a different PID', async () => {
     // Spin up an HTTP server that passes the health check.

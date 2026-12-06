@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createConnection, createServer } from 'net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as p from '@clack/prompts';
@@ -10,11 +12,11 @@ vi.mock('net', async (importOriginal) => {
   const net = await importOriginal<typeof import('node:net')>();
   return {
     ...net,
-    createConnection: () => {
+    createConnection: vi.fn(() => {
       const socket = new net.Socket();
       queueMicrotask(() => socket.destroy(new Error('Fixture: port closed')));
       return socket;
-    },
+    }),
   };
 });
 
@@ -61,6 +63,37 @@ async function statusInfo(providers: Record<string, unknown> | null): Promise<st
 function hint(enabled: readonly RoutingProviderId[]): string {
   return providerSetupLines(new Set(enabled)).join('\n');
 }
+
+it('warns when the listener accepts a connection but sends no health reply', async () => {
+  const net = await vi.importActual<typeof import('node:net')>('net');
+  const healthRead = vi.fn();
+  const server = createServer(socket => {
+    socket.setTimeout(2_000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.once('data', () => {
+      healthRead();
+      socket.destroy();
+    });
+  });
+  try {
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No test port');
+    seedFile('.devflow/proxy.json', JSON.stringify({ enabled: false, port: address.port }));
+    vi.mocked(createConnection).mockImplementationOnce(net.createConnection);
+
+    const info = await statusInfo(null);
+
+    expect(healthRead).toHaveBeenCalledOnce();
+    const message = `Process: cannot verify the listener on port ${address.port}`;
+    const warnings = vi.mocked(p.log.warn).mock.calls.flat().map(String);
+    expect(warnings).toContain(message);
+    const processLines = [...info, ...warnings].filter(line => line.startsWith('Process:'));
+    expect(processLines).toEqual([message]);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
 
 describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
   it('does not inspect Codex sign-in outside the routing cache, even during an update', async () => {
