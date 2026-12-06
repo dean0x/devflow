@@ -144,12 +144,15 @@ export function buildProviderView(
 }
 
 /** @D-PROVIDER-DECISION-ORDER Read the current provider view. Never write or run a check. */
-export async function readProviderView(devflowDir: string, now = Date.now()): Promise<ProviderView & { readonly checkPending: boolean }> {
+export async function readProviderView(devflowDir: string, now = Date.now()): Promise<ProviderView & {
+  readonly checkPending: boolean;
+  readonly configured: ReadonlySet<RoutingProviderId>;
+}> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
-  const { enabled } = await readRoutingProviders(devflowDir);
+  const { enabled: configured } = await readRoutingProviders(devflowDir);
   const snapshot = readProviderState(devflowDir, now);
-  const view = buildProviderView(proxyEnabled, readOverride(devflowDir), enabled, { kind: 'reader', snapshot }, now);
-  return { ...view, checkPending: snapshot.kind === 'valid' && snapshot.value.checkStatus === 'pending' };
+  const view = buildProviderView(proxyEnabled, readOverride(devflowDir), configured, { kind: 'reader', snapshot }, now);
+  return { ...view, configured, checkPending: snapshot.kind === 'valid' && snapshot.value.checkStatus === 'pending' };
 }
 
 export interface AgentFallbackChoice {

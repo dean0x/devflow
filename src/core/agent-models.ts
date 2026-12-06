@@ -590,11 +590,19 @@ export async function readInstalledAgentNames(
 export async function saveAgentMapping(
   devflowDir: string,
   mapping: AgentMappingFile,
+  handle?: ProxyUpdateLock,
 ): Promise<Result<void, string>> {
   const filePath = path.join(devflowDir, 'agent-models.json');
+  const lockLost = 'Devflow no longer holds the update lock.';
   try {
-    await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
-    await writeFileAtomicExclusive(filePath, JSON.stringify(mapping, null, 2) + '\n');
+    const text = JSON.stringify(mapping, null, 2) + '\n';
+    if (handle === undefined) {
+      await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
+      await writeFileAtomicExclusive(filePath, text);
+    } else {
+      if (handle.devflowDir !== path.resolve(devflowDir) || !handle.stillHeld()) return Err(lockLost);
+      if (!await writeFileAtomicExclusive(filePath, text, undefined, handle.stillHeld)) return Err(lockLost);
+    }
     return Ok(undefined);
   } catch (err: unknown) {
     return Err(`Failed to write agent-models.json: ${(err as Error).message}`);

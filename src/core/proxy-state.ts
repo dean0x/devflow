@@ -131,7 +131,6 @@ export async function readProxyState(devflowDir: string): Promise<Result<ProxySt
  */
 export async function readRoutingProviders(devflowDir: string): Promise<{
   enabled: ReadonlySet<RoutingProviderId>;
-  cursorAllowsPaid: boolean;
 }> {
   const bytes = await readFileBytes(join(devflowDir, 'proxy-routing.json'), MAX_PROXY_FILE_BYTES);
   const config = typeof bytes === 'string' ? {} : (decodeRoutingObject(bytes)?.config ?? {});
@@ -140,7 +139,6 @@ export async function readRoutingProviders(devflowDir: string): Promise<{
 
 function routingProviderFlags(providers: Record<string, unknown>) {
   const enabled = new Set<RoutingProviderId>();
-  let cursorAllowsPaid = false;
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     const { activation } = ROUTING_PROVIDERS[id];
     if (activation === 'always') enabled.add(id);
@@ -148,11 +146,8 @@ function routingProviderFlags(providers: Record<string, unknown>) {
     const block = providers[id];
     if (!isPlainObject(block)) continue;
     enabled.add(id);
-    if (id === 'cursor') {
-      cursorAllowsPaid = Object.hasOwn(block, 'allowPaidModels') && block.allowPaidModels === true;
-    }
   }
-  return { enabled, cursorAllowsPaid };
+  return { enabled };
 }
 
 /**

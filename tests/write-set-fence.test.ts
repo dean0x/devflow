@@ -364,7 +364,10 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['skills', 'unshadow', 'testing'], allow: [SKILL_SHADOWS], mustWrite: true },
   { args: ['skills', 'list'], allow: NONE, mustWrite: false },
 
-  { args: ['agents', '--set', 'code', '--model', 'sonnet'], allow: [AGENT_MODELS], mustWrite: true },
+  {
+    args: ['agents', '--set', 'code', '--model', 'sonnet'], allow: [AGENT_MODELS], mustWrite: true,
+    seed: sb => seedFile(sb, '.devflow/proxy-routing.json', '{"authFallbacks":{"cursor:sample":"sonnet"},"hints":{"notEnabled":"Example."}}\n'),
+  },
   { args: ['agents', '--reset', '--yes'], allow: [AGENT_MODELS], mustWrite: true },
   { args: ['agents', '--list'], allow: NONE, mustWrite: false },
 

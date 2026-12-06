@@ -361,7 +361,10 @@ describe('proxy-off with dormant row', () => {
 // ---------------------------------------------------------------------------
 
 describe('provider hint and labels', () => {
-  const OFF_HINT = providerSetupLines(new Set(['codex']));
+  const OFF_HINT = providerSetupLines(new Set(['codex', 'kimi']), {
+    kimi: { mode: 'off', evidence: { kind: 'problem' } },
+    cursor: { mode: 'auto', evidence: { kind: 'not_checked' } },
+  });
 
   it('prints each provider hint line under the footer', () => {
     const lines = renderStripped(makeState({ providerHint: OFF_HINT }));

@@ -312,7 +312,7 @@ describe('readProxyState — read and parse errors', () => {
 
 describe('readRoutingProviders', () => {
   const routingConfig = () => path.join(tmpDir, 'proxy-routing.json');
-  const defaults = { enabled: new Set(['codex']), cursorAllowsPaid: false };
+  const defaults = { enabled: new Set(['codex']) };
 
   it('defaults to Codex and does not create a missing config', async () => {
     expect(await readRoutingProviders(tmpDir)).toStrictEqual(defaults);
@@ -329,7 +329,7 @@ describe('readRoutingProviders', () => {
     await fs.writeFile(routingConfig(), content);
 
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-      enabled: new Set(['codex', 'cursor', 'kimi', 'gemini']), cursorAllowsPaid: true,
+      enabled: new Set(['codex', 'cursor', 'kimi', 'gemini']),
     });
     expect(await fs.readFile(routingConfig(), 'utf-8')).toBe(content);
   });
@@ -340,16 +340,16 @@ describe('readRoutingProviders', () => {
     await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor: value, kimi: {} } }));
 
     expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-      enabled: new Set(['codex', 'kimi']), cursorAllowsPaid: false,
+      enabled: new Set(['codex', 'kimi']),
     });
   });
 
   it.each([{}, { allowPaidModels: false }, { allowPaidModels: 'true' }])(
-    'enables Cursor without paid access for %j', async (cursor) => {
+    'finds the Cursor block regardless of its contents: %j', async (cursor) => {
       await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor } }));
 
       expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-        enabled: new Set(['codex', 'cursor']), cursorAllowsPaid: false,
+        enabled: new Set(['codex', 'cursor']),
       });
     },
   );
