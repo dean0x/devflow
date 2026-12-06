@@ -1427,7 +1427,8 @@ async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId)
 }
 
 function reportLocalFallback(count: number): void {
-  p.log.info(`Local fallback: ${count} agent(s) changed to the default model.`);
+  if (count === 0) return;
+  p.log.info(`Local fallback: ${count} ${count === 1 ? 'agent' : 'agents'} changed to the default model.`);
 }
 
 function relayStartRecord(pid: number, configPath: string): string {

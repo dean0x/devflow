@@ -182,8 +182,30 @@ describe('explicit provider effects', () => {
     expect(bytes(mapping)).toBe(saved);
     expect(bytes(agent)).toContain('model: sonnet');
     expect(json(snapshot)).toMatchObject({ checkStatus: 'pending' });
-    expect(output()).toContain('Local fallback: 1 agent');
+    expect(output()).toContain('Local fallback: 1 agent changed to the default model.');
     expect(output()).toContain(unconfirmed);
+  });
+
+  it('counts each agent that falls back, with a plural noun', async () => {
+    seed(routing, { providers: { kimi: {} }, authFallbacks: { 'kimi-fixture': sonnet } });
+    seed(owned, { version: 1, authFallbacks: { 'kimi-fixture': sonnet } });
+    seed(mapping, { version: 1, agents: { explore: { model: 'kimi-fixture' }, plan: { model: 'kimi-fixture' } } });
+    seed(agent, '---\nname: Explore\nmodel: kimi-fixture\neffort: high\n---\n\nbody\n');
+    seed('.claude/agents/devflow/plan.md', '---\nname: Plan\nmodel: kimi-fixture\neffort: high\n---\n\nbody\n');
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error: 'busy' });
+    await run('kimi', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(output()).toContain('Local fallback: 2 agents changed to the default model.');
+  });
+
+  it('prints no fallback line when no agent falls back', async () => {
+    seed(routing, { providers: { kimi: {} } });
+    pin('gpt-fixture');
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error: 'busy' });
+    await run('kimi', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(output()).toContain('Kimi: saved mode off.');
+    expect(output()).not.toContain('Local fallback');
   });
 
   it.each(['busy', 'valid'] as const)('keeps every config byte on Codex off with a %s doctor', async check => {
