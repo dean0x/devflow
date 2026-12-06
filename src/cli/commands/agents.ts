@@ -154,8 +154,9 @@ function parseSetFallback(args: SetArgs, context: FallbackSetContext | undefined
   const saved = context?.entry?.fallback;
   if (triggers !== undefined && fallback === undefined && saved === undefined) return Err('Set a fallback before you set --triggers.');
   if (fallback === undefined && (saved === undefined || (model === undefined && triggers === undefined))) return Ok(patch);
+  if (fallback === undefined && model === undefined && triggers === 'default') return Ok({ ...patch, triggers });
   const primary = model === 'default' ? context?.shippedModel : model ?? context?.entry?.model ?? context?.shippedModel;
-  if (model !== undefined && isDormantExternalModel(model, false)) return Err('Set a Claude model or clear the fallback with --fallback default.');
+  if (isDormantExternalModel(model, false)) return Err('Set a Claude model or clear the fallback with --fallback default.');
   const check = validateFallbackPrimary(primary, context?.claudeCatalog ?? { known: false });
   if (!check.ok) return check;
   const warnings = [...check.value.warnings];
@@ -907,7 +908,7 @@ export const agentsCommand = new Command('agents')
   .option('--list', 'List all agents with their current configuration')
   .option('--set <agent>', 'Set options for a specific agent')
   .option('--fallback <models>', 'Set 1 to 3 bare fallback models, or default to clear (use with --set)')
-  .option('--triggers <triggers>', 'Set limit, overload or server_error, or default to clear (use with --set)')
+  .option('--triggers <triggers>', 'Set limit with optional overload and server_error, or default to clear (use with --set)')
   .option('--model <model>', 'Model to assign (use with --set)')
   .addOption(new Option('--allow-paid').hideHelp())
   .option(

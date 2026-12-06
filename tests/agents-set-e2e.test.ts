@@ -251,6 +251,21 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { fallback: ['sol'], effort: 'high' } } });
     });
 
+    it('removes triggers even if the saved primary is no longer in the cache', async () => {
+      await cache();
+      await fs.writeFile(mappingFile, JSON.stringify({ ...saved, agents: { code: { ...saved.agents.code, model: 'claude-old-test' } } }));
+      expect((await run('--set', 'code', '--triggers', 'default')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'claude-old-test', fallback: ['sol'] } } });
+    });
+
+    it('stores explicit triggers and leaves the default trigger field absent', async () => {
+      await cache();
+      expect((await run('--set', 'code', '--fallback', 'sol', '--triggers', 'overload,limit')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { fallback: ['sol'], triggers: ['limit', 'overload'] } } });
+      expect((await run('--set', 'code', '--triggers', 'default')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { fallback: ['sol'] } } });
+    });
+
     it('clears a fallback and triggers in the same edit as an external primary', async () => {
       await fs.writeFile(mappingFile, JSON.stringify(saved));
       expect((await run('--set', 'code', '--model', 'gpt-test', '--fallback', 'default')).exitCode).toBeUndefined();

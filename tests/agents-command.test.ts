@@ -26,6 +26,8 @@ import {
 import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
 import { rowState } from '../src/cli/agents-view/state.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
+import * as proxyState from '../src/core/proxy-state.js';
+import * as sessionStart from '../src/provider-session-start.js';
 import {
   EFFORT_LEVELS,
   type AgentMappingFile,
@@ -521,6 +523,25 @@ describe('agents TUI saves and provider view', () => {
     expect(result.out.includes('Cleared the fallback for code.')).toBe(model === 'kimi-test');
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8'))).toEqual({ version: 1, agents: { code: newCode, review: untouched } });
     expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
+  });
+
+  it.each([false, true])('launches one refresh after a TUI save only if the proxy is on (%s)', async enabled => {
+    await signIn('signed_in');
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } }));
+    const cliPath = path.resolve('dist/cli.js');
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath });
+    const requests: unknown[][] = [];
+    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((cli, cwd, claudeDir, ifStale) => {
+      requests.push([cli, cwd, claudeDir, ifStale, proxyLock.peekProxyUpdateLock(cwd)]);
+    });
+    const result = await runTui(async state => {
+      if (!enabled) await fs.writeFile(proxyFile(), '{"enabled":false}');
+      return { action: 'save', state: { ...state,
+        rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) },
+      };
+    });
+    expect(result.exitCode).toBeUndefined();
+    expect(requests).toEqual(enabled ? [[cliPath, devflowDir(), path.join(os.homedir(), '.claude'), false, 'free']] : []);
   });
 
   it('skips a TUI row if only its fallback changed after the editor opened', async () => {
