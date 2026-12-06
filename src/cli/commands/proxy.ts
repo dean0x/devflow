@@ -1201,7 +1201,7 @@ export const proxyCommand = new Command('proxy')
       return;
     }
     if ((options.ifStale && !options.refreshState) ||
-        (options.claudeConfigDir !== undefined && (!options.ifStale || !path.isAbsolute(options.claudeConfigDir))) ||
+        (options.claudeConfigDir !== undefined && (!options.refreshState || !path.isAbsolute(options.claudeConfigDir))) ||
         (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
       p.log.error('Use --refresh-state on its own or with --if-stale.');
       process.exitCode = 1;

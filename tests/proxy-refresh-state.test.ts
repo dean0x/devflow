@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
-import { runSessionStart, type SessionStartDeps } from '../src/provider-session-start.js';
+import { launchProviderRefresh, runSessionStart, type SessionStartDeps } from '../src/provider-session-start.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 
 vi.mock('../src/core/provider-refresh.js', async (importOriginal) => ({
@@ -60,10 +60,23 @@ it('accepts the refresh arguments from SessionStart and uses its config director
   expect(p.log.info).not.toHaveBeenCalled();
 });
 
+it('accepts the unthrottled refresh from an agent save and uses its config directory', async () => {
+  const devflowDir = join(home, '.devflow');
+  const claudeDir = join(home, 'Saved config');
+  const spawnRefresh = vi.fn<NonNullable<SessionStartDeps['spawnRefresh']>>(() => ({ once: vi.fn(), unref: vi.fn() }));
+  launchProviderRefresh(join(home, 'cli.js'), devflowDir, claudeDir, false, vi.fn(), spawnRefresh);
+  const args = spawnRefresh.mock.calls[0]?.[1] ?? [];
+  expect(args[1]).toBe('proxy');
+  await parseProxy(args.slice(2));
+  expect(process.exitCode).toBe(0);
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(devflowDir, { ifStale: undefined, claudeDir });
+});
+
 it.each([
   { args: ['--if-stale'] },
   { args: ['--refresh-state', '--if-stale', '--claude-config-dir', 'relative'] },
-  { args: ['--refresh-state', '--claude-config-dir', join(tmpdir(), 'client-config')] },
+  { args: ['--refresh-state', '--claude-config-dir', 'relative'] },
+  { args: ['--claude-config-dir', join(tmpdir(), 'client-config')] },
   { args: ['--refresh-state', '--enable'] },
   { args: ['--refresh-state', '--disable'] },
   { args: ['--refresh-state', '--status'] },
