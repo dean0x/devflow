@@ -97,6 +97,26 @@ describe('relay mirror pins', () => {
     expect(probes.filter(name => RESERVED_SOURCE_RE.test(name))).toEqual(probes.filter(isReservedAnthropicName));
   });
 
+  it.each([
+    { provider: 'codex', model: 'gpt-6.2-sol', supported: true },
+    { provider: 'kimi', model: 'kimi-for-coding', supported: true },
+    { provider: 'gemini', model: 'gemini-4-hydrogen-high', supported: false },
+    { provider: 'cursor', model: 'composer', supported: false },
+  ] as const)('matches the relay fallback capability for $provider', ({ provider, model, supported }) => {
+    const source = 'devflow-capability-probe';
+    const config = load({ ...base, providers: { kimi: {}, gemini: {}, cursor: {} }, modelRedirects: {
+      [source]: { primary: 'anthropic', claudeModel: 'claude-sonnet-5-5', fallbacks: [{ target: `${provider}:${model}` }] },
+    } });
+    expect(config).toMatchObject({ ok: true });
+    const { config: resolved } = config.value;
+    expect(relayConfig.providerConfigFor(resolved, provider).active).toBe(true);
+    const table = buildRedirectTable(resolved, (id: string) => relayConfig.providerConfigFor(resolved, id));
+    expect(table.ok ? { ok: true, rule: table.value.match(source) } : table).toMatchObject(supported
+      ? { ok: true, rule: { kind: 'primary', source, fallbacks: [{ provider, id: model }] } }
+      : { ok: false, error: [`modelRedirects.${source}.fallbacks.0: target does not support fallback`] });
+    expect(ROUTING_PROVIDERS[provider].fallback).toBe(supported);
+  });
+
   it.skipIf(relayPackage.version === '0.12.0')('pins the capability table (requires the 0.13.0 pin with FALLBACK_CAPABLE exported)', async () => {
     const runtime = await import('subswitch/dist/model-redirect.js');
     expect(runtime).toHaveProperty('FALLBACK_CAPABLE');
