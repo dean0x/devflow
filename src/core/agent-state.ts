@@ -77,6 +77,8 @@ export interface ClassifyAgentStateOptions {
   configured: string;
   /** Whether the Devflow proxy is currently active. */
   proxyEnabled: boolean;
+  /** Optional usability check for a saved external model. */
+  providerUsable?: (model: string) => boolean;
   /** Whether the agent's .md file exists in the install directory. */
   installed: boolean;
   /** Whether the agent name appears in the plugin registry. */
@@ -95,11 +97,12 @@ export interface ClassifyAgentStateOptions {
 export function classifyAgentState({
   configured,
   proxyEnabled,
+  providerUsable,
   installed,
   inRegistry,
 }: ClassifyAgentStateOptions): Exclude<AgentState, 'worker'> {
   if (!inRegistry) return 'unknown';
   if (!installed) return 'not-installed';
-  if (isDormantExternalModel(configured, proxyEnabled)) return 'saved-inactive';
+  if (isDormantExternalModel(configured, false) && (!proxyEnabled || providerUsable?.(configured) === false)) return 'saved-inactive';
   return 'active';
 }

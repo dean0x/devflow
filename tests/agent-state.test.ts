@@ -84,6 +84,12 @@ describe('classifyAgentState', () => {
     expect(classifyAgentState({ configured: 'sonnet', proxyEnabled: false, installed: false, inRegistry: true })).toBe('not-installed');
   });
 
+  it('uses provider usability only for saved external models', () => {
+    const flags = { proxyEnabled: true, installed: true, inRegistry: true, providerUsable: () => false };
+    expect(classifyAgentState({ ...flags, configured: 'cursor:composer' })).toBe('saved-inactive');
+    expect(classifyAgentState({ ...flags, configured: 'sonnet' })).toBe('active');
+  });
+
   it('returns "saved-inactive" for dormant GPT model with proxy off', () => {
     expect(classifyAgentState({ configured: 'gpt-5.5', proxyEnabled: false, installed: true, inRegistry: true })).toBe('saved-inactive');
   });

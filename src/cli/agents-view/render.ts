@@ -264,10 +264,10 @@ function renderEffortCell(
 
 /**
  * Render the state cell (installed/active/dormant/orphan) for a row.
- * Pure function — derives state via rowState(row, proxyEnabled).
+ * Pure function. Use the same view as `rowState`.
  */
-function renderStateCell(row: AgentRow, proxyEnabled: boolean, maxWidth: number): string {
-  const state = rowState(row, proxyEnabled);
+function renderStateCell(row: AgentRow, view: AgentsViewState, maxWidth: number): string {
+  const state = rowState(row, view);
   let cell: string;
   switch (state) {
     case 'active':
@@ -407,7 +407,7 @@ export function renderFrame(
       ),
       effortW,
     );
-    const stateCell = renderStateCell(row, proxyEnabled, stateW);
+    const stateCell = renderStateCell(row, state, stateW);
 
     return `${prefix}${nameCell}${modelCell}${effortCell}${stateCell}`;
   });

@@ -1373,13 +1373,13 @@ export async function applyVariantToggle(opts: ApplyVariantToggleOptions): Promi
   let agentMappingReapplied = false;
   if (result.agentsRewritten.length > 0) {
     try {
-      await reapplyAgentMapping({
+      const applied = await reapplyAgentMapping({
         proxyEnabled: await isProxyEnabled(devflowDir),
         installDir: path.join(claudeDir, 'agents', 'devflow'),
         devflowDir,
         onWarning: warn,
       });
-      agentMappingReapplied = true;
+      agentMappingReapplied = applied.failed.length === 0 && applied.refusedFolders.length === 0;
     } catch (err) {
       warn(`prompt variants: could not reapply the agent model mapping — ${String(err)}`);
     }

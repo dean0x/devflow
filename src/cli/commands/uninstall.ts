@@ -41,7 +41,7 @@ import {
   TRACKER_STAGED_PREFIX,
 } from '../../core/tracker.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../../core/claude-md-audit.js';
-import { revertExternalAgents } from '../../core/agent-models.js';
+import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agent-models.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { detectShell, getProfilePath } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeFromProfile } from '../../core/safe-delete-install.js';
@@ -1775,7 +1775,10 @@ export async function runFullPhaseForScope(opts: {
     try {
       await fs.access(agentsInstallDir);
       if (await guard(agentsInstallDir) && !(await isUnrealFolder(agentsInstallDir))) {
-        await revertExternalAgents({ installDir: agentsInstallDir, devflowDir, onWarning: msg => { if (verbose) p.log.warn(msg); } });
+        const reapply = { installDir: agentsInstallDir, devflowDir, onWarning: (msg: string) => { if (verbose) p.log.warn(msg); } };
+        const result = handle === undefined ? await revertExternalAgents(reapply) :
+          await reapplyAgentMappingLocked(handle, { ...reapply, proxyEnabled: false });
+        if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
       }
     } catch { /* absent or unreadable agents folder */ }
     await removeAllDevFlow(claudeDir, devflowScriptsDir, verbose, guard);

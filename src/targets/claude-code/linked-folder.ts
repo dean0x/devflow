@@ -204,10 +204,11 @@ export function linkReplacementTempPath(file: string): string {
  * own mode. The caller has proved that the folder holding `file` is a real one. Throws what the
  * writer throws, so the caller keeps its own catch.
  */
-export async function writeFileReplacingLink(file: string, content: string, links?: LinkReport): Promise<void> {
+export async function writeFileReplacingLink(
+  file: string, content: string, links?: LinkReport, canCommit: () => boolean = () => true,
+): Promise<boolean> {
   if (!(await entryIsLink(file))) {
-    await writeFileAtomicExclusive(file, content);
-    return;
+    return writeFileAtomicExclusive(file, content, undefined, canCommit);
   }
   const temp = linkReplacementTempPath(file);
   try {
@@ -215,10 +216,15 @@ export async function writeFileReplacingLink(file: string, content: string, link
     await fs.rm(temp, { force: true });
     await fs.writeFile(temp, content, { encoding: 'utf-8', flag: 'wx', mode: REPLACED_LINK_FILE_MODE });
     await fs.chmod(temp, REPLACED_LINK_FILE_MODE);
+    if (!canCommit()) {
+      await fs.unlink(temp);
+      return false;
+    }
     await fs.rename(temp, file);
   } catch (err) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
     throw err;
   }
   links?.replacedLinks.push(file);
+  return true;
 }

@@ -100,6 +100,7 @@ export interface AgentsViewState {
   /** Number of rows the terminal viewport can display. */
   readonly viewportHeight: number;
   readonly proxyEnabled: boolean;
+  readonly providerUsable?: (model: string) => boolean;
   /**
    * Prebuilt flat cycle for all rows: ['default', ...claude, ...external].
    * Built once in buildTuiState; never reallocated per keypress (AC-P6).
@@ -359,11 +360,12 @@ export function unsavedCount(rows: readonly AgentRow[]): number {
  *
  * Pure function, no I/O.
  */
-export function rowState(row: AgentRow, proxyEnabled: boolean): AgentState {
+export function rowState(row: AgentRow, view: Pick<AgentsViewState, 'proxyEnabled' | 'providerUsable'>): AgentState {
   if (row.worker) return 'worker';
   return classifyAgentState({
     configured: persistedModelFor(row),
-    proxyEnabled,
+    proxyEnabled: view.proxyEnabled,
+    providerUsable: view.providerUsable,
     installed: row.installed,
     inRegistry: row.inRegistry,
   });

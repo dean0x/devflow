@@ -45,7 +45,8 @@ import {
 } from '../src/cli/agents-view/state.js';
 import { EFFORT_LEVELS } from '../src/core/agent-models.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
-import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
+import { providerOfName, type ExternalModelCatalog } from '../src/core/model-discovery.js';
+import { buildProviderView } from '../src/core/provider-fallback.js';
 
 // ---------------------------------------------------------------------------
 // Mock catalog — represents a realistic discovered catalog for tests.
@@ -982,27 +983,41 @@ describe('viewport scrolling', () => {
 // ---------------------------------------------------------------------------
 
 describe('T6: rowState', () => {
+  it.each(['signed-out', 'stored-off'] as const)('shows a saved model as inactive for a %s provider', cause => {
+    const now = Date.now();
+    const view = buildProviderView(true, cause === 'stored-off' ? { kind: 'valid', map: { cursor: 'off' } } : { kind: 'absent' },
+      new Set(['cursor']), { kind: 'reader', snapshot: { kind: 'valid', value: {
+        schema: 1, checkStatus: 'ok', resultAt: now, pendingSince: null,
+        providers: [{ id: 'cursor', state: cause === 'signed-out' ? 'signed_out' : 'signed_in', expiresAt: null, renewable: false, active: true }],
+      } } }, now);
+    const row = makeRow({ configuredModel: 'cursor:composer' });
+    const providerUsable = (model: string) => {
+      const id = providerOfName(MOCK_CATALOG_KNOWN, model);
+      return id === null || view.usable.has(id);
+    };
+    expect(rowState(row, { proxyEnabled: true, providerUsable })).toBe('saved-inactive');
+  });
   it('active row — no dormancy, proxy on', () => {
     const row = makeRow({ configuredModel: 'sol', dormantModel: null });
-    expect(rowState(row, /* proxyEnabled */ true)).toBe('active');
+    expect(rowState(row, { proxyEnabled: true })).toBe('active');
   });
 
   it('active row — default model, proxy off', () => {
     // 'default' is not an external model name → not dormant regardless of proxy
     const row = makeRow({ configuredModel: 'default', dormantModel: null });
-    expect(rowState(row, /* proxyEnabled */ false)).toBe('active');
+    expect(rowState(row, { proxyEnabled: false })).toBe('active');
   });
 
   it('saved-inactive row — dormantModel set, proxy off', () => {
     // When proxy is off and a GPT model is saved, configuredModel = 'default'
     // but dormantModel = 'gpt-5.5'. rowState must detect saved-inactive.
     const row = makeRow({ configuredModel: 'default', dormantModel: 'gpt-5.5' });
-    expect(rowState(row, /* proxyEnabled */ false)).toBe('saved-inactive');
+    expect(rowState(row, { proxyEnabled: false })).toBe('saved-inactive');
   });
 
   it('saved-inactive row — dormantModel with alias, proxy off', () => {
     const row = makeRow({ configuredModel: 'default', dormantModel: 'sol' });
-    expect(rowState(row, /* proxyEnabled */ false)).toBe('saved-inactive');
+    expect(rowState(row, { proxyEnabled: false })).toBe('saved-inactive');
   });
 
   it('saved-inactive on the KEYPRESS — in-session GPT selection, proxy off, nothing saved yet', () => {
@@ -1019,7 +1034,7 @@ describe('T6: rowState', () => {
       originalModel: 'default',
       dormantModel: null,
     });
-    expect(rowState(row, /* proxyEnabled */ false)).toBe('saved-inactive');
+    expect(rowState(row, { proxyEnabled: false })).toBe('saved-inactive');
   });
 
   it('marker CLEARS on the keypress — dormant row cycled onto a live Claude model', () => {
@@ -1034,7 +1049,7 @@ describe('T6: rowState', () => {
       dormantModel: 'gpt-5.5',
     });
     expect(isDirtyModel(row)).toBe(true);
-    expect(rowState(row, /* proxyEnabled */ false)).toBe('active');
+    expect(rowState(row, { proxyEnabled: false })).toBe('active');
   });
 
   it('dormant row cycled onto a DIFFERENT GPT model stays saved-inactive', () => {
@@ -1046,7 +1061,7 @@ describe('T6: rowState', () => {
       dormantModel: 'gpt-5.5',
     });
     expect(isDirtyModel(row)).toBe(true);
-    expect(rowState(row, /* proxyEnabled */ false)).toBe('saved-inactive');
+    expect(rowState(row, { proxyEnabled: false })).toBe('saved-inactive');
   });
 
   it('dormant row cycled BACK onto its own saved value stays saved-inactive', () => {
@@ -1058,13 +1073,13 @@ describe('T6: rowState', () => {
       dormantModel: 'gpt-5.5',
     });
     expect(isDirtyModel(row)).toBe(false);
-    expect(rowState(row, /* proxyEnabled */ false)).toBe('saved-inactive');
+    expect(rowState(row, { proxyEnabled: false })).toBe('saved-inactive');
   });
 
   it('a worker row is "worker" whatever the proxy state, install flags and model', () => {
     const row = makeRow({ name: 'memory', worker: true, installed: false, inRegistry: false, configuredModel: 'sonnet' });
-    expect(rowState(row, false)).toBe('worker');
-    expect(rowState(row, true)).toBe('worker');
+    expect(rowState(row, { proxyEnabled: false })).toBe('worker');
+    expect(rowState(row, { proxyEnabled: true })).toBe('worker');
   });
 });
 

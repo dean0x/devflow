@@ -57,8 +57,7 @@ import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic 
 import { cleanupProviderState, refreshLocked, refreshProviderState } from '../../core/provider-refresh.js';
 import { isFresh, readProviderState } from '../../core/provider-state-file.js';
 import {
-  reapplyAgentMapping,
-  revertExternalAgents,
+  reapplyAgentMappingLocked,
   countExternalMappedAgents,
   readAgentMapping,
 } from '../../core/agent-models.js';
@@ -1460,7 +1459,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
     if (!handle.stillHeld()) return Err(routingConfigWriteMessage('lock-lost'));
     try {
-      const agents = await revertExternalAgents({ installDir, devflowDir });
+      const agents = await reapplyAgentMappingLocked(handle, { installDir, devflowDir, proxyEnabled: false });
       for (const { message } of formatLinksSummary(agents)) p.log.warn(message);
       if (agents.refusedFolders.length > 0) failures.push('Devflow could not use the installed agent folder.');
       failures.push(...agents.failed);
@@ -1572,7 +1571,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     reportEnableFailure(routingConfigWriteMessage('lock-lost'));
     return;
   }
-  const reapplyResult = await reapplyAgentMapping({
+  const reapplyResult = await reapplyAgentMappingLocked(handle, {
     proxyEnabled: true,
     installDir,
     devflowDir,
@@ -1700,7 +1699,7 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
 
   // Step 4: Revert external agents to shipped defaults
   if (!checkProxyUpdateLock(handle)) return;
-  const revertResult = await revertExternalAgents({ installDir, devflowDir });
+  const revertResult = await reapplyAgentMappingLocked(handle, { installDir, devflowDir, proxyEnabled: false });
   for (const { message } of formatLinksSummary(revertResult)) p.log.warn(message);
   if (revertResult.failed.length > 0 || revertResult.refusedFolders.length > 0) {
     p.log.error('Cannot restore all installed agents.');

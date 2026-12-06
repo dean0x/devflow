@@ -43,7 +43,7 @@ export function writeFileAtomicExclusive(
   filePath: string, data: string, mode?: number | { readonly exactMode: number },
 ): Promise<void>;
 export function writeFileAtomicExclusive(
-  filePath: string, data: string, mode: { readonly exactMode: number }, canCommit: () => boolean,
+  filePath: string, data: string, mode: number | { readonly exactMode: number } | undefined, canCommit: () => boolean,
 ): Promise<boolean>;
 export async function writeFileAtomicExclusive(
   filePath: string,

@@ -23,7 +23,13 @@
  *   (no cycles)
  */
 
-import { promises as fs } from 'fs';
+import { lstatSync, promises as fs } from 'fs';
+import { modelCacheDir } from './cache.js';
+import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
+import { readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
+import { isProxyEnabled } from './proxy-state.js';
+import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
+import { readOwnFileSync } from './read-own-file.js';
 import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { isDormantExternalModel, isClaudeModelName, CLAUDE_MODEL_ALIASES } from './external-models.js';
@@ -867,9 +873,20 @@ export interface ReapplyOptions {
   onWarning?: (message: string) => void;
 }
 
+export interface LockedReapplyOptions extends ReapplyOptions {
+  /** Provider view and catalog from the caller's locked read, if available. */
+  view?: ProviderView;
+  catalog?: ExternalModelCatalog;
+  /** Refresh gate for saved external models only. */
+  agentGate?: (agentName: string, model: string) => FrontmatterGate;
+  linkPolicy?: 'skip' | 'replace';
+}
+
 export interface ReapplyResult {
   /** Agent names whose installed files were updated. */
   updated: string[];
+  /** Agent names whose model line changed. Excludes effort-only writes. */
+  updatedModel: string[];
   /** Agent names whose installed files were already correct (unchanged). */
   unchanged: string[];
   /** Agent names whose installed files were not found (skipped silently). */
@@ -910,6 +927,35 @@ export interface ReapplyResult {
  * - DOES NOT store previousModel anywhere (plan D4): computes from shipped defaults.
  */
 export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<ReapplyResult> {
+  const result = await withProxyUpdateLock(opts.devflowDir, { wait: 'bounded' }, handle => reapplyAgentMappingLocked(handle, opts));
+  return result.ok ? result.value : failedReapply(opts, proxyUpdateLockMessage(result.error));
+}
+
+function emptyReapply(warnings: string[] = []): ReapplyResult {
+  return { updated: [], updatedModel: [], unchanged: [], skippedMissing: [], invalidMapping: [], failed: [], warnings, replacedLinks: [], refusedFolders: [] };
+}
+
+function failedReapply(opts: ReapplyOptions, message: string): ReapplyResult {
+  opts.onWarning?.(message);
+  return { ...emptyReapply([message]), failed: [message] };
+}
+
+/** @D-AGENT-REAPPLY-LOCK Require a held handle and fresh permission for a CLI restore. */
+export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: LockedReapplyOptions): Promise<ReapplyResult> {
+  if (handle.devflowDir !== path.resolve(opts.devflowDir) || !handle.stillHeld()) {
+    return failedReapply(opts, 'Devflow no longer holds the update lock.');
+  }
+  const proxyEnabled = opts.proxyEnabled && await isProxyEnabled(opts.devflowDir);
+  const view = proxyEnabled && opts.agentGate === undefined ? (opts.view ?? await readProviderView(opts.devflowDir)) : undefined;
+  const catalog = view === undefined ? undefined : (opts.catalog ?? getExternalModelsCached(modelCacheDir(opts.devflowDir)));
+  const gate = (agentName: string, model: string): FrontmatterGate => {
+    if (!proxyEnabled) return 'default';
+    if (opts.agentGate !== undefined) return opts.agentGate(agentName, model);
+    if (view === undefined || catalog === undefined) return 'keep';
+    const provider = providerOfName(catalog, model);
+    if (provider === null) return 'keep';
+    return view.providers[provider].restoreExternal ? 'external' : 'default';
+  };
   const warnings: string[] = [];
   const warn = (msg: string): void => {
     warnings.push(msg);
@@ -920,14 +966,14 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
   const folderLinks = newLinkReport();
   if (await refuseUnrealFolder(folderLinks, opts.installDir)) {
     warnLinkReport(folderLinks, warn);
-    return { updated: [], unchanged: [], skippedMissing: [], invalidMapping: [], failed: [], warnings, replacedLinks: [], refusedFolders: folderLinks.refusedFolders };
+    return { ...emptyReapply(warnings), refusedFolders: folderLinks.refusedFolders };
   }
 
   const mappingResult = await readAgentMapping(opts.devflowDir, { onWarning: warn });
   if (!mappingResult.ok) {
     const error = `reapplyAgentMapping: failed to read mapping — ${mappingResult.error}`;
     warn(error);
-    return { updated: [], unchanged: [], skippedMissing: [], invalidMapping: [], failed: [error], warnings, replacedLinks: [], refusedFolders: [] };
+    return { ...emptyReapply(warnings), failed: [error] };
   }
   const mapping = mappingResult.value;
 
@@ -940,7 +986,7 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
   const allNames = new Set([...registryNames, ...mappingNames]);
 
   type AgentOutcome = { localWarnings: string[] } & (
-    | { bucket: 'updated'; replacedLinks: string[] }
+    | { bucket: 'updated'; replacedLinks: string[]; modelChanged: boolean }
     | { bucket: 'unchanged' | 'skipped' | 'invalid-mapping' }
     | { bucket: 'failed'; error: string }
   );
@@ -976,25 +1022,34 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
         return { bucket: 'skipped', localWarnings };
       }
 
+      const skipLinks = opts.linkPolicy === 'skip';
       let currentContent: string;
       try {
-        currentContent = await fs.readFile(installPath, 'utf-8');
+        if (skipLinks) {
+          const read = readOwnFileSync(installPath, { maxBytes: 1024 * 1024, mode: 'any' });
+          if (read.kind === 'absent') return { bucket: 'skipped', localWarnings };
+          if (read.kind === 'rejected') {
+            if (read.reason !== 'link') return fail(`Cannot read ${agentName}.md.`);
+            localWarn(`Skipped ${agentName}.md because it is a link.`);
+            return { bucket: 'unchanged', localWarnings };
+          }
+          currentContent = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read.bytes);
+        } else {
+          currentContent = await fs.readFile(installPath, 'utf-8');
+        }
       } catch (err: unknown) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { bucket: 'skipped', localWarnings };
         return fail(`reapplyAgentMapping: cannot read ${agentName}.md — ${(err as Error).message}`);
       }
 
-      const effective = resolveEffective(agentName, mapping, shippedDefaults, opts.proxyEnabled);
+      const saved = mapping.agents[agentName]?.model;
+      const modelGate = saved !== undefined && isDormantExternalModel(saved, false) ? gate(agentName, saved) : 'external';
+      const keepModel = modelGate === 'keep' || modelGate === 'n/a';
+      const effective = resolveEffective(agentName, mapping, shippedDefaults, modelGate === 'external');
+      if (effective.model === undefined && !keepModel) return { bucket: 'unchanged', localWarnings };
 
-      if (effective.model === undefined) {
-        // No shipped default and no mapping → nothing to write
-        return { bucket: 'unchanged', localWarnings };
-      }
-
-      const rewriteResult = rewriteAgentFrontmatter(currentContent, {
-        model: effective.model,
-        effort: effective.effort ?? null,
-      });
+      const model = keepModel ? undefined : effective.model;
+      const rewriteResult = rewriteAgentFrontmatter(currentContent, { model, effort: effective.effort ?? null });
 
       if (!rewriteResult.ok) {
         if (rewriteResult.error === 'invalid-model') {
@@ -1015,8 +1070,12 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
 
       try {
         const links = newLinkReport();
-        await writeFileReplacingLink(installPath, rewriteResult.value.content, links);
-        return { bucket: 'updated', localWarnings, replacedLinks: links.replacedLinks };
+        const written = await writeFileReplacingLink(installPath, rewriteResult.value.content, links, () =>
+          handle.stillHeld() && lstatSync(opts.installDir).isDirectory() && (!skipLinks || lstatSync(installPath).isFile()));
+        if (!written) return fail(`Cannot commit the update to ${agentName}.md.`);
+        const original = readFrontmatterModel(currentContent);
+        const modelChanged = model !== undefined && original.ok && original.value !== model;
+        return { bucket: 'updated', localWarnings, replacedLinks: links.replacedLinks, modelChanged };
       } catch (err: unknown) {
         return fail(`reapplyAgentMapping: failed to write ${agentName}.md — ${(err as Error).message}`);
       }
@@ -1025,6 +1084,7 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
 
   // Aggregate in allNamesList order — deterministic warning order and bucket assignment.
   const updated: string[] = [];
+  const updatedModel: string[] = [];
   const unchanged: string[] = [];
   const skippedMissing: string[] = [];
   const invalidMapping: string[] = [];
@@ -1038,6 +1098,7 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
     switch (outcome.bucket) {
       case 'updated':
         updated.push(agentName);
+        if (outcome.modelChanged) updatedModel.push(agentName);
         replacedLinks.push(...outcome.replacedLinks);
         break;
       case 'unchanged':       unchanged.push(agentName); break;
@@ -1048,7 +1109,7 @@ export async function reapplyAgentMapping(opts: ReapplyOptions): Promise<Reapply
   }
 
   warnLinkReport({ replacedLinks, refusedFolders: [] }, warn);
-  return { updated, unchanged, skippedMissing, invalidMapping, failed, warnings, replacedLinks, refusedFolders: [] };
+  return { updated, updatedModel, unchanged, skippedMissing, invalidMapping, failed, warnings, replacedLinks, refusedFolders: [] };
 }
 
 // ---------------------------------------------------------------------------

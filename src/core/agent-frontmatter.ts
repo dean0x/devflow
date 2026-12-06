@@ -181,8 +181,8 @@ export function readFrontmatterEffort(content: string): Result<string, Frontmatt
 // ---------------------------------------------------------------------------
 
 export interface RewriteOptions {
-  /** New model identifier to write. */
-  model: string;
+  /** New model identifier. Omit it to keep the model line. */
+  model?: string;
   /**
    * Effort level to set, or null to remove the effort line.
    * When null and no effort line exists, content is unchanged.
@@ -223,7 +223,7 @@ export function rewriteAgentFrontmatter(
   opts: RewriteOptions,
 ): Result<RewriteResult, FrontmatterError> {
   // Reject names that cannot be written as plain model scalars.
-  if (!isValidAgentModelName(opts.model)) {
+  if (opts.model !== undefined && !isValidAgentModelName(opts.model)) {
     return Err('invalid-model');
   }
 
@@ -241,7 +241,7 @@ export function rewriteAgentFrontmatter(
 
   let newBody = fmBody;
 
-  if (currentModel !== opts.model) {
+  if (opts.model !== undefined && currentModel !== opts.model) {
     if (modelMatch) {
       // Replace the first model line (only)
       newBody = newBody.replace(MODEL_RE, `model: ${opts.model}`);
@@ -271,7 +271,9 @@ export function rewriteAgentFrontmatter(
     } else {
       // Insert immediately after the model line
       const MODEL_RE2 = /^model:[ \t]*.*$/m;
-      newBody = newBody.replace(MODEL_RE2, (match) => `${match}${eol}effort: ${opts.effort}`);
+      newBody = MODEL_RE2.test(newBody)
+        ? newBody.replace(MODEL_RE2, (match) => `${match}${eol}effort: ${opts.effort}`)
+        : `effort: ${opts.effort}${eol}${newBody}`;
     }
   } else {
     // effort: null — remove effort line if present.
