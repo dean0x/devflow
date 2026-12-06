@@ -168,6 +168,22 @@ describe('writeRoutingConfig', () => {
   });
 });
 
+it('reads each route collision set from the routing file', async () => {
+  await fs.writeFile(path.join(tmpDir, 'proxy-routing.json'), JSON.stringify({
+    configVersion: 2, port: 5021,
+    providers: { codex: { aliases: { 'provider-alias': 'sol' } } },
+    codexIngress: { claude: { aliases: { 'ingress-alias': 'claude-sonnet-5-5' } } },
+    accessProfiles: { native: { provider: 'claude', product: 'claude-code', billing: 'subscription',
+      account: 'fixture', credential: { kind: 'native-oauth', authFile: '/fixture/auth.json' } } },
+    routes: { 'route-name': { clients: ['claude-code'], primary: { profile: 'native', model: 'claude-sonnet-5-5', effort: 'high' } } },
+  }));
+
+  expect(proxyState.inspectRoutingBase(proxyState.readRoutingBase(tmpDir))).toEqual({ ok: true, value: {
+    enabled: new Set(['codex']), authFallbacks: {},
+    providerAliases: new Set(['provider-alias']), codexIngressAliases: new Set(['ingress-alias']), routes: new Set(['route-name']),
+  } });
+});
+
 describe('hot routing config', () => {
   const file = () => path.join(tmpDir, 'proxy-routing.json');
   const existing = '{ "port": 5021, "providers": { "cursor": { "allowPaidModels" : false } }, "limits": { "maxBodyBytes" : 10 }, "other": 1e999 }';
@@ -329,6 +345,22 @@ describe('hot routing config', () => {
     expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { kimi: {} }, modelRedirects: {
       ...modelRedirects, 'devflow-a': { ...kimiRule, enabled: false },
     } });
+  });
+
+  it('refuses explicit provider removal after the base file changes', async () => {
+    // Report the changed file before any conflict from the stale user rule.
+    await fs.writeFile(file(), JSON.stringify({ providers: { kimi: {} }, modelRedirects: { opus: kimiRule } }));
+    const replacement = '{ "providers": { "kimi": {}, "cursor": {} }, "modelRedirects": {} }\n';
+    const incoming = path.join(tmpDir, 'incoming');
+    const result = await run(async handle => {
+      const base = proxyState.readRoutingBase(tmpDir);
+      await fs.writeFile(incoming, replacement);
+      await fs.rename(incoming, file());
+      return proxyState.applyExplicitBlockChange(handle, { remove: 'kimi' }, base);
+    });
+
+    expect(result).toEqual({ ok: false, error: 'live-changed' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(replacement);
   });
 
   it('removes only the explicit block and matching owned keys without a doctor', async () => {
