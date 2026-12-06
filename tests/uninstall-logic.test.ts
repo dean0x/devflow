@@ -2767,6 +2767,52 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.access(path.join(devflowDir, PROXY_UPDATE_LOCK_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('keeps the deny list if a doctor starts during its removal prompt', async () => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const settings = JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } });
+    await fs.writeFile(settingsPath, settings);
+    const warn = vi.spyOn(clack.log, 'warn');
+    let preview: string | undefined;
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (!message.startsWith('Remove Devflow security deny list')) return false;
+      preview = await fs.readFile(settingsPath, 'utf-8');
+      await liveMarker();
+      return true;
+    });
+
+    expect(await runCommand(true)).toBe(0);
+
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Remove Devflow security deny list') }));
+    expect(warn).toHaveBeenCalledWith('Could not confirm the change. The user deny list stays in place.');
+    await expect(fs.readFile(settingsPath, 'utf-8')).resolves.toBe(preview);
+  });
+
+  it('removes the deny list under the update lock and leaves no Devflow root after a full wipe', async () => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const holderPath = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME, 'holder');
+    await fs.writeFile(settingsPath, JSON.stringify({ model: 'opus', permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }));
+    const rename = fs.rename.bind(fs);
+    const holders: Array<string | null> = [];
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (message.startsWith('Remove entire')) return true;
+      if (!message.startsWith('Remove Devflow security deny list')) return false;
+      await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
+      vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+        if (target === settingsPath) holders.push(await fs.readFile(holderPath, 'utf-8').catch(() => null));
+        await rename(source, target);
+      });
+      return true;
+    });
+
+    expect(await runCommand(true)).toBe(0);
+
+    expect(confirm).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: expect.stringContaining(`Remove entire ${devflowDir}?`) }));
+    expect(confirm).toHaveBeenNthCalledWith(2, expect.objectContaining({ message: expect.stringContaining('Remove Devflow security deny list') }));
+    expect(holders).toEqual([expect.stringMatching(new RegExp(`^${process.pid} `))]);
+    expect(JSON.parse(await fs.readFile(settingsPath, 'utf-8'))).toEqual({ model: 'opus' });
+    await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it.each([false, true])('removes routing settings under the update lock (full wipe: %s)', async wipe => {
     await seedProxySettings();
     const lockDir = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
