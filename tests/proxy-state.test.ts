@@ -756,6 +756,7 @@ describe('buildRoutingConfigJson — existing config preservation', () => {
       configVersion: 2,
       accessProfiles: {},
       routes: {},
+      modelRedirects: {},
       codexIngress: { enabled: true, claude: { enabled: true } },
     });
 

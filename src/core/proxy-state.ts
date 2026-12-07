@@ -551,13 +551,13 @@ export async function applyExplicitBlockChange(
 // ---------------------------------------------------------------------------
 
 /**
- * Top-level keys devflow carries into the routing config. Unknown top-level keys
- * cause a hard relay startup error — never emit them.
+ * Top-level keys Devflow reads and writes for its default routing setup.
  *
- * @D-EFR-4 The 0.9.0 FileConfigSchema also accepts configVersion, accessProfiles,
- * routes, and codexIngress. Devflow carries only the keys below. Its proxy serves
- * Claude Code through the default routing table, not explicit subscription routes
- * or native Codex ingress. The anthropic and limits blocks accept partial values.
+ * @D-EFR-4 The strict 0.13.0 FileConfigSchema also accepts configVersion,
+ * accessProfiles, routes, modelRedirects, hints, and codexIngress. Devflow does
+ * not manage those routing controls. Full setup carries existing hints and
+ * authFallbacks as source bytes. The published schema accepts hints, not
+ * authFallbacks. Full setup does not create either member.
  */
 const ROUTING_CONFIG_ALLOWED_TOP_KEYS = new Set<string>([
   'port', 'logLevel', 'anthropic', 'providers', 'limits',

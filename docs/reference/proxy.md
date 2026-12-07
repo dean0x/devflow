@@ -44,7 +44,7 @@ Each route sends data to its vendor:
 Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
 If the cache has a fresh base pool, `--set` marks a model outside that pool. The mark does not predict a charge.
 The picker offers new Cursor choices only from the base pool in the catalog. A saved model can stay on its row.
-Devflow does not set the relay's paid model policy.
+The relay default for `providers.cursor.allowPaidModels` is `true`. An empty Cursor block (`"cursor": {}`) allows paid models. If you set `providers.cursor.allowPaidModels` to `false`, the relay refuses models outside its base pool. Devflow keeps your value and sets no paid policy in the config.
 
 ### State and checks
 
