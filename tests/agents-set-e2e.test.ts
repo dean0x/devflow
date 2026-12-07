@@ -166,7 +166,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
       await expect(run('--set', 'code', '--model', 'cursor:paid-test', '--allow-paid')).resolves.toMatchObject({
         exitCode: undefined,
-        out: expect.stringContaining('providers.cursor.allowPaidModels'),
+        out: expect.stringContaining('Cursor is not turned on'),
       });
 
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'cursor:paid-test' } } });
@@ -176,6 +176,22 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(next.exitCode).toBe(1);
       expect(next.out).toContain('--allow-paid');
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'cursor:paid-test' } } });
+    });
+
+    it.each([
+      [undefined, false],
+      [{}, false],
+      [{ allowPaidModels: false }, true],
+    ] as const)('warns about disabled paid access only if Cursor sets it to false (%j)', async (cursor, warns) => {
+      await seedCatalog();
+      const routing = JSON.stringify({ providers: { cursor } });
+      await fs.writeFile(routingFile(), routing);
+
+      const result = await run('--set', 'code', '--model', 'cursor:paid-test', '--allow-paid');
+
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out.includes('providers.cursor.allowPaidModels')).toBe(warns);
+      expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
     it('saves a free Cursor id and reads the routing config once without changing it', async () => {

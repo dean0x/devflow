@@ -230,8 +230,10 @@ function buildSetWarnings(
       );
     }
   }
-  if (provider === 'cursor' && !routing.cursorAllowsPaid && isPaidModelName(model, catalog.known ? catalog.cursorPool : null)) {
-    warnings.push(`Paid ${label} model saved. To use it, set providers.cursor.allowPaidModels to true in ~/.devflow/proxy-routing.json.`);
+  if (provider === 'cursor' && routing.enabled.has(provider) && !routing.cursorAllowsPaid &&
+      isPaidModelName(model, catalog.known ? catalog.cursorPool : null)) {
+    warnings.push('The Cursor block turns paid models off. To use this model, remove providers.cursor.allowPaidModels ' +
+      'or set it to true in ~/.devflow/proxy-routing.json.');
   }
   return warnings;
 }

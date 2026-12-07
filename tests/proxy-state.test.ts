@@ -241,15 +241,17 @@ describe('readRoutingProviders', () => {
     });
   });
 
-  it.each([{}, { allowPaidModels: false }, { allowPaidModels: 'true' }])(
-    'enables Cursor without paid access for %j', async (cursor) => {
-      await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor } }));
+  it.each([
+    [{}, true],
+    [{ allowPaidModels: false }, false],
+    [{ allowPaidModels: 'true' }, true],
+  ] as const)('disallows paid Cursor models only for an explicit false (%j)', async (cursor, allowed) => {
+    await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor } }));
 
-      expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-        enabled: new Set(['codex', 'cursor']), cursorAllowsPaid: false,
-      });
-    },
-  );
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual({
+      enabled: new Set(['codex', 'cursor']), cursorAllowsPaid: allowed,
+    });
+  });
 
   it.each([
     ['malformed JSON', '{"providers":{"cursor":{"allowPaidModels":true}}'],
@@ -632,6 +634,7 @@ describe('buildRoutingConfigJson — existing config preservation', () => {
       configVersion: 2,
       accessProfiles: {},
       routes: {},
+      modelRedirects: {},
       codexIngress: { enabled: true, claude: { enabled: true } },
     });
 
