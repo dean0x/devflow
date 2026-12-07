@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Provider sign-in status** ([#833](https://github.com/dean0x/devflow/issues/833)). `devflow proxy --status` shows cached provider sign-in states. Run `devflow proxy --refresh-state` for a fresh check. The HUD shows sign-in status for active providers.
+
+### Changed
+
+- **External model routing setup** ([#833](https://github.com/dean0x/devflow/issues/833)). Enable and init no longer need a Codex sign-in. Devflow updates the machine routing config atomically. It keeps the file on a read or parse error and does not write through links or replace them.
+- **External model routing runtime** ([#833](https://github.com/dean0x/devflow/issues/833)). Update the external model routing runtime to 0.13.0. After an upgrade, run `devflow proxy --enable` once to restore the background sign-in check.
+
 ---
 
 ## [3.23.1] - 2026-12-04

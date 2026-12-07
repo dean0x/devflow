@@ -262,7 +262,7 @@ export async function writeAppliedMigrations(
   devflowDir: string,
   ids: string[],
 ): Promise<void> {
-  await fs.mkdir(devflowDir, { recursive: true });
+  await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
   const filePath = path.join(devflowDir, MIGRATIONS_FILE);
   const data: MigrationsFile = { applied: ids };
   const content = JSON.stringify(data, null, 2) + '\n';

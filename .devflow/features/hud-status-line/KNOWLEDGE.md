@@ -5,7 +5,7 @@ description: "Use when adding or changing a HUD component, hud.json config, the 
 category: architecture
 directories: [src/hud, src/hud/components, src/cli/commands/hud.ts, src/cli/commands/init.ts]
 created: 2026-11-23
-updated: 2026-11-23
+updated: 2026-12-06
 ---
 
 # HUD status line
@@ -33,16 +33,17 @@ updated: 2026-11-23
 - **KB-AP-7** Adding a component to `COMPONENT_MAP` but not to `LINE_GROUPS`: TypeScript does not catch it and the component never shows, because `render` walks only `LINE_GROUPS`.
 - **KB-AP-8** Detecting a user turn in the transcript by type `human`: Claude Code writes `user`. Build parser fixtures from sampled real entries.
 - **KB-AP-9** Awaiting the Codex cache write inside the render budget: `index.ts` passes `waitForCache: false`, and the installed-layout test checks that the cache file exists after the process exits.
+- **KB-AP-10** Reading a credential file, running the relay or inferring routing from sign-in inside `providers.ts`: the segment renders only the cached provider snapshot that the gather step passes in `ctx.providerState`.
 
 ## Overview
 
 The HUD is the status line that Claude Code starts through `~/.devflow/scripts/hud.sh`. That script runs `node hud/index.js`. Claude Code sends one JSON object on stdin (model, cwd, context window, cost, session id, transcript path and `rate_limits`). The HUD prints up to five ANSI lines.
 
-The flow has three steps. `src/hud/index.ts` reads stdin and `hud.json`, resolves the enabled component ids, and gathers only the data those components need (git, transcript, ledger counts, Codex quota) in parallel. Then it builds a `GatherContext`. `render.ts` then runs every enabled component in parallel and joins the results by line group. The `devflow hud` command (`src/cli/commands/hud.ts`) edits `hud.json` and the `statusLine` entry in `settings.json`. It never renders.
+The flow has three steps. `src/hud/index.ts` reads stdin and `hud.json`, resolves the enabled component ids, and gathers only the data those components need (git, transcript, ledger counts, Codex quota, provider snapshot) in parallel. Then it builds a `GatherContext`. `render.ts` then runs every enabled component in parallel and joins the results by line group. The `devflow hud` command (`src/cli/commands/hud.ts`) edits `hud.json` and the `statusLine` entry in `settings.json`. It never renders.
 
 ## Components and config
 
-`HUD_COMPONENTS` in `config.ts` is the default list, in display order. The test `HUD_COMPONENTS has 15 components` in `tests/hud-render.test.ts` pins its length. A second test pins `codexQuota` right after `usageQuota`.
+`HUD_COMPONENTS` in `config.ts` is the default list, in display order. It ends with `providers` after `todoProgress`. The test `shows providers by default and keeps session duration opt-in` in `tests/hud-render.test.ts` pins `providers` in the list (`toContain`) and `sessionDuration` out of it. A second test pins `codexQuota` right after `usageQuota`. No test pins the list length.
 
 Two components are outside the default list:
 
@@ -51,7 +52,7 @@ Two components are outside the default list:
 
 `detail` is saved by `devflow hud --detail` and shown by `--status`. No file in `src/hud` reads it today.
 
-`LINE_GROUPS` in `render.ts` sets the layout. The first line holds directory and git parts. The second is the capacity line: `contextUsage`, `usageQuota`, `weekForecast`, `codexQuota`, `todoProgress`. The third holds `model`, `configCounts` and `sessionCost`. `curationCounts` and `versionBadge` each get their own line. A component whose text contains a newline gets its own line, and the single-line parts before it flush first. Parts join with a dim dot separator.
+`LINE_GROUPS` in `render.ts` sets the layout. The first line holds directory and git parts. The second is the capacity line: `contextUsage`, `usageQuota`, `weekForecast`, `codexQuota`, `todoProgress`, `providers`. The third holds `model`, `configCounts` and `sessionCost`. `curationCounts` and `versionBadge` each get their own line. A component whose text contains a newline gets its own line, and the single-line parts before it flush first. Parts join with a dim dot separator.
 
 ## Week forecast
 
@@ -75,6 +76,16 @@ The cache TTL depends on the age of the reading, so a reading near the stale lim
 
 The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter-bin.js`. The HUD reads state only. It never installs or resolves the package. `tests/hud-installed-layout.test.ts` pins this layout.
 
+## Providers segment
+
+`src/hud/components/providers.ts` shows `Providers: ...` for the routing providers that are active. It is on by default but hides itself unless the gather step supplies `ctx.providerState`.
+
+- `gatherProviderState` in `src/hud/index.ts` runs only when `providers` is enabled. It returns `undefined` unless the proxy is enabled (`isProxyEnabled`). Otherwise it calls `readProviderState` on the provider state file under `~/.devflow` and keeps the snapshot only when the read is valid. A missing or invalid file hides the segment.
+- The component reads only that snapshot and the `now` that the gather step took. It reads no credential file and runs no process. Sign-in state comes from the snapshot, never from the HUD.
+- A fresh snapshot (`isFresh`) shows a red `signed out` or `expired` for a problem row. A stale snapshot shows a dim `stale (age)` suffix. A snapshot with no result yet shows `checking`. A nonrenewable credential past its expiry shows red `expired` even when the snapshot is stale.
+- Below 100 columns the segment shows problem rows only.
+- The state-file reader and its imports (`fs-atomic`, `read-own-file`, `provider-sign-in`, `proxy-state`, `routing-providers`) join the HUD import closure, so KB-INV-1 covers them. `tests/hud-providers.test.ts` covers the segment and `tests/hud-installed-layout.test.ts` covers the installed closure.
+
 ## hud.json and the init saves
 
 `loadConfig` returns defaults when the file is missing or not valid JSON. It copies only the three known fields, so unknown fields are lost on the next save. This is the same pitfall as any read-modify-write layer over a user-edited file: the declared type decides what survives.
@@ -94,6 +105,8 @@ Two places in `init.ts` save the config: the `--hud-only` path and the full init
 **KB-AP-1, KB-AP-2.** The hud.json writers never own more than their field. Add a new field in three places together: the `HudConfig` interface, the `loadConfig` builder (with a strict check) and the `--status` output. Add a test that saves and reloads the field. Check both `init.ts` saves.
 
 **KB-AP-3, KB-AP-5.** `tests/guards/hud-usage-source.test.ts` scans `src/hud` and the Codex docs. It rejects network modules, credential file names, a PATH lookup of tokenmeter, retired reader names, local paths and unscoped install commands. It also checks that the documented `app_server off` command carries the exact dependency pin. A new HUD file is in the scan at once.
+
+**KB-AP-10.** The guard scans `src/hud` for credential file names, so a credential read in `providers.ts` fails it at once. The snapshot is written by other code (the provider refresh); the HUD never writes it.
 
 **KB-AP-4.** Use `ctx.stdin.rate_limits.seven_day` in the forecast. The test group `week forecast on the capacity line` feeds invalid stdin while a valid gathered quota is present. It requires the same bytes as the off case.
 
@@ -125,6 +138,9 @@ Two places in `init.ts` save the config: the `--hud-only` path and the full init
 - `src/hud/types.ts`: `ComponentId`, `HudConfig`, `GatherContext`, stdin shape.
 - `src/hud/components/week-forecast.ts`: opt-in forecast, `parseWeekPoint`, `weekForecastFrom`.
 - `src/hud/components/codex-quota.ts` and `usage-quota.ts`: quota lines; `renderQuotaWindow` and `formatCountdown` are shared.
+- `src/hud/components/providers.ts`: provider sign-in segment; renders the cached snapshot only.
+- `src/core/provider-state-file.ts`: `readProviderState` and `isFresh`, used by the gather step.
+- `tests/hud-providers.test.ts`: providers segment tests.
 - `src/hud/tokenmeter.ts`: Codex quota reader, env allowlist, cache.
 - `src/hud/transcript.ts`: transcript parser for todos, tools and agents.
 - `src/cli/commands/hud.ts`: `devflow hud`, statusLine ownership, add and remove.

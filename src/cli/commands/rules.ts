@@ -158,7 +158,7 @@ export async function seedRuleShadow(
   rulesTarget: string,
   devflowDir: string,
 ): Promise<'installed' | 'source' | 'none'> {
-  await fs.mkdir(path.join(devflowDir, 'rules'), { recursive: true });
+  await fs.mkdir(path.join(devflowDir, 'rules'), { recursive: true, mode: 0o700 });
 
   // Tier 1: seed from installed rule — skipped for FEATURE_OWNED_RULES because the installed
   // file is already stamped (placeholder replaced), which would permanently disable framework

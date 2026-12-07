@@ -21,6 +21,7 @@ describe('statusline entry point', () => {
     });
     vi.doMock('../src/hud/stdin.js', () => ({ readStdin: async () => ({}) }));
     vi.doMock('../src/hud/git.js', () => ({ gatherGitStatus: async () => null }));
+    vi.doMock('../src/core/proxy-state.js', () => ({ isProxyEnabled: async () => false }));
     vi.doMock('../src/hud/components/curation-counts.js', () => ({
       gatherLedgerCurationCounts: async () => null,
     }));

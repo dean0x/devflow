@@ -307,6 +307,12 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/observations.js
 - .devflow/scripts/core/paths.js
 - .devflow/scripts/core/project-paths.js
+- .devflow/scripts/core/provider-sign-in.js
+- .devflow/scripts/core/provider-state-file.js
+- .devflow/scripts/core/proxy-state.js
+- .devflow/scripts/core/read-file-bytes.js
+- .devflow/scripts/core/read-own-file.js
+- .devflow/scripts/core/routing-providers.js
 - .devflow/scripts/core/tokenmeter-bin-state.js
 - .devflow/scripts/core/tracked-areas.js
 d .devflow/scripts/hooks/
@@ -362,6 +368,7 @@ d .devflow/scripts/hud/components/
 - .devflow/scripts/hud/components/git-ahead-behind.js
 - .devflow/scripts/hud/components/git-branch.js
 - .devflow/scripts/hud/components/model.js
+- .devflow/scripts/hud/components/providers.js
 - .devflow/scripts/hud/components/release-info.js
 - .devflow/scripts/hud/components/session-cost.js
 - .devflow/scripts/hud/components/session-duration.js

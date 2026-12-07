@@ -73,6 +73,22 @@ describe('render', () => {
     expect(raw).toContain('20%');
   });
 
+  it('includes provider problems on the capacity line at narrow terminal widths', async () => {
+    const now = Date.now();
+    const output = await render(makeCtx({
+      terminalWidth: 90,
+      providerState: { now, snapshot: {
+        schema: 1, checkStatus: 'ok', resultAt: now, pendingSince: null,
+        providers: [
+          { id: 'codex', active: true, state: 'signed_in', expiresAt: null, renewable: false },
+          { id: 'cursor', active: true, state: 'signed_out', expiresAt: null, renewable: false },
+        ],
+      } },
+    }));
+    const line = stripAnsi(output).split('\n').find(entry => entry.includes('Context'));
+    expect(line).toMatch(/ · Providers: Cursor signed out$/);
+  });
+
   it('uses dot separator between components', async () => {
     const ctx = makeCtx();
     const output = await render(ctx);
@@ -342,8 +358,9 @@ describe('config', () => {
     expect(resolveComponents(config)).toEqual(['versionBadge']);
   });
 
-  it('HUD_COMPONENTS has 15 components (sessionDuration retained but omitted from defaults)', () => {
-    expect(HUD_COMPONENTS).toHaveLength(15);
+  it('shows providers by default and keeps session duration opt-in', () => {
+    expect(HUD_COMPONENTS).toContain('providers');
+    expect(HUD_COMPONENTS).not.toContain('sessionDuration');
   });
 
   it('HUD_COMPONENTS lists codexQuota right after usageQuota', () => {

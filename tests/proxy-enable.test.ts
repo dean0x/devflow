@@ -100,6 +100,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       reportedPid?: string;
       prior?: 'managed' | 'user-env';
       adopted?: boolean;
+      health?: 'foreign' | 'unreadable';
+      marker?: 'running' | 'reserved-live' | 'reserved-dead';
       settingsBeforeStart?: string;
       settingsAfterStart?: Record<string, unknown>;
       mappingBytes?: string;
@@ -113,9 +115,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const logPath = path.join(machineDir, 'logs', 'proxy.log');
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     await fs.mkdir(configDir);
-    await fs.mkdir(path.join(home, '.codex'));
     await fs.writeFile(path.join(configDir, 'settings.json'), options.settingsBeforeStart ?? '{}');
-    await fs.writeFile(path.join(home, '.codex', 'auth.json'), '{}');
+    if (options.marker) {
+      const running = options.marker === 'running';
+      await fs.writeFile(path.join(machineDir, '.proxy-doctor.json'), JSON.stringify({
+        v: 1, token: 'a'.repeat(32), phase: running ? 'running' : 'reserved',
+        ownerPid: options.marker === 'reserved-dead' ? 987654321 : process.pid,
+        childPid: running ? process.pid : null, at: Date.now(),
+      }), { mode: 0o600 });
+    }
     await fs.writeFile(logPath, 'original log\n');
     vi.stubEnv('HOME', home);
     vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
@@ -123,10 +131,14 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath, npxWarning: false } });
     vi.spyOn(modelDiscovery, 'discoverExternalModels').mockRejectedValue(new Error('no model catalog in this fixture'));
 
+    let healthReads = 0;
     const listener = createServer((socket) => {
-      if (!options.adopted) { socket.end(); return; }
-      // The loopback fixture serves only the constant relay health body.
-      socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch"}'));
+      socket.once('data', () => {
+        healthReads++;
+        if (healthReads > 1 && options.health === 'unreadable') { socket.destroy(); return; }
+        const name = healthReads > 1 && options.health === 'foreign' ? 'other' : 'subswitch';
+        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.13.0' })}`);
+      });
     });
     const port = await new Promise<number>((resolve, reject) => {
       listener.once('error', reject);
@@ -167,6 +179,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
     }
     const readyPath = path.join(home, 'ready');
+    const doctorCalls = path.join(home, 'doctor-calls');
     const finishedPath = path.join(home, 'launcher-finished');
     await fs.writeFile(binPath, `
       const fs = require('node:fs');
@@ -177,7 +190,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       if (args[0] === 'doctor') {
         const settings = ${JSON.stringify(options.settingsAfterStart)};
         if (settings) fs.writeFileSync(${JSON.stringify(settingsPath)}, JSON.stringify(settings));
-        process.exitCode = mode === 'doctor_fails' ? 1 : 0;
+        fs.appendFileSync(${JSON.stringify(doctorCalls)}, JSON.stringify(args) + '\\n');
+        if (mode === 'doctor_fails') { process.exitCode = 1; return; }
+        console.log(JSON.stringify({ schema: 1, version: '0.13.0', checkedAt: '2026-12-05T10:00:00.000Z',
+          providers: [{ id: 'codex', enabled: true, state: 'signed_out', expiresAt: null, renewable: false }],
+        }));
         return;
       }
       if (args[0] === 'serve') {
@@ -213,8 +230,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const shouldStop = () => fs.existsSync(stopPath) || !fs.existsSync(home);
       if (shouldStop()) return;
       fs.writeFileSync(${JSON.stringify(path.join(home, 'listener-pid'))}, String(process.pid));
-      const server = require('node:net').createServer((socket) => socket.end())
-        .listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
+      const server = require('node:net').createServer((socket) => socket.once('data', () => {
+        const name = ${JSON.stringify(options.health)} === 'foreign' ? 'other' : 'subswitch';
+        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.13.0' }));
+      })).listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
       const stop = setInterval(() => { if (shouldStop()) server.close(); }, 20);
       const deadline = setTimeout(() => server.close(), 10000);
       server.once('close', () => { clearInterval(stop); clearTimeout(deadline); });
@@ -230,7 +249,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const log = await fs.readFile(logPath, 'utf-8');
     const pid = await fs.readFile(path.join(machineDir, 'proxy.pid'), 'utf-8').catch(() => '');
     return {
-      machineDir, port, call, log, pid, finishedPath, priorPort, settingsPath, settingsBeforeEnable,
+      machineDir, port, call, log, pid, finishedPath, priorPort, settingsPath, settingsBeforeEnable, healthReads,
+      doctorCalls: await fs.readFile(doctorCalls, 'utf-8').catch(() => ''),
       settingsBytes: await fs.readFile(settingsPath, 'utf-8'),
       agent: await fs.readFile(agentPath, 'utf-8').catch(() => undefined),
       mappingBytes: await fs.readFile(mappingPath, 'utf-8').catch(() => undefined),
@@ -248,6 +268,50 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
     await expectManifestAndAgentsOff(result, expectedMapping);
   }
+
+  it.each(['link', 'directory', 'wrong root', 'malformed lock'])('refuses enable before preflight for %s', async (kind) => {
+    home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-refusal-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, 'client-config'));
+    const machineDir = path.join(home, '.devflow');
+    const config = path.join(machineDir, 'proxy-routing.json');
+    const target = path.join(home, 'target');
+    await fs.mkdir(machineDir);
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const preflight = vi.spyOn(proxyState, 'resolveProxyBin');
+    if (kind === 'link') {
+      await fs.writeFile(target, '{"port":5021}');
+      await fs.symlink(target, config);
+    } else if (kind === 'directory') {
+      await fs.mkdir(config);
+    } else if (kind === 'wrong root') {
+      await fs.writeFile(config, '[]');
+    } else {
+      const lock = path.join(machineDir, '.proxy-update.lock');
+      await fs.mkdir(lock);
+      await fs.writeFile(path.join(lock, 'holder'), 'invalid', { mode: 0o600 });
+    }
+
+    await parseProxy('--enable', '--port', '5022');
+    expect(process.exitCode).toBe(1);
+    expect(preflight).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith({
+      link: 'Replace the routing-config link with a regular file.',
+      directory: 'Cannot read the routing config. No change was made.',
+      'wrong root': 'Cannot parse the routing config. No change was made.',
+      'malformed lock': 'Devflow cannot verify the update lock. No change was made.',
+    }[kind]);
+    if (kind === 'link') {
+      expect(await fs.readlink(config)).toBe(target);
+      expect(await fs.readFile(target, 'utf8')).toBe('{"port":5021}');
+    } else if (kind === 'directory') {
+      expect((await fs.lstat(config)).isDirectory()).toBe(true);
+    } else if (kind === 'wrong root') {
+      expect(await fs.readFile(config, 'utf8')).toBe('[]');
+    } else {
+      expect(existsSync(config)).toBe(false);
+    }
+  });
 
   it.each(['relay v0.9.0', '0.10.0', '1.0.0'])('starts with detach for version %s and records the relay PID', async (version) => {
     const { machineDir, port, call, log, pid } = await enableWithRelay(version);
@@ -299,6 +363,49 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
     await vi.waitFor(() => expect(() => process.kill(call.pid, 0)).toThrow(/ESRCH/));
     expect(existsSync(finishedPath)).toBe(false);
+  });
+
+  it('enables an adopted relay only after two identity proofs and one JSON check, without Codex sign-in', async () => {
+    const result = await enableWithRelay('0.13.0', 'success', { adopted: true });
+    expect(result.healthReads).toBe(2);
+    expect(result.doctorCalls).toBe('["doctor","--json"]\n');
+    const { readProviderState } = await import('../src/core/provider-state-file.js');
+    expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+  });
+
+  it.each(['foreign', 'unreadable'] as const)('rolls back an adopted relay after a %s second health check', async (health) => {
+    const kill = vi.spyOn(process, 'kill');
+    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, health, prior: 'managed' });
+    expect(result.healthReads).toBe(2);
+    expect(result.doctorCalls).toBe('');
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(kill).not.toHaveBeenCalled();
+    await expectRoutingOff(result);
+  });
+
+  it('does not signal a detached listener that fails the identity check', async () => {
+    const kill = vi.spyOn(process, 'kill');
+    const result = await enableWithRelay('0.13.0', 'success', { health: 'foreign', prior: 'managed' });
+    expect(result.doctorCalls).toBe('');
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(kill).not.toHaveBeenCalledWith(Number(result.pid), 'SIGTERM');
+    await expectRoutingOff(result);
+  });
+
+  const busyCheck = 'A routing check from an earlier run is still running; run the command again after it ends.';
+  it.each([
+    ['running', busyCheck],
+    ['reserved-live', busyCheck],
+    ['reserved-dead', 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.'],
+  ] as const)('does not start another check and reports the %s marker', async (marker, message) => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, marker, prior: 'managed' });
+    expect(result.doctorCalls).toBe('');
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(message));
+    await expectRoutingOff(result);
   });
 
   it('disables prior routing after a doctor failure without stopping the PID from detach', async () => {
@@ -410,8 +517,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
     expect(kill).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith(expect.stringContaining(`A relay may still listen on port ${result.port}. Check that port before you retry.`));
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('Sign in to each provider in the routing config'));
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('agent model uses a provider without credentials'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Routing verification failed. See '));
+    expect(error.mock.calls.flat().join('\n')).not.toContain('Sign in');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     await expectRoutingOff(result);
   });
@@ -428,6 +535,23 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(error.mock.calls[0][0]).toContain(`A relay may still listen on port ${result.port}. Check that port before you retry.`);
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     await expectRoutingOff(result);
+  });
+
+  it('reports both the settings write failure and the state rollback failure', async () => {
+    const writeState = proxyState.writeProxyState;
+    vi.spyOn(proxyState, 'writeProxyState').mockImplementationOnce(writeState)
+      .mockResolvedValueOnce({ ok: false, error: 'state write failed' });
+    vi.spyOn(atomic, 'writeSettingsFileAtomic').mockRejectedValueOnce(new Error('settings write failed'));
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+
+    const result = await enableWithRelay('0.13.0', 'success', { prior: 'managed', adopted: true });
+
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(
+      /^Could not write settings\.json: settings write failed\nCould not complete proxy rollback\.[^\n]*\nProxy state: state write failed(?:\n|$)/,
+    ));
+    expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
+    await expectManifestAndAgentsOff(result);
   });
 
   it('reports a state rollback failure once and still restores the manifest and agent', async () => {
@@ -455,6 +579,13 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectRoutingOff(result, mappingBytes);
     expect(error.mock.calls).toEqual([[expect.stringContaining('Proxy failed to start')]]);
     expect(error.mock.calls[0][0]).not.toContain('Could not complete proxy rollback');
+  });
+
+  it('reports failure when enable cannot reapply the saved mapping', async () => {
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    await enableWithRelay('0.9.0', 'success', { prior: 'managed', mappingBytes: '{' });
+    expect(error).toHaveBeenCalledWith('Cannot reapply the saved agent mapping.');
+    expect(process.exitCode).toBe(1);
   });
 
   it('reports the agent mapping read failure that prevented agent restoration', async () => {

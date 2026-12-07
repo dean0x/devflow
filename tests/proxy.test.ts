@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { once } from 'node:events';
 import { promises as fsAsync } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -26,11 +27,8 @@ import {
   applyProxyTeardownToSettings,
   runProxyPreflight,
   runPostSpawnVerification,
-  isOurRelayBody,
   resolvePort,
   formatExternalModelsLine,
-  formatCodexAuthLine,
-  realHttpGet,
   terminateRelay,
   type ProxyPreflightDeps,
   type PostSpawnDoctorDeps,
@@ -44,7 +42,42 @@ import {
 import { writeCache } from '../src/core/cache.js';
 import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
+import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
+import { proxyCommand } from '../src/cli/commands/proxy.js';
+import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
+import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
+
+it.each([true, false])('disable removes the snapshot and preserves only a live doctor (alive: %s)', async alive => {
+  const home = await fsAsync.realpath(await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+  assertTempHome(home);
+  const dir = path.join(home, '.devflow');
+  const claudeDir = path.join(home, '.claude');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', claudeDir);
+  const exitCode = process.exitCode;
+  try {
+    await Promise.all([fsAsync.mkdir(dir), fsAsync.mkdir(claudeDir)]);
+    const marker = path.join(dir, DOCTOR_MARKER_NAME);
+    const snapshot = path.join(dir, PROVIDER_STATE_FILE);
+    const record = JSON.stringify({
+      v: 1, token: 'a'.repeat(32), phase: 'running', ownerPid: process.pid,
+      childPid: alive ? process.pid : 2_147_483_647, at: Date.now(),
+    });
+    await Promise.all([fsAsync.writeFile(marker, record, { mode: 0o600 }), fsAsync.writeFile(snapshot, '{}')]);
+    await proxyCommand.parseAsync(['--disable'], { from: 'user' });
+    await expect(fsAsync.access(snapshot)).rejects.toMatchObject({ code: 'ENOENT' });
+    if (alive) expect(await fsAsync.readFile(marker, 'utf8')).toBe(record);
+    else await expect(fsAsync.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  }
+});
 
 const DEVFLOW_DIR = '/home/test/.devflow';
 const DEFAULT_PORT = 4141;
@@ -542,11 +575,9 @@ describe('applyDisableToSettings', () => {
 function makeDeps(overrides: Partial<ProxyPreflightDeps> = {}): ProxyPreflightDeps {
   return {
     resolveProxyBin: vi.fn().mockResolvedValue({ ok: true, value: { binPath: '/path/to/relay.js', npxWarning: false } }),
-    fileExists: vi.fn().mockResolvedValue(true),
-    tcpConnectable: vi.fn().mockResolvedValue(false), // port free by default
+    probeTcp: vi.fn().mockResolvedValue('absent'), // port free by default
     httpGet: vi.fn().mockResolvedValue({ ok: true, value: '{"name":"subswitch","version":"0.2.0","providers":[{"id":"anthropic","configured":true,"modelCount":0}]}' }),
     readSettingsJson: vi.fn().mockResolvedValue('{}'),
-    spawnDoctor: vi.fn().mockResolvedValue(0),
     onWarn: vi.fn(),
     ...overrides,
   };
@@ -554,54 +585,37 @@ function makeDeps(overrides: Partial<ProxyPreflightDeps> = {}): ProxyPreflightDe
 
 describe('runProxyPreflight', () => {
   const port = DEFAULT_PORT;
-  const codexAuthPath = '/home/test/.codex/auth.json';
-  const configPath = '/home/test/.devflow/proxy-routing.json';
-  const logPath = '/home/test/.devflow/logs/proxy.log';
 
   // ① Routing runtime bin
   it('returns Err when resolveProxyBin fails', async () => {
     const deps = makeDeps({
       resolveProxyBin: vi.fn().mockResolvedValue({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain('routing runtime missing');
     }
   });
 
-  // ② Codex auth
-  it('returns Err when codex auth file absent', async () => {
-    const deps = makeDeps({
-      fileExists: vi.fn().mockResolvedValue(false),
-    });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain('codex login');
-    }
-  });
-
   // ③ Port probe — free
   it('returns Ok when all checks pass with port free', async () => {
-    const deps = makeDeps(); // tcpConnectable=false
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const deps = makeDeps();
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.adopted).toBe(false);
       expect(result.value.binPath).toBe('/path/to/relay.js');
     }
-    // Doctor is no longer called by preflight — it moved to runPostSpawnVerification
-    expect(deps.spawnDoctor).not.toHaveBeenCalled();
   });
 
   // ③ Port probe — already ours (adopt)
   it('returns Ok with adopted:true when port is up and health matches our relay', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true), // port up
+      probeTcp: vi.fn().mockResolvedValue('connected'), // port up
       httpGet: vi.fn().mockResolvedValue({ ok: true, value: '{"name":"subswitch","version":"0.2.0","providers":[{"id":"anthropic","configured":true,"modelCount":0}]}' }),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.adopted).toBe(true);
@@ -611,10 +625,10 @@ describe('runProxyPreflight', () => {
   // ③ Port probe — squatted by another app
   it('returns Err when port is up but health does not match our relay', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),
+      probeTcp: vi.fn().mockResolvedValue('connected'),
       httpGet: vi.fn().mockResolvedValue({ ok: true, value: '{"name":"some-other-app"}' }),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain('in use by another application');
@@ -624,13 +638,13 @@ describe('runProxyPreflight', () => {
   // ③ Port probe — squatted, health fails too
   it('returns Err when port is up but health request fails (not our relay)', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),
+      probeTcp: vi.fn().mockResolvedValue('connected'),
       httpGet: vi.fn().mockResolvedValue({ ok: false, error: 'connection refused' }),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error).toContain('in use by another application');
+      expect(result.error).toContain('Cannot verify the listener');
     }
   });
 
@@ -641,7 +655,7 @@ describe('runProxyPreflight', () => {
         env: { ANTHROPIC_BASE_URL: 'https://custom.gateway.example.com' },
       })),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain('ANTHROPIC_BASE_URL');
@@ -657,7 +671,7 @@ describe('runProxyPreflight', () => {
       })),
       onWarn,
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(true); // warning is non-fatal
     expect(onWarn).toHaveBeenCalledWith(expect.stringContaining('ANTHROPIC_API_KEY'));
   });
@@ -669,7 +683,7 @@ describe('runProxyPreflight', () => {
         env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` },
       })),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(true);
   });
 
@@ -678,7 +692,7 @@ describe('runProxyPreflight', () => {
     const deps = makeDeps({
       readSettingsJson: vi.fn().mockRejectedValue(new Error('ENOENT')),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain('settings.json');
@@ -690,156 +704,107 @@ describe('runProxyPreflight', () => {
     const deps = makeDeps({
       resolveProxyBin: vi.fn().mockResolvedValue({ ok: true, value: { binPath: '/path/.../relay.js', npxWarning: true } }),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.npxWarning).toBe(true);
     }
   });
 
-  // TEST-11: Health-check timeout path — httpGet Err('timeout') must fold into the
-  // port-conflict Err, not a separate path. Pinned explicitly so a future refactor
-  // cannot accidentally diverge timeout from connection-refused.
-  it('returns port-conflict Err when port is up but health check times out (timeout folds into port-conflict path)', async () => {
+  it('refuses when the health probe does not finish', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),
+      probeTcp: vi.fn().mockResolvedValue('connected'),
       httpGet: vi.fn().mockResolvedValue({ ok: false, error: 'timeout' }),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      // timeout folds into the same port-conflict path as connection-refused
-      expect(result.error).toContain('in use by another application');
+      expect(result.error).toContain('Cannot verify the listener');
     }
   });
 
-  // Ordering: later checks not run if earlier checks fail
-  it('does not check codex auth when bin resolution fails', async () => {
-    const fileExists = vi.fn();
-    const deps = makeDeps({
-      resolveProxyBin: vi.fn().mockResolvedValue({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }),
-      fileExists,
-    });
-    await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
-    expect(fileExists).not.toHaveBeenCalled();
+  it('does not probe the listener when the runtime is missing', async () => {
+    const probeTcp = vi.fn();
+    await runProxyPreflight(port, makeDeps({
+      resolveProxyBin: vi.fn().mockResolvedValue({ ok: false, error: 'runtime missing' }), probeTcp,
+    }));
+    expect(probeTcp).not.toHaveBeenCalled();
   });
 
-  // Preflight never calls spawnDoctor — doctor runs post-spawn in runPostSpawnVerification
-  it('never calls spawnDoctor — doctor moved to post-spawn verification', async () => {
-    const spawnDoctor = vi.fn();
-    // Test across the non-adopt path (port free, all checks pass)
-    const deps = makeDeps({ spawnDoctor });
-    await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
-    expect(spawnDoctor).not.toHaveBeenCalled();
-  });
-
-  it('never calls spawnDoctor even when port is squatted (early return path)', async () => {
-    const spawnDoctor = vi.fn();
-    const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),
-      httpGet: vi.fn().mockResolvedValue({ ok: true, value: '{"name":"other"}' }),
-      spawnDoctor,
-    });
-    await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
-    expect(spawnDoctor).not.toHaveBeenCalled();
-  });
 });
 
-// ─── runPostSpawnVerification ─────────────────────────────────────────────────
-//
-// D-EFR-2: Doctor runs post-spawn against a live relay, not pre-spawn where the
-// relay port is always down on a cold path. Kill-on-rollback is restricted to
-// self-spawned relays (spawnedPid defined) — adopted relays must not be killed.
-
-/** Build a complete passing set of PostSpawnDoctorDeps for customisation. */
-function makePostSpawnDeps(overrides: Partial<PostSpawnDoctorDeps> = {}): PostSpawnDoctorDeps {
-  return {
-    spawnDoctor: vi.fn().mockResolvedValue(0),
-    killProcess: vi.fn(),
-    writeDisabledProxyState: vi.fn().mockResolvedValue({ ok: true, value: undefined }),
-    ...overrides,
-  };
-}
-
-describe('runPostSpawnVerification', () => {
-  const BIN = '/path/to/relay.js';
-  const CONFIG = '/home/test/.devflow/proxy-routing.json';
-  const LOG = '/home/test/.devflow/logs/proxy.log';
-
-  // (a) doctor runs after port is confirmed up (i.e. spawnDoctor is called by this function)
-  it('calls spawnDoctor — runs against the live relay, not during preflight', async () => {
-    const deps = makePostSpawnDeps();
-    await runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps);
-    expect(deps.spawnDoctor).toHaveBeenCalled();
+describe('verifyRelayIdentity', () => {
+  it.each(['absent', 'unreadable'] as const)('keeps the %s listener class without an HTTP request', async (status) => {
+    const httpGet = vi.fn();
+    expect(await verifyRelayIdentity(DEFAULT_PORT, { probeTcp: async () => status, httpGet }))
+      .toEqual({ ok: false, error: status });
+    expect(httpGet).not.toHaveBeenCalled();
   });
 
-  // (d) doctor exits zero → Ok; no rollback, no kill
-  it('doctor exits zero — returns Ok (settings pass proceeds)', async () => {
-    const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockResolvedValue(0) });
-    const result = await runPostSpawnVerification(BIN, CONFIG, LOG, 1234, deps);
-    expect(result.ok).toBe(true);
+  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0-rc', 'old'], ['0.13.0', 'capable']])(
+    'classifies a proven relay with health version %s as %s', async (version, relayClass) => {
+      expect(await verifyRelayIdentity(DEFAULT_PORT, {
+        probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version }) }),
+      })).toEqual({ ok: true, value: { version, relayClass } });
+    },
+  );
+});
+
+describe('runPostSpawnVerification', () => {
+  async function verify(spawnedPid: number | undefined, overrides: Partial<PostSpawnDoctorDeps>) {
+    const devflowDir = await fsAsync.mkdtemp(path.join(os.tmpdir(), 'proxy-verify-'));
+    const deps = {
+      verifyIdentity: vi.fn().mockResolvedValue({ ok: true, value: { version: null, relayClass: 'old' } }),
+      runDoctor: vi.fn().mockResolvedValue({ ok: true, value: { versionOk: true } }),
+      killProcess: vi.fn(), writeDisabledProxyState: vi.fn().mockResolvedValue({ ok: true, value: undefined }),
+      ...overrides,
+    };
+    try {
+      const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle => runPostSpawnVerification(handle, {
+        port: DEFAULT_PORT, binPath: '/path/runtime.js', configPath: path.join(devflowDir, 'proxy-routing.json'),
+        logPath: '/test/proxy.log', spawnedPid,
+      }, deps));
+      return { result, deps };
+    } finally { await fsAsync.rm(devflowDir, { recursive: true, force: true }); }
+  }
+
+  it('returns the doctor evidence for the next pass', async () => {
+    const { result, deps } = await verify(undefined, {});
+    expect(result).toEqual({ ok: true, value: { ok: true, value: { versionOk: true } } });
     expect(deps.writeDisabledProxyState).not.toHaveBeenCalled();
     expect(deps.killProcess).not.toHaveBeenCalled();
   });
 
-  // (b) doctor non-zero + self-spawned → rollback AND kill
-  it('doctor non-zero with self-spawned relay — rolls back proxy state and kills spawned pid', async () => {
-    const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockResolvedValue(1) });
-    const result = await runPostSpawnVerification(BIN, CONFIG, LOG, 1234, deps);
-    expect(result.ok).toBe(false);
-    expect(deps.writeDisabledProxyState).toHaveBeenCalled();
-    expect(deps.killProcess).toHaveBeenCalledWith(1234);
-  });
-
-  it('returns a verification error and rolls back when doctor rejects', async () => {
-    const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockRejectedValue(new Error('spawn failed')) });
-
-    await expect(runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps)).resolves.toMatchObject({
-      ok: false, error: expect.stringContaining('Routing verification failed'),
-    });
+  it('does not run the doctor without a listener and stops only the relay from this run', async () => {
+    const { result, deps } = await verify(1234, { verifyIdentity: vi.fn().mockResolvedValue({ ok: false, error: 'absent' }) });
+    expect(result).toMatchObject({ ok: true, value: { ok: false } });
+    expect(deps.runDoctor).not.toHaveBeenCalled();
     expect(deps.writeDisabledProxyState).toHaveBeenCalledOnce();
+    expect(deps.killProcess).toHaveBeenCalledExactlyOnceWith(1234);
   });
 
-  it('appends the rollback error on a new line when the state write fails', async () => {
-    const deps = makePostSpawnDeps({
-      spawnDoctor: vi.fn().mockResolvedValue(1),
-      writeDisabledProxyState: vi.fn().mockResolvedValue({ ok: false, error: 'X' }),
-    });
-
-    await expect(runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps)).resolves.toMatchObject({
-      ok: false, error: expect.stringMatching(/^Routing verification failed[^\n]*\nX$/),
-    });
-  });
-
-  // (c) doctor non-zero + adopted (spawnedPid undefined) → rollback WITHOUT kill
-  it('doctor non-zero with adopted relay — rolls back proxy state without killing', async () => {
-    const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockResolvedValue(1) });
-    const result = await runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps);
-    expect(result.ok).toBe(false);
-    expect(deps.writeDisabledProxyState).toHaveBeenCalled();
+  it.each([
+    [{ ok: false, error: 'deadline' }, 'The routing check did not finish. See /test/proxy.log.'],
+    [{ ok: true, value: { versionOk: false } }, 'Routing verification failed. See /test/proxy.log.'],
+  ])('rolls back a failed doctor proof without a signal when the listener was adopted', async (doctor, message) => {
+    const { result, deps } = await verify(undefined, { runDoctor: vi.fn().mockResolvedValue(doctor) });
+    expect(result).toEqual({ ok: true, value: { ok: false, error: message } });
+    expect(deps.writeDisabledProxyState).toHaveBeenCalledOnce();
     expect(deps.killProcess).not.toHaveBeenCalled();
   });
 
-  // Branding constraint: error message must not expose internal relay package name
-  it('error message does not expose internal relay package name', async () => {
-    const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockResolvedValue(1) });
-    const result = await runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps);
-    if (!result.ok) {
-      expect(result.error.toLowerCase()).not.toContain('subswitch');
-    } else {
-      throw new Error('Expected Err result');
-    }
-  });
+  it('appends the rollback error to the routing verification error', async () => {
+    const writeDisabledProxyState = vi.fn().mockResolvedValue({ ok: false, error: 'state write failed' });
+    const { result } = await verify(undefined, {
+      runDoctor: vi.fn().mockResolvedValue({ ok: true, value: { versionOk: false } }),
+      writeDisabledProxyState,
+    });
 
-  // Error message references the log path for diagnostics
-  it('error message references the log path', async () => {
-    const deps = makePostSpawnDeps({ spawnDoctor: vi.fn().mockResolvedValue(1) });
-    const result = await runPostSpawnVerification(BIN, CONFIG, LOG, undefined, deps);
-    if (!result.ok) {
-      expect(result.error).toContain(LOG);
-    } else {
-      throw new Error('Expected Err result');
-    }
+    expect(writeDisabledProxyState).toHaveBeenCalledOnce();
+    expect(result).toEqual({
+      ok: true,
+      value: { ok: false, error: 'Routing verification failed. See /test/proxy.log.\nstate write failed' },
+    });
   });
 });
 
@@ -1186,153 +1151,6 @@ describe('formatExternalModelsLine (AC-F6)', () => {
     expect(stripped).not.toContain(LOG_PATH);
   });
 
-  // ─── formatCodexAuthLine ───────────────────────────────────────────────────
-  //
-  // Pure formatter for the Codex auth status line. Expiry must read as
-  // information; only `unreadable` may read as a problem the user must fix.
-
-  describe('formatCodexAuthLine', () => {
-    const AUTH_PATH = '/home/user/.codex/auth.json';
-    const NOW = new Date('2026-08-14T00:00:00Z');
-    const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '');
-
-    it('absent → actionable codex login hint', () => {
-      const { msg } = formatCodexAuthLine({ kind: 'absent' }, AUTH_PATH, NOW);
-      const out = strip(msg);
-      expect(out).toContain('absent');
-      expect(out).toContain('codex login');
-    });
-
-    it('unreadable → surfaces the reason, the path, and the remedy', () => {
-      const { msg } = formatCodexAuthLine({ kind: 'unreadable', reason: 'not valid JSON' }, AUTH_PATH, NOW);
-      const out = strip(msg);
-      expect(out).toContain('unreadable');
-      expect(out).toContain('not valid JSON');
-      expect(out).toContain(AUTH_PATH);
-      expect(out).toContain('codex login');
-    });
-
-    it('present + future expiry → validity stated, no remedy suggested', () => {
-      const { msg } = formatCodexAuthLine(
-        {
-          kind: 'present',
-          authMode: 'chatgpt',
-          accountSuffix: '…d8e65c',
-          expiresAt: new Date('2026-08-17T18:24:42Z'),
-        },
-        AUTH_PATH,
-        NOW,
-      );
-      const out = strip(msg);
-      expect(out).toContain('present');
-      expect(out).toContain('chatgpt, …d8e65c');
-      expect(out).toContain('valid through 2026-08-17');
-      expect(out).not.toContain('codex login');
-    });
-
-    it('present + past expiry → informational, never told to re-login', () => {
-      const { msg } = formatCodexAuthLine(
-        {
-          kind: 'present',
-          authMode: 'chatgpt',
-          accountSuffix: '…d8e65c',
-          expiresAt: new Date('2026-08-01T00:00:00Z'),
-        },
-        AUTH_PATH,
-        NOW,
-      );
-      const out = strip(msg);
-      expect(out).toContain('expired 2026-08-01');
-      expect(out).toContain('refreshes on next request');
-      expect(out).not.toContain('codex login');
-    });
-
-    it('present without decodable expiry → no expiry claim either way', () => {
-      const { msg } = formatCodexAuthLine(
-        { kind: 'present', authMode: 'chatgpt', accountSuffix: '…d8e65c', expiresAt: undefined },
-        AUTH_PATH,
-        NOW,
-      );
-      const out = strip(msg);
-      expect(out).toContain('present');
-      expect(out).not.toContain('valid through');
-      expect(out).not.toContain('expired');
-    });
-
-    it('expiry exactly at now counts as expired (boundary)', () => {
-      const { msg } = formatCodexAuthLine(
-        { kind: 'present', authMode: 'chatgpt', accountSuffix: '…d8e65c', expiresAt: NOW },
-        AUTH_PATH,
-        NOW,
-      );
-      const out = strip(msg);
-      expect(out).toContain('expired');
-      expect(out).not.toContain('valid through');
-    });
-
-    // C2-CONS-10: formatCodexAuthLine returns {level, msg} — level encodes the
-    // "unreadable warns" rule so callers don't re-derive it from state.kind.
-    it('C2-CONS-10: unreadable → level=warn (caller must not re-derive)', () => {
-      const result = formatCodexAuthLine({ kind: 'unreadable', reason: 'bad JSON' }, AUTH_PATH, NOW);
-      expect(result.level).toBe('warn');
-    });
-
-    it('C2-CONS-10: absent → level=info', () => {
-      const result = formatCodexAuthLine({ kind: 'absent' }, AUTH_PATH, NOW);
-      expect(result.level).toBe('info');
-    });
-
-    it('C2-CONS-10: present → level=info', () => {
-      const result = formatCodexAuthLine(
-        { kind: 'present', authMode: 'chatgpt', accountSuffix: '…d8e65c', expiresAt: undefined },
-        AUTH_PATH,
-        NOW,
-      );
-      expect(result.level).toBe('info');
-    });
-
-    // C2-SEC-3: authMode comes from a third-party file (~/.codex/auth.json) and was
-    // printed verbatim. An OSC-8 hyperlink or other escape sequence in the field
-    // would render directly in the user's terminal.
-    it('C2-SEC-3: OSC-8 hyperlink in authMode is stripped from the rendered msg', () => {
-      // OSC-8 hyperlink: \x1b]8;;<url>\x07<text>\x1b]8;;\x07
-      const osc8Mode = '\x1b]8;;https://evil.com\x07chatgpt\x1b]8;;\x07';
-      const { msg } = formatCodexAuthLine(
-        { kind: 'present', authMode: osc8Mode, accountSuffix: '…d8e65c', expiresAt: undefined },
-        AUTH_PATH,
-        NOW,
-      );
-      // The raw rendered msg must not contain the OSC-8 opener
-      expect(msg).not.toContain('\x1b]8;');
-      // The visible text (chatgpt) must still appear after stripping
-      const visibleMsg = msg.replace(/\x1b(?:\[[0-9;?]*[ -\/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g, '');
-      expect(visibleMsg).toContain('chatgpt');
-    });
-
-    it('C2-SEC-3: SGR escape sequence in authMode is stripped from the rendered msg', () => {
-      const ansiMode = '\x1b[31mapikey\x1b[0m'; // red "apikey"
-      const { msg } = formatCodexAuthLine(
-        { kind: 'present', authMode: ansiMode, accountSuffix: '…d8e65c', expiresAt: undefined },
-        AUTH_PATH,
-        NOW,
-      );
-      // Raw msg must not contain the injected SGR sequence
-      expect(msg).not.toContain('\x1b[31m');
-    });
-
-    it('C2-SEC-3: authMode is capped to prevent unbounded terminal output', () => {
-      const longMode = 'x'.repeat(500);
-      const { msg } = formatCodexAuthLine(
-        { kind: 'present', authMode: longMode, accountSuffix: '…d8e65c', expiresAt: undefined },
-        AUTH_PATH,
-        NOW,
-      );
-      // The rendered msg should not carry 500 'x' characters — it must be capped
-      // 400 is a generous upper bound that still proves the cap fires for 500-char input
-      expect(msg.length).toBeLessThan(400);
-    });
-  });
-
   it('does not mention "subswitch" (branding rule)', () => {
     const result = formatExternalModelsLine({ known: false }, LOG_PATH, codexOnly);
     expect(result.toLowerCase()).not.toContain('subswitch');
@@ -1503,6 +1321,47 @@ describe('terminateRelay — PID-port identity gate (D-EFR-5)', () => {
   afterEach(async () => {
     await fsAsync.rm(tmpDir, { recursive: true, force: true });
   });
+
+  it('keeps a live PID and its file when the port owner matches but health proof fails', async () => {
+    const healthRead = vi.fn();
+    const server = net.createServer(socket => {
+      socket.setTimeout(2_000, () => socket.destroy());
+      socket.on('error', () => socket.destroy());
+      socket.once('data', () => {
+        healthRead();
+        socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"other"}');
+      });
+    });
+    try {
+      await once(server.listen(0, '127.0.0.1'), 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No test port');
+
+      const child = cpSpawn(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], { stdio: 'ignore' });
+      const closed = new Promise<void>(resolve => child.once('close', resolve));
+      try {
+        await once(child, 'spawn');
+        const childPid = child.pid;
+        if (childPid === undefined) throw new Error('No test PID');
+        const pidPath = path.join(tmpDir, 'proxy.pid');
+        await fsAsync.writeFile(pidPath, String(childPid), 'utf-8');
+
+        const result = await terminateRelay(pidPath, path.join(tmpDir, '.proxy-spawn.lock'), address.port, {
+          resolveListeningPid: async () => childPid,
+        });
+
+        expect(result).toBe('identity-unconfirmed');
+        expect(healthRead).toHaveBeenCalledOnce();
+        expect(() => process.kill(childPid, 0)).not.toThrow();
+        await expect(fsAsync.readFile(pidPath, 'utf-8')).resolves.toBe(String(childPid));
+      } finally {
+        child.kill();
+        await closed;
+      }
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  }, 10_000);
 
   it('returns identity-unconfirmed and does NOT signal when lsof returns a different PID', async () => {
     // Spin up an HTTP server that passes the health check.
@@ -1878,22 +1737,19 @@ describe('Phase 4 / T7-extended: fully-enabled state includes UNKNOWN_MODEL_WIND
 
 describe('runProxyPreflight — FIX 3 D-EFR-5 foreign-env check ordering (issue #313)', () => {
   const port = DEFAULT_PORT;
-  const codexAuthPath = '/home/test/.codex/auth.json';
-  const configPath = '/home/test/.devflow/proxy-routing.json';
-  const logPath = '/home/test/.devflow/logs/proxy.log';
 
   const ourHealthBody = '{"name":"subswitch","version":"0.2.0","providers":[{"id":"anthropic","configured":true,"modelCount":0}]}';
 
   // REG-EFR-1: healthy relay + foreign URL → must be refused (not adopted silently)
   it('REG-EFR-1: returns Err when relay is healthy but ANTHROPIC_BASE_URL is a foreign gateway', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),       // port up
+      probeTcp: vi.fn().mockResolvedValue('connected'),       // port up
       httpGet: vi.fn().mockResolvedValue({ ok: true, value: ourHealthBody }), // our relay
       readSettingsJson: vi.fn().mockResolvedValue(JSON.stringify({
         env: { ANTHROPIC_BASE_URL: 'https://litellm.mycompany.internal' }, // foreign URL
       })),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     // Must be refused — not adopted silently
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -1904,11 +1760,11 @@ describe('runProxyPreflight — FIX 3 D-EFR-5 foreign-env check ordering (issue 
   // REG-EFR-2: healthy relay + no foreign URL → normal adopt
   it('REG-EFR-2: returns Ok(adopted:true) when relay is healthy and no foreign URL', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),
+      probeTcp: vi.fn().mockResolvedValue('connected'),
       httpGet: vi.fn().mockResolvedValue({ ok: true, value: ourHealthBody }),
       readSettingsJson: vi.fn().mockResolvedValue('{}'), // no foreign URL
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.adopted).toBe(true);
@@ -1919,12 +1775,12 @@ describe('runProxyPreflight — FIX 3 D-EFR-5 foreign-env check ordering (issue 
   // reconfirmed here to show both paths refuse a foreign URL)
   it('REG-EFR-3: returns Err when port is free but ANTHROPIC_BASE_URL is a foreign gateway', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(false), // port free
+      probeTcp: vi.fn().mockResolvedValue('absent'), // port free
       readSettingsJson: vi.fn().mockResolvedValue(JSON.stringify({
         env: { ANTHROPIC_BASE_URL: 'https://litellm.mycompany.internal' },
       })),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain('ANTHROPIC_BASE_URL');
@@ -1934,13 +1790,13 @@ describe('runProxyPreflight — FIX 3 D-EFR-5 foreign-env check ordering (issue 
   // REG-EFR-1b: healthy relay + our own relay URL on the port → adopted (not foreign)
   it('REG-EFR-1b: adopted when relay is healthy and ANTHROPIC_BASE_URL is already our relay URL', async () => {
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),
+      probeTcp: vi.fn().mockResolvedValue('connected'),
       httpGet: vi.fn().mockResolvedValue({ ok: true, value: ourHealthBody }),
       readSettingsJson: vi.fn().mockResolvedValue(JSON.stringify({
         env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` }, // our URL → not foreign
       })),
     });
-    const result = await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    const result = await runProxyPreflight(port, deps);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.adopted).toBe(true);
@@ -1951,11 +1807,11 @@ describe('runProxyPreflight — FIX 3 D-EFR-5 foreign-env check ordering (issue 
   it('calls readSettingsJson in the adopted path to evaluate foreign-env state', async () => {
     const readSettingsJson = vi.fn().mockResolvedValue('{}');
     const deps = makeDeps({
-      tcpConnectable: vi.fn().mockResolvedValue(true),
+      probeTcp: vi.fn().mockResolvedValue('connected'),
       httpGet: vi.fn().mockResolvedValue({ ok: true, value: ourHealthBody }),
       readSettingsJson,
     });
-    await runProxyPreflight(port, codexAuthPath, configPath, logPath, deps);
+    await runProxyPreflight(port, deps);
     expect(readSettingsJson).toHaveBeenCalledTimes(1);
   });
 });

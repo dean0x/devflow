@@ -22,6 +22,7 @@ export const HUD_COMPONENTS: readonly ComponentId[] = [
   'usageQuota',
   'codexQuota',
   'todoProgress',
+  'providers',
   'configCounts',
   'curationCounts',
 ];
@@ -51,7 +52,7 @@ export function saveConfig(config: HudConfig): void {
   const configPath = getConfigPath();
   const dir = path.dirname(configPath);
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
 }

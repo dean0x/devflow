@@ -587,7 +587,7 @@ export async function saveAgentMapping(
 ): Promise<Result<void, string>> {
   const filePath = path.join(devflowDir, 'agent-models.json');
   try {
-    await fs.mkdir(devflowDir, { recursive: true });
+    await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
     await writeFileAtomicExclusive(filePath, JSON.stringify(mapping, null, 2) + '\n');
     return Ok(undefined);
   } catch (err: unknown) {

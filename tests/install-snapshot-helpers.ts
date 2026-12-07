@@ -287,12 +287,13 @@ export function renderManifest(raw: string, n: Normaliser): string {
   return normaliseText(JSON.stringify(normalised, null, 2), n)
 }
 
-/** Render settings.json with `permissions.deny` collapsed to its entry count. */
+/** Put collapsed permissions last so the snapshot does not depend on the settings write order. */
 export function renderSettings(raw: string, n: Normaliser): string {
   const settings = JSON.parse(raw) as Record<string, unknown>
-  const permissions = settings.permissions as Record<string, unknown> | undefined
-  const collapsed = permissions && Array.isArray(permissions.deny)
-    ? { ...settings, permissions: { ...permissions, deny: `<${permissions.deny.length} entries>` } }
+  const { permissions, ...otherSettings } = settings
+  const permissionSettings = permissions as Record<string, unknown> | undefined
+  const collapsed = permissionSettings && Array.isArray(permissionSettings.deny)
+    ? { ...otherSettings, permissions: { ...permissionSettings, deny: `<${permissionSettings.deny.length} entries>` } }
     : settings
   return normaliseText(JSON.stringify(collapsed, null, 2), n)
 }

@@ -1,0 +1,199 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runPostSpawnVerification } from '../src/cli/commands/proxy.js';
+import { isCanonicalUtc, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { verifyRelayIdentity } from '../src/core/relay-identity.js';
+
+const VERSION = '0.13.0';
+const BIN = join(import.meta.dirname, '../node_modules/subswitch/dist/cli.js');
+const HOST = '127.0.0.1';
+const exec = promisify(execFile);
+const SIGNED_OUT = { valid: true, state: 'signed_out', expiresAt: null, renewable: false };
+
+async function freeLoopbackPort(): Promise<number> {
+  const socket = createServer();
+  socket.listen(0, HOST);
+  await once(socket, 'listening');
+  const address = socket.address();
+  socket.close();
+  await once(socket, 'close');
+  if (address === null || typeof address === 'string') throw new Error('No loopback port');
+  return address.port;
+}
+
+async function stopRelay(child: ChildProcess): Promise<void> {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  try {
+    await onceOrDeadline(exited);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+      await onceOrDeadline(exited);
+    }
+  }
+}
+
+async function onceOrDeadline(exit: Promise<unknown>): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    await Promise.race([exit, once(controller.signal, 'abort')]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function installFakeCursor(home: string, calls: string): Promise<void> {
+  const sample = '00000000-0000-4000-8000-000000000001';
+  await writeFile(join(home, 'agent'), `#!${process.execPath}
+const { appendFileSync } = require('node:fs');
+const [form, action] = process.argv.slice(2);
+if (form === 'mcp' && ['list', 'enable'].includes(action)) process.exit(0);
+if (form !== '-p') process.exit(2);
+appendFileSync(${JSON.stringify(calls)}, process.argv[process.argv.indexOf('--model') + 1] + '\\n');
+process.stdin.resume();
+for (const event of ${JSON.stringify([
+    { type: 'system', subtype: 'init', session_id: sample, apiKeySource: 'login' },
+    { type: 'assistant', timestamp_ms: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'fake reply' }] } },
+    { type: 'result', subtype: 'success', is_error: false, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } },
+  ])}) console.log(JSON.stringify(event));
+`, { mode: 0o700 });
+}
+
+describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('published routing runtime', () => {
+  let home: string;
+  let configPath: string;
+  let relay: ChildProcess | undefined;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'devflow-relay-real-'));
+    configPath = join(home, 'routing.json');
+    await writeFile(configPath, '{}', { mode: 0o600 });
+    vi.stubEnv('HOME', home);
+  });
+
+  afterEach(async () => {
+    try {
+      if (relay !== undefined) await stopRelay(relay);
+    } finally {
+      relay = undefined;
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  function environment(): NodeJS.ProcessEnv {
+    return { HOME: home, PATH: `${home}:/usr/bin:/bin`, SUBSWITCH_CONFIG: configPath };
+  }
+
+  async function run(...args: string[]): Promise<string> {
+    const { stdout } = await exec(process.execPath, [BIN, ...args], { cwd: home, env: environment() });
+    return stdout;
+  }
+
+  async function startRelay(port: number): Promise<void> {
+    relay = spawn(process.execPath, [BIN, 'serve'], { cwd: home, env: environment(), stdio: ['ignore', 'ignore', 'ignore'] });
+    relay.on('error', () => { /* The health check below must still fail. */ });
+    await vi.waitFor(async () => {
+      expect(relay?.exitCode).toBeNull();
+      expect(await verifyRelayIdentity(port)).toEqual({ ok: true, value: { version: VERSION, relayClass: 'capable' } });
+    }, { timeout: 6000 });
+  }
+
+  it('parses one schema-1 doctor line without a running relay (TP-88)', async () => {
+    const stdout = await run('doctor', '--json');
+    expect(stdout).toMatch(/^[^\r\n]+\n$/);
+    const report: unknown = JSON.parse(stdout);
+    expect(report).toMatchObject({
+      schema: 1, version: VERSION, checkedAt: expect.any(String),
+      providers: expect.arrayContaining([
+        { id: 'codex', enabled: true, state: 'signed_out', expiresAt: null, renewable: false },
+        { id: 'gemini', enabled: false, state: expect.any(String), expiresAt: null, renewable: false },
+      ]),
+    });
+    expect(report !== null && typeof report === 'object' && 'checkedAt' in report && isCanonicalUtc(report.checkedAt)).toBe(true);
+    const parsed = parseDoctorJson(Buffer.from(stdout), 0);
+    expect(parsed).toMatchObject({ ok: true, value: { versionOk: true, providers: { codex: SIGNED_OUT } } });
+    if (parsed.ok) expect(Object.values(parsed.value.providers).every(row => row.valid)).toBe(true);
+  });
+
+  it('passes the real post-spawn check with Codex signed out (TP-144)', async () => {
+    const port = await freeLoopbackPort();
+    await writeFile(configPath, JSON.stringify({ port }));
+    await startRelay(port);
+    const killProcess = vi.fn();
+    const writeDisabledProxyState = vi.fn(async () => ({ ok: true as const, value: undefined }));
+
+    const checked = await withProxyUpdateLock(home, { wait: 'none' }, handle => runPostSpawnVerification(handle, {
+      port, binPath: BIN, configPath, logPath: join(home, 'relay.log'), spawnedPid: relay?.pid,
+    }, { verifyIdentity: verifyRelayIdentity, runDoctor: runDoctorJson, killProcess, writeDisabledProxyState }));
+
+    expect(checked).toMatchObject({ ok: true, value: { ok: true, value: { versionOk: true, providers: { codex: SIGNED_OUT } } } });
+    expect(killProcess).not.toHaveBeenCalled();
+    expect(writeDisabledProxyState).not.toHaveBeenCalled();
+    const response = await fetch(`http://${HOST}:${port}/__subswitch/health`, { signal: AbortSignal.timeout(2000) });
+    expect(await response.json()).toMatchObject({ name: 'subswitch', version: VERSION, pid: relay?.pid });
+  }, 15000);
+
+  it('reports an empty Cursor block as active with paid models allowed (TP-204)', async () => {
+    await writeFile(configPath, '{"providers":{"cursor":{}}}');
+    const catalog: unknown = JSON.parse(await run('models', '--json'));
+    expect(catalog).toMatchObject({ cursor: { active: true, allowPaidModels: true } });
+  });
+
+  it('adds, removes, and re-adds Cursor without a relay restart (TP-193)', async () => {
+    const port = await freeLoopbackPort();
+    const base = { port, hints: { notEnabled: 'Test hint for {id}.' } };
+    const calls = join(home, 'cursor-calls');
+    const paid = 'grok-4.7-high'; // The published runtime lists this paid ID.
+    await installFakeCursor(home, calls);
+    await writeFile(calls, '');
+    await writeFile(configPath, JSON.stringify(base));
+    await startRelay(port);
+    const catalog: unknown = JSON.parse(await run('models', '--json'));
+    expect(catalog).toMatchObject({ cursor: { basePool: expect.not.arrayContaining([paid]) } });
+
+    const request = async (model: string, endpoint = 'messages') => {
+      const response = await fetch(`http://${HOST}:${port}/v1/messages${endpoint === 'messages' ? '' : '/count_tokens'}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(4000),
+        body: JSON.stringify({ model: `cursor:${model}`, max_tokens: 16, messages: [{ role: 'user', content: 'test' }] }),
+      });
+      return { status: response.status, body: await response.text() };
+    };
+    async function expectCursorRoute(status: number) {
+      return vi.waitFor(async () => {
+        const result = await request('composer-2.5', 'count_tokens');
+        expect(result.status, result.body).toBe(status);
+        return result;
+      }, { timeout: 5000, interval: 100 });
+    }
+
+    expect((await expectCursorRoute(400)).body).toContain('Test hint for cursor.');
+    await writeFile(configPath, JSON.stringify({ ...base, providers: { cursor: { allowPaidModels: false } } }));
+    await expectCursorRoute(200);
+    const refused = await request(paid);
+    expect(refused.status).toBe(400);
+    expect(refused.body).toContain('allowPaidModels is false');
+    expect(await readFile(calls, 'utf8')).toBe('');
+
+    await writeFile(configPath, JSON.stringify(base));
+    expect((await expectCursorRoute(400)).body).toContain('Test hint for cursor.');
+    await writeFile(configPath, JSON.stringify({ ...base, providers: { cursor: {} } }));
+    await expectCursorRoute(200);
+    const answer = await request(paid);
+    expect(answer.status, answer.body).toBe(200);
+    expect(answer.body).toContain('fake reply');
+    expect(await readFile(calls, 'utf8')).toBe(`${paid}\n`);
+    const health = await fetch(`http://${HOST}:${port}/__subswitch/health`, { signal: AbortSignal.timeout(2000) });
+    expect(await health.json()).toMatchObject({ pid: relay?.pid });
+  }, 30000);
+});

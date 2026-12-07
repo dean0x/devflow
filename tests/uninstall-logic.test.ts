@@ -14,9 +14,27 @@ import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '..
 import { createRequire } from 'module';
 import { PROJECT_PATHS, initGitRepo, pathWithFailingGit, trackInGit } from './decisions/curation-fixtures.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
-import { DEVFLOW_GITIGNORE_BLOCK, DEVFLOW_TRACKED_PATHS } from '../src/targets/claude-code/post-install.js';
+import { DEVFLOW_GITIGNORE_BLOCK, DEVFLOW_TRACKED_PATHS, DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 import { BACKUP_ROOT_NAME } from '../src/targets/claude-code/install-backup.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
+import { DOCTOR_MARKER_NAME, runDoctorJson } from '../src/core/doctor-json.js';
+import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { refreshProviderState } from '../src/core/provider-refresh.js';
+import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
+import { addProxyHooks } from '../src/cli/commands/proxy.js';
+import type { Settings } from '../src/targets/claude-code/hooks.js';
+import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
+
+vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
+  const paths = await importOriginal<typeof import('../src/targets/claude-code/claude-paths.js')>();
+  return { ...paths, getManagedSettingsPath: vi.fn(paths.getManagedSettingsPath) };
+});
+
+vi.mock('@clack/prompts', async importOriginal => ({
+  ...await importOriginal<typeof clack>(),
+  confirm: vi.fn<typeof clack.confirm>(),
+}));
 
 /** Plant `<skillsDir>/python/SKILL.md` with the bytes a release of devflow installed: a bare legacy folder that devflow made. */
 async function plantReleasedPython(skillsDir: string): Promise<void> {
@@ -2534,6 +2552,334 @@ describe('AC-26: dry-run and real selective uninstall agree on the retained set'
   });
 });
 
+describe('full uninstall with a routing check', () => {
+  const retry = 'A routing check is still running; run devflow uninstall again after it ends.';
+  const recovery = 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.';
+  const writerFiles = ['agent-models.json', 'proxy-routing.json', PROVIDER_STATE_FILE, DOCTOR_MARKER_NAME];
+  let home: string;
+  let devflowDir: string;
+  let claudeDir: string;
+  let agent: string;
+
+  beforeEach(async () => {
+    home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+    assertTempHome(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    devflowDir = path.join(home, '.devflow');
+    claudeDir = path.join(home, '.claude');
+    agent = path.join(claudeDir, 'agents', 'devflow', 'code.md');
+    await Promise.all([fs.mkdir(devflowDir), fs.mkdir(path.dirname(agent), { recursive: true })]);
+    await Promise.all([
+      ...writerFiles.slice(0, 3).map(name => fs.writeFile(path.join(devflowDir, name), '{}', { mode: 0o600 })),
+      fs.writeFile(path.join(devflowDir, 'hud.json'), '{}'),
+      fs.writeFile(path.join(devflowDir, 'tokenmeter.json'), '{}'),
+      fs.writeFile(agent, '# Test agent\n'),
+      writeProxyState(devflowDir, buildProxyState({ enabled: true, port: 4242, binPath: null, configPath: null, devflowVersion: 'test', nodePath: null, cliPath: null })),
+    ]);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  const run = (isTTY: boolean, confirm?: ConfirmPrompt) => runFullPhaseForScope({
+    scope: 'user', claudeDir, devflowDir, devflowScriptsDir: path.join(devflowDir, 'scripts'),
+    verbose: false, keepDocs: false, isTTY, confirm,
+  });
+
+  const liveMarker = () => fs.writeFile(path.join(devflowDir, DOCTOR_MARKER_NAME), JSON.stringify({
+    v: 1, token: 'a'.repeat(32), phase: 'running', ownerPid: process.pid, childPid: process.pid, at: Date.now(),
+  }), { mode: 0o600 });
+
+  it.each([false, true])('defers writer artifacts if the doctor is live (interactive: %s)', async isTTY => {
+    const warn = vi.spyOn(clack.log, 'warn');
+    const confirm = vi.fn(async () => true);
+    await liveMarker();
+    await run(isTTY, confirm);
+    await Promise.all([...writerFiles.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(warn.mock.calls.filter(([message]) => message === retry)).toHaveLength(1);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  const orphanedMarker = () => fs.writeFile(path.join(devflowDir, DOCTOR_MARKER_NAME), JSON.stringify({
+    v: 1, token: 'a'.repeat(32), phase: 'reserved', ownerPid: 987654321, childPid: null, at: 0,
+  }), { mode: 0o600 });
+
+  it.each([false, true])('defers an unknown check and gives manual recovery steps (after confirmation: %s)', async afterConfirm => {
+    const warn = vi.spyOn(clack.log, 'warn');
+    const settings = await seedProxySettings();
+    if (!afterConfirm) await orphanedMarker();
+    const confirm = vi.fn(async () => {
+      await orphanedMarker();
+      return true;
+    });
+
+    expect(await run(true, confirm)).toBe('deferred');
+    expect(confirm).toHaveBeenCalledTimes(afterConfirm ? 1 : 0);
+    expect(warn).toHaveBeenCalledWith(recovery);
+    await Promise.all([...writerFiles.map(name => fs.access(path.join(devflowDir, name))), fs.access(agent)]);
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8')).resolves.toBe(settings);
+    await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('rechecks doctor admission after confirmation and prevents a second doctor after reinstall', async () => {
+    await run(true, async () => {
+      const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, liveMarker);
+      expect(locked.ok).toBe(true);
+      return true;
+    });
+    await fs.access(path.join(devflowDir, 'hud.json'));
+    await writeProxyState(devflowDir, buildProxyState({ enabled: true, port: 4242, binPath: null, configPath: null, devflowVersion: 'test', nodePath: null, cliPath: null }));
+    const spawn = vi.fn();
+    expect(await refreshProviderState(devflowDir, {}, {
+      resolveBin: async () => ({ ok: true, value: { binPath: process.execPath, npxWarning: false } }),
+      runDoctor: (handle, input) => runDoctorJson(handle, input, { spawn }),
+    })).toBe('pending');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('preserves a concurrent writer lock and removes its artifacts on retry', async () => {
+    const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+      await run(false);
+      expect(handle.stillHeld()).toBe(true);
+      await fs.access(agent);
+      await fs.writeFile(path.join(devflowDir, PROVIDER_STATE_FILE), '{}');
+    });
+    expect(locked.ok).toBe(true);
+    const stale = path.join(devflowDir, `${PROXY_UPDATE_LOCK_NAME}.stale-1-${'b'.repeat(16)}`);
+    await fs.mkdir(stale);
+    await fs.writeFile(path.join(stale, 'holder'), `2147483647 ${'b'.repeat(32)}`, { mode: 0o600 });
+    await run(false);
+    for (const target of [stale, agent, ...writerFiles.map(name => path.join(devflowDir, name))]) {
+      await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+
+  async function seedProxySettings(): Promise<string> {
+    const settings: Settings = {
+      env: {
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:4242',
+        CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
+      },
+    };
+    addProxyHooks(settings, devflowDir);
+    const contents = JSON.stringify(settings, null, 2) + '\n';
+    await fs.writeFile(path.join(claudeDir, 'settings.json'), contents);
+    return contents;
+  }
+
+  async function runCommand(wipe: boolean, args: string[] = ['--scope', 'user']): Promise<number> {
+    const exitCode = process.exitCode;
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: wipe, configurable: true });
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(home);
+    const managedSettings = vi.mocked(getManagedSettingsPath).mockReturnValue(path.join(home, 'managed-settings.json'));
+    try {
+      (uninstallCommand as unknown as { _optionValues: Record<string, unknown> })._optionValues = {};
+      process.exitCode = 0;
+      await uninstallCommand.parseAsync(args, { from: 'user' });
+      return Number(process.exitCode);
+    } finally {
+      process.exitCode = exitCode;
+      managedSettings.mockReset();
+      cwd.mockRestore();
+      if (tty) Object.defineProperty(process.stdin, 'isTTY', tty);
+      else Reflect.deleteProperty(process.stdin, 'isTTY');
+    }
+  }
+
+  it.each([false, true])('defers routing settings and files for a live writer (full wipe: %s)', async wipe => {
+    const settings = await seedProxySettings();
+    const warn = vi.spyOn(clack.log, 'warn');
+    const release = Promise.withResolvers<void>();
+    const admitted = Promise.withResolvers<void>();
+    const startWriter = () => withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+      admitted.resolve();
+      await release.promise;
+      return handle.stillHeld();
+    });
+    let writer = wipe ? undefined : startWriter();
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async () => {
+      writer = startWriter();
+      await admitted.promise;
+      return true;
+    });
+    try {
+      if (!wipe) await admitted.promise;
+      expect(await runCommand(wipe)).toBe(1);
+    } finally {
+      release.resolve();
+      await expect(writer).resolves.toEqual({ ok: true, value: true });
+    }
+
+    expect(warn.mock.calls.filter(([message]) => message === retry)).toHaveLength(1);
+    expect(confirm).toHaveBeenCalledTimes(wipe ? 1 : 0);
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8')).resolves.toBe(settings);
+    for (const name of [...writerFiles.slice(0, 3), 'proxy.json', 'hud.json']) {
+      await expect(fs.access(path.join(devflowDir, name))).resolves.toBeUndefined();
+    }
+    await expect(fs.readFile(agent, 'utf-8')).resolves.toBe('# Test agent\n');
+    await expect(fs.access(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([false, true])('keeps the managed port and releases the lock after a settings write fails (full wipe: %s)', async wipe => {
+    const settings = await seedProxySettings();
+    vi.mocked(clack.confirm).mockReset().mockResolvedValue(true);
+    const rename = fs.rename.bind(fs);
+    const failure = vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+      if (target === path.join(claudeDir, 'settings.json')) throw Object.assign(new Error(), { code: 'ENOENT' });
+      return rename(source, target);
+    });
+    expect(await runCommand(wipe)).toBe(1);
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8')).resolves.toBe(settings);
+    await fs.access(path.join(devflowDir, 'proxy.json'));
+    await fs.access(agent);
+    await expect(fs.access(path.join(devflowDir, PROXY_UPDATE_LOCK_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    failure.mockRestore();
+    expect(await runCommand(wipe)).toBe(0);
+    expect(JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'))).toEqual({});
+  });
+
+  it('keeps all artifacts when the lock record cannot be verified', async () => {
+    const lockDir = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+    await fs.mkdir(lockDir, { mode: 0o700 });
+    await fs.writeFile(path.join(lockDir, 'holder'), 'unverified', { mode: 0o600 });
+    const error = vi.spyOn(clack.log, 'error');
+    expect(await runCommand(false)).toBe(1);
+    expect(error).toHaveBeenCalledWith('Devflow cannot verify the update lock. No change was made.');
+    await fs.access(path.join(devflowDir, 'tokenmeter.json'));
+    await fs.access(agent);
+  });
+
+  it('finds a deferred proxy on retry when no agent directory remains', async () => {
+    await fs.rm(path.dirname(agent), { recursive: true });
+    await seedProxySettings();
+    expect(await runCommand(false, [])).toBe(0);
+    expect(JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'))).toEqual({});
+    await expect(fs.access(path.join(devflowDir, 'proxy.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([false, true])('rechecks user settings after the deny-list prompt (reinstall: %s)', async reinstall => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const original = { permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } };
+    await fs.writeFile(settingsPath, JSON.stringify(original));
+    const updated = { ...original, model: 'opus' };
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (message.startsWith('Remove entire')) return false;
+      if (message.startsWith('Remove Devflow security deny list') && reinstall) {
+        const write = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async () => {
+          const settings: Settings = { ...updated };
+          addProxyHooks(settings, devflowDir);
+          await fs.writeFile(settingsPath, JSON.stringify(settings));
+        });
+        expect(write.ok).toBe(true);
+      }
+      return true;
+    });
+    expect(await runCommand(true)).toBe(0);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Remove Devflow security deny list') }));
+    const settings = JSON.parse(await fs.readFile(settingsPath, 'utf-8'));
+    if (reinstall) expect(settings).toMatchObject({ ...updated, hooks: expect.any(Object) });
+    else expect(settings).toEqual({});
+    await expect(fs.access(path.join(devflowDir, PROXY_UPDATE_LOCK_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([
+    [false, 'Could not confirm the change. The user deny list stays in place.'],
+    [true, `The user deny list stays in place. ${recovery}`],
+  ] as const)('keeps the deny list if the check cannot be cleared during its removal prompt (unknown: %s)', async (unknown, warning) => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const settings = JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } });
+    await fs.writeFile(settingsPath, settings);
+    const warn = vi.spyOn(clack.log, 'warn');
+    let preview: string | undefined;
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (!message.startsWith('Remove Devflow security deny list')) return false;
+      preview = await fs.readFile(settingsPath, 'utf-8');
+      await (unknown ? orphanedMarker() : liveMarker());
+      return true;
+    });
+
+    expect(await runCommand(true)).toBe(0);
+
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Remove Devflow security deny list') }));
+    expect(warn).toHaveBeenCalledWith(warning);
+    await expect(fs.readFile(settingsPath, 'utf-8')).resolves.toBe(preview);
+    await fs.access(path.join(devflowDir, DOCTOR_MARKER_NAME));
+  });
+
+  it('removes the deny list under the update lock and leaves no Devflow root after a full wipe', async () => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const holderPath = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME, 'holder');
+    await fs.writeFile(settingsPath, JSON.stringify({ model: 'opus', permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }));
+    const rename = fs.rename.bind(fs);
+    const holders: Array<string | null> = [];
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (message.startsWith('Remove entire')) return true;
+      if (!message.startsWith('Remove Devflow security deny list')) return false;
+      await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
+      vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+        if (target === settingsPath) holders.push(await fs.readFile(holderPath, 'utf-8').catch(() => null));
+        await rename(source, target);
+      });
+      return true;
+    });
+
+    expect(await runCommand(true)).toBe(0);
+
+    expect(confirm).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: expect.stringContaining(`Remove entire ${devflowDir}?`) }));
+    expect(confirm).toHaveBeenNthCalledWith(2, expect.objectContaining({ message: expect.stringContaining('Remove Devflow security deny list') }));
+    expect(holders).toEqual([expect.stringMatching(new RegExp(`^${process.pid} `))]);
+    expect(JSON.parse(await fs.readFile(settingsPath, 'utf-8'))).toEqual({ model: 'opus' });
+    await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([false, true])('removes routing settings under the update lock (full wipe: %s)', async wipe => {
+    await seedProxySettings();
+    const lockDir = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+    const confirm = vi.mocked(clack.confirm).mockReset().mockImplementation(async () => {
+      await expect(fs.access(lockDir)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(fs.access(path.join(devflowDir, PROVIDER_STATE_FILE))).resolves.toBeUndefined();
+      return true;
+    });
+    const rename = fs.rename.bind(fs);
+    const holders: Array<string | null> = [];
+    vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+      if (target === path.join(claudeDir, 'settings.json')) {
+        holders.push(await fs.readFile(path.join(lockDir, 'holder'), 'utf-8').catch(() => null));
+      }
+      await rename(source, target);
+    });
+
+    const rm = fs.rm.bind(fs);
+    const reinstall = vi.fn();
+    vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (target === path.join(devflowDir, 'tokenmeter.json')) {
+        reinstall(await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => 'reinstall'));
+      }
+      return rm(target, options);
+    });
+
+    expect(await runCommand(wipe)).toBe(0);
+
+    expect(reinstall).toHaveBeenCalledExactlyOnceWith({ ok: false, error: 'busy' });
+    expect(confirm).toHaveBeenCalledTimes(wipe ? 1 : 0);
+    expect(holders).toEqual([expect.stringMatching(new RegExp(`^${process.pid} `))]);
+    const settings: unknown = JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'));
+    expect(settings).toEqual({});
+    for (const target of [lockDir, agent, ...writerFiles.map(name => path.join(devflowDir, name))]) {
+      await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    if (wipe) await expect(fs.access(devflowDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    else await expect(fs.access(path.join(devflowDir, 'hud.json'))).resolves.toBeUndefined();
+  });
+});
+
 describe('runFullPhaseForScope (A8)', () => {
   let claudeDir: string;
   let devflowDir: string;
@@ -3130,16 +3476,12 @@ describe('F5: foreign hook survives runCleanupPhase — static code guard', () =
 });
 
 // ---------------------------------------------------------------------------
-// F6: proxy port read-after-delete static guard
-//
-// runCleanupPhase called readProxyState inside the settings-cleanup loop, but
-// proxy.json is removed by removeDevFlowInstallArtifacts (called inside
-// runFullPhaseForScope, which precedes runCleanupPhase). After the fix, the
-// managed port is captured before artifact removal and threaded via opts.
+// The full phase uses the managed port before it removes proxy.json.
+// The later cleanup phase has no authority to infer the port from a missing file.
 // ---------------------------------------------------------------------------
 
 describe('F6: proxy port captured before artifact removal — static code guard', () => {
-  it('F6: runCleanupPhase body does not call readProxyState (port pre-captured in opts)', async () => {
+  it('F6: the cleanup phase does not read the managed port after artifact removal', async () => {
     const src = await fs.readFile(
       new URL('../src/cli/commands/uninstall.ts', import.meta.url),
       'utf-8',
@@ -3150,8 +3492,6 @@ describe('F6: proxy port captured before artifact removal — static code guard'
     expect(end, 'uninstallCommand not found in source').toBeGreaterThan(start);
 
     const body = src.slice(start, end);
-    // After the fix, the port is threaded in via opts (pre-captured before proxy.json
-    // deletion) rather than re-read inside the function where proxy.json is already gone.
     expect(body, 'runCleanupPhase must not re-read proxy.json (it is deleted before this phase runs)').not.toContain('readProxyState(');
   });
 });

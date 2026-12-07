@@ -37,12 +37,20 @@ export function atomicTempPath(filePath: string): string {
  * @param data - UTF-8 encoded content to write.
  * @param mode - A number sets the temp file's initial mode, subject to umask.
  *   An existing target's mode wins unless `{ exactMode }` sets the mode before rename.
+ * @param canCommit - Optional synchronous guard. False discards the temp file and leaves the target unchanged.
  */
+export function writeFileAtomicExclusive(
+  filePath: string, data: string, mode?: number | { readonly exactMode: number },
+): Promise<void>;
+export function writeFileAtomicExclusive(
+  filePath: string, data: string, mode: { readonly exactMode: number }, canCommit: () => boolean,
+): Promise<boolean>;
 export async function writeFileAtomicExclusive(
   filePath: string,
   data: string,
   mode?: number | { readonly exactMode: number },
-): Promise<void> {
+  canCommit?: () => boolean,
+): Promise<boolean | void> {
   const createMode = typeof mode === 'object' ? mode.exactMode : mode;
   // PID-scope the tmp name so concurrent writers from different processes
   // (e.g., two Claude Code sessions) never collide on the same .tmp path.
@@ -74,7 +82,12 @@ export async function writeFileAtomicExclusive(
         // Keep the temp file's initial mode if mode preservation fails.
       }
     }
+    if (canCommit !== undefined && !canCommit()) {
+      await fs.unlink(tmp);
+      return false;
+    }
     await fs.rename(tmp, filePath);
+    if (canCommit !== undefined) return true;
   } catch (err) {
     try { await fs.unlink(tmp); } catch { /* Preserve the original error. */ }
     throw err;

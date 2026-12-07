@@ -95,7 +95,7 @@ devflow_log_dir() {
   local dir="$HOME/.devflow/logs/$slug"
   local created=0
   [ -d "$dir" ] || created=1
-  mkdir -p "$dir"
+  (umask 077 && mkdir -p "$dir")
   chmod 700 "$dir"
   if [ "$created" = 1 ]; then _df_prune_log_dirs "$HOME/.devflow/logs" "$dir" || true; fi
   _LOG_DIR_CACHED="$dir"

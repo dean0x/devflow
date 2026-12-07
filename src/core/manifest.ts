@@ -413,7 +413,7 @@ export async function readManifest(
  * partial writes. Applies D34 atomic-write semantics across all manifest updates.
  */
 export async function writeManifest(devflowDir: string, data: ManifestData): Promise<void> {
-  await fs.mkdir(devflowDir, { recursive: true });
+  await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
   const manifestPath = path.join(devflowDir, 'manifest.json');
   // D-MANIFEST-SCOPE-PINNED: every write records 'user', whatever the caller holds.
   // The manifest mirror (#529): the pre-rename key `learning` is written equal to

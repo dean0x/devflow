@@ -64,7 +64,7 @@ export function persistSessionCost(
   try {
     const { sessionsDir } = getCostFilePaths();
     if (!sessionsDirCreated) {
-      fs.mkdirSync(sessionsDir, { recursive: true });
+      fs.mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
       sessionsDirCreated = true;
     }
 

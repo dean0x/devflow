@@ -35,7 +35,10 @@ import {
 } from '../src/core/tracker.js';
 import { parsePluginSelection } from '../src/core/plugins.js';
 import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
-import { ROOT, testBackups } from './helpers.js';
+import { ROOT, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { spawnSync } from 'node:child_process';
+import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
+import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import {
   installManagedSettings,
@@ -61,6 +64,29 @@ import type { RunMigrationsResult } from '../src/core/migrations.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { convergeAmbientHooks } from '../src/cli/commands/ambient.js';
 import { sweepLegacySkillFolders } from '../src/targets/claude-code/legacy-sweep.js';
+
+it('init --reset removes the snapshot and preserves a live doctor', async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX));
+  assertTempHome(home);
+  const dir = path.join(home, '.devflow');
+  const marker = path.join(dir, DOCTOR_MARKER_NAME);
+  const state = path.join(dir, PROVIDER_STATE_FILE);
+  const record = JSON.stringify({
+    v: 1, token: 'a'.repeat(32), phase: 'running', ownerPid: process.pid, childPid: process.pid, at: Date.now(),
+  });
+  try {
+    await Promise.all([fs.mkdir(dir), fs.mkdir(path.join(home, '.claude'))]);
+    await Promise.all([fs.writeFile(marker, record, { mode: 0o600 }), fs.writeFile(state, '{}')]);
+    const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--reset', '--recommended',
+      '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    await expect(fs.access(state)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fs.readFile(marker, 'utf8')).toBe(record);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
 
 describe('parsePluginSelection', () => {
   it('parses comma-separated plugin names', () => {

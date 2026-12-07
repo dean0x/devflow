@@ -97,7 +97,7 @@ function dependencyPin(): string | null {
 
 const RETIRED_FILES = ['src/hud/codex-usage.ts', 'tests/hud-codex-usage.test.ts'];
 const tokenmeterTests = [
-  'tests/hud-components.test.ts', 'tests/hud-installed-layout.test.ts', 'tests/hud-render.test.ts',
+  'tests/hud-components.test.ts', 'tests/hud-installed-layout.test.ts', 'tests/hud-providers.test.ts', 'tests/hud-render.test.ts',
   'tests/hud-tokenmeter.test.ts', 'tests/installer/charter-render-wiring.test.ts', 'tests/packaging.test.ts',
   'tests/tokenmeter-bin.test.ts', 'tests/tokenmeter-contract.test.ts', 'tests/uninstall-logic.test.ts',
   'tests/guards/hud-usage-source.test.ts',
@@ -136,7 +136,7 @@ describe('HUD Codex usage source', () => {
   });
 
   it('names no relay package in the current docs or the new HUD sources', () => {
-    expectClean([...codexDocs(), currentChangelog(), ...newHudSources()], matches(RELAY_NAME));
+    expectClean([...codexDocs(), currentChangelog(), ...hudSources(), ...newHudSources()], matches(RELAY_NAME));
   });
 
   it('does not claim the HUD makes no network call', () => {

@@ -48,7 +48,7 @@ devflow_debug_init() {
   fi
   # Phase 1: global fallback log (before CWD is known)
   local global_log_dir="$HOME/.devflow/logs"
-  mkdir -p "$global_log_dir" 2>/dev/null || true
+  (umask 077 && mkdir -p "$global_log_dir") 2>/dev/null || true
   chmod 700 "$global_log_dir" 2>/dev/null || true
   _DEVFLOW_DBG_LOG="$global_log_dir/.hook-debug.log"
   # Size guard: if log exceeds 5MB, keep the tail 2.5MB to prevent unbounded growth.

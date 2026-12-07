@@ -16,7 +16,10 @@
  *  - RUNTIME_VERSION_RE: path-traversal and length-limit rejection (AC-S4)
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as proxyState from '../src/core/proxy-state.js';
+import { getPackageRoot } from '../src/core/paths.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -26,6 +29,7 @@ import {
   readProxyState,
   writeProxyState,
   buildRoutingConfigJson,
+  writeRoutingConfig,
   buildProxyState,
   proxyJsonExists,
   DEFAULT_PROXY_PORT,
@@ -44,6 +48,89 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('writeRoutingConfig', () => {
+  const port = 5021;
+  const file = () => path.join(tmpDir, 'proxy-routing.json');
+
+  function update() {
+    return withProxyUpdateLock(tmpDir, { wait: 'none' }, (handle) => writeRoutingConfig(handle, tmpDir, port));
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('creates only the user routing config in mode 0600 and skips an identical rewrite', async () => {
+    expect(await update()).toEqual({ ok: true, value: { ok: true, value: { configPath: file(), changed: true } } });
+    const first = await fs.stat(file());
+    expect(first.mode & 0o777).toBe(0o600);
+    expect(await fs.readFile(file(), 'utf8')).toBe(buildRoutingConfigJson(port));
+    expect(await update()).toMatchObject({ ok: true, value: { ok: true, value: { changed: false } } });
+    expect(await fs.stat(file())).toMatchObject({ dev: first.dev, ino: first.ino, mtimeMs: first.mtimeMs });
+    expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it.each(['{', '[]', 'null', '5', Buffer.from([0x7b, 0xff, 0x7d])])('keeps invalid config bytes %j', async (input) => {
+    await fs.writeFile(file(), input);
+    expect(await update()).toEqual({ ok: true, value: { ok: false, error: 'invalid-config' } });
+    expect(await fs.readFile(file())).toEqual(Buffer.from(input));
+  });
+
+  it('does not replace an unreadable non-file', async () => {
+    await fs.mkdir(file());
+    expect(await update()).toEqual({ ok: true, value: { ok: false, error: 'unreadable-config' } });
+    expect((await fs.lstat(file())).isDirectory()).toBe(true);
+  });
+
+  it.each(['dangling', 'change', 'no change'])('keeps the link and target (%s)', async (state) => {
+    const target = path.join(tmpDir, 'target');
+    const bytes = buildRoutingConfigJson(state === 'no change' ? port : port + 1);
+    if (state !== 'dangling') await fs.writeFile(target, bytes);
+    await fs.symlink(target, file());
+    const expected = state === 'no change'
+      ? { ok: true, value: { configPath: file(), changed: false } } : { ok: false, error: 'linked-config' };
+    expect(await update()).toEqual({ ok: true, value: expected });
+    expect(await fs.readlink(file())).toBe(target);
+    if (state === 'dangling') await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    else expect(await fs.readFile(target, 'utf8')).toBe(bytes);
+  });
+
+  it.each(['replace', 'edit'])('refuses to write if the live entry changes (%s)', async (action) => {
+    const initial = buildRoutingConfigJson(port + 1);
+    const replacement = action === 'replace' ? initial : '{"port":6200}';
+    const incoming = path.join(tmpDir, 'incoming');
+    await fs.writeFile(file(), initial);
+    await fs.writeFile(incoming, replacement);
+    const chmod = fs.chmod;
+    vi.spyOn(fs, 'chmod').mockImplementationOnce(async (target, mode) => {
+      await chmod(target, mode);
+      if (action === 'replace') await fs.rename(incoming, file());
+      else await fs.writeFile(file(), replacement);
+    });
+    expect(await update()).toEqual({ ok: true, value: { ok: false, error: 'live-changed' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(replacement);
+    expect((await fs.readdir(tmpDir)).filter((name) => name.includes('.tmp.'))).toEqual([]);
+  });
+
+  it('keeps the fallback and hint member bytes during full setup', async () => {
+    const fallback = String.raw`"authFallbacks": { "kimi-k2" : "sonnet" }`;
+    const hints = String.raw`"hints": { "notEnabled" : "A comma, a } and a quote \"." }`;
+    await fs.writeFile(file(), `{ "port":5000, ${fallback}, ${hints}, "providers":{"kimi":{}} }`);
+    expect(await update()).toMatchObject({ ok: true, value: { ok: true, value: { changed: true } } });
+    const output = await fs.readFile(file(), 'utf8');
+    expect(output).toContain(fallback);
+    expect(output).toContain(hints);
+    expect(JSON.parse(output)).toMatchObject({ port, providers: { kimi: {} } });
+  });
+
+  it('refuses to use a handle acquired for another directory', async () => {
+    const project = path.join(tmpDir, 'project');
+    await fs.mkdir(project);
+    const result = await withProxyUpdateLock(tmpDir, { wait: 'none' }, (handle) =>
+      writeRoutingConfig(handle, project, port));
+    expect(result).toEqual({ ok: true, value: { ok: false, error: 'lock-lost' } });
+    expect(await fs.readdir(project)).toEqual([]);
+  });
 });
 
 describe('proxy URL classification', () => {
@@ -154,15 +241,17 @@ describe('readRoutingProviders', () => {
     });
   });
 
-  it.each([{}, { allowPaidModels: false }, { allowPaidModels: 'true' }])(
-    'enables Cursor without paid access for %j', async (cursor) => {
-      await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor } }));
+  it.each([
+    [{}, true],
+    [{ allowPaidModels: false }, false],
+    [{ allowPaidModels: 'true' }, true],
+  ] as const)('disallows paid Cursor models only for an explicit false (%j)', async (cursor, allowed) => {
+    await fs.writeFile(routingConfig(), JSON.stringify({ providers: { cursor } }));
 
-      expect(await readRoutingProviders(tmpDir)).toStrictEqual({
-        enabled: new Set(['codex', 'cursor']), cursorAllowsPaid: false,
-      });
-    },
-  );
+    expect(await readRoutingProviders(tmpDir)).toStrictEqual({
+      enabled: new Set(['codex', 'cursor']), cursorAllowsPaid: allowed,
+    });
+  });
 
   it.each([
     ['malformed JSON', '{"providers":{"cursor":{"allowPaidModels":true}}'],
@@ -188,7 +277,42 @@ describe('readRoutingProviders', () => {
 // writeProxyState → readProxyState round-trip (TEST-2)
 // ---------------------------------------------------------------------------
 
+describe('recordTrustedEntries', () => {
+  const nodePath = '/trusted/node';
+  const cliPath = path.join(getPackageRoot(), 'dist', 'cli.js');
+  const entry = path.join(path.dirname(cliPath), 'provider-session-start.js');
+
+  it.each(['accepted', 'outside', 'sidecar link', 'writable ancestor', 'wrong owner', 'absent node'])(
+    'records both paths or neither for %s', (kind) => {
+      const selectedCli = kind === 'outside' ? '/other/dist/cli.js' : cliPath;
+      const realpath = (file: string) => {
+        if (file === '/node-alias' && kind === 'absent node') throw new Error('missing');
+        if (file === '/node-alias') return nodePath;
+        return file === '/cli-alias' ? selectedCli : file;
+      };
+      const lstat = (file: string) => ({
+        uid: kind === 'wrong owner' && file === nodePath ? 987654321 : 0,
+        mode: kind === 'writable ancestor' && file === '/trusted' ? 0o775 : 0o755,
+        isFile: () => file === nodePath || file === selectedCli || (file === entry && kind !== 'sidecar link'),
+        isDirectory: () => file !== nodePath && file !== selectedCli && file !== entry,
+      });
+      expect(proxyState.recordTrustedEntries({ node: '/node-alias', cli: '/cli-alias', realpath, lstat }))
+        .toEqual(kind === 'accepted' ? { nodePath, cliPath } : { nodePath: null, cliPath: null });
+    },
+  );
+});
+
 describe('writeProxyState → readProxyState round-trip', () => {
+  it('stores the recorded entries with private mode, also when replacing an old state', async () => {
+    const file = path.join(tmpDir, 'proxy.json');
+    await fs.writeFile(file, '{}', { mode: 0o644 });
+    const entries = { nodePath: '/trusted/node', cliPath: '/trusted/dist/cli.js' };
+    await writeProxyState(tmpDir, buildProxyState({
+      enabled: true, port: 9090, binPath: null, configPath: null, devflowVersion: null, ...entries,
+    }));
+    expect(await readProxyState(tmpDir)).toMatchObject({ ok: true, value: entries });
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+  });
   it('preserves port, binPath, and configPath through a write-read cycle', async () => {
     const written = buildProxyState({
       enabled: true,
@@ -196,6 +320,7 @@ describe('writeProxyState → readProxyState round-trip', () => {
       binPath: '/usr/local/lib/node_modules/subswitch/dist/cli.js',
       configPath: `${tmpDir}/proxy-routing.json`,
       devflowVersion: '2.1.0',
+      nodePath: null, cliPath: null,
     });
 
     const writeResult = await writeProxyState(tmpDir, written);
@@ -222,6 +347,7 @@ describe('writeProxyState → readProxyState round-trip', () => {
       binPath: null,
       configPath: null,
       devflowVersion: null,
+      nodePath: null, cliPath: null,
     });
 
     await writeProxyState(tmpDir, written);
@@ -508,6 +634,7 @@ describe('buildRoutingConfigJson — existing config preservation', () => {
       configVersion: 2,
       accessProfiles: {},
       routes: {},
+      modelRedirects: {},
       codexIngress: { enabled: true, claude: { enabled: true } },
     });
 
@@ -580,6 +707,7 @@ describe('AC-C5 — proxy.json with legacy models field', () => {
       binPath: readResult.value.binPath,
       configPath: readResult.value.configPath,
       devflowVersion: readResult.value.devflowVersion,
+      nodePath: null, cliPath: null,
     });
     await writeProxyState(tmpDir, newState);
 
@@ -632,7 +760,10 @@ describe('proxyJsonExists — FIX 2 (issue #313)', () => {
   });
 
   it('returns true for a full proxy.json written by writeProxyState', async () => {
-    const state = buildProxyState(DEFAULT_PROXY_PORT, '/path/relay.js', '/path/config.json', '0.2.0');
+    const state = buildProxyState({
+      enabled: true, port: DEFAULT_PROXY_PORT, binPath: '/path/relay.js', configPath: '/path/config.json',
+      devflowVersion: '0.2.0', nodePath: null, cliPath: null,
+    });
     await writeProxyState(tmpDir, state);
     const result = await proxyJsonExists(tmpDir);
     expect(result).toBe(true);

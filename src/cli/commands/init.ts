@@ -48,7 +48,11 @@ import { addCaptureHooks, removeCaptureHooks } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
-import { readProxyState, writeProxyState, buildProxyState, buildRoutingConfigJson, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
+import { PROXY_LOCK_WAIT_MS, proxyUpdateLockMessage, withProxyUpdateLock } from '../../core/proxy-update-lock.js';
+import { DOCTOR_POLL_DEADLINE_MS } from '../../core/doctor-json.js';
+import { cleanupProviderState } from '../../core/provider-refresh.js';
+import { logProxyDiagnostic } from '../../core/proxy-log.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
@@ -993,6 +997,9 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Allow the one routing check in refreshLocked, plus the normal lock wait for setup and state writes. */
+const INIT_PROXY_LOCK_WAIT_MS = DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_WAIT_MS;
+
 export const initCommand = new Command('init')
   .description('Initialize Devflow for Claude Code')
   .addOption(new Option('--scope <type>', 'Retired: Devflow installs machine-wide only').hideHelp())
@@ -1167,7 +1174,7 @@ export const initCommand = new Command('init')
     // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
     let existingManifest: ManifestData | null = null;
     try {
-      existingManifest = await readManifest(devflowDir, { onWarning: (message) => p.log.warn(message) });
+      existingManifest = await readManifest(devflowDir, { heal: false, onWarning: (message) => p.log.warn(message) });
     } catch { /* unreadable manifest — seeded as a fresh install */ }
     // The stored machine gate level, and where it was found. readManifest() reads a manifest it
     // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
@@ -1420,6 +1427,7 @@ export const initCommand = new Command('init')
     // Fresh installs → false (FEATURE_DEFAULTS.proxy). Re-inits → prior manifest value.
     // --reset → false (resolveResetGatedInputs null-seeds the manifest).
     let proxyEnabled = seed.features.proxy;
+    let proxyChoice = options.proxy;
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1844,21 +1852,22 @@ export const initCommand = new Command('init')
         p.note(
           'Routes compatible agents through a local relay that forwards requests to\n' +
           'GPT models via your OpenAI/Codex subscription.\n\n' +
-          'Requires the Codex CLI signed in (`codex login`). Takes effect in new\n' +
-          'Claude Code sessions. Disable leaves a running relay alone until reboot.\n\n' +
+          'Sign in to each provider that you want to use (for example `codex login`). ' +
+          'Takes effect in new\nClaude Code sessions. Disable leaves a running relay alone until reboot.\n\n' +
           'GPT model assignments are preserved (dormant) while routing is off and\n' +
           're-activate when you re-enable routing. Use `devflow agents` to configure.',
           'External Model Routing',
         );
-        const proxyChoice = await p.confirm({
+        const answer = await p.confirm({
           message: 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?',
           initialValue: seed.features.proxy,
         });
-        if (p.isCancel(proxyChoice)) {
+        if (p.isCancel(answer)) {
           p.cancel('Installation cancelled.');
           process.exit(0);
         }
-        proxyEnabled = proxyChoice;
+        proxyChoice = answer;
+        proxyEnabled = answer;
       }
 
       // Compliance feature (after proxy, before flags — runs in both Advanced and re-init paths).
@@ -2422,233 +2431,6 @@ export const initCommand = new Command('init')
 
     await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
-    const settingsPath = path.join(claudeDir, 'settings.json');
-
-    // === Proxy preflight (when enabled) ===
-    // Runs before the settings mutation pass so that proxyEnabled reflects reality
-    // (preflight failure forces it off without aborting init).
-    //
-    // Read existing proxy state once to recover the remembered port.
-    // Init has no --port option; the remembered port from proxy.json always
-    // wins over DEFAULT_PROXY_PORT (matching proxy.ts enable semantics).
-    const priorProxyStateResult = await readProxyState(devflowDir);
-    const effectivePort = priorProxyStateResult.ok
-      ? priorProxyStateResult.value.port
-      : DEFAULT_PROXY_PORT;
-
-    if (proxyEnabled) {
-      const configPath = path.join(devflowDir, 'proxy-routing.json');
-      const logPath = path.join(devflowDir, 'logs', 'proxy.log');
-      const codexAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
-
-      // Write routing config (create logs dir non-fatally).
-      // Read existing config first so user-added anthropic/limits/logLevel/providers
-      // blocks are preserved; a missing file falls back cleanly inside buildRoutingConfigJson.
-      let routingConfigWritten = false;
-      try {
-        // SEC-2: mode 0o700 for the logs directory (applies to new dirs only).
-        await fs.mkdir(path.join(devflowDir, 'logs'), { recursive: true, mode: 0o700 });
-        let existingRoutingContent: string | undefined;
-        try { existingRoutingContent = await fs.readFile(configPath, 'utf-8'); } catch { /* absent — fine */ }
-        await fs.writeFile(configPath, buildRoutingConfigJson(effectivePort, existingRoutingContent), 'utf-8');
-        routingConfigWritten = true;
-      } catch (err) {
-        p.log.warn(
-          `External model routing: could not write routing config: ` +
-          `${err instanceof Error ? err.message : err}. Routing disabled for this init.`,
-        );
-        proxyEnabled = false;
-      }
-
-      if (routingConfigWritten) {
-        // Deliberate difference from runEnable: init swallows settings.json read errors
-        // (swallowSettingsReadError: true) because init creates settings.json itself
-        // and must tolerate an absent file; runEnable propagates read errors to the user.
-        const preflightResult = await runProxyPreflight(
-          effectivePort,
-          codexAuthPath,
-          configPath,
-          logPath,
-          buildRealPreflightDeps({
-            settingsPath,
-            onWarn: (msg) => p.log.warn(msg),
-            swallowSettingsReadError: true,
-          }),
-        );
-
-        if (!preflightResult.ok) {
-          p.log.warn(
-            `External model routing preflight failed: ${preflightResult.error}. ` +
-            'Routing disabled for this init — run `devflow proxy --enable` after signing in.',
-          );
-          proxyEnabled = false;
-          // Write proxy.json disabled so runtime authority converges with the
-          // failed preflight outcome. Without this write,
-          // proxy.json stays enabled:true from the prior run, causing
-          // reapplyAgentMapping to write GPT model IDs into agent frontmatter
-          // with no relay — a dormancy inversion.
-          if (priorProxyStateResult.ok && priorProxyStateResult.value.enabled) {
-            const disableResult = await writeProxyState(devflowDir, buildProxyState({
-              enabled: false,
-              port: priorProxyStateResult.value.port,
-              binPath: priorProxyStateResult.value.binPath,
-              configPath: priorProxyStateResult.value.configPath,
-              devflowVersion: priorProxyStateResult.value.devflowVersion,
-            }));
-            if (!disableResult.ok) {
-              p.log.warn(`Could not persist proxy disabled state: ${disableResult.error}.`);
-            }
-          }
-        } else {
-          // Write proxy.json enabled:true with freshly resolved binPath (heal path for upgrades)
-          const writeResult = await writeProxyState(devflowDir, buildProxyState({
-            enabled: true,
-            port: effectivePort,
-            binPath: preflightResult.value.binPath,
-            configPath,
-            devflowVersion: version,
-          }));
-          if (!writeResult.ok) {
-            p.log.warn(`Could not persist proxy state: ${writeResult.error}. Routing disabled for this init.`);
-            proxyEnabled = false;
-          }
-        }
-      }
-    } else {
-      // Proxy disabled at entry: if proxy.json exists and is enabled, mark it disabled.
-      // Runtime authority (proxy.json) must converge with proxyEnabled=false.
-      // Check the Result — write errors are surfaced rather than silently ignored
-      // (consistent with the enable branch above).
-      if (priorProxyStateResult.ok && priorProxyStateResult.value.enabled) {
-        const disableResult = await writeProxyState(devflowDir, buildProxyState({
-          enabled: false,
-          port: priorProxyStateResult.value.port,
-          binPath: priorProxyStateResult.value.binPath,
-          configPath: priorProxyStateResult.value.configPath,
-          devflowVersion: priorProxyStateResult.value.devflowVersion,
-        }));
-        if (!disableResult.ok) {
-          p.log.warn(`Could not persist proxy disabled state: ${disableResult.error}.`);
-        }
-      }
-    }
-
-    // Reapply agent model mapping after fresh file copy — installViaFileCopy writes shipped
-    // defaults; this converges them back to the user's saved model/effort assignments.
-    // MUST run AFTER the proxy preflight block above: preflight can force proxyEnabled=false
-    // on failure, and reapply's dormancy (GPT models materialize only while proxy enabled)
-    // depends on the FINAL proxyEnabled value — running earlier would leave GPT model lines
-    // in agent frontmatter after a preflight failure. Per-item failures are non-fatal. The links
-    // the walk met are printed below, through the install summary.
-    const agentMappingLinks = await reapplyAgentMappingForInit({ proxyEnabled, claudeDir, devflowDir, verbose });
-
-    // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
-    try {
-      let content = await fs.readFile(settingsPath, 'utf-8');
-      const original = content;
-
-      // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
-      content = await convergeAmbientHooks(content, ambientEnabled, devflowDir);
-
-      // Capture hooks — always-on (like the context hook below), remove-then-add for
-      // upgrade safety. Queue-append only (capture-prompt/capture-turn/capture-question);
-      // each script gates its own per-queue write on the machine-wide switch, so there
-      // is no CLI-level enable/disable toggle here. Runs before convergeMemoryHooks below
-      // so capture-turn lands before memory-worker in the Stop array, matching what
-      // `devflow memory --enable` produces (AC-C2). The Stop hooks still run in
-      // parallel; the memory worker tolerates a not-yet-appended turn.
-      const cleanedForCapture = removeCaptureHooks(content);
-      content = addCaptureHooks(cleanedForCapture, devflowDir);
-
-      // Memory hooks — Stop (memory-worker), SessionStart (session-start-memory),
-      // PreCompact — through the same transform `devflow memory --enable/--disable`
-      // uses (D-FEATURES-NARROW-ONLY). Curate agent (spawned via
-      // session-start-context directive) handles decision/pitfall detection.
-      // Knowledge is handled in-command via write-through (knowledge_writeback MDS partial).
-      content = convergeMemoryHooks(content, memoryEnabled, devflowDir);
-
-      // HUD statusLine
-      content = hudEnabled
-        ? addHudStatusLine(content, devflowDir)
-        : removeHudStatusLine(content);
-
-      // Context hook — always-on, remove-then-add for upgrade safety
-      const cleanedForContext = removeContextHook(content);
-      content = addContextHook(cleanedForContext, devflowDir);
-
-      // Legacy dream-worker hook cleanup — strip any stale spawn-dream-worker entry
-      // left in settings.json by a prior install (session-start-context now spawns
-      // the Curate agent via directive).
-      content = removeDreamHook(content);
-
-      // Strip Devflow-managed teammateMode ("auto"). User-set values (e.g. "tmux") are preserved.
-      content = stripDevflowTeammateModeFromJson(content);
-
-      // Claude Code flags — convergeFlagsIntoSettings is the single pipeline entry point
-      // (ARCH-H1): fold valued flags and view-mode from
-      // existing settings before strip, then strip all managed keys and apply the folded
-      // record. ownedRecord=existingManifest?.features.flags??null distinguishes keys
-      // devflow previously wrote (must not be overridden by fold) from keys newly adopted
-      // by resolveSeedFlags from registry defaults (may be overridden by fold to preserve
-      // user-set hand values — e.g., a hand-set concurrency of '8' survives upgrade).
-      {
-        const { settings: flaggedContent, record: foldedFlags } = convergeFlagsIntoSettings(
-          content,
-          enabledFlags,
-          {
-            viewModeExplicit,
-            ownedRecord: existingManifest?.features.flags ?? null,
-          },
-        );
-        content = flaggedContent;
-        enabledFlags = foldedFlags;
-      }
-
-      // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
-      // Parse Settings once for the hook mutation; env mutation stays in string space.
-      {
-        const parsedSettings = JSON.parse(content) as Settings;
-        const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
-        /** D-CODE-MODE-INIT-WARN: Use the converged flags and the proxy state after preflight. */
-        const warnings = initCodeModeWarnings({ proxyEnabled, record: enabledFlags, env });
-        for (const warning of warnings) p.log.warn(warning);
-
-        removeProxyHooks(parsedSettings);
-        if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
-        content = JSON.stringify(parsedSettings, null, 2) + '\n';
-      }
-      // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
-      // D-STRIP-1: only strip when proxy.json exists — evidence that Devflow previously
-      // wrote ANTHROPIC_BASE_URL. Without this gate, a fresh init on a machine where
-      // DEFAULT_PROXY_PORT (4141) happens to be a user's own gateway (LiteLLM etc.)
-      // would silently delete both their URL and the window-enforcement var.
-      // Invariant: proxy.json always reflects the final settled state after the
-      // preflight block above — all paths that force proxyEnabled=false also write
-      // proxy.json enabled:false, so managedPort == effectivePort.
-      if (await proxyJsonExists(devflowDir)) {
-        const proxyStateForStrip = await readProxyState(devflowDir);
-        const managedPort = proxyStateForStrip.ok ? proxyStateForStrip.value.port : DEFAULT_PROXY_PORT;
-        content = stripProxyEnv(content, managedPort);
-      }
-      if (proxyEnabled) content = applyProxyEnv(content, effectivePort);
-
-      if (content !== original) {
-        await writeSettingsFileAtomic(settingsPath, content);
-        if (verbose) {
-          if (ambientEnabled) p.log.success('Ambient mode hook installed');
-          p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
-          p.log.info(`HUD ${hudEnabled ? 'enabled' : 'disabled'}`);
-        }
-      }
-    } catch (err) {
-      // settings.json write failed — warn but do not abort. The manifest records the
-      // intended state; the user can re-run devflow init to retry the settings write.
-      p.log.warn(
-        `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
-        'Manifest records intended state; run devflow init again to retry.',
-      );
-    }
-
     // Write .devflow/config.json — facts about this repo. The machine switches for
     // memory/curation/knowledge are the manifest's; a hand-written `features`
     // object here only narrows them and is carried, never written
@@ -2794,7 +2576,254 @@ export const initCommand = new Command('init')
       }
     }
 
-    s.stop('Installation complete');
+    const settingsPath = path.join(claudeDir, 'settings.json');
+
+    // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
+    let waitedForProxyUpdate = false;
+    const proxyUpdate = await withProxyUpdateLock(devflowDir, {
+      wait: 'extended',
+      waitMs: INIT_PROXY_LOCK_WAIT_MS,
+      onBusy: () => {
+        s.stop('Waiting for a background check to finish');
+        waitedForProxyUpdate = true;
+      },
+    }, async (handle) => {
+      if (options.reset && cleanupProviderState(handle, devflowDir, 'reset') !== 'done') {
+        await logProxyDiagnostic(devflowDir, '[provider cleanup] Could not finish reset cleanup.');
+      }
+      const prior = await readProxyState(devflowDir);
+      // An explicit choice wins. An inherited choice must use the state at acquisition.
+      const currentManifest = await readManifest(devflowDir, { heal: false });
+      proxyEnabled = proxyChoice ?? (!options.reset && currentManifest?.features.proxy === true &&
+        prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
+      const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
+      const logPath = path.join(devflowDir, 'logs', 'proxy.log');
+      if (proxyEnabled) {
+        try {
+          await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 });
+        } catch {
+          p.log.warn('Cannot create the proxy log folder.');
+          proxyEnabled = false;
+        }
+      }
+      if (proxyEnabled) {
+        const routing = await writeRoutingConfig(handle, devflowDir, effectivePort);
+        if (!routing.ok) {
+          p.log.warn(routingConfigWriteMessage(routing.error));
+          proxyEnabled = false;
+        } else {
+          const { configPath } = routing.value;
+          // Init creates settings.json. Preflight tolerates an absent file on this path.
+          const preflight = await runProxyPreflight(
+            effectivePort,
+            buildRealPreflightDeps({ settingsPath, onWarn: (msg) => p.log.warn(msg), swallowSettingsReadError: true }),
+          );
+          if (!preflight.ok) {
+            p.log.warn(
+              `External model routing preflight failed: ${preflight.error}. ` +
+              'Routing is off for this init. Run `devflow proxy --enable` to retry.',
+            );
+            proxyEnabled = false;
+          } else {
+            if (!handle.stillHeld()) return null;
+            const writeResult = await writeProxyState(devflowDir, buildProxyState({
+              enabled: true, port: effectivePort, binPath: preflight.value.binPath, configPath, devflowVersion: version,
+              ...recordTrustedEntries(),
+            }));
+            if (!writeResult.ok) {
+              p.log.warn(`Could not persist proxy state: ${writeResult.error}. Routing disabled for this init.`);
+              proxyEnabled = false;
+            }
+          }
+        }
+      }
+
+      // A refused config or failed preflight must not leave a saved enabled flag behind.
+      if (!proxyEnabled && prior.ok && prior.value.enabled) {
+        if (!handle.stillHeld()) return null;
+        const disableResult = await writeProxyState(devflowDir, buildProxyState({ ...prior.value, enabled: false, nodePath: null, cliPath: null }));
+        if (!disableResult.ok) p.log.warn(`Could not persist proxy disabled state: ${disableResult.error}.`);
+      }
+
+      // The saved mapping can only restore a routed model after the proxy outcome is final.
+      if (!handle.stillHeld()) return null;
+      const agentMappingLinks = await reapplyAgentMappingForInit({ proxyEnabled, claudeDir, devflowDir, verbose });
+
+      // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
+      try {
+        let content = await fs.readFile(settingsPath, 'utf-8');
+        const original = content;
+
+        // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
+        content = await convergeAmbientHooks(content, ambientEnabled, devflowDir);
+
+        // Capture hooks — always-on (like the context hook below), remove-then-add for
+        // upgrade safety. Queue-append only (capture-prompt/capture-turn/capture-question);
+        // each script gates its own per-queue write on the machine-wide switch, so there
+        // is no CLI-level enable/disable toggle here. Runs before convergeMemoryHooks below
+        // so capture-turn lands before memory-worker in the Stop array, matching what
+        // `devflow memory --enable` produces (AC-C2). The Stop hooks still run in
+        // parallel; the memory worker tolerates a not-yet-appended turn.
+        const cleanedForCapture = removeCaptureHooks(content);
+        content = addCaptureHooks(cleanedForCapture, devflowDir);
+
+        // Memory hooks — Stop (memory-worker), SessionStart (session-start-memory),
+        // PreCompact — through the same transform `devflow memory --enable/--disable`
+        // uses (D-FEATURES-NARROW-ONLY). Curate agent (spawned via
+        // session-start-context directive) handles decision/pitfall detection.
+        // Knowledge is handled in-command via write-through (knowledge_writeback MDS partial).
+        content = convergeMemoryHooks(content, memoryEnabled, devflowDir);
+
+        // HUD statusLine
+        content = hudEnabled
+          ? addHudStatusLine(content, devflowDir)
+          : removeHudStatusLine(content);
+
+        // Context hook — always-on, remove-then-add for upgrade safety
+        const cleanedForContext = removeContextHook(content);
+        content = addContextHook(cleanedForContext, devflowDir);
+
+        // Legacy dream-worker hook cleanup — strip any stale spawn-dream-worker entry
+        // left in settings.json by a prior install (session-start-context now spawns
+        // the Curate agent via directive).
+        content = removeDreamHook(content);
+
+        // Strip Devflow-managed teammateMode ("auto"). User-set values (e.g. "tmux") are preserved.
+        content = stripDevflowTeammateModeFromJson(content);
+
+        // Claude Code flags — convergeFlagsIntoSettings is the single pipeline entry point
+        // (ARCH-H1): fold valued flags and view-mode from
+        // existing settings before strip, then strip all managed keys and apply the folded
+        // record. ownedRecord=existingManifest?.features.flags??null distinguishes keys
+        // devflow previously wrote (must not be overridden by fold) from keys newly adopted
+        // by resolveSeedFlags from registry defaults (may be overridden by fold to preserve
+        // user-set hand values — e.g., a hand-set concurrency of '8' survives upgrade).
+        {
+          const { settings: flaggedContent, record: foldedFlags } = convergeFlagsIntoSettings(
+            content,
+            enabledFlags,
+            {
+              viewModeExplicit,
+              ownedRecord: existingManifest?.features.flags ?? null,
+            },
+          );
+          content = flaggedContent;
+          enabledFlags = foldedFlags;
+        }
+
+        // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
+        // Parse Settings once for the hook mutation; env mutation stays in string space.
+        {
+          const parsedSettings = JSON.parse(content) as Settings;
+          const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
+          /** D-CODE-MODE-INIT-WARN: Use the converged flags and the proxy state after preflight. */
+          const warnings = initCodeModeWarnings({ proxyEnabled, record: enabledFlags, env });
+          for (const warning of warnings) p.log.warn(warning);
+
+          removeProxyHooks(parsedSettings);
+          if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
+          content = JSON.stringify(parsedSettings, null, 2) + '\n';
+        }
+        // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
+        // D-STRIP-1: only strip when proxy.json exists — evidence that Devflow previously
+        // wrote ANTHROPIC_BASE_URL. Without this gate, a fresh init on a machine where
+        // DEFAULT_PROXY_PORT (4141) happens to be a user's own gateway (LiteLLM etc.)
+        // would silently delete both their URL and the window-enforcement var.
+        if (await proxyJsonExists(devflowDir)) content = stripProxyEnv(content, effectivePort);
+        if (proxyEnabled) content = applyProxyEnv(content, effectivePort);
+
+        if (content !== original) {
+          if (!handle.stillHeld()) return null;
+          await writeSettingsFileAtomic(settingsPath, content);
+          if (verbose) {
+            if (ambientEnabled) p.log.success('Ambient mode hook installed');
+            p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
+            p.log.info(`HUD ${hudEnabled ? 'enabled' : 'disabled'}`);
+          }
+        }
+      } catch (err) {
+        // settings.json write failed — warn but do not abort. The manifest records the
+        // intended state; the user can re-run devflow init to retry the settings write.
+        p.log.warn(
+          `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
+          'Manifest records intended state; run devflow init again to retry.',
+        );
+      }
+      if (!handle.stillHeld()) return null;
+      // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
+      const now = new Date().toISOString();
+      const installRecord = installRecordFor(variantConverge.converged, switches);
+      const manifestData = {
+        version,
+        // Resolved above, before the install, because the skills install set is
+        // derived from it — one binding, so the manifest can never record a
+        // selection other than the one the assets were installed for.
+        plugins: effectivePluginNames,
+        scope: 'user' as const,
+        // Snapshot of known plugin names at this install — used by resolveSeedPlugins on next init
+        // to detect new non-optional plugins and auto-adopt them.
+        knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
+        features: {
+          ambient: ambientEnabled,
+          memory: memoryEnabled,
+          hud: hudEnabled,
+          knowledge: knowledgeEnabled,
+          curation: curationEnabled,
+          rules: rulesEnabled,
+          // FlagsRecord written directly — key-presence encodes "known".
+          // view-mode is encoded as flags['view-mode'] (the resolved final value).
+          flags: enabledFlags,
+          security: securityMode,
+          // Final resolved value — may be forced off by preflight failure.
+          proxy: proxyEnabled,
+          // Resolved behavior switch (D-BEHAVIOR-OPT-IN) — seeded from the prior manifest,
+          // overridden by --behavior/--no-behavior and the Advanced wizard. The rule file was
+          // converged above to match it.
+          behavior: behaviorEnabled,
+          // The tdd switch, carried from the prior manifest (on under --reset).
+          tdd: tddEnabled,
+          design: switches.design,
+          // Resolved compliance state — seeded from prior manifest, overridden by CLI flags
+          // and Advanced wizard selection. convergeComplianceArtifacts was called above.
+          // normalizeFrameworks: dedup + filter unknowns before persisting.
+          compliance: { enabled: complianceEnabled, frameworks: normalizeFrameworks(complianceFrameworks) },
+          // Resolved tracker selection. Already a validated TrackerProvider — it came
+          // through parseTrackerId (CLI), the typed wizard select, or the seed, which
+          // itself came through normalizeTrackerFeature on read.
+          tracker: { provider: trackerProvider, ...(trackerServers !== undefined ? { servers: trackerServers } : {}) },
+          // The machine gate level: --gate-level, the wizard answer, or the prior value raw
+          // (see where `gateDecision` is read above).
+          ...(gateDecision.level !== undefined ? { gateLevel: gateDecision.level } : {}),
+        },
+        installedAt: existingManifest?.installedAt ?? now,
+        updatedAt: now,
+        // The install record, written only after a converge that finished clean (AC-29): an
+        // unclean one leaves the field out, which reads as unknown and names `devflow init`.
+        ...(installRecord !== null ? { installedVariants: installRecord } : {}),
+      };
+      // ── Manifest write + tracker selection lifecycle (the ONE call site) ──────
+      // persistManifestThenConvergeTracker owns the ordering invariant: the
+      // tracker file-lifecycle owners in src/core/tracker.ts converge only against
+      // a provider the manifest actually persisted (D-TRACKER-CONVERGE).
+      const trackerLifecycle = await persistManifestThenConvergeTracker({
+        devflowDir,
+        claudeDir,
+        manifestData,
+        io: buildTrackerLifecycleIO(),
+      });
+      return { agentMappingLinks, trackerLifecycle, installRecord };
+    });
+    if (!proxyUpdate.ok || proxyUpdate.value === null) {
+      if (!waitedForProxyUpdate) s.stop('');
+      const reason = proxyUpdate.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(proxyUpdate.error, 'init');
+      p.log.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
+      process.exitCode = 1;
+      return;
+    }
+    const { agentMappingLinks, trackerLifecycle, installRecord } = proxyUpdate.value;
+
+    if (waitedForProxyUpdate) p.log.success('Installation complete');
+    else s.stop('Installation complete');
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {
@@ -2903,67 +2932,6 @@ export const initCommand = new Command('init')
       p.log.info(`Deduplication: ${agentsMap.size} unique agents (from ${totalAgentDeclarations} declarations)`);
     }
 
-    // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
-    const now = new Date().toISOString();
-    const installRecord = installRecordFor(variantConverge.converged, switches);
-    const manifestData = {
-      version,
-      // Resolved above, before the install, because the skills install set is
-      // derived from it — one binding, so the manifest can never record a
-      // selection other than the one the assets were installed for.
-      plugins: effectivePluginNames,
-      scope: 'user' as const,
-      // Snapshot of known plugin names at this install — used by resolveSeedPlugins on next init
-      // to detect new non-optional plugins and auto-adopt them.
-      knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
-      features: {
-        ambient: ambientEnabled,
-        memory: memoryEnabled,
-        hud: hudEnabled,
-        knowledge: knowledgeEnabled,
-        curation: curationEnabled,
-        rules: rulesEnabled,
-        // FlagsRecord written directly — key-presence encodes "known".
-        // view-mode is encoded as flags['view-mode'] (the resolved final value).
-        flags: enabledFlags,
-        security: securityMode,
-        // Final resolved value — may be forced off by preflight failure.
-        proxy: proxyEnabled,
-        // Resolved behavior switch (D-BEHAVIOR-OPT-IN) — seeded from the prior manifest,
-        // overridden by --behavior/--no-behavior and the Advanced wizard. The rule file was
-        // converged above to match it.
-        behavior: behaviorEnabled,
-        // The tdd switch, carried from the prior manifest (on under --reset).
-        tdd: tddEnabled,
-        design: switches.design,
-        // Resolved compliance state — seeded from prior manifest, overridden by CLI flags
-        // and Advanced wizard selection. convergeComplianceArtifacts was called above.
-        // normalizeFrameworks: dedup + filter unknowns before persisting.
-        compliance: { enabled: complianceEnabled, frameworks: normalizeFrameworks(complianceFrameworks) },
-        // Resolved tracker selection. Already a validated TrackerProvider — it came
-        // through parseTrackerId (CLI), the typed wizard select, or the seed, which
-        // itself came through normalizeTrackerFeature on read.
-        tracker: { provider: trackerProvider, ...(trackerServers !== undefined ? { servers: trackerServers } : {}) },
-        // The machine gate level: --gate-level, the wizard answer, or the prior value raw
-        // (see where `gateDecision` is read above).
-        ...(gateDecision.level !== undefined ? { gateLevel: gateDecision.level } : {}),
-      },
-      installedAt: existingManifest?.installedAt ?? now,
-      updatedAt: now,
-      // The install record, written only after a converge that finished clean (AC-29): an
-      // unclean one leaves the field out, which reads as unknown and names `devflow init`.
-      ...(installRecord !== null ? { installedVariants: installRecord } : {}),
-    };
-    // ── Manifest write + tracker selection lifecycle (the ONE call site) ──────
-    // persistManifestThenConvergeTracker owns the ordering invariant: the
-    // tracker file-lifecycle owners in src/core/tracker.ts converge only against
-    // a provider the manifest actually persisted (D-TRACKER-CONVERGE).
-    const trackerLifecycle = await persistManifestThenConvergeTracker({
-      devflowDir,
-      claudeDir,
-      manifestData,
-      io: buildTrackerLifecycleIO(),
-    });
     for (const msg of trackerLifecycle.messages) {
       if (msg.level === 'warn') p.log.warn(msg.text);
       else p.log.info(msg.text);

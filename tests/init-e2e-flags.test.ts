@@ -757,17 +757,6 @@ describe('init e2e — Code Mode convergence and warnings', () => {
     expect(output).not.toContain(CODE_MODE_PROXY_BLOCKER);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('warns once about traffic when preflight fails, but not about the proxy', async () => {
-    await seed('1', { 'code-mode': true, ...trafficOn }, true);
-    const output = initOutput(['--proxy']);
-
-    expect(output).toContain('External model routing preflight failed:');
-    expect(output).not.toContain(CODE_MODE_PROXY_BLOCKER);
-    expectWarningOnce(output, CODE_MODE_TRAFFIC_BLOCKER);
-    expect((await readManifest(tmpHome)).features.proxy).toBe(false);
-    await expectCodeMode('1', true);
-  }, SUBPROCESS_TIMEOUT_MS);
-
   it('warns once about traffic when both flags are on', async () => {
     await seed('1', { 'code-mode': true, ...trafficOn });
     const output = initOutput();
@@ -777,17 +766,18 @@ describe('init e2e — Code Mode convergence and warnings', () => {
     await expectCodeMode('1', true);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('warns once about the proxy after successful preflight and keeps both on', async () => {
-    await seed('1', {});
-    await fs.mkdir(path.join(tmpHome, '.codex'));
-    await fs.writeFile(path.join(tmpHome, '.codex', 'auth.json'), '{}');
+  it.each([
+    { name: 'keeps routing on and warns about the proxy after successful preflight', relayName: 'subswitch', enabled: true },
+    { name: 'turns routing off and warns only about traffic after failed preflight', relayName: 'another-application', enabled: false },
+  ])('$name', async ({ relayName, enabled }) => {
+    await seed('1', enabled ? {} : { 'code-mode': true, ...trafficOn }, !enabled);
     // The loopback fixture serves a fixed health response. It sends no auth data.
     const server = createServer((req, res) => {
       if (req.method !== 'GET' || req.url !== '/__subswitch/health') {
         res.writeHead(404).end();
         return;
       }
-      res.end('{"name":"subswitch"}');
+      res.end(JSON.stringify({ name: relayName }));
     });
     try {
       server.listen(0, '127.0.0.1');
@@ -795,15 +785,22 @@ describe('init e2e — Code Mode convergence and warnings', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Expected a TCP port');
       const proxyPath = path.join(tmpHome, '.devflow', 'proxy.json');
-      await fs.writeFile(proxyPath, JSON.stringify({ enabled: false, port: address.port }));
+      await fs.writeFile(proxyPath, JSON.stringify({ enabled: !enabled, port: address.port }));
 
       const { stdout, stderr } = await promisify(execFile)(process.execPath, [CLI_PATH, ...MINIMAL_INIT, '--proxy'], {
         cwd: tmpHome, env: sandboxEnv(tmpHome), timeout: SUBPROCESS_TIMEOUT_MS,
       });
-
-      expectWarningOnce(stdout + stderr, CODE_MODE_PROXY_BLOCKER);
-      expect((await readManifest(tmpHome)).features.proxy).toBe(true);
-      expect(JSON.parse(await fs.readFile(proxyPath, 'utf-8'))).toMatchObject({ enabled: true, port: address.port });
+      const output = stdout + stderr;
+      expect(output).not.toContain('Could not configure settings.json');
+      if (enabled) {
+        expectWarningOnce(output, CODE_MODE_PROXY_BLOCKER);
+      } else {
+        expect(output).toContain(`External model routing preflight failed: port ${address.port} is in use by another application`);
+        expect(output).not.toContain(CODE_MODE_PROXY_BLOCKER);
+        expectWarningOnce(output, CODE_MODE_TRAFFIC_BLOCKER);
+      }
+      expect((await readManifest(tmpHome)).features.proxy).toBe(enabled);
+      expect(JSON.parse(await fs.readFile(proxyPath, 'utf-8'))).toMatchObject({ enabled, port: address.port });
       await expectCodeMode('1', true);
     } finally {
       await server[Symbol.asyncDispose]();

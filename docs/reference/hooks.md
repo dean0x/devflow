@@ -34,6 +34,14 @@ One ledger per repository (D-LEDGER-MAIN-WORKTREE) keeps ADR/PF numbering contin
 | Memory bootstrap | `pre-compact-memory` puts the HEAD commit, `branch: (detached)`, and two fixed sections in a new note. The backup records `(detached)`. The worker uses the same branch label. |
 | Memory header | `session-start-memory` renders `detached @ <short-sha>` instead of `on unknown` |
 
+## External Model Routing (ensure-proxy)
+
+`ensure-proxy` uses the saved proxy state at `SessionStart`. It exits on `UserPromptSubmit` before it reads that state. If routing is off, it takes no action. If the port is open and `curl` is available, the hook checks the listener's health response.
+
+The hook uses the recorded Node.js and Devflow paths to run `provider-session-start.js`. If it cannot verify the paths, it skips the entry and logs the result. It does not use `PATH` for this entry. The entry checks the snapshot age and whether another update or check is active. When a refresh is due, it starts a separate process and does not wait for doctor. The refresh updates sign-in status only.
+
+If the hook identifies a live relay with an old or missing version, it leaves the relay up. It asks you to run `devflow proxy --disable`, then `devflow proxy --enable`. For a cold start, the hook requires relay version 0.13.0 or later. If the selected binary does not pass the version check, the hook checks the relay from Devflow's own package. If it cannot use that copy either, it reports that the relay did not start.
+
 ## Working Memory
 
 Working memory is off on a new install. `devflow init --reset` restores this default.

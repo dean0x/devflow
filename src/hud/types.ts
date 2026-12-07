@@ -1,4 +1,5 @@
 import type { CurationMoveNotice } from '../core/curation-move-notice.js';
+import type { ProviderState } from '../core/provider-state-file.js';
 
 /**
  * StdinData — the JSON that Claude Code pipes to statusLine commands.
@@ -35,6 +36,7 @@ export type ComponentId =
   | 'usageQuota'
   | 'weekForecast'
   | 'codexQuota'
+  | 'providers'
   | 'todoProgress'
   | 'configCounts'
   | 'curationCounts'
@@ -165,6 +167,7 @@ export interface GatherContext {
   transcript: TranscriptData | null;
   usage: UsageData | null;
   codexUsage: CodexUsage | null;
+  providerState?: { readonly snapshot: ProviderState; readonly now: number } | undefined;
   configCounts: ConfigCountsData | null;
   curationCounts: CurationCountsData | null;
   costHistory: CostAggregation | null;

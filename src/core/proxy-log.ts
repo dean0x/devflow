@@ -109,6 +109,14 @@ export async function openProxyLog(
   return handle;
 }
 
+/** Append a fixed diagnostic without changing the caller's result. */
+export async function logProxyDiagnostic(devflowDir: string, text: string): Promise<void> {
+  try {
+    const handle = await openProxyLog(path.join(devflowDir, 'logs', 'proxy.log'));
+    try { await handle.appendFile(`${text}\n`); } finally { await handle.close(); }
+  } catch { /* A diagnostic must not block routing. */ }
+}
+
 /**
  * Rotate proxy.log in-place when it exceeds PROXY_LOG_MAX_BYTES.
  *
@@ -127,7 +135,7 @@ export async function openProxyLog(
  *   goes to an unlinked inode (orphaned fd). This function is therefore called
  *   ONLY from the runEnable path BEFORE spawnRelayAndWaitForPort — at that
  *   point no relay process exists and no fd is open on proxy.log.
- *   Never call this function from realSpawnDoctor or any post-spawn context.
+ *   Never rotate the log after relay start.
  *
  * Non-fatal: rotation failure (disk full, EPERM, read error) leaves the
  * original log untouched and the enable proceeds with an oversized log.

@@ -16,12 +16,18 @@
  * every reapply path triggers a file write, making 'updated' assertions stable.
  */
 
+import { execFile, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { runProxyPreflight, type ProxyPreflightDeps } from '../src/cli/commands/proxy.js';
+import { addProxyHooks, applyProxyEnv, runProxyPreflight, type ProxyPreflightDeps } from '../src/cli/commands/proxy.js';
 import { reapplyAgentMapping, saveAgentMapping, type AgentMappingFile } from '../src/core/agent-models.js';
+import { DOCTOR_POLL_DEADLINE_MS } from '../src/core/doctor-json.js';
+import { PROXY_LOCK_POLL_MS, PROXY_LOCK_WAIT_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-update-lock.js';
 import {
   readProxyState,
   writeProxyState,
@@ -57,25 +63,202 @@ const GPT_IDS = [
 const A_GPT_MODEL = GPT_IDS[0];
 
 /**
- * Single preflight deps factory — defaults to a passing configuration (port free,
- * codex auth present, bin resolved). Pass overrides for any field that should differ
+ * Single preflight deps factory — defaults to a passing configuration (port free, bin resolved). Pass overrides for any field that should differ
  * (e.g., a failing resolveProxyBin for the dormancy-ordering violation tests).
- *
- * spawnDoctor is retained in the interface for backward compat but is no longer
- * called by runProxyPreflight (doctor moved to runPostSpawnVerification post-spawn).
  */
 function makePreflightDeps(overrides: Partial<ProxyPreflightDeps> = {}): ProxyPreflightDeps {
   return {
     resolveProxyBin: () =>
       Promise.resolve({ ok: true, value: { binPath: '/path/relay.js', npxWarning: false } }),
-    fileExists: () => Promise.resolve(true),
-    tcpConnectable: () => Promise.resolve(false),
+    probeTcp: () => Promise.resolve('absent'),
     httpGet: () => Promise.resolve({ ok: false, error: 'not called when port free' }),
     readSettingsJson: () => Promise.resolve('{}'),
-    spawnDoctor: () => Promise.resolve(0),
     ...overrides,
   };
 }
+
+describe('init routing configuration', () => {
+  let home: string;
+  let machineDir: string;
+  let settingsPath: string;
+  const port = 5021;
+
+  beforeEach(async () => {
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'init-proxy-refusal-'));
+    machineDir = path.join(home, '.devflow');
+    settingsPath = path.join(home, '.claude', 'settings.json');
+    await fs.mkdir(path.dirname(settingsPath));
+    await writeProxyState(machineDir, buildProxyState({ enabled: true, port, binPath: null, configPath: null, devflowVersion: null, nodePath: null, cliPath: null }));
+    const settings = { env: { KEEP: 'yes' } };
+    addProxyHooks(settings, machineDir);
+    await fs.writeFile(settingsPath, applyProxyEnv(JSON.stringify(settings), port));
+  });
+
+  afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  async function initWithHeldUpdateLock(releaseAfterMs: number | null) {
+    const lock = path.join(machineDir, PROXY_UPDATE_LOCK_NAME);
+    const holder = path.join(lock, 'holder');
+    const hook = path.join(home, 'fast-forward-lock-polls.cjs');
+    const elapsed = path.join(home, 'lock-wait-ms');
+    await fs.mkdir(lock, { mode: 0o700 });
+    await fs.writeFile(holder, `${process.pid} ${'a'.repeat(32)}`, { mode: 0o600 });
+    await fs.writeFile(hook, `
+      const fs = require('node:fs');
+      const holder = ${JSON.stringify(holder)};
+      const realTimeout = globalThis.setTimeout;
+      let waited = 0;
+      globalThis.setTimeout = (wake, ms, ...args) => {
+        if (ms !== ${PROXY_LOCK_POLL_MS} || !fs.existsSync(holder)) return realTimeout(wake, ms, ...args);
+        waited += ms;
+        if (waited === ${JSON.stringify(releaseAfterMs)}) {
+          fs.unlinkSync(holder);
+          fs.rmdirSync(${JSON.stringify(lock)});
+        }
+        return setImmediate(wake, ...args);
+      };
+      process.on('exit', () => fs.writeFileSync(${JSON.stringify(elapsed)}, String(waited)));
+    `);
+    const { status, stdout, stderr, error } = spawnSync(process.execPath, [
+      '--require', hook, requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--no-proxy',
+      '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
+    if (error) throw error;
+    return { status, output: stdout + stderr, waited: Number(await fs.readFile(elapsed, 'utf8')) };
+  }
+
+  it('waits for a background check and saves the manifest after the lock is released', async () => {
+    const releaseAfterMs = DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_POLL_MS;
+    const { status, output, waited } = await initWithHeldUpdateLock(releaseAfterMs);
+
+    expect(status, output).toBe(0);
+    expect(waited).toBe(releaseAfterMs);
+    expect(output.match(/Waiting for a background check to finish$/gm) ?? [], output).toHaveLength(1);
+    expect(JSON.parse(await fs.readFile(path.join(machineDir, 'manifest.json'), 'utf8'))).toMatchObject({
+      plugins: expect.arrayContaining(['devflow-implement']), features: { proxy: false },
+    });
+  });
+
+  it('reports the existing failure after the full wait if the update lock stays busy', async () => {
+    const { status, output, waited } = await initWithHeldUpdateLock(null);
+
+    expect(waited).toBe(DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_WAIT_MS);
+    expect(status).toBe(1);
+    expect(output.match(/Waiting for a background check to finish$/gm) ?? [], output).toHaveLength(1);
+    expect(output).toContain('another devflow proxy update is running');
+    expect(output).toContain('Devflow installed files. Run `devflow init` again to finish.');
+    await expect(fs.stat(path.join(machineDir, 'manifest.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('keeps routing enabled without a Codex sign-in and writes private proxy state', async () => {
+    const server = createServer(socket => socket.once('data', () => {
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.13.0"}');
+    }));
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('Expected a loopback port');
+      const statePath = path.join(machineDir, 'proxy.json');
+      await fs.writeFile(statePath, JSON.stringify({ enabled: true, port: address.port }));
+      await fs.chmod(statePath, 0o644);
+      await promisify(execFile)(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
+        '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+      ], { cwd: home, env: sandboxEnv(home) });
+      expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true, port: address.port } });
+      expect((await fs.stat(statePath)).mode & 0o777).toBe(0o600);
+      await expect(fs.lstat(path.join(machineDir, '.proxy-doctor.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('keeps a concurrent disable when init inherits the routing choice', async () => {
+    const cli = requireBuiltCli();
+    const env = sandboxEnv(home);
+    const manifest = path.join(machineDir, 'manifest.json');
+    const hook = path.join(home, 'pause-init.cjs');
+    const initRename = path.join(home, 'init-manifest-written');
+    const installed = makeManifest({ version: '3.23.1' });
+    await fs.writeFile(manifest, JSON.stringify({ ...installed, features: { ...installed.features, proxy: true } }));
+    await fs.writeFile(path.join(machineDir, 'proxy-routing.json'), JSON.stringify({ port }));
+    await fs.writeFile(hook, `
+      const fs = require('node:fs');
+      const { execFileSync } = require('node:child_process');
+      const readFile = fs.promises.readFile;
+      const rename = fs.promises.rename;
+      fs.promises.rename = async (from, to) => {
+        if (to !== ${JSON.stringify(manifest)}) return rename(from, to);
+        const holder = fs.readFileSync(${JSON.stringify(path.join(machineDir, '.proxy-update.lock', 'holder'))}, 'utf8');
+        if (!holder.startsWith(process.pid + ' ')) throw new Error('Init must hold the update lock');
+        await rename(from, to);
+        fs.writeFileSync(${JSON.stringify(initRename)}, 'written');
+      };
+      let disabled = false;
+      fs.promises.readFile = async (file, ...args) => {
+        const bytes = await readFile(file, ...args);
+        if (!disabled && file === ${JSON.stringify(manifest)}) {
+          disabled = true;
+          execFileSync(process.execPath, [${JSON.stringify(cli)}, 'proxy', '--disable'], { cwd: process.cwd(), env: process.env });
+        }
+        return bytes;
+      };
+    `);
+    await promisify(execFile)(process.execPath, ['--require', hook, cli, 'init', '--recommended', '--plugin', 'implement',
+      '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env });
+
+    await expect(fs.readFile(initRename, 'utf8')).resolves.toBe('written');
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
+    expect(JSON.parse(await fs.readFile(manifest, 'utf8')).features.proxy).toBe(false);
+    expect(await fs.readFile(settingsPath, 'utf8')).not.toMatch(/ensure-proxy|ANTHROPIC_BASE_URL/);
+  });
+
+  it.each(['link', 'wrong root', 'non-file', 'no log folder'])('turns off the saved state and settings for %s', async (kind) => {
+    const config = path.join(machineDir, 'proxy-routing.json');
+    const target = path.join(home, 'target');
+    if (kind === 'link') {
+      await fs.writeFile(target, '{"port":5022}');
+      await fs.symlink(target, config);
+    } else if (kind === 'wrong root') {
+      await fs.writeFile(config, '[]');
+    } else if (kind === 'non-file') {
+      await fs.mkdir(config);
+    } else {
+      await fs.writeFile(path.join(machineDir, 'logs'), 'not a folder');
+    }
+
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, [
+      requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--proxy', '--no-hud',
+      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env: sandboxEnv(home) });
+
+    const text = stdout + stderr;
+    const warning = {
+      link: 'Replace the routing-config link with a regular file.',
+      'wrong root': 'Cannot parse the routing config.',
+      'non-file': 'Cannot read the routing config.',
+      'no log folder': 'Cannot create the proxy log folder.',
+    }[kind];
+    expect(text).toContain(warning);
+    expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
+    const settings = await fs.readFile(settingsPath, 'utf8');
+    expect(settings).not.toContain('ensure-proxy');
+    const { env } = JSON.parse(settings);
+    expect(env.KEEP).toBe('yes');
+    expect(env).not.toHaveProperty('ANTHROPIC_BASE_URL');
+    expect(env).not.toHaveProperty('CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT');
+    if (kind === 'link') {
+      expect(await fs.readlink(config)).toBe(target);
+      expect(await fs.readFile(target, 'utf8')).toBe('{"port":5022}');
+    } else if (kind === 'wrong root') {
+      expect(await fs.readFile(config, 'utf8')).toBe('[]');
+    } else if (kind === 'non-file') {
+      expect((await fs.lstat(config)).isDirectory()).toBe(true);
+    } else {
+      await expect(fs.lstat(config)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+});
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
@@ -119,9 +302,9 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     // Step 1 — preflight (simulates init's preflight block with failing deps).
     const preflightResult = await runProxyPreflight(
       4141,
-      '/home/.codex/auth.json',
-      '/home/.devflow/proxy-routing.json',
-      '/home/.devflow/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -157,9 +340,9 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
 
     const preflightResult = await runProxyPreflight(
       4141,
-      '/home/.codex/auth.json',
-      '/home/.devflow/proxy-routing.json',
-      '/home/.devflow/logs/proxy.log',
+
+
+
       makePreflightDeps(),
     );
 
@@ -200,9 +383,9 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     // Now preflight fails — too late to prevent the violation.
     const preflightResult = await runProxyPreflight(
       4141,
-      '/home/.codex/auth.json',
-      '/home/.devflow/proxy-routing.json',
-      '/home/.devflow/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
     expect(preflightResult.ok).toBe(false);
@@ -254,7 +437,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
       port: 4141,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     const before = await readProxyState(devflowDir);
@@ -268,9 +451,9 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
     // Preflight fails.
     const preflightResult = await runProxyPreflight(
       4141,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -287,7 +470,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
           port: priorState.value.port,
           binPath: priorState.value.binPath,
           configPath: priorState.value.configPath,
-          devflowVersion: priorState.value.devflowVersion,
+          nodePath: null, cliPath: null,          devflowVersion: priorState.value.devflowVersion,
         }));
         expect(disableResult.ok).toBe(true);
       }
@@ -313,7 +496,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
       port: 4141,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     const priorState = await readProxyState(devflowDir);
@@ -321,9 +504,9 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
 
     const preflightResult = await runProxyPreflight(
       4141,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -336,7 +519,7 @@ describe('C2-REG-1: proxy.json convergence on preflight failure', () => {
           port: priorState.value.port,
           binPath: priorState.value.binPath,
           configPath: priorState.value.configPath,
-          devflowVersion: priorState.value.devflowVersion,
+          nodePath: null, cliPath: null,          devflowVersion: priorState.value.devflowVersion,
         }));
       }
     }
@@ -382,7 +565,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
       port: REMEMBERED_PORT,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     // Init reads the remembered port (the REG-2 fix).
@@ -393,9 +576,9 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
     // Preflight passes on the effective port.
     const preflightResult = await runProxyPreflight(
       effectivePort,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps(),
     );
     expect(preflightResult.ok).toBe(true);
@@ -406,7 +589,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
         port: effectivePort, // REG-2: remembered port, not DEFAULT_PROXY_PORT
         binPath: preflightResult.value.binPath,
         configPath: '/path/proxy-routing.json',
-        devflowVersion: '2.0.0',
+        nodePath: null, cliPath: null,        devflowVersion: '2.0.0',
       }));
       expect(writeResult.ok).toBe(true);
     }
@@ -432,7 +615,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
       port: REMEMBERED_PORT,
       binPath: '/path/relay.js',
       configPath: '/path/proxy-routing.json',
-      devflowVersion: '2.0.0',
+      nodePath: null, cliPath: null,      devflowVersion: '2.0.0',
     }));
 
     const priorState = await readProxyState(devflowDir);
@@ -441,9 +624,9 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
     let proxyEnabled = true;
     const preflightResult = await runProxyPreflight(
       effectivePort,
-      '/fake/.codex/auth.json',
-      '/fake/proxy-routing.json',
-      '/fake/logs/proxy.log',
+
+
+
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -455,7 +638,7 @@ describe('C2-REG-2: remembered port preserved across re-init', () => {
           port: priorState.value.port, // remembered port — not DEFAULT_PROXY_PORT
           binPath: priorState.value.binPath,
           configPath: priorState.value.configPath,
-          devflowVersion: priorState.value.devflowVersion,
+          nodePath: null, cliPath: null,          devflowVersion: priorState.value.devflowVersion,
         }));
       }
     }

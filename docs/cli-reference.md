@@ -23,7 +23,7 @@ Use `--recommended` or `--advanced` flags for non-interactive setup.
 | `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
-| `--proxy` / `--no-proxy` | Turn external model routing on or off. The feature is off by default and requires Codex sign-in. Only the Advanced wizard offers it. See [provider setup](reference/proxy.md#provider-setup). |
+| `--proxy` / `--no-proxy` | Turn external model routing on or off. The feature is off by default. Only the Advanced wizard offers it. See [provider setup](reference/proxy.md#provider-setup). |
 | `--behavior` / `--no-behavior` | Enable/disable the opt-in behavior rule — agents reply in ASD-STE100 Simplified Technical English (default: off; asked in the Advanced wizard only; a re-init keeps the recorded value) |
 | `--compliance <list>` / `--no-compliance` | Enable compliance with comma-separated framework IDs (e.g., `gdpr,hipaa`) and install the steps that post evidence and summaries to GitHub or a tracker / disable it, removing the rule and every posting step and reference and preserving frameworks (default: off; bypasses the wizard entirely when passed) |
 | `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
@@ -563,23 +563,25 @@ All 33 flags by kind and Devflow default:
 
 ## External Model Routing (Devflow Proxy)
 
-Route Devflow agent requests through a local relay. Codex sign-in at `~/.codex/auth.json` remains required. Kimi, Gemini, and Cursor are off by default. See [provider setup](reference/proxy.md#provider-setup) for sign-in steps and data recipients.
+Route Devflow agent requests through a local relay. Kimi, Gemini, and Cursor are off by default. See [provider setup](reference/proxy.md#provider-setup) for sign-in steps and data recipients.
 
 ```bash
 npx devflow-kit proxy --enable
 npx devflow-kit proxy --disable
 npx devflow-kit proxy --status
+npx devflow-kit proxy --refresh-state
 npx devflow-kit proxy --enable --port <n>
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--enable` | Turn routing on. Devflow starts or adopts the relay, checks its health, and applies saved external models. If Code Mode is on, first run `devflow flags --disable code-mode`. |
+| `--enable` | Turn routing on. Devflow starts or adopts the relay, verifies it, and applies saved external models. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
 | `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model assignments. It tries to stop the relay if it can confirm its identity. |
-| `--status` | Show the feature state, port, relay process, `ANTHROPIC_BASE_URL` state, Codex sign-in status, external agent count, and log path. The cached model list includes only configured providers, plus Codex. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, agent count, and log path. Show cached provider sign-in states and their age. The cached model list includes only configured providers, plus Codex. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. The check updates the status snapshot, not your routing config or agent model choices. |
 | `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
 
-After a change, start a new Claude Code session. The `ensure-proxy` hook starts the relay at session start if it is down. It takes no action on `UserPromptSubmit`. Devflow records routing state in `~/.devflow/proxy.json` and agent model choices in `~/.devflow/agent-models.json`.
+After a routing change, start a new Claude Code session. The `ensure-proxy` hook starts the relay at session start if it is down. It can request a background sign-in check. It takes no action on `UserPromptSubmit`. Devflow records routing state in `~/.devflow/proxy.json` and agent model choices in `~/.devflow/agent-models.json`.
 
 ## Per-Agent Model Configuration (devflow agents)
 
