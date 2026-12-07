@@ -1,11 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import * as relayConfig from 'subswitch/dist/config.js';
 import { claudeModelRows } from 'subswitch/dist/claude-models.js';
 import { buildRedirectTable, redirectSummary } from 'subswitch/dist/model-redirect.js';
 import { buildModelRows, isReservedAnthropicName, MODEL_REGISTRY } from 'subswitch/dist/models.js';
 import { deriveFallbackRules, FALLBACK_SOURCE_RE, FALLBACK_TRIGGERS, MAX_FALLBACKS,
   MAX_ROUTING_RULES, parseLiveRedirectSources, RESERVED_SOURCE_RE, retireOwnedRedirects } from '../src/core/fallback-rules.js';
+import { DOCTOR_JSON_ARGV, parseDoctorJson } from '../src/core/doctor-json.js';
 import { parseClaudeModelsJson, parseModelsJson } from '../src/core/model-discovery.js';
+import { scrubChildEnv } from '../src/core/proxy-log.js';
 import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 
 const configPath = '/fixture/proxy-routing.json';
@@ -129,5 +136,72 @@ describe('relay mirror pins', () => {
     expect(table.ok ? { ok: true, rule: table.value.match(source) } : table).toMatchObject(
       { ok: true, rule: { kind: 'primary', source, fallbacks: [{ provider: 'together' }] } });
     expect(ROUTING_PROVIDERS.together.fallback).toBe(false);
+  });
+});
+
+// The real relay binary on a scratch config: never `serve`, no port, no network.
+describe('real relay binary', () => {
+  const relayBin = createRequire(import.meta.url).resolve('subswitch/dist/cli.js');
+  const home = mkdtempSync(join(tmpdir(), 'devflow-relay-bin-'));
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+  function run(argv: readonly string[], config: Readonly<Record<string, unknown>>) {
+    const path = join(home, 'proxy-routing.json');
+    writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
+    const result = spawnSync(process.execPath, [relayBin, ...argv], {
+      cwd: home, encoding: 'buffer', stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...scrubChildEnv(), HOME: home, XDG_CONFIG_HOME: home, NO_COLOR: '1', SUBSWITCH_CONFIG: path },
+    });
+    expect(result.error).toBeUndefined();
+    return { status: result.status, stdout: result.stdout };
+  }
+
+  function redirectRows(config: Readonly<Record<string, unknown>>): readonly Record<string, unknown>[] {
+    const models = run(['models', '--json'], config);
+    expect(models.status).toBe(0);
+    const payload: unknown = JSON.parse(models.stdout.toString('utf8'));
+    expect(payload).toMatchObject({ kind: 'models', modelRedirects: expect.any(Array) });
+    return (payload as { modelRedirects: Record<string, unknown>[] }).modelRedirects;
+  }
+
+  it('passes doctor --json and lists every derived rule on in models --json', () => {
+    const { redirects } = chooseFallback();
+    const config = { ...base, modelRedirects: redirects };
+    const doctor = run(DOCTOR_JSON_ARGV, config);
+    expect(doctor.status).toBe(0);
+    expect(parseDoctorJson(doctor.stdout, doctor.status)).toMatchObject({ ok: true, value: { versionOk: true } });
+    const rows = redirectRows(config);
+    expect(rows.map(row => row.source).sort()).toEqual(Object.keys(redirects).sort());
+    for (const row of rows) expect(row).toMatchObject({ enabled: true, status: 'on', reason: 'ok' });
+  });
+
+  it('fails doctor --json with exit 2 for an enabled rule on an inactive provider', () => {
+    const { redirects } = chooseFallback();
+    const doctor = run(DOCTOR_JSON_ARGV, { port, modelRedirects: redirects });
+    expect(doctor.status).toBe(2);
+    expect(parseDoctorJson(doctor.stdout, doctor.status)).toEqual({ ok: false, error: 'config-error' });
+  });
+
+  it('accepts a retired source with its target provider block removed, as an off rule to its Claude model', () => {
+    const { source, redirects, primary } = chooseFallback();
+    const config = { port, modelRedirects: retireOwnedRedirects(redirects) };
+    const doctor = run(DOCTOR_JSON_ARGV, config);
+    expect(doctor.status).toBe(0);
+    expect(parseDoctorJson(doctor.stdout, doctor.status)).toMatchObject({ ok: true });
+    // The models report still resolves the targets of an off rule, so its status is not asserted here.
+    expect(redirectRows(config)).toEqual([
+      expect.objectContaining({ source, kind: 'primary', claudeModel: primary, enabled: false }),
+    ]);
+  });
+
+  it('maps opus, sonnet, haiku and fable through the Codex client catalog', () => {
+    const catalog = run(['models', '--json', '--client', 'codex'], { port });
+    expect(catalog.status).toBe(0);
+    const parsed = parseClaudeModelsJson(catalog.stdout.toString('utf8'));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    for (const alias of ['opus', 'sonnet', 'haiku', 'fable']) {
+      expect(parsed.value.aliasToId.get(alias)).toMatch(/^claude-/);
+    }
   });
 });
