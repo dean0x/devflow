@@ -31,7 +31,7 @@ Each route sends data to its vendor:
 
 Use `cursor:<model-id>` for a Cursor CLI model ID. Run `devflow proxy --status` to see the cached free pool if the Cursor provider has a block. `devflow agents --set` treats IDs outside this pool as potentially paid. If the pool is unknown, it treats all Cursor IDs as potentially paid.
 
-To save a potentially paid ID, pass `--allow-paid` to `devflow agents --set`. This flag applies only to that command. The relay allows paid models with an empty Cursor block (`"cursor": {}`). If you set `providers.cursor.allowPaidModels` to `false`, the relay refuses models outside its base pool. Devflow keeps your value and sets no paid policy in the config.
+To save a potentially paid ID, pass `--allow-paid` to `devflow agents --set`. This flag applies only to that command. The relay default for `providers.cursor.allowPaidModels` is `true`. An empty Cursor block (`"cursor": {}`) allows paid models. If you set `providers.cursor.allowPaidModels` to `false`, the relay refuses models outside its base pool. Devflow keeps your value and sets no paid policy in the config.
 
 ### State and checks
 
