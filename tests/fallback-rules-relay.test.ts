@@ -3,7 +3,6 @@ import * as relayConfig from 'subswitch/dist/config.js';
 import { claudeModelRows } from 'subswitch/dist/claude-models.js';
 import { buildRedirectTable, redirectSummary } from 'subswitch/dist/model-redirect.js';
 import { buildModelRows, isReservedAnthropicName, MODEL_REGISTRY } from 'subswitch/dist/models.js';
-import relayPackage from 'subswitch/package.json' with { type: 'json' };
 import { deriveFallbackRules, FALLBACK_SOURCE_RE, FALLBACK_TRIGGERS, MAX_FALLBACKS,
   MAX_ROUTING_RULES, parseLiveRedirectSources, RESERVED_SOURCE_RE, retireOwnedRedirects } from '../src/core/fallback-rules.js';
 import { parseClaudeModelsJson, parseModelsJson } from '../src/core/model-discovery.js';
@@ -117,15 +116,18 @@ describe('relay mirror pins', () => {
     expect(ROUTING_PROVIDERS[provider].fallback).toBe(supported);
   });
 
-  it.skipIf(relayPackage.version === '0.12.0')('pins the capability table (requires the 0.13.0 pin with FALLBACK_CAPABLE exported)', async () => {
-    const runtime = await import('subswitch/dist/model-redirect.js');
-    expect(runtime).toHaveProperty('FALLBACK_CAPABLE');
-    const capabilities = runtime.FALLBACK_CAPABLE;
-    expect(Object.fromEntries(Object.entries(capabilities).map(([kind, check]) => [kind, typeof check === 'function' && check()]))).toEqual({
-      'oauth-file': ROUTING_PROVIDERS.codex.fallback, 'api-key': true,
-      'native-keychain': ROUTING_PROVIDERS.gemini.fallback, 'cli-signin': ROUTING_PROVIDERS.cursor.fallback,
-    });
-    expect(ROUTING_PROVIDERS.kimi.fallback).toBe(ROUTING_PROVIDERS.codex.fallback);
+  // The relay does not export its capability table, so the api-key row is pinned through the loader.
+  it('accepts a metered Together fallback in the relay, and Devflow excludes Together', () => {
+    const source = 'devflow-capability-probe';
+    const config = load({ ...base, providers: { together: { kind: 'together' } }, modelRedirects: {
+      [source]: { primary: 'anthropic', claudeModel: 'claude-sonnet-5-5',
+        fallbacks: [{ target: 'together:example/probe-model', metered: true }] },
+    } });
+    expect(config).toMatchObject({ ok: true });
+    const { config: resolved } = config.value;
+    const table = buildRedirectTable(resolved, (id: string) => relayConfig.providerConfigFor(resolved, id));
+    expect(table.ok ? { ok: true, rule: table.value.match(source) } : table).toMatchObject(
+      { ok: true, rule: { kind: 'primary', source, fallbacks: [{ provider: 'together' }] } });
     expect(ROUTING_PROVIDERS.together.fallback).toBe(false);
   });
 });
