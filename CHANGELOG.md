@@ -7,16 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.24.0] - 2026-12-08
+
 ### Added
 
-- **Named agent fallbacks** ([#825](https://github.com/dean0x/devflow/issues/825)). Use `devflow agents --set` with `--fallback` to give a Claude agent up to three Codex or Kimi fallback models. Use `--triggers` to set when the agent can use them. Check saved choices with `devflow agents --list`. Check rule activation with `devflow proxy --status`.
+- **Named agent fallbacks** ([#825](https://github.com/dean0x/devflow/issues/825)). Use `devflow agents --set` with `--fallback` to give a Claude agent up to three Codex or Kimi fallback models. Use `--triggers` to set when the agent can use them. Check saved choices with `devflow agents --list`. Check rule activation with `devflow proxy --status`. `devflow proxy --provider <id> --off` retires the fallback rules of that provider. It refuses the change when one of your own routing rules needs the provider. `devflow proxy --enable` repairs a stale devflow fallback rule.
 - **Provider modes** ([#833](https://github.com/dean0x/devflow/issues/833)). Use `devflow proxy --provider <id>` to see the mode and sign-in state. Use `--on`, `--off`, or `--auto` to select a mode. `devflow proxy --status` and the HUD show cached sign-in states. Run `devflow proxy --refresh-state` for a fresh check with a supported relay. A session notice gives the effect of a provider change and a command to act on it.
 
 ### Changed
 
+- **Providers from sign-in** ([#833](https://github.com/dean0x/devflow/issues/833)). Kimi, Gemini, and Cursor turn on when the relay reports their sign-in. To keep a provider off, run `devflow proxy --provider <id> --off`. A provider with a sign-in that the relay cannot check shows `sign-in status unavailable`. It does not turn on.
 - **External model routing setup** ([#833](https://github.com/dean0x/devflow/issues/833)). Enable and init do not need a Codex sign-in. Devflow keeps the existing routing config if it cannot update it. After an upgrade, run `devflow proxy --enable` or `devflow init` once to record the paths for background checks.
 - **External model choices** ([#833](https://github.com/dean0x/devflow/issues/833)). `devflow agents --set` saves a valid choice even when the provider is signed out. It marks a Cursor model outside a fresh cached base pool. The picker can keep a saved model on its row.
-- **External model routing runtime 0.14.0** ([#833](https://github.com/dean0x/devflow/issues/833)). Provider, fallback, and setup hint updates take effect without a relay restart.
+- **External model routing runtime 0.14.0** ([#833](https://github.com/dean0x/devflow/issues/833)). Devflow installs relay version 0.14.0. Devflow needs relay version 0.14.0 or later. Provider, fallback, and setup hint updates take effect without a relay restart.
+- **Restart notice for an older relay** ([#833](https://github.com/dean0x/devflow/issues/833)). A running relay older than 0.14.0 gets no routing change. A new session then shows this notice: `Restart external model routing: devflow proxy --disable, then devflow proxy --enable.` `devflow proxy --provider <id> --off` shows the same notice when it removes a routing block.
 - **Relay fallback** ([#833](https://github.com/dean0x/devflow/issues/833)). When a provider sign-in is missing, has expired and cannot renew, or the provider rejects it on the last attempt (401), the relay answers with the Claude model that its fallback entry names. That model is the highest default among the agents that use the same external model. For example, when a Sonnet agent and an Opus agent use one model, both fall back to Opus. A fallback applies only to a model that has a fallback entry. A 403 is not a sign-in failure, and it keeps today's error.
 
 ---
@@ -2686,7 +2692,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.23.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.24.0...HEAD
+[3.24.0]: https://github.com/dean0x/devflow/compare/v3.23.1...v3.24.0
 [3.23.1]: https://github.com/dean0x/devflow/compare/v3.23.0...v3.23.1
 [3.23.0]: https://github.com/dean0x/devflow/compare/v3.22.0...v3.23.0
 [3.22.0]: https://github.com/dean0x/devflow/compare/v3.21.2...v3.22.0
