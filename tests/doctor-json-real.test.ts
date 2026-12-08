@@ -1,3 +1,4 @@
+import { strict as assert } from 'node:assert';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,10 +9,12 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runPostSpawnVerification } from '../src/cli/commands/proxy.js';
 import { isCanonicalUtc, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
+import { readRoutingBase, writeRoutingConfigHot } from '../src/core/proxy-state.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
+import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
 
-const VERSION = '0.13.0';
+const VERSION = '0.14.0';
 const BIN = join(import.meta.dirname, '../node_modules/subswitch/dist/cli.js');
 const HOST = '127.0.0.1';
 const exec = promisify(execFile);
@@ -76,7 +79,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'devflow-relay-real-'));
-    configPath = join(home, 'routing.json');
+    configPath = join(home, 'proxy-routing.json');
     await writeFile(configPath, '{}', { mode: 0o600 });
     vi.stubEnv('HOME', home);
   });
@@ -95,9 +98,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     return { HOME: home, PATH: `${home}:/usr/bin:/bin`, SUBSWITCH_CONFIG: configPath };
   }
 
-  async function run(...args: string[]): Promise<string> {
-    const { stdout } = await exec(process.execPath, [BIN, ...args], { cwd: home, env: environment() });
+  async function runWithConfig(path: string, ...args: string[]): Promise<string> {
+    const { stdout } = await exec(process.execPath, [BIN, ...args], {
+      cwd: home, env: { ...environment(), SUBSWITCH_CONFIG: path },
+    });
     return stdout;
+  }
+
+  function run(...args: string[]): Promise<string> {
+    return runWithConfig(configPath, ...args);
   }
 
   async function startRelay(port: number): Promise<void> {
@@ -124,6 +133,31 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const parsed = parseDoctorJson(Buffer.from(stdout), 0);
     expect(parsed).toMatchObject({ ok: true, value: { versionOk: true, providers: { codex: SIGNED_OUT } } });
     if (parsed.ok) expect(Object.values(parsed.value.providers).every(row => row.valid)).toBe(true);
+  });
+
+  it('accepts a devflow-built candidate with fallback entries and a hint (TP-77)', async () => {
+    const providers = { codex: { aliases: { 'test-alias': 'test-alias-target' } } };
+    await writeFile(configPath, JSON.stringify({ providers }));
+    const authFallbacks = {
+      'gpt-6.2-sol': { claudeModel: 'sonnet' },
+      'cursor:composer-2.5': { claudeModel: 'opus' },
+      'unlisted-model': { claudeModel: 'haiku' },
+      'test-alias-target': { claudeModel: 'sonnet' },
+    };
+    const hints = { notEnabled: HINT_NOT_ENABLED } as const;
+
+    const result = await withProxyUpdateLock(home, { wait: 'none' }, async handle => {
+      const staged = await writeRoutingConfigHot(handle, { addBlocks: ['cursor'], authFallbacks, hints }, readRoutingBase(home));
+      assert(staged.ok && staged.value.kind === 'candidate', 'Expected a staged routing config');
+      const path = staged.value.path;
+      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+        providers: { ...providers, cursor: {} }, authFallbacks, hints,
+      });
+      return runWithConfig(path, 'doctor', '--json');
+    });
+
+    assert(result.ok, 'Expected to acquire the routing lock');
+    expect(parseDoctorJson(Buffer.from(result.value), 0)).toMatchObject({ ok: true, value: { versionOk: true } });
   });
 
   it('passes the real post-spawn check with Codex signed out (TP-144)', async () => {
