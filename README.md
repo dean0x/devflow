@@ -272,8 +272,10 @@ npx devflow-kit gates --status          # Show the gate level in effect here and
 npx devflow-kit rules --status          # Show installed rules
 npx devflow-kit security --status       # Show / manage the security deny list
 npx devflow-kit safe-delete --enable    # Install rm -> trash safe-delete
-npx devflow-kit proxy --enable          # Enable external model routing (GPT via Codex)
-npx devflow-kit proxy --disable         # Disable and revert agents to Claude defaults
+npx devflow-kit proxy --enable          # Turn on external model routing with a supported relay
+npx devflow-kit proxy --disable         # Turn off routing and restore shipped agent models
+npx devflow-kit proxy --status          # Show provider modes and cached sign-in states
+npx devflow-kit proxy --provider cursor --off # Keep Cursor off
 npx devflow-kit agents                  # Configure per-agent model assignments (TUI)
 npx devflow-kit agents --list           # List agents with current model assignments
 npx devflow-kit uninstall               # Remove Devflow

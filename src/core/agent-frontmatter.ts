@@ -21,7 +21,11 @@ import { parseQualifiedModel } from './routing-providers.js';
 // Result type (local; matches codebase per-module pattern)
 // ---------------------------------------------------------------------------
 
-export type FrontmatterError = 'no-frontmatter' | 'unterminated-frontmatter' | 'invalid-model';
+export type FrontmatterError =
+  | 'no-frontmatter'
+  | 'unterminated-frontmatter'
+  | 'invalid-model'
+  | 'invalid-effort';
 
 // ---------------------------------------------------------------------------
 // Model name validation
@@ -54,6 +58,21 @@ export function isValidQualifiedModelName(model: string): boolean {
 /** True when `model` is a bare or qualified agent model name. */
 export function isValidAgentModelName(model: string): boolean {
   return isValidModelName(model) || isValidQualifiedModelName(model);
+}
+
+// ---------------------------------------------------------------------------
+// Effort level validation
+// ---------------------------------------------------------------------------
+
+/** Effort levels that can appear in agent frontmatter. */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type EffortLevel = typeof EFFORT_LEVELS[number];
+
+const EFFORT_LEVELS_SET: ReadonlySet<string> = new Set(EFFORT_LEVELS);
+
+/** True when `value` is one of EFFORT_LEVELS. */
+export function isEffortLevel(value: string): value is EffortLevel {
+  return EFFORT_LEVELS_SET.has(value);
 }
 
 export type Result<T, E = FrontmatterError> =
@@ -181,11 +200,11 @@ export function readFrontmatterEffort(content: string): Result<string, Frontmatt
 // ---------------------------------------------------------------------------
 
 export interface RewriteOptions {
-  /** New model identifier to write. */
-  model: string;
+  /** New model identifier. Omit it to keep the model line. */
+  model?: string;
   /**
    * Effort level to set, or null to remove the effort line.
-   * When null and no effort line exists, content is unchanged.
+   * Use null, not the stored `inherit` value, to follow session effort.
    */
   effort: string | null;
 }
@@ -217,14 +236,18 @@ export interface RewriteResult {
  *  - `no-frontmatter`: content does not begin with `---<EOL>`.
  *  - `unterminated-frontmatter`: opening `---` has no closing `---`.
  *  - `invalid-model`: the model name fails the bare and qualified grammars.
+ *  - `invalid-effort`: the effort is neither a level nor null.
  */
 export function rewriteAgentFrontmatter(
   content: string,
   opts: RewriteOptions,
 ): Result<RewriteResult, FrontmatterError> {
   // Reject names that cannot be written as plain model scalars.
-  if (!isValidAgentModelName(opts.model)) {
+  if (opts.model !== undefined && !isValidAgentModelName(opts.model)) {
     return Err('invalid-model');
+  }
+  if (opts.effort !== null && !isEffortLevel(opts.effort)) {
+    return Err('invalid-effort');
   }
 
   const partsResult = parseFrontmatter(content);
@@ -241,7 +264,7 @@ export function rewriteAgentFrontmatter(
 
   let newBody = fmBody;
 
-  if (currentModel !== opts.model) {
+  if (opts.model !== undefined && currentModel !== opts.model) {
     if (modelMatch) {
       // Replace the first model line (only)
       newBody = newBody.replace(MODEL_RE, `model: ${opts.model}`);
@@ -263,15 +286,14 @@ export function rewriteAgentFrontmatter(
     // Add or replace
     if (effortMatch) {
       if (currentEffort !== opts.effort) {
-        // Use a replacement function — NOT a string — so that $&, $`, $',
-        // and $1 in opts.effort are written verbatim rather than expanded as
-        // replacement patterns.
         newBody = newBody.replace(EFFORT_RE, () => `effort: ${opts.effort}`);
       }
     } else {
       // Insert immediately after the model line
       const MODEL_RE2 = /^model:[ \t]*.*$/m;
-      newBody = newBody.replace(MODEL_RE2, (match) => `${match}${eol}effort: ${opts.effort}`);
+      newBody = MODEL_RE2.test(newBody)
+        ? newBody.replace(MODEL_RE2, (match) => `${match}${eol}effort: ${opts.effort}`)
+        : `effort: ${opts.effort}${eol}${newBody}`;
     }
   } else {
     // effort: null — remove effort line if present.

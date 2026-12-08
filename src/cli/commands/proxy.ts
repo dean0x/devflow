@@ -23,7 +23,9 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import {
   readProxyState,
-  readRoutingProviders,
+  applyExplicitBlockChange,
+  readRoutingBase,
+  writeRoutingConfigHot,
   writeProxyState,
   buildProxyState,
   recordTrustedEntries,
@@ -52,13 +54,14 @@ import {
 } from '../../core/code-mode.js';
 import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic } from '../../core/proxy-log.js';
-import { cleanupProviderState, refreshLocked, refreshProviderState } from '../../core/provider-refresh.js';
-import { isFresh, readProviderState } from '../../core/provider-state-file.js';
+import { cleanupProviderState, refreshLocked, refreshProviderState, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
+import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
+import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
+import { readOwnFileSync } from '../../core/read-own-file.js';
 import {
-  reapplyAgentMapping,
-  revertExternalAgents,
+  reapplyAgentMappingLocked,
   countExternalMappedAgents,
   readAgentMapping,
 } from '../../core/agent-models.js';
@@ -68,7 +71,8 @@ import {
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
-import { isRoutingProviderId, providerSetupLines, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import { isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS,
+  type OptInProviderId, type RoutingProviderId } from '../../core/routing-providers.js';
 import { modelCacheDir } from '../../core/cache.js';
 import { formatLinksSummary } from './install-report.js';
 import {
@@ -841,6 +845,8 @@ async function applyEnableSettingsPass(
 
 // ─── PID-to-port identity binding ─────────────────────────────────────────────
 
+const LISTENER_PID_POLL_DEADLINE_MS = 2_000;
+
 /**
  * Resolve the PID of the process currently listening on the given TCP port.
  *
@@ -864,7 +870,7 @@ async function applyEnableSettingsPass(
  *
  * Returns null when:
  *   • Platform is not darwin or linux
- *   • lsof is not on PATH or returns a non-zero exit code (EPERM, etc.)
+ *   • lsof is not on PATH, fails, or gives no result by the poll deadline
  *   • Zero processes are listening on the port
  *   • More than one PID is returned (ambiguous — fail safe)
  *   • The single returned value is not a valid positive integer
@@ -878,22 +884,28 @@ async function realResolveListeningPid(port: number): Promise<number | null> {
     const proc = cpSpawn('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], {
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    let stdout = '';
+    let stdout: string | undefined = '';
     proc.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+      if (stdout !== undefined) stdout = stdout.length + chunk.length <= 32 ? stdout + chunk.toString() : undefined;
     });
-    // Spawn failure (ENOENT = lsof absent, EPERM = restricted) → degrade to null
-    proc.on('error', () => resolve(null));
-    proc.on('close', () => {
-      const lines = stdout.trim().split('\n').filter(Boolean);
-      // Zero or more-than-one result: ambiguous → fail safe
-      if (lines.length !== 1) {
-        resolve(null);
-        return;
-      }
-      const parsed = parseInt(lines[0].trim(), 10);
-      resolve(Number.isInteger(parsed) && parsed > 0 ? parsed : null);
-    });
+    // The deadline limits Devflow's wait for evidence, not the life of the probe.
+    const timer = setTimeout(() => {
+      proc.stdout.destroy();
+      proc.unref();
+      proc.removeListener('close', onClose);
+      resolve(null);
+    }, LISTENER_PID_POLL_DEADLINE_MS);
+    const finish = (pid: number | null): void => {
+      clearTimeout(timer);
+      resolve(pid);
+    };
+    const onClose = (code: number | null): void => {
+      const text = stdout?.trim() ?? '';
+      const pid = code === 0 && /^[1-9][0-9]{0,9}$/.test(text) ? Number(text) : 0;
+      finish(pid > 0 && pid <= 0x7fffffff ? pid : null);
+    };
+    proc.once('error', () => finish(null));
+    proc.once('close', onClose);
   });
 }
 
@@ -1137,6 +1149,10 @@ interface ProxyOptions {
   disable?: boolean;
   status?: boolean;
   refreshState?: boolean;
+  provider?: string;
+  on?: boolean;
+  off?: boolean;
+  auto?: boolean;
   ifStale?: boolean;
   claudeConfigDir?: string;
   port?: string;
@@ -1148,10 +1164,32 @@ export const proxyCommand = new Command('proxy')
   .option('--disable', 'Disable external model routing')
   .option('--status', 'Show proxy status')
   .option('--refresh-state', 'Refresh the provider sign-in states')
+  .option('--provider <id>', 'Show or change a provider mode')
+  .option('--on', 'Turn the selected provider on')
+  .option('--off', 'Turn the selected provider off')
+  .option('--auto', 'Use the default mode for the selected provider')
   .addOption(new Option('--if-stale').hideHelp())
   .addOption(new Option('--claude-config-dir <dir>').hideHelp())
   .option('--port <n>', 'Port for the local relay (default: remembered or 4141)')
   .action(async (options: ProxyOptions) => {
+    const modes = (['on', 'off', 'auto'] as const).filter(mode => options[mode]);
+    if (options.provider !== undefined) {
+      const id = options.provider;
+      if (!isRoutingProviderId(id) || id === 'together' || modes.length > 1 || options.enable ||
+          options.disable || options.status || options.refreshState || options.ifStale ||
+          options.claudeConfigDir !== undefined || options.port !== undefined) {
+        p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
+        process.exitCode = 1;
+        return;
+      }
+      await runProvider(id, modes[0]);
+      return;
+    }
+    if (modes.length > 0) {
+      p.log.error('Use --on, --off, or --auto with --provider.');
+      process.exitCode = 1;
+      return;
+    }
     if ((options.ifStale && !options.refreshState) ||
         (options.claudeConfigDir !== undefined && (!options.ifStale || !path.isAbsolute(options.claudeConfigDir))) ||
         (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
@@ -1287,23 +1325,17 @@ async function runStatus(): Promise<void> {
   // External models registry (cache-only, zero spawns — avoids multi-second silent pause in --status)
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
   const catalog = getExternalModelsCached(cacheDir);
-  const { enabled } = await readRoutingProviders(devflowDir);
-  p.log.info(formatExternalModelsLine(catalog, logPath, enabled));
-  const now = Date.now();
-  const snapshot = readProviderState(devflowDir, now);
-  const state = snapshot.kind === 'valid' ? snapshot.value : null;
-  if (state?.checkStatus === 'pending') p.log.info('Provider check: pending.');
+  const view = await readProviderView(devflowDir);
+  p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
+  if (view.checkPending) p.log.info('Provider check: pending.');
+  const enabled = new Set<RoutingProviderId>();
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
-    const row = state?.providers.find(provider => provider.id === id);
-    const prefix = `${ROUTING_PROVIDERS[id].label}: routing ${enabled.has(id) ? 'on' : 'off'}`;
-    if (row === undefined || state === null || state.resultAt === null) {
-      p.log.info(`${prefix}, sign-in status unavailable`);
-    } else {
-      const age = Math.floor((now - state.resultAt) / 1000);
-      p.log.info(`${prefix}, ${row.state.replace('_', ' ')} (${age}s ago${isFresh(state, now) ? '' : ', stale'})`);
-    }
+    const row = view.providers[id];
+    const on = row.active && row.mode !== 'off';
+    if (on) enabled.add(id);
+    p.log.info(`${ROUTING_PROVIDERS[id].label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}`);
   }
-  const setupLines = providerSetupLines(enabled);
+  const setupLines = providerSetupLines(enabled, view.providers);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
 
   // Log path
@@ -1322,6 +1354,111 @@ async function runStatus(): Promise<void> {
       'Management',
     );
   }
+}
+
+function formatProviderMode(row: ProviderViewRow): string {
+  const mode = `mode ${row.mode} (${row.source})`;
+  if (row.evidence.ageMs === null) return `${mode}, sign-in status unavailable`;
+  const age = Math.floor(row.evidence.ageMs / 1000);
+  const state = row.evidence.state.replace('_', ' ');
+  return `${mode}, ${state} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
+}
+
+// ─── Provider overrides ───────────────────────────────────────────────────────
+
+type OverrideProvider = Exclude<RoutingProviderId, 'together'>;
+type OverrideMode = 'on' | 'off' | 'auto';
+
+function proxyUpdateError(message: string): void {
+  p.log.error(message);
+  process.exitCode = 1;
+}
+
+/** @D-PROVIDER-OVERRIDE Save the chosen mode before any routing or agent effect. */
+async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined): Promise<void> {
+  const devflowDir = getDevFlowDirectory();
+  const claudeDir = getClaudeDirectory();
+  const { label } = ROUTING_PROVIDERS[id];
+  if (mode === undefined) {
+    const view = await readProviderView(devflowDir);
+    p.log.info(`${label}: ${formatProviderMode(view.providers[id])}`);
+    return;
+  }
+  if (mode !== 'off' && !(await checkEnableCodeMode(claudeDir, devflowDir))) return;
+  await runProxyUpdate(async handle => {
+    const proxy = await readProxyState(devflowDir);
+    if (!proxy.ok) return proxyUpdateError(proxy.error);
+    const override = readOverride(devflowDir);
+    if (override.kind === 'unreadable') return proxyUpdateError('Cannot read provider settings. No change was made.');
+    const next: { -readonly [K in keyof OverrideMap]: OverrideMap[K] } = { ...(override.kind === 'valid' ? override.map : {}) };
+    if (mode === 'auto') delete next[id];
+    else next[id] = mode;
+    const saved = await writeOverride(handle, next);
+    if (!saved.ok) return proxyUpdateError('Cannot save provider settings. No change was made.');
+    if (!proxy.value.enabled) {
+      p.log.info(`${label}: saved mode ${mode}; applies when the proxy is enabled.`);
+      return;
+    }
+    p.log.info(`${label}: saved mode ${mode}.`);
+
+    const block = isOptInProviderId(id) ? id : undefined;
+    const removed = mode === 'off' && block !== undefined
+      ? await removeProviderBlock(handle, block) : 'unchanged';
+    let effects: ProviderRefreshEffects | undefined;
+    const refreshed = await refreshLocked(handle, {
+      claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined,
+      stageChange: block === undefined ? undefined : (lock, change, base) => change.addBlocks.includes(block)
+        ? applyExplicitBlockChange(lock, { add: block }, base, change) : writeRoutingConfigHot(lock, change, base),
+      onEffects: result => { effects = result; },
+    });
+    if (refreshed === 'failed') proxyUpdateError('Cannot update the provider sign-in states.');
+    if (refreshed === 'unknown') p.log.warn(DOCTOR_UNKNOWN_MESSAGE);
+    if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
+    reportLocalFallback(effects?.fellBack ?? 0);
+    await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? []);
+  });
+}
+
+async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId): Promise<'removed' | 'unchanged' | 'failed'> {
+  const removed = await applyExplicitBlockChange(handle, { remove: id }, readRoutingBase(handle.devflowDir));
+  if (removed.ok) return removed.value.kind;
+  proxyUpdateError(`Cannot remove the ${ROUTING_PROVIDERS[id].label} routing block (${removed.error}).`);
+  return 'failed';
+}
+
+function reportLocalFallback(count: number): void {
+  if (count === 0) return;
+  p.log.info(`Local fallback: ${count} ${count === 1 ? 'agent' : 'agents'} changed to the default model.`);
+}
+
+function relayStartRecord(pid: number, configPath: string): string {
+  return `${pid}\n${JSON.stringify(configPath)}\n`;
+}
+
+/** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
+async function reportBlockEffects(
+  devflowDir: string, port: number, removed: readonly OptInProviderId[], added: readonly OptInProviderId[],
+): Promise<void> {
+  for (const id of removed) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block removal.`);
+  for (const id of added) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block addition.`);
+  if (removed.length + added.length === 0) return;
+
+  const listener = await verifyRelayIdentity(port);
+  if (listener.ok && listener.value.relayClass === 'old') {
+    p.log.warn(OLD_RELAY_NOTICE);
+    return;
+  }
+  if (listener.ok && listener.value.relayClass === 'capable') {
+    const record = readOwnFileSync(path.join(devflowDir, 'proxy.pid'), { maxBytes: 4096, mode: 'private' });
+    if (record.kind === 'ok') {
+      const pid = await realResolveListeningPid(port);
+      if (pid !== null && record.bytes.equals(Buffer.from(relayStartRecord(pid, path.join(devflowDir, 'proxy-routing.json'))))) {
+        p.log.info('The relay applies this change at its next reload.');
+        return;
+      }
+    }
+  }
+  p.log.info('Saved. Devflow cannot confirm that the running relay uses this change.');
 }
 
 // ─── Enable ───────────────────────────────────────────────────────────────────
@@ -1433,6 +1570,23 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   const { binPath, npxWarning, adopted } = preflightResult.value;
 
+  const override = readOverride(devflowDir);
+  const removed: OptInProviderId[] = [];
+  let removalFailed = false;
+  if (override.kind === 'valid') {
+    for (const id of Object.keys(override.map).filter(isRoutingProviderId).filter(isOptInProviderId)) {
+      if (override.map[id] !== 'off') continue;
+      const change = await removeProviderBlock(handle, id);
+      if (change === 'removed') removed.push(id);
+      if (change === 'failed') removalFailed = true;
+    }
+  }
+  if (removalFailed) {
+    s.stop('');
+    await reportBlockEffects(devflowDir, port, removed, []);
+    return;
+  }
+
   /**
    * D-ENABLE-ROLLBACK-CONVERGE: Leave settings.json and the agent mapping unchanged.
    * Keep the managed port so disable can match the URL in the unchanged settings.
@@ -1460,7 +1614,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
     if (!handle.stillHeld()) return Err(routingConfigWriteMessage('lock-lost'));
     try {
-      const agents = await revertExternalAgents({ installDir, devflowDir });
+      const agents = await reapplyAgentMappingLocked(handle, { installDir, devflowDir, proxyEnabled: false });
       for (const { message } of formatLinksSummary(agents)) p.log.warn(message);
       if (agents.refusedFolders.length > 0) failures.push('Devflow could not use the installed agent folder.');
       failures.push(...agents.failed);
@@ -1529,6 +1683,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   // Step 6: Prove listener identity and validate routing before the settings pass.
   s.message('Verifying routing connection...');
+  const doctorBase = readRoutingBase(devflowDir);
   const verifyResult = await runPostSpawnVerification(
     handle,
     { port, binPath, configPath, logPath, spawnedPid },
@@ -1544,6 +1699,12 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     s.stop(color.red('Routing verification failed'));
     reportEnableFailure(verifyResult.error, spawnedPid === undefined);
     return;
+  }
+
+  // A detached launch can report an existing listener. Only a direct child proves its launch config.
+  if (spawnedPid !== undefined && handle.stillHeld()) {
+    await writeFileAtomicExclusive(pidPath, relayStartRecord(spawnedPid, configPath), { exactMode: 0o600 }, handle.stillHeld)
+      .catch(() => false);
   }
 
   s.message('Updating settings...');
@@ -1566,37 +1727,27 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   await syncManifestFeature(devflowDir, 'proxy', true);
 
-  // Step 9: Reapply agent mapping
-  if (!handle.stillHeld()) {
-    s.stop('');
-    reportEnableFailure(routingConfigWriteMessage('lock-lost'));
-    return;
-  }
-  const reapplyResult = await reapplyAgentMapping({
-    proxyEnabled: true,
-    installDir,
-    devflowDir,
-  });
-  if (reapplyResult.failed.length > 0 || reapplyResult.refusedFolders.length > 0) {
-    s.stop('');
-    for (const { message } of formatLinksSummary(reapplyResult)) p.log.warn(message);
-    p.log.error('Cannot reapply the saved agent mapping.');
-    process.exitCode = 1;
-    return;
-  }
-  const mappedCount = reapplyResult.updated.length;
-  const refreshed = await refreshLocked(handle, { doctorResult: verifyResult.value });
-  if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
-
-  // Warm the model cache UNDER the spinner so the wait is visible and
-  // attributed. Strictly non-fatal — a cache failure must never affect the
-  // enable result. The promise is awaited so Node can exit cleanly after
-  // s.stop, instead of being held open ~200-600ms.
+  // Step 9: Warm model names before the locked pass computes fallback keys and agent effects.
   s.message('Warming model cache...');
   await discoverExternalModels(cacheDir, logPath).catch(() => { /* non-fatal */ });
 
-  s.stop(color.green('External model routing enabled'));
-  for (const { message } of formatLinksSummary(reapplyResult)) p.log.warn(message);
+  let effects: ProviderRefreshEffects | undefined;
+  const refreshed = await refreshLocked(handle, {
+    claudeDir, doctorBase, doctorResult: verifyResult.value, context: 'explicit', onEffects: result => { effects = result; },
+  });
+  if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
+  if (effects?.agentApplyFailed) {
+    s.stop('');
+    proxyUpdateError('Cannot reapply the saved agent mapping.');
+  } else {
+    s.stop(color.green('External model routing enabled'));
+  }
+  const added = effects?.added ?? [];
+  if (removed.length + added.length > 0) {
+    reportLocalFallback(effects?.fellBack ?? 0);
+    await reportBlockEffects(devflowDir, port, removed, added);
+  }
+  if (effects?.agentApplyFailed) return;
 
   // D-P4-1: applies-on-restart — env var takes effect only for new sessions
   p.log.info(color.dim('Context-window enforcement disabled for relay-routed models — applies to new Claude Code sessions'));
@@ -1611,8 +1762,8 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     p.log.warn('Relay binary resolved from npx cache — may not persist across reboots; run devflow init to reinstall');
   }
 
-  if (mappedCount > 0) {
-    p.log.info(`Restored external model mapping for ${mappedCount} agent(s)`);
+  if (effects && effects.restored > 0) {
+    p.log.info(`Restored external model mapping for ${effects.restored} agent(s)`);
   }
 
   p.log.info(color.dim('Takes effect in new Claude Code sessions. Use devflow agents to configure per-agent models.'));
@@ -1700,7 +1851,7 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
 
   // Step 4: Revert external agents to shipped defaults
   if (!checkProxyUpdateLock(handle)) return;
-  const revertResult = await revertExternalAgents({ installDir, devflowDir });
+  const revertResult = await reapplyAgentMappingLocked(handle, { installDir, devflowDir, proxyEnabled: false });
   for (const { message } of formatLinksSummary(revertResult)) p.log.warn(message);
   if (revertResult.failed.length > 0 || revertResult.refusedFolders.length > 0) {
     p.log.error('Cannot restore all installed agents.');

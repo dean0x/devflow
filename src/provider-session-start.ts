@@ -1,11 +1,16 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { isAbsolute, resolve } from 'node:path';
+import { lstatSync, mkdirSync, opendirSync, rmdirSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { peekDoctorMarker } from './core/doctor-json.js';
-import { isRefreshThrottled, readProviderState } from './core/provider-state-file.js';
+import { renderNotice } from './core/provider-fallback.js';
+import {
+  PROVIDER_NOTICE_CLAIM_DIR, isRefreshThrottled, parseNoticeOccurrenceTime, readProviderState,
+  type ProviderStateRead,
+} from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled } from './core/proxy-state.js';
-import { peekProxyUpdateLock } from './core/proxy-update-lock.js';
+import { peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -17,16 +22,95 @@ export interface SessionStartDeps {
   readonly claudeDir?: string;
   readonly spawnRefresh?: (file: string, args: readonly string[], opts: SpawnOptions) => DetachedRefresh;
   readonly log?: typeof logProxyDiagnostic;
+  readonly readSnapshot?: (devflowDir: string) => ProviderStateRead | Promise<ProviderStateRead>;
+  readonly print?: (text: string) => void;
 }
 
-/** @D-REFRESH-RUNNER Read once and launch only an eligible detached refresh. */
+const MAX_PRUNE_ENTRIES = 64;
+const PRIVATE_DIR_MODE = 0o700;
+const INVALID_SNAPSHOT = '[provider session start] Invalid provider state.';
+const CLAIM_FAILED = '[provider session start] Cannot claim provider notice.';
+
+function errorCode(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException | undefined)?.code;
+}
+
+function makePrivateFolder(dir: string): 'created' | 'exists' | 'failed' {
+  try {
+    mkdirSync(dir, { mode: PRIVATE_DIR_MODE });
+    return 'created';
+  } catch (err) {
+    return errorCode(err) === 'EEXIST' ? 'exists' : 'failed';
+  }
+}
+
+function pruneNoticeClaims(handle: ProxyUpdateLock, folder: string, before: number): boolean {
+  const entries = opendirSync(folder, { bufferSize: 1 });
+  try {
+    for (let index = 0; index < MAX_PRUNE_ENTRIES; index++) {
+      const entry = entries.readSync();
+      if (entry === null) break;
+      if (!entry.isDirectory()) continue;
+      const at = parseNoticeOccurrenceTime(entry.name);
+      if (at === null || at >= before) continue;
+      if (!handle.stillHeld()) return false;
+      try {
+        rmdirSync(join(folder, entry.name));
+      } catch (err) {
+        const code = errorCode(err);
+        if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') return false;
+      }
+    }
+    return true;
+  } finally {
+    entries.closeSync();
+  }
+}
+
+/** @D-NOTICE-CLAIM Serialize the current occurrence check and claim with publication. */
+async function showNotice(devflowDir: string, occurrence: string, print: (text: string) => void): Promise<string | null> {
+  const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+    if (!(await isProxyEnabled(handle.devflowDir))) return null;
+    const current = readProviderState(handle.devflowDir);
+    if (current.kind === 'invalid') return INVALID_SNAPSHOT;
+    const notice = current.kind === 'valid' ? current.value.notice : null;
+    if (notice?.occurrence !== occurrence) return null;
+
+    const at = parseNoticeOccurrenceTime(occurrence);
+    if (at === null || !handle.stillHeld()) return CLAIM_FAILED;
+    const folder = join(handle.devflowDir, PROVIDER_NOTICE_CLAIM_DIR);
+    if (makePrivateFolder(folder) === 'failed') return CLAIM_FAILED;
+    const info = lstatSync(folder);
+    if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== PRIVATE_DIR_MODE) return CLAIM_FAILED;
+    if (!handle.stillHeld()) return CLAIM_FAILED;
+    const claim = makePrivateFolder(join(folder, occurrence));
+    if (claim !== 'created') return claim === 'exists' ? null : CLAIM_FAILED;
+
+    const text = renderNotice(notice.items);
+    if (text !== '') print(text);
+    return pruneNoticeClaims(handle, folder, at) ? null : '[provider session start] Cannot prune provider notices.';
+  });
+  if (result.ok) return result.value;
+  return result.error === 'busy' ? null : CLAIM_FAILED;
+}
+
+/** @D-REFRESH-RUNNER Read before launch. Recheck a notice under the publication lock. */
 export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
   const devflowDir = deps.devflowDir ?? process.cwd();
-  const logFailure = () => (deps.log ?? logProxyDiagnostic)(devflowDir, '[provider session start] Cannot launch provider refresh.');
+  const log = (message: string) => (deps.log ?? logProxyDiagnostic)(devflowDir, message);
+  const logFailure = () => log('[provider session start] Cannot launch provider refresh.');
   try {
     if (!(await isProxyEnabled(devflowDir))) return 0;
-    const snapshot = readProviderState(devflowDir);
-    if (snapshot.kind === 'valid' && isRefreshThrottled(snapshot.value)) return 0;
+    const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
+    if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
+    if (snapshot.kind === 'valid') {
+      const { notice } = snapshot.value;
+      if (notice != null) {
+        const diagnostic = await showNotice(devflowDir, notice.occurrence, deps.print ?? (text => process.stdout.write(text)));
+        if (diagnostic !== null) await log(diagnostic);
+      }
+      if (isRefreshThrottled(snapshot.value)) return 0;
+    }
     if (peekProxyUpdateLock(devflowDir) !== 'free' || peekDoctorMarker(devflowDir) !== 'free') return 0;
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
     const root = deps.claudeDir;

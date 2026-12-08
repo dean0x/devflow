@@ -18,40 +18,43 @@ export function isRoutingProviderId(id: string): id is RoutingProviderId {
 }
 
 /** A provider that is on only when the routing config has its block. */
-type OptInProviderId = {
+export type OptInProviderId = {
   [K in RoutingProviderId]: (typeof ROUTING_PROVIDERS)[K]['activation'] extends 'block' ? K : never;
 }[RoutingProviderId];
 
-function isOptInProviderId(id: RoutingProviderId): id is OptInProviderId {
+export function isOptInProviderId(id: RoutingProviderId): id is OptInProviderId {
   return ROUTING_PROVIDERS[id].activation === 'block';
 }
 
-/** The relay reads the routing config only at start, so a changed config needs a restart. */
-export const RELAY_RESTART_STEP = 'Run devflow proxy --disable, then devflow proxy --enable.';
+/** @D-FALLBACK-RANK Use only these shipped defaults as fallback targets. */
+export const FALLBACK_RANK = ['opus', 'sonnet', 'haiku'] as const;
+export const HINT_NOT_ENABLED = 'Run `devflow proxy --provider {id} --on`.';
+export const OLD_RELAY_NOTICE = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 
-/**
- * D-PROVIDER-SETUP-HINT: The picker footer and `proxy --status` print these
- * lines, so the two cannot drift. They name each opt-in provider that is off,
- * in table order, and the steps that turn one on. Text only: devflow writes no
- * provider block. Empty when every opt-in provider is on.
- */
-export function providerSetupLines(enabled: ReadonlySet<RoutingProviderId>): readonly string[] {
-  const off = Object.keys(ROUTING_PROVIDERS)
-    .filter(isRoutingProviderId)
-    .filter(isOptInProviderId)
-    .filter(id => !enabled.has(id));
-  if (off.length === 0) return [];
+export type ProviderMode = 'off' | 'on' | 'auto' | 'unknown' | 'never';
+type SetupRow = Readonly<{
+  mode: ProviderMode;
+  evidence: { readonly kind: import('./provider-fallback.js').Evidence['kind'] };
+}>;
+type SetupRows = Readonly<Partial<Record<RoutingProviderId, SetupRow>>>;
 
-  const labels = off.map(id => ROUTING_PROVIDERS[id].label);
-  const signIns = off.map(id => `${ROUTING_PROVIDERS[id].signIn} (${ROUTING_PROVIDERS[id].label})`);
-  const blocks = off.map(id => `"${id}": {}`);
-  return [
-    `Providers off: ${labels.join(', ')}. To turn one on:`,
-    `1. Sign in: ${signIns.join(', ')}.`,
-    '2. Edit ~/.devflow/proxy-routing.json (create it if missing; keep valid JSON).',
-    `   Under "providers", add its block: ${blocks.join(', ')}`,
-    `3. ${RELAY_RESTART_STEP}`,
-  ];
+/** @D-PROVIDER-SETUP-HINT Use the first applicable line for a provider. */
+export function providerSetupLine(id: RoutingProviderId, enabled: boolean, row?: SetupRow): string | null {
+  const { label, activation, signIn } = ROUTING_PROVIDERS[id];
+  if (activation === 'never') return null;
+  if (row?.mode === 'off') return `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
+  if (activation !== 'block' || enabled || (row?.mode ?? 'auto') !== 'auto') return null;
+  return row?.evidence.kind === 'not_checked'
+    ? `${label}: sign-in status unavailable.`
+    : `${label} turns on at the next routing check after you sign in: ${signIn}.`;
+}
+
+/** @D-PROVIDER-SETUP-HINT Keep the picker and status lines in table order. */
+export function providerSetupLines(enabled: ReadonlySet<RoutingProviderId>, rows?: SetupRows): readonly string[] {
+  return Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId).flatMap(id => {
+    const line = providerSetupLine(id, enabled.has(id), rows?.[id]);
+    return line === null ? [] : [line];
+  });
 }
 
 export const CURSOR_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

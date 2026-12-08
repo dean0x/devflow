@@ -38,6 +38,9 @@ import {
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
 import { resolveAgentSource } from './helpers.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
+import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -88,6 +91,17 @@ describe('readAgentMapping', () => {
       expect(result.value.agents).toEqual({});
       expect(result.value.version).toBe(1);
     }
+  });
+
+  it('rejects a mapping beyond the byte or row limit', async () => {
+    const file = path.join(dir, 'agent-models.json');
+    const agents = Object.fromEntries(Array.from({ length: 1025 }, (_, index) => [`agent-${index}`, {}]));
+    for (const text of [' '.repeat(256 * 1024 + 1), JSON.stringify({ version: 1, agents })]) {
+      await fs.writeFile(file, text);
+      expect((await readAgentMapping(dir)).ok).toBe(false);
+      expect(await fs.readFile(file, 'utf8')).toBe(text);
+    }
+    expect((await saveAgentMapping(dir, { version: 1, agents })).ok).toBe(false);
   });
 
   it('parses a valid mapping file', async () => {
@@ -525,7 +539,112 @@ describe('reapplyAgentMapping', async () => {
     expect(content).toContain(`model: ${codeShippedDefault}`); // shipped default (read live)
   });
 
-  it('GPT model materializes when proxy ON', async () => {
+  async function seedCursor(state: 'signed_in' | 'signed_out' | 'unknown' | 'not_checked', age = 0) {
+    await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":true}');
+    await fs.writeFile(path.join(tmpDevflowDir, 'proxy-routing.json'), '{"providers":{"cursor":{}}}');
+    await fs.writeFile(path.join(tmpDevflowDir, PROVIDER_STATE_FILE), JSON.stringify({
+      schema: 1, resultAt: Date.now() - age, checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'cursor', state, expiresAt: null, renewable: false, active: true }],
+    }), { mode: 0o600 });
+  }
+
+  const reapplyOpts = () => ({ installDir: tmpInstallDir, devflowDir: tmpDevflowDir, proxyEnabled: true });
+  const codeFile = () => path.join(tmpInstallDir, 'code.md');
+  const savedFile = () => path.join(tmpDevflowDir, 'agent-models.json');
+  const cursorModel = 'cursor:composer-2.5';
+  const routed = () => codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, `model: ${cursorModel}`);
+
+  it('rereads the disabled flag instead of restoring a saved model from stale caller state', async () => {
+    await seedCursor('signed_in');
+    await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":false}');
+    await fs.writeFile(codeFile(), codeShippedFrontmatter);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    await reapplyAgentMapping(reapplyOpts());
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
+  });
+
+  it('reports a busy lock and makes no agent write', async () => {
+    await fs.mkdir(path.join(tmpDevflowDir, '.proxy-update.lock'));
+    await fs.writeFile(path.join(tmpDevflowDir, '.proxy-update.lock', 'holder'), 'invalid');
+    await fs.writeFile(codeFile(), codeShippedFrontmatter);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: 'haiku' } } });
+    const result = await reapplyAgentMapping(reapplyOpts());
+    expect(result.failed).toEqual(['Devflow cannot verify the update lock. No change was made.']);
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
+  });
+
+  it('falls back on sign-out and restores only after valid evidence, with independent effort', async () => {
+    await seedCursor('signed_out');
+    await fs.writeFile(codeFile(), routed());
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    const saved = await fs.readFile(savedFile());
+    expect((await reapplyAgentMapping(reapplyOpts())).updatedModel).toEqual(['code']);
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
+    expect(await fs.readFile(savedFile())).toEqual(saved);
+
+    await seedCursor('signed_in', PROVIDER_STATE_MAX_AGE_MS + 1);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel, effort: 'low' } } });
+    expect(await reapplyAgentMapping(reapplyOpts())).toMatchObject({ updated: ['code'], updatedModel: [] });
+    expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model: ${codeShippedDefault}\neffort: low`);
+
+    await seedCursor('signed_in');
+    expect((await reapplyAgentMapping(reapplyOpts())).updatedModel).toEqual(['code']);
+    expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model: ${cursorModel}\neffort: low`);
+  });
+
+  it.each(['unknown', 'not_checked'] as const)('does not restore a model from %s evidence', async state => {
+    await seedCursor(state);
+    await fs.writeFile(codeFile(), codeShippedFrontmatter);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    await reapplyAgentMapping(reapplyOpts());
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
+  });
+
+  it('keeps the model bytes with a keep gate and changes only effort', async () => {
+    const original = routed().replace('model: ', 'model:   ');
+    await seedCursor('unknown');
+    await fs.writeFile(codeFile(), original);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel, effort: 'low' } } });
+    const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'keep', linkPolicy: 'skip' }));
+    expect(result).toMatchObject({ ok: true, value: { updated: ['code'], updatedModel: [] } });
+    expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model:   ${cursorModel}\neffort: low`);
+  });
+
+  it('only applies mappings to direct children of the agent folder', async () => {
+    const name = 'subfolder/example';
+    await fs.mkdir(path.join(tmpInstallDir, 'subfolder'));
+    const nested = path.join(tmpInstallDir, `${name}.md`);
+    await fs.writeFile(nested, codeShippedFrontmatter);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { [name]: { model: 'haiku' } } });
+    const result = await reapplyAgentMapping(reapplyOpts());
+    expect(result.skippedMissing).toContain(name);
+    expect(await fs.readFile(nested, 'utf8')).toBe(codeShippedFrontmatter);
+  });
+
+  it('leaves a linked agent and its target alone in the refresh', async () => {
+    await seedCursor('signed_out');
+    const target = path.join(tmpInstallDir, 'target');
+    await fs.writeFile(target, routed());
+    await fs.symlink(target, codeFile());
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: cursorModel } } });
+    const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), linkPolicy: 'skip', agentGate: () => 'default' }));
+    expect(result).toMatchObject({ ok: true, value: { updated: [], warnings: [expect.stringContaining('link')] } });
+    expect(await fs.readlink(codeFile())).toBe(target);
+    expect(await fs.readFile(target, 'utf8')).toBe(routed());
+  });
+
+  it('keeps a bare name with a cold catalog even if qualified names can fall back', async () => {
+    await seedCursor('signed_out');
+    const bare = routed().replace(cursorModel, 'unknown-bare');
+    await fs.writeFile(codeFile(), bare);
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: 'unknown-bare' } } });
+    await reapplyAgentMapping(reapplyOpts());
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(bare);
+  });
+
+  it('keeps a bare saved model inactive with a cold catalog', async () => {
 
     const agentContent = '---\nname: Code\nmodel: sonnet\n---\n\nbody\n';
     await fs.writeFile(path.join(tmpInstallDir, 'code.md'), agentContent, 'utf-8');
@@ -539,11 +658,11 @@ describe('reapplyAgentMapping', async () => {
     await reapplyAgentMapping({
       installDir: tmpInstallDir,
       devflowDir: tmpDevflowDir,
-      proxyEnabled: true, // proxy ON → GPT model materializes
+      proxyEnabled: true,
     });
 
     const content = await fs.readFile(path.join(tmpInstallDir, 'code.md'), 'utf-8');
-    expect(content).toContain('model: gpt-5.6-sol');
+    expect(content).toContain('model: sonnet');
   });
 
   it('applies and carries a qualified model with the proxy on and restores the shipped model with it off', async () => {
@@ -555,6 +674,7 @@ describe('reapplyAgentMapping', async () => {
     await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model } } });
     const saved = await fs.readFile(mappingPath);
 
+    await seedCursor('signed_in');
     await reapplyAgentMapping({ ...dirs, proxyEnabled: true });
     const applied = await fs.readFile(agentPath, 'utf-8');
     const variant = codeShippedFrontmatter.replace('body', 'variant body');

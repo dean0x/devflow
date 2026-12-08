@@ -20,7 +20,8 @@
  * domain (Claude models and effort levels only) by validateWorkerValue.
  */
 
-import { Command } from 'commander';
+import { promises as fs } from 'node:fs';
+import { Command, Option } from 'commander';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
@@ -34,7 +35,8 @@ import {
   isWorkerAgent,
   readAgentMapping,
   saveAgentMapping,
-  reapplyAgentMapping,
+  reapplyAgentMappingLocked,
+  type ReapplyResult,
   loadShippedAgentDefaults,
   readInstalledAgentNames,
   validateWorkerValue,
@@ -54,14 +56,14 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
-import { isProxyEnabled, readRoutingProviders } from '../../core/proxy-state.js';
+import { readProviderView, type ProviderView } from '../../core/provider-fallback.js';
+import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   isPaidModelName,
   parseQualifiedModel,
+  providerSetupLine,
   providerSetupLines,
-  RELAY_RESTART_STEP,
   ROUTING_PROVIDERS,
-  type RoutingProviderId,
 } from '../../core/routing-providers.js';
 import { getAllAgentNames } from '../../core/plugins.js';
 import {
@@ -116,7 +118,7 @@ export interface SetArgs {
 const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with an alphanumeric character ' +
   'and contain only alphanumeric, dot, underscore, or hyphen characters (max 64 chars).';
 
-function validateAgentSetModel(model: string, catalog: ExternalModelCatalog, allowPaid: boolean): Result<void> {
+function validateAgentSetModel(model: string, catalog: ExternalModelCatalog): Result<void> {
   const qualified = parseQualifiedModel(model);
   if (!qualified.ok) {
     const error = qualified.error;
@@ -135,14 +137,6 @@ function validateAgentSetModel(model: string, catalog: ExternalModelCatalog, all
         return exhaustive;
       }
     }
-  }
-
-  /**
-   * D-PAID-PER-CALL: Check the exact name to be saved, even on a cache miss.
-   * Only this invocation can authorize the save. The flag is not stored.
-   */
-  if (!allowPaid && isPaidModelName(model, catalog.known ? catalog.cursorPool : null)) {
-    return Err(`Model "${model}" may incur charges. Pass --allow-paid to save it.`);
   }
 
   if (!qualified.ok && catalog.known) {
@@ -164,7 +158,6 @@ export function validateSetArgs(
   args: SetArgs,
   catalog: ExternalModelCatalog = { known: false },
   agentName?: string,
-  allowPaid = false,
 ): Result<SetArgs> {
   const { model, effort } = args;
 
@@ -176,7 +169,7 @@ export function validateSetArgs(
 
   if (model !== undefined) {
     if (worker && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
-    const check = worker ? validateWorkerValue('model', model) : validateAgentSetModel(model, catalog, allowPaid);
+    const check = worker ? validateWorkerValue('model', model) : validateAgentSetModel(model, catalog);
     if (!check.ok) return Err(check.error);
   }
 
@@ -197,45 +190,44 @@ export function validateSetArgs(
   return Ok(args);
 }
 
-/** Report the steps still necessary to use a saved external model. */
-function buildSetWarnings(
-  model: string,
-  proxyEnabled: boolean,
-  catalog: ExternalModelCatalog,
-  routing: Awaited<ReturnType<typeof readRoutingProviders>>,
-): string[] {
+type ReaderView = Awaited<ReturnType<typeof readProviderView>>;
+
+/** Report the first reason from the shared provider view. */
+function buildSetWarnings(model: string, catalog: ExternalModelCatalog, view: ReaderView): string[] {
   if (!isDormantExternalModel(model, false)) return [];
 
   const warnings: string[] = [];
-  if (!proxyEnabled) {
-    if (catalog.known) {
-      warnings.push('External model saved — inactive until you run devflow proxy --enable');
-    } else {
-      warnings.push(
-        'Model saved but not yet verified against the external catalog (cache cold or proxy off). ' +
-        'Run devflow proxy --enable then devflow agents --list to confirm the model is recognised.',
-      );
-    }
+  if (view.phase === 'disabled') {
+    warnings.push(catalog.known
+      ? 'External model saved — inactive until you run devflow proxy --enable'
+      : 'Model saved but not yet verified against the external catalog (cache cold or proxy off). ' +
+        'Run devflow proxy --enable then devflow agents --list to confirm the model is recognised.');
   }
 
   const provider = providerOfName(catalog, model);
   if (provider === null) return warnings;
-  const { label, activation } = ROUTING_PROVIDERS[provider];
-  if (activation === 'block') {
-    warnings.push(`${label} sign-in is required. Sign in before you use the Devflow proxy with this model.`);
-    if (!routing.enabled.has(provider)) {
-      warnings.push(
-        `${label} is not turned on. After sign-in, add a providers.${provider} block to ~/.devflow/proxy-routing.json. ` +
-        RELAY_RESTART_STEP,
-      );
-    }
-  }
-  if (provider === 'cursor' && routing.enabled.has(provider) && !routing.cursorAllowsPaid &&
-      isPaidModelName(model, catalog.known ? catalog.cursorPool : null)) {
-    warnings.push('The Cursor block turns paid models off. To use this model, remove providers.cursor.allowPaidModels ' +
-      'or set it to true in ~/.devflow/proxy-routing.json.');
+  const row = view.providers[provider];
+  if (row.usable || row.mode === 'never') return warnings;
+  const { label, activation, signIn } = ROUTING_PROVIDERS[provider];
+  const configured = view.configured.has(provider);
+  const setup = providerSetupLine(provider, configured, row);
+  if (setup !== null) warnings.push(setup);
+  else if (!configured) warnings.push(`${label} has no routing block yet.`);
+  else if (row.mode === 'unknown') warnings.push(`${label} provider settings are unreadable.`);
+  else if (view.phase === 'disabled' && activation === 'block') {
+    warnings.push(`${label} sign-in is required. To sign in, run ${signIn}.`);
+  } else if (row.evidence.kind === 'problem') {
+    const reason = row.evidence.state === 'expired' ? `${label} sign-in expired` : `${label} is signed out`;
+    warnings.push(`${reason}. To sign in, run ${signIn}.`);
   }
   return warnings;
+}
+
+function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (model: string) => boolean {
+  return model => {
+    const provider = providerOfName(catalog, model);
+    return provider === null || view.usable.has(provider);
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -303,6 +295,7 @@ export interface BuildListRowsInput {
   installDir: string;
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>;
   proxyEnabled: boolean;
+  providerUsable?: (model: string) => boolean;
 }
 
 /**
@@ -312,7 +305,7 @@ export interface BuildListRowsInput {
 export async function buildListRows(
   input: BuildListRowsInput,
 ): Promise<ListRow[]> {
-  const { agentNames, mapping, installDir, shippedDefaults, proxyEnabled } = input;
+  const { agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable } = input;
 
   // Foundation B: one readdir replaces N fs.access calls.
   const installedNames = await readInstalledAgentNames(installDir);
@@ -325,7 +318,7 @@ export async function buildListRows(
     const shippedEffort = shippedDefaults[name]?.effort;
     const installed = installedNames.has(name);
     // inRegistry is always true here — agentNames comes from the registry.
-    const state = classifyAgentState({ configured, proxyEnabled, installed, inRegistry: true });
+    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true });
     return { name, defaultModel, configured, effort, shippedEffort, state };
   });
 
@@ -415,7 +408,7 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
       case 'saved-inactive':
         // Compose the report-surface detail suffix for --list only.
         // The TUI STATE column stays bare 'saved-inactive' (width math assumes 14).
-        stateStr = color.yellow(AGENT_STATE_LABELS['saved-inactive'] + ' (proxy off)');
+        stateStr = color.yellow(AGENT_STATE_LABELS['saved-inactive'] + (proxyEnabled ? '' : ' (proxy off)'));
         break;
       case 'not-installed':
         stateStr = color.dim(AGENT_STATE_LABELS['not-installed']);
@@ -476,8 +469,8 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
  * Exported as a testable seam: allows tests to assert that the proxy-off
  * path reads from the cache rather than returning a hard-coded {known:false}.
  */
-export function selectCatalog(proxyEnabled: boolean, cacheDir: string): ExternalModelCatalog {
-  if (proxyEnabled) return { known: false };
+export function selectCatalog(view: Pick<ProviderView, 'phase'>, cacheDir: string): ExternalModelCatalog {
+  if (view.phase !== 'disabled') return { known: false };
   return getExternalModelsCached(cacheDir);
 }
 
@@ -496,15 +489,15 @@ async function buildTuiState(
   agentNames: string[],
   mapping: AgentMappingFile,
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>,
-  proxyEnabled: boolean,
+  view: ReaderView,
   catalog: ExternalModelCatalog,
-  enabledProviders: ReadonlySet<RoutingProviderId>,
   installDir: string,
 ): Promise<AgentsViewState> {
   // Build the cycle, its labels and the picker-name map once — shared across all rows and all keypresses.
-  const modelCycle = buildModelCycle(catalog, enabledProviders);
-  const modelProviders = buildModelProviderLabels(catalog, enabledProviders);
-  const providerHint = providerSetupLines(enabledProviders);
+  const proxyEnabled = view.phase !== 'disabled';
+  const modelCycle = buildModelCycle(catalog, view.usable);
+  const modelProviders = buildModelProviderLabels(catalog, view.usable);
+  const providerHint = providerSetupLines(view.configured, view.providers);
   const pickerNameMap = buildPickerNameMap(catalog);
 
   // Foundation B: one readdir for install state of all agents.
@@ -573,6 +566,7 @@ async function buildTuiState(
     viewportOffset: 0,
     viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, providerHint.length),
     proxyEnabled,
+    providerUsable: providerUsability(view, catalog),
     modelCycle,
     modelProviders,
     providerHint,
@@ -583,28 +577,29 @@ async function buildTuiState(
 // mergeTuiRowsIntoMapping — pure helper (Fix 2)
 // ---------------------------------------------------------------------------
 
-/**
- * Merge dirty TUI rows back into the original mapping.
- *
- * Only rows with changed fields update the mapping — untouched rows (including
- * dormant GPT entries) are preserved byte-identical. This is the "inertness"
- * guarantee of Fix 2: a row that was never edited produces no write.
- *
- * Pure function — no I/O, no side effects.
- */
+/** @D-AGENT-ROW-DELTA Keep concurrent values and skip an entire row on conflict. */
 export function mergeTuiRowsIntoMapping(
   rows: readonly AgentRow[],
-  originalMapping: AgentMappingFile,
-): AgentMappingFile {
-  const newAgents: Record<string, AgentMapping> = { ...originalMapping.agents };
+  snapshot: AgentMappingFile,
+  current: AgentMappingFile,
+): { mapping: AgentMappingFile; conflicts: string[] } {
+  const newAgents: Record<string, AgentMapping> = { ...current.agents };
+  const conflicts: string[] = [];
+  let changed = false;
 
   for (const row of rows) {
     const modelDirty = isDirtyModel(row);
     const effortDirty = isDirtyEffort(row);
-
     if (!modelDirty && !effortDirty) continue;
 
-    const entry: AgentMapping = { ...newAgents[row.name] };
+    const base = snapshot.agents[row.name];
+    const live = current.agents[row.name];
+    if (base?.model !== live?.model || base?.effort !== live?.effort) {
+      conflicts.push(row.name);
+      continue;
+    }
+    changed = true;
+    const entry: AgentMapping = { ...live };
 
     if (modelDirty) {
       const persistedModel = persistedModelFor(row);
@@ -631,36 +626,77 @@ export function mergeTuiRowsIntoMapping(
     }
   }
 
-  return { version: 1, agents: newAgents };
+  return { mapping: changed ? { version: 1, agents: newAgents } : current, conflicts };
 }
 
-// ---------------------------------------------------------------------------
-// Apply TUI save result
-// ---------------------------------------------------------------------------
+interface AgentUpdate {
+  readonly handle: ProxyUpdateLock;
+  readonly mapping: AgentMappingFile;
+  readonly view: ReaderView;
+  readonly catalog: ExternalModelCatalog;
+}
 
-async function applyTuiSave(
+const AGENT_UPDATE_BUSY = Symbol('agent update lock busy');
+type AgentUpdateResult<T> = Result<T, string | typeof AGENT_UPDATE_BUSY>;
+
+/** @D-AGENT-SAVE-LOCK Read the shared inputs only after the lock is held. */
+async function withAgentUpdate<T>(devflowDir: string, edit: (update: AgentUpdate) => Promise<Result<T>>): Promise<AgentUpdateResult<T>> {
+  try {
+    await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
+  } catch {
+    return Err(proxyUpdateLockMessage('lock-io'));
+  }
+  const result = await withProxyUpdateLock(devflowDir, proxyRefreshWaitOptions(p.log.info), async handle => {
+    const mapping = await readAgentMapping(devflowDir, { onWarning: p.log.warn });
+    if (!mapping.ok) return Err(`Failed to read agent mapping: ${mapping.error}`);
+    const view = await readProviderView(devflowDir);
+    const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
+    return edit({ handle, mapping: mapping.value, view, catalog });
+  });
+  if (result.ok) return result.value;
+  return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
+}
+
+async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile): Promise<Result<ReapplyResult>> {
+  const { handle, view, catalog } = update;
+  if (mapping !== update.mapping) {
+    const saved = await saveAgentMapping(handle.devflowDir, mapping, handle);
+    if (!saved.ok) return Err(`Failed to save mapping: ${saved.error}`);
+  }
+  const result = await reapplyAgentMappingLocked(handle, {
+    devflowDir: handle.devflowDir, installDir, proxyEnabled: view.phase !== 'disabled', view, catalog, mapping,
+  });
+  for (const warning of result.warnings) p.log.warn(warning);
+  if (result.failed.length > 0 || result.refusedFolders.length > 0) return Err('Devflow could not apply the saved mapping.');
+  return Ok(result);
+}
+
+function reportUpdate(result: AgentUpdateResult<ReapplyResult>, reset = false): void {
+  if (!result.ok) {
+    p.log.error(result.error === AGENT_UPDATE_BUSY ? proxyUpdateLockMessage('busy') : result.error);
+    process.exitCode = 1;
+    return;
+  }
+  const { updated, unchanged } = result.value;
+  const count = color.green(String(updated.length));
+  const agents = updated.length === 1 ? 'agent' : 'agents';
+  p.outro(reset
+    ? `Reset complete. Updated ${count} ${agents}.`
+    : `Updated ${count} ${agents}, ${color.dim(`${unchanged.length} unchanged`)}.`);
+}
+
+function applyTuiSave(
   tuiState: AgentsViewState,
-  originalMapping: AgentMappingFile,
+  snapshot: AgentMappingFile,
   devflowDir: string,
   installDir: string,
-  proxyEnabled: boolean,
-): Promise<Result<{ updated: number; unchanged: number; warnings: string[] }>> {
-  const newMapping = mergeTuiRowsIntoMapping(tuiState.rows, originalMapping);
-  const persistResult = await saveAgentMapping(devflowDir, newMapping);
-  if (!persistResult.ok) {
-    return Err(persistResult.error);
-  }
-
-  const reapplyResult = await reapplyAgentMapping({
-    installDir,
-    devflowDir,
-    proxyEnabled,
-  });
-
-  return Ok({
-    updated: reapplyResult.updated.length,
-    unchanged: reapplyResult.unchanged.length,
-    warnings: reapplyResult.warnings,
+): Promise<AgentUpdateResult<ReapplyResult>> {
+  return withAgentUpdate(devflowDir, async update => {
+    const { mapping, conflicts } = mergeTuiRowsIntoMapping(tuiState.rows, snapshot, update.mapping);
+    for (const name of conflicts) p.log.warn(`${stripAnsi(name)} changed since the editor opened. Kept the current value.`);
+    const result = await saveAndReapply(update, installDir, mapping);
+    if (result.ok && conflicts.length > 0) return Err('Devflow skipped conflicting rows.');
+    return result;
   });
 }
 
@@ -673,7 +709,6 @@ interface AgentsOptions {
   set?: string;
   model?: string;
   effort?: string;
-  allowPaid?: boolean;
   reset?: boolean;
   yes?: boolean;
 }
@@ -685,7 +720,7 @@ export const agentsCommand = new Command('agents')
   .option('--list', 'List all agents with their current configuration')
   .option('--set <agent>', 'Set model/effort for a specific agent')
   .option('--model <model>', 'Model to assign (use with --set)')
-  .option('--allow-paid', `Permit a potentially paid ${ROUTING_PROVIDERS.cursor.label} model for this --set call only`)
+  .addOption(new Option('--allow-paid').hideHelp())
   .option(
     '--effort <level>',
     `Effort level to assign (use with --set): ${EFFORT_LEVELS.join(', ')}, ` +
@@ -702,44 +737,8 @@ export const agentsCommand = new Command('agents')
     // Log path mirrors proxy.ts for unified proxy diagnostics.
     const logPath = path.join(devflowDir, 'logs', 'proxy.log');
 
-    const mappingResult = await readAgentMapping(devflowDir, {
-      onWarning: (msg) => p.log.warn(msg),
-    });
-    if (!mappingResult.ok) {
-      p.log.error(`Failed to read agent mapping: ${mappingResult.error}`);
-      process.exitCode = 1;
-      return;
-    }
-    const mapping = mappingResult.value;
-
-    const proxyEnabled = await isProxyEnabled(devflowDir);
-    // An agent with no shipped default renders a blank DEFAULT column and can
-    // never be reverted off an external model; surface the gap rather than
-    // letting the table imply the agent simply ships without one.
-    const shippedDefaults = await loadShippedAgentDefaults(undefined, {
-      onWarning: (msg) => p.log.warn(msg),
-    });
-
-    // Agent rows in registry order, then the worker rows (D-WORKER-AGENTS).
-    const loadListRows = async (): Promise<ListRow[]> => {
-      const agentRows = await buildListRows({
-        agentNames: getAllAgentNames().sort(),
-        mapping,
-        installDir,
-        shippedDefaults,
-        proxyEnabled,
-      });
-      return [...agentRows, ...buildWorkerListRows(mapping)];
-    };
-
-    // ── --list ──────────────────────────────────────────────────────────────
-    if (options.list) {
-      process.stdout.write(formatListOutput(await loadListRows(), proxyEnabled) + '\n');
-      return;
-    }
-
     // ── --reset ─────────────────────────────────────────────────────────────
-    if (options.reset) {
+    if (!options.list && options.reset) {
       const isInteractive =
         process.stdin.isTTY && process.stdout.isTTY;
 
@@ -770,31 +769,13 @@ export const agentsCommand = new Command('agents')
         return;
       }
 
-      const emptyMapping: AgentMappingFile = { version: 1, agents: {} };
-      const saveResult = await saveAgentMapping(devflowDir, emptyMapping);
-      if (!saveResult.ok) {
-        p.log.error(`Failed to save mapping: ${saveResult.error}`);
-        process.exitCode = 1;
-        return;
-      }
-
-      const reapplyResult = await reapplyAgentMapping({
-        installDir,
-        devflowDir,
-        proxyEnabled,
-      });
-
-      for (const warn of reapplyResult.warnings) {
-        p.log.warn(warn);
-      }
-      p.outro(
-        `Reset complete. Updated ${color.green(String(reapplyResult.updated.length))} agent${reapplyResult.updated.length !== 1 ? 's' : ''}.`
-      );
+      const result = await withAgentUpdate(devflowDir, update => saveAndReapply(update, installDir, { version: 1, agents: {} }));
+      reportUpdate(result, true);
       return;
     }
 
     // ── --set ────────────────────────────────────────────────────────────────
-    if (options.set) {
+    if (!options.list && options.set) {
       // Transparently rewrite legacy agent names to their canonical counterparts,
       // mirroring how parsePluginSelection handles legacy plugin names.
       let agentName = options.set;
@@ -804,76 +785,52 @@ export const agentsCommand = new Command('agents')
         agentName = canonical;
       }
 
-      // Validate agent name. D-WORKER-AGENTS: the workers are settable too, so a
-      // first `--set memory` is accepted although nothing in the mapping names it yet.
-      const knownAgents = getAllAgentNames();
-      const knownMapping = Object.keys(mapping.agents);
-      const allKnown = new Set([...knownAgents, ...Object.keys(WORKER_AGENTS), ...knownMapping]);
-      if (!allKnown.has(agentName)) {
-        p.log.error(
-          `Unknown agent "${agentName}". Valid: ${[...allKnown].sort().join(', ')}`
-        );
-        process.exitCode = 1;
-        return;
-      }
-
-      // Read only the cache. Users can set a model before they turn on the proxy.
-      const setCatalog = getExternalModelsCached(cacheDir);
-
-      const validation = validateSetArgs(
-        { model: options.model, effort: options.effort },
-        setCatalog,
-        agentName,
-        options.allowPaid,
-      );
-      if (!validation.ok) {
-        p.log.error(validation.error);
-        process.exitCode = 1;
-        return;
-      }
-
-      const newMapping = applySetMapping(mapping, agentName, validation.value);
-
-      const saveResult = await saveAgentMapping(devflowDir, newMapping);
-      if (!saveResult.ok) {
-        p.log.error(`Failed to save mapping: ${saveResult.error}`);
-        process.exitCode = 1;
-        return;
-      }
-
-      const reapplyResult = await reapplyAgentMapping({
-        installDir,
-        devflowDir,
-        proxyEnabled,
-      });
-
-      const { model } = validation.value;
-      if (model !== undefined && !isWorkerAgent(agentName)) {
-        const routing = await readRoutingProviders(devflowDir);
-        for (const warning of buildSetWarnings(model, proxyEnabled, setCatalog, routing)) {
-          p.log.warn(warning);
+      const result = await withAgentUpdate(devflowDir, async update => {
+        const { mapping, catalog, view } = update;
+        const allKnown = new Set([...getAllAgentNames(), ...Object.keys(WORKER_AGENTS), ...Object.keys(mapping.agents)]);
+        if (!allKnown.has(agentName)) {
+          return Err(`Unknown agent "${stripAnsi(agentName)}". Valid: ${[...allKnown].sort().join(', ')}`);
         }
-      }
+        const validation = validateSetArgs({ model: options.model, effort: options.effort }, catalog, agentName);
+        if (!validation.ok) return validation;
 
-      for (const warn of reapplyResult.warnings) {
-        p.log.warn(warn);
-      }
-
-      const updatedCount = reapplyResult.updated.length;
-      const unchangedCount = reapplyResult.unchanged.length;
-      p.outro(
-        `Updated ${color.green(String(updatedCount))} agent${updatedCount !== 1 ? 's' : ''}, ` +
-        `${color.dim(`${unchangedCount} unchanged`)}.`
-      );
+        const saved = await saveAndReapply(update, installDir, applySetMapping(mapping, agentName, validation.value));
+        const { model } = validation.value;
+        if (saved.ok && model !== undefined && !isWorkerAgent(agentName)) {
+          for (const warning of buildSetWarnings(model, catalog, view)) p.log.warn(warning);
+          /** @D-CURSOR-POOL-MARK A fresh known pool reports membership. It cannot block a save. */
+          if (catalog.known && catalog.source === 'cache' && catalog.cursorPool !== null && isPaidModelName(model, catalog.cursorPool)) {
+            p.log.info('Outside the cached Cursor base pool.');
+          }
+        }
+        return saved;
+      });
+      reportUpdate(result);
       return;
     }
+
+    const mappingResult = await readAgentMapping(devflowDir, { onWarning: p.log.warn });
+    if (!mappingResult.ok) {
+      p.log.error(`Failed to read agent mapping: ${mappingResult.error}`);
+      process.exitCode = 1;
+      return;
+    }
+    const mapping = mappingResult.value;
+    const view = await readProviderView(devflowDir);
+    const proxyEnabled = view.phase !== 'disabled';
+    const shippedDefaults = await loadShippedAgentDefaults(undefined, { onWarning: p.log.warn });
+    const agentNames = getAllAgentNames().sort();
 
     // ── Bare `devflow agents` ────────────────────────────────────────────────
     const isInteractive = process.stdin.isTTY && process.stdout.isTTY;
 
-    if (!isInteractive) {
-      // Non-TTY: print list and exit 1 with note
-      process.stdout.write(formatListOutput(await loadListRows(), proxyEnabled) + '\n');
+    if (options.list || !isInteractive) {
+      const catalog = getExternalModelsCached(cacheDir);
+      const rows = await buildListRows({
+        agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
+      });
+      process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
+      if (options.list) return;
       process.stderr.write(
         'Note: interactive view requires a terminal. Use --list for non-TTY output.\n'
       );
@@ -889,11 +846,9 @@ export const agentsCommand = new Command('agents')
     // Proxy-on: live async discovery via discoverExternalModels.
     const discoveryPromise: Promise<ExternalModelCatalog> = proxyEnabled
       ? discoverExternalModels(cacheDir, logPath)
-      : Promise.resolve(selectCatalog(false, cacheDir));
+      : Promise.resolve(selectCatalog(view, cacheDir));
 
     p.intro(color.bgCyan(color.black(' Devflow Agents ')));
-
-    const agentNames = getAllAgentNames().sort();
 
     // Await the catalog. Show a spinner only if discovery exceeds 250 ms so the
     // TUI never sits silently. On fast cache hits (typical) no spinner appears.
@@ -928,14 +883,12 @@ export const agentsCommand = new Command('agents')
       }
     }
 
-    const { enabled: enabledProviders } = await readRoutingProviders(devflowDir);
     const tuiState = await buildTuiState(
       agentNames,
       mapping,
       shippedDefaults,
-      proxyEnabled,
+      view,
       catalog,
-      enabledProviders,
       installDir,
     );
 
@@ -958,26 +911,20 @@ export const agentsCommand = new Command('agents')
       return;
     }
 
-    // Save
-    const saveResult = await applyTuiSave(
-      result.state,
-      mapping,
-      devflowDir,
-      installDir,
-      proxyEnabled,
-    );
-    if (!saveResult.ok) {
-      p.log.error(`Save failed: ${saveResult.error}`);
-      process.exitCode = 1;
+    const saved = await applyTuiSave(result.state, mapping, devflowDir, installDir);
+    if (saved.ok || saved.error !== AGENT_UPDATE_BUSY) {
+      reportUpdate(saved);
       return;
     }
 
-    const { updated, unchanged, warnings } = saveResult.value;
-    for (const warn of warnings) {
-      p.log.warn(warn);
+    const retry = await p.confirm({ message: 'The update lock is still busy. Retry the save?', initialValue: true });
+    if (retry !== true) {
+      p.outro('Edits were not saved.');
+      return;
     }
-    p.outro(
-      `Updated ${color.green(String(updated))} agent${updated !== 1 ? 's' : ''}, ` +
-      `${color.dim(`${unchanged} unchanged`)}.`
-    );
+
+    const retried = await applyTuiSave(result.state, mapping, devflowDir, installDir);
+    reportUpdate(!retried.ok && retried.error === AGENT_UPDATE_BUSY
+      ? Err('The update lock is still busy. Edits were not saved.')
+      : retried);
   });

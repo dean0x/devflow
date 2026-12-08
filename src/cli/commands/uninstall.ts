@@ -20,10 +20,12 @@ import { removeDreamHook } from './legacy-hooks.js';
 import { removeHudStatusLine } from './hud.js';
 import { removeContextHook } from './context.js';
 import { applyProxyTeardownToSettings } from './proxy.js';
-import { readProxyState, proxyJsonExists } from '../../core/proxy-state.js';
+import { readProxyState, proxyJsonExists, ROUTING_CANDIDATE_PREFIX, routingCandidatePid } from '../../core/proxy-state.js';
 import { DOCTOR_MARKER_NAME, DOCTOR_UNKNOWN_MESSAGE, peekDoctorMarker } from '../../core/doctor-json.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
-import { PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
+import { OVERRIDE_FILE } from '../../core/proxy-providers-override.js';
+import { ROUTING_OWNED_FILE } from '../../core/routing-owned.js';
 import {
   canRemoveMovedProxyLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
   proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock, type ProxyUpdateLockError,
@@ -41,7 +43,7 @@ import {
   TRACKER_STAGED_PREFIX,
 } from '../../core/tracker.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../../core/claude-md-audit.js';
-import { revertExternalAgents } from '../../core/agent-models.js';
+import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agent-models.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { detectShell, getProfilePath } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeFromProfile } from '../../core/safe-delete-install.js';
@@ -891,7 +893,7 @@ export interface InstallArtifactEntry {
    * For a prefix entry: the whole basename must also match this shape. A child that
    * starts with the prefix but has another shape is not a Devflow artifact.
    */
-  shape?: RegExp;
+  shape?: RegExp | ((name: string) => boolean);
   /**
    * For a prefix entry: the child must be a real directory. A link or a file with a
    * matching name is left alone, whatever it points at.
@@ -930,6 +932,8 @@ const CURATION_MOVE_LOCK_SHAPE = moveFileShape(MOVE_LOCK_SUFFIX);
  * move and is not matched here.
  */
 const CURATION_MOVE_JOURNAL_SHAPE = moveFileShape(MOVE_JOURNAL_SUFFIX);
+
+const isRoutingCandidateName = (name: string): boolean => routingCandidatePid(name) !== null;
 
 /**
  * The manifest lock, a directory in the machine directory (manifest-lock.ts), and the
@@ -988,7 +992,7 @@ export async function resolveInstallArtifactPaths(
     }
     for (const child of children) {
       if (!child.startsWith(entry.relPath)) continue;
-      if (entry.shape !== undefined && !entry.shape.test(child)) continue;
+      if (entry.shape !== undefined && !(typeof entry.shape === 'function' ? entry.shape(child) : entry.shape.test(child))) continue;
       if (entry.realDirOnly === true && !(await isRealDirectory(devflowDir, child))) continue;
       if (entry.realFileOnly === true && !(await isRegularFile(devflowDir, child))) continue;
       resolved.push({ relPath: child, isDir: entry.isDir });
@@ -1037,9 +1041,13 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
     // proxy artifacts
     { relPath: 'proxy.json' },
     { relPath: 'proxy-routing.json' },
+    { relPath: ROUTING_CANDIDATE_PREFIX, isPrefix: true, realFileOnly: true, shape: isRoutingCandidateName },
     { relPath: 'proxy.pid' },
     { relPath: '.proxy-spawn.lock', isDir: true },
     { relPath: PROVIDER_STATE_FILE },
+    { relPath: OVERRIDE_FILE },
+    { relPath: ROUTING_OWNED_FILE },
+    { relPath: PROVIDER_NOTICE_CLAIM_DIR, isDir: true },
     { relPath: DOCTOR_MARKER_NAME },
     { relPath: PROXY_UPDATE_LOCK_NAME, isDir: true },
     { relPath: PROXY_UPDATE_LOCK_STALE_PREFIX, isDir: true, isPrefix: true, realDirOnly: true },
@@ -1750,7 +1758,7 @@ export async function runFullPhaseForScope(opts: {
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   const writerPaths = new Set([
     'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', 'proxy.pid',
-    '.proxy-spawn.lock', PROVIDER_STATE_FILE, 'logs',
+    '.proxy-spawn.lock', PROVIDER_STATE_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs',
   ].map(name => path.join(devflowDir, name)).concat(devflowScriptsDir, hudCacheDir(devflowDir)));
 
   const paths = { claudeDir, devflowDir };
@@ -1769,13 +1777,17 @@ export async function runFullPhaseForScope(opts: {
       if (handle !== undefined && !handle.stillHeld()) return false;
       const relPath = path.relative(devflowDir, target);
       return !defer || !(writerPaths.has(target) || relPath.startsWith(MANIFEST_LOCK_NAME) ||
-        target === agentsInstallDir || isContainedIn(agentsInstallDir, path.relative(agentsInstallDir, target)));
+        relPath.startsWith(ROUTING_CANDIDATE_PREFIX) || target === agentsInstallDir ||
+        isContainedIn(agentsInstallDir, path.relative(agentsInstallDir, target)));
     };
     // Revert only real agent folders. A link is removed as a link, without rewriting its target.
     try {
       await fs.access(agentsInstallDir);
       if (await guard(agentsInstallDir) && !(await isUnrealFolder(agentsInstallDir))) {
-        await revertExternalAgents({ installDir: agentsInstallDir, devflowDir, onWarning: msg => { if (verbose) p.log.warn(msg); } });
+        const reapply = { installDir: agentsInstallDir, devflowDir, onWarning: (msg: string) => { if (verbose) p.log.warn(msg); } };
+        const result = handle === undefined ? await revertExternalAgents(reapply) :
+          await reapplyAgentMappingLocked(handle, { ...reapply, proxyEnabled: false });
+        if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
       }
     } catch { /* absent or unreadable agents folder */ }
     await removeAllDevFlow(claudeDir, devflowScriptsDir, verbose, guard);

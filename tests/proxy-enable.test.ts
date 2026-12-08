@@ -31,6 +31,10 @@ import {
   type SpawnRelayResult,
 } from '../src/cli/commands/proxy.js';
 
+vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn(),
+  spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn() }),
+}));
+
 const PORT = 49152;
 const BIN = '/path/to/relay.js';
 const CONFIG = '/home/test/.devflow/proxy-routing.json';
@@ -89,7 +93,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   function parseProxy(...args: string[]) {
     // Each CLI invocation starts with fresh options.
-    for (const option of ['enable', 'disable', 'port']) proxyCommand.setOptionValue(option, undefined);
+    for (const option of proxyCommand.options) proxyCommand.setOptionValue(option.attributeName(), undefined);
     return proxyCommand.parseAsync(args, { from: 'user' });
   }
 
@@ -105,6 +109,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       settingsBeforeStart?: string;
       settingsAfterStart?: Record<string, unknown>;
       mappingBytes?: string;
+      deferredOff?: boolean;
     } = {},
   ) {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-'));
@@ -137,7 +142,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         healthReads++;
         if (healthReads > 1 && options.health === 'unreadable') { socket.destroy(); return; }
         const name = healthReads > 1 && options.health === 'foreign' ? 'other' : 'subswitch';
-        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.13.0' })}`);
+        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.14.0' })}`);
       });
     });
     const port = await new Promise<number>((resolve, reject) => {
@@ -178,6 +183,14 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.writeFile(agentPath, pinnedAgent);
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
     }
+    const routingPath = path.join(machineDir, 'proxy-routing.json');
+    if (options.deferredOff) {
+      await fs.writeFile(routingPath, '{"providers":{"kimi":{"custom":true},"gemini":{"custom":true}}}');
+      await parseProxy('--disable');
+      await parseProxy('--provider', 'kimi', '--off');
+      expect(JSON.parse(await fs.readFile(routingPath, 'utf8'))).toMatchObject({ providers: { kimi: { custom: true } } });
+      expect(await fs.readFile(path.join(machineDir, 'proxy-providers.json'), 'utf8')).toContain('"kimi":"off"');
+    }
     const readyPath = path.join(home, 'ready');
     const doctorCalls = path.join(home, 'doctor-calls');
     const finishedPath = path.join(home, 'launcher-finished');
@@ -192,14 +205,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         if (settings) fs.writeFileSync(${JSON.stringify(settingsPath)}, JSON.stringify(settings));
         fs.appendFileSync(${JSON.stringify(doctorCalls)}, JSON.stringify(args) + '\\n');
         if (mode === 'doctor_fails') { process.exitCode = 1; return; }
-        console.log(JSON.stringify({ schema: 1, version: '0.13.0', checkedAt: '2026-12-05T10:00:00.000Z',
+        console.log(JSON.stringify({ schema: 1, version: '0.14.0', checkedAt: '2026-12-05T10:00:00.000Z',
           providers: [{ id: 'codex', enabled: true, state: 'signed_out', expiresAt: null, renewable: false }],
         }));
         return;
       }
       if (args[0] === 'serve') {
         fs.writeFileSync(${JSON.stringify(callPath)}, JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
-          config: process.env.SUBSWITCH_CONFIG, nodeOptions: process.env.NODE_OPTIONS ?? null }));
+          config: process.env.SUBSWITCH_CONFIG, nodeOptions: process.env.NODE_OPTIONS ?? null,
+          blocks: JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, 'utf8')).providers }));
         if (!args.includes('--detach')) console.log('legacy start output');
         else {
           if (mode === 'detach_fails') { process.exitCode = 1; return; }
@@ -232,7 +246,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       fs.writeFileSync(${JSON.stringify(path.join(home, 'listener-pid'))}, String(process.pid));
       const server = require('node:net').createServer((socket) => socket.once('data', () => {
         const name = ${JSON.stringify(options.health)} === 'foreign' ? 'other' : 'subswitch';
-        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.13.0' }));
+        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.14.0' }));
       })).listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
       const stop = setInterval(() => { if (shouldStop()) server.close(); }, 20);
       const deadline = setTimeout(() => server.close(), 10000);
@@ -329,7 +343,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const { machineDir, call, log, pid } = await enableWithRelay(version);
     expect(call.args).toEqual(['serve']);
     expect(call.cwd).not.toBe(machineDir);
-    expect(pid).toBe(String(call.pid));
+    expect(pid).toBe(`${call.pid}\n${JSON.stringify(call.config)}\n`);
     expect(log).toBe('original log\nlegacy start output\n');
     expect(process.exitCode).toBe(originalExitCode);
   });
@@ -365,10 +379,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(existsSync(finishedPath)).toBe(false);
   });
 
-  it('enables an adopted relay only after two identity proofs and one JSON check, without Codex sign-in', async () => {
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true });
-    expect(result.healthReads).toBe(2);
-    expect(result.doctorCalls).toBe('["doctor","--json"]\n');
+  it('checks the adopted relay and uses one live doctor plus the changed candidate check', async () => {
+    const result = await enableWithRelay('0.14.0', 'success', { adopted: true });
+    expect(result.healthReads).toBe(4);
+    expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
     const { readProviderState } = await import('../src/core/provider-state-file.js');
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
     expect(process.exitCode).toBe(originalExitCode);
@@ -377,7 +391,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each(['foreign', 'unreadable'] as const)('rolls back an adopted relay after a %s second health check', async (health) => {
     const kill = vi.spyOn(process, 'kill');
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, health, prior: 'managed' });
+    const result = await enableWithRelay('0.14.0', 'success', { adopted: true, health, prior: 'managed' });
     expect(result.healthReads).toBe(2);
     expect(result.doctorCalls).toBe('');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
@@ -387,7 +401,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('does not signal a detached listener that fails the identity check', async () => {
     const kill = vi.spyOn(process, 'kill');
-    const result = await enableWithRelay('0.13.0', 'success', { health: 'foreign', prior: 'managed' });
+    const result = await enableWithRelay('0.14.0', 'success', { health: 'foreign', prior: 'managed' });
     expect(result.doctorCalls).toBe('');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     expect(kill).not.toHaveBeenCalledWith(Number(result.pid), 'SIGTERM');
@@ -401,7 +415,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     ['reserved-dead', 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.'],
   ] as const)('does not start another check and reports the %s marker', async (marker, message) => {
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, marker, prior: 'managed' });
+    const result = await enableWithRelay('0.14.0', 'success', { adopted: true, marker, prior: 'managed' });
     expect(result.doctorCalls).toBe('');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     expect(error).toHaveBeenCalledWith(expect.stringContaining(message));
@@ -544,7 +558,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     vi.spyOn(atomic, 'writeSettingsFileAtomic').mockRejectedValueOnce(new Error('settings write failed'));
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
 
-    const result = await enableWithRelay('0.13.0', 'success', { prior: 'managed', adopted: true });
+    const result = await enableWithRelay('0.14.0', 'success', { prior: 'managed', adopted: true });
 
     expect(process.exitCode).toBe(1);
     expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(
@@ -579,6 +593,31 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectRoutingOff(result, mappingBytes);
     expect(error.mock.calls).toEqual([[expect.stringContaining('Proxy failed to start')]]);
     expect(error.mock.calls[0][0]).not.toContain('Could not complete proxy rollback');
+  });
+
+  it('applies a deferred off before start and preserves the other user block', async () => {
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    const result = await enableWithRelay('0.14.0', 'success', { deferredOff: true });
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(result.call?.blocks).toEqual({ gemini: { custom: true } });
+    expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
+  });
+
+  it('does not ask for Gemini consent or write an override on enable', async () => {
+    const terminal = vi.mocked(p.confirm).mockClear();
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
+    try {
+      const result = await enableWithRelay('0.14.0', 'success', { adopted: true });
+      expect(process.exitCode).toBe(originalExitCode);
+      expect(terminal).not.toHaveBeenCalled();
+      expect(existsSync(path.join(result.machineDir, 'proxy-providers.json'))).toBe(false);
+      expect(info.mock.calls.flat().join('\n')).not.toMatch(/terms|consent/i);
+    } finally {
+      if (tty === undefined) Reflect.deleteProperty(process.stdin, 'isTTY');
+      else Object.defineProperty(process.stdin, 'isTTY', tty);
+    }
   });
 
   it('reports failure when enable cannot reapply the saved mapping', async () => {

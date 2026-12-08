@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as prompts from '@clack/prompts';
 import { stripAnsi } from '../src/hud/colors.js';
 import {
   agentsCommand,
@@ -22,7 +23,9 @@ import {
   mergeTuiRowsIntoMapping,
   type ListRow,
 } from '../src/cli/commands/agents.js';
-import { buildModelCycle, buildRow } from '../src/cli/agents-view/index.js';
+import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
+import { rowState } from '../src/cli/agents-view/state.js';
+import * as proxyLock from '../src/core/proxy-update-lock.js';
 import {
   EFFORT_LEVELS,
   type AgentMappingFile,
@@ -33,6 +36,8 @@ import { type ExternalModelCatalog } from '../src/core/model-discovery.js';
 import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
 import * as terminal from '../src/cli/agents-view/terminal.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
+
+vi.mock('@clack/prompts', { spy: true });
 
 // ---------------------------------------------------------------------------
 // validateSetArgs
@@ -139,19 +144,17 @@ describe('validateSetArgs', () => {
       expect(validateSetArgs({ model: 'cursor:cursor-free' }, catalog)).toMatchObject({ ok: true });
     });
 
-    it('does not treat a qualified name as the matching bare catalog alias', () => {
+    it('accepts a qualified name outside the pool, independently of the bare alias', () => {
       expect(validateSetArgs({ model: 'cursor-paid' }, catalog)).toMatchObject({ ok: true });
-      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({
-        ok: false,
-        error: expect.stringContaining('--allow-paid'),
-      });
+      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({ ok: true });
     });
 
-    it('requires consent when a warm cache has no Cursor pool', () => {
-      expect(validateSetArgs({ model: 'cursor:cursor-free' }, { ...catalog, cursorPool: null })).toMatchObject({
-        ok: false,
-        error: expect.stringContaining('--allow-paid'),
-      });
+    it('accepts a qualified name when a warm cache has no Cursor pool', () => {
+      expect(validateSetArgs({ model: 'cursor:cursor-free' }, { ...catalog, cursorPool: null })).toMatchObject({ ok: true });
+    });
+
+    it('omits the compatibility flag from help', () => {
+      expect(agentsCommand.helpInformation()).not.toContain('--allow-paid');
     });
   });
 
@@ -393,38 +396,125 @@ describe('buildListRows', () => {
 // selectCatalog — proxy-off catalog source wiring
 // ---------------------------------------------------------------------------
 
-it('passes only enabled provider choices from the cached catalog to the TUI', async () => {
-  const devflowDir = path.join(os.homedir(), '.devflow');
-  const cacheDir = modelCacheDir(devflowDir);
-  const catalog = {
-    schemaVersion: 1, kind: 'models',
-    models: ['codex', 'kimi', 'gemini'].map(provider => ({
-      id: `${provider}-test`, provider, aliases: [], routable: true, retired: false,
-    })),
-    cursor: { qualifier: 'cursor:', basePool: ['auto'] },
+describe('agents TUI saves and provider view', () => {
+  const devflowDir = () => path.join(os.homedir(), '.devflow');
+  const agentFile = () => path.join(os.homedir(), '.claude', 'agents', 'devflow', 'code.md');
+  const mappingFile = () => path.join(devflowDir(), 'agent-models.json');
+  const routingFile = () => path.join(devflowDir(), 'proxy-routing.json');
+  const proxyFile = () => path.join(devflowDir(), 'proxy.json');
+  const routing = '{"providers":{"kimi":{},"gemini":{},"cursor":{}},"authFallbacks":{"kimi-test":"sonnet"}}\n';
+  const catalog: ExternalModelCatalog = {
+    known: true, source: 'cache', cursorPool: ['auto'],
+    models: [{ id: 'kimi-test', provider: 'kimi', aliases: [] }],
+    aliasToId: new Map([['kimi-test', 'kimi-test']]), selectableNames: ['kimi-test'],
   };
-  await fs.mkdir(cacheDir, { recursive: true });
-  await fs.writeFile(path.join(cacheDir, 'external-models-v1-tui.json'), JSON.stringify({
-    data: JSON.stringify(catalog), timestamp: Date.now(), ttl: MAX_TTL_MS,
+  const writeMapping = (code: string, review: string) => fs.writeFile(mappingFile(), JSON.stringify({
+    version: 1, agents: { code: { model: code }, review: { model: review } },
   }));
-  await fs.writeFile(path.join(devflowDir, 'proxy-routing.json'), JSON.stringify({
-    providers: { gemini: {}, cursor: { allowPaidModels: true } },
-  }));
-  const runTui = vi.spyOn(terminal, 'runAgentsTui').mockImplementation(async state => ({ action: 'cancel', state }));
-  const streams = [process.stdin, process.stdout];
-  const tty = streams.map(stream => stream.isTTY);
-  try {
-    streams.forEach(stream => Object.defineProperty(stream, 'isTTY', { value: true, configurable: true }));
-    await agentsCommand.parseAsync([], { from: 'user' });
+  const signIn = (state: 'signed_in' | 'signed_out') => fs.writeFile(path.join(devflowDir(), 'proxy-provider-state.json'), JSON.stringify({
+    schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+    providers: [{ id: 'kimi', state, active: true, expiresAt: null, renewable: false }],
+  }), { mode: 0o600 });
 
-    expect(runTui).toHaveBeenCalledOnce();
-    expect(runTui.mock.calls[0]?.[0].modelCycle).toEqual([
-      'default', ...CLAUDE_MODEL_ALIASES, 'codex-test', 'gemini-test', 'cursor:auto',
-    ]);
-  } finally {
-    streams.forEach((stream, i) => Object.defineProperty(stream, 'isTTY', { value: tty[i], configurable: true }));
-    runTui.mockRestore();
+  async function runTui(edit: (state: AgentsViewState) => Promise<terminal.TuiResult>) {
+    const streams = [process.stdin, process.stdout];
+    const tty = streams.map(stream => stream.isTTY);
+    const chunks: string[] = [];
+    const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
+    vi.spyOn(terminal, 'runAgentsTui').mockImplementation(edit);
+    vi.spyOn(modelDiscovery, 'discoverExternalModels').mockResolvedValue(catalog);
+    try {
+      streams.forEach(stream => Object.defineProperty(stream, 'isTTY', { value: true, configurable: true }));
+      await agentsCommand.parseAsync([], { from: 'user' });
+      return { exitCode: process.exitCode, out: stripAnsi(chunks.join('')) };
+    } finally {
+      process.exitCode = undefined;
+      streams.forEach((stream, i) => Object.defineProperty(stream, 'isTTY', { value: tty[i], configurable: true }));
+      output.mockRestore();
+      vi.restoreAllMocks();
+    }
   }
+
+  beforeEach(async () => {
+    await fs.mkdir(devflowDir(), { recursive: true });
+    await fs.mkdir(path.dirname(agentFile()), { recursive: true });
+    await fs.writeFile(agentFile(), '---\nname: Code\nmodel: sonnet\n---\n');
+    await fs.writeFile(proxyFile(), '{"enabled":true}\n');
+    await fs.writeFile(routingFile(), routing);
+    await writeMapping('sonnet', 'opus');
+  });
+
+  it.each([false, true])('keeps concurrent edits and skips a conflicting row (conflict: %s)', async conflict => {
+    const result = await runTui(async state => {
+      const update = await proxyLock.withProxyUpdateLock(devflowDir(), { wait: 'none' }, () => writeMapping(conflict ? 'opus' : 'sonnet', 'haiku'));
+      expect(update.ok).toBe(true);
+      return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) } };
+    });
+
+    expect(result.exitCode).toBe(conflict ? 1 : undefined);
+    if (conflict) expect(result.out).toMatch(/code.*changed|conflict.*code/i);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({
+      agents: { code: { model: conflict ? 'opus' : 'haiku' }, review: { model: 'haiku' } },
+    });
+    expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
+  });
+
+  it.each([false, true])('retries a busy save with the edited rows and original snapshot (conflict: %s)', async conflict => {
+    vi.spyOn(proxyLock, 'withProxyUpdateLock').mockResolvedValueOnce({ ok: false, error: 'busy' });
+    const retry = vi.mocked(prompts.confirm).mockReset().mockImplementationOnce(async () => {
+      await writeMapping(conflict ? 'opus' : 'sonnet', 'haiku');
+      return true;
+    });
+
+    const result = await runTui(async state => ({
+      action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) },
+    }));
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(result.exitCode).toBe(conflict ? 1 : undefined);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({
+      agents: { code: { model: conflict ? 'opus' : 'haiku' }, review: { model: 'haiku' } },
+    });
+  });
+
+  it.each([false, true])('reports unsaved edits when the user declines or the retry stays busy (retry: %s)', async retrySave => {
+    vi.spyOn(proxyLock, 'withProxyUpdateLock').mockResolvedValue({ ok: false, error: 'busy' });
+    vi.mocked(prompts.confirm).mockReset().mockResolvedValueOnce(retrySave);
+
+    const result = await runTui(async state => ({
+      action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) },
+    }));
+
+    expect(result.out).toContain('Edits were not saved.');
+    expect(result.exitCode).toBe(retrySave ? 1 : undefined);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'sonnet' } } });
+  });
+
+  it('uses the disabled proxy flag on save even when the picker could offer an external model', async () => {
+    await signIn('signed_in');
+    const result = await runTui(async state => {
+      expect(state.modelCycle).toContain('kimi-test');
+      await fs.writeFile(proxyFile(), '{"enabled":false}\n');
+      return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
+    });
+
+    expect(result.exitCode).toBeUndefined();
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'kimi-test' } } });
+    expect(await fs.readFile(agentFile(), 'utf-8')).toMatch(/^model: sonnet$/m);
+  });
+
+  it('omits a signed-out model from the picker and marks its saved row inactive', async () => {
+    await signIn('signed_out');
+    await writeMapping('kimi-test', 'opus');
+    const seen = vi.fn();
+    await runTui(async state => {
+      const row = state.rows.find(row => row.name === 'code');
+      seen(state.modelCycle, row && rowState(row, state));
+      return { action: 'cancel', state };
+    });
+
+    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES, 'cursor:auto'], 'saved-inactive');
+  });
 });
 
 describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:false}', () => {
@@ -466,7 +556,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
   });
 
   it('proxy off + populated cache → catalog is known and contains cached external model names', () => {
-    const catalog = selectCatalog(false, cacheDir);
+    const catalog = selectCatalog({ phase: 'disabled' }, cacheDir);
     expect(catalog.known).toBe(true);
     if (!catalog.known) return; // never reached — type narrowing
     expect(catalog.selectableNames).toContain('test1');
@@ -476,7 +566,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
   it('proxy off + populated cache → buildModelCycle includes the alias (not canonical id) — Fix 1', () => {
     // Fix 1: cycle uses pickerNames(catalog.models) — aliases only.
     // 'gpt-test-1' has alias 'test1', so 'test1' appears; 'gpt-test-1' does NOT.
-    const catalog = selectCatalog(false, cacheDir);
+    const catalog = selectCatalog({ phase: 'disabled' }, cacheDir);
     const cycle = buildModelCycle(catalog, new Set(['codex']));
     expect(cycle).toContain('test1');
     // gpt-test-1 is NOT in the cycle — it has an alias 'test1' that takes its slot
@@ -490,7 +580,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
   it('proxy on → selectCatalog returns {known:false} (async discovery is the on-path)', () => {
     // The proxy-on TUI path starts discoverExternalModels async; selectCatalog
     // returns {known:false} as the synchronous placeholder.
-    const catalog = selectCatalog(true, cacheDir);
+    const catalog = selectCatalog({ phase: 'ready' }, cacheDir);
     expect(catalog.known).toBe(false);
   });
 
@@ -498,7 +588,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'df-select-catalog-empty-'));
     const emptyDir = path.join(tmpBase, 'models');
     await fs.mkdir(emptyDir, { recursive: true });
-    const catalog = selectCatalog(false, emptyDir);
+    const catalog = selectCatalog({ phase: 'disabled' }, emptyDir);
     expect(catalog.known).toBe(false);
     await fs.rm(tmpBase, { recursive: true, force: true });
   });
@@ -650,6 +740,10 @@ describe('AC-P9: validateSetArgs and applySetMapping are synchronous (0 spawns)'
 // T12: mergeTuiRowsIntoMapping — inertness guarantee (Fix 2)
 // ---------------------------------------------------------------------------
 
+function mergeEditedRows(rows: Parameters<typeof mergeTuiRowsIntoMapping>[0], mapping: AgentMappingFile) {
+  return mergeTuiRowsIntoMapping(rows, mapping, mapping).mapping;
+}
+
 describe('T12: mergeTuiRowsIntoMapping', () => {
   const BASE_MAPPING: AgentMappingFile = {
     version: 1,
@@ -686,7 +780,7 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
     const rows = [
       makeRow({ name: 'code', configuredModel: 'opus', originalModel: 'opus' }),
     ];
-    const result = mergeTuiRowsIntoMapping(rows, BASE_MAPPING);
+    const result = mergeEditedRows(rows, BASE_MAPPING);
     // The coder entry must be preserved exactly as-is
     expect(result.agents['code']).toEqual({ model: 'opus' });
     // Unrelated entries (reviewer) must also be untouched
@@ -701,14 +795,14 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], proxyEnabled, installed: true, inRegistry: true,
     });
 
-    expect(JSON.stringify(mergeTuiRowsIntoMapping([row], mapping))).toBe(JSON.stringify(mapping));
+    expect(JSON.stringify(mergeEditedRows([row], mapping))).toBe(JSON.stringify(mapping));
   });
 
   it('dirty model row writes the new model', () => {
     const rows = [
       makeRow({ name: 'code', configuredModel: 'sonnet', originalModel: 'opus' }),
     ];
-    const result = mergeTuiRowsIntoMapping(rows, BASE_MAPPING);
+    const result = mergeEditedRows(rows, BASE_MAPPING);
     expect(result.agents['code']).toEqual({ model: 'sonnet' });
   });
 
@@ -716,7 +810,7 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
     const rows = [
       makeRow({ name: 'code', configuredModel: 'default', originalModel: 'opus' }),
     ];
-    const result = mergeTuiRowsIntoMapping(rows, BASE_MAPPING);
+    const result = mergeEditedRows(rows, BASE_MAPPING);
     // model key deleted; empty entry is also removed
     expect(result.agents['code']).toBeUndefined();
   });
@@ -726,7 +820,7 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       makeRow({ name: 'code', configuredModel: 'opus', originalModel: 'opus',
                  configuredEffort: 'high', originalEffort: 'default' }),
     ];
-    const result = mergeTuiRowsIntoMapping(rows, BASE_MAPPING);
+    const result = mergeEditedRows(rows, BASE_MAPPING);
     expect(result.agents['code']).toEqual({ model: 'opus', effort: 'high' });
   });
 
@@ -739,7 +833,7 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       makeRow({ name: 'code', configuredModel: 'sonnet', originalModel: 'opus' }),
     ];
     // Must not throw (mutation of frozen object throws in strict mode)
-    expect(() => mergeTuiRowsIntoMapping(rows, frozen as AgentMappingFile)).not.toThrow();
+    expect(() => mergeEditedRows(rows, frozen as AgentMappingFile)).not.toThrow();
     // Original mapping is untouched
     expect(frozen.agents['code']).toEqual({ model: 'opus' });
   });
@@ -768,7 +862,7 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       worker: false,
     };
     const originalEntry = mapping.agents['code'];
-    const result = mergeTuiRowsIntoMapping([row], mapping);
+    const result = mergeEditedRows([row], mapping);
     // Must be byte-identical — no write occurred
     expect(result.agents['code']).toEqual({ model: 'gpt-5.5' });
     // F12: reference identity — the entry must be the SAME object (dormant short-circuit
@@ -1222,7 +1316,7 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
   });
 
   it('a dirty effort row persists inherit', () => {
-    const result = mergeTuiRowsIntoMapping(
+    const result = mergeEditedRows(
       [row({ configuredEffort: 'inherit', originalEffort: 'default' })],
       { version: 1, agents: {} },
     );
@@ -1230,7 +1324,7 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
   });
 
   it('cycling an inherit row back to default removes the key', () => {
-    const result = mergeTuiRowsIntoMapping(
+    const result = mergeEditedRows(
       [row({ configuredEffort: 'default', originalEffort: 'inherit' })],
       { version: 1, agents: { code: { effort: 'inherit' } } },
     );
@@ -1238,7 +1332,7 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
   });
 
   it('a dirty worker row writes agents.memory and leaves agent entries alone', () => {
-    const result = mergeTuiRowsIntoMapping(
+    const result = mergeEditedRows(
       [row({ name: 'memory', worker: true, shippedDefault: 'claude-sonnet-5-5', shippedEffort: 'high', installed: false, inRegistry: false,
              configuredModel: 'sonnet', originalModel: 'default', configuredEffort: 'medium', originalEffort: 'default' })],
       { version: 1, agents: { code: { model: 'opus' } } },
@@ -1249,7 +1343,7 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
 
   it('an untouched worker row writes nothing', () => {
     const mapping: AgentMappingFile = { version: 1, agents: { memory: { model: 'sonnet' } } };
-    const result = mergeTuiRowsIntoMapping(
+    const result = mergeEditedRows(
       [row({ name: 'memory', worker: true, configuredModel: 'sonnet', originalModel: 'sonnet' })],
       mapping,
     );

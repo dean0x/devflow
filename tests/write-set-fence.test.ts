@@ -97,6 +97,7 @@ const COMPLIANCE_SKILL = '<HOME>/.claude/skills/devflow:compliance/SKILL.md'
 const TRACKER_SENTINEL = '<HOME>/.devflow/.tracker.enabled'
 const SKILL_SHADOWS = '<HOME>/.devflow/skills/**'
 const AGENT_MODELS = '<HOME>/.devflow/agent-models.json'
+const PROVIDER_OVERRIDES = '<HOME>/.devflow/proxy-providers.json'
 const REPO_MEMORY = '<REPO>/.devflow/memory/**'
 const REPO_CURATION = '<REPO>/.devflow/curation/**'
 
@@ -363,10 +364,18 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['skills', 'unshadow', 'testing'], allow: [SKILL_SHADOWS], mustWrite: true },
   { args: ['skills', 'list'], allow: NONE, mustWrite: false },
 
-  { args: ['agents', '--set', 'code', '--model', 'sonnet'], allow: [AGENT_MODELS], mustWrite: true },
+  {
+    args: ['agents', '--set', 'code', '--model', 'sonnet'], allow: [AGENT_MODELS], mustWrite: true,
+    seed: sb => seedFile(sb, '.devflow/proxy-routing.json', '{"authFallbacks":{"cursor:sample":"sonnet"},"hints":{"notEnabled":"Example."}}\n'),
+  },
   { args: ['agents', '--reset', '--yes'], allow: [AGENT_MODELS], mustWrite: true },
   { args: ['agents', '--list'], allow: NONE, mustWrite: false },
 
+  // The tree diff counts files that remain after the command, not its lock or doctor marker.
+  { args: ['proxy', '--provider', 'kimi', '--off'], allow: [PROVIDER_OVERRIDES], mustWrite: true },
+  { args: ['proxy', '--provider', 'gemini', '--on'], allow: [PROVIDER_OVERRIDES], mustWrite: true },
+  { args: ['proxy', '--provider', 'gemini', '--auto'], allow: [PROVIDER_OVERRIDES], mustWrite: true },
+  { args: ['proxy', '--provider', 'together', '--on'], allow: NONE, mustWrite: false, exitCode: 1 },
   { args: ['proxy', '--status'], allow: NONE, mustWrite: false },
   { args: ['safe-delete', '--status'], allow: NONE, mustWrite: false },
 
@@ -610,7 +619,7 @@ describe('write-set fence coverage', () => {
   it('the table and its footprint stay registered in numeric-floors.json', () => {
     expect(FENCE_ROWS.length).toBeGreaterThanOrEqual(65)
     expect(new Set(FENCE_ROWS.map(row => row.args[0])).size).toBeGreaterThanOrEqual(16)
-    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(12)
+    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(13)
   })
 
   it('counts the shared prompt-variant surface once, and every hand-written entry once each', () => {
@@ -639,11 +648,11 @@ describe('write-set fence coverage', () => {
     for (const row of complianceRows) {
       expect(row.allow.filter(entry => /\/(?:commands|agents)\//.test(entry)), rowName(row)).toEqual([])
     }
-    // Red probe: a second hand-written entry takes the footprint to 13, over the ceiling.
+    // Red probe: one more hand-written entry takes the footprint to 14, over the ceiling.
     const extra: FenceRow = { args: ['hud', '--status'], allow: ['<HOME>/.claude/hand-written.json'], mustWrite: false }
     expect(allowlistSize([...FENCE_ROWS, extra])).toBe(allowlistSize(FENCE_ROWS) + 1)
-    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(13)
-    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(12)).toThrow()
+    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(14)
+    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(13)).toThrow()
   })
 })
 

@@ -563,25 +563,30 @@ All 33 flags by kind and Devflow default:
 
 ## External Model Routing (Devflow Proxy)
 
-Route Devflow agent requests through a local relay. Kimi, Gemini, and Cursor are off by default. See [provider setup](reference/proxy.md#provider-setup) for sign-in steps and data recipients.
+Route Devflow agent requests through a local relay. The proxy is off by default. Provider modes default to `auto`.
+See [provider setup](reference/proxy.md#provider-setup) for relay requirements, sign-in steps, and data recipients.
 
 ```bash
 npx devflow-kit proxy --enable
 npx devflow-kit proxy --disable
 npx devflow-kit proxy --status
 npx devflow-kit proxy --refresh-state
+npx devflow-kit proxy --provider cursor
+npx devflow-kit proxy --provider cursor --off
 npx devflow-kit proxy --enable --port <n>
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--enable` | Turn routing on. Devflow starts or adopts the relay, verifies it, and applies saved external models. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
-| `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model assignments. It tries to stop the relay if it can confirm its identity. |
-| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, agent count, and log path. Show cached provider sign-in states and their age. The cached model list includes only configured providers, plus Codex. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
-| `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. The check updates the status snapshot, not your routing config or agent model choices. |
+| `--enable` | Turn routing on. Devflow starts or adopts a supported relay and checks its identity. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
+| `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model choices and provider modes. It tries to stop the relay if it can confirm its identity. |
+| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, agent count, and log path. Show provider modes, cached sign-in states, and their age. The cached model list uses the current provider view. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. A supported check can update the config, agent files, and cached status. |
+| `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, `gemini`, or `cursor`. |
+| `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. |
 | `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
 
-After a routing change, start a new Claude Code session. The `ensure-proxy` hook starts the relay at session start if it is down. It can request a background sign-in check. It takes no action on `UserPromptSubmit`. Devflow records routing state in `~/.devflow/proxy.json` and agent model choices in `~/.devflow/agent-models.json`.
+After a change to agent files, start a new Claude Code session. The `ensure-proxy` hook can start a supported relay and request a background check at session start. It takes no action on `UserPromptSubmit`. Devflow saves routing state in `~/.devflow/proxy.json` and model choices in `~/.devflow/agent-models.json`.
 
 ## Per-Agent Model Configuration (devflow agents)
 
@@ -623,11 +628,11 @@ Use Claude aliases or full `claude-` IDs for `memory`. Use an effort level, not 
 
 The worker reads `agents.memory` at run time. If a field has an invalid value, the worker uses the shipped default for that field. With Claude Code 2.1.286 or later, the worker sets both model and effort. With an older CLI, it sets only the model.
 
-**External models.** Use bare IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. If Devflow identifies an optional provider, `--set` reminds you to sign in and warns if its block is absent.
+**External models.** Use bare IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. It saves a valid choice even if the provider is signed out or the sign-in has expired. It can show a sign-in or setup hint.
 
-The TUI offers models from configured providers and Codex. It offers only cached free Cursor models, even if you permit paid models in the routing config. Use `--set <agent> --model <model> --allow-paid` to save a Cursor ID outside the cached free pool. If the pool is unknown, the flag is necessary for every Cursor ID. The flag does not change the relay's [paid model policy](reference/proxy.md#cursor-models-and-charges).
+The TUI offers new choices from providers that the current provider view marks as usable. New Cursor choices come from the base pool in the catalog. A saved model can stay on its row. Use `--set <agent> --model <model>` for any valid Cursor ID. With a fresh cached pool, `--set` marks IDs outside it. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
 
-**Dormancy.** When external model routing is off, Devflow keeps external model assignments in `~/.devflow/agent-models.json`. Agents use their shipped models until routing is on. The TUI shows the saved value with a dim note, for example `sol saved`. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
+**Dormancy.** When external model routing is off, Devflow keeps external model assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A provider check can also restore a shipped model without removal of the saved choice. The TUI shows a saved inactive choice with a dim note, for example `sol saved`. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
 
 ## Uninstall
 

@@ -13,12 +13,19 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { promises as fs } from 'fs';
+import { promises as fs, rmdirSync, unlinkSync } from 'node:fs';
 import * as os from 'os';
 import * as path from 'path';
 import { readAgentMapping } from '../src/core/agent-models.js';
+import { PROXY_LOCK_POLL_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-update-lock.js';
 import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
 import { stripAnsi } from '../src/hud/colors.js';
+
+const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
+vi.mock('node:child_process', async importOriginal => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
+  spawn,
+}));
 
 interface RunResult {
   /** Everything the command wrote to stdout, clack log lines included. */
@@ -118,7 +125,7 @@ describe('devflow agents (in process, temp HOME)', () => {
     const savedMapping = '{"version":1,"agents":{"code":{"model":"sonnet"}}}\n';
     const routingFile = (): string => path.join(devflowDir, 'proxy-routing.json');
 
-    async function seedCatalog(): Promise<void> {
+    async function seedCatalog(pool: string[] | null = ['free-test'], age = 0): Promise<void> {
       const cacheDir = modelCacheDir(devflowDir);
       await fs.mkdir(cacheDir, { recursive: true });
       const data = JSON.stringify({
@@ -129,68 +136,107 @@ describe('devflow agents (in process, temp HOME)', () => {
           { id: 'kimi-test', provider: 'kimi', aliases: [{ name: 'k-test' }], routable: true, retired: false },
           { id: 'gemini-test', provider: 'gemini', routable: true, retired: false },
         ],
-        cursor: { qualifier: 'cursor:', basePool: ['free-test'] },
+        ...(pool === null ? {} : { cursor: { qualifier: 'cursor:', basePool: pool } }),
       });
       await fs.writeFile(path.join(cacheDir, 'external-models-v1-test.json'), JSON.stringify({
-        data, timestamp: Date.now(), ttl: MAX_TTL_MS,
+        data, timestamp: Date.now() - age, ttl: MAX_TTL_MS,
       }));
     }
 
-    it('explains the per-call paid option without naming the runtime', async () => {
-      const { agentsCommand } = await import('../src/cli/commands/agents.js');
-      const help = agentsCommand.helpInformation();
-      expect(help).toContain('--allow-paid');
-      expect(help).toContain('Cursor');
-      expect(help).not.toMatch(/subswitch/i);
-    });
-
-    it.each(['cold', 'warm'])('requires --allow-paid with a %s cache even if the config permits paid models', async (cache) => {
-      if (cache === 'warm') await seedCatalog();
-      const routing = '{"providers":{"cursor":{"allowPaidModels":true}}}\n';
+    it.each([
+      ['outside a fresh pool', ['free-test'], 0, 'paid-test', true],
+      ['inside a fresh pool', ['free-test'], 0, 'free-test', false],
+      ['without a pool', null, 0, 'paid-test', false],
+      ['outside a stale pool', ['free-test'], MAX_TTL_MS + 1, 'paid-test', false],
+    ] as const)('saves a Cursor selection %s with the correct pool mark', async (_label, pool, age, id, marked) => {
+      await seedCatalog(pool === null ? null : [...pool], age);
+      const routing = '{"providers":{"cursor":{"allowPaidModels":false}}}\n';
       await fs.writeFile(routingFile(), routing);
-      await fs.writeFile(mappingFile, savedMapping);
+      const model = `cursor:${id}`;
+      const result = await run('--set', 'code', '--model', model);
 
-      const result = await run('--set', 'code', '--model', 'cursor:paid-test');
-
-      expect(result.exitCode).toBe(1);
-      expect(result.out).toContain('--allow-paid');
-      expect(result.out).not.toMatch(/subswitch/i);
-      expect(await fs.readFile(mappingFile, 'utf-8')).toBe(savedMapping);
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out.split('Outside the cached Cursor base pool.')).toHaveLength(marked ? 2 : 1);
+      expect(result.out).not.toMatch(/allowPaidModels|--allow-paid|subswitch/i);
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
-    it('saves a paid name with per-call consent and keeps it dormant while the proxy is off', async () => {
+    it.each(['linked entry', 'excess entries'])('uses no pool mark for a cache with %s', async scenario => {
+      await seedCatalog(['free-test']);
+      const cache = modelCacheDir(devflowDir);
+      if (scenario === 'linked entry') {
+        const entry = path.join(cache, 'external-models-v1-test.json');
+        const target = path.join(home, 'saved-catalog.json');
+        await fs.rename(entry, target);
+        await fs.symlink(target, entry);
+      } else {
+        await Promise.all(Array.from({ length: 128 }, (_, i) => fs.writeFile(path.join(cache, `other-${i}`), '')));
+      }
+      const result = await run('--set', 'code', '--model', 'cursor:outside');
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out).not.toContain('Outside the cached Cursor base pool.');
+    });
+
+    it('gives the same dormant save with and without the hidden flag', async () => {
       const agentPath = path.join(installDir, 'code.md');
-      const agent = '---\nname: Code\nmodel: sonnet\n---\n';
-      await fs.writeFile(agentPath, agent);
+      const content = '---\nname: Code\nmodel: sonnet\n---\n';
+      await fs.writeFile(agentPath, content);
+      const args = ['--set', 'code', '--model', 'cursor:paid-test'];
+      const first = await run(...args);
+      const saved = await fs.readFile(mappingFile, 'utf-8');
+      await fs.writeFile(agentPath, content);
 
-      await expect(run('--set', 'code', '--model', 'cursor:paid-test', '--allow-paid')).resolves.toMatchObject({
-        exitCode: undefined,
-        out: expect.stringContaining('Cursor is not turned on'),
-      });
-
-      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'cursor:paid-test' } } });
+      expect(first.exitCode).toBeUndefined();
+      expect(await run(...args, '--allow-paid')).toEqual(first);
+      expect(await fs.readFile(mappingFile, 'utf-8')).toBe(saved);
       expect(await fs.readFile(agentPath, 'utf-8')).toMatch(/^model: sonnet$/m);
       await expect(fs.access(routingFile())).rejects.toMatchObject({ code: 'ENOENT' });
-      const next = await run('--set', 'code', '--model', 'cursor:other-test');
-      expect(next.exitCode).toBe(1);
-      expect(next.out).toContain('--allow-paid');
-      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'cursor:paid-test' } } });
     });
 
     it.each([
-      [undefined, false],
-      [{}, false],
-      [{ allowPaidModels: false }, true],
-    ] as const)('warns about disabled paid access only if Cursor sets it to false (%j)', async (cursor, warns) => {
+      ['{"version":1,"providers":{"kimi":"off"}}', 'Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.'],
+      ['{}', 'Kimi provider settings are unreadable.'],
+      [null, 'Kimi turns on at the next routing check after you sign in: kimi login.'],
+    ])('reports why Kimi is not usable (override: %s)', async (override, expected) => {
       await seedCatalog();
-      const routing = JSON.stringify({ providers: { cursor } });
-      await fs.writeFile(routingFile(), routing);
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true}\n');
+      if (override !== null) {
+        await fs.writeFile(routingFile(), '{"providers":{"kimi":{}}}\n');
+        await fs.writeFile(path.join(devflowDir, 'proxy-providers.json'), override, { mode: 0o600 });
+      }
 
-      const result = await run('--set', 'code', '--model', 'cursor:paid-test', '--allow-paid');
+      const result = await run('--set', 'code', '--model', 'k-test');
 
       expect(result.exitCode).toBeUndefined();
-      expect(result.out.includes('providers.cursor.allowPaidModels')).toBe(warns);
+      expect(result.out).toContain(expected);
+      expect(await readMapping()).toMatchObject({ agents: { code: { model: 'k-test' } } });
+    });
+
+    it.each(['signed_out', 'expired'] as const)('saves a %s model without discovery and keeps the installed default', async state => {
+      await seedCatalog();
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true}\n');
+      const routing = '{"providers":{"kimi":{}},"authFallbacks":{"k-test":"sonnet"}}\n';
+      await fs.writeFile(routingFile(), routing);
+      const agent = path.join(installDir, 'code.md');
+      await fs.writeFile(agent, '---\nname: Code\nmodel: sonnet\n---\n');
+      await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+        schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+        providers: [{ id: 'kimi', state, active: true, expiresAt: null, renewable: false }],
+      }), { mode: 0o600 });
+      spawn.mockClear();
+
+      const result = await run('--set', 'code', '--model', 'k-test');
+
+      expect(result.exitCode).toBeUndefined();
+      expect(result.out).toContain(state === 'expired' ? 'Kimi sign-in expired' : 'Kimi is signed out');
+      expect(result.out).toContain('kimi login');
+      expect(spawn).not.toHaveBeenCalled();
+      expect(await readMapping()).toMatchObject({ agents: { code: { model: 'k-test' } } });
+      expect(await fs.readFile(agent, 'utf-8')).toMatch(/^model: sonnet$/m);
+      const list = await run('--list');
+      expect(list.out).toMatch(/^code\s+sonnet\s+k-test\s+.*saved-inactive$/m);
+      expect((await run('--reset', '--yes')).exitCode).toBeUndefined();
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
@@ -212,20 +258,17 @@ describe('devflow agents (in process, temp HOME)', () => {
     });
 
     it.each([
-      ['k-test', 'Kimi', 'kimi'],
-      ['gemini-test', 'Gemini', 'gemini'],
-      ['cursor:free-test', 'Cursor', 'cursor'],
-    ])('saves %s before provider setup and prints the setup steps', async (model, label, provider) => {
+      ['k-test', 'Kimi'],
+      ['gemini-test', 'Gemini'],
+      ['cursor:free-test', 'Cursor'],
+    ])('saves %s before provider setup and prints the sign-in step', async (model, label) => {
       await seedCatalog();
 
       const result = await run('--set', 'code', '--model', model);
 
       expect(result.exitCode).toBeUndefined();
-      expect(result.out).toContain(`${label} is not turned on`);
-      expect(result.out).toContain(`providers.${provider}`);
-      expect(result.out).toContain('Run devflow proxy --disable, then devflow proxy --enable.');
-      expect(result.out).toContain(`${label} sign-in is required`);
-      expect(result.out.indexOf(`${label} sign-in is required`)).toBeLessThan(result.out.indexOf(`${label} is not turned on`));
+      expect(result.out).toContain(`${label} turns on at the next routing check after you sign in:`);
+      expect(result.out).not.toMatch(/proxy-routing\.json|proxy --disable, then|allowPaidModels/);
       expect(result.out).not.toMatch(/subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
     });
@@ -246,6 +289,74 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.out).toContain(hint);
       expect(await fs.readFile(mappingFile, 'utf-8')).toBe(savedMapping);
     });
+  });
+
+  it('keeps both concurrent edits to different agents', async () => {
+    const first = (await import('../src/cli/commands/agents.js')).agentsCommand;
+    vi.resetModules();
+    const second = (await import('../src/cli/commands/agents.js')).agentsCommand;
+    await Promise.all([
+      first.parseAsync(['--set', 'code', '--model', 'opus'], { from: 'user' }),
+      second.parseAsync(['--set', 'review', '--effort', 'low'], { from: 'user' }),
+    ]);
+
+    expect(process.exitCode).toBeUndefined();
+    expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'opus' }, review: { effort: 'low' } } });
+  });
+
+  async function runWithHeldLock(releaseAfterMs: number | null, ...args: string[]) {
+    const lock = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+    const holder = path.join(lock, 'holder');
+    await fs.mkdir(lock, { mode: 0o700 });
+    await fs.writeFile(holder, `${process.pid} ${'a'.repeat(32)}`, { mode: 0o600 });
+
+    const realTimeout = globalThis.setTimeout;
+    let waited = 0;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((wake, delay, ...values) => {
+      if (delay !== PROXY_LOCK_POLL_MS) return realTimeout(wake, delay, ...values);
+      waited += delay;
+      if (waited === releaseAfterMs) {
+        unlinkSync(holder);
+        rmdirSync(lock);
+      }
+      return realTimeout(wake, 0, ...values);
+    });
+    return { ...await run(...args), waited };
+  }
+
+  const lockCases = [
+    { flag: '--reset', args: ['--reset', '--yes'], agents: {} },
+    { flag: '--set', args: ['--set', 'code', '--model', 'opus'], agents: { code: { model: 'opus' } } },
+  ];
+
+  it.each(lockCases)('$flag saves after a background check that takes more than two seconds', async ({ args, agents }) => {
+    const result = await runWithHeldLock(2_025, ...args);
+
+    expect(result.exitCode, result.out).toBeUndefined();
+    expect(result.waited).toBe(2_025);
+    expect(result.out.match(/Waiting for a background check to finish/g)).toHaveLength(1);
+    expect(await readMapping()).toEqual({ version: 1, agents });
+  });
+
+  it.each(lockCases)('$flag exits without saving if the lock stays busy past the full wait', async ({ args }) => {
+    const result = await runWithHeldLock(null, ...args);
+
+    expect(result.waited).toBe(32_000);
+    expect(result.exitCode).toBe(1);
+    expect(result.out).toContain('another devflow proxy update is running');
+    expect(result.out.match(/Waiting for a background check to finish/g)).toHaveLength(1);
+    expect(result.out).not.toMatch(/Reset complete|Updated \d+ agent/);
+    await expect(fs.access(mappingFile)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([['--reset', '--yes'], ['--set', 'code', '--model', 'opus']])('reports a failed reapply for %s without a completion line', async (...args) => {
+    // An installed agent with a directory in place of its file fails the reapply.
+    await fs.mkdir(path.join(installDir, 'code.md'));
+
+    const result = await run(...args);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.out).not.toMatch(/Reset complete|Updated \d+ agent/);
   });
 
   // -------------------------------------------------------------------------

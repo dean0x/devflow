@@ -105,17 +105,21 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     const opts = { home: routingHome };
     const flag = (enabled: boolean) => writeProxyState(devflowDir, buildProxyState({ enabled, port: 4242, configPath,
       binPath: null, nodePath: null, cliPath: null, devflowVersion: null }));
-    const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
+    const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
       { id: 'codex', state: 'signed_in', expiresAt: null, renewable: false },
       { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
     ] })), 0);
     if (!evidence.ok) throw new Error('Expected valid doctor result');
     const publish = () => withProxyUpdateLock(devflowDir, { wait: 'none' },
-      handle => refreshLocked(handle, { doctorResult: evidence.value }));
+      handle => refreshLocked(handle, { doctorResult: evidence.value }, {
+        verifyIdentity: async () => ({ ok: false, error: 'absent' }),
+        resolveBin: async () => ({ ok: true, value: { binPath: path.join(devflowDir, 'fake-doctor'), npxWarning: false } }),
+        runDoctor: async () => evidence,
+      }));
 
     await flag(true);
     expect(runInstalledHud(tmp, opts)).not.toContain('Providers:');
-    fs.writeFileSync(configPath, '{"providers":{"kimi":{}}}');
+    fs.writeFileSync(configPath, '{"providers":{}}');
     expect(await publish()).toEqual({ ok: true, value: 'ok' });
     expect(runInstalledHud(tmp, opts)).toContain('Providers: Codex, Kimi');
     expect(fs.existsSync(path.join(scripts, 'core', 'provider-state-file.js'))).toBe(true);
@@ -126,8 +130,8 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     await flag(true);
     fs.rmSync(configPath);
     fs.mkdirSync(configPath);
-    expect(await publish()).toEqual({ ok: true, value: 'ok' });
-    expect(runInstalledHud(tmp, opts).split('\n')).toContain('Providers: Codex');
+    expect(await publish()).toEqual({ ok: true, value: 'pending' });
+    expect(runInstalledHud(tmp, opts)).toMatch(/^Providers: Codex, stale \(\d+[mhd]\)$/m);
 
     fs.chmodSync(path.join(devflowDir, PROVIDER_STATE_FILE), 0o644);
     expect(runInstalledHud(tmp, opts)).not.toContain('Providers:');

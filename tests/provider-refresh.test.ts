@@ -1,18 +1,26 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { saveAgentMapping } from '../src/core/agent-models.js';
+import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
+import type { DoctorSignInState } from '../src/core/provider-sign-in.js';
+import { readOwned, ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
+import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import { OVERRIDE_FILE, writeOverride } from '../src/core/proxy-providers-override.js';
+import { verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DOCTOR_MARKER_NAME, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
 import { cleanupProviderState, refreshLocked, refreshProviderState } from '../src/core/provider-refresh.js';
-import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
-import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
+import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
 import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import.meta.url));
-const routing = '{"port":60132,"providers":{"kimi":{}}}';
-const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
+const hint = { notEnabled: HINT_NOT_ENABLED };
+const routing = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint });
+const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
   { id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, extra: 'inert marker' },
   { id: 'kimi', state: 'unknown', expiresAt: null, renewable: false },
 ] })), 0);
@@ -23,6 +31,7 @@ const deps = {
   resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false } } as const)),
   runDoctor: vi.fn<typeof runDoctorJson>(),
   log: vi.fn(async () => {}),
+  verifyIdentity: identity(),
 };
 
 async function setEnabled(enabled: boolean) {
@@ -37,7 +46,7 @@ beforeEach(async () => {
   writeFileSync(config, routing);
   await setEnabled(true);
   vi.clearAllMocks();
-  deps.runDoctor.mockResolvedValue(evidence);
+  deps.runDoctor.mockReset().mockResolvedValue(evidence);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -47,6 +56,61 @@ it('admits one doctor across concurrent throttled calls and rechecks the throttl
   expect(deps.runDoctor).toHaveBeenCalledTimes(1);
   expect(await refreshProviderState(dir, {}, deps)).toBe('ok');
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+});
+
+it('removes only regular routing candidates whose owner is dead', async () => {
+  const deadPid = 2147483647;
+  const candidate = (pid: number, suffix: string) => `proxy-routing.json.candidate-${pid}-${suffix}`;
+  const dead = candidate(deadPid, '0'.repeat(16));
+  const link = candidate(deadPid, '1'.repeat(16));
+  const directory = candidate(deadPid, '2'.repeat(16));
+  const lookalikes = [candidate(deadPid, '3'.repeat(15)), `${dead}.bak`, `${dead}\n`, candidate(0, '0'.repeat(16)),
+    candidate(2147483648, '0'.repeat(16))];
+  const kept = [candidate(process.pid, '0'.repeat(16)), candidate(2147483646, '0'.repeat(16)), ...lookalikes];
+  for (const name of [dead, ...kept]) writeFileSync(join(dir, name), routing, { mode: 0o600 });
+  mkdirSync(join(dir, directory));
+  symlinkSync(config, join(dir, link));
+  const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+    if (signal !== 0) throw new Error('Expected a process existence check');
+    if (pid === process.pid) return true;
+    throw Object.assign(new Error(), { code: pid === deadPid ? 'ESRCH' : 'EPERM' });
+  });
+
+  try {
+    expect(await refreshProviderState(dir, {}, deps)).toBe('ok');
+  } finally { kill.mockRestore(); }
+
+  expect(readdirSync(dir).filter(name => name.startsWith('proxy-routing.json.candidate-')).sort())
+    .toEqual([...kept, link, directory].sort());
+  expect(readFileSync(config, 'utf8')).toBe(routing);
+});
+
+it('keeps an abandoned candidate while a doctor can still use it', async () => {
+  const candidate = join(dir, `proxy-routing.json.candidate-2147483647-${'0'.repeat(16)}`);
+  writeFileSync(candidate, routing, { mode: 0o600 });
+  writeFileSync(marker, JSON.stringify({ v: 1, token: 'a'.repeat(32), phase: 'running',
+    ownerPid: 2147483647, childPid: process.pid, at: Date.now() }), { mode: 0o600 });
+  const kill = vi.spyOn(process, 'kill').mockImplementation(pid => {
+    if (pid === process.pid) return true;
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  });
+  try {
+    await refreshProviderState(dir, {}, deps);
+  } finally { kill.mockRestore(); }
+  expect(readFileSync(candidate, 'utf8')).toBe(routing);
+});
+
+it('limits the number of routing candidates checked per refresh', async () => {
+  for (let i = 0; i < 257; i++) {
+    writeFileSync(join(dir, `proxy-routing.json.candidate-2147483647-${i.toString(16).padStart(16, '0')}`), routing, { mode: 0o600 });
+  }
+  const kill = vi.spyOn(process, 'kill').mockImplementation(() => { throw Object.assign(new Error(), { code: 'ESRCH' }); });
+  try {
+    await refreshProviderState(dir, {}, deps);
+  } finally { kill.mockRestore(); }
+  const left = readdirSync(dir).filter(name => name.startsWith('proxy-routing.json.candidate-')).length;
+  expect(left).toBeGreaterThan(0);
+  expect(left).toBeLessThan(257);
 });
 
 it('publishes normalized sign-in states from enable without a second doctor or any routing write', async () => {
@@ -63,6 +127,23 @@ it('publishes normalized sign-in states from enable without a second doctor or a
     { id: 'gemini', state: 'unknown', expiresAt: null, renewable: false, active: false },
   ]) } });
   expect(readFileSync(join(dir, PROVIDER_STATE_FILE), 'utf8')).not.toContain('inert marker');
+});
+
+it('discards enable evidence if the live config changed before the refresh', async () => {
+  const opts = await agent();
+  const live = report({ kimi: 'signed_in' });
+  if (!live.ok) throw new Error('Expected valid fixture');
+  const edited = '{"port":60132}';
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    const doctorBase = readRoutingBase(dir);
+    writeFileSync(config, edited);
+    return refreshLocked(handle, { ...opts, doctorBase, doctorResult: live.value, context: 'explicit' }, hotDeps);
+  });
+  expect(result).toEqual({ ok: true, value: 'pending' });
+  expect(deps.runDoctor).not.toHaveBeenCalled();
+  expect(readFileSync(config, 'utf8')).toBe(edited);
+  expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'pending', notice: null } });
 });
 
 it('skips writes when the lock is busy or disable wins before a locked call', async () => {
@@ -113,6 +194,45 @@ it('reports an unknown check without replacing the snapshot or clearing the rese
   expect(readFileSync(marker, 'utf8')).toBe(record);
 });
 
+it('uninstall clears the provider records and claim folder without the artifact sweep', async () => {
+  const files = [OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_STATE_FILE].map(name => join(dir, name));
+  const claims = join(dir, PROVIDER_NOTICE_CLAIM_DIR);
+  for (const file of files) writeFileSync(file, '{}', { mode: 0o600 });
+  mkdirSync(join(claims, 'abc-0123456789abcdef'), { recursive: true, mode: 0o700 });
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'uninstall')))
+    .toEqual({ ok: true, value: 'done' });
+  for (const target of [...files, claims]) expect(existsSync(target)).toBe(false);
+});
+
+it('reset removes provider artifact links without changing their targets', async () => {
+  const targetDir = join(dir, 'user-dir');
+  const override = join(dir, OVERRIDE_FILE);
+  const claims = join(dir, PROVIDER_NOTICE_CLAIM_DIR);
+  mkdirSync(targetDir);
+  symlinkSync(config, override);
+  symlinkSync(targetDir, claims);
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'reset')))
+    .toEqual({ ok: true, value: 'done' });
+  expect(existsSync(override)).toBe(false);
+  expect(existsSync(claims)).toBe(false);
+  expect(readFileSync(config, 'utf8')).toBe(routing);
+  expect(readdirSync(targetDir)).toEqual([]);
+});
+
+it('reset reports a removal failure but still clears the independent notice claims', async () => {
+  const override = join(dir, OVERRIDE_FILE);
+  const claims = join(dir, PROVIDER_NOTICE_CLAIM_DIR);
+  mkdirSync(override);
+  mkdirSync(claims);
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'reset')))
+    .toEqual({ ok: true, value: 'busy' });
+  expect(existsSync(claims)).toBe(false);
+  expect(readdirSync(override)).toEqual([]);
+});
+
 it('does not clear an uncertain handoff during reset', async () => {
   writeFileSync(marker, '{"v":1}', { mode: 0o600 });
   await withProxyUpdateLock(dir, { wait: 'none' }, handle => {
@@ -121,20 +241,28 @@ it('does not clear an uncertain handoff during reset', async () => {
   expect(readFileSync(marker, 'utf8')).toBe('{"v":1}');
 });
 
-it('leaves a deadline child alive and publishes pending before the update lock is released', async () => {
+it.each(['live', 'candidate'])('leaves a %s deadline child alive and publishes pending once', async boundary => {
   let child: ReturnType<typeof spawn> | undefined;
-  const launch: typeof spawn = (...args: Parameters<typeof spawn>) => (child = spawn(...args));
+  const launch: typeof spawn = (file, args, options) => (child = spawn(file, args, { ...options, env: { ...options?.env, HOME: dir } }));
+  const rename = vi.spyOn(fs, 'rename');
+  const base = '{"port":60132}';
+  writeFileSync(config, base);
   try {
-    const result = await refreshProviderState(dir, {}, { ...deps, runDoctor: (handle, input) => runDoctorJson(handle, input, {
-      spawn: launch, now: vi.fn().mockReturnValueOnce(0).mockReturnValue(30_000),
-    }) });
+    const result = await refreshProviderState(dir, {}, { ...deps, runDoctor: (handle, input) => {
+      if (boundary === 'candidate' && input.configPath === config) return Promise.resolve(report({ kimi: 'signed_in' }));
+      return runDoctorJson(handle, input, { spawn: launch, now: vi.fn().mockReturnValueOnce(0).mockReturnValue(30_000) });
+    } });
     expect(result).toBe('pending');
+    expect(readFileSync(config, 'utf8')).toBe(base);
+    expect(rename.mock.calls.filter(([, to]) => to === join(dir, PROVIDER_STATE_FILE))).toHaveLength(1);
+    expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'pending', notice: null } });
     expect(child?.pid).toBeGreaterThan(0);
     expect(child?.exitCode).toBeNull();
     expect(child?.killed).toBe(false);
     expect(existsSync(marker)).toBe(true);
     expect(peekProxyUpdateLock(dir)).toBe('free');
   } finally {
+    rename.mockRestore();
     if (child?.pid !== undefined && child.exitCode === null) {
       const exited = new Promise<void>(resolve => child?.once('exit', () => resolve()));
       child.kill();
@@ -144,4 +272,317 @@ it('leaves a deadline child alive and publishes pending before the update lock i
   expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, 'uninstall')))
     .toEqual({ ok: true, value: 'done' });
   expect(existsSync(marker)).toBe(false);
+});
+
+function report(states: Record<string, DoctorSignInState>, version: string | null = '0.14.0') {
+  return parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version, providers: Object.entries(states)
+    .map(([id, state]) => ({ id, state, expiresAt: null, renewable: false })) })), 0);
+}
+
+function identity(version: string | null = null) {
+  return (port: number) => verifyRelayIdentity(port, {
+    probeTcp: async () => version === null ? 'absent' : 'connected',
+    httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version }) }),
+  });
+}
+
+const catalog: ExternalModelCatalog = { known: true, source: 'cache', models: [{ id: 'kimi-model', provider: 'kimi', aliases: [] }],
+  aliasToId: new Map([['kimi-model', 'kimi-model']]), selectableNames: ['kimi-model'], cursorPool: null };
+const hotDeps = { ...deps, readCatalog: () => catalog,
+  get agentSourceDirs(): readonly [string] { return [join(dir, 'shipped')]; } };
+const kimiFallback = { claudeModel: 'sonnet' };
+const routingData = (): unknown => JSON.parse(readFileSync(config, 'utf8'));
+
+async function agent(model = 'kimi-model', installed = 'sonnet', effort?: 'high') {
+  const claudeDir = join(dir, 'alternate-config');
+  const folder = join(claudeDir, 'agents', 'devflow');
+  mkdirSync(folder, { recursive: true });
+  const path = join(folder, 'review.md');
+  mkdirSync(join(dir, 'shipped'), { recursive: true });
+  writeFileSync(join(dir, 'shipped', 'review.md'), '---\nname: Review\nmodel: sonnet\n---\nReview.\n');
+  const content = `---\nname: Review\nmodel: ${installed}\n---\nReview.\n`;
+  writeFileSync(path, content);
+  expect((await saveAgentMapping(dir, { version: 1, agents: { review: { model, effort } } })).ok).toBe(true);
+  return { claudeDir, path, content };
+}
+
+function setOwned(map: Record<string, unknown>) {
+  writeFileSync(join(dir, ROUTING_OWNED_FILE), JSON.stringify({ version: 1, authFallbacks: map }), { mode: 0o600 });
+}
+
+it.each([
+  ['absent', null, 'signed_in', ['kimi', 'cursor']],
+  ['capable', '0.14.0', 'signed_in', ['kimi', 'cursor']],
+  ['capable with signed-out Cursor', '0.14.0', 'signed_out', ['kimi']],
+  ['old', '0.13.0', 'signed_in', []],
+] as const)('commits one hot change for an %s listener', async (_, version, cursor, adds) => {
+  await agent();
+  writeFileSync(join(dir, 'shipped', 'code.md'), '---\nname: Code\nmodel: haiku\n---\nCode.\n');
+  await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'kimi-model' }, code: { model: 'cursor:example' } } });
+  const base = '{"port" : 60132,"providers":{"together" : { "other":true }},"limits" : {"max": 42}}';
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', cursor, codex: 'signed_in' }));
+  const rename = vi.spyOn(fs, 'rename');
+  try {
+    await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity(version) });
+    expect(deps.runDoctor).toHaveBeenCalledTimes(adds.length > 0 ? 2 : 1);
+    if (adds.length === 0) { expect(readFileSync(config, 'utf8')).toBe(base); return; }
+    expect(rename.mock.calls.filter(([, to]) => to === config)).toHaveLength(1);
+    expect(routingData()).toEqual({ port: 60132, limits: { max: 42 }, hints: hint,
+      providers: { together: { other: true }, ...Object.fromEntries(adds.map(id => [id, {}])) },
+      authFallbacks: { 'kimi-model': kimiFallback, ...(adds.some(id => id === 'cursor') ? { 'cursor:example': { claudeModel: 'haiku' } } : {}) } });
+    expect(readFileSync(config, 'utf8')).toContain('"together" : { "other":true }');
+    expect(readFileSync(config, 'utf8')).toContain('"port" : 60132');
+  } finally { rename.mockRestore(); }
+});
+
+it.each(['0.13.9', '0.14', null])('writes no hot key with doctor version %s', async version => {
+  const base = '{"port":60132}';
+  writeFileSync(config, base);
+  await agent();
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }, version));
+  expect(await refreshProviderState(dir, {}, hotDeps)).toBe('pending');
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(deps.runDoctor).toHaveBeenCalledTimes(1);
+});
+
+it.each(['signed_out', 'expired', 'unknown', 'not_checked'] as const)('keeps existing blocks with %s evidence', async state => {
+  const base = '{"port":60132,"providers":{"kimi":{ "userKey": true }, "cursor": { "allowPaidModels": false }}}';
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValue(report({ kimi: state, cursor: state }));
+  await refreshProviderState(dir, {}, hotDeps);
+  expect(readFileSync(config, 'utf8')).toContain('"providers":{"kimi":{ "userKey": true }, "cursor": { "allowPaidModels": false }}');
+});
+
+it.each([
+  ['signed_in', false, true], ['not_checked', false, false], ['not_checked', true, true],
+] as const)('uses committed Gemini evidence after %s (stored on: %s)', async (state, on, adds) => {
+  if (on) await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { gemini: 'on' }));
+  deps.runDoctor.mockResolvedValueOnce(report({ gemini: state })).mockResolvedValueOnce(report({ gemini: 'signed_in' }));
+  await refreshProviderState(dir, {}, hotDeps);
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
+    expect.objectContaining({ id: 'gemini', active: adds, state: adds ? 'signed_in' : state }),
+  ]) } });
+});
+
+it('does not add a provider after a stored off wins the lock', async () => {
+  writeFileSync(config, JSON.stringify({ port: 60132, hints: hint }));
+  await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    expect(await refreshProviderState(dir, {}, hotDeps)).toBe('busy');
+    expect((await writeOverride(handle, { kimi: 'off' })).ok).toBe(true);
+  });
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
+  await refreshProviderState(dir, {}, hotDeps);
+  expect(routingData()).toEqual({ port: 60132, hints: hint });
+});
+
+it('uses the live config for one real doctor and the sibling file for a real candidate doctor', async () => {
+  const base = JSON.stringify({ port: 60132, mode: 'refresh-reject' });
+  writeFileSync(config, base);
+  const opts = await agent();
+  const launch: typeof spawn = (file, args, options) => spawn(file, args, { ...options, env: { ...options?.env, HOME: dir } });
+  const runDoctor = vi.fn<typeof runDoctorJson>((handle, input) => runDoctorJson(handle, input, { spawn: launch }));
+  expect(await refreshProviderState(dir, opts, { ...hotDeps, runDoctor })).toBe('ok');
+  expect(runDoctor.mock.calls.map(([, input]) => input.configPath)).toEqual([config, expect.stringMatching(/proxy-routing\.json\.candidate-/)]);
+  expect(runDoctor.mock.calls.every(([, input]) => input.devflowDir === dir)).toBe(true);
+  expect(readdirSync(dir).filter(name => name.includes('.candidate-'))).toEqual([]);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { notice: null } });
+  expect(deps.log).toHaveBeenCalledTimes(1);
+});
+
+it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallback-only writes for a %s listener', async listener => {
+  await agent();
+  const verifyIdentity = listener === 'old' ? identity('0.13.0') : async () => ({ ok: false, error: listener } as const);
+  for (const base of [routing, '{"port":60132}']) {
+    writeFileSync(config, base);
+    await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity });
+    expect(readFileSync(config, 'utf8')).toBe(base);
+  }
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+});
+
+it.each([[null, '0.14.0'], ['0.14.0', '0.13.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
+  const verifyIdentity = vi.fn<typeof verifyRelayIdentity>(identity(start)).mockImplementationOnce(identity(start)).mockImplementationOnce(identity(end));
+  writeFileSync(config, '{"port":60132}');
+  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
+  await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity });
+  expect(routingData()).toEqual({ port: 60132 });
+  expect(verifyIdentity).toHaveBeenCalledTimes(2);
+});
+
+it.each(['rename fails', 'live edit', 'unreadable live edit'] as const)('does not use candidate effects when the %s', async scenario => {
+  const opts = await agent('cursor:example');
+  const rename = fs.rename;
+  const io = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (scenario === 'rename fails' && to === config) throw new Error('inert fixture');
+    return rename(from, to);
+  });
+  await refreshProviderState(dir, {}, hotDeps);
+  const base = '{"port":60132}';
+  const edit = '{"port":60132,"providers":{"cursor":{"user":true}}}';
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(report({ cursor: 'signed_in' })).mockImplementationOnce(async () => {
+    if (scenario !== 'rename fails') writeFileSync(config, scenario === 'live edit' ? edit : '[');
+    return report({ cursor: 'signed_in' });
+  });
+  try {
+    await refreshProviderState(dir, opts, hotDeps);
+    expect(readFileSync(config, 'utf8')).toBe(scenario === 'rename fails' ? base : scenario === 'live edit' ? edit : '[');
+    expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+    expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { notice: null,
+      checkStatus: scenario === 'rename fails' ? 'ok' : 'pending',
+      providers: expect.arrayContaining([expect.objectContaining({ id: 'cursor', active: scenario === 'live edit' })]),
+    } });
+  } finally { io.mockRestore(); }
+});
+
+it('keeps a hand-edited fallback and releases its old owned value', async () => {
+  await agent();
+  setOwned({ 'kimi-model': kimiFallback });
+  const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: { 'kimi-model': { claudeModel: 'haiku' } } });
+  writeFileSync(config, base);
+  await refreshProviderState(dir, {}, hotDeps);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readOwned(dir)).toEqual({ kind: 'valid', map: {} });
+});
+
+it('releases ownership before checks and never claims a proposed value after a rejected rename', async () => {
+  await agent();
+  setOwned({ 'kimi-model': { claudeModel: 'opus' } });
+  writeFileSync(config, JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: { 'kimi-model': { claudeModel: 'opus' } } }));
+  deps.runDoctor.mockResolvedValueOnce(evidence).mockImplementationOnce(async () => {
+    expect(readOwned(dir)).toEqual({ kind: 'valid', map: {} });
+    writeFileSync(config, JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: { 'kimi-model': kimiFallback } }));
+    return evidence;
+  });
+  await refreshProviderState(dir, {}, hotDeps);
+  await refreshProviderState(dir, {}, hotDeps);
+  expect(readOwned(dir)).toEqual({ kind: 'valid', map: {} });
+  expect(routingData()).toMatchObject({ authFallbacks: { 'kimi-model': kimiFallback } });
+});
+
+it('restores ownership when the candidate check fails and the live fallback stays the same', async () => {
+  const owned = { 'kimi-model': kimiFallback };
+  const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, authFallbacks: owned });
+  writeFileSync(config, base);
+  setOwned(owned);
+  expect(await saveAgentMapping(dir, { version: 1, agents: {} })).toMatchObject({ ok: true });
+  let duringCheck: ReturnType<typeof readOwned> | undefined;
+  deps.runDoctor.mockResolvedValueOnce(evidence).mockImplementationOnce(async () => {
+    duringCheck = readOwned(dir);
+    return { ok: false, error: 'invalid-json' };
+  });
+
+  await refreshProviderState(dir, {}, hotDeps);
+
+  expect(duringCheck).toEqual({ kind: 'valid', map: {} });
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readOwned(dir)).toEqual({ kind: 'valid', map: owned });
+});
+
+it.each([1, 64])('keeps %i user values with an invalid ownership record', async count => {
+  await agent();
+  const authFallbacks = Object.fromEntries(Array.from({ length: count }, (_, index) => [`user-model-${index}`, { claudeModel: 'opus' }]));
+  writeFileSync(join(dir, ROUTING_OWNED_FILE), 'invalid', { mode: 0o600 });
+  writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, providers: { kimi: {} }, authFallbacks }));
+  await refreshProviderState(dir, {}, hotDeps);
+  if (count < 64) expect(readOwned(dir)).toEqual({ kind: 'valid', map: { 'kimi-model': kimiFallback } });
+  else expect(deps.log).toHaveBeenCalledExactlyOnceWith(dir, expect.stringContaining('1 fallback'));
+  expect(routingData()).toMatchObject({ authFallbacks: count < 64 ? { ...authFallbacks, 'kimi-model': kimiFallback } : authFallbacks });
+});
+
+it.each(['[', 'malformed', Buffer.from([0xff])])('leaves invalid routing input %s byte identical and logs once', async base => {
+  writeFileSync(config, base);
+  expect(await refreshProviderState(dir, {}, hotDeps)).toBe('pending');
+  expect(readFileSync(config)).toEqual(Buffer.from(base));
+  expect(deps.log).toHaveBeenCalledTimes(1);
+});
+
+it('clears an earlier turn-on notice when an off check is pending', async () => {
+  writeFileSync(config, '{"port":60132}');
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
+  await refreshProviderState(dir, {}, hotDeps);
+  expect(currentNotice()?.items).toContainEqual({ kind: 'turned-on', provider: 'kimi', agents: 0 });
+  deps.runDoctor.mockResolvedValue({ ok: false, error: 'busy' });
+  await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    await writeOverride(handle, { kimi: 'off' });
+    await refreshLocked(handle, { explicitOff: 'kimi' }, hotDeps);
+  });
+  expect(currentNotice()).toBeNull();
+});
+
+it('does not promote a saved choice with an unreadable override', async () => {
+  const opts = await agent();
+  writeFileSync(join(dir, 'proxy-providers.json'), '{', { mode: 0o600 });
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in', cursor: 'signed_in' }));
+  await refreshProviderState(dir, opts, hotDeps);
+  expect(readFileSync(config, 'utf8')).toBe(routing);
+  expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+});
+
+function currentNotice() {
+  const state = readProviderState(dir);
+  return state.kind === 'valid' ? state.value.notice : undefined;
+}
+
+it('falls back, restores the saved choice and makes a new occurrence when the problem returns', async () => {
+  const opts = await agent('kimi-model', 'kimi-model');
+  const mapping = readFileSync(join(dir, 'agent-models.json'));
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_out' }));
+  await refreshProviderState(dir, opts, hotDeps);
+  const first = currentNotice();
+  expect(first?.items).toEqual([{ kind: 'fell-back', provider: 'kimi', agents: 1 }]);
+  expect(readFileSync(opts.path, 'utf8')).toContain('model: sonnet\n');
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
+  await refreshProviderState(dir, opts, hotDeps);
+  expect(currentNotice()?.items).toEqual([{ kind: 'written-back', provider: 'kimi', agents: 1 }]);
+  expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_out' }));
+  await refreshProviderState(dir, opts, hotDeps);
+  expect(currentNotice()?.items).toEqual(first?.items);
+  expect(currentNotice()?.occurrence).not.toBe(first?.occurrence);
+  expect(readFileSync(join(dir, 'agent-models.json'))).toEqual(mapping);
+});
+
+it('keeps the same occurrence when a later pass reports the same effects', async () => {
+  const opts = await agent();
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
+  await refreshProviderState(dir, opts, hotDeps);
+  const first = currentNotice();
+  expect(first?.occurrence).toMatch(/^[0-9a-z]+-[0-9a-f]{16}$/u);
+  writeFileSync(opts.path, opts.content);
+  await refreshProviderState(dir, opts, hotDeps);
+  expect(currentNotice()).toEqual(first);
+});
+
+it('does not signal a listener during a refresh', async () => {
+  const signal = vi.spyOn(process, 'kill');
+  try {
+    await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity('0.13.0') });
+    expect(signal).not.toHaveBeenCalled();
+  } finally { signal.mockRestore(); }
+});
+
+it.each(['effort only', 'agent link', 'failed write'] as const)('does not report write-back for %s', async scenario => {
+  const opts = await agent('kimi-model', scenario === 'effort only' ? 'kimi-model' : 'sonnet', 'high');
+  if (scenario === 'agent link') {
+    const target = join(dir, 'target.md');
+    writeFileSync(target, opts.content);
+    rmSync(opts.path);
+    symlinkSync(target, opts.path);
+  }
+  const rename = fs.rename;
+  const io = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (scenario === 'failed write' && to === opts.path) throw Object.assign(new Error('inert fixture'), { code: constants.EACCES });
+    return rename(from, to);
+  });
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
+  try {
+    await refreshProviderState(dir, opts, hotDeps);
+    expect(currentNotice()).toBe(null);
+    if (scenario === 'effort only') expect(readFileSync(opts.path, 'utf8')).toContain('effort: high');
+    else expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+  } finally { io.mockRestore(); }
 });

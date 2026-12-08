@@ -1,6 +1,8 @@
+import { strict as assert } from 'node:assert';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,10 +10,13 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runPostSpawnVerification } from '../src/cli/commands/proxy.js';
 import { isCanonicalUtc, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
+import { refreshLocked } from '../src/core/provider-refresh.js';
+import { buildProxyState, readRoutingBase, writeProxyState, writeRoutingConfigHot } from '../src/core/proxy-state.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
+import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
 
-const VERSION = '0.13.0';
+const VERSION = '0.14.0';
 const BIN = join(import.meta.dirname, '../node_modules/subswitch/dist/cli.js');
 const HOST = '127.0.0.1';
 const exec = promisify(execFile);
@@ -75,8 +80,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   let relay: ChildProcess | undefined;
 
   beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), 'devflow-relay-real-'));
-    configPath = join(home, 'routing.json');
+    // The relay refuses sign-in paths through links, and macOS TMPDIR is under the /var link.
+    home = await realpath(await mkdtemp(join(tmpdir(), 'devflow-relay-real-')));
+    configPath = join(home, 'proxy-routing.json');
     await writeFile(configPath, '{}', { mode: 0o600 });
     vi.stubEnv('HOME', home);
   });
@@ -95,9 +101,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     return { HOME: home, PATH: `${home}:/usr/bin:/bin`, SUBSWITCH_CONFIG: configPath };
   }
 
-  async function run(...args: string[]): Promise<string> {
-    const { stdout } = await exec(process.execPath, [BIN, ...args], { cwd: home, env: environment() });
+  async function runWithConfig(path: string, ...args: string[]): Promise<string> {
+    const { stdout } = await exec(process.execPath, [BIN, ...args], {
+      cwd: home, env: { ...environment(), SUBSWITCH_CONFIG: path },
+    });
     return stdout;
+  }
+
+  function run(...args: string[]): Promise<string> {
+    return runWithConfig(configPath, ...args);
   }
 
   async function startRelay(port: number): Promise<void> {
@@ -126,6 +138,31 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     if (parsed.ok) expect(Object.values(parsed.value.providers).every(row => row.valid)).toBe(true);
   });
 
+  it('accepts a devflow-built candidate with fallback entries and a hint (TP-77)', async () => {
+    const providers = { codex: { aliases: { 'test-alias': 'test-alias-target' } } };
+    await writeFile(configPath, JSON.stringify({ providers }));
+    const authFallbacks = {
+      'gpt-6.2-sol': { claudeModel: 'sonnet' },
+      'cursor:composer-2.5': { claudeModel: 'opus' },
+      'unlisted-model': { claudeModel: 'haiku' },
+      'test-alias-target': { claudeModel: 'sonnet' },
+    };
+    const hints = { notEnabled: HINT_NOT_ENABLED } as const;
+
+    const result = await withProxyUpdateLock(home, { wait: 'none' }, async handle => {
+      const staged = await writeRoutingConfigHot(handle, { addBlocks: ['cursor'], authFallbacks, hints }, readRoutingBase(home));
+      assert(staged.ok && staged.value.kind === 'candidate', 'Expected a staged routing config');
+      const path = staged.value.path;
+      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+        providers: { ...providers, cursor: {} }, authFallbacks, hints,
+      });
+      return runWithConfig(path, 'doctor', '--json');
+    });
+
+    assert(result.ok, 'Expected to acquire the routing lock');
+    expect(parseDoctorJson(Buffer.from(result.value), 0)).toMatchObject({ ok: true, value: { versionOk: true } });
+  });
+
   it('passes the real post-spawn check with Codex signed out (TP-144)', async () => {
     const port = await freeLoopbackPort();
     await writeFile(configPath, JSON.stringify({ port }));
@@ -149,6 +186,65 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const catalog: unknown = JSON.parse(await run('models', '--json'));
     expect(catalog).toMatchObject({ cursor: { active: true, allowPaidModels: true } });
   });
+
+  it('reloads an automatic Kimi addition, a fallback, a removal and a hint (TP-169)', async () => {
+    // The fixture listens only on loopback and echoes synthetic request bodies.
+    const upstream = createHttpServer((req, res) => req.pipe(res));
+    upstream.listen(0, HOST);
+    try {
+      await once(upstream, 'listening');
+      const address = upstream.address();
+      assert(address !== null && typeof address !== 'string');
+      const port = await freeLoopbackPort();
+      const base = { port, anthropic: { baseUrl: `http://${HOST}:${address.port}` } };
+      const model = 'k3.1-pro';
+      await writeFile(configPath, JSON.stringify(base));
+      expect(await writeProxyState(home, buildProxyState({
+        enabled: true, port, binPath: BIN, configPath, devflowVersion: null, nodePath: null, cliPath: null,
+      }))).toMatchObject({ ok: true });
+      await startRelay(port);
+
+      const request = async (count = false) => {
+        const response = await fetch(`http://${HOST}:${port}/v1/messages${count ? '/count_tokens' : ''}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(2000),
+          body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'test' }] }),
+        });
+        return { status: response.status, body: await response.text() };
+      };
+      const waitForReply = (status: number, body: RegExp, count = false) => vi.waitFor(async () => {
+        const reply = await request(count);
+        expect(reply.status, reply.body).toBe(status);
+        expect(reply.body).toMatch(body);
+      }, { timeout: 4500, interval: 100 });
+
+      await waitForReply(400, /Kimi is not turned on\./, true);
+      const doctor = parseDoctorJson(Buffer.from(await run('doctor', '--json')), 0);
+      assert(doctor.ok);
+      // Simulate sign-in for the add decision. Do not give the relay any vendor credentials.
+      const signedIn = { valid: true, state: 'signed_in', expiresAt: null, renewable: false } as const;
+      const refreshed = await withProxyUpdateLock(home, { wait: 'none' }, handle => refreshLocked(handle, {
+        ifStale: false, doctorResult: { ...doctor.value, providers: { ...doctor.value.providers, kimi: signedIn } },
+      }));
+      expect(refreshed).toEqual({ ok: true, value: 'ok' });
+      const added: unknown = JSON.parse(await readFile(configPath, 'utf8'));
+      expect(added).toMatchObject({ providers: { kimi: {} }, hints: { notEnabled: HINT_NOT_ENABLED } });
+      await waitForReply(200, /"input_tokens"/, true);
+      await waitForReply(401, /Kimi/i);
+
+      await writeFile(configPath, JSON.stringify({
+        ...base, providers: { kimi: {} }, authFallbacks: { [model]: { claudeModel: 'sonnet' } },
+      }));
+      await waitForReply(200, /"model":"claude-sonnet-/);
+
+      await writeFile(configPath, JSON.stringify({ ...base, hints: { notEnabled: 'New hint for {id}.' } }));
+      await waitForReply(400, /New hint for kimi\./, true);
+      const health = await fetch(`http://${HOST}:${port}/__subswitch/health`, { signal: AbortSignal.timeout(2000) });
+      expect(await health.json()).toMatchObject({ pid: relay?.pid });
+    } finally {
+      upstream.closeAllConnections();
+      await once(upstream.close(), 'close');
+    }
+  }, 28000);
 
   it('adds, removes, and re-adds Cursor without a relay restart (TP-193)', async () => {
     const port = await freeLoopbackPort();

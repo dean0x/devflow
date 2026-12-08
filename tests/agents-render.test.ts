@@ -361,7 +361,10 @@ describe('proxy-off with dormant row', () => {
 // ---------------------------------------------------------------------------
 
 describe('provider hint and labels', () => {
-  const OFF_HINT = providerSetupLines(new Set(['codex']));
+  const OFF_HINT = providerSetupLines(new Set(['codex', 'kimi']), {
+    kimi: { mode: 'off', evidence: { kind: 'problem' } },
+    cursor: { mode: 'auto', evidence: { kind: 'not_checked' } },
+  });
 
   it('prints each provider hint line under the footer', () => {
     const lines = renderStripped(makeState({ providerHint: OFF_HINT }));
@@ -372,7 +375,7 @@ describe('provider hint and labels', () => {
   it('prints no provider hint line when every provider is on', () => {
     const lines = renderStripped(makeState({ providerHint: [] }));
 
-    expect(lines.join('\n')).not.toContain('Providers off');
+    expect(lines.join('\n')).not.toContain('turns on at the next routing check');
   });
 
   it.each([80, 60])('keeps the provider hint within %i columns', (cols) => {

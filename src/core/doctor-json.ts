@@ -45,7 +45,7 @@ function decode(bytes: Buffer): unknown {
 export function isDoctorVersionOk(version: unknown): boolean {
   if (typeof version !== 'string') return false;
   const match = /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/.exec(version);
-  return match?.[0] === version && (Number(match[1]) > 0 || Number(match[2]) >= 13);
+  return match?.[0] === version && (Number(match[1]) > 0 || Number(match[2]) >= 14);
 }
 
 function parseRow(row: Record<string, unknown>): DoctorProviderRow {

@@ -1,0 +1,217 @@
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { parseDoctorJson } from '../src/core/doctor-json.js';
+import {
+  buildAuthFallbacks, buildNoticeItems, buildProviderView, decideAdd, decideDelivery, decideMode, decideOutputs,
+  normalizeEvidence, readProviderView, renderNotice, type Evidence, type ProviderContext,
+} from '../src/core/provider-fallback.js';
+import { PROVIDER_STATE_MAX_AGE_MS, type ProviderStateRead } from '../src/core/provider-state-file.js';
+import { FALLBACK_RANK, type RoutingProviderId } from '../src/core/routing-providers.js';
+import { AGENT_CONFIG } from './fixtures/agent-config.js';
+
+const now = Date.UTC(2026, 11, 1);
+const signedIn = { state: 'signed_in', expiresAt: null, renewable: false } as const;
+const signedOut = { ...signedIn, state: 'signed_out' } as const;
+const notChecked = { ...signedIn, state: 'not_checked' } as const;
+type ValidStateRead = Extract<ProviderStateRead, { kind: 'valid' }>;
+const cached = (resultAt = now, row: Omit<ValidStateRead['value']['providers'][number], 'id' | 'active'> = signedIn): ValidStateRead => ({
+  kind: 'valid', value: { schema: 1, resultAt, checkStatus: 'ok', pendingSince: null, providers: [{ id: 'kimi', active: true, ...row }] },
+});
+function run(rows: readonly unknown[], context: 'refresh' | 'explicit' = 'refresh'): ProviderContext {
+  const parsed = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: rows })), 0);
+  return { kind: context, result: parsed.ok ? parsed.value : null, relay: 'capable' };
+}
+const reader = (snapshot: ProviderStateRead): ProviderContext => ({ kind: 'reader', snapshot });
+const committed = new Set<RoutingProviderId>(['kimi']);
+const empty = new Set<RoutingProviderId>();
+const absent = { kind: 'absent' } as const;
+const unknown = { kind: 'unknown', validRow: true } as const;
+const ok = { kind: 'ok', validRow: true } as const;
+const problem = { kind: 'problem', validRow: true } as const;
+
+it.each([
+  ['E1', { kind: 'refresh', result: null, relay: 'absent' }, 'norun'],
+  ['E2', reader(cached(now - PROVIDER_STATE_MAX_AGE_MS)), 'nodata'],
+  ['E3', run([]), 'unknown'],
+  ['E4', run([{ id: 'kimi', ...signedIn, expiresAt: new Date(now - 1).toISOString() }]), 'problem'],
+  ['E4 reader', reader(cached(now, { ...signedIn, expiresAt: new Date(now - 1).toISOString() })), 'problem'],
+  ['E5', run([{ id: 'kimi', ...signedOut }]), 'problem'],
+  ['E6', reader(cached()), 'ok'],
+  ['E7', run([{ id: 'kimi', ...signedIn, state: 'unknown' }]), 'unknown'],
+  ['E8', run([{ id: 'kimi', ...notChecked }]), 'not_checked'],
+] satisfies readonly [string, ProviderContext, Evidence['kind']][])('normalizes %s once', (_row, context, expected) => {
+  expect(normalizeEvidence('kimi', context, now).kind).toBe(expected);
+});
+
+it.each([
+  ['M1', 'together', { kind: 'unreadable', reason: 'mode' }, false, 'never', 'policy'],
+  ['M2', 'kimi', { kind: 'unreadable', reason: 'mode' }, true, 'unknown', 'unreadable'],
+  ['M3', 'kimi', { kind: 'valid', map: { kimi: 'off' } }, true, 'off', 'stored'],
+  ['M4', 'kimi', { kind: 'valid', map: { kimi: 'on' } }, false, 'on', 'stored'],
+  ['M5', 'kimi', absent, true, 'auto', 'default'],
+  ['M6', 'codex', absent, false, 'auto', 'default'],
+] as const)('uses %s with its mode source', (_row, id, override, _blockPresent, mode, source) => {
+  expect(decideMode(id, override)).toEqual({ mode, source });
+});
+
+it.each([
+  ['X1', 'codex', false, 'auto', ok, null],
+  ['X1', 'together', false, 'never', ok, null],
+  ['X2', 'kimi', true, 'auto', ok, null],
+  ['X3', 'kimi', false, 'off', ok, null],
+  ['X3', 'kimi', false, 'unknown', ok, null],
+  ['X4', 'kimi', false, 'on', { kind: 'norun' }, null],
+  ['X5', 'kimi', false, 'on', { kind: 'unknown', validRow: false }, null],
+  ['X6', 'gemini', false, 'on', { kind: 'not_checked', validRow: true }, 'gemini'],
+  ['X6', 'kimi', false, 'on', unknown, 'kimi'],
+  ['X7', 'cursor', false, 'auto', ok, 'cursor'],
+  ['X8', 'cursor', false, 'auto', problem, null],
+  ['X9', 'kimi', false, 'on', { kind: 'nodata' }, null],
+] as const)('applies add rule %s', (_row, id, block, mode, evidence, expected) => {
+  expect(decideAdd(id, block, mode, evidence)).toBe(expected);
+});
+
+it.each([
+  ['D1', 'old', { kind: 'none' }], ['D1', 'foreign', { kind: 'none' }], ['D1', 'unreadable', { kind: 'none' }],
+  ['D3', 'absent', { kind: 'propose', addBlocks: ['cursor'] }], ['D3', 'capable', { kind: 'propose', addBlocks: ['cursor'] }],
+] as const)('applies delivery rule %s to %s', (_row, relay, expected) => {
+  expect(decideDelivery(relay, ['cursor'])).toEqual(expected);
+});
+
+it.each([
+  ['O1', 'off', false, ok, false, 'default', 'hidden'],
+  ['O2', 'never', false, ok, false, 'n/a', 'hidden'],
+  ['O3', 'unknown', false, ok, false, 'default', 'hidden'],
+  ['O4', 'unknown', true, problem, false, 'keep', 'unknown'],
+  ['O5', 'on', true, problem, false, 'default', 'problem'],
+  ['O6', 'auto', true, ok, true, 'external', 'name'],
+  ['O7', 'auto', true, unknown, true, 'keep', 'unknown'],
+  ['O8', 'auto', true, { kind: 'nodata', segment: 'stale' }, true, 'n/a', 'stale'],
+  ['O8', 'auto', true, { kind: 'nodata', segment: 'checking' }, true, 'n/a', 'checking'],
+  ['O8', 'auto', true, { kind: 'nodata', segment: 'hidden' }, true, 'n/a', 'hidden'],
+] as const)('applies output rule %s', (_row, mode, active, evidence, usable, gate, segment) => {
+  expect(decideOutputs(mode, active, evidence)).toMatchObject({ usable, gate, segment });
+});
+
+it.each([
+  ['off and unknown', 'kimi', { kind: 'valid', map: { kimi: 'off' } }, unknown, false, 'default', null],
+  ['Codex and unknown', 'codex', absent, unknown, true, 'keep', null],
+  ['unreadable and problem', 'kimi', { kind: 'unreadable', reason: 'mode' }, problem, false, 'keep', null],
+  ['auto and unknown', 'kimi', absent, unknown, true, 'keep', null],
+  ['Gemini and not_checked', 'gemini', { kind: 'valid', map: { gemini: 'on' } }, { kind: 'not_checked', validRow: true }, false, 'default', 'gemini'],
+  ['on and missing', 'kimi', { kind: 'valid', map: { kimi: 'on' } }, { kind: 'unknown', validRow: false }, false, 'default', null],
+] as const)('resolves %s in order', (_case, id, override, evidence, usable, gate, add) => {
+  const block = id === 'kimi' && _case !== 'on and missing';
+  const mode = decideMode(id, override).mode;
+  expect(decideAdd(id, block, mode, evidence)).toBe(add);
+  expect(decideOutputs(mode, block || id === 'codex', evidence)).toMatchObject({ usable, gate });
+});
+
+it.each([
+  ['missing', []], ['duplicate', [{ id: 'gemini', ...notChecked }, { id: 'gemini', ...notChecked }]],
+  ['malformed', [{ id: 'gemini', ...notChecked, renewable: 'no' }]],
+] as const)(
+  'does not add stored-on Gemini from a %s row', (_case, rows) => {
+    const override = { kind: 'valid', map: { gemini: 'on' } } as const;
+    const view = buildProviderView(true, override, empty, run(rows), now);
+    expect(view.providers.gemini.evidence).toMatchObject({ kind: 'unknown', validRow: false });
+    expect(view.delivery).toEqual({ kind: 'propose', addBlocks: [] });
+  },
+);
+
+it.each([
+  [signedOut, false, []], [signedIn, false, ['cursor']], [signedOut, true, ['kimi']],
+] as const)('delivers eligible Cursor and Kimi adds independently', (cursor, kimi, addBlocks) => {
+  const rows = [{ id: 'cursor', ...cursor }, { id: 'kimi', ...(kimi ? signedIn : signedOut) }];
+  const view = buildProviderView(true, absent, empty, run(rows), now);
+  expect(view.delivery).toEqual({ kind: 'propose', addBlocks });
+  expect(view.providers.cursor).toMatchObject({ usable: false, gate: 'default' });
+});
+
+it('stops when disabled and marks an invalid refresh pending before any agent effect', () => {
+  const override = { kind: 'valid', map: { kimi: 'on' } } as const;
+  const context = { kind: 'refresh', result: null, relay: 'capable' } as const;
+  expect(buildProviderView(false, override, committed, run([{ id: 'kimi', ...signedIn }]), now)).toMatchObject({
+    phase: 'disabled', delivery: { kind: 'none' }, providers: { kimi: { usable: false, gate: 'default' } },
+  });
+  expect(buildProviderView(true, override, empty, context, now)).toMatchObject({
+    phase: 'pending', delivery: { kind: 'none' }, providers: { kimi: { gate: 'n/a' } },
+  });
+  expect(buildProviderView(true, override, empty, reader(cached(0)), now).providers.kimi).toMatchObject({ usable: false, gate: 'default' });
+  expect(buildProviderView(true, { kind: 'valid', map: { kimi: 'off' } }, committed, { ...context, kind: 'explicit' }, now))
+    .toMatchObject({ phase: 'ready', delivery: { kind: 'none' }, providers: { kimi: { gate: 'default' } } });
+});
+
+it('keeps picker usability separate from restoration after sign-out', () => {
+  const view = (snapshot: ProviderStateRead) => buildProviderView(true, absent, committed, reader(snapshot), now).providers.kimi;
+  expect(view(cached(now, signedOut))).toMatchObject({ usable: false, restoreExternal: false });
+  expect(view(cached(0, signedOut))).toMatchObject({ usable: true, restoreExternal: false });
+  expect(view(absent)).toMatchObject({ usable: true, restoreExternal: false });
+  expect(view(cached(now, notChecked))).toMatchObject({ usable: true, restoreExternal: false });
+  expect(view(cached())).toMatchObject({ usable: true, restoreExternal: true });
+});
+
+it('ignores the doctor enabled field and keeps valid Gemini not_checked evidence', () => {
+  const override = { kind: 'valid', map: { gemini: 'on' } } as const;
+  const view = (enabled: boolean) => buildProviderView(true, override, empty, run([{ id: 'gemini', ...notChecked, enabled }]), now);
+  expect(view(true)).toEqual(view(false));
+  expect(view(false).delivery).toEqual({ kind: 'propose', addBlocks: ['gemini'] });
+});
+
+it('reads the committed blocks and stored choices without a write', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'provider-view-'));
+  try {
+    writeFileSync(join(dir, 'proxy.json'), '{"version":1,"enabled":true}', { mode: 0o600 });
+    writeFileSync(join(dir, 'proxy-routing.json'), '{"providers":{"kimi":{},"gemini":{}}}', { mode: 0o600 });
+    writeFileSync(join(dir, 'proxy-providers.json'), '{"version":1,"providers":{"codex":"on","gemini":"off"}}', { mode: 0o600 });
+    writeFileSync(join(dir, 'proxy-provider-state.json'), JSON.stringify(cached().kind === 'valid' ? cached().value : {}), { mode: 0o600 });
+    const before = readdirSync(dir);
+    const view = await readProviderView(dir, now);
+    expect(view.providers).toMatchObject({ codex: { mode: 'on', source: 'stored' }, gemini: { mode: 'off', source: 'stored' },
+      kimi: { mode: 'auto', source: 'default', restoreExternal: true }, cursor: { mode: 'auto', source: 'default', usable: false } });
+    expect(view.usable).toEqual(new Set(['codex', 'kimi']));
+    expect(readdirSync(dir)).toEqual(before);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('uses the exact saved name and the highest shipped default for all agents on it', () => {
+  const catalog = { known: true, source: 'cache', models: [{ id: 'kimi-id', provider: 'kimi', aliases: ['saved-kimi'] }],
+    aliasToId: new Map([['saved-kimi', 'kimi-id']]), selectableNames: ['saved-kimi'], cursorPool: null } as const;
+  const rows = [{ model: 'saved-kimi', shippedDefault: 'sonnet' }, { model: 'saved-kimi', shippedDefault: 'opus' },
+    { model: 'cursor:example', shippedDefault: 'haiku' }, { model: 'cursor:unranked', shippedDefault: 'fable' },
+    { model: 'uncached', shippedDefault: 'opus' }] as const;
+  const proposed = new Set<RoutingProviderId>(['kimi', 'cursor']);
+  expect(buildAuthFallbacks(proposed, rows, catalog, absent)).toEqual({ 'saved-kimi': { claudeModel: 'opus' }, 'cursor:example': { claudeModel: 'haiku' } });
+  expect(buildAuthFallbacks(proposed, rows, { known: false }, absent)).toEqual({ 'cursor:example': { claudeModel: 'haiku' } });
+  expect(buildAuthFallbacks(empty, rows, catalog, absent)).toEqual({});
+  expect(buildAuthFallbacks(proposed, rows, catalog, { kind: 'valid', map: { kimi: 'off' } })).toEqual({ 'cursor:example': { claudeModel: 'haiku' } });
+  expect(buildAuthFallbacks(proposed, rows, catalog, { kind: 'unreadable', reason: 'mode' })).toEqual({});
+});
+
+it('ranks every shipped default, but not fable', () => {
+  expect(FALLBACK_RANK).toEqual(['opus', 'sonnet', 'haiku']);
+  for (const { model } of Object.values(AGENT_CONFIG)) expect(FALLBACK_RANK).toContain(model);
+});
+
+it('uses only committed adds, model changes, and new problems for bounded notices', () => {
+  const items = buildNoticeItems({ committedAdds: new Set(['kimi']), writtenBack: { kimi: 2 }, onDefault: { cursor: 4, gemini: 8 },
+    previousProblems: new Set(['gemini']), currentProblems: new Set(['cursor', 'gemini']) });
+  expect(items).toEqual([{ provider: 'kimi', kind: 'turned-on', agents: 0 }, { provider: 'kimi', kind: 'written-back', agents: 2 },
+    { provider: 'cursor', kind: 'fell-back', agents: 4 }]);
+  const text = renderNotice(items);
+  expect(text.split('\n')).toEqual([
+    'Kimi is on. To turn it off, run devflow proxy --provider kimi --off.',
+    'Kimi: The saved model is active for 2 agents. To turn it off, run devflow proxy --provider kimi --off.',
+    'Cursor: 4 agents use their default model. To sign in, run agent login.',
+  ]);
+  expect(text).not.toMatch(/restart|terms|allowPaidModels|proxy-routing\.json/);
+});
+
+it('renders only the first eight notice items', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({ kind: 'written-back', provider: 'cursor', agents: index + 2 }) as const);
+  expect(renderNotice(items).split('\n')).toEqual([2, 3, 4, 5, 6, 7, 8, 9].map(agents =>
+    `Cursor: The saved model is active for ${agents} agents. To turn it off, run devflow proxy --provider cursor --off.`,
+  ));
+});

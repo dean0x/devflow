@@ -25,6 +25,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { spawn as cpSpawn } from 'node:child_process';
 import { MODEL_NAME_RE } from './agent-frontmatter.js';
+import { readOwnFileSync } from './read-own-file.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
 import { readCache, writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
 import { resolveProxyBin } from './proxy-state.js';
@@ -69,6 +70,8 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
  * so the cache directory has a fixed upper bound.
  */
 const CACHE_PRUNE_KEEP = 3;
+// A normal catalog has three entries. Do not hold the update lock for an unlimited directory walk.
+const MAX_CACHE_SCAN_ENTRIES = 128;
 
 /**
  * Maximum bytes buffered from the discovery command's stdout.
@@ -740,28 +743,27 @@ async function _discoverInternal(
  * Returns { known: false } when no valid cache entry exists.
  */
 export function getExternalModelsCached(cacheDir: string): ExternalModelCatalog {
-  let entries: string[];
+  let best: { raw: string; timestamp: number; ttl: number } | null = null;
   try {
-    entries = fs.readdirSync(cacheDir);
+    const entries = fs.opendirSync(cacheDir);
+    try {
+      for (let index = 0; index <= MAX_CACHE_SCAN_ENTRIES; index++) {
+        const entry = entries.readSync();
+        if (entry === null) break;
+        if (index === MAX_CACHE_SCAN_ENTRIES) return { known: false };
+        if (!entry.isFile() || !entry.name.startsWith(CACHE_KEY_PREFIX) || !entry.name.endsWith('.json')) continue;
+        const read = readOwnFileSync(path.join(cacheDir, entry.name), { mode: 'any', maxBytes: MAX_ENTRY_BYTES });
+        if (read.kind !== 'ok') continue;
+        const result = parseDiscoveryFileContent(read.bytes);
+        if (result !== null && (best === null || result.timestamp > best.timestamp)) {
+          best = { raw: result.data, timestamp: result.timestamp, ttl: result.ttl };
+        }
+      }
+    } finally {
+      entries.closeSync();
+    }
   } catch {
     return { known: false };
-  }
-
-  let best: { raw: string; timestamp: number; ttl: number } | null = null;
-
-  for (const entry of entries) {
-    if (!entry.startsWith(CACHE_KEY_PREFIX) || !entry.endsWith('.json')) continue;
-    try {
-      // Sync read is intentional; size guard and parsing via the shared helper.
-      const buf = fs.readFileSync(path.join(cacheDir, entry));
-      const result = parseDiscoveryFileContent(buf);
-      if (result === null) continue;
-      if (best === null || result.timestamp > best.timestamp) {
-        best = { raw: result.data, timestamp: result.timestamp, ttl: result.ttl };
-      }
-    } catch {
-      // Skip unreadable entries
-    }
   }
 
   if (best === null) return { known: false };

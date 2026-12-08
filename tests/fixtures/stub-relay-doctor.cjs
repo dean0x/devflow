@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 
 const scenario = JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, 'utf8'));
-const response = JSON.stringify({ schema: 1, version: '0.13.0', checkedAt: '2026-12-05T10:00:00.000Z', providers: [] });
+const response = JSON.stringify({ schema: 1, version: '0.14.0', checkedAt: '2026-12-05T10:00:00.000Z', providers: [] });
 
 switch (scenario.mode) {
   case 'inspect':
@@ -12,6 +12,12 @@ switch (scenario.mode) {
       )).digest('hex'),
     }));
     process.stdout.write(response);
+    break;
+  case 'refresh-reject':
+    if (scenario.providers?.kimi !== undefined) process.stdout.write('invalid candidate');
+    else process.stdout.write(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
+      { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
+    ] }));
     break;
   case 'overflow':
     process.stderr.write(`first\u001b[31m${'x'.repeat(4096)}last`);

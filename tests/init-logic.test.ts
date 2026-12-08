@@ -38,7 +38,9 @@ import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.
 import { ROOT, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
 import { spawnSync } from 'node:child_process';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
-import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
+import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import {
   installManagedSettings,
@@ -65,7 +67,7 @@ import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { convergeAmbientHooks } from '../src/cli/commands/ambient.js';
 import { sweepLegacySkillFolders } from '../src/targets/claude-code/legacy-sweep.js';
 
-it('init --reset removes the snapshot and preserves a live doctor', async () => {
+it('init --reset clears provider choices and notice claims but keeps ownership and a live doctor', async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX));
   assertTempHome(home);
   const dir = path.join(home, '.devflow');
@@ -76,12 +78,24 @@ it('init --reset removes the snapshot and preserves a live doctor', async () => 
   });
   try {
     await Promise.all([fs.mkdir(dir), fs.mkdir(path.join(home, '.claude'))]);
-    await Promise.all([fs.writeFile(marker, record, { mode: 0o600 }), fs.writeFile(state, '{}')]);
+    const override = path.join(dir, OVERRIDE_FILE);
+    const owned = path.join(dir, ROUTING_OWNED_FILE);
+    const claims = path.join(dir, PROVIDER_NOTICE_CLAIM_DIR);
+    const ownedBytes = '{"version":1,"authFallbacks":{"cursor:test":{"claudeModel":"sonnet"}}}';
+    await Promise.all([
+      fs.writeFile(marker, record, { mode: 0o600 }), fs.writeFile(state, '{}'),
+      fs.writeFile(override, '{"version":1,"providers":{"cursor":"off"}}', { mode: 0o600 }),
+      fs.writeFile(owned, ownedBytes, { mode: 0o600 }),
+      fs.mkdir(path.join(claims, 'abc-0123456789abcdef'), { recursive: true, mode: 0o700 }),
+    ]);
     const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--reset', '--recommended',
       '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
     ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    await expect(fs.access(state)).rejects.toMatchObject({ code: 'ENOENT' });
+    for (const target of [state, override, claims]) {
+      await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    expect(await fs.readFile(owned, 'utf8')).toBe(ownedBytes);
     expect(await fs.readFile(marker, 'utf8')).toBe(record);
   } finally {
     await fs.rm(home, { recursive: true, force: true });

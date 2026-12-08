@@ -47,7 +47,9 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
-import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
+import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 
 it.each([true, false])('disable removes the snapshot and preserves only a live doctor (alive: %s)', async alive => {
@@ -67,9 +69,20 @@ it.each([true, false])('disable removes the snapshot and preserves only a live d
       v: 1, token: 'a'.repeat(32), phase: 'running', ownerPid: process.pid,
       childPid: alive ? process.pid : 2_147_483_647, at: Date.now(),
     });
-    await Promise.all([fsAsync.writeFile(marker, record, { mode: 0o600 }), fsAsync.writeFile(snapshot, '{}')]);
+    const override = path.join(dir, OVERRIDE_FILE);
+    const owned = path.join(dir, ROUTING_OWNED_FILE);
+    const claim = path.join(dir, PROVIDER_NOTICE_CLAIM_DIR, 'abc-0123456789abcdef');
+    await Promise.all([
+      fsAsync.writeFile(marker, record, { mode: 0o600 }), fsAsync.writeFile(snapshot, '{}'),
+      fsAsync.writeFile(override, '{"version":1,"providers":{"kimi":"off"}}', { mode: 0o600 }),
+      fsAsync.writeFile(owned, '{"version":1,"authFallbacks":{}}', { mode: 0o600 }),
+      fsAsync.mkdir(claim, { recursive: true, mode: 0o700 }),
+    ]);
     await proxyCommand.parseAsync(['--disable'], { from: 'user' });
     await expect(fsAsync.access(snapshot)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fsAsync.readFile(override, 'utf8')).toBe('{"version":1,"providers":{"kimi":"off"}}');
+    expect(await fsAsync.readFile(owned, 'utf8')).toBe('{"version":1,"authFallbacks":{}}');
+    expect((await fsAsync.lstat(claim)).isDirectory()).toBe(true);
     if (alive) expect(await fsAsync.readFile(marker, 'utf8')).toBe(record);
     else await expect(fsAsync.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
@@ -741,7 +754,7 @@ describe('verifyRelayIdentity', () => {
     expect(httpGet).not.toHaveBeenCalled();
   });
 
-  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0-rc', 'old'], ['0.13.0', 'capable']])(
+  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'], ['0.14.0', 'capable']])(
     'classifies a proven relay with health version %s as %s', async (version, relayClass) => {
       expect(await verifyRelayIdentity(DEFAULT_PORT, {
         probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version }) }),

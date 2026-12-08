@@ -69,7 +69,11 @@ The hook reads the machine `proxy.json` once through a fixed system reader when 
 
 `recordTrustedEntries` in `proxy-state.ts` records canonical Node.js and Devflow CLI paths when enable or init verifies both. At use, the hook checks the state file, both recorded paths, and `provider-session-start.js` beside `dist/cli.js`. It logs a missing or unverified entry and does not search `PATH` for a substitute. This check is separate from relay startup.
 
-The entry checks the saved enabled flag, snapshot age, update lock and doctor marker. If due, it launches a detached refresh and exits. The refresh checks again under the update lock and updates only the snapshot. The entry itself runs no doctor. The hook reserves `systemMessage` for a user notice; the old-relay notice tells the user to disable and re-enable the proxy.
+The entry reads the enabled flag and snapshot. If a refresh is due and no writer or doctor is active, it starts a detached refresh. The refresh checks the snapshot again under the update lock. It can update the routing config, agent files, and snapshot. The entry itself runs no doctor.
+
+If the snapshot has a notice, `showNotice` checks that the proxy is still on and the notice is current under the update lock. It creates a directory for that occurrence in `~/.devflow/.proxy-notice-seen/` before it emits the text. An existing claim suppresses the notice. It checks at most 64 entries to prune old claims. The notice gives only the effect and the user action.
+
+`ensure-proxy` puts the notice in `systemMessage`, never in `additionalContext`. It can include the old-relay notice in the same message. The old-relay notice tells the user to disable and re-enable the proxy.
 
 ## Port and Identity
 

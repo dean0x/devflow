@@ -47,10 +47,9 @@ import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingM
 import { addCaptureHooks, removeCaptureHooks } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
-import { reapplyAgentMapping, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
+import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
-import { PROXY_LOCK_WAIT_MS, proxyUpdateLockMessage, withProxyUpdateLock } from '../../core/proxy-update-lock.js';
-import { DOCTOR_POLL_DEADLINE_MS } from '../../core/doctor-json.js';
+import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
@@ -235,17 +234,15 @@ export async function reapplyAgentMappingForInit(opts: {
   claudeDir: string;
   devflowDir: string;
   verbose: boolean;
-}): Promise<LinkReport> {
+}, handle?: ProxyUpdateLock): Promise<LinkReport> {
   const { proxyEnabled, claudeDir, devflowDir, verbose } = opts;
   const preCheckMapping = await readAgentMapping(devflowDir);
   const hasMappingEntries = preCheckMapping.ok && hasAgentMappingEntries(preCheckMapping.value);
   if (!hasMappingEntries && !proxyEnabled) return newLinkReport();
 
-  const result = await reapplyAgentMapping({
-    proxyEnabled,
-    installDir: path.join(claudeDir, 'agents', 'devflow'),
-    devflowDir,
-  });
+  const reapply = { proxyEnabled, installDir: path.join(claudeDir, 'agents', 'devflow'), devflowDir };
+  const result = handle === undefined ? await reapplyAgentMapping(reapply) : await reapplyAgentMappingLocked(handle, reapply);
+  if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
   const links: LinkReport = { replacedLinks: result.replacedLinks, refusedFolders: result.refusedFolders };
   if (verbose) {
     const linkLines = new Set(formatLinksSummary(links).map(line => line.message));
@@ -996,9 +993,6 @@ async function discoverRepoRoots(claudeDir: string, homeDir: string): Promise<st
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-
-/** Allow the one routing check in refreshLocked, plus the normal lock wait for setup and state writes. */
-const INIT_PROXY_LOCK_WAIT_MS = DOCTOR_POLL_DEADLINE_MS + PROXY_LOCK_WAIT_MS;
 
 export const initCommand = new Command('init')
   .description('Initialize Devflow for Claude Code')
@@ -2580,14 +2574,10 @@ export const initCommand = new Command('init')
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
     let waitedForProxyUpdate = false;
-    const proxyUpdate = await withProxyUpdateLock(devflowDir, {
-      wait: 'extended',
-      waitMs: INIT_PROXY_LOCK_WAIT_MS,
-      onBusy: () => {
-        s.stop('Waiting for a background check to finish');
-        waitedForProxyUpdate = true;
-      },
-    }, async (handle) => {
+    const proxyUpdate = await withProxyUpdateLock(devflowDir, proxyRefreshWaitOptions(message => {
+      s.stop(message);
+      waitedForProxyUpdate = true;
+    }), async (handle) => {
       if (options.reset && cleanupProviderState(handle, devflowDir, 'reset') !== 'done') {
         await logProxyDiagnostic(devflowDir, '[provider cleanup] Could not finish reset cleanup.');
       }
@@ -2647,7 +2637,7 @@ export const initCommand = new Command('init')
 
       // The saved mapping can only restore a routed model after the proxy outcome is final.
       if (!handle.stillHeld()) return null;
-      const agentMappingLinks = await reapplyAgentMappingForInit({ proxyEnabled, claudeDir, devflowDir, verbose });
+      const agentMappingLinks = await reapplyAgentMappingForInit({ proxyEnabled, claudeDir, devflowDir, verbose }, handle);
 
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {

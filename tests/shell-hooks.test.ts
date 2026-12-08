@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as net from 'net';
 import { createRequire } from 'module';
 import { REMINDER_TEMPLATE } from './fixtures/ambient-templates.js';
+import { requireBuiltCli } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson } from '../src/core/proxy-state.js';
 import { CURSOR_MODEL_ID_RE } from '../src/core/routing-providers.js';
@@ -5199,7 +5200,7 @@ describe('ensure-proxy behavioral tests', () => {
     prompt: 'hello world',
   };
 
-  it.each(['trusted', 'linked', 'writable', 'writable state', 'relative', 'prompt', 'disabled'])('checks the session launch for %s', async (kind) => {
+  it.each(['trusted', 'notice delivery', 'linked', 'writable', 'writable state', 'relative', 'prompt', 'disabled'])('checks the session launch for %s', async (kind) => {
     const trusted = fs.mkdtempSync(path.join(fs.realpathSync(process.cwd()), '.provider-hook-'));
     try {
       const dist = path.join(trusted, 'dist');
@@ -5209,7 +5210,18 @@ describe('ensure-proxy behavioral tests', () => {
       const nodePath = path.join(trusted, 'node');
       fs.writeFileSync(nodePath, '#!/bin/bash\nexec /bin/bash "$@"\n', { mode: 0o700 });
       const entry = path.join(dist, 'provider-session-start.js');
-      fs.writeFileSync(entry, 'printf "%s\\n" "$PWD" > entry-ran\nprintf "Provider notice\\tready"');
+      if (kind === 'notice delivery') {
+        const builtEntry = path.join(path.dirname(requireBuiltCli()), 'provider-session-start.js');
+        const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+        fs.writeFileSync(entry, `printf '%s\\n' "$PWD" > entry-ran\nexec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
+        const now = Date.now();
+        fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
+          schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
+          notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'cursor', agents: 0 }] },
+        }), { mode: 0o600 });
+      } else {
+        fs.writeFileSync(entry, 'printf "%s\\n" "$PWD" > entry-ran\nprintf "Provider notice\\tready"');
+      }
       if (kind === 'linked') {
         fs.renameSync(cliPath, `${cliPath}.target`);
         fs.symlinkSync(`${cliPath}.target`, cliPath);
@@ -5229,11 +5241,12 @@ describe('ensure-proxy behavioral tests', () => {
         { PATH: bin, NODE_OPTIONS: '--trace-warnings' });
       const called = fs.existsSync(path.join(homeDir, '.devflow', 'entry-ran'));
       const log = path.join(homeDir, '.devflow', 'logs', 'proxy.log');
-      expect(called, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : result.stderr).toBe(kind === 'trusted');
+      expect(called, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : result.stderr).toBe(kind === 'trusted' || kind === 'notice delivery');
       expect(result.exitCode).toBe(0);
-      if (kind === 'trusted') {
+      if (kind === 'trusted' || kind === 'notice delivery') {
         expect(JSON.parse(result.stdout)).toEqual({
-          systemMessage: 'Provider notice ready',
+          systemMessage: kind === 'trusted' ? 'Provider notice ready' :
+            'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
           hookSpecificOutput: {
             hookEventName: 'SessionStart',
             additionalContext: expect.stringContaining('Warning: relay binary not found'),
@@ -5567,7 +5580,7 @@ describe('ensure-proxy behavioral tests', () => {
   // execSync is running. The HTTP stub is spawned as a SEPARATE child process
   // so it has its own event loop and can respond to curl independently.
 
-  it.each(['0.12.0', null])('recognizes a live relay with version %s and keeps its log intact', async (version) => {
+  it.each(['0.13.0', null])('recognizes a live relay with version %s and keeps its log intact', async (version) => {
     const port = await allocateFreePort();
 
     // Write a minimal HTTP server that returns the health body with "name" LAST.
@@ -5664,7 +5677,7 @@ describe('ensure-proxy behavioral tests', () => {
         [
           "const net = require('net');",
           "const fs = require('fs');",
-          "if (process.argv[2] === '--version') { console.log('0.13.0'); process.exit(0); }",
+          "if (process.argv[2] === '--version') { console.log('0.14.0'); process.exit(0); }",
           "const cfg = JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, 'utf-8'));",
           'net.createServer((s) => s.end()).listen(cfg.port, "127.0.0.1");',
         ].join('\n'),
@@ -5721,7 +5734,7 @@ describe('ensure-proxy behavioral tests', () => {
           } else if (${JSON.stringify(version)} === 'failed') {
             console.log('0.9.0');
             process.exitCode = 1;
-          } else console.log(require('node:path').basename(__filename) === 'cli.js' ? '0.13.0' : ${JSON.stringify(version)});
+          } else console.log(require('node:path').basename(__filename) === 'cli.js' ? '0.14.0' : ${JSON.stringify(version)});
         } else if (args[0] === 'listen') {
           require('node:net').createServer((socket) => socket.end())
             .listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
@@ -5788,7 +5801,7 @@ exec /usr/bin/mktemp "$@"
       };
     }
 
-    it.each(['0.13.0', '0.14.0', '1.0.0'])(
+    it.each(['0.14.0', '0.14.1', '1.0.0'])(
       'starts in the machine folder and records the PID for version %s', async (version) => {
         const { result, machineDir, port, configPath, call, pid, log, elapsedMs } = await runRelayStart(version);
         expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
@@ -5806,17 +5819,17 @@ exec /usr/bin/mktemp "$@"
     );
 
     it('does not pass the PID capture pipe as fd 3 to the detach launcher', async () => {
-      const { launcherInheritedFd3 } = await runRelayStart('0.13.0');
+      const { launcherInheritedFd3 } = await runRelayStart('0.14.0');
       expect(launcherInheritedFd3).toBe(false);
     }, NODE_RUN_MS);
 
     it('releases the spawn lock after detach', async () => {
-      const { result, machineDir } = await runRelayStart('0.13.0');
+      const { result, machineDir } = await runRelayStart('0.14.0');
       expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
       expect(fs.existsSync(path.join(machineDir, '.proxy-spawn.lock'))).toBe(false);
     }, NODE_RUN_MS);
 
-    it.each(['0.8.0 (1.0.0)', '0.12.0', '', 'unparseable', 'failed', 'slow'])(
+    it.each(['0.8.0 (1.0.0)', '0.13.0', '', 'unparseable', 'failed', 'slow'])(
       'does not start an unverified relay for version %j', async (version) => {
         const { result, machineDir, call, pid, log } = await runRelayStart(version);
         expect(result).toMatchObject({ exitCode: 0, stderr: '' });
@@ -5831,7 +5844,7 @@ exec /usr/bin/mktemp "$@"
     it('starts the relay from the proven package when the saved version is old', async () => {
       const root = fs.mkdtempSync(path.join(fs.realpathSync(process.cwd()), '.provider-package-'));
       try {
-        const { result, pid, call } = await runRelayStart('0.12.0', 'success', undefined, root);
+        const { result, pid, call } = await runRelayStart('0.13.0', 'success', undefined, root);
         if (/^[1-9][0-9]*$/.test(pid)) spawnedPid = Number(pid);
         expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
         expect(call.args).toEqual(['serve', '--detach', '--port', expect.any(String)]);
@@ -5842,7 +5855,7 @@ exec /usr/bin/mktemp "$@"
     }, NODE_RUN_MS);
 
     it('warns after a failed detach and records one bounded diagnostic', async () => {
-      const { result, log, pid } = await runRelayStart('0.13.0', 'not_ready');
+      const { result, log, pid } = await runRelayStart('0.14.0', 'not_ready');
       expect(result).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(result.stdout || '{}')).toMatchObject({
         hookSpecificOutput: { additionalContext: expect.stringContaining('relay failed to start') },
@@ -5861,18 +5874,18 @@ exec /usr/bin/mktemp "$@"
       ['zero PID', '0'],
       ['PID above 2147483647', '2147483648'],
     ])('keeps a ready relay without a PID file for %s', async (_label, reportedPid) => {
-      const { result, pid } = await runRelayStart('0.13.0', 'success', reportedPid);
+      const { result, pid } = await runRelayStart('0.14.0', 'success', reportedPid);
       expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
       expect(pid).toBe('');
     }, NODE_RUN_MS);
 
     it('records the maximum PID that the CLI accepts', async () => {
-      const { pid } = await runRelayStart('0.13.0', 'success', '2147483647');
+      const { pid } = await runRelayStart('0.14.0', 'success', '2147483647');
       expect(pid).toBe('2147483647');
     }, NODE_RUN_MS);
 
     it('uses detach without a PID file if mktemp fails', async () => {
-      const { call, result, pid, launcherInheritedFd3 } = await runRelayStart('0.13.0', 'mktemp_failure');
+      const { call, result, pid, launcherInheritedFd3 } = await runRelayStart('0.14.0', 'mktemp_failure');
       expect(result).toMatchObject({ exitCode: 0, stdout: '', stderr: '' });
       expect(call).toMatchObject({ args: ['serve', '--detach', '--port', expect.any(String)] });
       expect(launcherInheritedFd3).toBe(false);
@@ -5880,7 +5893,7 @@ exec /usr/bin/mktemp "$@"
     }, NODE_RUN_MS);
 
     it('warns if detach exits 0 but the port stays down', async () => {
-      const { result, log } = await runRelayStart('0.13.0', 'no_listener');
+      const { result, log } = await runRelayStart('0.14.0', 'no_listener');
       expect(result).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(result.stdout || '{}')).toMatchObject({
         hookSpecificOutput: { additionalContext: expect.stringContaining('relay failed to start') },
@@ -5981,7 +5994,7 @@ exec /usr/bin/mktemp "$@"
         [
           "const net = require('net');",
           "const fs = require('fs');",
-          'if (process.argv[2] === "--version") { console.log("0.13.0"); process.exit(0); }',
+          'if (process.argv[2] === "--version") { console.log("0.14.0"); process.exit(0); }',
           'const cfg = JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, "utf-8"));',
           `fs.writeFileSync(${JSON.stringify(envCapturePath)}, JSON.stringify(process.env));`,
           'net.createServer((s) => s.end()).listen(cfg.port, "127.0.0.1");',
@@ -6042,7 +6055,7 @@ exec /usr/bin/mktemp "$@"
         [
           "const net = require('net');",
           "const fs = require('fs');",
-          'if (process.argv[2] === "--version") { console.log("0.13.0"); process.exit(0); }',
+          'if (process.argv[2] === "--version") { console.log("0.14.0"); process.exit(0); }',
           'const cfg = JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, "utf-8"));',
           `fs.writeFileSync(${JSON.stringify(envCapturePath)}, JSON.stringify(process.env));`,
           'net.createServer((s) => s.end()).listen(cfg.port, "127.0.0.1");',
@@ -6092,7 +6105,7 @@ exec /usr/bin/mktemp "$@"
         [
           "const net = require('net');",
           "const fs = require('fs');",
-          'if (process.argv[2] === "--version") { console.log("0.13.0"); process.exit(0); }',
+          'if (process.argv[2] === "--version") { console.log("0.14.0"); process.exit(0); }',
           'const cfg = JSON.parse(fs.readFileSync(process.env.SUBSWITCH_CONFIG, "utf-8"));',
           `fs.writeFileSync(${JSON.stringify(envCapturePath)}, JSON.stringify(process.env));`,
           'net.createServer((s) => s.end()).listen(cfg.port, "127.0.0.1");',
@@ -6200,13 +6213,13 @@ exec /usr/bin/mktemp "$@"
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'subswitch'), `#!/usr/bin/env node
 require('node:fs').writeFileSync(require('node:path').join(process.env.HOME, 'path-relay-ran'), '');
-console.log('0.13.0');
+console.log('0.14.0');
 `, { mode: 0o700 });
     const port = await allocateFreePort();
     const configPath = path.join(tmpDir, 'config.json');
     const binPath = path.join(tmpDir, 'old-relay.cjs');
     fs.writeFileSync(configPath, '{}');
-    fs.writeFileSync(binPath, "console.log('0.12.0');\n");
+    fs.writeFileSync(binPath, "console.log('0.13.0');\n");
     writeProxyJson({ enabled: true, port, configPath, binPath });
     const hermetic = withoutRelayResolvers();
     const result = runHook(PROXY_HOOK, SESSION_INPUT, homeDir,
