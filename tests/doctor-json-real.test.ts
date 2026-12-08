@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -80,7 +80,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   let relay: ChildProcess | undefined;
 
   beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), 'devflow-relay-real-'));
+    // The relay refuses sign-in paths through links, and macOS TMPDIR is under the /var link.
+    home = await realpath(await mkdtemp(join(tmpdir(), 'devflow-relay-real-')));
     configPath = join(home, 'proxy-routing.json');
     await writeFile(configPath, '{}', { mode: 0o600 });
     vi.stubEnv('HOME', home);
