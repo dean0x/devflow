@@ -14,7 +14,7 @@ External model routing is off by default. In the init wizard, only Advanced offe
 4. If you want to use Cursor, run `agent login`. If `agent` is missing, install the Cursor CLI first.
 
 Codex needs no block. In `auto` mode, a supported routing check adds a block for Kimi, Gemini, or Cursor only with a known good sign-in.
-The current relay pin does not pass the routing check. If a check cannot verify a sign-in, it does not turn the provider on automatically.
+If a check cannot verify a sign-in, it does not turn the provider on automatically.
 `devflow proxy --status` can show `sign-in status unavailable`. The setup hint also shows this for an unchecked provider in `auto` mode without a block.
 
 An automatic activation can send code to the provider if an agent already has a saved model for it.
@@ -28,11 +28,13 @@ Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. Th
 | `--off` | Keep the provider out of the picker. With routing on, restore shipped agent models for that provider and keep saved choices. |
 | `--auto` | Clear the saved mode. Use sign-in evidence for future additions. Keep any existing block. |
 
-When the proxy is on, `--off` removes the Kimi, Gemini, or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. Codex has no block to remove. Its `--off` retires matching Devflow rules but does not remove the Codex route. Devflow keeps saved agent choices and reports the number of rules it turned off, if any.
+When the proxy is on, `--off` removes the Kimi, Gemini, or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it stops new requests to that provider at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal.
+
+Codex has no block to remove. Its `--off` changes Devflow agent choices and retires matching Devflow rules, but it does not remove the relay's Codex route. Devflow keeps saved agent choices and reports the number of rules it turned off, if any.
 
 If an enabled user rule uses that provider, `--off` exits with code 1 before it changes the mode or config. Remove or disable that rule. Then run the command again. If enable finds a saved off mode and an enabled user rule that needs the block, it keeps the block and warns. It still retires matching Devflow rules.
 
-The command cannot always confirm that the relay uses the new config. A refresh does not remove a block that you add by hand after `--off`. The saved off mode still prevents a Devflow fallback to that provider.
+The command cannot always confirm that the relay uses the new config. Enable applies a saved off mode before it starts the relay. A refresh does not remove a block that you add by hand after `--off`. The saved off mode still prevents a Devflow fallback to that provider.
 
 Each route sends data to its vendor:
 
@@ -46,6 +48,7 @@ Each route sends data to its vendor:
 Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
 If the cache has a fresh base pool, `--set` marks a model outside that pool. The mark does not predict a charge.
 The picker offers new Cursor choices only from the base pool in the catalog. A saved model can stay on its row.
+An empty Cursor block (`"cursor": {}`) allows paid models.
 Devflow does not set the relay's paid model policy.
 
 ### State and checks
@@ -71,6 +74,22 @@ A supported refresh can add Kimi, Gemini, or Cursor blocks and update `authFallb
 Devflow checks a proposed config before it replaces the live file. It adds the setup hint only if the file has none. It replaces or removes an `authFallbacks` value only if it still matches the value Devflow recorded.
 
 Enable and init keep user rules in `modelRedirects` and retire Devflow rules. The next supported refresh can enable valid rules. If a config check fails with a config error, enable can check one repair that changes only Devflow rules. A refresh with enabled Devflow rules can also try this repair. If the repair passes, agents use their Claude primary until a later refresh. Devflow does not change user rules to fix an error.
+
+The relay checks the config when a request arrives, at most once per second. An idle relay checks on its next request.
+An accepted reload applies to new requests. Requests in progress keep the config they received at the start.
+
+| Keys that apply on reload | Effect |
+|---|---|
+| `modelRedirects`, `authFallbacks`, `hints.notEnabled` | Change model rules, sign-in fallbacks, and provider-off hints for Claude Code. |
+| `providers.codex.aliases` | Change Codex aliases for Claude Code. |
+| `providers.kimi`, `providers.gemini` | Change provider settings. Add a block to turn its route on or remove it to turn its route off. |
+| `providers.together` | Change Together settings. Remove the block to restore defaults, not to turn off the route. |
+| Presence of `providers.cursor`; `providers.cursor.allowPaidModels`, `providers.cursor.maxRunOutputTokens` | Turn the Cursor route on or off. Change its paid model policy or output token limit. |
+| `limits.maxBufferedBodyBytes` | Change the request buffer limit for Claude Code. The Codex ingress keeps its start value. |
+
+Restart the relay to apply changes to `port`, `logLevel`, `configVersion`, `accessProfiles`, `routes`, `anthropic`, `codexIngress`, or `limits.pingIntervalMs`.
+Restart it for any `providers.codex` key other than `aliases`.
+After the relay first starts Cursor, restart the relay to apply changes to other keys in that block.
 
 ### Agent model fallback
 

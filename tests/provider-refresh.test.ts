@@ -23,7 +23,7 @@ const fixture = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import
 const hint = { notEnabled: HINT_NOT_ENABLED };
 const port = 60132;
 const routing = JSON.stringify({ port, providers: { kimi: {} }, hints: hint });
-const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
+const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
   { id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, extra: 'inert marker' },
   { id: 'kimi', state: 'unknown', expiresAt: null, renewable: false },
 ] })), 0);
@@ -31,7 +31,7 @@ let dir: string;
 let marker: string;
 let config: string;
 const deps = {
-  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.13.0' } } as const)),
+  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.14.0' } } as const)),
   runDoctor: vi.fn<typeof runDoctorJson>(),
   log: vi.fn(async () => {}),
   verifyIdentity: identity(),
@@ -279,7 +279,7 @@ it.each(['live', 'candidate'])('leaves a %s deadline child alive and publishes p
   expect(existsSync(marker)).toBe(false);
 });
 
-function report(states: Record<string, DoctorSignInState>, version: string | null = '0.13.0') {
+function report(states: Record<string, DoctorSignInState>, version: string | null = '0.14.0') {
   return parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version, providers: Object.entries(states)
     .map(([id, state]) => ({ id, state, expiresAt: null, renewable: false })) })), 0);
 }
@@ -317,9 +317,9 @@ function setOwned(map: Record<string, unknown>) {
 
 it.each([
   ['absent', null, 'signed_in', ['kimi', 'cursor']],
-  ['capable', '0.13.0', 'signed_in', ['kimi', 'cursor']],
-  ['capable with signed-out Cursor', '0.13.0', 'signed_out', ['kimi']],
-  ['old', '0.12.0', 'signed_in', []],
+  ['capable', '0.14.0', 'signed_in', ['kimi', 'cursor']],
+  ['capable with signed-out Cursor', '0.14.0', 'signed_out', ['kimi']],
+  ['old', '0.13.0', 'signed_in', []],
 ] as const)('commits one hot change for an %s listener', async (_, version, cursor, adds) => {
   await agent();
   writeFileSync(join(dir, 'shipped', 'code.md'), '---\nname: Code\nmodel: haiku\n---\nCode.\n');
@@ -341,7 +341,7 @@ it.each([
   } finally { rename.mockRestore(); }
 });
 
-it.each(['0.12.9', '0.13', null])('writes no hot key with doctor version %s', async version => {
+it.each(['0.13.9', '0.14', null])('writes no hot key with doctor version %s', async version => {
   const base = '{"port":60132}';
   writeFileSync(config, base);
   await agent();
@@ -399,7 +399,7 @@ it('uses the live config for one real doctor and the sibling file for a real can
 
 it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallback-only writes for a %s listener', async listener => {
   await agent();
-  const verifyIdentity = listener === 'old' ? identity('0.12.0') : async () => ({ ok: false, error: listener } as const);
+  const verifyIdentity = listener === 'old' ? identity('0.13.0') : async () => ({ ok: false, error: listener } as const);
   for (const base of [routing, '{"port":60132}']) {
     writeFileSync(config, base);
     await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity });
@@ -408,7 +408,7 @@ it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallbac
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
 });
 
-it.each([[null, '0.13.0'], ['0.13.0', '0.12.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
+it.each([[null, '0.14.0'], ['0.14.0', '0.13.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
   const verifyIdentity = vi.fn<typeof verifyRelayIdentity>(identity(start)).mockImplementationOnce(identity(start)).mockImplementationOnce(identity(end));
   writeFileSync(config, '{"port":60132}');
   deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
@@ -565,7 +565,7 @@ it('keeps the same occurrence when a later pass reports the same effects', async
 it('does not signal a listener during a refresh', async () => {
   const signal = vi.spyOn(process, 'kill');
   try {
-    await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity('0.12.0') });
+    await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity('0.13.0') });
     expect(signal).not.toHaveBeenCalled();
   } finally { signal.mockRestore(); }
 });
@@ -615,7 +615,7 @@ function namedHarness(health: (read: number) => unknown = () => ({})) {
   let now = 0;
   const httpGet = vi.fn(async (): Promise<{ ok: true; value: string }> => {
     const body = health(httpGet.mock.calls.length);
-    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: '0.13.0',
+    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: '0.14.0',
       nonce: '1'.repeat(32), pid: 12, ...(typeof body === 'object' ? body : {}) }) };
   });
   return { ...hotDeps, httpGet, readClaudeCatalog: vi.fn(() => claudeCatalog),
@@ -925,8 +925,8 @@ it.each([false, true])('uses the doctor binary version to repair a removed Claud
   const readClaudeCatalog = vi.fn(() => ({ known: false } as const));
   const discoverClaudeCatalog = vi.fn(async () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }));
   await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog, discoverClaudeCatalog,
-    resolveBin: async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.13.0' } }) });
-  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.13.0');
+    resolveBin: async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.14.0' } }) });
+  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.14.0');
   expect(discoverClaudeCatalog).toHaveBeenCalledTimes(1);
   expect(routingData()).toStrictEqual({ ...base, modelRedirects: userRules });
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');

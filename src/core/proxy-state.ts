@@ -630,8 +630,7 @@ export async function applyExplicitBlockChange(
 // ---------------------------------------------------------------------------
 
 /**
- * Top-level keys devflow carries into the routing config. Unknown top-level keys
- * cause a hard relay startup error — never emit them.
+ * Top-level keys Devflow reads and writes for its default routing setup.
  *
  * @D-EFR-4 For the 0.14.0 FileConfigSchema, carry only the keys below and the
  * existing authFallbacks and hints when required. Do not carry explicit subscription

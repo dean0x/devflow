@@ -189,7 +189,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         const name = healthReads > 1 && options.health === 'foreign' ? 'other' : 'subswitch';
         const modelRedirects = options.namedFallback && healthReads >= 5
           ? [{ source: namedSource, kind: 'primary', enabled: true, claudeModel: primary, fallbacks: 1 }] : undefined;
-        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.13.0', nonce, modelRedirects })}`);
+        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.14.0', nonce, modelRedirects })}`);
       });
     });
     const listener = makeListener('1'.repeat(32));
@@ -293,7 +293,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
           if (rules[${JSON.stringify(staleSource)}] || rules['user-bad']) { process.exitCode = 2; return; }
           if (${JSON.stringify(repair)} === 'retry-fails') { process.exitCode = 1; return; }
         }
-        console.log(JSON.stringify({ schema: 1, version: '0.13.0', checkedAt: '2026-12-05T10:00:00.000Z',
+        console.log(JSON.stringify({ schema: 1, version: '0.14.0', checkedAt: '2026-12-05T10:00:00.000Z',
           providers: [{ id: 'codex', enabled: true, state: 'signed_out', expiresAt: null, renewable: false }],
         }));
         return;
@@ -345,7 +345,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const nonce = require('node:crypto').randomBytes(16).toString('hex');
       const server = require('node:net').createServer((socket) => socket.once('data', () => {
         const name = ${JSON.stringify(options.health)} === 'foreign' ? 'other' : 'subswitch';
-        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.13.0', nonce }));
+        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.14.0', nonce }));
       })).listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
       const stop = setInterval(() => { if (shouldStop()) server.close(); }, 20);
       const deadline = setTimeout(() => server.close(), 10000);
@@ -480,7 +480,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('checks the adopted relay and uses one live doctor plus the changed candidate check', async () => {
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true });
+    const result = await enableWithRelay('0.14.0', 'success', { adopted: true });
     expect(result.healthReads).toBe(4);
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
     const { readProviderState } = await import('../src/core/provider-state-file.js');
@@ -491,7 +491,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each(['foreign', 'unreadable'] as const)('rolls back an adopted relay after a %s second health check', async (health) => {
     const kill = vi.spyOn(process, 'kill');
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, health, prior: 'managed' });
+    const result = await enableWithRelay('0.14.0', 'success', { adopted: true, health, prior: 'managed' });
     expect(result.healthReads).toBe(2);
     expect(result.doctorCalls).toBe('');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
@@ -501,7 +501,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('does not signal a detached listener that fails the identity check', async () => {
     const kill = vi.spyOn(process, 'kill');
-    const result = await enableWithRelay('0.13.0', 'success', { health: 'foreign', prior: 'managed' });
+    const result = await enableWithRelay('0.14.0', 'success', { health: 'foreign', prior: 'managed' });
     expect(result.doctorCalls).toBe('');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     expect(kill).not.toHaveBeenCalledWith(Number(result.pid), 'SIGTERM');
@@ -515,7 +515,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     ['reserved-dead', 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.'],
   ] as const)('does not start another check and reports the %s marker', async (marker, message) => {
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, marker, prior: 'managed' });
+    const result = await enableWithRelay('0.14.0', 'success', { adopted: true, marker, prior: 'managed' });
     expect(result.doctorCalls).toBe('');
     expect(result.settingsBytes).toBe(result.settingsBeforeEnable);
     expect(error).toHaveBeenCalledWith(expect.stringContaining(message));
@@ -658,7 +658,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     vi.spyOn(atomic, 'writeSettingsFileAtomic').mockRejectedValueOnce(new Error('settings write failed'));
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
 
-    const result = await enableWithRelay('0.13.0', 'success', { prior: 'managed', adopted: true });
+    const result = await enableWithRelay('0.14.0', 'success', { prior: 'managed', adopted: true });
 
     expect(process.exitCode).toBe(1);
     expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(
@@ -697,14 +697,14 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('applies a deferred off before start and preserves the other user block', async () => {
     const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
-    const result = await enableWithRelay('0.13.0', 'success', { deferredOff: true });
+    const result = await enableWithRelay('0.14.0', 'success', { deferredOff: true });
     expect(process.exitCode).toBe(originalExitCode);
     expect(result.call?.blocks).toEqual({ gemini: { custom: true } });
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
   });
 
   it('warms only the external catalog on plain enable, not on plain refresh', async () => {
-    const { machineDir } = await enableWithRelay('0.13.0', 'success', { adopted: true });
+    const { machineDir } = await enableWithRelay('0.14.0', 'success', { adopted: true });
     expect(process.exitCode).toBe(originalExitCode);
     expect(modelDiscovery.discoverExternalModels).toHaveBeenCalledOnce();
     expect(modelDiscovery.discoverClaudeModels).not.toHaveBeenCalled();
@@ -715,7 +715,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('checks and confirms a retired rule on enable with one discovery per catalog', async () => {
-    const { agent, doctorCalls } = await enableWithRelay('0.13.0', 'success', { adopted: true, namedFallback: true });
+    const { agent, doctorCalls } = await enableWithRelay('0.14.0', 'success', { adopted: true, namedFallback: true });
     expect(process.exitCode).toBe(originalExitCode);
     expect(doctorCalls.trim().split('\n')).toHaveLength(2);
     expect(modelDiscovery.discoverExternalModels).toHaveBeenCalledTimes(1);
@@ -724,7 +724,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('repairs a revoked Claude model before a cold launch and reapplies the Claude primary', async () => {
-    const result = await enableWithRelay('0.13.0', 'success', { repair: 'stale' });
+    const result = await enableWithRelay('0.14.0', 'success', { repair: 'stale' });
     expect(process.exitCode).toBe(originalExitCode);
     expect(result.call).toBeDefined();
     expect(result.routingBytes).not.toContain(staleSource);
@@ -737,7 +737,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   it('rejects the cold check if the routing file changes at launch', async () => {
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
     const routingAfterStart = '{"providers":{"kimi":{"custom":true}}}\n';
-    const result = await enableWithRelay('0.13.0', 'success', {
+    const result = await enableWithRelay('0.14.0', 'success', {
       repair: 'stale', routingAfterStart, settingsBeforeStart: '{"env":{"MY_VAR":"keep"}}\n',
     });
 
@@ -749,7 +749,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('does not commit the repair if a same-version relay replaces the listener', async () => {
-    const result = await enableWithRelay('0.13.0', 'success', { repair: 'mixed', adopted: true, restartAfterCandidateCheck: true });
+    const result = await enableWithRelay('0.14.0', 'success', { repair: 'mixed', adopted: true, restartAfterCandidateCheck: true });
 
     expect(result.routingBytes).toBe(result.routingBeforeEnable);
     expect(process.exitCode).toBe(1);
@@ -759,7 +759,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('keeps a referenced rule if enable cannot restore the agent primary', async () => {
-    const result = await enableWithRelay('0.13.0', 'success', { adopted: true, repair: 'stale', mappingBytes: '{' });
+    const result = await enableWithRelay('0.14.0', 'success', { adopted: true, repair: 'stale', mappingBytes: '{' });
     expect(process.exitCode).toBe(1);
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
     expect(result.routingBytes).toBe(result.routingBeforeEnable);
@@ -767,7 +767,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   });
 
   it('repairs only managed rules and preserves user rules and blocks in order', async () => {
-    const result = await enableWithRelay('0.13.0', 'success', { repair: 'mixed', adopted: true });
+    const result = await enableWithRelay('0.14.0', 'success', { repair: 'mixed', adopted: true });
     expect(process.exitCode).toBe(originalExitCode);
     const routing = JSON.parse(result.routingBytes);
     expect(routing.modelRedirects).toStrictEqual(userRules);
@@ -784,7 +784,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     ['retry-fails', 2, false],
   ] as const)('fails enable without a routing write for %s', async (repair, checks, reportsUserData) => {
     const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
-    const result = await enableWithRelay('0.13.0', 'success', { repair, adopted: true });
+    const result = await enableWithRelay('0.14.0', 'success', { repair, adopted: true });
     expect(process.exitCode).toBe(1);
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(checks));
     expect(result.routingBytes).toBe(result.routingBeforeEnable);
@@ -798,7 +798,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it('keeps the block a user rule needs with a stored off and warns once', async () => {
     const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
-    const { machineDir, call } = await enableWithRelay('0.13.0', 'success', { deferredOff: 'keep-user-block' });
+    const { machineDir, call } = await enableWithRelay('0.14.0', 'success', { deferredOff: 'keep-user-block' });
     expect(process.exitCode).toBe(originalExitCode);
     expect(call?.blocks).toEqual({ kimi: { custom: true } });
     const routing = JSON.parse(await fs.readFile(path.join(machineDir, 'proxy-routing.json'), 'utf8'));
@@ -819,7 +819,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
     Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
     try {
-      const result = await enableWithRelay('0.13.0', 'success', { adopted: true });
+      const result = await enableWithRelay('0.14.0', 'success', { adopted: true });
       expect(process.exitCode).toBe(originalExitCode);
       expect(terminal).not.toHaveBeenCalled();
       expect(existsSync(path.join(result.machineDir, 'proxy-providers.json'))).toBe(false);

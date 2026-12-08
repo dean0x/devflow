@@ -20,7 +20,7 @@ const cached = (resultAt = now, row: Omit<ValidStateRead['value']['providers'][n
   kind: 'valid', value: { schema: 1, resultAt, checkStatus: 'ok', pendingSince: null, providers: [{ id: 'kimi', active: true, ...row }] },
 });
 function run(rows: readonly unknown[], context: 'refresh' | 'explicit' = 'refresh'): ProviderContext {
-  const parsed = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: rows })), 0);
+  const parsed = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: rows })), 0);
   return { kind: context, result: parsed.ok ? parsed.value : null, relay: 'capable' };
 }
 const reader = (snapshot: ProviderStateRead): ProviderContext => ({ kind: 'reader', snapshot });

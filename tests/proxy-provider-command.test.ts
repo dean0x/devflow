@@ -56,7 +56,7 @@ function pin(model: string): void {
 }
 
 function availableDoctor(states: Record<string, string>) {
-  return doctor.parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers:
+  return doctor.parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers:
     Object.entries(states).map(([id, state]) => ({ id, state, expiresAt: null, renewable: false })) })), 0);
 }
 
@@ -328,7 +328,7 @@ describe('explicit provider effects', () => {
   });
 
   it.each(['on', 'auto'] as const)('checks a Cursor %s candidate without claiming a reload for an adopted relay', async mode => {
-    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.13.0', relayClass: 'capable' } });
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable' } });
     seed(routing, { providers: {} });
     pin('cursor:fixture');
     vi.mocked(doctor.runDoctorJson).mockImplementation(async (_, { configPath }) => {
@@ -353,7 +353,7 @@ describe('explicit provider effects', () => {
     ['failed port proof', '44000\n', 1, false],
     ['malformed PID', '44000x\n', 0, false],
   ] as const)('reports the reload only with a proven binding: %s', async (_, stdout, code, confirmed) => {
-    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.13.0', relayClass: 'capable' } });
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable' } });
     seed('.devflow/proxy.pid', `44000\n${JSON.stringify(join(home, routing))}\n`);
     seed(routing, { providers: { cursor: {} } });
     bindPid.mockReturnValueOnce({ stdout, code });

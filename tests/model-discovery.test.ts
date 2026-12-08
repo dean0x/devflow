@@ -808,7 +808,7 @@ describe('Claude model discovery', () => {
   ];
   const envelope = { schemaVersion: 2, kind: 'models', client: 'codex', models: rows };
   const payload = JSON.stringify(envelope);
-  const version = '0.13.0';
+  const version = '0.14.0';
   const resolveProxyBin: ModelDiscoveryDeps['resolveProxyBin'] = async () => ({
     ok: true, value: { binPath: '/fake/bin', npxWarning: false, version },
   });
