@@ -14,7 +14,7 @@ External model routing is off by default. In the init wizard, only Advanced offe
 4. If you want to use Cursor, run `agent login`. If `agent` is missing, install the Cursor CLI first.
 
 Codex needs no block. In `auto` mode, a supported routing check adds a block for Kimi, Gemini, or Cursor only with a known good sign-in.
-The current relay pin does not pass the routing check. If a check cannot verify a sign-in, it does not turn the provider on automatically.
+If a check cannot verify a sign-in, it does not turn the provider on automatically.
 `devflow proxy --status` can show `sign-in status unavailable`. The setup hint also shows this for an unchecked provider in `auto` mode without a block.
 
 An automatic activation can send code to the provider if an agent already has a saved model for it.
@@ -28,8 +28,11 @@ Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. Th
 | `--off` | Keep the provider out of the picker. With routing on, restore shipped agent models for that provider and keep saved choices. |
 | `--auto` | Clear the saved mode. Use sign-in evidence for future additions. Keep any existing block. |
 
-For Kimi, Gemini, and Cursor, `--off` also removes the route from the config when the proxy is on. Enable applies a saved off mode before it starts the relay.
-The command cannot always confirm that the relay uses that file. Refresh does not remove a block that you add by hand after `--off`.
+For Kimi, Gemini, and Cursor, `--off` also removes the provider block when the proxy is on.
+If a supported relay uses that file, it stops new requests to that provider at the next accepted reload.
+Requests in progress keep their current config. If the relay is old, restart it to apply the removal.
+The command cannot always confirm that the relay uses that file. Enable applies a saved off mode before it starts the relay.
+Refresh does not remove a block that you add by hand after `--off`.
 Codex has no block to remove. Its `--off` changes Devflow agent choices, not the relay's Codex route.
 
 Each route sends data to its vendor:
@@ -44,7 +47,8 @@ Each route sends data to its vendor:
 Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
 If the cache has a fresh base pool, `--set` marks a model outside that pool. The mark does not predict a charge.
 The picker offers new Cursor choices only from the base pool in the catalog. A saved model can stay on its row.
-The relay default for `providers.cursor.allowPaidModels` is `true`. An empty Cursor block (`"cursor": {}`) allows paid models. If you set `providers.cursor.allowPaidModels` to `false`, the relay refuses models outside its base pool. Devflow keeps your value and sets no paid policy in the config.
+An empty Cursor block (`"cursor": {}`) allows paid models.
+Devflow does not set the relay's paid model policy.
 
 ### State and checks
 
@@ -71,6 +75,22 @@ Only the full setup in enable or init can write the routing port. The provider c
 
 Devflow checks a proposed config before it replaces the live file. It adds the setup hint only if the file has none.
 Devflow replaces or removes a fallback value only if it still matches the value Devflow recorded. It keeps user changes and entries it does not own.
+
+The relay checks the config when a request arrives, at most once per second. An idle relay checks on its next request.
+An accepted reload applies to new requests. Requests in progress keep the config they received at the start.
+
+| Keys that apply on reload | Effect |
+|---|---|
+| `modelRedirects`, `authFallbacks`, `hints.notEnabled` | Change model rules, sign-in fallbacks, and provider-off hints for Claude Code. |
+| `providers.codex.aliases` | Change Codex aliases for Claude Code. |
+| `providers.kimi`, `providers.gemini` | Change provider settings. Add a block to turn its route on or remove it to turn its route off. |
+| `providers.together` | Change Together settings. Remove the block to restore defaults, not to turn off the route. |
+| Presence of `providers.cursor`; `providers.cursor.allowPaidModels`, `providers.cursor.maxRunOutputTokens` | Turn the Cursor route on or off. Change its paid model policy or output token limit. |
+| `limits.maxBufferedBodyBytes` | Change the request buffer limit for Claude Code. The Codex ingress keeps its start value. |
+
+Restart the relay to apply changes to `port`, `logLevel`, `configVersion`, `accessProfiles`, `routes`, `anthropic`, `codexIngress`, or `limits.pingIntervalMs`.
+Restart it for any `providers.codex` key other than `aliases`.
+After the relay first starts Cursor, restart the relay to apply changes to other keys in that block.
 
 ### Agent model fallback
 

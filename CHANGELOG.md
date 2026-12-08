@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **External model routing setup** ([#833](https://github.com/dean0x/devflow/issues/833)). Enable and init do not need a Codex sign-in. Devflow keeps the existing routing config if it cannot update it. After an upgrade, run `devflow proxy --enable` or `devflow init` once to record the paths for background checks.
 - **External model choices** ([#833](https://github.com/dean0x/devflow/issues/833)). `devflow agents --set` saves a valid choice even when the provider is signed out. It marks a Cursor model outside a fresh cached base pool. The picker can keep a saved model on its row.
+- **External model routing runtime 0.14.0** ([#833](https://github.com/dean0x/devflow/issues/833)). Provider, fallback, and setup hint updates take effect without a relay restart.
 - **Relay fallback** ([#833](https://github.com/dean0x/devflow/issues/833)). When a provider sign-in is missing, has expired and cannot renew, or the provider rejects it on the last attempt (401), the relay answers with the Claude model that its fallback entry names. That model is the highest default among the agents that use the same external model. For example, when a Sonnet agent and an Opus agent use one model, both fall back to Opus. A fallback applies only to a model that has a fallback entry. A 403 is not a sign-in failure, and it keeps today's error.
 
 ---
