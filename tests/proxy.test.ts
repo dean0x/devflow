@@ -754,7 +754,7 @@ describe('verifyRelayIdentity', () => {
     expect(httpGet).not.toHaveBeenCalled();
   });
 
-  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0-rc', 'old'], ['0.13.0', 'capable']])(
+  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'], ['0.14.0', 'capable']])(
     'classifies a proven relay with health version %s as %s', async (version, relayClass) => {
       expect(await verifyRelayIdentity(DEFAULT_PORT, {
         probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version }) }),

@@ -154,7 +154,7 @@ describe('init routing configuration', () => {
 
   it('keeps routing enabled without a Codex sign-in and writes private proxy state', async () => {
     const server = createServer(socket => socket.once('data', () => {
-      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.13.0"}');
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.14.0"}');
     }));
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
     try {
@@ -176,7 +176,7 @@ describe('init routing configuration', () => {
 
   it('keeps fallback members byte for byte and asks no Gemini question in a terminal', async () => {
     const listener = createServer(socket => socket.once('data', () => {
-      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.13.0"}');
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.14.0"}');
     }));
     await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
     try {

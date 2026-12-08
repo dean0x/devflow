@@ -20,7 +20,7 @@ import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-upda
 const fixture = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import.meta.url));
 const hint = { notEnabled: HINT_NOT_ENABLED };
 const routing = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint });
-const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
+const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
   { id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, extra: 'inert marker' },
   { id: 'kimi', state: 'unknown', expiresAt: null, renewable: false },
 ] })), 0);
@@ -274,7 +274,7 @@ it.each(['live', 'candidate'])('leaves a %s deadline child alive and publishes p
   expect(existsSync(marker)).toBe(false);
 });
 
-function report(states: Record<string, DoctorSignInState>, version: string | null = '0.13.0') {
+function report(states: Record<string, DoctorSignInState>, version: string | null = '0.14.0') {
   return parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version, providers: Object.entries(states)
     .map(([id, state]) => ({ id, state, expiresAt: null, renewable: false })) })), 0);
 }
@@ -312,9 +312,9 @@ function setOwned(map: Record<string, unknown>) {
 
 it.each([
   ['absent', null, 'signed_in', ['kimi', 'cursor']],
-  ['capable', '0.13.0', 'signed_in', ['kimi', 'cursor']],
-  ['capable with signed-out Cursor', '0.13.0', 'signed_out', ['kimi']],
-  ['old', '0.12.0', 'signed_in', []],
+  ['capable', '0.14.0', 'signed_in', ['kimi', 'cursor']],
+  ['capable with signed-out Cursor', '0.14.0', 'signed_out', ['kimi']],
+  ['old', '0.13.0', 'signed_in', []],
 ] as const)('commits one hot change for an %s listener', async (_, version, cursor, adds) => {
   await agent();
   writeFileSync(join(dir, 'shipped', 'code.md'), '---\nname: Code\nmodel: haiku\n---\nCode.\n');
@@ -336,7 +336,7 @@ it.each([
   } finally { rename.mockRestore(); }
 });
 
-it.each(['0.12.9', '0.13', null])('writes no hot key with doctor version %s', async version => {
+it.each(['0.13.9', '0.14', null])('writes no hot key with doctor version %s', async version => {
   const base = '{"port":60132}';
   writeFileSync(config, base);
   await agent();
@@ -394,7 +394,7 @@ it('uses the live config for one real doctor and the sibling file for a real can
 
 it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallback-only writes for a %s listener', async listener => {
   await agent();
-  const verifyIdentity = listener === 'old' ? identity('0.12.0') : async () => ({ ok: false, error: listener } as const);
+  const verifyIdentity = listener === 'old' ? identity('0.13.0') : async () => ({ ok: false, error: listener } as const);
   for (const base of [routing, '{"port":60132}']) {
     writeFileSync(config, base);
     await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity });
@@ -403,7 +403,7 @@ it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallbac
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
 });
 
-it.each([[null, '0.13.0'], ['0.13.0', '0.12.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
+it.each([[null, '0.14.0'], ['0.14.0', '0.13.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
   const verifyIdentity = vi.fn<typeof verifyRelayIdentity>(identity(start)).mockImplementationOnce(identity(start)).mockImplementationOnce(identity(end));
   writeFileSync(config, '{"port":60132}');
   deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
@@ -560,7 +560,7 @@ it('keeps the same occurrence when a later pass reports the same effects', async
 it('does not signal a listener during a refresh', async () => {
   const signal = vi.spyOn(process, 'kill');
   try {
-    await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity('0.12.0') });
+    await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity('0.13.0') });
     expect(signal).not.toHaveBeenCalled();
   } finally { signal.mockRestore(); }
 });

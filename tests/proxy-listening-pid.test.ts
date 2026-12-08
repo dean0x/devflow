@@ -48,7 +48,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   beforeEach(() => {
     mkdirSync(devflowDir, { recursive: true, mode: 0o700 });
     writeFileSync(pidPath, `${pid}\n${JSON.stringify(routingPath)}\n`, { mode: 0o600 });
-    vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: true, value: { version: '0.13.0', relayClass: 'capable' } });
+    vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable' } });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   });
 

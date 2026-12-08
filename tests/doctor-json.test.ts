@@ -10,7 +10,7 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 import * as doctor from '../src/core/doctor-json.js';
 const binPath = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import.meta.url));
-const good = { schema: 1, version: '0.13.0', checkedAt: '2026-12-05T10:00:00.000Z', providers: [] };
+const good = { schema: 1, version: '0.14.0', checkedAt: '2026-12-05T10:00:00.000Z', providers: [] };
 const signedIn = { id: 'codex', state: 'signed_in', expiresAt: null, renewable: true };
 const badRow = { state: 'unknown', expiresAt: null, renewable: false, valid: false };
 
@@ -31,11 +31,11 @@ describe('doctor response', () => {
     expect(doctor.parseDoctorJson(Buffer.from('{} {}'), 0)).toEqual({ ok: false, error: 'invalid-json' });
   });
 
-  it.each([undefined, 13, '0.12.99', '0.13.0-rc.1', '01.13.0', '0.13.0\n', '10000.0.0'])('keeps %s as an unproved version', version => {
+  it.each([undefined, 14, '0.12.99', '0.13.0', '0.13.1', '0.14.0-rc.1', '01.14.0', '0.14.0\n', '10000.0.0'])('keeps %s as an unproved version', version => {
     expect(parse({ ...good, version })).toMatchObject({ ok: true, value: { versionOk: false } });
   });
 
-  it.each(['0.13.0', '0.13.1', '0.14.0', '1.0.0', '9999.0.0'])('accepts version %s', version => {
+  it.each(['0.14.0', '0.14.1', '1.0.0', '9999.0.0'])('accepts version %s', version => {
     expect(parse({ ...good, version })).toMatchObject({ ok: true, value: { versionOk: true } });
   });
 

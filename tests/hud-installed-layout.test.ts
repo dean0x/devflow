@@ -105,7 +105,7 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     const opts = { home: routingHome };
     const flag = (enabled: boolean) => writeProxyState(devflowDir, buildProxyState({ enabled, port: 4242, configPath,
       binPath: null, nodePath: null, cliPath: null, devflowVersion: null }));
-    const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.13.0', providers: [
+    const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
       { id: 'codex', state: 'signed_in', expiresAt: null, renewable: false },
       { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
     ] })), 0);
