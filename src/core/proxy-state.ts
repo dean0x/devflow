@@ -553,11 +553,10 @@ export async function applyExplicitBlockChange(
 /**
  * Top-level keys Devflow reads and writes for its default routing setup.
  *
- * @D-EFR-4 The strict 0.13.0 FileConfigSchema also accepts configVersion,
- * accessProfiles, routes, modelRedirects, hints, and codexIngress. Devflow does
- * not manage those routing controls. Full setup carries existing hints and
- * authFallbacks as source bytes. The published schema accepts hints, not
- * authFallbacks. Full setup does not create either member.
+ * @D-EFR-4 The strict 0.14.0 FileConfigSchema also accepts configVersion,
+ * accessProfiles, routes, modelRedirects, authFallbacks, hints, and codexIngress.
+ * Full setup carries existing hints and authFallbacks as source bytes.
+ * Full setup does not create either member.
  */
 const ROUTING_CONFIG_ALLOWED_TOP_KEYS = new Set<string>([
   'port', 'logLevel', 'anthropic', 'providers', 'limits',
