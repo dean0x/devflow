@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,8 +12,11 @@ import { deriveFallbackRules, FALLBACK_SOURCE_RE, FALLBACK_TRIGGERS, MAX_FALLBAC
   MAX_ROUTING_RULES, parseLiveRedirectSources, RESERVED_SOURCE_RE, retireOwnedRedirects } from '../src/core/fallback-rules.js';
 import { DOCTOR_JSON_ARGV, parseDoctorJson } from '../src/core/doctor-json.js';
 import { parseClaudeModelsJson, parseModelsJson } from '../src/core/model-discovery.js';
+import { buildAuthFallbacks } from '../src/core/provider-fallback.js';
+import { type HotChange, readRoutingBase, writeRoutingConfigHot } from '../src/core/proxy-state.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { scrubChildEnv } from '../src/core/proxy-log.js';
-import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
+import { HINT_NOT_ENABLED, ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 
 const configPath = '/fixture/proxy-routing.json';
 const port = 49152;
@@ -32,16 +35,17 @@ function chooseFallback() {
   const external = parseModelsJson(JSON.stringify({ schemaVersion: 1, kind: 'models', models: rows }));
   const claude = parseClaudeModelsJson(JSON.stringify({ schemaVersion: 2, kind: 'models', client: 'codex', models: claudeModelRows({}) }));
   if (!external.ok || !claude.ok) throw new Error('Cannot load the model fixture.');
-  const kimi = external.value.models.find(row => row.provider === 'kimi');
-  expect(kimi).toBeDefined();
+  const kimiModel = external.value.models.find(row => row.provider === 'kimi')?.id ?? '';
+  expect(kimiModel).not.toBe('');
+  const catalog = { known: true as const, source: 'cache' as const, ...external.value };
   const derived = deriveFallbackRules({
-    agentNames: ['review'], mapping: { review: { fallback: ['sol', kimi?.id ?? ''] } }, shippedDefaults: { review: { model: 'sonnet' } },
+    agentNames: ['review'], mapping: { review: { fallback: ['sol', kimiModel] } }, shippedDefaults: { review: { model: 'sonnet' } },
     providerModes: { codex: 'auto', kimi: 'auto' }, proposedBlocks: new Set(['codex', 'kimi']), installedSources: new Set(),
-    externalCatalog: { known: true, source: 'cache', ...external.value }, claudeCatalog: { known: true, ...claude.value },
+    externalCatalog: catalog, claudeCatalog: { known: true, ...claude.value },
   });
   const source = derived.agentSources.get('review') ?? '';
   expect(source).toMatch(/^devflow-[a-z0-9-]+-[a-f0-9]{8}$/);
-  return { source, redirects: derived.rules, primary: claude.value.aliasToId.get('sonnet') };
+  return { source, redirects: derived.rules, primary: claude.value.aliasToId.get('sonnet'), kimiModel, catalog };
 }
 
 function redirectsFor(config: Readonly<Record<string, unknown>>) {
@@ -145,9 +149,7 @@ describe('real relay binary', () => {
   const home = mkdtempSync(join(tmpdir(), 'devflow-relay-bin-'));
   afterAll(() => rmSync(home, { recursive: true, force: true }));
 
-  function run(argv: readonly string[], config: Readonly<Record<string, unknown>>) {
-    const path = join(home, 'proxy-routing.json');
-    writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
+  function runAt(argv: readonly string[], path: string) {
     const result = spawnSync(process.execPath, [relayBin, ...argv], {
       cwd: home, encoding: 'buffer', stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...scrubChildEnv(), HOME: home, XDG_CONFIG_HOME: home, NO_COLOR: '1', SUBSWITCH_CONFIG: path },
@@ -155,6 +157,57 @@ describe('real relay binary', () => {
     expect(result.error).toBeUndefined();
     return { status: result.status, stdout: result.stdout };
   }
+
+  function run(argv: readonly string[], config: Readonly<Record<string, unknown>>) {
+    const path = join(home, 'proxy-routing.json');
+    writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
+    return runAt(argv, path);
+  }
+
+  /** Stage a hot candidate as the provider refresh does, on a base file with no provider block. */
+  async function stageCandidate(change: HotChange): Promise<string> {
+    const devflowDir = mkdtempSync(join(home, 'devflow-'));
+    writeFileSync(join(devflowDir, 'proxy-routing.json'), JSON.stringify({ port }), { mode: 0o600 });
+    const staged = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle =>
+      writeRoutingConfigHot(handle, change, readRoutingBase(handle.devflowDir)));
+    if (!staged.ok || !staged.value.ok || staged.value.value.kind !== 'candidate') throw new Error(`No candidate: ${JSON.stringify(staged)}`);
+    return staged.value.value.path;
+  }
+
+  function signInFallbacks() {
+    const { kimiModel, catalog, redirects } = chooseFallback();
+    const authFallbacks = buildAuthFallbacks(new Set(['codex', 'kimi']), [{ model: kimiModel, shippedDefault: 'sonnet' }], catalog, { kind: 'absent' });
+    expect(authFallbacks).toEqual({ [kimiModel]: { claudeModel: 'sonnet' } });
+    return { authFallbacks, redirects };
+  }
+
+  const hints = { notEnabled: HINT_NOT_ENABLED } as const;
+
+  it('passes doctor --json for a candidate with the sign-in fallbacks, hints and rules that Devflow builds', async () => {
+    const { authFallbacks, redirects } = signInFallbacks();
+    const candidate = await stageCandidate({ addBlocks: ['kimi'], authFallbacks, hints, devflowRedirects: redirects });
+    expect(JSON.parse(readFileSync(candidate, 'utf8'))).toMatchObject({ authFallbacks, hints, modelRedirects: redirects });
+    const doctor = runAt(DOCTOR_JSON_ARGV, candidate);
+    expect(doctor.status).toBe(0);
+    expect(parseDoctorJson(doctor.stdout, doctor.status)).toMatchObject({ ok: true, value: { versionOk: true } });
+  });
+
+  it('keeps the sign-in fallbacks in the retry candidate after the relay rejects a rule', async () => {
+    const { authFallbacks, redirects } = signInFallbacks();
+    const providerChange = { addBlocks: ['kimi', 'gemini'], authFallbacks, hints } as const;
+    // Gemini is not a fallback target, so the relay rejects these rules.
+    const rejected = Object.fromEntries(Object.entries(redirects).map(([source, rule]) =>
+      [source, { ...rule, fallbacks: [{ target: 'gemini:gemini-4-hydrogen-high' }] }]));
+    const first = runAt(DOCTOR_JSON_ARGV, await stageCandidate({ ...providerChange, devflowRedirects: rejected }));
+    expect(parseDoctorJson(first.stdout, first.status)).toEqual({ ok: false, error: 'config-error' });
+    const retry = await stageCandidate(providerChange);
+    const written: unknown = JSON.parse(readFileSync(retry, 'utf8'));
+    expect(written).toMatchObject({ providers: { kimi: {}, gemini: {} }, authFallbacks, hints });
+    expect(written).not.toHaveProperty('modelRedirects');
+    const doctor = runAt(DOCTOR_JSON_ARGV, retry);
+    expect(doctor.status).toBe(0);
+    expect(parseDoctorJson(doctor.stdout, doctor.status)).toMatchObject({ ok: true, value: { versionOk: true } });
+  });
 
   function redirectRows(config: Readonly<Record<string, unknown>>): readonly Record<string, unknown>[] {
     const models = run(['models', '--json'], config);
