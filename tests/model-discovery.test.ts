@@ -1216,7 +1216,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    // Routable, non-retired rows from the installed 0.13.0 `models --json` registry.
+    // Routable, non-retired rows from the installed 0.14.0 `models --json` registry.
     expect(result.models.map(({ provider, id, aliases }) => [provider, id, aliases])).toEqual([
       ['codex', 'gpt-6.2-sol', ['sol']],
       ['codex', 'gpt-6.2-astra', ['astra']],
@@ -1250,7 +1250,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     // The registry retains gpt-5.5 for exact-ID routes only, not selection.
     expect(result.selectableNames).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.13.0.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.14.0.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));
