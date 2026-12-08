@@ -13,14 +13,19 @@ import {
 } from '../src/core/routing-providers.js';
 
 describe('routing provider table', () => {
-  it('defines the labels, activation, catalog source, paid class and sign-in command for every provider', () => {
+  it('defines the full row for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login' },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login' },
-      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy' },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login' },
-      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login', fallback: true },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login', fallback: true },
+      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy', fallback: false },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false },
+      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null, fallback: false },
     });
+  });
+
+  it('allows Codex and Kimi fallbacks and excludes Together even when the relay supports it', () => {
+    const flags = Object.fromEntries(Object.entries(ROUTING_PROVIDERS).map(([id, row]) => [id, row.fallback]));
+    expect(flags).toEqual({ codex: true, kimi: true, gemini: false, cursor: false, together: false });
   });
 
   it.each(['codex', 'kimi', 'gemini', 'cursor', 'together'])('recognizes the exact id %s', (id) => {

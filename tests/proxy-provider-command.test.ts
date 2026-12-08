@@ -160,6 +160,74 @@ describe('proxy provider modes', () => {
 });
 
 describe('explicit provider effects', () => {
+  const rule = { primary: 'anthropic', claudeModel: 'claude-sonnet-4-6', fallbacks: [{ target: 'kimi:k2' }] };
+  const codexRule = { ...rule, fallbacks: [{ target: 'codex:sol' }] };
+
+  it.each([
+    ['kimi', true, { target: 'kimi:k2' }],
+    ['kimi', false, rule],
+    ['codex', true, { target: 'codex:sol' }],
+  ] as const)('refuses %s off before any write (proxy on: %s)', async (id, enabled, userRule) => {
+    seed('.devflow/proxy.json', { enabled, port });
+    seed(routing, { providers: { kimi: {} }, modelRedirects: { opus: userRule, 'devflow-kimi': rule } });
+    seed(override, { version: 1, providers: {} });
+    pin('devflow-kimi');
+    const files = [routing, override, mapping, agent];
+    const before = files.map(bytes);
+    await run(id, '--off');
+    expect(process.exitCode).toBe(1);
+    expect(files.map(bytes)).toEqual(before);
+    expect(() => bytes(snapshot)).toThrow(/ENOENT/);
+    expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(`Your routing rule opus uses ${id === 'kimi' ? 'Kimi' : 'Codex'}. Remove or disable that rule, then run the command again.`);
+  });
+
+  it('escapes an invalid user rule name in the off refusal and keeps the config bytes', async () => {
+    seed(routing, { providers: { kimi: {} }, modelRedirects: { ['user\n\u009b"é']: rule } });
+    seed(override, { version: 1, providers: { kimi: 'on' } });
+    const before = [bytes(routing), bytes(override)];
+    await run('kimi', '--off');
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledExactlyOnceWith(
+      'Your routing rule "user\\n\\u009b\\"\\u00e9" uses Kimi. Remove or disable that rule, then run the command again.',
+    );
+    expect([bytes(routing), bytes(override)]).toEqual(before);
+    expect(doctor.runDoctorJson).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['kimi', rule, codexRule, 2], ['codex', codexRule, rule, 1],
+  ] as const)('retires only newly affected rules on %s off with no doctor result', async (id, affected, other, count) => {
+    const disabledUserRule = { enabled: false, target: affected.fallbacks[0]?.target };
+    const retired = { ...affected, enabled: false };
+    const extra = count === 2 ? { 'devflow-extra': affected } : {};
+    const redirects = { 'devflow-new': affected, ...extra, 'devflow-already': retired, 'devflow-other': other, opus: disabledUserRule };
+    seed(routing, { providers: { kimi: {} }, modelRedirects: redirects });
+    seed(mapping, { version: 1, agents: { explore: { model: 'sonnet', fallback: ['sol'] } } });
+    seed(agent, '---\nname: Explore\nmodel: devflow-new\neffort: high\n---\n\nbody\n');
+    const saved = bytes(mapping);
+    vi.mocked(doctor.runDoctorJson).mockImplementation(async () => {
+      expect(bytes(agent)).toContain('\nmodel: sonnet\n');
+      return { ok: false, error: 'busy' };
+    });
+    await run(id, '--off');
+    expect(process.exitCode).toBe(0);
+    expect(json(routing)).toEqual({ providers: id === 'kimi' ? {} : { kimi: {} }, modelRedirects: {
+      ...redirects, 'devflow-new': retired, ...(count === 2 ? { 'devflow-extra': retired } : {}),
+    } });
+    expect(bytes(mapping)).toBe(saved);
+    expect(output()).toContain(`Turned off ${count} fallback ${count === 1 ? 'rule' : 'rules'}.`);
+  });
+
+  it('reports rule retirement without a block removal when that block is absent', async () => {
+    seed(routing, { modelRedirects: { 'devflow-new': rule } });
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error: 'busy' });
+    await run('kimi', '--off');
+    expect(process.exitCode).toBe(0);
+    expect(output()).toContain('Turned off 1 fallback rule.');
+    expect(output()).not.toContain('saved routing block removal');
+  });
+
   it.each(['busy', 'invalid-json', 'deadline'] as const)('limits Kimi off to its committed removal and fallback when the doctor gives %s', async error => {
     const config = { providers: { kimi: { custom: true }, gemini: { custom: true } },
       authFallbacks: { 'kimi-fixture': sonnet, 'gpt-fixture': sonnet, 'user-kimi': { claudeModel: 'haiku' } } };

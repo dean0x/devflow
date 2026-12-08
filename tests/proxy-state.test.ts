@@ -43,6 +43,13 @@ import {
 // ---------------------------------------------------------------------------
 
 let tmpDir: string;
+const kimiRule = { primary: 'anthropic', claudeModel: 'claude-sonnet-4-6', fallbacks: [{ target: 'kimi:k2' }] } as const;
+const codexRule = { ...kimiRule, fallbacks: [{ target: 'codex:sol' }] } as const;
+const userRules: Record<string, unknown> = JSON.parse(`{
+  "z-user": {"primary":"anthropic","claudeModel":"claude-sonnet-4-6","fallbacks":[{"target":"together:x","metered":true}]},
+  "opus": {"target":"codex:sol"},
+  "__proto__": {"target":"codex:sol"}
+}`);
 
 beforeEach(async () => {
   tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-proxy-state-test-'));
@@ -125,6 +132,32 @@ describe('writeRoutingConfig', () => {
     expect(JSON.parse(output)).toMatchObject({ port, providers: { kimi: {} } });
   });
 
+  it('retires owned rules and keeps user rule values and order in full setup', async () => {
+    await fs.writeFile(file(), JSON.stringify({ modelRedirects: { ...userRules, 'devflow-old': kimiRule } }));
+    expect(await update()).toMatchObject({ value: { ok: true, value: { changed: true } } });
+    const output = await fs.readFile(file(), 'utf8');
+    const { modelRedirects } = JSON.parse(output);
+    expect(Object.keys(modelRedirects)).toEqual([...Object.keys(userRules), 'devflow-old']);
+    expect(modelRedirects).toEqual({ ...userRules, 'devflow-old': { ...kimiRule, enabled: false } });
+    expect(await update()).toMatchObject({ value: { ok: true, value: { changed: false } } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(output);
+  });
+
+  it('keeps the exact rule file when the port and rule values need no change', async () => {
+    const before = `{ "modelRedirects" : {"opus":{"target":"codex:sol"}}, "port" : ${port} }\n`;
+    await fs.writeFile(file(), before);
+    const { ino } = await fs.stat(file());
+    expect(await update()).toMatchObject({ value: { ok: true, value: { changed: false } } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(before);
+    expect((await fs.stat(file())).ino).toBe(ino);
+  });
+
+  it.each([null, [], 'user value', 12])('keeps a non-object redirect value in full setup: %j', async value => {
+    await fs.writeFile(file(), JSON.stringify({ modelRedirects: value }));
+    await update();
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ port, modelRedirects: value });
+  });
+
   it('refuses to use a handle acquired for another directory', async () => {
     const project = path.join(tmpDir, 'project');
     await fs.mkdir(project);
@@ -133,6 +166,22 @@ describe('writeRoutingConfig', () => {
     expect(result).toEqual({ ok: true, value: { ok: false, error: 'lock-lost' } });
     expect(await fs.readdir(project)).toEqual([]);
   });
+});
+
+it('reads each route collision set from the routing file', async () => {
+  await fs.writeFile(path.join(tmpDir, 'proxy-routing.json'), JSON.stringify({
+    configVersion: 2, port: 5021,
+    providers: { codex: { aliases: { 'provider-alias': 'sol' } } },
+    codexIngress: { claude: { aliases: { 'ingress-alias': 'claude-sonnet-5-5' } } },
+    accessProfiles: { native: { provider: 'claude', product: 'claude-code', billing: 'subscription',
+      account: 'fixture', credential: { kind: 'native-oauth', authFile: '/fixture/auth.json' } } },
+    routes: { 'route-name': { clients: ['claude-code'], primary: { profile: 'native', model: 'claude-sonnet-5-5', effort: 'high' } } },
+  }));
+
+  expect(proxyState.inspectRoutingBase(proxyState.readRoutingBase(tmpDir))).toEqual({ ok: true, value: {
+    enabled: new Set(['codex']), authFallbacks: {},
+    providerAliases: new Set(['provider-alias']), codexIngressAliases: new Set(['ingress-alias']), routes: new Set(['route-name']),
+  } });
 });
 
 describe('hot routing config', () => {
@@ -218,6 +267,100 @@ describe('hot routing config', () => {
     }, proxyState.readRoutingBase(handle.devflowDir)))).toEqual({ ok: true, value: { kind: 'unchanged' } });
     expect(await fs.readFile(file(), 'utf8')).toBe(source);
     expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it('stages a block and redirects together and replaces only owned rules', async () => {
+    const redirects = { ...userRules, 'devflow-old': codexRule };
+    const source = JSON.stringify({ modelRedirects: redirects, limits: { marker: true } });
+    await fs.writeFile(file(), source);
+    const next = { ...change, devflowRedirects: { 'devflow-z': kimiRule, 'devflow-a': codexRule } };
+    await run(async handle => {
+      const base = proxyState.readRoutingBase(tmpDir);
+      const staged = await proxyState.writeRoutingConfigHot(handle, next, base);
+      expect(staged).toMatchObject({ ok: true, value: { kind: 'candidate' } });
+      if (!staged.ok || staged.value.kind !== 'candidate') return;
+      expect(await fs.readFile(file(), 'utf8')).toBe(source);
+      expect(await proxyState.commitCandidate(handle, staged.value, base, () => true)).toEqual({ ok: true, value: undefined });
+    });
+    const output = await fs.readFile(file(), 'utf8');
+    const config = JSON.parse(output);
+    expect(config.providers.kimi).toEqual({});
+    expect(config.limits).toEqual({ marker: true });
+    expect(Object.keys(config.modelRedirects)).toEqual([...Object.keys(userRules), 'devflow-a', 'devflow-z']);
+    expect(config.modelRedirects).toEqual({ ...userRules, 'devflow-a': codexRule, 'devflow-z': kimiRule });
+    expect(await run(handle => proxyState.writeRoutingConfigHot(handle, next, proxyState.readRoutingBase(tmpDir))))
+      .toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(output);
+    expect(await proxyState.readRoutingRules(tmpDir)).toEqual({ ok: true, value: config.modelRedirects });
+  });
+
+  it.each(['', ', "modelRedirects": {}', ', "modelRedirects": [1]'])('keeps the untouched redirect member (%s)', async member => {
+    const source = `{ "hints": {"notEnabled":"keep"}${member} }`;
+    await fs.writeFile(file(), source);
+    const devflowRedirects = member.endsWith('[1]') ? { 'devflow-a': kimiRule } : {};
+    const result = await run(handle => proxyState.writeRoutingConfigHot(handle, {
+      ...change, addBlocks: [], authFallbacks: {}, devflowRedirects,
+    }, proxyState.readRoutingBase(tmpDir)));
+    expect(result).toEqual({ ok: true, value: { kind: 'unchanged' } });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+  });
+
+  it('refuses a user key in the hot redirect set without touching live bytes', async () => {
+    await fs.writeFile(file(), existing);
+    expect(await run(handle => proxyState.writeRoutingConfigHot(handle, {
+      ...change, devflowRedirects: { opus: kimiRule },
+    }, proxyState.readRoutingBase(tmpDir)))).toEqual({ ok: false, error: 'invalid-hot-change' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(existing);
+    expect(await fs.readdir(tmpDir)).toEqual(['proxy-routing.json']);
+  });
+
+  it('refuses to stage new redirects after the lock is released', async () => {
+    await fs.writeFile(file(), existing);
+    const lock = await run(async handle => handle);
+    expect(await proxyState.writeRoutingConfigHot(lock, { ...change, devflowRedirects: { 'devflow-a': kimiRule } },
+      proxyState.readRoutingBase(tmpDir))).toEqual({ ok: false, error: 'lock-lost' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(existing);
+  });
+
+  it('retires only rules for the provider that loses its block', async () => {
+    const modelRedirects = { ...userRules, 'devflow-a': kimiRule, 'devflow-b': codexRule };
+    await fs.writeFile(file(), JSON.stringify({ providers: { kimi: {} }, modelRedirects }));
+    expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'kimi' }, proxyState.readRoutingBase(tmpDir))))
+      .toEqual({ ok: true, value: { kind: 'removed', retiredRules: 1 } });
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: {}, modelRedirects: {
+      ...modelRedirects, 'devflow-a': { ...kimiRule, enabled: false },
+    } });
+  });
+
+  it.each([{ target: 'kimi:k2' }, kimiRule])('keeps the block for an enabled user rule: %j', async userRule => {
+    const modelRedirects = { opus: userRule, 'devflow-a': kimiRule };
+    const source = JSON.stringify({ providers: { kimi: {} }, modelRedirects });
+    await fs.writeFile(file(), source);
+    const message = 'Your routing rule opus uses Kimi. Remove or disable that rule, then run the command again.';
+    expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'kimi' }, proxyState.readRoutingBase(tmpDir))))
+      .toEqual({ ok: false, error: message });
+    expect(await fs.readFile(file(), 'utf8')).toBe(source);
+    expect(await run(handle => proxyState.applyExplicitBlockChange(handle, { remove: 'kimi', storedOff: true }, proxyState.readRoutingBase(tmpDir))))
+      .toEqual({ ok: true, value: { kind: 'unchanged', warning: message, retiredRules: 1 } });
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { kimi: {} }, modelRedirects: {
+      ...modelRedirects, 'devflow-a': { ...kimiRule, enabled: false },
+    } });
+  });
+
+  it('refuses explicit provider removal after the base file changes', async () => {
+    // Report the changed file before any conflict from the stale user rule.
+    await fs.writeFile(file(), JSON.stringify({ providers: { kimi: {} }, modelRedirects: { opus: kimiRule } }));
+    const replacement = '{ "providers": { "kimi": {}, "cursor": {} }, "modelRedirects": {} }\n';
+    const incoming = path.join(tmpDir, 'incoming');
+    const result = await run(async handle => {
+      const base = proxyState.readRoutingBase(tmpDir);
+      await fs.writeFile(incoming, replacement);
+      await fs.rename(incoming, file());
+      return proxyState.applyExplicitBlockChange(handle, { remove: 'kimi' }, base);
+    });
+
+    expect(result).toEqual({ ok: false, error: 'live-changed' });
+    expect(await fs.readFile(file(), 'utf8')).toBe(replacement);
   });
 
   it('removes only the explicit block and matching owned keys without a doctor', async () => {
@@ -756,7 +899,6 @@ describe('buildRoutingConfigJson — existing config preservation', () => {
       configVersion: 2,
       accessProfiles: {},
       routes: {},
-      modelRedirects: {},
       codexIngress: { enabled: true, claude: { enabled: true } },
     });
 

@@ -634,6 +634,44 @@ The TUI offers new choices from providers that the current provider view marks a
 
 **Dormancy.** When external model routing is off, Devflow keeps external model assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A provider check can also restore a shipped model without removal of the saved choice. The TUI shows a saved inactive choice with a dim note, for example `sol saved`. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
 
+### Named agent fallbacks
+
+Use `--set <agent>` with at least one of `--model`, `--effort`, `--fallback`, or `--triggers`.
+
+```bash
+npx devflow-kit agents --set review --model sonnet --fallback sol --triggers limit,overload
+npx devflow-kit agents --set review --triggers default
+npx devflow-kit agents --set review --fallback default
+```
+
+| Option | Effect |
+|---|---|
+| `--fallback <models>` | Set one to three distinct, bare model names in order, with commas between them. Only Codex and Kimi can be fallback targets. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
+| `--triggers <triggers>` | Use with a saved or new fallback. Include `limit`. Add `overload` or `server_error`, or both, with commas between them. Do not repeat a trigger. Use `default` to clear the override and use `limit` only. |
+| `--fallback default` | Clear both the fallback and its triggers. Do not pass `--triggers` in the same command. `--reset` clears all agent choices, which include fallbacks. |
+
+The memory worker and the TUI have no fallback controls. If you select an external model in the TUI, the save clears that agent's fallback and triggers. On the CLI, clear the fallback in the same command if you set an external model.
+
+A successful `--set` with `--fallback` prints these facts:
+
+- The fallback provider receives the full request.
+- Overload and server_error make a fallback more frequent.
+- A clear stops the fallback for new sessions.
+
+Saves use cached model catalogs. If a catalog is absent, Devflow can save a valid name with a warning. The refresh checks the name later. When the proxy is on and a save changes a rule's inputs, Devflow requests one background refresh after the save. This does not confirm activation.
+
+`devflow agents --list` shows `Fallbacks` only if an agent has a saved fallback. It shows the targets, any trigger override, and the state. It does not check the listener.
+
+| State | Meaning |
+|---|---|
+| `saved` | The choice is saved, but no match in the routing file is confirmed. The catalogs can be unavailable. |
+| `configured` | A matching rule is enabled in the file. This does not prove that the listener uses it. |
+| `retired` | A matching rule in the file sends requests only to Claude. |
+| `dropped: <reason>` | Devflow cannot use the saved choice for a rule. The list gives the cause. |
+| `proxy off` | Devflow keeps the choice and uses the Claude primary without the named rule. |
+
+See [named fallback rules](reference/proxy.md#named-fallback-rules) for `proxy --status` states and rules you can add by hand.
+
 ## Uninstall
 
 ```bash

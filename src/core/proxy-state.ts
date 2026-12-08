@@ -22,6 +22,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { isValidAgentModelName } from './agent-frontmatter.js';
 import { modelCacheDir } from './cache.js';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { displayRuleSource, FALLBACK_SOURCE_PREFIX, isOwnedRedirectRule, MAX_ROUTING_RULES,
+  removeRulesForProvider, retireOwnedRedirects, userRuleTargets, type RedirectRule } from './fallback-rules.js';
 import { getPackageRoot } from './paths.js';
 import { readFileBytes } from './read-file-bytes.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead, type TrustedPathDeps } from './read-own-file.js';
@@ -304,17 +306,23 @@ const candidateBrand = Symbol('routing candidate');
 export type RoutingCandidate = Readonly<{
   kind: 'candidate'; path: string; [candidateBrand]: Extract<OwnFileRead, { kind: 'ok' }>;
 }>;
+export function routingCandidateEntry(candidate: RoutingCandidate): OwnFileRead {
+  return candidate[candidateBrand];
+}
+
 export type HotChange = Readonly<{
   addBlocks: readonly OptInProviderId[];
   authFallbacks: LiveFallbacks;
-  hints: Readonly<{ notEnabled: typeof HINT_NOT_ENABLED }>;
+  hints?: Readonly<{ notEnabled: typeof HINT_NOT_ENABLED }>;
+  devflowRedirects?: Readonly<Record<string, RedirectRule>>;
 }>;
 export type CandidateCommitError = 'live-changed' | 'premise-changed' | 'not-held' | 'candidate-changed' | 'write-failed';
 export type HotWriteError = RoutingConfigWriteError | 'invalid-hot-change';
 export type HotWriteOutcome = RoutingCandidate | { readonly kind: 'unchanged' };
-export type ExplicitBlockChange = { readonly add: OptInProviderId; readonly remove?: never } |
-  { readonly remove: OptInProviderId; readonly add?: never };
-export type ExplicitBlockError = HotWriteError | OwnedWriteError | 'restore-failed';
+type BlockRemoval = { readonly remove: OptInProviderId | 'codex'; readonly add?: never; readonly storedOff?: true };
+export type ExplicitBlockChange = { readonly add: OptInProviderId; readonly remove?: never } | BlockRemoval;
+type UserRuleConflict = `Your routing rule ${string} uses ${string}. Remove or disable that rule, then run the command again.`;
+export type ExplicitBlockError = HotWriteError | OwnedWriteError | 'restore-failed' | UserRuleConflict;
 const unchanged = { kind: 'unchanged' } as const;
 
 /** @D-ROUTING-HOT-WRITE Read the live entry without following links. Read again after a failed commit. */
@@ -336,7 +344,8 @@ function parseRoutingBase(base: OwnFileRead): Result<string, HotWriteError> {
 
 /** Read decisions from the same no-follow bytes that a hot edit would replace. */
 export function inspectRoutingBase(base: OwnFileRead): Result<{
-  enabled: ReadonlySet<RoutingProviderId>; authFallbacks: LiveFallbacks;
+  enabled: ReadonlySet<RoutingProviderId>; authFallbacks: LiveFallbacks; modelRedirects?: unknown;
+  providerAliases: ReadonlySet<string>; codexIngressAliases: ReadonlySet<string>; routes: ReadonlySet<string>;
 }, HotWriteError> {
   const parsed = decodeRoutingBase(base);
   if (!parsed.ok) return parsed;
@@ -344,7 +353,24 @@ export function inspectRoutingBase(base: OwnFileRead): Result<{
   const fallbacks = Object.hasOwn(parsed.value.config, 'authFallbacks') ? parsed.value.config.authFallbacks : {};
   if (!isPlainObject(providers) || !isPlainObject(fallbacks)) return Err('invalid-config');
   if (Object.entries(providers).some(([id, value]) => isRoutingProviderId(id) && isOptInProviderId(id) && !isPlainObject(value))) return Err('invalid-config');
-  return Ok({ enabled: routingProviderFlags(providers).enabled, authFallbacks: fallbacks });
+  const config = parsed.value.config;
+  const ingress = isPlainObject(config.codexIngress) ? config.codexIngress.claude : undefined;
+  const keys = (value: unknown) => isPlainObject(value) ? Object.keys(value) : [];
+  // D-FALLBACK-REFRESH: Use the loader's collision domains from the exact candidate base.
+  return Ok({ enabled: routingProviderFlags(providers).enabled, authFallbacks: fallbacks,
+    providerAliases: new Set(Object.values(providers).flatMap(block => isPlainObject(block) ? keys(block.aliases) : [])),
+    codexIngressAliases: new Set(isPlainObject(ingress) ? keys(ingress.aliases) : []),
+    routes: new Set(keys(config.routes)),
+    ...(Object.hasOwn(config, 'modelRedirects') ? { modelRedirects: config.modelRedirects } : {}),
+  });
+}
+
+/** Read the redirect value from the same bounded reader used for writes. */
+export function readRoutingRules(devflowDir: string, base = readRoutingBase(devflowDir)): Result<unknown, HotWriteError> {
+  const parsed = decodeRoutingBase(base);
+  if (!parsed.ok) return parsed;
+  const config = parsed.value.config;
+  return Ok(Object.hasOwn(config, 'modelRedirects') ? config.modelRedirects : undefined);
 }
 
 /** Keep the source spans of every unchanged member, even when its value cannot round-trip. */
@@ -395,12 +421,17 @@ async function stageCandidate(
   }
 }
 
+/** D-HOT-FENCE-REDIRECTS: The proposal contains owned keys only. User rules come from the locked base. */
 function validHotChange(change: HotChange): boolean {
-  return isPlainObject(change) && Object.keys(change).length === 3 &&
+  return isPlainObject(change) && Object.keys(change).every(key =>
+    key === 'addBlocks' || key === 'authFallbacks' || key === 'hints' || key === 'devflowRedirects') &&
+    (change.devflowRedirects === undefined || (isPlainObject(change.devflowRedirects) &&
+      Object.keys(change.devflowRedirects).length <= MAX_ROUTING_RULES &&
+      Object.entries(change.devflowRedirects).every(([key, value]) => isOwnedRedirectRule(key, value)))) &&
     Array.isArray(change.addBlocks) && change.addBlocks.length <= 3 &&
     change.addBlocks.every(id => isRoutingProviderId(id) && isOptInProviderId(id)) &&
-    isPlainObject(change.authFallbacks) && isPlainObject(change.hints) &&
-    Object.keys(change.hints).length === 1 && change.hints.notEnabled === HINT_NOT_ENABLED;
+    isPlainObject(change.authFallbacks) && (change.hints === undefined || (isPlainObject(change.hints) &&
+    Object.keys(change.hints).length === 1 && change.hints.notEnabled === HINT_NOT_ENABLED));
 }
 
 function providerPatch(source: string, ids: readonly OptInProviderId[]): string | null {
@@ -429,6 +460,21 @@ function fallbackPatch(source: string, next: LiveFallbacks): string | null {
     patchObject(source, new Map([['authFallbacks', patchObject(live.source, patch)]]));
 }
 
+/** D-ROUTING-REDIRECTS-CARRY: Reuse the writer's member spans for user values and key order. */
+function redirectPatch(live: { source: string; values: Record<string, unknown> },
+  owned: Readonly<Record<string, RedirectRule>>): ReadonlyMap<string, string | undefined> {
+  const existing = Object.fromEntries(Object.entries(live.values).filter(([key]) => key.startsWith(FALLBACK_SOURCE_PREFIX)));
+  if (isDeepStrictEqual(existing, { ...owned })) return new Map();
+
+  const patch = new Map<string, string | undefined>();
+  for (const key of Object.keys(existing)) {
+    if (!Object.hasOwn(owned, key)) patch.set(key, undefined);
+  }
+  for (const key of Object.keys(owned).sort()) patch.set(key, JSON.stringify(owned[key]));
+  const next = patchObject(live.source, patch);
+  return new Map([['modelRedirects', next === '{}' ? undefined : next]]);
+}
+
 /** @D-ROUTING-HOT-WRITE Only stage hot keys. Leave the live entry for the candidate check. */
 export async function writeRoutingConfigHot(
   handle: ProxyUpdateLock, change: HotChange, base: OwnFileRead,
@@ -441,11 +487,14 @@ export async function writeRoutingConfigHot(
   if (withProviders === null) return Err('invalid-config');
   const withFallbacks = fallbackPatch(withProviders, change.authFallbacks);
   if (withFallbacks === null) return Err('invalid-hot-change');
-  const hints = memberObject(withFallbacks, 'hints');
-  const next = hints !== null && !Object.hasOwn(hints.values, 'notEnabled')
+  const hints = change.hints === undefined ? null : memberObject(withFallbacks, 'hints');
+  const withHints = change.hints !== undefined && hints !== null && !Object.hasOwn(hints.values, 'notEnabled')
     ? patchObject(withFallbacks, new Map([['hints', patchObject(hints.source, new Map([
       ['notEnabled', JSON.stringify(change.hints.notEnabled)],
     ]))]])) : withFallbacks;
+  const redirects = change.devflowRedirects === undefined ? null : memberObject(parsed.value, 'modelRedirects');
+  const next = redirects === null || change.devflowRedirects === undefined ? withHints
+    : patchObject(withHints, redirectPatch(redirects, change.devflowRedirects));
   return stageCandidate(handle, base, parsed.value, next);
 }
 
@@ -485,25 +534,36 @@ export async function commitCandidate(
   }
 }
 
-type ExplicitRemovalOutcome = { readonly kind: 'unchanged' | 'removed' };
+type ExplicitRemovalOutcome = { readonly kind: 'unchanged' | 'removed'; readonly warning?: UserRuleConflict; readonly retiredRules?: number };
+
+/** D-ROUTING-REDIRECTS-CARRY: Check user rules before an explicit off or a block removal. */
+export function userRuleConflict(redirects: unknown, id: OptInProviderId | 'codex'): UserRuleConflict | undefined {
+  if (!isPlainObject(redirects)) return undefined;
+  for (const [source, rule] of Object.entries(redirects)) {
+    if (source.startsWith(FALLBACK_SOURCE_PREFIX) || !userRuleTargets(rule).some(target => target.startsWith(`${id}:`))) continue;
+    const name = displayRuleSource(source);
+    return `Your routing rule ${name} uses ${ROUTING_PROVIDERS[id].label}. Remove or disable that rule, then run the command again.`;
+  }
+  return undefined;
+}
 
 /** @D-ROUTING-HOT-WRITE Put an explicit add and its hot keys in the same checked candidate. */
 export function applyExplicitBlockChange(
   handle: ProxyUpdateLock, change: { readonly add: OptInProviderId }, base: OwnFileRead, hot?: HotChange,
 ): Promise<Result<HotWriteOutcome, HotWriteError>>;
 export function applyExplicitBlockChange(
-  handle: ProxyUpdateLock, change: { readonly remove: OptInProviderId }, base: OwnFileRead,
+  handle: ProxyUpdateLock, change: BlockRemoval, base: OwnFileRead,
 ): Promise<Result<ExplicitRemovalOutcome, ExplicitBlockError>>;
 export async function applyExplicitBlockChange(
   handle: ProxyUpdateLock, change: ExplicitBlockChange, base: OwnFileRead, hot?: HotChange,
 ): Promise<Result<HotWriteOutcome | ExplicitRemovalOutcome, ExplicitBlockError>> {
   if (!handle.stillHeld()) return Err('lock-lost');
-  const id = change.add ?? change.remove;
-  if (Object.keys(change).length !== 1 || !isRoutingProviderId(id) || !isOptInProviderId(id)) return Err('invalid-hot-change');
   const parsed = parseRoutingBase(base);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
   if (change.add !== undefined) {
+    const id = change.add;
+    if (Object.keys(change).length !== 1 || !isRoutingProviderId(id) || !isOptInProviderId(id)) return Err('invalid-hot-change');
     if (hot !== undefined) {
       if (!hot.addBlocks.includes(id)) return Err('invalid-hot-change');
       return writeRoutingConfigHot(handle, hot, base);
@@ -512,15 +572,33 @@ export async function applyExplicitBlockChange(
     return next === null ? Err('invalid-config') : stageCandidate(handle, base, source, next);
   }
 
+  const id = change.remove;
+  if (!isRoutingProviderId(id) || (id !== 'codex' && !isOptInProviderId(id)) ||
+      !Object.keys(change).every(key => key === 'remove' || (key === 'storedOff' && change.storedOff === true))) return Err('invalid-hot-change');
+  if (!sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return Err('live-changed');
+  const redirects = memberObject(source, 'modelRedirects');
+  const warning = id === 'codex' && change.storedOff ? undefined : userRuleConflict(redirects?.values, id);
+  if (warning !== undefined && change.storedOff !== true) return Err(warning);
+
   const providers = memberObject(source, 'providers');
   const fallbacks = memberObject(source, 'authFallbacks');
   const owned = readOwned(handle.devflowDir);
   const released: string[] = [];
   const patch = new Map<string, string | undefined>();
-  if (providers !== null && Object.hasOwn(providers.values, id)) {
+  let retiredRules = 0;
+  if (redirects !== null) {
+    const retired = removeRulesForProvider(redirects.values, id);
+    const changed = new Map<string, string>();
+    for (const [key, value] of Object.entries(retired)) {
+      if (value !== redirects.values[key]) changed.set(key, JSON.stringify(value));
+    }
+    retiredRules = changed.size;
+    if (retiredRules > 0) patch.set('modelRedirects', patchObject(redirects.source, changed));
+  }
+  if (warning === undefined && id !== 'codex' && providers !== null && Object.hasOwn(providers.values, id)) {
     patch.set('providers', patchObject(providers.source, new Map([[id, undefined]])));
   }
-  if (owned.kind === 'valid' && fallbacks !== null && Object.keys(owned.map).length > 0) {
+  if (warning === undefined && id !== 'codex' && owned.kind === 'valid' && fallbacks !== null && Object.keys(owned.map).length > 0) {
     const { getExternalModelsCached, providerOfName } = await import('./model-discovery.js');
     const catalog = getExternalModelsCached(modelCacheDir(handle.devflowDir));
     const drop = new Map<string, undefined>();
@@ -535,9 +613,10 @@ export async function applyExplicitBlockChange(
   const next = patchObject(source, patch);
   const release = await releaseOwned(handle, released);
   if (!release.ok) return release;
-  if (next === source) return Ok(unchanged);
+  if (next === source) return Ok(warning === undefined ? unchanged : { ...unchanged, warning });
   const write = await writeRoutingBytes(handle, join(handle.devflowDir, ROUTING_CONFIG), next, base);
-  if (write.ok) return Ok({ kind: 'removed' });
+  if (write.ok) return Ok({ kind: patch.has('providers') || patch.has('authFallbacks') ? 'removed' : 'unchanged',
+    ...(warning === undefined ? {} : { warning }), ...(retiredRules > 0 ? { retiredRules } : {}) });
   const fresh = parseRoutingBase(readRoutingBase(handle.devflowDir));
   if (owned.kind === 'valid' && released.length > 0 && fresh.ok) {
     const current = memberObject(fresh.value, 'authFallbacks');
@@ -553,13 +632,12 @@ export async function applyExplicitBlockChange(
 /**
  * Top-level keys Devflow reads and writes for its default routing setup.
  *
- * @D-EFR-4 The strict 0.14.0 FileConfigSchema also accepts configVersion,
- * accessProfiles, routes, modelRedirects, authFallbacks, hints, and codexIngress.
- * Full setup carries existing hints and authFallbacks as source bytes.
- * Full setup does not create either member.
+ * @D-EFR-4 For the 0.14.0 FileConfigSchema, carry only the keys below and the
+ * existing authFallbacks and hints when required. Do not carry explicit subscription
+ * routes or native Codex ingress. The anthropic and limits blocks accept partial values.
  */
 const ROUTING_CONFIG_ALLOWED_TOP_KEYS = new Set<string>([
-  'port', 'logLevel', 'anthropic', 'providers', 'limits',
+  'port', 'logLevel', 'anthropic', 'providers', 'limits', 'modelRedirects',
 ]);
 
 /**
@@ -633,13 +711,26 @@ function objectMembers(source: string): readonly [key: string, member: string, v
   return members;
 }
 
-/** Extract the last source span for each fallback member. */
-function fallbackMembers(source: string): readonly string[] {
+/** D-ROUTING-REDIRECTS-CARRY: Full setup retires owned rules and carries user values in order. */
+function carriedRoutingMembers(source: string, preserveFallbackMembers: boolean, modelRedirects: unknown) {
+  let retired = false;
   const members = new Map<string, string>();
   for (const [key, member] of objectMembers(source)) {
-    if (key === 'authFallbacks' || key === 'hints') members.set(key, member);
+    if (key === 'modelRedirects' || (preserveFallbackMembers && (key === 'authFallbacks' || key === 'hints'))) members.set(key, member);
   }
-  return [...members.values()];
+  if (isPlainObject(modelRedirects)) {
+    const live = memberObject(source, 'modelRedirects');
+    if (live !== null) {
+      const patch = redirectPatch(live, retireOwnedRedirects(modelRedirects));
+      if (patch.has('modelRedirects')) {
+        retired = true;
+        const value = patch.get('modelRedirects');
+        if (value === undefined) members.delete('modelRedirects');
+        else members.set('modelRedirects', `"modelRedirects": ${value}`);
+      }
+    }
+  }
+  return { members: [...members.values()], retired };
 }
 
 /**
@@ -659,21 +750,24 @@ function fallbackMembers(source: string): readonly string[] {
 export function buildRoutingConfigJson(
   port: number, existingContent?: string, opts?: { readonly preserveFallbackMembers: boolean },
 ): string {
-  let carried: readonly string[] = [];
+  let carried: ReturnType<typeof carriedRoutingMembers> = { members: [], retired: false };
+  let rulesBase: Record<string, unknown> | undefined;
   // Parse existing config tolerantly; a malformed file falls back to clean defaults.
   const preserved: Record<string, unknown> = {};
   if (existingContent !== undefined) {
     try {
       const parsed: unknown = JSON.parse(existingContent);
       if (isPlainObject(parsed)) {
-        if (opts?.preserveFallbackMembers && (Object.hasOwn(parsed, 'authFallbacks') || Object.hasOwn(parsed, 'hints'))) {
-          carried = fallbackMembers(existingContent);
-        }
+        if (Object.hasOwn(parsed, 'modelRedirects')) rulesBase = parsed;
         for (const [k, v] of Object.entries(parsed)) {
           // Only preserve the carried top-level keys; port is always ours.
           if (ROUTING_CONFIG_ALLOWED_TOP_KEYS.has(k) && k !== 'port') {
             preserved[k] = v;
           }
+        }
+        if (preserved.modelRedirects !== undefined || (opts?.preserveFallbackMembers &&
+            (Object.hasOwn(parsed, 'authFallbacks') || Object.hasOwn(parsed, 'hints')))) {
+          carried = carriedRoutingMembers(existingContent, opts?.preserveFallbackMembers ?? false, preserved.modelRedirects);
         }
       }
     } catch {
@@ -729,9 +823,14 @@ export function buildRoutingConfigJson(
     }
   }
 
+  // D-ROUTING-REDIRECTS-CARRY: Keep the original bytes when full setup has no edit to make.
+  if (existingContent !== undefined && rulesBase !== undefined && !carried.retired) {
+    const entries = Object.entries(config);
+    if (Object.keys(rulesBase).length === entries.length + carried.members.length &&
+        entries.every(([key, value]) => Object.hasOwn(rulesBase, key) && isDeepStrictEqual(rulesBase[key], value))) return existingContent;
+  }
   const json = JSON.stringify(config, null, 2);
-  if (carried.length === 0) return json + '\n';
-  return `${json.slice(0, -2)},\n  ${carried.join(',\n  ')}\n}\n`;
+  return carried.members.length === 0 ? json + '\n' : `${json.slice(0, -2)},\n  ${carried.members.join(',\n  ')}\n}\n`;
 }
 
 type RecordedEntries = Pick<ProxyState, 'nodePath' | 'cliPath'>;

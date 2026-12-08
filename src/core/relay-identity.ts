@@ -7,7 +7,12 @@ import { proxyBaseUrl, type Result } from './proxy-state.js';
 const PROBE_TIMEOUT_MS = 2_000;
 const BODY_CAP_BYTES = 64 * 1024;
 export type RelayIdentityError = 'absent' | 'foreign' | 'unreadable';
-export type RelayIdentity = { readonly version: string | null; readonly relayClass: 'capable' | 'old' };
+export type RelayIdentity = {
+  readonly version: string | null;
+  readonly relayClass: 'capable' | 'old';
+  readonly nonce?: string;
+  readonly health?: Readonly<Record<string, unknown>>;
+};
 type TcpState = 'connected' | 'absent' | 'unreadable';
 export interface RelayIdentityDeps {
   readonly probeTcp: (port: number, timeoutMs: number) => Promise<TcpState>;
@@ -79,16 +84,25 @@ export async function realHttpGet(url: string, timeoutMs: number): Promise<Resul
 export async function verifyRelayIdentity(
   port: number,
   deps: RelayIdentityDeps = { probeTcp: realProbeTcp, httpGet: realHttpGet },
+  healthBudgetMs?: number,
 ): Promise<Result<RelayIdentity, RelayIdentityError>> {
   try {
-    const listener = await deps.probeTcp(port, PROBE_TIMEOUT_MS);
+    const start = performance.now();
+    const budget = healthBudgetMs ?? PROBE_TIMEOUT_MS;
+    const listener = await deps.probeTcp(port, budget);
     if (listener !== 'connected') return { ok: false, error: listener };
-    const health = await deps.httpGet(`${proxyBaseUrl(port)}/__subswitch/health`, PROBE_TIMEOUT_MS);
+    const remaining = Math.ceil(budget - (performance.now() - start));
+    if (healthBudgetMs !== undefined && remaining <= 0) return { ok: false, error: 'unreadable' };
+    const health = await deps.httpGet(`${proxyBaseUrl(port)}/__subswitch/health`, healthBudgetMs === undefined ? budget : remaining);
     const data = health.ok ? parseHealth(health.value) : null;
     if (data === null) return { ok: false, error: 'unreadable' };
     if (!isOurRelayBody(data)) return { ok: false, error: 'foreign' };
     const version = typeof data.version === 'string' ? data.version : null;
-    return { ok: true, value: { version, relayClass: isDoctorVersionOk(version) ? 'capable' : 'old' } };
+    // D-FALLBACK-LIVE-GATE: Bind the redirect rows to the same verified listener response.
+    const nonce = healthBudgetMs !== undefined && typeof data.nonce === 'string' && /^[a-f0-9]{32}$/.test(data.nonce)
+      ? data.nonce : undefined;
+    return { ok: true, value: { version, relayClass: isDoctorVersionOk(version) ? 'capable' : 'old',
+      health: data, ...(nonce === undefined ? {} : { nonce }) } };
   } catch {
     return { ok: false, error: 'unreadable' };
   }

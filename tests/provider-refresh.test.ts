@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
-import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { saveAgentMapping } from '../src/core/agent-models.js';
-import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
+import type { ClaudeModelsCatalog, ExternalModelCatalog } from '../src/core/model-discovery.js';
+import { deriveFallbackRules } from '../src/core/fallback-rules.js';
 import type { DoctorSignInState } from '../src/core/provider-sign-in.js';
 import { readOwned, ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
 import { OVERRIDE_FILE, writeOverride } from '../src/core/proxy-providers-override.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -16,10 +17,12 @@ import { cleanupProviderState, refreshLocked, refreshProviderState } from '../sr
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
 import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
 import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { assertTempHome } from './setup/home-isolation.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import.meta.url));
 const hint = { notEnabled: HINT_NOT_ENABLED };
-const routing = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint });
+const port = 60132;
+const routing = JSON.stringify({ port, providers: { kimi: {} }, hints: hint });
 const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
   { id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, extra: 'inert marker' },
   { id: 'kimi', state: 'unknown', expiresAt: null, renewable: false },
@@ -28,18 +31,20 @@ let dir: string;
 let marker: string;
 let config: string;
 const deps = {
-  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false } } as const)),
+  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.14.0' } } as const)),
   runDoctor: vi.fn<typeof runDoctorJson>(),
   log: vi.fn(async () => {}),
   verifyIdentity: identity(),
 };
 
 async function setEnabled(enabled: boolean) {
-  await writeProxyState(dir, buildProxyState({ enabled, port: 60132, configPath: config, binPath: null,
+  expect(port).not.toBe(4141);
+  await writeProxyState(dir, buildProxyState({ enabled, port, configPath: config, binPath: null,
     nodePath: null, cliPath: null, devflowVersion: null }));
 }
 
 beforeEach(async () => {
+  assertTempHome(homedir());
   dir = mkdtempSync(join(tmpdir(), 'provider-refresh-'));
   config = join(dir, 'proxy-routing.json');
   marker = join(dir, DOCTOR_MARKER_NAME);
@@ -585,4 +590,357 @@ it.each(['effort only', 'agent link', 'failed write'] as const)('does not report
     if (scenario === 'effort only') expect(readFileSync(opts.path, 'utf8')).toContain('effort: high');
     else expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
   } finally { io.mockRestore(); }
+});
+
+const namedPrimary = 'claude-sonnet-4-6';
+const claudeCatalog: ClaudeModelsCatalog = { known: true, source: 'cache', ids: new Set([namedPrimary]),
+  aliasToId: new Map([['sonnet', namedPrimary]]) };
+const namedMapping = { review: { fallback: ['kimi-model'] } };
+const { rules: namedRules, agentSources: namedSources } = deriveFallbackRules({
+  mapping: namedMapping, agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },
+  externalCatalog: catalog, claudeCatalog, proposedBlocks: new Set(['kimi']), providerModes: { kimi: 'auto' }, installedSources: new Set(),
+});
+const namedSource = namedSources.get('review') ?? '';
+const namedRule = namedRules[namedSource];
+const userRules = { 'user-first': { target: 'together:sample', metered: true }, opus: { target: 'kimi:kimi-model' } };
+const liveRow = { source: namedSource, kind: 'primary', enabled: true, claudeModel: namedPrimary, fallbacks: 1 };
+
+async function namedAgent(installed?: string) {
+  const fixture = await agent('sonnet', installed);
+  expect((await saveAgentMapping(dir, { version: 1, agents: namedMapping })).ok).toBe(true);
+  return fixture;
+}
+
+function namedHarness(health: (read: number) => unknown = () => ({})) {
+  let now = 0;
+  const httpGet = vi.fn(async (): Promise<{ ok: true; value: string }> => {
+    const body = health(httpGet.mock.calls.length);
+    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: '0.14.0',
+      nonce: '1'.repeat(32), pid: 12, ...(typeof body === 'object' ? body : {}) }) };
+  });
+  return { ...hotDeps, httpGet, readClaudeCatalog: vi.fn(() => claudeCatalog),
+    discoverClaudeCatalog: vi.fn(async () => claudeCatalog), discoverCatalog: vi.fn(async () => catalog),
+    healthClock: { now: () => now, sleep: async (ms: number) => { now += ms; } },
+    verifyIdentity: (port: number, budget?: number) => verifyRelayIdentity(port, {
+      probeTcp: async () => 'connected', httpGet,
+    }, budget),
+  };
+}
+
+it('checks one candidate with both a Kimi block and a named rule, then waits for the live rule', async () => {
+  const { claudeDir, path } = await namedAgent();
+  writeFileSync(config, JSON.stringify({ port: 60132, modelRedirects: userRules }));
+  const harness = namedHarness(read => read < 4 ? {} : { modelRedirects: [liveRow] });
+  let candidate: unknown;
+  deps.runDoctor.mockResolvedValueOnce(report({ kimi: 'signed_in' })).mockImplementationOnce(async (_, input) => {
+    candidate = JSON.parse(readFileSync(input.configPath, 'utf8'));
+    return report({ kimi: 'signed_in' });
+  });
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  expect(candidate).toMatchObject({ providers: { kimi: {} }, modelRedirects: { ...userRules, ...namedRules } });
+  expect(routingData()).toEqual(candidate);
+  expect(Object.keys(JSON.parse(readFileSync(config, 'utf8')).modelRedirects)).toEqual([...Object.keys(userRules), namedSource]);
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(harness.httpGet).toHaveBeenCalledTimes(4);
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
+});
+
+it('commits the Kimi block and sign-in fallback without the rejected rule, then clears the warning after recovery', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  writeFileSync(join(dir, 'shipped', 'code.md'), '---\nname: Code\nmodel: sonnet\n---\n');
+  await saveAgentMapping(dir, { version: 1, agents: { ...namedMapping, code: { model: 'kimi-model' } } });
+  const retiredRules = { ...userRules, 'devflow-previous': { ...namedRule, enabled: false } };
+  const base = { port, hints: hint, modelRedirects: retiredRules };
+  writeFileSync(config, JSON.stringify(base));
+  const checked = report({ kimi: 'signed_in' });
+  const candidates: unknown[] = [];
+  deps.runDoctor.mockImplementation(async (_, input) => {
+    if (input.configPath === config) return checked;
+    candidates.push(JSON.parse(readFileSync(input.configPath, 'utf8')));
+    return candidates.length === 1 ? parseDoctorJson(Buffer.alloc(0), 2) : checked;
+  });
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  const partial = { ...base, providers: { kimi: {} }, authFallbacks: { 'kimi-model': kimiFallback } };
+  const full = { ...partial, modelRedirects: { ...retiredRules, ...namedRules } };
+  expect(candidates).toEqual([full, partial]);
+  expect(routingData()).toEqual(partial);
+  expect(Object.keys(JSON.parse(readFileSync(config, 'utf8')).modelRedirects)).toEqual(Object.keys(retiredRules));
+  expect(readOwned(dir)).toEqual({ kind: 'valid', map: partial.authFallbacks });
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok', ruleChangesSkipped: true } });
+
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 1));
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('pending');
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'pending', ruleChangesSkipped: true } });
+
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  expect(routingData()).toEqual(full);
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
+  const recovered = readProviderState(dir);
+  expect(recovered).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
+  expect(recovered).not.toHaveProperty('value.ruleChangesSkipped');
+});
+
+it.each([1, 2])('does not retry rule changes after exit %i with a failed check or a different base', async exit => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  const base = JSON.stringify({ port, hints: hint });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(report({ kimi: 'signed_in' })).mockImplementationOnce(async () => {
+    if (exit === 2) writeFileSync(config, `${base}\n`);
+    return parseDoctorJson(Buffer.alloc(0), exit);
+  });
+
+  expect(await refreshProviderState(dir, { claudeDir }, namedHarness())).toBe(exit === 2 ? 'pending' : 'ok');
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(config, 'utf8')).toBe(exit === 2 ? `${base}\n` : base);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  expect(readProviderState(dir)).not.toHaveProperty('value.ruleChangesSkipped');
+});
+
+it.each(['absent', 'old', 'foreign', 'replacement', 'oversize', 'non-JSON', 'disabled', 'wrong primary'])(
+  'keeps the Claude primary with %s health', async kind => {
+    const { claudeDir, path } = await namedAgent(namedSource);
+    const harness = namedHarness(read => {
+      if (read < 3) return {};
+      if (kind === 'replacement') return { nonce: '2'.repeat(32), modelRedirects: [liveRow] };
+      if (kind === 'oversize') return ' '.repeat(65_537);
+      if (kind === 'non-JSON') return '[';
+      return { modelRedirects: [{ ...liveRow, enabled: kind !== 'disabled',
+        claudeModel: kind === 'wrong primary' ? 'claude-other' : namedPrimary }] };
+    });
+    const verifyIdentity = kind === 'absent' ? identity() : kind === 'old' ? identity('0.12.0') :
+      kind === 'foreign' ? async () => ({ ok: false, error: 'foreign' } as const) : harness.verifyIdentity;
+    await refreshProviderState(dir, { claudeDir }, { ...harness, verifyIdentity });
+    expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+    expect(harness.httpGet.mock.calls.length).toBeLessThanOrEqual(12);
+  });
+
+it('stops the reload poll at its check limit and promotes on a later no-change pass', async () => {
+  const { claudeDir, path } = await namedAgent();
+  const pending = namedHarness();
+  await refreshProviderState(dir, { claudeDir }, pending);
+  expect(routingData()).toMatchObject({ modelRedirects: namedRules });
+  expect(pending.httpGet).toHaveBeenCalledTimes(12); // Initial proof, commit check, ten polls.
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  const committed = readFileSync(config, 'utf8');
+  const late = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  deps.runDoctor.mockClear();
+  await refreshProviderState(dir, { claudeDir }, late);
+  expect(readFileSync(config, 'utf8')).toBe(committed);
+  expect(deps.runDoctor).toHaveBeenCalledTimes(1);
+  expect(late.httpGet.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
+});
+
+it.each([false, true])('retires cleared or reset rules but preserves user keys (reset %s)', async reset => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  await saveAgentMapping(dir, { version: 1, agents: reset ? {} : { review: { model: 'sonnet' } } });
+  writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, providers: { kimi: {} }, modelRedirects: { ...userRules, ...namedRules } }));
+  await refreshProviderState(dir, { claudeDir }, namedHarness());
+  const { modelRedirects } = JSON.parse(readFileSync(config, 'utf8'));
+  expect(modelRedirects).toStrictEqual({ ...userRules, [namedSource]: { ...namedRule, enabled: false } });
+  expect(Object.keys(modelRedirects)).toEqual([...Object.keys(userRules), namedSource]);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+});
+
+it('preserves a non-object redirect value and reports it once', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  const base = JSON.stringify({ port: 60132, hints: hint, providers: { kimi: {} }, modelRedirects: ['inert'] });
+  writeFileSync(config, base);
+  await refreshProviderState(dir, { claudeDir }, namedHarness());
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  expect(deps.log.mock.calls.map(args => args.at(1))).toEqual([expect.stringContaining('not an object')]);
+});
+
+it('discovers each cold catalog once and uses the later edit despite a fresh snapshot', async () => {
+  const { claudeDir, path } = await agent('sonnet');
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  const cold = { ...harness, readCatalog: vi.fn(() => ({ known: false } as const)),
+    readClaudeCatalog: vi.fn(() => ({ known: false } as const)) };
+  await refreshProviderState(dir, { claudeDir }, cold);
+  expect(cold.discoverCatalog).not.toHaveBeenCalled();
+  expect(cold.discoverClaudeCatalog).not.toHaveBeenCalled();
+  await withProxyUpdateLock(dir, { wait: 'none' }, async () => {
+    await saveAgentMapping(dir, { version: 1, agents: { review: { fallback: ['not-found'] } } });
+    expect(await refreshProviderState(dir, { claudeDir }, cold)).toBe('busy');
+    await saveAgentMapping(dir, { version: 1, agents: namedMapping });
+  });
+  expect(await refreshProviderState(dir, { claudeDir, ifStale: true }, cold)).toBe('fresh');
+  await refreshProviderState(dir, { claudeDir }, cold);
+  expect(cold.discoverCatalog).toHaveBeenCalledTimes(1);
+  expect(cold.discoverClaudeCatalog).toHaveBeenCalledTimes(1);
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
+  await setEnabled(false);
+  expect(await refreshProviderState(dir, { claudeDir }, cold)).toBe('disabled');
+  expect(cold.discoverCatalog).toHaveBeenCalledTimes(1);
+});
+
+it.each(['repair', 'unknown primary', 'bad user rule'])('makes one retirement-only repair on exit 2: %s', async kind => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  const redirects = { ...userRules, ...namedRules };
+  const base = JSON.stringify({ port: 60132, modelRedirects: redirects });
+  writeFileSync(config, base);
+  const configError = parseDoctorJson(Buffer.alloc(0), 2);
+  deps.runDoctor.mockResolvedValueOnce(configError).mockResolvedValueOnce(kind === 'bad user rule' ? configError : report({ kimi: 'signed_in' }));
+  const harness = namedHarness();
+  const current = kind === 'unknown primary' ? { ...claudeCatalog, ids: new Set(['claude-current']) } : claudeCatalog;
+  await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog: () => current });
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  if (kind === 'bad user rule') {
+    expect(readFileSync(config, 'utf8')).toBe(base);
+    expect(deps.log).toHaveBeenCalledTimes(1);
+  } else {
+    expect(routingData()).toStrictEqual({ port: 60132, modelRedirects: kind === 'repair'
+      ? { ...userRules, [namedSource]: { ...namedRule, enabled: false } } : userRules });
+  }
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'pending' } });
+});
+
+it('does not repair on another non-zero doctor exit', async () => {
+  await namedAgent();
+  const base = JSON.stringify({ port: 60132, modelRedirects: namedRules });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValue(parseDoctorJson(Buffer.alloc(0), 1));
+  await refreshProviderState(dir, {}, namedHarness());
+  expect(deps.runDoctor).toHaveBeenCalledTimes(1);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('retires a Codex rule under off and reenables the same source under auto', async () => {
+  const { claudeDir, path } = await agent('sonnet');
+  const external: ExternalModelCatalog = { ...catalog, models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
+    aliasToId: new Map([['codex-model', 'codex-model'], ['sol', 'codex-model']]) };
+  const mapping = { review: { fallback: ['sol'] } };
+  await saveAgentMapping(dir, { version: 1, agents: mapping });
+  const { rules, agentSources } = deriveFallbackRules({ mapping, agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },
+    externalCatalog: external, claudeCatalog, proposedBlocks: new Set(), providerModes: { codex: 'auto' }, installedSources: new Set() });
+  const source = agentSources.get('review') ?? '';
+  const harness = { ...namedHarness(() => ({ modelRedirects: [{ ...liveRow, source }] })), readCatalog: () => external };
+  writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, modelRedirects: rules }));
+  await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, { codex: 'off' }));
+  await refreshProviderState(dir, { claudeDir }, harness);
+  expect(routingData()).toHaveProperty('modelRedirects', { [source]: { ...rules[source], enabled: false } });
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeOverride(handle, {}));
+  await refreshProviderState(dir, { claudeDir }, harness);
+  expect(routingData()).toHaveProperty('modelRedirects', rules);
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${source}\n`);
+});
+
+it('does not promote an existing live source if the commit loses the file identity', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, modelRedirects: namedRules });
+  writeFileSync(config, base);
+  deps.runDoctor.mockImplementationOnce(async () => report({})).mockImplementationOnce(async () => {
+    writeFileSync(config, `${base}\n`);
+    return report({});
+  });
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('pending');
+  expect(readFileSync(config, 'utf8')).toBe(`${base}\n`);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+});
+
+it('keeps a confirmed Kimi fallback when a different provider turns off', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  writeFileSync(config, JSON.stringify({ port: 60132, hints: hint, providers: { kimi: {} }, modelRedirects: namedRules }));
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    await writeOverride(handle, { codex: 'off' });
+    return refreshLocked(handle, { claudeDir, explicitOff: 'codex', context: 'explicit' }, harness);
+  });
+  expect(result).toEqual({ ok: true, value: 'ok' });
+  expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
+});
+
+it('keeps a stale rule when an installed agent still names it after reapply', async () => {
+  const { claudeDir } = await namedAgent(namedSource);
+  writeFileSync(join(claudeDir, 'agents', 'devflow', 'custom.md'), `---\nmodel: ${namedSource}\n---\n`);
+  const base = JSON.stringify({ port: 60132, modelRedirects: namedRules });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
+  await refreshProviderState(dir, { claudeDir }, { ...namedHarness(), readClaudeCatalog: () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }) });
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('reports the linked agent that blocks rule removal and keeps the link and rule intact', async () => {
+  const { claudeDir } = await namedAgent(namedSource);
+  const target = join(dir, 'link-target.md');
+  const content = `---\nmodel: ${namedSource}\n---\n`;
+  writeFileSync(target, content);
+  const link = join(claudeDir, 'agents', 'devflow', `agent\n\u009b${'x'.repeat(125)}.md`);
+  symlinkSync(target, link);
+  const base = JSON.stringify({ port, modelRedirects: namedRules });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
+  const harness = namedHarness();
+  await refreshProviderState(dir, { claudeDir }, { ...harness,
+    readClaudeCatalog: () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }) });
+
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readFileSync(target, 'utf8')).toBe(content);
+  expect(readlinkSync(link)).toBe(target);
+  expect(deps.log.mock.calls.flat().filter(line => line.includes('Kept fallback rules'))).toEqual([
+    `[provider refresh] Kept fallback rules because Devflow could not check agent file "agent\\n\\u009b${'x'.repeat(73)}".`,
+  ]);
+});
+
+it('keeps a retired slot that an agent starts to use during the candidate check', async () => {
+  const { claudeDir } = await namedAgent();
+  const old = 'devflow-previous';
+  const user = Object.fromEntries(Array.from({ length: 15 }, (_, index) => [`user-${index}`, { target: 'codex:sol' }]));
+  const base = JSON.stringify({ port: 60132, providers: { kimi: {} }, hints: hint, modelRedirects: {
+    ...user, [old]: { ...namedRule, enabled: false },
+  } });
+  writeFileSync(config, base);
+  deps.runDoctor.mockResolvedValueOnce(report({})).mockImplementationOnce(async () => {
+    writeFileSync(join(claudeDir, 'agents', 'devflow', 'custom.md'), `---\nmodel: ${old}\n---\n`);
+    return report({});
+  });
+  await refreshProviderState(dir, { claudeDir }, namedHarness());
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('restores the Claude primary when the routing file cannot be read', async () => {
+  const { claudeDir, path } = await namedAgent(namedSource);
+  writeFileSync(config, '{');
+  expect(await refreshProviderState(dir, { claudeDir }, namedHarness())).toBe('pending');
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+  expect(readFileSync(config, 'utf8')).toBe('{');
+  expect(deps.runDoctor).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('uses the doctor binary version to repair a removed Claude primary without a saved fallback (retired: %s)', async retired => {
+  const { claudeDir, path } = await agent('sonnet', namedSource);
+  const base = { port: 60132, hints: hint, modelRedirects: { ...userRules, [namedSource]: retired ? { ...namedRule, enabled: false } : namedRule } };
+  writeFileSync(config, JSON.stringify(base));
+  deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
+  const harness = namedHarness(() => ({ version: '0.14.0' }));
+  const readClaudeCatalog = vi.fn(() => ({ known: false } as const));
+  const discoverClaudeCatalog = vi.fn(async () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }));
+  await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog, discoverClaudeCatalog,
+    resolveBin: async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.14.0' } }) });
+  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.14.0');
+  expect(discoverClaudeCatalog).toHaveBeenCalledTimes(1);
+  expect(routingData()).toStrictEqual({ ...base, modelRedirects: userRules });
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
+});
+
+it('does not promote a partial set when the reload poll reaches its limit', async () => {
+  const { claudeDir, path } = await namedAgent();
+  const code = '---\nname: Code\nmodel: sonnet\n---\nCode.\n';
+  writeFileSync(join(dir, 'shipped', 'code.md'), code);
+  writeFileSync(join(claudeDir, 'agents', 'devflow', 'code.md'), code);
+  await saveAgentMapping(dir, { version: 1, agents: { ...namedMapping,
+    code: { fallback: ['kimi-model'], triggers: ['limit', 'overload'] } } });
+  const harness = namedHarness(() => ({ modelRedirects: [liveRow] }));
+  await refreshProviderState(dir, { claudeDir }, harness);
+  expect(harness.httpGet).toHaveBeenCalledTimes(12);
+  expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
 });

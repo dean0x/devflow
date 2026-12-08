@@ -25,6 +25,9 @@ import {
   readProxyState,
   applyExplicitBlockChange,
   readRoutingBase,
+  readRoutingRules,
+  userRuleConflict,
+  sameRoutingEntry,
   writeRoutingConfigHot,
   writeProxyState,
   buildProxyState,
@@ -38,8 +41,8 @@ import {
   resolveProxyBin,
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
-import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorResult } from '../../core/doctor-json.js';
-import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
+import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
+import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -56,18 +59,20 @@ import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic } from '../../core/proxy-log.js';
-import { cleanupProviderState, refreshLocked, refreshProviderState, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
+import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
+  sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
+import { describeRoutingRules } from '../../core/fallback-rules.js';
 import {
   reapplyAgentMappingLocked,
+  agentOnlyMapping,
   countExternalMappedAgents,
   readAgentMapping,
 } from '../../core/agent-models.js';
 import {
   getExternalModelsCached,
-  discoverExternalModels,
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
@@ -376,6 +381,7 @@ export interface ProxyPreflightDeps extends RelayIdentityDeps {
 export interface PreflightResult {
   binPath: string;
   npxWarning: boolean;
+  version?: string;
   /** True when the port is already hosting our relay — skip spawn, adopt. */
   adopted: boolean;
 }
@@ -455,7 +461,7 @@ export async function runProxyPreflight(
   }
   const settings = await checkSettingsEnv(deps, port);
   if (!settings.ok) return settings;
-  return Ok({ binPath: bin.value.binPath, npxWarning: bin.value.npxWarning, adopted: identity.ok });
+  return Ok({ ...bin.value, adopted: identity.ok });
 }
 
 // ─── Production dependency implementations ────────────────────────────────────
@@ -728,11 +734,26 @@ function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps & { sto
 
 // ─── Post-spawn doctor verification ──────────────────────────────────────────
 
+const ENABLE_IDENTITY_BUDGET_MS = 2_000;
+
+type EnableDoctorError = DoctorError | 'user-config' | 'live-changed' | 'bad-version';
+type EnableDoctorCheck = Result<DoctorResult, EnableDoctorError>;
+
 export interface PostSpawnDoctorDeps {
   readonly verifyIdentity: typeof verifyRelayIdentity;
   readonly runDoctor: typeof runDoctorJson;
+  readonly checkRouting?: (identity: RelayIdentity) => Promise<EnableDoctorCheck>;
   readonly killProcess: (pid: number) => void;
   readonly writeDisabledProxyState: () => Promise<Result<void, string>>;
+}
+
+function enableDoctorMessage(error: EnableDoctorError, logPath: string): string {
+  if (error === 'busy') return 'A routing check from an earlier run is still running; run the command again after it ends.';
+  if (error === 'unknown') return DOCTOR_UNKNOWN_MESSAGE;
+  if (error === 'deadline') return `The routing check did not finish. See ${logPath}.`;
+  if (error === 'live-changed') return routingConfigWriteMessage(error);
+  const failed = `Routing verification failed. See ${logPath}.`;
+  return error === 'user-config' ? `${failed}\nThe routing config has an error in user data.` : failed;
 }
 
 function withRollbackFailure(message: string, rollback: Result<void, string>): string {
@@ -746,20 +767,12 @@ export async function runPostSpawnVerification(
   deps: PostSpawnDoctorDeps,
 ): Promise<Result<DoctorResult, string>> {
   const { port, binPath, configPath, logPath, spawnedPid } = options;
-  const identity = await deps.verifyIdentity(port);
+  const identity = await deps.verifyIdentity(port, undefined, ENABLE_IDENTITY_BUDGET_MS);
   let message = `Cannot verify the routing listener on port ${port}. See ${logPath}.`;
   if (identity.ok) {
-    const doctor = await deps.runDoctor(handle, { binPath, configPath, devflowDir: handle.devflowDir });
+    const doctor = await (deps.checkRouting?.(identity.value) ?? deps.runDoctor(handle, { binPath, configPath, devflowDir: handle.devflowDir }));
     if (doctor.ok && doctor.value.versionOk) return doctor;
-    if (!doctor.ok && doctor.error === 'busy') {
-      message = 'A routing check from an earlier run is still running; run the command again after it ends.';
-    } else if (!doctor.ok && doctor.error === 'unknown') {
-      message = DOCTOR_UNKNOWN_MESSAGE;
-    } else if (!doctor.ok && doctor.error === 'deadline') {
-      message = `The routing check did not finish. See ${logPath}.`;
-    } else {
-      message = `Routing verification failed. See ${logPath}.`;
-    }
+    message = enableDoctorMessage(doctor.ok ? 'bad-version' : doctor.error, logPath);
   }
   const rollback = await deps.writeDisabledProxyState();
   if (spawnedPid !== undefined) deps.killProcess(spawnedPid);
@@ -1030,14 +1043,13 @@ export async function terminateRelay(
 }
 
 /**
- * Probe relay process state via TCP connect + health identity check.
+ * Resolve relay process state from the existing TCP and health identity check.
  * Always probes — does not short-circuit when the feature is disabled.
  * This ensures `--status` surfaces the divergence case where the feature is
  * disabled but the relay process is still listening (the relay is not killed on
  * `--disable` for live-session continuity; it may outlive the disable operation).
  */
-async function resolveProcessState(port: number): Promise<ProcessState> {
-  const identity = await verifyRelayIdentity(port);
+function resolveProcessState(identity: Awaited<ReturnType<typeof verifyRelayIdentity>>): ProcessState {
   if (identity.ok) return 'running-ours';
   if (identity.error === 'absent') return 'down';
   return identity.error === 'foreign' ? 'port-squatted' : 'unreadable';
@@ -1191,7 +1203,7 @@ export const proxyCommand = new Command('proxy')
       return;
     }
     if ((options.ifStale && !options.refreshState) ||
-        (options.claudeConfigDir !== undefined && (!options.ifStale || !path.isAbsolute(options.claudeConfigDir))) ||
+        (options.claudeConfigDir !== undefined && (!options.refreshState || !path.isAbsolute(options.claudeConfigDir))) ||
         (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
       p.log.error('Use --refresh-state on its own or with --if-stale.');
       process.exitCode = 1;
@@ -1267,7 +1279,9 @@ async function runStatus(): Promise<void> {
   // Process state — always probe regardless of featureEnabled so that the
   // divergence case (feature disabled but relay still running) is visible.
   const port = proxyState?.port ?? DEFAULT_PROXY_PORT;
-  const processState = await resolveProcessState(port);
+  const rules = readRoutingRules(devflowDir);
+  const identity = await verifyRelayIdentity(port);
+  const processState = resolveProcessState(identity);
 
   // Divergence: feature is disabled but the relay is still responding.
   // This is the expected state immediately after `--disable` — the relay
@@ -1326,6 +1340,10 @@ async function runStatus(): Promise<void> {
   const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
   const catalog = getExternalModelsCached(cacheDir);
   const view = await readProviderView(devflowDir);
+  const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value)).filter(entry => entry.fallback !== undefined).length : 0;
+  const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
+  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health), view.ruleRepairRejected);
+  if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
   const enabled = new Set<RoutingProviderId>();
@@ -1354,6 +1372,20 @@ async function runStatus(): Promise<void> {
       'Management',
     );
   }
+}
+
+/** D-FALLBACK-STATUS: Keep the original status output when no fallback or routing rule exists. */
+function reportFallbackStatus(agents: number, rules: ReturnType<typeof describeRoutingRules>, repairRejected = false): void {
+  const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? '' : 's'}`;
+  if (agents + rules.managed + rules.user > 0) {
+    p.log.info(`Fallbacks: ${count(agents, 'agent')}, ${count(rules.managed, 'Devflow rule')}, ${count(rules.user, 'user rule')}.`);
+  }
+  if (rules.mainSession.length > 0) p.log.info(`Main-session routing rules: ${rules.mainSession.join(', ')}.`);
+  if (rules.managed > 0) p.log.info(`Devflow fallback rules: ${rules.state}.`);
+  if (repairRejected && rules.managed + rules.user > 0) {
+    p.log.warn('The last check rejected the config with Devflow rules retired. Check your routing settings.');
+  }
+  for (const warning of rules.warnings) p.log.warn(warning);
 }
 
 function formatProviderMode(row: ProviderViewRow): string {
@@ -1388,6 +1420,13 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   await runProxyUpdate(async handle => {
     const proxy = await readProxyState(devflowDir);
     if (!proxy.ok) return proxyUpdateError(proxy.error);
+    // D-FALLBACK-USER-RULES: Refuse an off that conflicts with a user rule before the mode write.
+    const offBase = mode === 'off' ? readRoutingBase(devflowDir) : undefined;
+    if (offBase !== undefined) {
+      const rules = readRoutingRules(devflowDir, offBase);
+      const conflict = rules.ok ? userRuleConflict(rules.value, id) : undefined;
+      if (conflict !== undefined) return proxyUpdateError(conflict);
+    }
     const override = readOverride(devflowDir);
     if (override.kind === 'unreadable') return proxyUpdateError('Cannot read provider settings. No change was made.');
     const next: { -readonly [K in keyof OverrideMap]: OverrideMap[K] } = { ...(override.kind === 'valid' ? override.map : {}) };
@@ -1402,8 +1441,8 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     p.log.info(`${label}: saved mode ${mode}.`);
 
     const block = isOptInProviderId(id) ? id : undefined;
-    const removed = mode === 'off' && block !== undefined
-      ? await removeProviderBlock(handle, block) : 'unchanged';
+    // D-FALLBACK-PROVIDER-OFF: Codex has no block, but its named fallbacks still need retirement.
+    const removed = offBase === undefined ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
     let effects: ProviderRefreshEffects | undefined;
     const refreshed = await refreshLocked(handle, {
       claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined,
@@ -1419,9 +1458,16 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   });
 }
 
-async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId): Promise<'removed' | 'unchanged' | 'failed'> {
-  const removed = await applyExplicitBlockChange(handle, { remove: id }, readRoutingBase(handle.devflowDir));
-  if (removed.ok) return removed.value.kind;
+async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId | 'codex', storedOff?: true,
+  base = readRoutingBase(handle.devflowDir),
+): Promise<'removed' | 'unchanged' | 'failed'> {
+  const removed = await applyExplicitBlockChange(handle, storedOff ? { remove: id, storedOff } : { remove: id }, base);
+  if (removed.ok) {
+    if (removed.value.warning !== undefined) p.log.warn(removed.value.warning);
+    const { retiredRules } = removed.value;
+    if (!storedOff && retiredRules !== undefined) p.log.info(`Turned off ${retiredRules} fallback ${retiredRules === 1 ? 'rule' : 'rules'}.`);
+    return removed.value.kind;
+  }
   proxyUpdateError(`Cannot remove the ${ROUTING_PROVIDERS[id].label} routing block (${removed.error}).`);
   return 'failed';
 }
@@ -1512,7 +1558,6 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const installDir = path.join(claudeDir, 'agents', 'devflow');
   const logPath = path.join(devflowDir, 'logs', 'proxy.log');
   const pidPath = path.join(devflowDir, 'proxy.pid');
-  const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
 
   // Only a pre-existing state file gives rollback a managed port.
   const proxyManaged = await proxyJsonExists(devflowDir);
@@ -1574,10 +1619,11 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const removed: OptInProviderId[] = [];
   let removalFailed = false;
   if (override.kind === 'valid') {
-    for (const id of Object.keys(override.map).filter(isRoutingProviderId).filter(isOptInProviderId)) {
-      if (override.map[id] !== 'off') continue;
-      const change = await removeProviderBlock(handle, id);
-      if (change === 'removed') removed.push(id);
+    // D-FALLBACK-REFRESH: A stored off keeps blocks that enabled user rules need.
+    for (const id of Object.keys(override.map).filter(isRoutingProviderId)) {
+      if ((id !== 'codex' && !isOptInProviderId(id)) || override.map[id] !== 'off') continue;
+      const change = await removeProviderBlock(handle, id, true);
+      if (change === 'removed' && isOptInProviderId(id)) removed.push(id);
       if (change === 'failed') removalFailed = true;
     }
   }
@@ -1658,6 +1704,40 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     return;
   }
 
+  let doctorBase = readRoutingBase(devflowDir);
+  let routingRepaired = false;
+  const checkRouting = async (initial: Awaited<ReturnType<typeof verifyRelayIdentity>>): Promise<EnableDoctorCheck> => {
+    const check = (input: string) => runDoctorJson(handle, { binPath, configPath: input, devflowDir });
+    const doctor = await check(configPath);
+    if (doctor.ok || doctor.error !== 'config-error') return doctor;
+
+    /** D-FALLBACK-ENABLE-HEAL: Repair only devflow rules. The candidate gets one check under this lock. */
+    const repair = await repairOwnedRouting(handle, {
+      base: doctorBase, check, claudeDir, resolveBin: async () => Ok(preflightResult.value),
+      demote: async () => {
+        await reapplyAgentMappingLocked(handle, { installDir, devflowDir, proxyEnabled: true, agentGate: () => 'keep', linkPolicy: 'skip' });
+      },
+      recheck: async () => sameRoutingListener(initial, await verifyRelayIdentity(port, undefined, ENABLE_IDENTITY_BUDGET_MS)),
+      log: message => logProxyDiagnostic(devflowDir, `[proxy enable] ${message}`),
+    });
+    if (repair.kind === 'committed') {
+      doctorBase = repair.base;
+      routingRepaired = true;
+      return Ok(repair.result);
+    }
+    return repair.kind === 'failed' && repair.candidateConfigError ? Err('user-config') : doctor;
+  };
+
+  /** D-FALLBACK-ENABLE-HEAL: A stale rule can block launch. Check its file before cold start. */
+  const coldCheck = !adopted && hasOwnedRoutingRules(doctorBase)
+    ? await checkRouting({ ok: false, error: 'absent' }) : undefined;
+  if (coldCheck !== undefined && (!coldCheck.ok || !coldCheck.value.versionOk)) {
+    const rollback = await rollbackProxyState();
+    s.stop(color.red('Routing verification failed'));
+    reportEnableFailure(withRollbackFailure(enableDoctorMessage(coldCheck.ok ? 'bad-version' : coldCheck.error, logPath), rollback));
+    return;
+  }
+
   // Step 5: Spawn relay and wait for port
   if (!adopted) {
     s.message('Starting relay...');
@@ -1683,13 +1763,18 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
 
   // Step 6: Prove listener identity and validate routing before the settings pass.
   s.message('Verifying routing connection...');
-  const doctorBase = readRoutingBase(devflowDir);
   const verifyResult = await runPostSpawnVerification(
     handle,
     { port, binPath, configPath, logPath, spawnedPid },
     {
       verifyIdentity: verifyRelayIdentity,
       runDoctor: runDoctorJson,
+      checkRouting: async identity => {
+        const current = readRoutingBase(devflowDir);
+        if (coldCheck !== undefined) return sameRoutingEntry(doctorBase, current) ? coldCheck : Err('live-changed');
+        doctorBase = current;
+        return checkRouting({ ok: true, value: identity });
+      },
       killProcess: spawnDeps.stopSpawnedRelay,
       writeDisabledProxyState: rollbackProxyState,
     },
@@ -1727,13 +1812,12 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   await syncManifestFeature(devflowDir, 'proxy', true);
 
-  // Step 9: Warm model names before the locked pass computes fallback keys and agent effects.
-  s.message('Warming model cache...');
-  await discoverExternalModels(cacheDir, logPath).catch(() => { /* non-fatal */ });
-
+  // Step 9: Let the locked pass warm the catalogs it needs.
+  s.message('Updating routing models...');
   let effects: ProviderRefreshEffects | undefined;
   const refreshed = await refreshLocked(handle, {
-    claudeDir, doctorBase, doctorResult: verifyResult.value, context: 'explicit', onEffects: result => { effects = result; },
+    claudeDir, doctorBase, doctorResult: verifyResult.value, routingRepaired, context: 'explicit',
+    warmExternalCatalog: true, onEffects: result => { effects = result; },
   });
   if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
   if (effects?.agentApplyFailed) {

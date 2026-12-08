@@ -16,6 +16,9 @@
  * Bounded: MAX_KEYPRESSES = 50_000 hard limit (re-exported from src/cli/tui/terminal.ts).
  */
 
+import { fallbackRuleWarning } from '../../core/provider-fallback.js';
+import { readProviderState } from '../../core/provider-state-file.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { reduce } from './state.js';
 import { renderFrame, computeViewportHeight } from './render.js';
 import type { AgentsViewState } from './state.js';
@@ -49,12 +52,14 @@ export async function runAgentsTui(
   initialState: AgentsViewState,
   io?: Partial<TuiIO>,
 ): Promise<TuiResult> {
+  const warning = initialState.proxyEnabled ? fallbackRuleWarning(readProviderState(getDevFlowDirectory())) : undefined;
+  const state = warning === undefined ? initialState : { ...initialState, providerHint: [...initialState.providerHint, warning] };
   // C='none' makes runTui return Promise<{ intent: Exclude<Intent,'none'>; state }>.
   // Exclude<Intent,'none'> = 'save' | 'cancel', which matches TuiResult.action exactly —
   // no casts needed, and adding a new Intent member is a compile error here
   // (exhaustiveness enforced at the type level).
   const result = await runTui<AgentsViewState, Intent, 'none'>({
-    initialState,
+    initialState: state,
     reduce,
     renderFrame,
     onResize: (state, dims) => ({

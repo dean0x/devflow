@@ -28,6 +28,17 @@ it.each([
   expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
 });
 
+it.each([
+  { checkStatus: 'pending', pendingSince: now, flag: false },
+  { checkStatus: 'ok', pendingSince: null, flag: true },
+])('rejects ruleRepairRejected: $flag while $checkStatus', ({ checkStatus, pendingSince, flag }) => {
+  const snapshot = { ...state, checkStatus, pendingSince };
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: snapshot });
+  writeFileSync(file, JSON.stringify({ ...snapshot, ruleRepairRejected: flag }));
+  expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
+});
+
 const notice = {
   occurrence: `${state.resultAt.toString(36)}-0123456789abcdef`,
   items: [{ kind: 'fell-back', provider: 'codex', agents: 1 }],

@@ -26,9 +26,15 @@ export const MAX_NOTICE_AGENTS = 999;
 export type ProviderNotice = Readonly<{ occurrence: string; items: readonly NoticeItem[] }>;
 
 // Schema 1 snapshots from before notice publication can omit the field.
-export type ProviderState = Readonly<{ schema: 1; providers: readonly ProviderStateRow[]; notice?: ProviderNotice | null } & (
+export type ProviderState = Readonly<{
+  schema: 1;
+  providers: readonly ProviderStateRow[];
+  notice?: ProviderNotice | null;
+  /** A successful partial update still needs a full rule refresh. */
+  ruleChangesSkipped?: true;
+} & (
   | { checkStatus: 'ok'; resultAt: number; pendingSince: null }
-  | { checkStatus: 'pending'; resultAt: number | null; pendingSince: number }
+  | { checkStatus: 'pending'; resultAt: number | null; pendingSince: number; ruleRepairRejected?: true }
 )>;
 
 export type ProviderStatePublication = ProviderState & Readonly<{ notice: ProviderNotice | null }>;
@@ -86,12 +92,19 @@ function parseNotice(value: unknown, resultAt: unknown): ProviderNotice | null {
 
 function parseSnapshot(value: unknown, now: number): ProviderState | null {
   const keys = ['schema', 'resultAt', 'checkStatus', 'pendingSince', 'providers'];
+  const hasKey = (key: string) => value !== null && typeof value === 'object' && Object.hasOwn(value, key);
+  const rejected = hasKey('ruleRepairRejected');
+  const skipped = hasKey('ruleChangesSkipped');
+  if (rejected) keys.push('ruleRepairRejected');
+  if (skipped) keys.push('ruleChangesSkipped');
   const withNotice = hasExactKeys(value, [...keys, 'notice']);
   if (!withNotice && !hasExactKeys(value, keys)) return null;
   const { schema, resultAt, checkStatus, pendingSince } = value;
+  if (rejected && (value.ruleRepairRejected !== true || checkStatus !== 'pending')) return null;
+  if (skipped && value.ruleChangesSkipped !== true) return null;
   const notice = value.notice === null ? null : parseNotice(value.notice, resultAt);
   if (withNotice && value.notice !== null && notice === null) return null;
-  const extra = withNotice ? { notice } : {};
+  const extra = { ...(withNotice ? { notice } : {}), ...(skipped ? { ruleChangesSkipped: true as const } : {}) };
   if (schema !== 1 || !Array.isArray(value.providers) || value.providers.length > Object.keys(ROUTING_PROVIDERS).length) return null;
   const providers: ProviderStateRow[] = [];
   for (const raw of value.providers as unknown[]) {
@@ -104,7 +117,7 @@ function parseSnapshot(value: unknown, now: number): ProviderState | null {
   }
   if (checkStatus === 'pending' && isTime(pendingSince, now) &&
       ((resultAt === null && providers.length === 0) || isTime(resultAt, pendingSince))) {
-    return { schema, resultAt, checkStatus, pendingSince, providers, ...extra };
+    return { schema, resultAt, checkStatus, pendingSince, providers, ...extra, ...(rejected ? { ruleRepairRejected: true } : {}) };
   }
   return null;
 }

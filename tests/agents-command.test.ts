@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
+import { PassThrough } from 'node:stream';
 import * as path from 'path';
 import * as os from 'os';
 import * as prompts from '@clack/prompts';
@@ -26,6 +27,8 @@ import {
 import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
 import { rowState } from '../src/cli/agents-view/state.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
+import * as proxyState from '../src/core/proxy-state.js';
+import * as sessionStart from '../src/provider-session-start.js';
 import {
   EFFORT_LEVELS,
   type AgentMappingFile,
@@ -166,12 +169,17 @@ describe('validateSetArgs', () => {
     }
   });
 
-  it('rejects when neither model nor effort is provided', () => {
-    const result = validateSetArgs({});
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain('model');
-    }
+  it('names all four options when no edit is given', () => {
+    expect(validateSetArgs({})).toEqual({
+      ok: false, error: 'Specify at least one of --model, --effort, --fallback or --triggers',
+    });
+  });
+
+  it('offers per-agent fallback options but no main-session option', () => {
+    const help = agentsCommand.helpInformation();
+    expect(help).toContain('--fallback <models>');
+    expect(help).toContain('--triggers <triggers>');
+    expect(help).not.toMatch(/--(?:allow-paid|main-session|redirect|source)|subswitch|restart/i);
   });
 
   it('accepts all claude aliases', () => {
@@ -501,6 +509,84 @@ describe('agents TUI saves and provider view', () => {
     expect(result.exitCode).toBeUndefined();
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'kimi-test' } } });
     expect(await fs.readFile(agentFile(), 'utf-8')).toMatch(/^model: sonnet$/m);
+  });
+
+  it.each(['kimi-test', 'opus', 'default'])('updates the fallback fields on a TUI model edit to %s', async model => {
+    await signIn('signed_in');
+    const savedFallback = { fallback: ['k-test'], triggers: ['limit', 'overload'] };
+    const untouched = { model: 'opus', ...savedFallback };
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', ...savedFallback }, review: untouched } }));
+    const result = await runTui(async state => ({ action: 'save', state: { ...state,
+      rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: model } : row) },
+    }));
+    const newCode = model === 'kimi-test' ? { model } : { ...(model === 'default' ? {} : { model }), ...savedFallback };
+    expect(result.exitCode).toBeUndefined();
+    expect(result.out.includes('Cleared the fallback for code.')).toBe(model === 'kimi-test');
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8'))).toEqual({ version: 1, agents: { code: newCode, review: untouched } });
+    expect(await fs.readFile(routingFile(), 'utf8')).toBe(routing);
+  });
+
+  it.each([false, true])('launches one refresh after a TUI save only if the proxy is on (%s)', async enabled => {
+    await signIn('signed_in');
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } }));
+    const cliPath = path.resolve('dist/cli.js');
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath });
+    const requests: unknown[][] = [];
+    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((cli, cwd, claudeDir, ifStale) => {
+      requests.push([cli, cwd, claudeDir, ifStale, proxyLock.peekProxyUpdateLock(cwd)]);
+    });
+    const result = await runTui(async state => {
+      if (!enabled) await fs.writeFile(proxyFile(), '{"enabled":false}');
+      return { action: 'save', state: { ...state,
+        rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) },
+      };
+    });
+    expect(result.exitCode).toBeUndefined();
+    expect(requests).toEqual(enabled ? [[cliPath, devflowDir(), path.join(os.homedir(), '.claude'), false, 'free']] : []);
+  });
+
+  it('skips a TUI row if only its fallback changed after the editor opened', async () => {
+    const latest = { version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] }, review: { model: 'opus' } } };
+    const result = await runTui(async state => {
+      await fs.writeFile(mappingFile(), JSON.stringify(latest));
+      return { action: 'save', state: { ...state,
+        rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) } };
+    });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8'))).toEqual(latest);
+  });
+
+  it.each(['--list', 'picker'])('shows one partial-refresh warning on %s until recovery', async surface => {
+    const stateFile = path.join(devflowDir(), 'proxy-provider-state.json');
+    await signIn('signed_in');
+    const recovered = await fs.readFile(stateFile, 'utf8');
+    await fs.writeFile(stateFile, JSON.stringify({ ...JSON.parse(recovered), ruleChangesSkipped: true }));
+    const warningLines = (text: string) => stripAnsi(text).split('\n').map(line => line.trim()).filter(line => line.includes('skipped fallback'));
+    const show = async () => {
+      if (surface === '--list') {
+        const chunks: string[] = [];
+        const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
+        try {
+          await agentsCommand.parseAsync(['--list'], { from: 'user' });
+          return warningLines(chunks.join(''));
+        } finally {
+          agentsCommand.setOptionValue('list', undefined);
+          output.mockRestore();
+        }
+      }
+      const run = terminal.runAgentsTui;
+      const stdin = new PassThrough();
+      const stdout = Object.assign(new PassThrough(), { rows: 24, columns: 80 });
+      const chunks: string[] = [];
+      stdout.on('data', chunk => chunks.push(String(chunk)));
+      stdout.once('data', () => setImmediate(() => stdin.emit('keypress', '\x1b', { name: 'escape' })));
+      await runTui(state => run(state, { stdin, stdout }));
+      return warningLines(chunks.join(''));
+    };
+
+    expect(await show()).toEqual(['Warning: Devflow skipped fallback rules. Affected agents stay on Claude.']);
+    await fs.writeFile(stateFile, recovered);
+    expect(await show()).toEqual([]);
   });
 
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {

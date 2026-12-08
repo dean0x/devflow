@@ -23,8 +23,9 @@
  *   (no cycles)
  */
 
-import { lstatSync, promises as fs } from 'fs';
+import { lstatSync, opendirSync, promises as fs } from 'fs';
 import { modelCacheDir } from './cache.js';
+import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
 import { readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { isProxyEnabled } from './proxy-state.js';
@@ -345,6 +346,7 @@ export function canonicaliseAgentKeys<T>(
 const MAX_AGENT_FILE_BYTES = 1024 * 1024;
 const MAX_MAPPING_BYTES = 256 * 1024;
 const MAX_MAPPING_ROWS = 1024;
+const MAX_INSTALLED_AGENT_ENTRIES = 1024;
 
 export type ParseEnvelopeResult =
   | { kind: 'skip' }
@@ -406,10 +408,12 @@ export async function parseAgentMappingEnvelope(filePath: string): Promise<Parse
 // Schema
 // ---------------------------------------------------------------------------
 
-/** Per-agent mapping entry. All fields optional — omit to inherit defaults. */
+/** D-FALLBACK-SCHEMA: Version 1 keeps the Claude primary in model. A named source is never stored here. */
 export interface AgentMapping {
   model?: string;
   effort?: StoredEffort;
+  fallback?: readonly string[];
+  triggers?: readonly FallbackTrigger[];
 }
 
 /** The agent-models.json file schema. */
@@ -456,10 +460,32 @@ export interface ReadAgentMappingOptions {
   onWarning?: (message: string) => void;
 }
 
+/** D-FALLBACK-SCHEMA: Read fallback fields without the model catalogs. A worker has no agent file. */
+function parseFallbackFields(raw: Record<string, unknown>, name: string, warn: (message: string) => void): AgentMapping {
+  if (raw.fallback === undefined && raw.triggers === undefined) return {};
+  if (isWorkerAgent(name)) {
+    warn(`agent-models: dropped fallback and triggers for worker "${name}".`);
+    return {};
+  }
+  const fields: AgentMapping = {};
+  if (raw.fallback !== undefined) {
+    const fallback = parseStoredFallbacks(raw.fallback);
+    if (fallback.ok) fields.fallback = fallback.value;
+    else warn(`agent-models: dropped fallback for agent "${name}". ${fallback.error}`);
+  }
+  if (raw.triggers !== undefined) {
+    const triggers = parseStoredTriggers(raw.triggers);
+    if (fields.fallback === undefined) warn(`agent-models: dropped triggers for agent "${name}". Set a fallback first.`);
+    else if (triggers.ok) fields.triggers = triggers.value;
+    else warn(`agent-models: dropped triggers for agent "${name}". ${triggers.error}`);
+  }
+  return fields;
+}
+
 /**
  * Read and tolerantly parse ~/.devflow/agent-models.json.
  * Returns an empty mapping when the file is missing.
- * Drops invalid effort values with a warning; preserves unknown agent names.
+ * Drops invalid effort and fallback fields with a warning. Keeps unknown agent names.
  */
 export async function readAgentMapping(
   devflowDir: string,
@@ -487,7 +513,7 @@ export async function readAgentMapping(
   for (const [name, entry] of Object.entries(envelope.rawAgents)) {
     if (typeof entry !== 'object' || entry === null) continue;
     const raw = entry as Record<string, unknown>;
-    const mapping: AgentMapping = {};
+    const mapping = parseFallbackFields(raw, name, warn);
 
     // D-WORKER-AGENTS: a worker key is held to the worker value domain on read,
     // by the same function the CLI write boundary uses.
@@ -535,6 +561,41 @@ export async function readAgentMapping(
 
 // ---------------------------------------------------------------------------
 // readInstalledAgentNames
+
+/** D-FALLBACK-REFRESH: Uncertain reads forbid reuse of retired slots. */
+export function readInstalledFallbackSources(installDir: string, sources: ReadonlySet<string>,
+  onUncertain?: (entry?: string) => void,
+): ReadonlySet<string> {
+  const protect = (entry?: string) => {
+    onUncertain?.(entry);
+    return sources;
+  };
+  try {
+    const folder = lstatSync(installDir, { throwIfNoEntry: false });
+    if (folder === undefined) return new Set();
+    if (!folder.isDirectory()) return protect();
+    const directory = opendirSync(installDir);
+    const found = new Set<string>();
+    try {
+      for (let index = 0; index < MAX_INSTALLED_AGENT_ENTRIES; index++) {
+        const entry = directory.readSync();
+        if (entry === null) return found;
+        if (!entry.name.endsWith('.md')) continue;
+        const file = readOwnFileSync(path.join(installDir, entry.name), { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
+        if (file.kind !== 'ok') return protect(entry.name);
+        const model = readFrontmatterModel(file.bytes.toString('utf8'));
+        // Non-canonical YAML can still name a source. Do not reclaim its slot on a guess.
+        if (!model.ok || !isValidAgentModelName(model.value)) return protect(entry.name);
+        if (sources.has(model.value)) found.add(model.value);
+      }
+    } finally {
+      directory.closeSync();
+    }
+  } catch {
+    return protect();
+  }
+  return protect();
+}
 // ---------------------------------------------------------------------------
 
 /**
@@ -633,18 +694,22 @@ export interface EffectiveConfig {
  * @param mapping - The full mapping file.
  * @param shippedDefaults - Map of agent name → shipped model and effort.
  * @param proxyEnabled - Whether the Devflow proxy is currently active.
+ * @param namedSource - Source confirmed by the locked refresh.
  */
 export function resolveEffective(
   agentName: string,
   mapping: AgentMappingFile,
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>,
   proxyEnabled: boolean,
+  namedSource?: string,
 ): EffectiveConfig {
   const entry = mapping.agents[agentName];
   const shipped = shippedDefaults[agentName];
 
   let model: string | undefined;
-  if (entry?.model !== undefined) {
+  if (proxyEnabled && namedSource !== undefined) {
+    model = namedSource;
+  } else if (entry?.model !== undefined) {
     // Dormant: external model configured but proxy is off → fall back to shipped default.
     model = isDormantExternalModel(entry.model, proxyEnabled)
       ? shipped?.model
@@ -877,6 +942,8 @@ export interface LockedReapplyOptions extends ReapplyOptions {
   catalog?: ExternalModelCatalog;
   /** Refresh gate for saved external models only. */
   agentGate?: (agentName: string, model: string) => FrontmatterGate;
+  /** D-FALLBACK-SCHEMA: The locked refresh supplies only confirmed live sources. */
+  namedSources?: ReadonlyMap<string, string>;
   linkPolicy?: 'skip' | 'replace';
   /** Use the same locked inputs for routing keys and agent effects. */
   mapping?: AgentMappingFile;
@@ -1050,8 +1117,9 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
 
       const saved = mapping.agents[agentName]?.model;
       const modelGate = saved !== undefined && isDormantExternalModel(saved, false) ? gate(agentName, saved) : 'external';
-      const keepModel = modelGate === 'keep' || modelGate === 'n/a';
-      const effective = resolveEffective(agentName, mapping, shippedDefaults, modelGate === 'external');
+      const namedSource = proxyEnabled ? opts.namedSources?.get(agentName) : undefined;
+      const keepModel = namedSource === undefined && (modelGate === 'keep' || modelGate === 'n/a');
+      const effective = resolveEffective(agentName, mapping, shippedDefaults, namedSource !== undefined || modelGate === 'external', namedSource);
       if (effective.model === undefined && !keepModel) return { bucket: 'unchanged', localWarnings };
 
       const model = keepModel ? undefined : effective.model;

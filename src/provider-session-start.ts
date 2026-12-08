@@ -94,6 +94,19 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
   return result.error === 'busy' ? null : CLAIM_FAILED;
 }
 
+/** D-REFRESH-RUNNER: Callers supply the CLI from a validated install. Do not inherit the parent environment. */
+export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir: string | undefined,
+  ifStale: boolean, onError: () => void, spawnRefresh: NonNullable<SessionStartDeps['spawnRefresh']> = spawn): void {
+  const args = [cli, 'proxy', '--refresh-state'];
+  if (ifStale) args.push('--if-stale');
+  if (claudeDir !== undefined && isAbsolute(claudeDir)) args.push('--claude-config-dir', resolve(claudeDir));
+  const child = spawnRefresh(process.execPath, args, {
+    cwd: devflowDir, stdio: 'ignore', detached: true, env: scrubChildEnv(),
+  });
+  child.once('error', onError);
+  child.unref();
+}
+
 /** @D-REFRESH-RUNNER Read before launch. Recheck a notice under the publication lock. */
 export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
   const devflowDir = deps.devflowDir ?? process.cwd();
@@ -113,14 +126,7 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     }
     if (peekProxyUpdateLock(devflowDir) !== 'free' || peekDoctorMarker(devflowDir) !== 'free') return 0;
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
-    const root = deps.claudeDir;
-    const args = [cli, 'proxy', '--refresh-state', '--if-stale'];
-    if (root !== undefined && isAbsolute(root)) args.push('--claude-config-dir', resolve(root));
-    const child = (deps.spawnRefresh ?? spawn)(process.execPath, args, {
-      cwd: devflowDir, stdio: 'ignore', detached: true, env: scrubChildEnv(),
-    });
-    child.once('error', () => { void logFailure(); });
-    child.unref();
+    launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void logFailure(); }, deps.spawnRefresh);
   } catch {
     await logFailure();
   }

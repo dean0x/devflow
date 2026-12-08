@@ -27,8 +27,8 @@ import { spawn as cpSpawn } from 'node:child_process';
 import { MODEL_NAME_RE } from './agent-frontmatter.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
-import { readCache, writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
-import { resolveProxyBin } from './proxy-state.js';
+import { writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
+import { resolveProxyBin, RUNTIME_VERSION_RE } from './proxy-state.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
 import {
   CURSOR_MODEL_ID_RE,
@@ -55,9 +55,6 @@ function Err<E>(error: E): Result<never, E> {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-
-/** Prefix for all discovery cache keys. */
-const CACHE_KEY_PREFIX = 'external-models-v1-';
 
 /** TTL for live discovery results. 24 h is the effective invalidator; version
  *  changes are the REAL invalidator since the model registry ships in the
@@ -127,6 +124,10 @@ const MAX_ENTRY_BYTES = 65_536;
  *  constant pins this and T6 asserts it via injectable deps. */
 const DISCOVERY_ARGV: readonly ['models', '--json'] = ['models', '--json'];
 
+/** D-CLAUDE-CATALOG: Use the registered Claude rows from the Codex catalog. */
+const CLAUDE_DISCOVERY_ARGV = ['models', '--json', '--client', 'codex'] as const;
+const CLAUDE_MODEL_FAMILIES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES);
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
@@ -152,9 +153,21 @@ export interface ExternalModel {
  * This keeps the known vs. unknown distinction explicit — [] would conflate
  * "runtime reports no models" with "could not ask".
  */
-export type ExternalModelCatalog =
-  | (ParsedCatalog & { readonly known: true; readonly source: 'live' | 'cache' | 'stale-cache' })
-  | { readonly known: false };
+type CatalogSource = 'live' | 'cache' | 'stale-cache';
+type ModelCatalog<T> = (T & { readonly known: true; readonly source: CatalogSource }) | { readonly known: false };
+export type ExternalModelCatalog = ModelCatalog<ParsedCatalog>;
+
+interface ParsedClaudeCatalog {
+  readonly ids: ReadonlySet<string>;
+  readonly aliasToId: ReadonlyMap<string, string>;
+}
+
+export type ClaudeModelsCatalog = ModelCatalog<ParsedClaudeCatalog>;
+export type ClaudeFallbackCatalog = ({ readonly known: true } & ParsedClaudeCatalog) | { readonly known: false };
+
+export function isClaudeCatalogId(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('claude-') && value.length > 'claude-'.length && MODEL_NAME_RE.test(value);
+}
 
 /** Resolve a valid qualifier or a bare name in the catalog. */
 export function providerOfName(catalog: ExternalModelCatalog, name: string): RoutingProviderId | null {
@@ -188,6 +201,9 @@ export interface ModelDiscoveryDeps {
    * proxy-state.ts (reads from devflow's own node_modules, never proxy.json).
    */
   resolveProxyBin?(): Promise<ResolveProxyBinResult>;
+
+  /** D-CLAUDE-CATALOG: A named fallback must use the validator's catalog version. */
+  readonly requiredVersion?: string;
 
   /**
    * Spawn the routing runtime and collect stdout.
@@ -330,14 +346,49 @@ export function parseModelsJson(raw: string): Result<ParsedCatalog, string> {
   });
 }
 
+/** D-CLAUDE-CATALOG: Resolve only built-in family aliases from registered rows. */
+export function parseClaudeModelsJson(raw: string): Result<ParsedClaudeCatalog> {
+  if (Buffer.byteLength(raw) > STDOUT_CAP) return Err('catalog is too large');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return Err('invalid JSON');
+  }
+  if (!isRecord(parsed) || parsed.schemaVersion !== 2 || parsed.kind !== 'models' || parsed.client !== 'codex'
+      || !Array.isArray(parsed.models)) return Err('unexpected Claude catalog');
+
+  const ids = new Set<string>();
+  const aliasToId = new Map<string, string>();
+  for (const row of parsed.models as readonly unknown[]) {
+    if (!isRecord(row) || row.provider !== 'claude' || row.registered !== true || !isClaudeCatalogId(row.id)) continue;
+    ids.add(row.id);
+    if (!Array.isArray(row.aliases)) continue;
+    for (const alias of row.aliases as readonly unknown[]) {
+      if (typeof alias === 'string' && CLAUDE_MODEL_FAMILIES.has(alias) && !aliasToId.has(alias)) aliasToId.set(alias, row.id);
+    }
+  }
+  return ids.size === 0 ? Err('zero rows survived filtering') : Ok({ ids, aliasToId });
+}
+
+type DiscoverySpec<T> = Readonly<{
+  prefix: string;
+  argv: readonly string[];
+  parse: (raw: string) => Result<T>;
+  allowOtherVersions: boolean;
+}>;
+
+const EXTERNAL_SPEC = {
+  prefix: 'external-models-v1-', argv: DISCOVERY_ARGV, parse: parseModelsJson, allowOtherVersions: true,
+} satisfies DiscoverySpec<ParsedCatalog>;
+/** D-CLAUDE-CATALOG: Another relay version cannot prove a Claude id is still registered. */
+const CLAUDE_SPEC = {
+  prefix: 'claude-models-v1-', argv: CLAUDE_DISCOVERY_ARGV, parse: parseClaudeModelsJson, allowOtherVersions: false,
+} satisfies DiscoverySpec<ParsedClaudeCatalog>;
+
 // ---------------------------------------------------------------------------
 // Cache helpers
 // ---------------------------------------------------------------------------
-
-/** Validate that a cache-envelope `data` field is a string (raw JSON stdout). */
-function validateCachedString(data: unknown): string | null {
-  return typeof data === 'string' ? data : null;
-}
 
 /**
  * Parse raw bytes from a discovery cache file.
@@ -358,96 +409,62 @@ function parseDiscoveryFileContent(
   return { data: envelope.data, timestamp: envelope.timestamp, ttl: envelope.ttl };
 }
 
-/**
- * Scan cacheDir for the newest external-models-v1-* entry (by embedded
- * envelope timestamp, not file mtime) that is not skipKey and whose data is
- * a parseable string. Returns the raw stdout string or null.
- *
- * Uses embedded timestamp rather than file mtime because mtime is trivially
- * settable — relying on it would let a hostile cache file masquerade as newer.
- */
-async function findStaleFallback(
-  cacheDir: string,
-  skipKey: string | null,
-): Promise<string | null> {
-  let entries: string[];
-  try {
-    entries = await fsAsync.readdir(cacheDir);
-  } catch {
-    return null;
-  }
+type CacheEntry = NonNullable<ReturnType<typeof parseDiscoveryFileContent>>;
 
-  let bestTimestamp = -Infinity;
-  let bestRaw: string | null = null;
-
-  for (const entry of entries) {
-    if (!entry.startsWith(CACHE_KEY_PREFIX) || !entry.endsWith('.json')) continue;
-    const key = entry.slice(0, -'.json'.length);
-    if (skipKey !== null && key === skipKey) continue;
-
-    try {
-      const buf = await fsAsync.readFile(path.join(cacheDir, entry));
-      const parsed = parseDiscoveryFileContent(buf);
-      if (parsed === null) continue;
-      if (parsed.timestamp > bestTimestamp) {
-        bestTimestamp = parsed.timestamp;
-        bestRaw = parsed.data;
-      }
-    } catch {
-      // Skip unreadable entries — they do not prevent other entries from being used
-    }
-  }
-
-  return bestRaw;
+function readDiscoveryEntry(cacheDir: string, filename: string): CacheEntry | null {
+  const read = readOwnFileSync(path.join(cacheDir, filename), { mode: 'any', maxBytes: MAX_ENTRY_BYTES });
+  return read.kind === 'ok' ? parseDiscoveryFileContent(read.bytes) : null;
 }
 
-/**
- * Prune external-models-v1-* cache entries to at most CACHE_PRUNE_KEEP
- * (3) entries, keeping the newest by embedded envelope timestamp.
- * Called after each successful live write. Best-effort, non-fatal.
- */
-async function pruneOldEntries(cacheDir: string): Promise<void> {
+function cacheEntries(cacheDir: string, prefix: string): string[] {
+  const dir = fs.opendirSync(cacheDir);
   try {
-    const entries = await fsAsync.readdir(cacheDir);
-    const candidates: Array<{ filename: string; timestamp: number }> = [];
+    const matches: string[] = [];
+    for (let index = 0; index <= MAX_CACHE_SCAN_ENTRIES; index++) {
+      const entry = dir.readSync();
+      if (entry === null) return matches;
+      if (index === MAX_CACHE_SCAN_ENTRIES) break;
+      if (entry.isFile() && entry.name.startsWith(prefix)) matches.push(entry.name);
+    }
+    return [];
+  } finally {
+    dir.closeSync();
+  }
+}
 
-    for (const entry of entries) {
-      if (!entry.startsWith(CACHE_KEY_PREFIX)) continue;
+function newestEntry<T>(cacheDir: string, spec: DiscoverySpec<T>, key?: string): CacheEntry | null {
+  if (key !== undefined) return readDiscoveryEntry(cacheDir, `${key}.json`);
+  let best: CacheEntry | null = null;
+  for (const filename of cacheEntries(cacheDir, spec.prefix)) {
+    if (!filename.endsWith('.json')) continue;
+    const entry = readDiscoveryEntry(cacheDir, filename);
+    if (entry !== null && (best === null || entry.timestamp > best.timestamp) && spec.parse(entry.data).ok) best = entry;
+  }
+  return best;
+}
 
-      // Reap orphaned atomic-write temp files (<key>.json.tmp.<pid>).
-      // These accumulate when the writer is interrupted between the tmp write
-      // and the rename (e.g., Ctrl-C during enable).
-      if (entry.includes('.json.tmp.')) {
-        try { await fsAsync.unlink(path.join(cacheDir, entry)); } catch { /* non-fatal */ }
-        continue;
-      }
+function isFresh(entry: CacheEntry): boolean {
+  return Date.now() - entry.timestamp < Math.min(Math.abs(entry.ttl), MAX_TTL_MS);
+}
 
-      if (!entry.endsWith('.json')) continue;
-
-      try {
-        const buf = await fsAsync.readFile(path.join(cacheDir, entry));
-        const parsed = parseDiscoveryFileContent(buf);
-        if (parsed !== null) {
-          candidates.push({ filename: entry, timestamp: parsed.timestamp });
-        }
-      } catch {
-        // Skip unreadable entries
+/** Keep at most three cache entries per catalog. */
+async function pruneOldEntries(cacheDir: string, prefix: string): Promise<void> {
+  try {
+    const candidates: { filename: string; timestamp: number }[] = [];
+    for (const filename of cacheEntries(cacheDir, prefix)) {
+      if (filename.includes('.json.tmp.')) {
+        await fsAsync.unlink(path.join(cacheDir, filename)).catch(() => undefined);
+      } else if (filename.endsWith('.json')) {
+        const entry = readDiscoveryEntry(cacheDir, filename);
+        if (entry !== null) candidates.push({ filename, timestamp: entry.timestamp });
       }
     }
-
-    if (candidates.length <= CACHE_PRUNE_KEEP) return;
-
-    // Sort newest-first; keep first CACHE_PRUNE_KEEP, delete the rest
     candidates.sort((a, b) => b.timestamp - a.timestamp);
-    for (let i = CACHE_PRUNE_KEEP; i < candidates.length; i++) {
-      try {
-        await fsAsync.unlink(path.join(cacheDir, candidates[i].filename));
-      } catch {
-        // Non-fatal — an entry that cannot be deleted is benign
-      }
+    for (const { filename } of candidates.slice(CACHE_PRUNE_KEEP)) {
+      await fsAsync.unlink(path.join(cacheDir, filename)).catch(() => undefined);
     }
   } catch {
-    // Pruning failure is non-fatal
+    // Discovery still succeeds if the cache cannot be pruned.
   }
 }
 
@@ -464,11 +481,13 @@ async function pruneOldEntries(cacheDir: string): Promise<void> {
  * invariant; discovery runs while the relay is up.
  * Non-fatal: a log-write failure must never surface to the caller.
  */
-async function appendToLog(logPath: string, msg: string): Promise<void> {
+export async function appendDiscoveryLog(logPath: string, msg: string): Promise<void> {
   try {
     const handle = await openProxyLog(logPath);
     try {
-      const line = `${msg}\n`;
+      // Remove control characters before you add the log line separator.
+      // eslint-disable-next-line no-control-regex
+      const line = `${msg.replace(/[\x00-\x1f\x7f]/g, ' ')}\n`;
       // Encode first, then slice bytes — slicing the JS string first would
       // slice UTF-16 code units before encoding, allowing up to ~4× the intended
       // byte cap for non-ASCII content.
@@ -584,196 +603,85 @@ function buildRealSpawnAndCollect(
   };
 }
 
-// ---------------------------------------------------------------------------
-// discoverExternalModels — the impure entry point
-// ---------------------------------------------------------------------------
-
-/**
- * Discover routable external models from the routing runtime.
- *
- * Algorithm:
- *  1. resolveProxyBin() — if Err, return { known: false } (no binary).
- *  2. Check fresh cache for the current version key.
- *  3. Collect stale-cache fallback (newest entry by embedded timestamp).
- *  4. Live spawn: `process.execPath [binPath, 'models', '--json']`.
- *  5. On success: write to cache, prune to CACHE_PRUNE_KEEP entries.
- *  6. On failure: return stale-cache if available, else { known: false }.
- *
- * Cache key: `external-models-v1-<validatedRuntimeVersion>`.
- * TTL: 24 h. Version is the real invalidator (registry ships in the package).
- * Raw validated stdout is cached; parseModelsJson runs on every read (no bypass).
- *
- * Failure behaviour:
- *  - spawn failure, timeout, overflow → log reason to proxy.log.
- *  - parse failure on live payload → log reason to proxy.log.
- *  - All failures degrade to stale-cache then { known: false } — never throw.
- *
- * cwd = os.tmpdir() (not devflow dir, which may not exist on
- * the cold --set path; also prevents legacy subswitch.config.json in cwd
- * from causing exit 1 in the routing runtime).
- *
- * AC-C7: resolveProxyBin() is called live every invocation, never proxy.json.binPath.
- * AC-C8: never throws or rejects.
- *
- * @param cacheDir  Absolute path to the discovery cache directory (caller-supplied).
- * @param logPath   Absolute path to proxy.log for failure logging (caller-supplied).
- * @param deps      Optional injectable seam for testing.
- */
-export async function discoverExternalModels(
-  cacheDir: string,
-  logPath: string,
-  deps?: ModelDiscoveryDeps,
-): Promise<ExternalModelCatalog> {
+async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPath: string,
+  deps?: ModelDiscoveryDeps): Promise<ModelCatalog<T>> {
   try {
-    return await _discoverInternal(cacheDir, logPath, deps);
-  } catch {
-    // Catch-all: discoverExternalModels MUST NOT throw.
-    return { known: false };
-  }
-}
+    // Resolve the installed binary live, never from the saved proxy state.
+    const bin = await (deps?.resolveProxyBin ?? resolveProxyBin)();
+    if (!bin.ok) return { known: false };
+    const { binPath, version } = bin.value;
+    if (deps?.requiredVersion !== undefined && version !== deps.requiredVersion) return { known: false };
+    const key = cacheKey(spec, version);
+    const current = key === undefined ? null : readDiscoveryEntry(cacheDir, `${key}.json`);
+    if (current !== null && isFresh(current)) {
+      const parsed = spec.parse(current.data);
+      if (parsed.ok) return { known: true, ...parsed.value, source: 'cache' };
+    }
 
-async function _discoverInternal(
-  cacheDir: string,
-  logPath: string,
-  deps?: ModelDiscoveryDeps,
-): Promise<ExternalModelCatalog> {
-  // AC-C7: call resolveProxyBin() live (never proxy.json.binPath)
-  const resolveFn = deps?.resolveProxyBin ?? resolveProxyBin;
-  const binResult = await resolveFn();
-  if (!binResult.ok) return { known: false };
-
-  const { binPath, version } = binResult.value;
-  const currentKey = version != null ? `${CACHE_KEY_PREFIX}${version}` : null;
-
-  // --- Fresh cache check ---
-  if (currentKey !== null) {
-    const fresh = readCache(cacheDir, currentKey, validateCachedString);
-    if (fresh !== null) {
-      const parsed = parseModelsJson(fresh);
+    // D-EFR-6: The registry must not include user config. Keep the explicit config path unset.
+    const env = { ...scrubChildEnv(), NO_COLOR: '1', XDG_CONFIG_HOME: cacheDir };
+    const spawn = deps?.spawnAndCollect ?? buildRealSpawnAndCollect(logPath);
+    const result = await spawn({ execPath: process.execPath, binPath, argv: spec.argv, env, cwd: os.tmpdir() })
+      .catch(() => ({ exitCode: -1, stdout: '', timedOut: false }));
+    if (result.exitCode === 0 && !result.timedOut && result.stdout.length > 0) {
+      const parsed = spec.parse(result.stdout);
       if (parsed.ok) {
-        return { known: true, ...parsed.value, source: 'cache' };
+        if (key !== undefined) {
+          await writeCache(cacheDir, key, result.stdout, CACHE_TTL_MS);
+          await pruneOldEntries(cacheDir, spec.prefix);
+        }
+        return { known: true, ...parsed.value, source: 'live' };
       }
+      await appendDiscoveryLog(logPath, `[model-discovery] parse failed: ${parsed.error}`);
+    } else {
+      const reason = result.timedOut ? 'spawn timed out' : `spawn exited ${result.exitCode}`;
+      await appendDiscoveryLog(logPath, `[model-discovery] ${reason}`);
     }
-  }
 
-  // --- Stale-cache fallback — started concurrently with spawn, awaited only on failure ---
-  // Happy path returns before the await below; running the lookup concurrently
-  // with the spawn means the failure path incurs no extra latency (findStaleFallback
-  // completes during the spawn's SPAWN_TIMEOUT_MS window).
-  const staleRawP = findStaleFallback(cacheDir, currentKey);
-
-  // --- Live spawn ---
-  // @D-EFR-6 Discovery reads the runtime's built-in registry, never a user config.
-  //   Since 0.5.0 every implicit config load merges the runtime's user-level file
-  //   ($XDG_CONFIG_HOME/subswitch/config.json, else ~/.config/subswitch/config.json)
-  //   under the cwd project file. Devflow's relay never sees that file — it is always
-  //   started with an explicit SUBSWITCH_CONFIG, which bypasses the merge — so a user
-  //   alias leaking into discovery would be offered in the picker yet never routed,
-  //   and a malformed file would fail every live discovery. The cache key also
-  //   assumes the catalog depends on the runtime version alone. Pointing
-  //   XDG_CONFIG_HOME at devflow's own cache directory, which never holds a
-  //   `subswitch/config.json`, makes the lookup a clean ENOENT. SUBSWITCH_CONFIG
-  //   stays unset (T2): an explicit path that is missing is a hard error.
-  const env: NodeJS.ProcessEnv = { ...scrubChildEnv(), NO_COLOR: '1', XDG_CONFIG_HOME: cacheDir };
-  const spawnFn = deps?.spawnAndCollect ?? buildRealSpawnAndCollect(logPath);
-
-  let spawnResult: { exitCode: number; stdout: string; timedOut: boolean };
-  try {
-    spawnResult = await spawnFn({
-      execPath: process.execPath,
-      binPath,
-      argv: DISCOVERY_ARGV,
-      env,
-      cwd: os.tmpdir(),
-    });
+    const stale = spec.allowOtherVersions && deps?.requiredVersion === undefined ? newestEntry(cacheDir, spec) : current;
+    if (stale !== null) {
+      const parsed = spec.parse(stale.data);
+      if (parsed.ok) return { known: true, ...parsed.value, source: 'stale-cache' };
+    }
   } catch {
-    spawnResult = { exitCode: -1, stdout: '', timedOut: false };
+    // A failed catalog read must not block agent setup or refresh.
   }
-
-  // --- Handle live result ---
-  if (spawnResult.exitCode === 0 && spawnResult.stdout.length > 0) {
-    const parsed = parseModelsJson(spawnResult.stdout);
-    if (parsed.ok) {
-      // Success — write to cache and prune
-      if (currentKey !== null) {
-        await writeCache(cacheDir, currentKey, spawnResult.stdout, CACHE_TTL_MS);
-        await pruneOldEntries(cacheDir);
-      }
-      return { known: true, ...parsed.value, source: 'live' };
-    }
-    // Parse failed even though spawn succeeded.
-    // Strip control characters from untrusted runtime output before embedding
-    // in the log line to prevent log-line injection (LOG_WRITE_CAP bounds total
-    // length but not embedded newlines).
-    // eslint-disable-next-line no-control-regex
-    const safeError = parsed.error.replace(/[\x00-\x1f\x7f]/g, ' ');
-    await appendToLog(logPath, `[model-discovery] parse failed: ${safeError}`);
-  } else {
-    const reason = spawnResult.timedOut
-      ? 'spawn timed out'
-      : `spawn exited ${spawnResult.exitCode}`;
-    await appendToLog(logPath, `[model-discovery] ${reason}`);
-  }
-
-  // --- Stale-cache fallback (only reached on failure path) ---
-  const staleRaw = await staleRawP;
-  if (staleRaw !== null) {
-    const parsed = parseModelsJson(staleRaw);
-    if (parsed.ok) {
-      return { known: true, ...parsed.value, source: 'stale-cache' };
-    }
-  }
-
   return { known: false };
 }
 
-// ---------------------------------------------------------------------------
-// getExternalModelsCached — cache-only query, no spawn
-// ---------------------------------------------------------------------------
+function cacheKey<T>(spec: DiscoverySpec<T>, version: string | undefined): string | undefined {
+  return version !== undefined && RUNTIME_VERSION_RE.test(version) ? `${spec.prefix}${version}` : undefined;
+}
 
-/**
- * Return the most recently cached model catalog without spawning the runtime.
- *
- * Used by the --set path in agents.ts which runs regardless of proxy state and
- * must not trigger a live fetch. Returns the newest valid entry across all
- * external-models-v1-* keys regardless of TTL (stale is acceptable here —
- * the TUI will surface staleness via the dormancy indicator).
- *
- * Synchronous — suitable for startup paths that must not go async.
- * Returns { known: false } when no valid cache entry exists.
- */
-export function getExternalModelsCached(cacheDir: string): ExternalModelCatalog {
-  let best: { raw: string; timestamp: number; ttl: number } | null = null;
+function cachedModels<T>(spec: DiscoverySpec<T>, cacheDir: string, version?: string): ModelCatalog<T> {
   try {
-    const entries = fs.opendirSync(cacheDir);
-    try {
-      for (let index = 0; index <= MAX_CACHE_SCAN_ENTRIES; index++) {
-        const entry = entries.readSync();
-        if (entry === null) break;
-        if (index === MAX_CACHE_SCAN_ENTRIES) return { known: false };
-        if (!entry.isFile() || !entry.name.startsWith(CACHE_KEY_PREFIX) || !entry.name.endsWith('.json')) continue;
-        const read = readOwnFileSync(path.join(cacheDir, entry.name), { mode: 'any', maxBytes: MAX_ENTRY_BYTES });
-        if (read.kind !== 'ok') continue;
-        const result = parseDiscoveryFileContent(read.bytes);
-        if (result !== null && (best === null || result.timestamp > best.timestamp)) {
-          best = { raw: result.data, timestamp: result.timestamp, ttl: result.ttl };
-        }
-      }
-    } finally {
-      entries.closeSync();
+    const key = cacheKey(spec, version);
+    if (key === undefined && version !== undefined) return { known: false };
+    const entry = newestEntry(cacheDir, spec, key);
+    if (entry !== null) {
+      const parsed = spec.parse(entry.data);
+      if (parsed.ok) return { known: true, ...parsed.value, source: isFresh(entry) ? 'cache' : 'stale-cache' };
     }
   } catch {
-    return { known: false };
+    // An unreadable cache is unknown.
   }
+  return { known: false };
+}
 
-  if (best === null) return { known: false };
+export function discoverExternalModels(cacheDir: string, logPath: string, deps?: ModelDiscoveryDeps): Promise<ExternalModelCatalog> {
+  return discoverModels(EXTERNAL_SPEC, cacheDir, logPath, deps);
+}
 
-  const parsed = parseModelsJson(best.raw);
-  if (!parsed.ok) return { known: false };
+export function discoverClaudeModels(cacheDir: string, logPath: string, deps?: ModelDiscoveryDeps): Promise<ClaudeModelsCatalog> {
+  return discoverModels(CLAUDE_SPEC, cacheDir, logPath, deps);
+}
 
-  const age = Date.now() - best.timestamp;
-  const ttlClamped = Math.min(Math.abs(best.ttl), MAX_TTL_MS);
-  const source: 'cache' | 'stale-cache' = age < ttlClamped ? 'cache' : 'stale-cache';
+/** Read the latest external catalog without a process or a version check. */
+export function getExternalModelsCached(cacheDir: string, version?: string): ExternalModelCatalog {
+  return cachedModels(EXTERNAL_SPEC, cacheDir, version);
+}
 
-  return { known: true, ...parsed.value, source };
+/** D-CLAUDE-CATALOG: Refresh can require an exact version. Cache-only callers need no binary. */
+export function getClaudeModelsCached(cacheDir: string, version?: string): ClaudeModelsCatalog {
+  return cachedModels(CLAUDE_SPEC, cacheDir, version);
 }

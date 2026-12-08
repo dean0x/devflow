@@ -28,6 +28,7 @@ import {
   resolveEffective,
   countExternalMappedAgents,
   readInstalledAgentNames,
+  readInstalledFallbackSources,
   reapplyAgentMapping,
   revertExternalAgents,
   loadShippedAgentDefaults,
@@ -119,6 +120,64 @@ describe('readAgentMapping', () => {
       expect(result.value.agents['code']).toEqual({ model: 'gpt-5.6-sol' });
       expect(result.value.agents['review']).toEqual({ model: 'opus', effort: 'high' });
     }
+  });
+
+  it('reads a mapping through a symbolic link', async () => {
+    const mapping = { version: 1, agents: { review: { model: 'opus' } } };
+    const target = path.join(dir, 'mapping.json');
+    await fs.writeFile(target, JSON.stringify(mapping));
+    await fs.symlink(target, path.join(dir, 'agent-models.json'));
+
+    expect(await readAgentMapping(dir)).toEqual({ ok: true, value: mapping });
+  });
+
+  it('round trips the primary, ordered fallbacks and triggers without a derived name', async () => {
+    const data = { version: 1, agents: { code: {
+      model: 'claude-opus-4-7', effort: 'high', fallback: ['kimi-k2', 'sol'], triggers: ['limit', 'server_error'],
+    } } } as const;
+    const file = path.join(dir, 'agent-models.json');
+    await fs.writeFile(file, JSON.stringify(data));
+    const read = await readAgentMapping(dir);
+    expect(read).toEqual({ ok: true, value: data });
+    if (!read.ok) return;
+    expect(await saveAgentMapping(dir, read.value)).toMatchObject({ ok: true });
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual(data);
+    // A version 1 reader that only understands model and effort still sees the primary.
+    const legacy: { version: 1; agents: Record<string, { model: string; effort: string }> } = JSON.parse(await fs.readFile(file, 'utf8'));
+    const { model, effort } = legacy.agents.code;
+    expect(resolveEffective('code', { version: legacy.version, agents: { code: { model, effort: effort === 'high' ? effort : undefined } } },
+      {}, false)).toEqual({ model: 'claude-opus-4-7', effort: 'high' });
+  });
+
+  it.each([
+    [{ fallback: ['sol', 'sol'], triggers: ['limit'] }, {}],
+    [{ fallback: ['codex:sol'] }, {}],
+    [{ fallback: Array(4).fill('sol') }, {}],
+    [{ fallback: ['sol,other'] }, {}],
+    [{ fallback: [' sol'] }, {}],
+    [{ fallback: ['sol', 1] }, {}],
+    [{ fallback: 'sol' }, {}],
+    [{ triggers: ['limit'] }, {}],
+    [{ fallback: ['sol'], triggers: ['overload'] }, { fallback: ['sol'] }],
+    [{ fallback: ['sol'], triggers: ['limit', 'limit'] }, { fallback: ['sol'] }],
+  ])('drops invalid fallback fields with a warning: %j', async (invalid, kept) => {
+    const warnings: string[] = [];
+    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ agents: { code: { model: 'opus', ...invalid } } }));
+    const read = await readAgentMapping(dir, { onWarning: warning => warnings.push(warning) });
+    expect(read).toEqual({ ok: true, value: { version: 1, agents: { code: { model: 'opus', ...kept } } } });
+    expect(warnings).not.toHaveLength(0);
+    expect(warnings[0]).toContain('code');
+  });
+
+  it('drops fallback fields for the memory worker and keeps the effort', async () => {
+    const warnings: string[] = [];
+    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({
+      agents: { memory: { effort: 'low', fallback: ['sol'], triggers: ['limit'] } },
+    }));
+    expect(await readAgentMapping(dir, { onWarning: warning => warnings.push(warning) })).toEqual({
+      ok: true, value: { version: 1, agents: { memory: { effort: 'low' } } },
+    });
+    expect(warnings).toEqual([expect.stringContaining('memory')]);
   });
 
   it('keeps a qualified agent model and warns when the same name is used for memory', async () => {
@@ -554,6 +613,23 @@ describe('reapplyAgentMapping', async () => {
   const cursorModel = 'cursor:composer-2.5';
   const routed = () => codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, `model: ${cursorModel}`);
 
+  it.each([['confirmed', true, true], ['unconfirmed', true, false], ['proxy off', false, true]] as const)
+    ('writes the correct model for a %s fallback and keeps its effort', async (_case, enabled, confirmed) => {
+      const primary = 'claude-opus-4-7';
+      const named = 'devflow-opus-4-7-12345678';
+      await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), JSON.stringify({ enabled }));
+      await fs.writeFile(codeFile(), codeShippedFrontmatter);
+      await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model: primary, fallback: ['sol'], effort: 'high' } } });
+      const options = { ...reapplyOpts(), agentGate: () => 'keep' as const,
+        namedSources: new Map(confirmed ? [['code', named]] : []) };
+      const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle => reapplyAgentMappingLocked(handle, options));
+      expect(result).toMatchObject({ ok: true, value: { updatedModel: ['code'] } });
+      const content = await fs.readFile(codeFile(), 'utf8');
+      expect(content).toContain(`model: ${enabled && confirmed ? named : primary}\n`);
+      expect(content).toContain('effort: high\n');
+      expect(await fs.readFile(savedFile(), 'utf8')).not.toContain(named);
+    });
+
   it('rereads the disabled flag instead of restoring a saved model from stale caller state', async () => {
     await seedCursor('signed_in');
     await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":false}');
@@ -927,6 +1003,30 @@ describe('readInstalledAgentNames', () => {
     await fs.writeFile(filePath, 'I am a file', 'utf-8');
     const result = await readInstalledAgentNames(filePath);
     expect(result.size).toBe(0);
+  });
+
+  it.each(['---\nmodel: "devflow-old"\n---\n', '---\nmodel: devflow-old\n'])('protects retired slots when the installed model is uncertain', async content => {
+    const sources = new Set(['devflow-old']);
+    await fs.writeFile(path.join(tmpInstall, 'custom.md'), content);
+    expect(readInstalledFallbackSources(tmpInstall, sources)).toEqual(sources);
+  });
+
+  it('protects every fallback source when the install path is a file', async () => {
+    const sources = ['devflow-one', 'devflow-two'];
+    const filePath = path.join(tmpInstall, 'not-a-dir');
+    await fs.writeFile(filePath, 'I am a file', 'utf-8');
+
+    expect(readInstalledFallbackSources(filePath, new Set(sources))).toEqual(new Set(sources));
+  });
+
+  it('protects every fallback source when the install directory has 1025 unrelated entries', async () => {
+    const sources = ['devflow-one', 'devflow-two'];
+    expect(readInstalledFallbackSources(tmpInstall, new Set(sources))).toEqual(new Set());
+    for (let index = 0; index < 1025; index++) {
+      await fs.writeFile(path.join(tmpInstall, `${index}.txt`), '');
+    }
+
+    expect(readInstalledFallbackSources(tmpInstall, new Set(sources))).toEqual(new Set(sources));
   });
 
   it('returns names of .md files in a valid directory', async () => {

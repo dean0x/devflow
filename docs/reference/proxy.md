@@ -28,12 +28,13 @@ Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. Th
 | `--off` | Keep the provider out of the picker. With routing on, restore shipped agent models for that provider and keep saved choices. |
 | `--auto` | Clear the saved mode. Use sign-in evidence for future additions. Keep any existing block. |
 
-For Kimi, Gemini, and Cursor, `--off` also removes the provider block when the proxy is on.
-If a supported relay uses that file, it stops new requests to that provider at the next accepted reload.
-Requests in progress keep their current config. If the relay is old, restart it to apply the removal.
-The command cannot always confirm that the relay uses that file. Enable applies a saved off mode before it starts the relay.
-Refresh does not remove a block that you add by hand after `--off`.
-Codex has no block to remove. Its `--off` changes Devflow agent choices, not the relay's Codex route.
+When the proxy is on, `--off` removes the Kimi, Gemini, or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it stops new requests to that provider at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal.
+
+Codex has no block to remove. Its `--off` changes Devflow agent choices and retires matching Devflow rules, but it does not remove the relay's Codex route. Devflow keeps saved agent choices and reports the number of rules it turned off, if any.
+
+If an enabled user rule uses that provider, `--off` exits with code 1 before it changes the mode or config. Remove or disable that rule. Then run the command again. If enable finds a saved off mode and an enabled user rule that needs the block, it keeps the block and warns. It still retires matching Devflow rules.
+
+The command cannot always confirm that the relay uses the new config. Enable applies a saved off mode before it starts the relay. A refresh does not remove a block that you add by hand after `--off`. The saved off mode still prevents a Devflow fallback to that provider.
 
 Each route sends data to its vendor:
 
@@ -68,13 +69,11 @@ Devflow sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_
 
 ### Routing config updates
 
-A supported refresh can add Kimi, Gemini, or Cursor blocks and update `authFallbacks` and `hints.notEnabled`. It does not change existing provider blocks.
-Only an `--off` action or enable with a saved off mode removes a Kimi, Gemini, or Cursor block.
-The refresh does not write settings that need a relay restart.
-Only the full setup in enable or init can write the routing port. The provider commands do not restart the relay.
+A supported refresh can add Kimi, Gemini, or Cursor blocks and update `authFallbacks`, `hints.notEnabled`, and Devflow keys in `modelRedirects`. It does not change existing provider blocks. Only `--off` or enable with a saved off mode can remove a block. Only the full setup in enable or init can write the routing port.
 
-Devflow checks a proposed config before it replaces the live file. It adds the setup hint only if the file has none.
-Devflow replaces or removes a fallback value only if it still matches the value Devflow recorded. It keeps user changes and entries it does not own.
+Devflow checks a proposed config before it replaces the live file. It adds the setup hint only if the file has none. It replaces or removes an `authFallbacks` value only if it still matches the value Devflow recorded.
+
+Enable and init keep user rules in `modelRedirects` and retire Devflow rules. The next supported refresh can enable valid rules. If a config check fails with a config error, enable can check one repair that changes only Devflow rules. A refresh with enabled Devflow rules can also try this repair. If the repair passes, agents use their Claude primary until a later refresh. Devflow does not change user rules to fix an error.
 
 The relay checks the config when a request arrives, at most once per second. An idle relay checks on its next request.
 An accepted reload applies to new requests. Requests in progress keep the config they received at the start.
@@ -107,6 +106,38 @@ With a supported relay, a request falls back to the Claude model in its `authFal
 The same rule applies if the sign-in has expired and cannot renew, or if the provider rejects it on the last attempt (401).
 If the model has no fallback entry, the relay returns the error.
 A 403 does not indicate a sign-in failure. The relay returns the same error and does not fall back.
+
+### Named fallback rules
+
+A named rule starts with a Claude primary and can send the full request to Codex or Kimi. A target needs `on` or `auto` mode. Kimi also needs its provider block. The relay skips a signed-out target. If no fallback can answer, the agent gets the Claude error. The default trigger is `limit`.
+
+After a clear, reset, or change to the rule inputs, the refresh retires the old rule with `enabled: false`. The old name then sends requests only to Claude. This lets sessions that still use that name continue. A retired rule uses one of the 16 slots that Devflow and user rules share. To free a slot, Devflow can delete a retired rule that no installed agent file names.
+
+`devflow proxy --status` counts agents with a saved fallback, Devflow rules, and user rules. It lists user rules for main-session names. It can give user rule errors that it finds in the file. It does not run a routing check.
+
+| Devflow fallback rules | Meaning |
+|---|---|
+| `live` | A verified listener reports the same enabled Devflow rule names and Claude model IDs as the routing file. |
+| `awaiting reload` | A verified listener reports a different set of enabled Devflow rules or Claude model IDs. |
+| `not confirmed` | Devflow cannot confirm a supported listener or compare its rule state with the file. |
+
+#### Add a user rule by hand
+
+Devflow has no CLI option to set a main-session rule. To add a fallback for the `sonnet` session model, add this `sonnet` entry to `modelRedirects` in `~/.devflow/proxy-routing.json`. Keep your other config entries.
+
+```json
+{
+  "modelRedirects": {
+    "sonnet": {
+      "primary": "anthropic",
+      "fallbacks": [{ "target": "codex:sol" }],
+      "triggers": ["limit"]
+    }
+  }
+}
+```
+
+The target in the file needs a provider prefix. In contrast, `devflow agents --set` takes bare fallback names. For a user rule, the provider block must exist if the provider needs one. Do not use `devflow-` at the start of a user rule name. Devflow owns those keys and replaces user entries with that prefix. Full uninstall deletes `proxy-routing.json` and all its user rules. Save a copy first if you want to keep them.
 
 ### Provider sign-in status
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Named agent fallbacks** ([#825](https://github.com/dean0x/devflow/issues/825)). Use `devflow agents --set` with `--fallback` to give a Claude agent up to three Codex or Kimi fallback models. Use `--triggers` to set when the agent can use them. Check saved choices with `devflow agents --list`. Check rule activation with `devflow proxy --status`.
 - **Provider modes** ([#833](https://github.com/dean0x/devflow/issues/833)). Use `devflow proxy --provider <id>` to see the mode and sign-in state. Use `--on`, `--off`, or `--auto` to select a mode. `devflow proxy --status` and the HUD show cached sign-in states. Run `devflow proxy --refresh-state` for a fresh check with a supported relay. A session notice gives the effect of a provider change and a command to act on it.
 
 ### Changed

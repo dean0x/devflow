@@ -2,23 +2,27 @@ import { randomBytes } from 'node:crypto';
 import { rmSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, reapplyAgentMappingLocked,
-  type AgentMappingFile } from './agent-models.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInstalledFallbackSources,
+  reapplyAgentMappingLocked, type AgentMappingFile } from './agent-models.js';
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
-import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
-import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode, normalizeEvidence, type LiveRelayClass,
+import { deriveFallbackRules, displayRuleSource, FALLBACK_SOURCE_PREFIX, gateNamedSources, parseLiveRedirectSources,
+  retireOwnedRedirects } from './fallback-rules.js';
+import { discoverClaudeModels, discoverExternalModels, getClaudeModelsCached, getExternalModelsCached,
+  providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
+import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode, normalizeEvidence,
   type FrontmatterGate, type NoticeItem } from './provider-fallback.js';
 import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState, writeProviderState,
   type ProviderNotice, type ProviderState, type ProviderStatePublication } from './provider-state-file.js';
 import { logProxyDiagnostic } from './proxy-log.js';
 import { OVERRIDE_FILE, readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
-  readProxyState, readRoutingBase, resolveProxyBin, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
+  readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
-import { verifyRelayIdentity } from './relay-identity.js';
+import { verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
 import { HINT_NOT_ENABLED, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
@@ -42,7 +46,9 @@ export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly doctorResult?: DoctorResult;
   /** The live config that enable supplied to its doctor. */
   readonly doctorBase?: OwnFileRead;
+  readonly routingRepaired?: boolean;
   readonly context?: 'refresh' | 'explicit';
+  readonly warmExternalCatalog?: boolean;
   readonly explicitOff?: Exclude<RoutingProviderId, 'together'>;
   readonly stageChange?: typeof writeRoutingConfigHot;
   readonly onEffects?: (effects: ProviderRefreshEffects) => void;
@@ -50,8 +56,12 @@ export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
 export interface ProviderRefreshDeps {
   readonly resolveBin?: typeof resolveProxyBin;
   readonly runDoctor?: typeof runDoctorJson;
-  readonly verifyIdentity?: typeof verifyRelayIdentity;
+  readonly verifyIdentity?: (port: number, budgetMs?: number) => Promise<Listener>;
   readonly readCatalog?: typeof getExternalModelsCached;
+  readonly readClaudeCatalog?: typeof getClaudeModelsCached;
+  readonly discoverCatalog?: typeof discoverExternalModels;
+  readonly discoverClaudeCatalog?: typeof discoverClaudeModels;
+  readonly healthClock?: HealthClock;
   readonly agentSourceDirs?: AgentSourceDirs;
   readonly log?: typeof logProxyDiagnostic;
 }
@@ -69,21 +79,63 @@ export async function refreshProviderState(devflowDir: string, opts: ProviderRef
   return 'failed';
 }
 
-function makeCheck(handle: ProxyUpdateLock, deps: ProviderRefreshDeps): Check {
+function makeCheck(handle: ProxyUpdateLock, deps: ProviderRefreshDeps) {
   // Resolve lazily: enable can supply its live result and need no candidate.
   let runtime: ReturnType<typeof resolveProxyBin> | undefined;
-  return async configPath => {
-    runtime ??= (deps.resolveBin ?? resolveProxyBin)();
-    const resolved = await runtime;
+  const resolveBin = () => runtime ??= (deps.resolveBin ?? resolveProxyBin)();
+  const check: Check = async configPath => {
+    const resolved = await resolveBin();
     if (!resolved.ok) return { ok: false, error: 'spawn-failed' };
     return (deps.runDoctor ?? runDoctorJson)(handle, { binPath: resolved.value.binPath, configPath, devflowDir: handle.devflowDir });
   };
+  return { check, resolveBin };
 }
 
-async function relayClass(port: number, verify: typeof verifyRelayIdentity): Promise<LiveRelayClass> {
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return 'unreadable';
-  const listener = await verify(port);
-  return listener.ok ? listener.value.relayClass : listener.error;
+type Listener = { readonly ok: true; readonly value: RelayIdentity } | { readonly ok: false; readonly error: RelayIdentityError };
+type Identify = (budgetMs?: number) => Promise<Listener>;
+type HealthClock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> };
+const healthClock: HealthClock = { now: () => performance.now(), sleep: ms => delay(ms) };
+const HEALTH_CHECKS = 10;
+const HEALTH_INTERVAL_MS = 150;
+const HEALTH_POLL_MS = HEALTH_CHECKS * HEALTH_INTERVAL_MS;
+const HEALTH_READ_MS = 2_000;
+const noSources: ReadonlyMap<string, string> = new Map();
+const noRules = {};
+
+type Routing = Extract<ReturnType<typeof inspectRoutingBase>, { ok: true }>['value'];
+
+function object(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function ownedRules(redirects: unknown): Readonly<Record<string, unknown>> {
+  return object(redirects) ? Object.fromEntries(Object.entries(redirects).filter(([key]) => key.startsWith(FALLBACK_SOURCE_PREFIX))) : noRules;
+}
+
+export function sameRoutingListener(initial: Listener, current: Listener): boolean {
+  if (!initial.ok) return !current.ok && initial.error === current.error;
+  return current.ok && initial.value.relayClass === current.value.relayClass &&
+    initial.value.version === current.value.version && initial.value.nonce === current.value.nonce;
+}
+
+/** D-FALLBACK-LIVE-GATE: One bounded poll after a rule edit. Stop if the listener changes. */
+async function confirmNamedSources(identify: Identify, initial: Listener, agentSources: ReadonlyMap<string, string>,
+  committedRules: Readonly<Record<string, unknown>>, changed: boolean, clock: HealthClock,
+): Promise<ReadonlyMap<string, string>> {
+  if (!initial.ok || initial.value.relayClass !== 'capable' || initial.value.nonce === undefined || agentSources.size === 0) return noSources;
+  const deadline = clock.now() + (changed ? HEALTH_POLL_MS : HEALTH_READ_MS);
+  const checks = changed ? HEALTH_CHECKS : 1;
+  for (let i = 0; i < checks; i++) {
+    const budget = Math.ceil(deadline - clock.now());
+    if (budget <= 0) break;
+    const current = await identify(budget);
+    if (!current.ok || !sameRoutingListener(initial, current) || clock.now() >= deadline) break;
+    const named = gateNamedSources({ agentSources, committedRules, relayClass: current.value.relayClass,
+      live: parseLiveRedirectSources(current.value.health) });
+    if (!changed || named.size === agentSources.size) return named;
+    if (i + 1 < checks) await clock.sleep(Math.min(HEALTH_INTERVAL_MS, Math.max(0, deadline - clock.now())));
+  }
+  return noSources;
 }
 
 async function publish(
@@ -97,35 +149,36 @@ async function publish(
 
 function pendingState(
   prior: ProviderState | null, routing: ReadonlySet<RoutingProviderId>, override: OverrideRead,
-  preserveNotice: boolean,
+  preserveNotice: boolean, ruleRepairRejected = false,
 ): ProviderStatePublication {
   const active = (id: RoutingProviderId) => routing.has(id) && decideMode(id, override).mode !== 'off';
   return { schema: 1, resultAt: prior?.resultAt ?? null, checkStatus: 'pending', pendingSince: Date.now(),
     providers: prior?.providers.map(row => ({ ...row, active: active(row.id) })) ?? [],
-    notice: preserveNotice ? prior?.notice ?? null : null };
+    notice: preserveNotice ? prior?.notice ?? null : null, ...(ruleRepairRejected ? { ruleRepairRejected: true } : {}),
+    ...(prior?.ruleChangesSkipped ? { ruleChangesSkipped: true } : {}) };
 }
 
 type CommitOutcome =
-  | { kind: 'committed'; result: DoctorResult }
+  | { kind: 'committed'; result: DoctorResult; base: OwnFileRead }
   | { kind: 'unchanged' }
-  | { kind: 'failed'; fresh: OwnFileRead; pending: boolean };
+  | { kind: 'failed'; fresh: OwnFileRead; pending: boolean; candidateConfigError: boolean };
 
 /** @D-REFRESH-COMMIT Release only old values before the edit. Claim only after the live rename. */
 async function deliverChange(
-  handle: ProxyUpdateLock, base: OwnFileRead, addBlocks: HotChange['addBlocks'], plan: FallbackPlan, owned: OwnedRead,
+  handle: ProxyUpdateLock, base: OwnFileRead, change: HotChange, plan: FallbackPlan, owned: OwnedRead,
   check: Check, recheck: () => Promise<boolean>, log: Diagnostic, stage: typeof writeRoutingConfigHot,
 ): Promise<CommitOutcome> {
   const released = await releaseOwned(handle, plan.release);
-  const fail = async (reason: string, pending = false): Promise<CommitOutcome> => {
+  const fail = async (reason: string, pending = false, candidateConfigError = false): Promise<CommitOutcome> => {
     const fresh = readRoutingBase(handle.devflowDir);
     const routing = inspectRoutingBase(fresh);
     const restored = released.ok && plan.release.length > 0 && owned.kind === 'valid' && routing.ok
       ? await restoreAfterFailure(handle, plan.release, owned.map, routing.value.authFallbacks) : null;
     await log(`Cannot update the routing config: ${reason}.${restored?.ok === false ? ` Cannot restore ownership: ${restored.error}.` : ''}`);
-    return { kind: 'failed', fresh, pending: pending || !routing.ok || !sameRoutingEntry(base, fresh) };
+    return { kind: 'failed', fresh, pending: pending || restored?.ok === false || !routing.ok || !sameRoutingEntry(base, fresh), candidateConfigError };
   };
   if (!released.ok) return fail(released.error);
-  const staged = await stage(handle, { addBlocks, authFallbacks: plan.next, hints: { notEnabled: HINT_NOT_ENABLED } }, base);
+  const staged = await stage(handle, change, base);
   if (!staged.ok) return fail(staged.error);
   if (staged.value.kind === 'unchanged') return staged.value;
 
@@ -134,14 +187,79 @@ async function deliverChange(
   if (!checked.ok || !checked.value.versionOk) {
     const discarded = await discardCandidate(candidate);
     const reason = checked.ok ? 'candidate version' : checked.error;
-    const unavailable = !checked.ok && checked.error !== 'invalid-json' && checked.error !== 'exit-failed';
-    return fail(discarded.ok ? reason : `${reason}; cannot discard candidate`, unavailable);
+    const unavailable = !checked.ok && checked.error !== 'invalid-json' && checked.error !== 'exit-failed' && checked.error !== 'config-error';
+    return fail(discarded.ok ? reason : `${reason}; cannot discard candidate`, unavailable || !discarded.ok,
+      !checked.ok && checked.error === 'config-error');
   }
   const committed = await commitCandidate(handle, candidate, base, recheck);
   if (!committed.ok) return fail(committed.error);
   const claimed = await claimOwned(handle, plan.claim);
   if (!claimed.ok) await log(`Cannot record committed routing values: ${claimed.error}.`);
-  return { kind: 'committed', result: checked.value };
+  return { kind: 'committed', result: checked.value, base: routingCandidateEntry(candidate) };
+}
+
+export function hasOwnedRoutingRules(base: OwnFileRead): boolean {
+  const routing = inspectRoutingBase(base);
+  return routing.ok && Object.keys(ownedRules(routing.value.modelRedirects)).length > 0;
+}
+
+/** D-FALLBACK-REFRESH: Recheck retired slots after the candidate check. Never remove a name still in use. */
+function guardRuleRemoval(existing: Readonly<Record<string, unknown>>, next: HotChange['devflowRedirects'],
+  claudeDir: string | undefined, recheck: () => Promise<boolean>, log: Diagnostic,
+  demote?: () => Promise<void>,
+): () => Promise<boolean> {
+  const removed = new Set(next === undefined ? [] : Object.keys(existing).filter(name => !Object.hasOwn(next, name)));
+  if (removed.size === 0) return recheck;
+  return async () => {
+    if (claudeDir === undefined || !await recheck()) return false;
+    const installDir = join(claudeDir, 'agents', 'devflow');
+    let uncertain: string | undefined;
+    const safeToRemove = () => {
+      uncertain = undefined;
+      return readInstalledFallbackSources(installDir, removed, entry => {
+        uncertain = entry === undefined ? 'the installed agent folder' : `agent file ${displayRuleSource(entry.slice(0, 80))}`;
+      }).size === 0;
+    };
+    if (safeToRemove()) return true;
+    if (demote !== undefined) {
+      await demote();
+      if (!await recheck()) return false;
+      if (safeToRemove()) return true;
+    }
+    if (uncertain !== undefined) await log(`Kept fallback rules because Devflow could not check ${uncertain}.`);
+    return false;
+  };
+}
+
+/** D-FALLBACK-REFRESH: Check one retirement-only candidate. Never infer sign-in from exit 2. */
+export async function repairOwnedRouting(handle: ProxyUpdateLock, opts: {
+  readonly base: OwnFileRead;
+  readonly check: Check;
+  readonly recheck: () => Promise<boolean>;
+  readonly claudeDir: string | undefined;
+  readonly demote: () => Promise<void>;
+  readonly resolveBin: typeof resolveProxyBin;
+  readonly log: Diagnostic;
+}, deps: Pick<ProviderRefreshDeps, 'readClaudeCatalog' | 'discoverClaudeCatalog'> = {}): Promise<CommitOutcome> {
+  const { base, check, recheck, resolveBin, log } = opts;
+  const routing = inspectRoutingBase(base);
+  if (!routing.ok || !object(routing.value.modelRedirects) ||
+      Object.keys(ownedRules(routing.value.modelRedirects)).length === 0 ||
+      !sameRoutingEntry(base, readRoutingBase(handle.devflowDir))) return { kind: 'unchanged' };
+
+  const runtime = await resolveBin();
+  const version = runtime.ok ? runtime.value.version : undefined;
+  const cacheDir = modelCacheDir(handle.devflowDir);
+  let claude = version === undefined ? { known: false as const } : (deps.readClaudeCatalog ?? getClaudeModelsCached)(cacheDir, version);
+  if (!claude.known && version !== undefined) {
+    claude = await (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, join(handle.devflowDir, 'logs', 'proxy.log'),
+      { requiredVersion: version, resolveProxyBin: resolveBin });
+  }
+  const authFallbacks = routing.value.authFallbacks;
+  const devflowRedirects = retireOwnedRedirects(routing.value.modelRedirects, claude);
+  const canCommit = guardRuleRemoval(ownedRules(routing.value.modelRedirects), devflowRedirects, opts.claudeDir, recheck, log, opts.demote);
+  return deliverChange(handle, base, { addBlocks: noAdds, authFallbacks, devflowRedirects },
+    { next: authFallbacks, claim: {}, release: [], dropped: 0 }, { kind: 'absent' }, check, canCommit, log, writeRoutingConfigHot);
 }
 
 function nextNotice(prior: ProviderNotice | null | undefined, items: readonly NoticeItem[], now: number): ProviderNotice | null {
@@ -161,6 +279,7 @@ function previousProblemProviders(prior: ProviderState | null): ReadonlySet<Rout
 async function applyAgentEffects(
   handle: ProxyUpdateLock, claudeDir: string, mapping: AgentMappingFile, shippedDefaults: Awaited<ReturnType<typeof loadShippedAgentDefaults>>,
   catalog: ExternalModelCatalog, gate: (provider: RoutingProviderId) => FrontmatterGate, log: Diagnostic,
+  namedSources: ReadonlyMap<string, string>,
 ) {
   const writtenBack: Partial<Record<RoutingProviderId, number>> = {};
   const onDefault: Partial<Record<RoutingProviderId, number>> = {};
@@ -171,7 +290,7 @@ async function applyAgentEffects(
   };
   const reapplied = await reapplyAgentMappingLocked(handle, {
     installDir: join(claudeDir, 'agents', 'devflow'), devflowDir: handle.devflowDir, proxyEnabled: true,
-    mapping, shippedDefaults, linkPolicy: 'skip',
+    mapping, shippedDefaults, linkPolicy: 'skip', namedSources,
     agentGate: (_, model) => {
       const provider = providerOfName(catalog, model);
       return provider === null ? 'keep' : gate(provider);
@@ -210,33 +329,81 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const log: Diagnostic = message => (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] ${message}`);
   const override = readOverride(devflowDir);
   const mapping = await readAgentMapping(devflowDir);
-  const catalog = (deps.readCatalog ?? getExternalModelsCached)(modelCacheDir(devflowDir));
+  const cacheDir = modelCacheDir(devflowDir);
+  const logPath = join(devflowDir, 'logs', 'proxy.log');
+  const readCatalog = deps.readCatalog ?? getExternalModelsCached;
+  const readClaude = deps.readClaudeCatalog ?? getClaudeModelsCached;
+  const choicesByName = mapping.ok ? agentOnlyMapping(mapping.value) : {};
+  const hasFallback = Object.values(choicesByName).some(entry => entry.fallback !== undefined);
+  const claudeDir = opts.claudeDir !== undefined && isAbsolute(opts.claudeDir) ? opts.claudeDir : undefined;
+  // D-FALLBACK-REFRESH: Keep the plain enable warm-up, but let named rules request each catalog once.
+  const warmed = opts.warmExternalCatalog && !hasFallback
+    ? await (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath) : undefined;
+  let catalog = warmed?.known ? warmed : readCatalog(cacheDir);
   let defaults: ReturnType<typeof loadShippedAgentDefaults> | undefined;
   const getDefaults = () => defaults ??= loadShippedAgentDefaults(deps.agentSourceDirs);
-  const applyEffects = async (gate: (id: RoutingProviderId) => FrontmatterGate, added = noAdds) => {
-    const effects = mapping.ok && opts.claudeDir !== undefined && isAbsolute(opts.claudeDir)
-      ? await applyAgentEffects(handle, opts.claudeDir, mapping.value, await getDefaults(), catalog, gate, log)
+  const applyEffects = async (gate: (id: RoutingProviderId) => FrontmatterGate, added = noAdds, named = noSources) => {
+    const effects = mapping.ok && claudeDir !== undefined
+      ? await applyAgentEffects(handle, claudeDir, mapping.value, await getDefaults(), catalog, gate, log, named)
       : { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: !mapping.ok };
     opts.onEffects?.({ added, fellBack: effects.fellBack, restored: effects.restored, agentApplyFailed: effects.agentApplyFailed });
     return effects;
   };
-  // Apply the saved off before a doctor wait. Neither sign-in evidence nor removal success gates it.
-  const offEffects = opts.explicitOff === undefined ? null :
-    await applyEffects(id => id === opts.explicitOff ? 'default' : 'keep');
-  const finishPending = (blocks: ReadonlySet<RoutingProviderId>, preserveNotice: boolean) =>
-    publish(handle, pendingState(prior, blocks, override, preserveNotice && opts.explicitOff === undefined), log);
   const base = opts.doctorBase ?? readRoutingBase(devflowDir);
   const routing = inspectRoutingBase(base);
+  const identify: Identify = async (budget = HEALTH_READ_MS) => {
+    const port = proxy.value.port;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: 'unreadable' };
+    return deps.verifyIdentity === undefined ? verifyRelayIdentity(port, undefined, budget) : deps.verifyIdentity(port, budget);
+  };
+  const initialListener: Listener = routing.ok ? await identify() : { ok: false, error: 'unreadable' };
+  const relay = initialListener.ok ? initialListener.value.relayClass : initialListener.error;
+  const recheck = async () => sameRoutingListener(initialListener, await identify());
+  const { check, resolveBin } = makeCheck(handle, deps);
+  const stage = opts.stageChange ?? writeRoutingConfigHot;
+  const redirects = routing.ok ? routing.value.modelRedirects : undefined;
+  const existingOwned = ownedRules(redirects);
+  const ownedNames = new Set(Object.keys(existingOwned));
+  const hasOwned = ownedNames.size > 0;
+  const derive = (proposedBlocks: ReadonlySet<RoutingProviderId>, externalCatalog: ExternalModelCatalog,
+    claudeCatalog: ClaudeFallbackCatalog, shippedDefaults: Awaited<ReturnType<typeof getDefaults>>) =>
+    routing.ok && mapping.ok && (hasFallback || hasOwned) && (redirects === undefined || object(redirects))
+      ? deriveFallbackRules({ ...routing.value, agentNames: Object.keys(shippedDefaults), mapping: choicesByName, shippedDefaults,
+        externalCatalog, claudeCatalog, proposedBlocks, existingRedirects: redirects,
+        providerModes: Object.fromEntries(providerIds.map(id => [id, decideMode(id, override).mode])),
+        installedSources: claudeDir === undefined || !hasOwned ? ownedNames : readInstalledFallbackSources(join(claudeDir, 'agents', 'devflow'), ownedNames),
+      }) : undefined;
+  // D-FALLBACK-PROVIDER-OFF: Only retain unaffected rules confirmed by the file and this listener.
+  let unaffected = noSources;
+  if (opts.explicitOff !== undefined && hasFallback && hasOwned && routing.ok && initialListener.ok &&
+      initialListener.value.relayClass === 'capable' && initialListener.value.nonce !== undefined && initialListener.value.version !== null) {
+    const version = initialListener.value.version;
+    const result = derive(routing.value.enabled, readCatalog(cacheDir, version), readClaude(cacheDir, version), await getDefaults());
+    if (result !== undefined && sameRoutingEntry(base, readRoutingBase(devflowDir))) {
+      unaffected = gateNamedSources({ agentSources: result.agentSources, committedRules: existingOwned,
+        relayClass: 'capable', live: parseLiveRedirectSources(initialListener.value.health) });
+    }
+  }
+  const offEffects = opts.explicitOff === undefined ? null :
+    await applyEffects(id => id === opts.explicitOff ? 'default' : 'keep', noAdds, unaffected);
+  const finishPending = (blocks: ReadonlySet<RoutingProviderId>, preserveNotice: boolean, ruleRepairRejected = false) =>
+    publish(handle, pendingState(prior, blocks, override, preserveNotice && opts.explicitOff === undefined, ruleRepairRejected), log);
+  let demoted = offEffects !== null && unaffected.size === 0;
+  const demote = async () => {
+    if (demoted || (!hasOwned && !hasFallback)) return;
+    await applyEffects(() => 'keep');
+    demoted = true;
+  };
   if (!routing.ok) {
     await log(`Cannot read the routing config: ${routing.error}.`);
+    await demote();
     return finishPending(alwaysOn, true);
   }
-  const identify = () => relayClass(proxy.value.port, deps.verifyIdentity ?? verifyRelayIdentity);
-  const relay = await identify();
-  const check = makeCheck(handle, deps);
+  if (redirects !== undefined && !object(redirects)) await log('The routing rules value is not an object. Devflow kept it unchanged.');
   const live = opts.doctorResult === undefined ? await check(join(devflowDir, 'proxy-routing.json')) : { ok: true as const, value: opts.doctorResult };
   // An uncertain process handoff must not replace the snapshot or clear the marker.
   if (!live.ok && live.error === 'unknown') {
+    await demote();
     if (offEffects !== null) {
       const published = await finishPending(routing.value.enabled, false);
       if (published === 'failed') return published;
@@ -247,9 +414,18 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (!sameRoutingEntry(base, checkedBase)) {
     const fresh = inspectRoutingBase(checkedBase);
     await log('The routing config changed during the live check.');
+    await demote();
     return finishPending(fresh.ok ? fresh.value.enabled : alwaysOn, false);
   }
-  if (!live.ok || !live.value.versionOk) return finishPending(routing.value.enabled, true);
+  if (!live.ok && live.error === 'config-error' && hasOwned) {
+    const repair = await repairOwnedRouting(handle, { base, check, recheck, log, resolveBin, claudeDir, demote }, deps);
+    await demote();
+    return finishPending(routing.value.enabled, false, repair.kind === 'failed' && repair.candidateConfigError);
+  }
+  if (!live.ok || !live.value.versionOk) {
+    await demote();
+    return finishPending(routing.value.enabled, true);
+  }
 
   const now = Date.now();
   const context = { kind: opts.context ?? 'refresh', result: live.value, relay } as const;
@@ -257,21 +433,48 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   let blocks = routing.value.enabled;
   let evidence = live.value;
   let added = noAdds;
+  let named = noSources;
+  let ruleChangesSkipped = prior?.ruleChangesSkipped;
 
-  if (opts.explicitOff === undefined && delivery.kind === 'propose') {
+  // A repair pass reapplies the primary. The next refresh can propose new rules or blocks.
+  if (!opts.routingRepaired && opts.explicitOff === undefined && delivery.kind === 'propose') {
     const owned = readOwned(devflowDir);
     const defaults = await getDefaults();
     const proposed = new Set([...blocks, ...delivery.addBlocks]);
-    const choices = mapping.ok ? Object.entries(agentOnlyMapping(mapping.value)).flatMap(([name, choice]) =>
-      Object.hasOwn(defaults, name) ? [{ model: choice.model, shippedDefault: defaults[name].model }] : []) : [];
+    const choices = Object.entries(choicesByName).flatMap(([name, choice]) =>
+      Object.hasOwn(defaults, name) ? [{ model: choice.model, shippedDefault: defaults[name].model }] : []);
+    const version = live.value.version;
+    const discover = version !== undefined && hasFallback && (redirects === undefined || object(redirects));
+    const claude = discover ? readClaude(cacheDir, version) : { known: false as const };
+    const external = discover ? readCatalog(cacheDir, version) : { known: false as const };
+    const [fallbackCatalog, claudeCatalog] = discover ? await Promise.all([
+      external.known ? external : (deps.discoverCatalog ?? discoverExternalModels)(cacheDir, logPath, { requiredVersion: version }),
+      claude.known ? claude : (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, logPath, { requiredVersion: version }),
+    ]) : [external, claude];
+    if (fallbackCatalog.known) catalog = fallbackCatalog;
     const generated = buildAuthFallbacks(proposed, choices, catalog, override);
+    const derived = derive(proposed, fallbackCatalog, claudeCatalog, defaults);
+    for (const [agent, reason] of derived?.dropped ?? []) await log(`Fallback for ${agent}: ${reason}`);
+    /** D-FALLBACK-REFRESH: The locked file decides writes. Health decides only agent promotion. */
+    const devflowRedirects = derived !== undefined && !isDeepStrictEqual(derived.rules, existingOwned) ? derived.rules : undefined;
     const plan = planFallbacks(routing.value.authFallbacks, generated, owned, key => {
       const provider = providerOfName(catalog, key);
       return !mapping.ok || provider === null || providers[provider].mode === 'off' || providers[provider].mode === 'unknown';
     });
     if (plan.dropped > 0) await log(`Dropped ${plan.dropped} fallback entries at the routing limit.`);
-    const changed = await deliverChange(handle, base, delivery.addBlocks, plan, owned, check,
-      async () => await identify() === relay, log, opts.stageChange ?? writeRoutingConfigHot);
+    const canCommit = guardRuleRemoval(existingOwned, devflowRedirects, claudeDir, recheck, log);
+    const providerChange: HotChange = { addBlocks: delivery.addBlocks, authFallbacks: plan.next, hints: { notEnabled: HINT_NOT_ENABLED } };
+    let changed = await deliverChange(handle, base, { ...providerChange, devflowRedirects }, plan, owned, check, canCommit, log, stage);
+    /** D-FALLBACK-REFRESH: Retry once on the same base with no rule changes. The rejected check gives no sign-in evidence. */
+    const retryWithoutRules = devflowRedirects !== undefined && changed.kind === 'failed' && changed.candidateConfigError &&
+      !changed.pending && handle.stillHeld() && sameRoutingEntry(base, readRoutingBase(devflowDir));
+    if (retryWithoutRules) changed = await deliverChange(handle, base, providerChange, plan, owned, check, recheck, log, stage);
+    if (changed.kind !== 'failed') {
+      if (retryWithoutRules) ruleChangesSkipped = true;
+      else if (mapping.ok && (!hasFallback || (derived !== undefined && fallbackCatalog.known && claudeCatalog.known))) {
+        ruleChangesSkipped = undefined;
+      }
+    }
     if (changed.kind === 'committed') {
       blocks = proposed;
       added = delivery.addBlocks;
@@ -280,7 +483,21 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     } else if (changed.kind === 'failed') {
       const fresh = inspectRoutingBase(changed.fresh);
       blocks = fresh.ok ? fresh.value.enabled : alwaysOn;
-      if (changed.pending) return publish(handle, pendingState(prior, blocks, override, false), log);
+      if (changed.pending) {
+        await demote();
+        return publish(handle, pendingState(prior, blocks, override, false), log);
+      }
+    }
+    if (changed.kind !== 'failed' && derived !== undefined && derived.agentSources.size > 0) {
+      const committedBase = changed.kind === 'unchanged' ? base : changed.base;
+      const committed = inspectRoutingBase(committedBase);
+      if (committed.ok && sameRoutingEntry(committedBase, readRoutingBase(devflowDir))) {
+        const agentSources = retryWithoutRules ? new Map([...derived.agentSources].filter(([, source]) =>
+          isDeepStrictEqual(existingOwned[source], derived.rules[source]))) : derived.agentSources;
+        named = await confirmNamedSources(identify, initialListener, agentSources, ownedRules(committed.value.modelRedirects),
+          !retryWithoutRules && changed.kind === 'committed' && devflowRedirects !== undefined, deps.healthClock ?? healthClock);
+        if (!sameRoutingEntry(committedBase, readRoutingBase(devflowDir))) named = noSources;
+      }
     }
   } else {
     const fresh = readRoutingBase(devflowDir);
@@ -291,7 +508,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   }
 
   const view = buildProviderView(true, override, blocks, { ...context, result: evidence }, Date.now());
-  const effects = offEffects ?? await applyEffects(id => view.providers[id].gate, added);
+  const effects = offEffects ?? await applyEffects(id => view.providers[id].gate, added, named);
   const currentProblems = new Set(providerIds.filter(id => view.providers[id].segment === 'problem'));
   const previousProblems = previousProblemProviders(prior);
   const items = buildNoticeItems({ ...effects, committedAdds: new Set(added), previousProblems, currentProblems });
@@ -301,7 +518,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
       const { expiresAt, renewable } = evidence.providers[id];
       return { id, state: view.providers[id].evidence.state, expiresAt, renewable,
         active: view.providers[id].active && view.providers[id].mode !== 'off' };
-    }), notice: nextNotice(prior?.notice, items, resultAt) }, log);
+    }), notice: nextNotice(prior?.notice, items, resultAt), ...(ruleChangesSkipped ? { ruleChangesSkipped: true } : {}) }, log);
 }
 
 /** @D-PROVIDER-CLEANUP-OWNER Keep owned values until uninstall. Defer all writer artifacts if uninstall cannot clear the marker. */
