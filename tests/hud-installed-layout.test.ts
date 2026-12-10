@@ -182,6 +182,40 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     expect(line).not.toMatch(PROVIDER_QUOTA_LINE);
   });
 
+  it('keeps the capacity bytes and adds Gemini from one saved-bin invocation', async () => {
+    const fixture = (await import('./fixtures/tokenmeter/hud-providers.json')).default;
+    const fixtureHome = fs.mkdtempSync(path.join(tmp, 'tokenmeter-home-'));
+    const devflowDir = path.join(fixtureHome, '.devflow');
+    const pkg = path.join(fixtureHome, 'node_modules', '@dean0x', 'tokenmeter');
+    const bin = path.join(pkg, 'bin', 'tokenmeter.cjs');
+    const marker = path.join(fixtureHome, 'invocations');
+    const preload = path.join(fixtureHome, 'fixed-clock.cjs');
+    fs.mkdirSync(devflowDir, { mode: 0o700 });
+    fs.mkdirSync(path.dirname(bin), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(pkg, 'dist'), { mode: 0o700 });
+    fs.writeFileSync(path.join(devflowDir, 'tokenmeter.json'), JSON.stringify({ version: 1, binPath: bin }), { mode: 0o600 });
+    fs.writeFileSync(preload, 'Date.now = () => 1793707200000;', { mode: 0o600 });
+    fs.writeFileSync(bin, `
+      require('node:fs').appendFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(1)) + '\\n');
+      process.stdout.write(${JSON.stringify(JSON.stringify(fixture))});
+    `, { mode: 0o600 });
+
+    const output = execFileSync(process.execPath, ['--require', preload, path.join(scripts, 'hud', 'index.js')], {
+      cwd: scripts, input: JSON.stringify({ cwd: tmp }), encoding: 'utf8', timeout: 15_000,
+      env: sandboxEnv(fixtureHome, { PATH: fixtureHome }),
+    });
+    const lines = output.split('\n');
+    const capacity = lines.findIndex(line => stripAnsi(line).startsWith('Codex '));
+    expect(lines[capacity]).toBe(
+      '\x1b[2mCodex \x1b[0m\x1b[2m5h \x1b[0m\x1b[32m█\x1b[0m\x1b[2m░░░░░░░\x1b[0m \x1b[32m18%\x1b[0m\x1b[2m (2h)\x1b[0m' +
+      '\x1b[2m · \x1b[0m\x1b[2m7d \x1b[0m\x1b[32m███\x1b[0m\x1b[2m░░░░░\x1b[0m \x1b[32m42%\x1b[0m\x1b[2m (3d)\x1b[0m',
+    );
+    expect(lines.slice(capacity + 1, capacity + 2).map(stripAnsi)).toEqual([
+      'Gemini 5h ██░░░░░░ 25% (2h) · 7d ██░░░░░░ 25% (3d)',
+    ]);
+    expect(fs.readFileSync(marker, 'utf8')).toBe(JSON.stringify([bin, 'hud']) + '\n');
+  });
+
   it.each([
     ['Gemini 5h ██░░░░░░ 25% (1h)', true],
     ['Kimi 1mo ████░░░░ 50% (1h)', true],
