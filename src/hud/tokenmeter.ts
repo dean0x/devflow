@@ -4,7 +4,8 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute } from 'node:path';
 import { hudCacheDir, readCache, writeCache } from '../core/cache.js';
 import { readTokenmeterBin } from '../core/tokenmeter-bin-state.js';
-import type { CodexUsage, CodexWindow } from './types.js';
+import { LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS } from '../core/routing-providers.js';
+import type { CodexUsage, CodexWindow, LimitProviderId, LimitWindowKind, ProviderLimit, ProviderLimitWindow } from './types.js';
 
 const CACHE_KEY = 'tokenmeter-hud';
 const DEADLINE_MS = 700;
@@ -16,6 +17,15 @@ const CACHE_MS = 30_000;
 const NEAR_STALE_CACHE_MS = 5_000;
 const MAX_PATH_BYTES = 64 * 1024;
 const MAX_PATH_ENTRIES = 256;
+const HOUR_MS = 3_600_000;
+const RESET_SLACK_MS = 300_000;
+// The limit table also defines the cache row order: Gemini, Kimi, Cursor.
+const LIMIT_PROVIDER_ORDER = Object.keys(LIMIT_PROVIDER_SPECS);
+const MAX_RESET_AHEAD_MS: Readonly<Record<LimitWindowKind, number>> = {
+  five_hour: 5 * HOUR_MS + RESET_SLACK_MS,
+  week: 8 * 24 * HOUR_MS,
+  month: 31 * 24 * HOUR_MS + RESET_SLACK_MS,
+};
 
 // Match the usage tool's Codex child env, plus its v1 data directory inputs.
 const ENV_KEYS = [
@@ -24,9 +34,17 @@ const ENV_KEYS = [
   'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
 ] as const;
 
-interface CacheValue {
-  readonly usage: CodexUsage | null;
+interface TokenmeterReading {
+  readonly codex: CodexUsage | null;
+  readonly limits: readonly ProviderLimit[];
 }
+
+interface GatherOptions {
+  readonly waitForCache?: boolean;
+  readonly deadlineMs?: number;
+}
+
+const EMPTY_READING: TokenmeterReading = { codex: null, limits: [] };
 
 function filteredPath(raw: string, uid: number | undefined): string {
   if (uid === undefined || Buffer.byteLength(raw) > MAX_PATH_BYTES) return '';
@@ -78,10 +96,8 @@ function isSupportedLength(value: unknown): value is 300 | 10080 {
  * Keep only 300- and 10080-minute windows. Skip other lengths without discarding supported windows.
  */
 function parseUsage(value: unknown, now: number): CodexUsage | null {
-  if (!isRecord(value) || value.schema !== 'tokenmeter.v1' || value.ok !== true) return null;
-  const { data } = value;
-  if (!isRecord(data) || data.hud !== 1 || !isRecord(data.codex)) return null;
-  const { at, limit_reached: reached, windows: rawWindows } = data.codex;
+  if (!isRecord(value)) return null;
+  const { at, limit_reached: reached, windows: rawWindows } = value;
   if (!isReadingTime(at, now) || typeof reached !== 'boolean' || !Array.isArray(rawWindows)) return null;
 
   const windows: CodexWindow[] = [];
@@ -100,30 +116,127 @@ function parseUsage(value: unknown, now: number): CodexUsage | null {
   return { windows: windows.sort((a, b) => a.minutes - b.minutes), limitReached: reached ? 'reached' : null, observedAt: at };
 }
 
-function parseCached(value: unknown, now: number): CacheValue | null {
+function isLimitProviderId(value: unknown): value is LimitProviderId {
+  return typeof value === 'string' && LIMIT_PROVIDER_ORDER.includes(value);
+}
+
+function withinResetHorizon(kind: LimitWindowKind, resetMs: number, at: number): boolean {
+  return resetMs <= at + MAX_RESET_AHEAD_MS[kind];
+}
+
+/** D-LIMIT-CACHE: Admit only bounded candidates from the closed provider table. */
+function checkProviderLimit(value: unknown, now: number): ProviderLimit | null {
   if (!isRecord(value)) return null;
-  const { usage } = value;
-  if (usage === null) return { usage: null };
-  if (!isRecord(usage)) return null;
+  const { id, observedAt, windows: rawWindows } = value;
+  if (!isLimitProviderId(id) || !isReadingTime(observedAt, now)) return null;
+  if (!Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > MAX_LIMIT_WINDOWS) return null;
+
+  const { kinds, poolOrder } = LIMIT_PROVIDER_SPECS[id];
+  const windows: ProviderLimitWindow[] = [];
+  let previousKind = 0;
+  for (const raw of rawWindows) {
+    if (!isRecord(raw)) return null;
+    const { usedPercent, resetsAt, limited } = raw;
+    const kind = kinds.find(candidate => candidate === raw.kind);
+    const pool = poolOrder.find(candidate => candidate === raw.pool);
+    if (kind === undefined || pool === undefined || !isPercent(usedPercent) || typeof limited !== 'boolean') return null;
+    const rank = kinds.indexOf(kind);
+    if (rank < previousKind || windows.some(window => window.kind === kind && window.pool === pool)) return null;
+    if (!isEpochTime(resetsAt) || !isEpochTime(resetsAt * 1000)) return null;
+    // The cache has no window sample times. Bound resets by the latest allowed sample.
+    if (!withinResetHorizon(kind, resetsAt * 1000, now + MAX_FUTURE_MS)) return null;
+    windows.push({ kind, pool, usedPercent, resetsAt, limited });
+    previousKind = rank;
+  }
+  return { id, observedAt, windows };
+}
+
+/** D-LIMIT-RESET-HORIZON: Skip extensions before checking supported window data. */
+function parseProviderLimit(id: LimitProviderId, row: Record<string, unknown>, now: number): ProviderLimit | null {
+  const { state, last_good_at: observedAt, windows: rawWindows } = row;
+  if (state !== 'known' || !Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > MAX_LIMIT_WINDOWS) return null;
+
+  const { kinds, poolOrder } = LIMIT_PROVIDER_SPECS[id];
+  const windows = [];
+  for (const raw of rawWindows) {
+    if (!isRecord(raw)) return null;
+    const { pool, window, unit } = raw;
+    if (typeof pool !== 'string' || typeof window !== 'string' || typeof unit !== 'string') return null;
+    const kind = kinds.find(candidate => candidate === window);
+    if (kind === undefined || !poolOrder.some(candidate => candidate === pool) || (unit !== 'percent' && unit !== 'usd')) continue;
+
+    const { at, resets_at: resetMs, pct: usedPercent, over: limited } = raw;
+    if (!isReadingTime(at, now) || !isEpochTime(resetMs) || resetMs <= at || !withinResetHorizon(kind, resetMs, at)) return null;
+    windows.push({ kind, pool, usedPercent, resetsAt: Math.floor(resetMs / 1000), limited });
+  }
+
+  // Keep all pool candidates so a cache hit can choose the next pool after a reset.
+  windows.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
+  return checkProviderLimit({ id, observedAt, windows }, now);
+}
+
+/** D-LIMIT-CODEX-LEGACY: The provider list never supplies Codex quota. */
+function parseLimits(value: unknown, now: number): readonly ProviderLimit[] {
+  if (!Array.isArray(value) || value.length > MAX_LIMIT_ROWS) return [];
+  const rows = new Map<string, ProviderLimit | null>();
+  for (const raw of value) {
+    if (!isRecord(raw) || !isLimitProviderId(raw.id)) continue;
+    rows.set(raw.id, rows.has(raw.id) ? null : parseProviderLimit(raw.id, raw, now));
+  }
+  return LIMIT_PROVIDER_ORDER.flatMap(id => rows.get(id) ?? []);
+}
+
+function parseReading(value: unknown, now: number): TokenmeterReading {
+  if (!isRecord(value) || value.schema !== 'tokenmeter.v1' || value.ok !== true) return EMPTY_READING;
+  const { data } = value;
+  if (!isRecord(data) || data.hud !== 1) return EMPTY_READING;
+  return { codex: parseUsage(data.codex, now), limits: parseLimits(data.providers, now) };
+}
+
+/** An absent Codex reading is null. An invalid cache value is undefined. */
+function parseCachedUsage(usage: unknown, now: number): CodexUsage | null | undefined {
+  if (usage === null) return null;
+  if (!isRecord(usage)) return undefined;
   const { windows: rawWindows, observedAt, limitReached } = usage;
-  if (!isReadingTime(observedAt, now) || (limitReached !== null && limitReached !== 'reached')) return null;
-  if (!Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > 2) return null;
+  if (!isReadingTime(observedAt, now) || (limitReached !== null && limitReached !== 'reached')) return undefined;
+  if (!Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > 2) return undefined;
 
   const windows: CodexWindow[] = [];
   let previousMinutes = 0;
   for (const raw of rawWindows) {
-    if (!isRecord(raw)) return null;
+    if (!isRecord(raw)) return undefined;
     const { minutes, usedPercent, resetsAt } = raw;
-    if (!isSupportedLength(minutes) || minutes <= previousMinutes || !isPercent(usedPercent)) return null;
-    if (!isEpochTime(resetsAt) || resetsAt > Math.floor(Number.MAX_SAFE_INTEGER / 1000)) return null;
+    if (!isSupportedLength(minutes) || minutes <= previousMinutes || !isPercent(usedPercent)) return undefined;
+    if (!isEpochTime(resetsAt) || resetsAt > Math.floor(Number.MAX_SAFE_INTEGER / 1000)) return undefined;
     windows.push({ minutes, usedPercent, resetsAt });
     previousMinutes = minutes;
   }
-  return { usage: { windows, observedAt, limitReached } };
+  return { windows, observedAt, limitReached };
+}
+
+function parseCached(value: unknown, now: number): TokenmeterReading | null {
+  if (!isRecord(value)) return null;
+  const codex = parseCachedUsage(value.usage, now);
+  if (codex === undefined) return null;
+  const { limits: rawLimits } = value;
+  if (rawLimits === undefined) return { codex, limits: [] };
+  if (!Array.isArray(rawLimits) || rawLimits.length < 1 || rawLimits.length > LIMIT_PROVIDER_ORDER.length) return null;
+
+  const limits: ProviderLimit[] = [];
+  let previousRank = -1;
+  for (const raw of rawLimits) {
+    const row = checkProviderLimit(raw, now);
+    if (row === null) return null;
+    const rank = LIMIT_PROVIDER_ORDER.indexOf(row.id);
+    if (rank <= previousRank) return null;
+    limits.push(row);
+    previousRank = rank;
+  }
+  return { codex, limits };
 }
 
 /** D-TOKENMETER-HUD: Read quota only through the verified local tool. Never pass HUD stdin. */
-async function fetchUsage(bin: string, now: number, deadlineMs: number): Promise<CodexUsage | null> {
+async function fetchReading(bin: string, now: number, deadlineMs: number): Promise<TokenmeterReading> {
   try {
     const stdout = await new Promise<Buffer | null>((resolve) => {
       const child = execFile(process.execPath, [bin, 'hud'], {
@@ -138,11 +251,11 @@ async function fetchUsage(bin: string, now: number, deadlineMs: number): Promise
       child.stdin?.on('error', () => undefined);
       child.stdin?.end();
     });
-    if (stdout === null || stdout.length > MAX_OUTPUT_BYTES) return null;
+    if (stdout === null || stdout.length > MAX_OUTPUT_BYTES) return EMPTY_READING;
     const parsed: unknown = JSON.parse(stdout.toString('utf8'));
-    return parseUsage(parsed, now);
+    return parseReading(parsed, now);
   } catch {
-    return null;
+    return EMPTY_READING;
   }
 }
 
@@ -153,18 +266,25 @@ function cacheTtl(usage: CodexUsage | null, now: number): number {
   return Math.min(NEAR_STALE_CACHE_MS, STALE_AFTER_MS - age);
 }
 
-export async function gatherTokenmeterUsage(
+/** D-TOKENMETER-READING: Gather Codex and provider limits from one cache read or child run. */
+export async function gatherTokenmeterReading(
   devflowDir: string,
   now = Date.now(),
-  options: { readonly waitForCache?: boolean; readonly deadlineMs?: number } = {},
-): Promise<CodexUsage | null> {
+  options: GatherOptions = {},
+): Promise<TokenmeterReading> {
   const cacheDir = hudCacheDir(devflowDir);
   const cached = readCache(cacheDir, CACHE_KEY, (value) => parseCached(value, now));
-  if (cached !== null) return cached.usage;
+  if (cached !== null) return cached;
 
   const bin = readTokenmeterBin(devflowDir);
-  const usage = bin === null ? null : await fetchUsage(bin, now, options.deadlineMs ?? DEADLINE_MS);
-  const cacheWrite = writeCache(cacheDir, CACHE_KEY, { usage }, cacheTtl(usage, now), now);
+  const reading = bin === null ? EMPTY_READING : await fetchReading(bin, now, options.deadlineMs ?? DEADLINE_MS);
+  const { codex: usage, limits } = reading;
+  // D-LIMIT-CACHE: Keep legacy cache bytes when there are no provider rows.
+  const cacheWrite = writeCache(cacheDir, CACHE_KEY, limits.length === 0 ? { usage } : { usage, limits }, cacheTtl(usage, now), now);
   if (options.waitForCache !== false) await cacheWrite;
-  return usage;
+  return reading;
+}
+
+export async function gatherTokenmeterUsage(devflowDir: string, now?: number, options?: GatherOptions): Promise<CodexUsage | null> {
+  return (await gatherTokenmeterReading(devflowDir, now, options)).codex;
 }
