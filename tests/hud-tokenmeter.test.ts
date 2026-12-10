@@ -345,6 +345,19 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     );
   });
 
+  it.each([
+    ['hud-providers', loadProviders, ['gemini'], /^Gemini 5h /m],
+    ['hud-kimi', loadKimi, ['gemini', 'kimi'], /^Kimi 5h /m],
+  ] as const)('omits Cursor quota for tokenmeter 0.9.0 %s', async (_name, load, expectedIds, providerLine) => {
+    setClock(FIXTURE_NOW);
+    await stub(await load());
+
+    expect((await gatherReading()).limits.map(row => row.id)).toEqual(expectedIds);
+    const output = stripAnsi(await renderReading());
+    expect(output).toMatch(providerLine);
+    expect(output).not.toMatch(/^Cursor (?:5h|7d|1mo) /m);
+  });
+
   it('uses the primary pool countdown when the fixture month percents tie', async () => {
     setClock(FIXTURE_NOW);
     const input = await loadKimi();

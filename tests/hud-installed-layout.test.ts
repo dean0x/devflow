@@ -213,6 +213,7 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     expect(lines.slice(capacity + 1, capacity + 2).map(stripAnsi)).toEqual([
       'Gemini 5h ██░░░░░░ 25% (2h) · 7d ██░░░░░░ 25% (3d)',
     ]);
+    expect(stripAnsi(output)).not.toMatch(/^Cursor (?:5h|7d|1mo) /m);
     expect(fs.readFileSync(marker, 'utf8')).toBe(JSON.stringify([bin, 'hud']) + '\n');
   });
 
