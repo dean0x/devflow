@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute } from 'node:path';
 import { hudCacheDir, readCache, writeCache } from '../core/cache.js';
 import { readTokenmeterBin } from '../core/tokenmeter-bin-state.js';
-import { LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS } from '../core/routing-providers.js';
+import { LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS, limitPoolIndex } from '../core/routing-providers.js';
 import type { CodexUsage, CodexWindow, LimitProviderId, LimitWindowKind, ProviderLimit, ProviderLimitWindow } from './types.js';
 
 const CACHE_KEY = 'tokenmeter-hud';
@@ -143,19 +143,21 @@ function checkProviderLimit(value: unknown, now: number): SampledLimit | null {
   if (!isLimitProviderId(id) || !isReadingTime(observedAt, now)) return null;
   if (!Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > MAX_LIMIT_WINDOWS) return null;
 
-  const { kinds, poolOrder } = LIMIT_PROVIDER_SPECS[id];
+  const spec = LIMIT_PROVIDER_SPECS[id];
+  const { kinds, pools } = spec;
   const windows: SampledWindow[] = [];
   let previousKind = 0;
   for (const raw of rawWindows) {
     if (!isRecord(raw)) return null;
     const { usedPercent, resetsAt, limited, sampledAt } = raw;
     const kind = kinds.find(candidate => candidate === raw.kind);
-    const pool = poolOrder.find(candidate => candidate === raw.pool);
-    if (kind === undefined || pool === undefined || !isPercent(usedPercent) || typeof limited !== 'boolean') return null;
+    if (kind === undefined || !isPercent(usedPercent) || typeof limited !== 'boolean') return null;
+    const pool = pools[limitPoolIndex(spec, raw.pool, kind)];
+    if (pool === undefined) return null;
     const rank = kinds.indexOf(kind);
-    if (rank < previousKind || windows.some(window => window.kind === kind && window.pool === pool)) return null;
+    if (rank < previousKind || windows.some(window => window.kind === kind && window.pool === pool.id)) return null;
     if (!isReadingTime(sampledAt, now) || !isWindowReset(resetsAt, kind, sampledAt)) return null;
-    windows.push({ kind, pool, usedPercent, resetsAt, limited, sampledAt });
+    windows.push({ kind, pool: pool.id, usedPercent, resetsAt, limited, sampledAt });
     previousKind = rank;
   }
   return { id, observedAt, windows };
@@ -166,14 +168,17 @@ function parseProviderLimit(id: LimitProviderId, row: Record<string, unknown>, n
   const { state, last_good_at: observedAt, windows: rawWindows } = row;
   if (state !== 'known' || !Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > MAX_LIMIT_WINDOWS) return null;
 
-  const { kinds, poolOrder } = LIMIT_PROVIDER_SPECS[id];
+  const spec = LIMIT_PROVIDER_SPECS[id];
+  const { kinds, pools } = spec;
   const windows = [];
   for (const raw of rawWindows) {
     if (!isRecord(raw)) return null;
     const { pool, window, unit } = raw;
     if (typeof pool !== 'string' || typeof window !== 'string' || typeof unit !== 'string') return null;
     const kind = kinds.find(candidate => candidate === window);
-    if (kind === undefined || !poolOrder.some(candidate => candidate === pool) || (unit !== 'percent' && unit !== 'usd')) continue;
+    if (kind === undefined || (unit !== 'percent' && unit !== 'usd')) continue;
+    const poolSpec = pools[limitPoolIndex(spec, pool, kind)];
+    if (poolSpec === undefined || (poolSpec.unit !== undefined && poolSpec.unit !== unit)) continue;
 
     const { at: sampledAt, resets_at: resetMs, pct: usedPercent, over: limited } = raw;
     if (!isEpochTime(resetMs)) return null;

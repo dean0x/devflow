@@ -1,4 +1,4 @@
-import { LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
+import { LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS, ROUTING_PROVIDERS, limitPoolIndex } from '../../core/routing-providers.js';
 import { dim, red } from '../colors.js';
 import type { ComponentResult, GatherContext, LimitProviderId, LimitWindowKind, ProviderLimit, ProviderLimitWindow } from '../types.js';
 import { renderQuotaWindow } from './usage-quota.js';
@@ -24,10 +24,10 @@ function windowLabel(kind: LimitWindowKind): string {
 
 /**
  * D-LIMIT-POOL-MAX: Compare live pools by percent, primary pool, then pool order.
- * D-LIMIT-LIMITED: Any live candidate can set the marker.
+ * D-LIMIT-LIMITED: Any live candidate in a pool that can limit sets the marker at 100% or with its over flag.
  */
 function selectWindow(row: ProviderLimit, kind: LimitWindowKind, now: number) {
-  const { poolOrder, primaryPool } = LIMIT_PROVIDER_SPECS[row.id];
+  const spec = LIMIT_PROVIDER_SPECS[row.id];
   let winner: ProviderLimitWindow | undefined;
   let rank = Infinity;
   let reset = false;
@@ -35,20 +35,20 @@ function selectWindow(row: ProviderLimit, kind: LimitWindowKind, now: number) {
 
   for (const candidate of row.windows) {
     if (candidate.kind !== kind) continue;
-    const poolIndex = poolOrder.indexOf(candidate.pool);
+    const poolIndex = limitPoolIndex(spec, candidate.pool, kind);
+    const pool = spec.pools[poolIndex];
     const { usedPercent, resetsAt } = candidate;
-    if (poolIndex < 0 || !(usedPercent >= 0 && usedPercent <= 100) || !Number.isFinite(resetsAt)) continue;
+    if (pool === undefined || !(usedPercent >= 0 && usedPercent <= 100) || !Number.isFinite(resetsAt)) continue;
     if (Math.round(resetsAt * 1000) <= now) {
       reset = true;
       continue;
     }
 
-    limited ||= candidate.limited || usedPercent >= 100;
-    const candidateRank = candidate.pool === primaryPool ? 0 : poolIndex + 1;
+    limited ||= pool.canLimit && (candidate.limited || usedPercent >= 100);
     if (winner === undefined || usedPercent > winner.usedPercent ||
-        (usedPercent === winner.usedPercent && candidateRank < rank)) {
+        (usedPercent === winner.usedPercent && poolIndex < rank)) {
       winner = candidate;
-      rank = candidateRank;
+      rank = poolIndex;
     }
   }
   return { winner, reset, limited };

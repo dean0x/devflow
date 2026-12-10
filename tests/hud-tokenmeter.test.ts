@@ -7,6 +7,7 @@ import { writeCache } from '../src/core/cache.js';
 import { stripAnsi } from '../src/hud/colors.js';
 import { render } from '../src/hud/render.js';
 import { gatherTokenmeterUsage } from '../src/hud/tokenmeter.js';
+import cursorInput from './fixtures/tokenmeter/hud-cursor-expected.json';
 
 vi.mock('node:child_process', { spy: true });
 vi.mock('../src/core/cache.js', { spy: true });
@@ -430,29 +431,84 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     expect((await gatherReading()).limits).toEqual([]);
   });
 
-  // This is the expected Cursor shape, not a published tokenmeter fixture.
-  const cursorWeek = { ...mainMonth, window: 'week', pct: 25 };
-  const cursor = { ...kimi, id: 'cursor', windows: [
-    cursorWeek,
-    { ...mainMonth, unit: 'usd', used_cents: 1, limit_cents: 10_000, resets_at: NOW + DAY + HOUR },
-    { ...cursorWeek, pool: 'code', pct: null },
-    { ...cursorWeek, window: 'five_hour', pct: null },
-    { ...cursorWeek, unit: 'tokens', pct: null },
-  ] };
+  // This expected-shape fixture comes from the tokenmeter Cursor plan, not a released golden.
+  const [cursor] = cursorInput.data.providers;
+  const [included, spend] = cursor.windows;
+  const cursorWeek = { ...included, window: 'week', window_minutes: 10080, resets_at: FIXTURE_NOW + 3 * DAY };
+  const CURSOR_MONTH_LINE = 'Cursor 1mo ███░░░░░ 43% (20d)';
+  const CURSOR_WEEK_LINE = 'Cursor 7d ███░░░░░ 43% (3d)';
+  const withCursorWindows = (windows: readonly unknown[]) => ({
+    ...cursorInput, data: { ...cursorInput.data, providers: [{ ...cursor, windows }] },
+  });
 
-  it('shows valid Cursor windows after Kimi and reads only pct for usd', async () => {
-    await stub(withProviders([cursor, kimi, gemini]));
-    const expected = [CODEX_LINE, GEMINI_LINE, 'Kimi 1mo ████░░░░ 50% (1h)',
-      'Cursor 7d ██░░░░░░ 25% (1h) · 1mo ████░░░░ 50% (1d 1h)'];
-    expect(stripAnsi(await renderReading()).split('\n')).toEqual(expected);
-    await fs.unlink(bin);
+  it('renders the fixture month with the higher percent', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(cursorInput);
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(CURSOR_MONTH_LINE);
+  });
+
+  it('ignores cents and window minutes without losing the spend window', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([spend]));
+    const clean = await renderReading();
+    expect(stripAnsi(clean).split('\n').at(-1)).toBe('Cursor 1mo ██░░░░░░ 25% (20d)');
+
+    await fs.unlink(cache);
+    const marker = '\x1b[31m\x07\r\nIGNORED_FIELD';
+    await stub(withCursorWindows([{ ...spend, used_cents: marker, limit_cents: marker, window_minutes: marker }]));
+    expect(await renderReading()).toBe(clean);
+  });
+
+  it('shows Cursor week and month after Kimi from tokenmeter row order, even on a cache hit', async () => {
+    setClock(FIXTURE_NOW);
+    const input = await loadKimi();
+    const [codexRow, geminiRow, kimiRow] = input.data.providers;
+    await stub({ ...input, data: { ...input.data, providers: [codexRow, { ...cursor, windows: [cursorWeek, spend] }, geminiRow, kimiRow] } });
     expect((await gatherReading()).limits.map(row => row.id)).toEqual(['gemini', 'kimi', 'cursor']);
-    expect(stripAnsi(await renderReading()).split('\n')).toEqual(expected);
+    await fs.unlink(bin);
+    const lines = stripAnsi(await renderReading()).split('\n');
+    expect(lines.map(line => line.split(' ')[0])).toEqual(['Codex', 'Gemini', 'Kimi', 'Cursor']);
+    expect(lines[3]).toBe(`${CURSOR_WEEK_LINE} · 1mo ██░░░░░░ 25% (20d)`);
     expect(execFile).toHaveBeenCalledTimes(1);
   });
 
+  it('shows included at 100 percent without limited when spend is absent', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([{ ...included, pct: 100 }]));
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe('Cursor 1mo ████████ 100% (20d)');
+  });
+
+  it.each([
+    ['has over true below the included percent', { ...spend, over: true }, `${CURSOR_MONTH_LINE} limited`],
+    ['reaches 100 percent', { ...spend, pct: 100 }, 'Cursor 1mo ████████ 100% (20d) limited'],
+  ] as const)('shows limited when spend %s', async (_name, window, expected) => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([included, window]));
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(expected);
+  });
+
+  it.each([
+    ['five_hour', { ...cursorWeek, window: 'five_hour', pct: null }],
+    ['the old main pool', { ...cursorWeek, pool: 'main', pct: null }],
+    ['an included window with the usd unit', { ...included, unit: 'usd', pct: null }],
+    ['a spend window with the percent unit', { ...spend, unit: 'percent', pct: null }],
+    ['a weekly spend window', { ...spend, window: 'week', pct: null }],
+  ] as const)('skips only the unsupported Cursor window for %s', async (_name, window) => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([cursorWeek, window]));
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(CURSOR_WEEK_LINE);
+  });
+
+  it('shows no Cursor line when the switch is off', async () => {
+    await stub(withProviders([{ ...cursor, state: 'unknown', reason: 'off', last_good_at: null, windows: [] }, gemini]));
+    expect(stripAnsi(await renderReading())).toBe(`${CODEX_LINE}\n${GEMINI_LINE}`);
+  });
+
   it('hides only Cursor when a supported Cursor window is malformed', async () => {
-    await stub(withProviders([{ ...cursor, windows: [cursorWeek, { ...mainMonth, pct: null }] }, gemini]));
+    await stub(withProviders([{ ...cursor, last_good_at: NOW, windows: [
+      { ...cursorWeek, at: NOW, resets_at: NOW + 3 * DAY },
+      { ...spend, at: NOW, resets_at: NOW + DAY, pct: null },
+    ] }, gemini]));
     expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
   });
 
@@ -492,6 +548,8 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     ['duplicate candidates', [{ ...normalized, windows: [normalizedWindow, normalizedWindow] }]],
     ['control bytes in a pool', [{ ...normalized, windows: [{ ...normalizedWindow, pool: 'gemini\x07' }] }]],
     ['a forbidden kind', [{ ...normalized, windows: [{ ...normalizedWindow, kind: 'month' }] }]],
+    ['the old Cursor main pool', [{ ...normalized, id: 'cursor', windows: [{ ...normalizedWindow, kind: 'week', pool: 'main' }] }]],
+    ['a weekly Cursor spend pool', [{ ...normalized, id: 'cursor', windows: [{ ...normalizedWindow, kind: 'week', pool: 'spend' }] }]],
     ['an excessive reset', [{ ...normalized, windows: [{ ...normalizedWindow, resetsAt: (NOW + 6 * HOUR) / 1000 }] }]],
     ['a reset beyond its own sample horizon', [{ ...normalized, windows: [{ ...normalizedWindow,
       sampledAt: NOW - 1000, resetsAt: (NOW + 5 * HOUR + SLACK) / 1000 }] }]],

@@ -328,7 +328,7 @@ describe('provider quota lines', () => {
     const lines = (await render({
       ...base,
       providerLimits: [
-        { id: 'cursor', observedAt: now, windows: [{ kind: 'week', pool: 'main', usedPercent: 25, resetsAt, limited: false }] },
+        { id: 'cursor', observedAt: now, windows: [{ kind: 'week', pool: 'included', usedPercent: 25, resetsAt, limited: false }] },
         { id: 'kimi', observedAt: now, windows: [{ kind: 'month', pool: 'main', usedPercent: 50, resetsAt, limited: false }] },
         { id: 'gemini', observedAt: now, windows: [{ kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt, limited: false }] },
       ],

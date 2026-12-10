@@ -87,7 +87,7 @@ function documentedOffVersions(text: string): string[] {
 }
 
 function documentedConfigVersions(text: string): string[] {
-  const commands = /\bnpx\s+(?:-\S+\s+)*['"]?@dean0x\/tokenmeter(?:@([^\s'"`]+))?['"]?\s+config\s+(?:app_server|gemini_limits|kimi_limits)\s+(?:on|off)(?=[\s'"`]|$)/g;
+  const commands = /\bnpx\s+(?:-\S+\s+)*['"]?@dean0x\/tokenmeter(?:@([^\s'"`]+))?['"]?\s+config\s+(?:app_server|gemini_limits|kimi_limits|cursor_limits)\s+(?:on|off)(?=[\s'"`]|$)/g;
   return [...text.matchAll(commands)].map((match) => match[1] ?? '');
 }
 
@@ -272,9 +272,11 @@ describe('HUD source guard controls', () => {
       `npx ${PACKAGE}@1.2.3 config app_server off`,
       `npx --yes "${PACKAGE}@1.2.4" config gemini_limits on`,
       `npx ${PACKAGE} config kimi_limits off`,
+      `npx ${PACKAGE}@1.2.6 config cursor_limits on`,
+      `npx ${PACKAGE} config cursor_limits off`,
       `npx ${PACKAGE}@1.2.5 config other on`,
     ].join('\n');
-    expect(documentedConfigVersions(text)).toEqual(['1.2.3', '1.2.4', '']);
+    expect(documentedConfigVersions(text)).toEqual(['1.2.3', '1.2.4', '', '1.2.6', '']);
   });
 
   it('rejects the old HTTP claim', () => {

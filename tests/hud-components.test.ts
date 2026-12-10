@@ -743,8 +743,8 @@ describe('limitQuota component', () => {
   const cursor = {
     id: 'cursor', observedAt: now,
     windows: [
-      { kind: 'month', pool: 'main', usedPercent: 50, resetsAt: resetsAt + 86400, limited: false },
-      { kind: 'week', pool: 'main', usedPercent: 25, resetsAt, limited: false },
+      { kind: 'month', pool: 'spend', usedPercent: 50, resetsAt: resetsAt + 86400, limited: false },
+      { kind: 'week', pool: 'included', usedPercent: 25, resetsAt, limited: false },
     ],
   } as const;
 
@@ -771,12 +771,29 @@ describe('limitQuota component', () => {
     const mixed = makeCtx({ providerLimits: [{ ...cursor, windows: [
       week,
       { ...week, kind: 'five_hour', usedPercent: 100, limited: true },
-      { ...cursor.windows[0], pool: 'code', usedPercent: 100, limited: true },
+      { ...cursor.windows[0], pool: 'main', usedPercent: 100, limited: true },
     ] }] });
     const baseline = await limitQuota(clean);
 
     expect(baseline?.raw).toBe('Cursor 7d ██░░░░░░ 25% (1h)');
     expect(await limitQuota(mixed)).toEqual(baseline);
+  });
+
+  it('chooses the Cursor included pool when the month percents tie', async () => {
+    const spend = cursor.windows[0];
+    const included = { ...spend, pool: 'included', resetsAt } as const;
+    const result = await limitQuota(makeCtx({ providerLimits: [{ ...cursor, windows: [spend, included] }] }));
+    expect(result?.raw).toBe('Cursor 1mo ████░░░░ 50% (1h)');
+  });
+
+  it('drops the Cursor limited marker when only the full included pool is live', async () => {
+    const spend = { ...cursor.windows[0], resetsAt: now / 1000 + 10, limited: true };
+    const included = { ...cursor.windows[0], pool: 'included', usedPercent: 100, limited: true } as const;
+    const ctx = makeCtx({ providerLimits: [{ ...cursor, windows: [spend, included] }] });
+
+    expect((await limitQuota(ctx))?.raw).toBe('Cursor 1mo ████████ 100% (1d 1h) limited');
+    vi.spyOn(Date, 'now').mockReturnValue(now + 10_000);
+    expect((await limitQuota(ctx))?.raw).toBe('Cursor 1mo ████████ 100% (1d)');
   });
 
   it('skips a percent outside the bar range without hiding the live window', async () => {
