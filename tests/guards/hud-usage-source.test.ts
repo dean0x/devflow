@@ -23,7 +23,7 @@ function activeRelease(changelog: string): string {
 }
 
 // This scan detects known source forms. It does not analyze computed strings or calls through dependencies.
-const NETWORK_OR_CREDENTIAL = /['"`](?:node:)?(?:https?|http2|net|tls|dgram|dns(?:\/promises)?|undici|node-fetch|axios|got|ws)['"`]|\b(?:fetch|WebSocket|XMLHttpRequest|EventSource)\s*\(|(?:\bauth\.json|\bcredentials\.(?:json|toml)|\.netrc)\b/;
+const NETWORK_OR_CREDENTIAL = /['"`](?:node:)?(?:https?|http2|net|tls|dgram|dns(?:\/promises)?|undici|node-fetch|axios|got|ws)['"`]|\b(?:fetch|WebSocket|XMLHttpRequest|EventSource)\s*\(|(?:\bauth\.json|\bcredentials\.(?:json|toml)|\.netrc)\b|\.kimi-code\b|\.gemini[/'"`]/;
 const RETIRED_READER = /\bcodex-usage\b|\bcodexSnapshotFile\b|\bquota-latest\.json\b|\.codex[/'"`]|['"`]codex-quota['"`]/;
 const RELAY_NAME = /\bsubswitch(?:\b|_)/i;
 const OLD_NETWORK_CLAIM = /\bmakes? no network call\b|\blocal files only: no credential file, no network\b/i;
@@ -86,6 +86,21 @@ function documentedOffVersions(text: string): string[] {
   return [...text.matchAll(/\bnpx\s+@dean0x\/tokenmeter@([^\s`]+)\s+config\s+app_server\s+off(?=[\s`]|$)/g)].map((match) => match[1]);
 }
 
+function documentedConfigVersions(text: string): string[] {
+  const commands = /\bnpx\s+(?:-\S+\s+)*['"]?@dean0x\/tokenmeter(?:@([^\s'"`]+))?['"]?\s+config\s+(?:app_server|gemini_limits|kimi_limits)\s+(?:on|off)(?=[\s'"`]|$)/g;
+  return [...text.matchAll(commands)].map((match) => match[1] ?? '');
+}
+
+const importedModules = (source: string): string[] =>
+  ts.preProcessFile(source, true, true).importedFiles.map(({ fileName }) => fileName).sort();
+
+const childProcessImporters = (files: readonly CorpusEntry[]): string[] =>
+  files.filter(({ content }) => importedModules(content).some((name) => name === 'node:child_process' || name === 'child_process'))
+    .map(({ relPath }) => relPath).sort();
+
+const LIMIT_QUOTA = 'src/hud/components/limit-quota.ts';
+const LIMIT_QUOTA_IMPORTS = ['../../core/routing-providers.js', '../colors.js', '../types.js', './usage-quota.js'];
+
 function dependencyPin(): string | null {
   const pkg: unknown = JSON.parse(read('package.json'));
   if (typeof pkg !== 'object' || pkg === null || !('dependencies' in pkg)) return null;
@@ -135,6 +150,16 @@ describe('HUD Codex usage source', () => {
     expect(hudEntry).not.toMatch(/forecast/i);
   });
 
+  it('keeps child_process imports in the three current HUD files', () => {
+    expect(childProcessImporters(hudSources())).toEqual([
+      'src/hud/components/version-badge.ts', 'src/hud/git.ts', 'src/hud/tokenmeter.ts',
+    ]);
+  });
+
+  it('pins the limit quota component to its local render dependencies', () => {
+    expect(importedModules(read(LIMIT_QUOTA))).toEqual(LIMIT_QUOTA_IMPORTS);
+  });
+
   it('names no relay package in the current docs or the new HUD sources', () => {
     expectClean([...codexDocs(), currentChangelog(), ...hudSources(), ...newHudSources()], matches(RELAY_NAME));
   });
@@ -167,6 +192,16 @@ describe('HUD Codex usage source', () => {
     expect(pin).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
     expect(documentedOffVersions(read(file))).toEqual([pin]);
   });
+
+  it('uses the exact package pin in all documented limit config commands', () => {
+    const pin = dependencyPin();
+    expect(pin).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
+    const docs = [entry(README), ...tree('docs', (file) => file.endsWith('.md'))];
+    const commands = docs.flatMap(({ relPath, content }) =>
+      documentedConfigVersions(content).map((version) => ({ relPath, version })));
+    expect(commands.length).toBeGreaterThan(0);
+    expect(commands.filter(({ version }) => version !== pin)).toEqual([]);
+  });
 });
 
 describe('HUD source guard controls', () => {
@@ -174,6 +209,26 @@ describe('HUD source guard controls', () => {
     "import { request } from 'node:https';", "const net = require('net');", "await import('undici');",
     'await globalThis.fetch(url);', "const file = join(home, 'auth.json');",
   ])('rejects a network or credential source: %s', (line) => expect(line).toMatch(NETWORK_OR_CREDENTIAL));
+
+  it.each([
+    "const providerDir = join(home, '.kimi-code');",
+    "const providerDir = join(home, '.gemini');",
+    "const providerFile = join(home, '.gemini/state');",
+  ])('rejects a provider credential path: %s', (line) => expect(line).toMatch(NETWORK_OR_CREDENTIAL));
+
+  it.each([
+    "import { spawn } from 'node:child_process';",
+    "const cp = require('child_process');",
+    "const cp = await import('node:child_process');",
+  ])('detects a new child_process importer: %s', (content) => {
+    const relPath = 'src/hud/components/probe.ts';
+    expect(childProcessImporters([{ relPath, content }])).toEqual([relPath]);
+  });
+
+  it('detects an extra dependency in the limit quota component', () => {
+    const source = `${read(LIMIT_QUOTA)}\nimport 'node:fs';`;
+    expect(importedModules(source)).not.toEqual(LIMIT_QUOTA_IMPORTS);
+  });
 
   it.each([
     "execFile('tokenmeter', ['hud']);", "execFile('which', ['tokenmeter']);",
@@ -210,6 +265,16 @@ describe('HUD source guard controls', () => {
     expect(documentedOffVersions('')).not.toEqual(['1.2.3']);
     expect(documentedOffVersions(`${good}\n${wrong}`)).toEqual(['1.2.3', '1.2.4']);
     expect(hasUnsupportedCommand({ relPath: README, content: good })).toBe(false);
+  });
+
+  it('detects mismatched and absent pins across the config switches', () => {
+    const text = [
+      `npx ${PACKAGE}@1.2.3 config app_server off`,
+      `npx --yes "${PACKAGE}@1.2.4" config gemini_limits on`,
+      `npx ${PACKAGE} config kimi_limits off`,
+      `npx ${PACKAGE}@1.2.5 config other on`,
+    ].join('\n');
+    expect(documentedConfigVersions(text)).toEqual(['1.2.3', '1.2.4', '']);
   });
 
   it('rejects the old HTTP claim', () => {

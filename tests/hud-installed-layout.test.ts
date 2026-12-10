@@ -31,6 +31,8 @@ const ROW = JSON.stringify({
   decisions_status: 'Accepted',
 });
 
+const PROVIDER_QUOTA_LINE = /^(?:Gemini|Kimi|Cursor) (?:5h|7d|1mo) /m;
+
 let tmp: string;
 let scripts: string;
 let home: string;
@@ -168,6 +170,25 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     expect(line).toMatch(/Context .{8} 20% · 5h .{8} 30% · 7d .{8} 60%/);
     expect(line).toContain('$1.25');
     expect(line).not.toContain('Codex');
+  });
+
+  it('installs the limit quota component but shows no provider quota without tokenmeter state', () => {
+    expect(fs.existsSync(path.join(scripts, 'hud', 'components', 'limit-quota.js'))).toBe(true);
+    const emptyHome = fs.mkdtempSync(path.join(tmp, 'no-tokenmeter-'));
+
+    const line = runInstalledHud(tmp, { home: emptyHome, lookupPath: emptyHome });
+
+    expect(line.split('\n')).toContain('Test');
+    expect(line).not.toMatch(PROVIDER_QUOTA_LINE);
+  });
+
+  it.each([
+    ['Gemini 5h ██░░░░░░ 25% (1h)', true],
+    ['Kimi 1mo ████░░░░ 50% (1h)', true],
+    ['Cursor 7d ██░░░░░░ 25%', true],
+    ['Providers: Gemini, Kimi, Cursor', false],
+  ])('distinguishes a provider quota line from routing: %s', (line, quota) => {
+    expect(PROVIDER_QUOTA_LINE.test(`Test\n${line}\n`)).toBe(quota);
   });
 
   it('renders the week forecast from stdin with no tokenmeter state or data', () => {
