@@ -1,5 +1,8 @@
 import type { CurationMoveNotice } from '../core/curation-move-notice.js';
 import type { ProviderState } from '../core/provider-state-file.js';
+import type { LimitPool, LimitProviderId, LimitWindowKind } from '../core/routing-providers.js';
+
+export type { LimitPool, LimitProviderId, LimitWindowKind } from '../core/routing-providers.js';
 
 /**
  * StdinData — the JSON that Claude Code pipes to statusLine commands.
@@ -36,6 +39,7 @@ export type ComponentId =
   | 'usageQuota'
   | 'weekForecast'
   | 'codexQuota'
+  | 'limitQuota'
   | 'providers'
   | 'todoProgress'
   | 'configCounts'
@@ -126,6 +130,24 @@ export interface CodexUsage {
   observedAt: number;
 }
 
+/** One normalized pool candidate for a provider limit window. */
+export interface ProviderLimitWindow {
+  readonly kind: LimitWindowKind;
+  readonly pool: LimitPool;
+  /** Used percent in the range 0 to 100. */
+  readonly usedPercent: number;
+  /** Window reset time in epoch seconds. */
+  readonly resetsAt: number;
+  readonly limited: boolean;
+}
+
+export interface ProviderLimit {
+  readonly id: LimitProviderId;
+  /** Time of the last good reading in epoch milliseconds. */
+  readonly observedAt: number;
+  readonly windows: readonly ProviderLimitWindow[];
+}
+
 /**
  * Aggregated cost across sessions for weekly/monthly tracking.
  */
@@ -167,6 +189,7 @@ export interface GatherContext {
   transcript: TranscriptData | null;
   usage: UsageData | null;
   codexUsage: CodexUsage | null;
+  providerLimits?: readonly ProviderLimit[];
   providerState?: { readonly snapshot: ProviderState; readonly now: number } | undefined;
   configCounts: ConfigCountsData | null;
   curationCounts: CurationCountsData | null;

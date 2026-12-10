@@ -21,6 +21,7 @@ export const HUD_COMPONENTS: readonly ComponentId[] = [
   'sessionCost',
   'usageQuota',
   'codexQuota',
+  'limitQuota',
   'todoProgress',
   'providers',
   'configCounts',

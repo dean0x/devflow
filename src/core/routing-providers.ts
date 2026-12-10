@@ -15,6 +15,27 @@ export const ROUTING_PROVIDERS = {
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 
+export type LimitProviderId = Extract<RoutingProviderId, 'gemini' | 'kimi' | 'cursor'>;
+export type LimitWindowKind = 'five_hour' | 'week' | 'month';
+export type LimitPool = 'gemini' | 'claude_gpt' | 'main' | 'code' | 'other';
+
+export const MAX_LIMIT_ROWS = 8;
+export const MAX_LIMIT_WINDOWS = 8;
+
+interface LimitProviderSpec {
+  readonly kinds: readonly LimitWindowKind[];
+  /** Allowed pools in tie-break order. The primary pool wins first. */
+  readonly poolOrder: readonly LimitPool[];
+  readonly primaryPool: LimitPool;
+}
+
+/** Closed sets for each provider. List window kinds from shortest to longest. */
+export const LIMIT_PROVIDER_SPECS: Readonly<Record<LimitProviderId, LimitProviderSpec>> = {
+  gemini: { kinds: ['five_hour', 'week'], poolOrder: ['gemini', 'claude_gpt', 'other'], primaryPool: 'gemini' },
+  kimi: { kinds: ['five_hour', 'week', 'month'], poolOrder: ['main', 'code', 'other'], primaryPool: 'main' },
+  cursor: { kinds: ['week', 'month'], poolOrder: ['main'], primaryPool: 'main' },
+};
+
 export function isRoutingProviderId(id: string): id is RoutingProviderId {
   return Object.hasOwn(ROUTING_PROVIDERS, id);
 }
