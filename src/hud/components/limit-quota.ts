@@ -37,8 +37,8 @@ function selectWindow(row: ProviderLimit, kind: LimitWindowKind, now: number) {
     if (candidate.kind !== kind) continue;
     const poolIndex = poolOrder.indexOf(candidate.pool);
     const { usedPercent, resetsAt } = candidate;
-    if (poolIndex < 0 || !(usedPercent >= 0 && usedPercent <= 100) || !Number.isSafeInteger(resetsAt)) continue;
-    if (resetsAt * 1000 <= now) {
+    if (poolIndex < 0 || !(usedPercent >= 0 && usedPercent <= 100) || !Number.isFinite(resetsAt)) continue;
+    if (Math.round(resetsAt * 1000) <= now) {
       reset = true;
       continue;
     }

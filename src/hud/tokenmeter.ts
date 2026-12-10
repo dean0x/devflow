@@ -34,9 +34,18 @@ const ENV_KEYS = [
   'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
 ] as const;
 
+interface SampledWindow extends ProviderLimitWindow {
+  /** Sample time in epoch milliseconds, also stored in the cache. */
+  readonly sampledAt: number;
+}
+
+interface SampledLimit extends ProviderLimit {
+  readonly windows: readonly SampledWindow[];
+}
+
 interface TokenmeterReading {
   readonly codex: CodexUsage | null;
-  readonly limits: readonly ProviderLimit[];
+  readonly limits: readonly SampledLimit[];
 }
 
 interface GatherOptions {
@@ -120,39 +129,40 @@ function isLimitProviderId(value: unknown): value is LimitProviderId {
   return typeof value === 'string' && LIMIT_PROVIDER_ORDER.includes(value);
 }
 
-function withinResetHorizon(kind: LimitWindowKind, resetMs: number, at: number): boolean {
-  return resetMs <= at + MAX_RESET_AHEAD_MS[kind];
+/** D-LIMIT-RESET-HORIZON: Check the reset against its sample on both reads. */
+function isWindowReset(seconds: unknown, kind: LimitWindowKind, sampledAt: number): seconds is number {
+  if (typeof seconds !== 'number') return false;
+  const ms = Math.round(seconds * 1000);
+  return isEpochTime(ms) && ms / 1000 === seconds && ms > sampledAt && ms - sampledAt <= MAX_RESET_AHEAD_MS[kind];
 }
 
 /** D-LIMIT-CACHE: Admit only bounded candidates from the closed provider table. */
-function checkProviderLimit(value: unknown, now: number): ProviderLimit | null {
+function checkProviderLimit(value: unknown, now: number): SampledLimit | null {
   if (!isRecord(value)) return null;
   const { id, observedAt, windows: rawWindows } = value;
   if (!isLimitProviderId(id) || !isReadingTime(observedAt, now)) return null;
   if (!Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > MAX_LIMIT_WINDOWS) return null;
 
   const { kinds, poolOrder } = LIMIT_PROVIDER_SPECS[id];
-  const windows: ProviderLimitWindow[] = [];
+  const windows: SampledWindow[] = [];
   let previousKind = 0;
   for (const raw of rawWindows) {
     if (!isRecord(raw)) return null;
-    const { usedPercent, resetsAt, limited } = raw;
+    const { usedPercent, resetsAt, limited, sampledAt } = raw;
     const kind = kinds.find(candidate => candidate === raw.kind);
     const pool = poolOrder.find(candidate => candidate === raw.pool);
     if (kind === undefined || pool === undefined || !isPercent(usedPercent) || typeof limited !== 'boolean') return null;
     const rank = kinds.indexOf(kind);
     if (rank < previousKind || windows.some(window => window.kind === kind && window.pool === pool)) return null;
-    if (!isEpochTime(resetsAt) || !isEpochTime(resetsAt * 1000)) return null;
-    // The cache has no window sample times. Bound resets by the latest allowed sample.
-    if (!withinResetHorizon(kind, resetsAt * 1000, now + MAX_FUTURE_MS)) return null;
-    windows.push({ kind, pool, usedPercent, resetsAt, limited });
+    if (!isReadingTime(sampledAt, now) || !isWindowReset(resetsAt, kind, sampledAt)) return null;
+    windows.push({ kind, pool, usedPercent, resetsAt, limited, sampledAt });
     previousKind = rank;
   }
   return { id, observedAt, windows };
 }
 
-/** D-LIMIT-RESET-HORIZON: Skip extensions before checking supported window data. */
-function parseProviderLimit(id: LimitProviderId, row: Record<string, unknown>, now: number): ProviderLimit | null {
+/** Skip extensions before checking supported window data. */
+function parseProviderLimit(id: LimitProviderId, row: Record<string, unknown>, now: number): SampledLimit | null {
   const { state, last_good_at: observedAt, windows: rawWindows } = row;
   if (state !== 'known' || !Array.isArray(rawWindows) || rawWindows.length < 1 || rawWindows.length > MAX_LIMIT_WINDOWS) return null;
 
@@ -165,20 +175,23 @@ function parseProviderLimit(id: LimitProviderId, row: Record<string, unknown>, n
     const kind = kinds.find(candidate => candidate === window);
     if (kind === undefined || !poolOrder.some(candidate => candidate === pool) || (unit !== 'percent' && unit !== 'usd')) continue;
 
-    const { at, resets_at: resetMs, pct: usedPercent, over: limited } = raw;
-    if (!isReadingTime(at, now) || !isEpochTime(resetMs) || resetMs <= at || !withinResetHorizon(kind, resetMs, at)) return null;
-    windows.push({ kind, pool, usedPercent, resetsAt: Math.floor(resetMs / 1000), limited });
+    const { at: sampledAt, resets_at: resetMs, pct: usedPercent, over: limited } = raw;
+    if (!isEpochTime(resetMs)) return null;
+    windows.push({ kind, pool, usedPercent, resetsAt: resetMs / 1000, limited, sampledAt });
   }
 
   // Keep all pool candidates so a cache hit can choose the next pool after a reset.
   windows.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
-  return checkProviderLimit({ id, observedAt, windows }, now);
+  const checked = checkProviderLimit({ id, observedAt, windows }, now);
+  if (checked === null) return null;
+  const live = checked.windows.filter(window => Math.round(window.resetsAt * 1000) > now);
+  return live.length === 0 ? null : { ...checked, windows: live };
 }
 
 /** D-LIMIT-CODEX-LEGACY: The provider list never supplies Codex quota. */
-function parseLimits(value: unknown, now: number): readonly ProviderLimit[] {
+function parseLimits(value: unknown, now: number): readonly SampledLimit[] {
   if (!Array.isArray(value) || value.length > MAX_LIMIT_ROWS) return [];
-  const rows = new Map<string, ProviderLimit | null>();
+  const rows = new Map<string, SampledLimit | null>();
   for (const raw of value) {
     if (!isRecord(raw) || !isLimitProviderId(raw.id)) continue;
     rows.set(raw.id, rows.has(raw.id) ? null : parseProviderLimit(raw.id, raw, now));
@@ -222,7 +235,7 @@ function parseCached(value: unknown, now: number): TokenmeterReading | null {
   if (rawLimits === undefined) return { codex, limits: [] };
   if (!Array.isArray(rawLimits) || rawLimits.length < 1 || rawLimits.length > LIMIT_PROVIDER_ORDER.length) return null;
 
-  const limits: ProviderLimit[] = [];
+  const limits: SampledLimit[] = [];
   let previousRank = -1;
   for (const raw of rawLimits) {
     const row = checkProviderLimit(raw, now);

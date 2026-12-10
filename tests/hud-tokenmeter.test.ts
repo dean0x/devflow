@@ -300,7 +300,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
   const gemini = { id: 'gemini', state: 'known', last_good_at: NOW, windows: [rawWindow] };
   const mainMonth = { ...rawWindow, window: 'month', pool: 'main', pct: 50 };
   const kimi = { ...gemini, id: 'kimi', windows: [mainMonth] };
-  const normalizedWindow = { kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt: (NOW + HOUR) / 1000, limited: false } as const;
+  const normalizedWindow = { kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt: (NOW + HOUR) / 1000, limited: false, sampledAt: NOW } as const;
   const normalized = { id: 'gemini', observedAt: NOW, windows: [normalizedWindow] } as const;
   const GEMINI_LINE = 'Gemini 5h ██░░░░░░ 25% (1h)';
   const CODEX_LINE = 'Codex 5h ████░░░░ 48% (10m) limited';
@@ -423,7 +423,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     const onePast = { ...edge, resets_at: edge.resets_at + 1 };
     await stub(withProviders([{ ...kimi, windows: [edge] }]));
     expect((await gatherReading()).limits).toEqual([{ id: 'kimi', observedAt: NOW, windows: [
-      { kind, pool: 'main', usedPercent: 50, resetsAt: edge.resets_at / 1000, limited: false },
+      { kind, pool: 'main', usedPercent: 50, resetsAt: edge.resets_at / 1000, limited: false, sampledAt: at },
     ] }]);
     await fs.unlink(cache);
     await stub(withProviders([{ ...kimi, windows: [onePast] }]));
@@ -452,7 +452,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
   });
 
   it('hides only Cursor when a supported Cursor window is malformed', async () => {
-    await stub(withProviders([{ ...cursor, windows: [...cursor.windows, { ...cursorWeek, window: 'month', pct: null }] }, gemini]));
+    await stub(withProviders([{ ...cursor, windows: [cursorWeek, { ...mainMonth, pct: null }] }, gemini]));
     expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
   });
 
@@ -477,8 +477,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
     const entry = await fs.readFile(cache, 'utf8');
     expect(entry).toBe(JSON.stringify({ data: { usage, limits: [normalized] }, timestamp: NOW, ttl: 30_000 }));
-    // Project the legacy fields without changing the written usage bytes.
-    await fs.writeFile(cache, entry.replace(`,"limits":${JSON.stringify([normalized])}`, ''));
+    // The usage-only API must accept the entry as the new writer saved it.
     expect(await gather()).toEqual(usage);
     expect(execFile).toHaveBeenCalledTimes(1);
   });
@@ -494,10 +493,28 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     ['control bytes in a pool', [{ ...normalized, windows: [{ ...normalizedWindow, pool: 'gemini\x07' }] }]],
     ['a forbidden kind', [{ ...normalized, windows: [{ ...normalizedWindow, kind: 'month' }] }]],
     ['an excessive reset', [{ ...normalized, windows: [{ ...normalizedWindow, resetsAt: (NOW + 6 * HOUR) / 1000 }] }]],
+    ['a reset beyond its own sample horizon', [{ ...normalized, windows: [{ ...normalizedWindow,
+      sampledAt: NOW - 1000, resetsAt: (NOW + 5 * HOUR + SLACK) / 1000 }] }]],
+    ['no window sample time', [{ ...normalized, windows: [{ ...normalizedWindow, sampledAt: undefined }] }]],
+    ['a reset at the sample', [{ ...normalized, windows: [{ ...normalizedWindow, resetsAt: NOW / 1000 }] }]],
+    ['a reset between milliseconds', [{ ...normalized, windows: [{ ...normalizedWindow, resetsAt: (NOW + 0.5) / 1000 }] }]],
   ])('refetches a usage-null cache entry with %s', async (_name, limits) => {
     await writeCache(dirname(cache), 'tokenmeter-hud', { usage: null, limits }, 30_000, NOW);
     await stub(withProviders([gemini]));
     expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a window already reset at gather and keeps a live one until its exact reset', async () => {
+    const expired = { ...mainMonth, window: 'five_hour', at: NOW - HOUR, resets_at: NOW };
+    const week = { ...mainMonth, window: 'week', pct: 100, resets_at: NOW + 123 };
+    await stub(withProviders([{ ...kimi, windows: [expired, week, mainMonth] }]));
+    const liveLine = 'Kimi 7d ████████ 100% (0m) · 1mo ████░░░░ 50% (1h) limited';
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(liveLine);
+    setClock(NOW + 122);
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(liveLine.replace('(1h)', '(59m)'));
+    setClock(NOW + 123);
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe('Kimi 7d reset · 1mo ████░░░░ 50% (59m)');
     expect(execFile).toHaveBeenCalledTimes(1);
   });
 
