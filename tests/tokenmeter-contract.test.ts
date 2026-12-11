@@ -7,8 +7,10 @@ import { isAbsolute, join, sep } from 'node:path';
 import { forecastFrom } from '@dean0x/tokenmeter/dist/analysis.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTokenmeterState, resolvePackageBin } from '../src/core/tokenmeter-bin.js';
+import { stripAnsi } from '../src/hud/colors.js';
 import { forecastPercentText, parseWeekPoint, weekForecastFrom } from '../src/hud/components/week-forecast.js';
-import { gatherTokenmeterUsage } from '../src/hud/tokenmeter.js';
+import { render } from '../src/hud/render.js';
+import { gatherTokenmeterReading, gatherTokenmeterUsage } from '../src/hud/tokenmeter.js';
 import { assertTempHome } from './setup/home-isolation.js';
 
 // Both Codex cases took 744 ms total in isolation. Allow a 7 s Node start stall per process.
@@ -97,6 +99,57 @@ describe.skipIf(process.platform === 'win32')('pinned tokenmeter HUD contract', 
     const { state, marker } = await runContract('off');
     expect(state).toMatchObject({ codexFound: true, outcome: 'off' });
     await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('reports the released provider rows and hides quota lines with the switches off', async () => {
+    const bin = await resolvePackageBin('@dean0x/tokenmeter', 'tokenmeter');
+    if (!bin.ok) assert.fail(bin.error);
+    assertTempHome(root);
+    const devflowDir = join(root, '.devflow');
+    const dataDir = join(root, 'data');
+    await mkdir(devflowDir, { mode: 0o700 });
+    await mkdir(dataDir, { mode: 0o700 });
+    await writeFile(join(dataDir, 'config.json'), JSON.stringify({
+      version: 1, app_server: 'off', gemini_limits: 'off', kimi_limits: 'off', cursor_limits: 'off',
+    }), { mode: 0o600 });
+    expect(await installTokenmeterState(devflowDir)).toEqual({ ok: true, value: {} });
+
+    // No real provider commands or credentials are available to the bin.
+    const env = { HOME: root, PATH: root, TOKENMETER_DATA_DIR: dataDir };
+    const child = spawnSync(process.execPath, [bin.value.binPath, 'hud'], {
+      env, cwd: root, encoding: 'utf-8', timeout: CHILD_DEADLINE_MS,
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.status).toBe(0);
+    expect(child.stderr).toBe('');
+    await waitForRefresh(dataDir);
+
+    const raw: unknown = JSON.parse(child.stdout);
+    expect(raw).toHaveProperty('data.providers', expect.any(Array));
+    expect(raw).toMatchObject({
+      schema: 'tokenmeter.v1', ok: true,
+      data: {
+        hud: 1, codex: null,
+        providers: [
+          { id: 'codex', state: 'unknown', reason: 'missing', plan: 'other', windows: [] },
+          { id: 'gemini', state: 'unknown', reason: 'off', plan: 'other', windows: [] },
+          { id: 'kimi', state: 'unknown', reason: 'off', plan: 'other', windows: [] },
+        ],
+      },
+    });
+
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    vi.stubEnv('CODEX_HOME', undefined);
+    const reading = await gatherTokenmeterReading(devflowDir, Date.now(), { deadlineMs: CHILD_DEADLINE_MS });
+    expect(reading).toEqual({ codex: null, limits: [] });
+    const output = await render({
+      stdin: { model: { display_name: 'Contract model' } },
+      git: null, transcript: null, usage: null, codexUsage: reading.codex, providerLimits: reading.limits,
+      configCounts: null, curationCounts: null, costHistory: null, sessionStartTime: null,
+      config: { enabled: true, detail: false, components: ['codexQuota', 'limitQuota', 'model'] },
+      devflowDir, terminalWidth: 120,
+    });
+    expect(stripAnsi(output)).toBe('Contract model');
   });
 
   it('runs the resolved Codex with an isolated environment with app_server on', async () => {
