@@ -424,7 +424,7 @@ By default, tokenmeter can start `codex app-server` at most about once per minut
 To stop the app server and the account usage request, and keep the log source, run:
 
 ```bash
-npx @dean0x/tokenmeter@0.3.0 config app_server off
+npx @dean0x/tokenmeter@0.9.0 config app_server off
 ```
 
 A window past its reset time shows `reset`. A reading at least 10 minutes old shows its age, for example `· data 10m old`. If tokenmeter cannot find Codex on `PATH`, log data at least 10 minutes old does not show. If neither source has data, the HUD omits the Codex segment. The Claude quota stays visible when available.

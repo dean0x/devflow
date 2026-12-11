@@ -94,7 +94,7 @@ The HUD uses the same formula as the tokenmeter forecast, but it needs no tokenm
 
 For Codex limits, the HUD runs `tokenmeter hud` when its cache expires, usually after 30 seconds. tokenmeter checks recent Codex session logs in the background. By default, tokenmeter can start `codex app-server` at most about once per minute per data folder. Codex can then use its stored sign-in to request the limits and the account token usage from OpenAI over HTTP.
 
-To stop the app server and the account usage request, and keep the log source, run `npx @dean0x/tokenmeter@0.3.0 config app_server off`.
+To stop the app server and the account usage request, and keep the log source, run `npx @dean0x/tokenmeter@0.9.0 config app_server off`.
 
 The HUD shows the age of data that is at least 10 minutes old. If tokenmeter cannot find Codex on `PATH`, log data at least 10 minutes old does not show. If neither source has data, the HUD omits the Codex segment.
 
