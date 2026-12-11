@@ -303,6 +303,9 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
   const kimi = { ...gemini, id: 'kimi', windows: [mainMonth] };
   const normalizedWindow = { kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt: (NOW + HOUR) / 1000, limited: false, sampledAt: NOW } as const;
   const normalized = { id: 'gemini', observedAt: NOW, windows: [normalizedWindow] } as const;
+  const kimiKinds = ['five_hour', 'week', 'month'] as const;
+  const kimiPools = ['main', 'code', 'other'] as const;
+  const normalizedKimiWindows = kimiKinds.flatMap(kind => kimiPools.map(pool => ({ ...normalizedWindow, kind, pool })));
   const GEMINI_LINE = 'Gemini 5h ██░░░░░░ 25% (1h)';
   const CODEX_LINE = 'Codex 5h ████░░░░ 48% (10m) limited';
   const withProviders = (providers: unknown) => ({ ...envelope(), data: { ...envelope().data, providers } });
@@ -394,7 +397,11 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     ['a bad percent', { ...kimi, windows: [mainMonth, { ...mainMonth, pool: 'code', pct: 101 }] }],
     ['a non-boolean over flag', { ...kimi, windows: [mainMonth, { ...mainMonth, pool: 'code', over: 'false' }] }],
     ['a duplicate candidate', { ...kimi, windows: [mainMonth, mainMonth] }],
-    ['too many windows', { ...kimi, windows: Array(9).fill(mainMonth) }],
+    ['too many raw windows', { ...kimi, windows: [
+      ...normalizedKimiWindows.slice(0, 8).map(({ kind: window, pool }) => ({ ...mainMonth, window, pool })),
+      // The parser skips this kind. Only the raw list exceeds the cap.
+      { ...mainMonth, window: 'day' },
+    ] }],
     ['a future row time', { ...kimi, last_good_at: NOW + SLACK + 1 }],
     ['a future window time', { ...kimi, windows: [{ ...mainMonth, at: NOW + SLACK + 1 }] }],
     ['a fractional reset', { ...kimi, windows: [{ ...mainMonth, resets_at: NOW + HOUR + 0.5 }] }],
@@ -404,7 +411,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
   });
 
   it('drops both rows for a duplicate known provider id', async () => {
-    await stub(withProviders([kimi, gemini, { ...kimi, state: 'unknown' }]));
+    await stub(withProviders([kimi, gemini, { ...kimi, windows: [{ ...mainMonth, pct: 60 }] }]));
     expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
   });
 
@@ -555,7 +562,11 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     ['null limits', null],
     ['empty limits', []],
     ['too many rows', Array(4).fill(normalized)],
-    ['too many windows', [{ ...normalized, windows: Array(9).fill(normalizedWindow) }]],
+    ['too many windows', [{ ...normalized, id: 'kimi', windows: normalizedKimiWindows }]],
+    ['out of order window kinds', [{ ...normalized, id: 'kimi', windows: [
+      { ...normalizedWindow, kind: 'week', pool: 'main' },
+      { ...normalizedWindow, pool: 'main' },
+    ] }]],
     ['duplicate rows', [normalized, normalized]],
     ['out of order rows', [{ ...normalized, id: 'kimi', windows: [{ ...normalizedWindow, pool: 'main' }] }, normalized]],
     ['duplicate candidates', [{ ...normalized, windows: [normalizedWindow, normalizedWindow] }]],

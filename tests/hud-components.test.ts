@@ -820,6 +820,20 @@ describe('limitQuota component', () => {
     expect(await limitQuota(makeCtx({ providerLimits: rows }))).toBeNull();
   });
 
+  it('returns null with nine windows in one row', async () => {
+    const kinds = ['five_hour', 'week', 'month'] as const;
+    const pools = ['main', 'code', 'other'] as const;
+    const windows = kinds.flatMap(kind => pools.map(pool => ({ ...kimi.windows[0], kind, pool })));
+
+    expect(await limitQuota(makeCtx({ providerLimits: [{ ...kimi, windows }] }))).toBeNull();
+  });
+
+  it('returns null with nine provider rows', async () => {
+    const providerLimits = Array.from({ length: 9 }, (_, index) => ({ ...gemini, observedAt: now - index }));
+
+    expect(await limitQuota(makeCtx({ providerLimits }))).toBeNull();
+  });
+
   it.each([
     [35, true, ' \x1b[31mlimited\x1b[0m'],
     [100, false, ' \x1b[31mlimited\x1b[0m'],
