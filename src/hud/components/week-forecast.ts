@@ -28,7 +28,7 @@ export function parseWeekPoint(sevenDay: unknown, nowMs: number): WeekPoint | nu
 }
 
 /**
- * D-HUD-WEEK-FORECAST: Copy forecastFrom from tokenmeter 0.3.0.
+ * D-HUD-WEEK-FORECAST: Copy forecastFrom from tokenmeter 0.9.0.
  * The installed HUD cannot import the package. A devflow-only user has no stored Claude data.
  * D-TOKENMETER-HUD covers only the Codex client. Like usageQuota, this part uses stdin.
  * Return null unless the reset is after nowMs.
