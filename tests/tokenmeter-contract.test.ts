@@ -5,12 +5,14 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
 import { forecastFrom } from '@dean0x/tokenmeter/dist/analysis.js';
+import { readHud } from '@dean0x/tokenmeter/dist/hud.js';
+import { writeLimitsState, writeProviderLimits } from '@dean0x/tokenmeter/dist/limits-store.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTokenmeterState, resolvePackageBin } from '../src/core/tokenmeter-bin.js';
 import { stripAnsi } from '../src/hud/colors.js';
 import { forecastPercentText, parseWeekPoint, weekForecastFrom } from '../src/hud/components/week-forecast.js';
 import { render } from '../src/hud/render.js';
-import { gatherTokenmeterReading, gatherTokenmeterUsage } from '../src/hud/tokenmeter.js';
+import { gatherTokenmeterReading } from '../src/hud/tokenmeter.js';
 import { assertTempHome } from './setup/home-isolation.js';
 
 // Both Codex cases took 744 ms total in isolation. Allow a 7 s Node start stall per process.
@@ -81,7 +83,7 @@ async function runContract(setting: 'off' | 'on') {
     codex: { five_hour: { usedPercent: 47.5, resetsAt, at, src: 'rollouts', reached: true } },
   }), { mode: 0o600 });
 
-  const usage = await gatherTokenmeterUsage(devflowDir, Date.now(), { deadlineMs: CHILD_DEADLINE_MS });
+  const { codex: usage } = await gatherTokenmeterReading(devflowDir, Date.now(), { deadlineMs: CHILD_DEADLINE_MS });
   expect(usage).toEqual({
     observedAt: at,
     limitReached: 'reached',
@@ -93,6 +95,16 @@ async function runContract(setting: 'off' | 'on') {
   return { state, marker: join(binDir, 'invocations.jsonl'), codex, home, binDir };
 }
 
+function seedGemini(dataDir: string): void {
+  const at = Date.now();
+  expect(writeProviderLimits(dataDir, { gemini: { good_at: at, windows: [
+    { pool: 'gemini', window: 'five_hour', unit: 'percent', pct: 37, over: false, at, resets_at: at + 3_600_000 },
+  ] } })).toEqual({ ok: true, value: { gemini: 'ok' } });
+  // Tokenmeter 0.9.0 requires a matching successful attempt. It waits five minutes between attempts.
+  expect(writeLimitsState(dataDir, { gemini: { attempt_at: at, outcome: 'ok', next_at: at + 300_000 } }))
+    .toEqual({ ok: true, value: null });
+}
+
 // The real npm bin runs via the HUD client. Only Codex is a test double.
 describe.skipIf(process.platform === 'win32')('pinned tokenmeter HUD contract', { timeout: TEST_TIMEOUT_MS }, () => {
   it('accepts the rollout reading and starts no Codex process with app_server off', async () => {
@@ -101,7 +113,7 @@ describe.skipIf(process.platform === 'win32')('pinned tokenmeter HUD contract', 
     await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('reports the released provider rows and hides quota lines with the switches off', async () => {
+  it('reports the released provider rows and renders a fresh Gemini reading', async () => {
     const bin = await resolvePackageBin('@dean0x/tokenmeter', 'tokenmeter');
     if (!bin.ok) assert.fail(bin.error);
     assertTempHome(root);
@@ -109,9 +121,9 @@ describe.skipIf(process.platform === 'win32')('pinned tokenmeter HUD contract', 
     const dataDir = join(root, 'data');
     await mkdir(devflowDir, { mode: 0o700 });
     await mkdir(dataDir, { mode: 0o700 });
-    await writeFile(join(dataDir, 'config.json'), JSON.stringify({
-      version: 1, app_server: 'off', gemini_limits: 'off', kimi_limits: 'off', cursor_limits: 'off',
-    }), { mode: 0o600 });
+    const configPath = join(dataDir, 'config.json');
+    const switches = { version: 1, app_server: 'off', gemini_limits: 'off', kimi_limits: 'off', cursor_limits: 'off' };
+    await writeFile(configPath, JSON.stringify(switches), { mode: 0o600 });
     expect(await installTokenmeterState(devflowDir)).toEqual({ ok: true, value: {} });
 
     // No real provider commands or credentials are available to the bin.
@@ -138,18 +150,24 @@ describe.skipIf(process.platform === 'win32')('pinned tokenmeter HUD contract', 
       },
     });
 
+    await writeFile(configPath, JSON.stringify({ ...switches, gemini_limits: 'on' }), { mode: 0o600 });
+    seedGemini(dataDir);
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
     vi.stubEnv('CODEX_HOME', undefined);
+    // Check the same refresh gate the bin uses, without a detached child.
+    const launch = vi.fn();
+    readHud(bin.value.binPath, launch);
+    expect(launch).not.toHaveBeenCalled();
+
     const reading = await gatherTokenmeterReading(devflowDir, Date.now(), { deadlineMs: CHILD_DEADLINE_MS });
-    expect(reading).toEqual({ codex: null, limits: [] });
     const output = await render({
       stdin: { model: { display_name: 'Contract model' } },
       git: null, transcript: null, usage: null, codexUsage: reading.codex, providerLimits: reading.limits,
       configCounts: null, curationCounts: null, costHistory: null, sessionStartTime: null,
       config: { enabled: true, detail: false, components: ['codexQuota', 'limitQuota', 'model'] },
-      devflowDir, terminalWidth: 120,
+      devflowDir, terminalWidth: 99,
     });
-    expect(stripAnsi(output)).toBe('Contract model');
+    expect(stripAnsi(output)).toBe('Gemini 5h ███░░░░░ 37%\nContract model');
   });
 
   it('runs the resolved Codex with an isolated environment with app_server on', async () => {

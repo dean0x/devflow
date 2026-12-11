@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute } from 'node:path';
 import { hudCacheDir, readCache, writeCache } from '../core/cache.js';
 import { readTokenmeterBin } from '../core/tokenmeter-bin-state.js';
-import { LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS, limitPoolIndex } from '../core/routing-providers.js';
+import { LIMIT_PROVIDER_ORDER, LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS, limitPoolIndex } from '../core/routing-providers.js';
 import type { CodexUsage, CodexWindow, LimitProviderId, LimitWindowKind, ProviderLimit, ProviderLimitWindow } from './types.js';
 
 const CACHE_KEY = 'tokenmeter-hud';
@@ -19,8 +19,6 @@ const MAX_PATH_BYTES = 64 * 1024;
 const MAX_PATH_ENTRIES = 256;
 const HOUR_MS = 3_600_000;
 const RESET_SLACK_MS = 300_000;
-// The limit table also defines the cache row order: Gemini, Kimi, Cursor.
-const LIMIT_PROVIDER_ORDER = Object.keys(LIMIT_PROVIDER_SPECS);
 const MAX_RESET_AHEAD_MS: Readonly<Record<LimitWindowKind, number>> = {
   five_hour: 5 * HOUR_MS + RESET_SLACK_MS,
   week: 8 * 24 * HOUR_MS,
@@ -301,8 +299,4 @@ export async function gatherTokenmeterReading(
   const cacheWrite = writeCache(cacheDir, CACHE_KEY, limits.length === 0 ? { usage } : { usage, limits }, cacheTtl(usage, now), now);
   if (options.waitForCache !== false) await cacheWrite;
   return reading;
-}
-
-export async function gatherTokenmeterUsage(devflowDir: string, now?: number, options?: GatherOptions): Promise<CodexUsage | null> {
-  return (await gatherTokenmeterReading(devflowDir, now, options)).codex;
 }

@@ -1,12 +1,14 @@
+import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeCache } from '../src/core/cache.js';
+import { LIMIT_PROVIDER_SPECS, ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { stripAnsi } from '../src/hud/colors.js';
 import { render } from '../src/hud/render.js';
-import { gatherTokenmeterUsage } from '../src/hud/tokenmeter.js';
+import { gatherTokenmeterReading } from '../src/hud/tokenmeter.js';
 import cursorInput from './fixtures/tokenmeter/hud-cursor-expected.json';
 
 vi.mock('node:child_process', { spy: true });
@@ -59,8 +61,8 @@ async function stub(output: unknown, before = ''): Promise<string> {
   return text;
 }
 
-const gather = (waitForCache = true) =>
-  gatherTokenmeterUsage(root, Date.now(), { deadlineMs: CHILD_DEADLINE_MS, waitForCache });
+const gather = async (waitForCache = true) =>
+  (await gatherTokenmeterReading(root, Date.now(), { deadlineMs: CHILD_DEADLINE_MS, waitForCache })).codex;
 
 async function renderHud(waitForCache = true): Promise<string> {
   return render({
@@ -135,7 +137,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter HUD client', { timeout
       setTimeout(() => process.stdout.write(${JSON.stringify(JSON.stringify(envelope()))}), 3000);
     `, { mode: 0o600 });
 
-    expect(await gatherTokenmeterUsage(root)).toBeNull();
+    expect((await gatherTokenmeterReading(root)).codex).toBeNull();
     expect(execFile).toHaveBeenCalledWith(process.execPath, [bin, 'hud'],
       expect.objectContaining({ timeout: 700 }), expect.any(Function));
     const pidText = await fs.readFile(marker, 'utf8').catch(() => '');
@@ -309,8 +311,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
   const GEMINI_LINE = 'Gemini 5h ██░░░░░░ 25% (1h)';
   const CODEX_LINE = 'Codex 5h ████░░░░ 48% (10m) limited';
   const withProviders = (providers: unknown) => ({ ...envelope(), data: { ...envelope().data, providers } });
-  const gatherReading = async () => (await import('../src/hud/tokenmeter.js'))
-    .gatherTokenmeterReading(root, Date.now(), { deadlineMs: CHILD_DEADLINE_MS });
+  const gatherReading = () => gatherTokenmeterReading(root, Date.now(), { deadlineMs: CHILD_DEADLINE_MS });
   const renderReading = async () => {
     const { codex, limits } = await gatherReading();
     return render({
@@ -327,6 +328,22 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     expect(await fs.readFile(cache, 'utf8')).toBe(JSON.stringify({ data: { usage: expected }, timestamp: NOW, ttl: 30_000 }));
     expect(stripAnsi(await renderReading())).toBe(expected ? CODEX_LINE : '');
     expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a line for every provider the parser accepts', async () => {
+    const rows = Object.entries(LIMIT_PROVIDER_SPECS).map(([id, spec]) => {
+      const [window] = spec.kinds;
+      const pool = spec.pools.find(candidate => candidate.kind === undefined || candidate.kind === window);
+      assert(window !== undefined && pool !== undefined, `a supported window and pool for ${id}`);
+      return { ...gemini, id, windows: [{ ...rawWindow, window, pool: pool.id, unit: pool.unit ?? 'percent' }] };
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    await stub(withProviders(rows));
+    const { limits } = await gatherReading();
+    expect(limits.map(row => row.id)).toEqual(rows.map(row => row.id));
+    expect(stripAnsi(await renderReading()).split('\n').slice(1)).toEqual(
+      limits.map(row => expect.stringContaining(`${ROUTING_PROVIDERS[row.id].label} `)),
+    );
   });
 
   // The two contract fixtures come from tokenmeter commit c932fd6.
@@ -548,14 +565,11 @@ describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { ti
     expect(execFile).not.toHaveBeenCalled();
   });
 
-  it('keeps the new cache entry readable by a usage-only consumer', async () => {
+  it('keeps the usage key when the cache entry also has provider limits', async () => {
     await stub(withProviders([gemini]));
     expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
     const entry = await fs.readFile(cache, 'utf8');
     expect(entry).toBe(JSON.stringify({ data: { usage, limits: [normalized] }, timestamp: NOW, ttl: 30_000 }));
-    // The usage-only API must accept the entry as the new writer saved it.
-    expect(await gather()).toEqual(usage);
-    expect(execFile).toHaveBeenCalledTimes(1);
   });
 
   it.each([

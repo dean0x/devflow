@@ -54,6 +54,9 @@ export const LIMIT_PROVIDER_SPECS: Readonly<Record<LimitProviderId, LimitProvide
   ] },
 };
 
+/** Read, cache, and show quota rows in table order. */
+export const LIMIT_PROVIDER_ORDER: readonly string[] = Object.keys(LIMIT_PROVIDER_SPECS);
+
 export function limitPoolIndex(spec: LimitProviderSpec, pool: unknown, kind: LimitWindowKind): number {
   return spec.pools.findIndex(entry => entry.id === pool && (entry.kind === undefined || entry.kind === kind));
 }

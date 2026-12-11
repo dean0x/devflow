@@ -1,9 +1,8 @@
-import { LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS, ROUTING_PROVIDERS, limitPoolIndex } from '../../core/routing-providers.js';
+import { LIMIT_PROVIDER_ORDER, LIMIT_PROVIDER_SPECS, MAX_LIMIT_ROWS, MAX_LIMIT_WINDOWS, ROUTING_PROVIDERS, limitPoolIndex } from '../../core/routing-providers.js';
 import { dim, red } from '../colors.js';
-import type { ComponentResult, GatherContext, LimitProviderId, LimitWindowKind, ProviderLimit, ProviderLimitWindow } from '../types.js';
+import type { ComponentResult, GatherContext, LimitWindowKind, ProviderLimit, ProviderLimitWindow } from '../types.js';
 import { renderQuotaWindow } from './usage-quota.js';
 
-const PROVIDER_ORDER = ['gemini', 'kimi', 'cursor'] as const satisfies readonly LimitProviderId[];
 const SEPARATOR = ' · ';
 
 /** D-LIMIT-STALE: Hide a row at ten minutes since its last good reading. */
@@ -87,7 +86,7 @@ export default async function limitQuota(ctx: GatherContext): Promise<ComponentR
   if (!providerLimits?.length || providerLimits.length > MAX_LIMIT_ROWS) return null;
   const now = Date.now();
   const lines: ComponentResult[] = [];
-  for (const id of PROVIDER_ORDER) {
+  for (const id of LIMIT_PROVIDER_ORDER) {
     const row = providerLimits.find(limit => limit.id === id);
     if (!row) continue;
     const line = renderProvider(row, now, terminalWidth < 100);
