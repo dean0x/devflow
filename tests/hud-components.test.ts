@@ -16,6 +16,7 @@ import sessionDuration from '../src/hud/components/session-duration.js';
 import usageQuota, { formatCountdown } from '../src/hud/components/usage-quota.js';
 import weekForecast, { forecastPercentText, parseWeekPoint, weekForecastFrom } from '../src/hud/components/week-forecast.js';
 import codexQuota from '../src/hud/components/codex-quota.js';
+import limitQuota from '../src/hud/components/limit-quota.js';
 import todoProgress from '../src/hud/components/todo-progress.js';
 import sessionCost from '../src/hud/components/session-cost.js';
 import releaseInfo from '../src/hud/components/release-info.js';
@@ -725,6 +726,179 @@ describe('codexQuota component', () => {
   it('returns null when the data holds no window', async () => {
     const ctx = makeCtx({ codexUsage: { windows: [], limitReached: null, observedAt: Date.now() } });
     expect(await codexQuota(ctx)).toBeNull();
+  });
+});
+
+describe('limitQuota component', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const resetsAt = now / 1000 + 3600;
+  const gemini = {
+    id: 'gemini', observedAt: now,
+    windows: [{ kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt, limited: false }],
+  } as const;
+  const kimi = {
+    id: 'kimi', observedAt: now,
+    windows: [{ kind: 'month', pool: 'main', usedPercent: 50, resetsAt, limited: false }],
+  } as const;
+  const cursor = {
+    id: 'cursor', observedAt: now,
+    windows: [
+      { kind: 'month', pool: 'spend', usedPercent: 50, resetsAt: resetsAt + 86400, limited: false },
+      { kind: 'week', pool: 'included', usedPercent: 25, resetsAt, limited: false },
+    ],
+  } as const;
+
+  beforeEach(() => vi.spyOn(Date, 'now').mockReturnValue(now));
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([[gemini, kimi], [kimi, gemini]])('shows Gemini before Kimi in either input order', async (first, second) => {
+    const result = await limitQuota(makeCtx({ providerLimits: [first, second] }));
+    expect(result?.raw).toBe('Gemini 5h ██░░░░░░ 25% (1h)\nKimi 1mo ████░░░░ 50% (1h)');
+  });
+
+  it('shows the Cursor week and month on a line after Kimi', async () => {
+    const result = await limitQuota(makeCtx({ terminalWidth: 100, providerLimits: [cursor, kimi, gemini] }));
+    expect(result?.raw.split('\n')).toEqual([
+      'Gemini 5h ██░░░░░░ 25% (1h)',
+      'Kimi 1mo ████░░░░ 50% (1h)',
+      'Cursor 7d ██░░░░░░ 25% (1h) · 1mo ████░░░░ 50% (1d 1h)',
+    ]);
+  });
+
+  it('skips unsupported Cursor windows and leaves the supported window unchanged', async () => {
+    const week = cursor.windows[1];
+    const clean = makeCtx({ providerLimits: [{ ...cursor, windows: [week] }] });
+    const mixed = makeCtx({ providerLimits: [{ ...cursor, windows: [
+      week,
+      { ...week, kind: 'five_hour', usedPercent: 100, limited: true },
+      { ...cursor.windows[0], pool: 'main', usedPercent: 100, limited: true },
+    ] }] });
+    const baseline = await limitQuota(clean);
+
+    expect(baseline?.raw).toBe('Cursor 7d ██░░░░░░ 25% (1h)');
+    expect(await limitQuota(mixed)).toEqual(baseline);
+  });
+
+  it('chooses the Cursor included pool when the month percents tie', async () => {
+    const spend = cursor.windows[0];
+    const included = { ...spend, pool: 'included', resetsAt } as const;
+    const result = await limitQuota(makeCtx({ providerLimits: [{ ...cursor, windows: [spend, included] }] }));
+    expect(result?.raw).toBe('Cursor 1mo ████░░░░ 50% (1h)');
+  });
+
+  it('drops the Cursor limited marker when only the full included pool is live', async () => {
+    const spend = { ...cursor.windows[0], resetsAt: now / 1000 + 10, limited: true };
+    const included = { ...cursor.windows[0], pool: 'included', usedPercent: 100, limited: true } as const;
+    const ctx = makeCtx({ providerLimits: [{ ...cursor, windows: [spend, included] }] });
+
+    expect((await limitQuota(ctx))?.raw).toBe('Cursor 1mo ████████ 100% (1d 1h) limited');
+    vi.spyOn(Date, 'now').mockReturnValue(now + 10_000);
+    expect((await limitQuota(ctx))?.raw).toBe('Cursor 1mo ████████ 100% (1d)');
+  });
+
+  it('skips a percent outside the bar range without hiding the live window', async () => {
+    const windows = [
+      ...kimi.windows,
+      { kind: 'week', pool: 'main', usedPercent: Infinity, resetsAt, limited: true },
+    ] as const;
+    const result = await limitQuota(makeCtx({ providerLimits: [{ ...kimi, windows }] }));
+    expect(result?.raw).toBe('Kimi 1mo ████░░░░ 50% (1h)');
+  });
+
+  it('hides a stale row at 600 seconds without hiding a row one millisecond younger', async () => {
+    const result = await limitQuota(makeCtx({
+      providerLimits: [{ ...gemini, observedAt: now - 600_000 }, { ...kimi, observedAt: now - 599_999 }],
+    }));
+    expect(result?.raw).toBe('Kimi 1mo ████░░░░ 50% (1h)');
+  });
+
+  it.each([
+    { reason: 'no rows', rows: [] },
+    { reason: 'no windows', rows: [{ ...gemini, windows: [] }] },
+    { reason: 'all windows reset', rows: [{ ...gemini, windows: [{ ...gemini.windows[0], resetsAt: now / 1000 }] }] },
+  ])('returns null with $reason', async ({ rows }) => {
+    expect(await limitQuota(makeCtx({ providerLimits: rows }))).toBeNull();
+  });
+
+  it('returns null with nine windows in one row', async () => {
+    const kinds = ['five_hour', 'week', 'month'] as const;
+    const pools = ['main', 'code', 'other'] as const;
+    const windows = kinds.flatMap(kind => pools.map(pool => ({ ...kimi.windows[0], kind, pool })));
+
+    expect(await limitQuota(makeCtx({ providerLimits: [{ ...kimi, windows }] }))).toBeNull();
+  });
+
+  it('returns null with nine provider rows', async () => {
+    const providerLimits = Array.from({ length: 9 }, (_, index) => ({ ...gemini, observedAt: now - index }));
+
+    expect(await limitQuota(makeCtx({ providerLimits }))).toBeNull();
+  });
+
+  it.each([
+    [35, true, ' \x1b[31mlimited\x1b[0m'],
+    [100, false, ' \x1b[31mlimited\x1b[0m'],
+    [99, false, ''],
+  ] as const)('shows the correct marker for %i percent and limited flag %s', async (usedPercent, limited, suffix) => {
+    const windows = [{ ...gemini.windows[0], usedPercent, limited }];
+    const result = await limitQuota(makeCtx({ providerLimits: [{ ...gemini, windows }] }));
+    expect(result?.text.split('\x1b[2m (1h)\x1b[0m')).toEqual([expect.any(String), suffix]);
+  });
+
+  it('shows a reset kind in dim text without a limited marker', async () => {
+    const windows = [
+      ...kimi.windows,
+      { kind: 'week', pool: 'code', usedPercent: 100, resetsAt: now / 1000, limited: true },
+    ] as const;
+    const result = await limitQuota(makeCtx({ providerLimits: [{ ...kimi, windows }] }));
+    expect(result?.raw).toBe('Kimi 7d reset · 1mo ████░░░░ 50% (1h)');
+    expect(result?.text).toContain('\x1b[2m7d reset\x1b[0m');
+  });
+
+  it('keeps a live limited marker from a pool with a lower percent', async () => {
+    const windows = [
+      ...kimi.windows,
+      { ...kimi.windows[0], pool: 'code', usedPercent: 25, limited: true },
+    ] as const;
+    const result = await limitQuota(makeCtx({ providerLimits: [{ ...kimi, windows }] }));
+    expect(result?.raw).toBe('Kimi 1mo ████░░░░ 50% (1h) limited');
+  });
+
+  it('chooses the next live pool when the highest pool resets', async () => {
+    const windows = [
+      ...kimi.windows,
+      { ...kimi.windows[0], pool: 'code', usedPercent: 100, resetsAt: now / 1000 + 10, limited: true },
+    ] as const;
+    const ctx = makeCtx({ providerLimits: [{ ...kimi, windows }] });
+
+    expect((await limitQuota(ctx))?.raw).toBe('Kimi 1mo ████████ 100% (0m) limited');
+    vi.spyOn(Date, 'now').mockReturnValue(now + 10_000);
+    expect((await limitQuota(ctx))?.raw).toBe('Kimi 1mo ████░░░░ 50% (59m)');
+  });
+
+  it.each([
+    [50, '1h'],
+    [40, '2h'],
+  ])('breaks a %i percent pool tie by primary pool and then by pool order', async (mainPercent, countdown) => {
+    const windows = [
+      { ...kimi.windows[0], pool: 'other', resetsAt: resetsAt + 7200 },
+      { ...kimi.windows[0], pool: 'code', resetsAt: resetsAt + 3600 },
+      { ...kimi.windows[0], usedPercent: mainPercent },
+    ] as const;
+    const result = await limitQuota(makeCtx({ providerLimits: [{ ...kimi, windows }] }));
+    expect(result?.raw).toBe(`Kimi 1mo ████░░░░ 50% (${countdown})`);
+  });
+
+  it.each([
+    [75, '7d ██████░░ 75%'],
+    [50, '1mo ████░░░░ 50%'],
+  ])('shows only the highest live window below 100 columns when the week is at %i%%', async (usedPercent, part) => {
+    const windows = [
+      ...kimi.windows,
+      { kind: 'week', pool: 'main', usedPercent, resetsAt, limited: false },
+      { kind: 'five_hour', pool: 'main', usedPercent: 100, resetsAt: now / 1000, limited: true },
+    ] as const;
+    const result = await limitQuota(makeCtx({ terminalWidth: 99, providerLimits: [gemini, { ...kimi, windows }] }));
+    expect(result?.raw).toBe(`Gemini 5h ██░░░░░░ 25%\nKimi ${part}`);
   });
 });
 

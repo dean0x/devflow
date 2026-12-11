@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { readStdin } from './stdin.js';
 import { loadConfig, resolveComponents } from './config.js';
 import { gatherGitStatus } from './git.js';
-import { gatherTokenmeterUsage } from './tokenmeter.js';
+import { gatherTokenmeterReading } from './tokenmeter.js';
 import { parseTranscript } from './transcript.js';
 import { persistSessionCost, aggregateCosts } from './cost-history.js';
 import { gatherConfigCounts } from './components/config-counts.js';
@@ -102,20 +102,20 @@ async function run(): Promise<string> {
     components.has('configCounts');
   const needsConfigCounts = components.has('configCounts');
   const needsCurationCounts = components.has('curationCounts');
-  const needsCodexUsage = components.has('codexQuota');
+  const needsTokenmeter = components.has('codexQuota') || components.has('limitQuota');
   const needsSessionCost = components.has('sessionCost');
   const needsProviders = components.has('providers');
 
   // Parallel data gathering — only fetch what's needed. The curation counts
   // ride here because resolving the ledger root is one git call.
-  const [git, transcript, curationCountsData, codexUsage, providerState] = await Promise.all([
+  const [git, transcript, curationCountsData, tokenmeter, providerState] = await Promise.all([
     needsGit ? gatherGitStatus(cwd) : Promise.resolve(null),
     needsTranscript && stdin.transcript_path
       ? parseTranscript(stdin.transcript_path)
       : Promise.resolve(null),
     needsCurationCounts ? gatherLedgerCurationCounts(cwd) : Promise.resolve(null),
     // The cache write must not use time from the render budget.
-    needsCodexUsage ? gatherTokenmeterUsage(devflowDir, Date.now(), { waitForCache: false }) : Promise.resolve(null),
+    needsTokenmeter ? gatherTokenmeterReading(devflowDir, Date.now(), { waitForCache: false }) : Promise.resolve(null),
     needsProviders ? gatherProviderState(devflowDir) : Promise.resolve(undefined),
   ]);
 
@@ -157,7 +157,8 @@ async function run(): Promise<string> {
     git,
     transcript,
     usage,
-    codexUsage,
+    codexUsage: tokenmeter?.codex ?? null,
+    providerLimits: tokenmeter?.limits ?? [],
     providerState,
     configCounts: configCountsData,
     curationCounts: curationCountsData,

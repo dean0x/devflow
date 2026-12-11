@@ -285,8 +285,8 @@ describe('Guard 3b (MDS pin): compiler pinned to an exact version in devDependen
 // ---------------------------------------------------------------------------
 
 const TOKENMETER_PACKAGE = '@dean0x/tokenmeter';
-const TOKENMETER_VERSION = '0.3.0';
-const TOKENMETER_INTEGRITY = 'sha512-F3smu9prlQo4Gvana6pdJAf2QXs8AATyYcE17ttUSbMDl3raSEvo7Dw8Ho9cypbmitq/bxi9NKFwpztMc1b2MA==';
+const TOKENMETER_VERSION = '0.9.0';
+const TOKENMETER_INTEGRITY = 'sha512-1twnkJZX2TMFfXs8oiDWOjt09yPh+YdDe5SEyCfY4+so4cqs+o/QM21i8y7S1uU902PjYXzRpB9wi5BFvgrJWA==';
 
 describe('Guard 3c (tokenmeter pin): tokenmeter matches the approved release', () => {
   it('declares tokenmeter at the exact version in dependencies', async () => {

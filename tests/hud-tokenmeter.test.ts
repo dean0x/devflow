@@ -1,12 +1,15 @@
+import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeCache } from '../src/core/cache.js';
+import { LIMIT_PROVIDER_SPECS, ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { stripAnsi } from '../src/hud/colors.js';
 import { render } from '../src/hud/render.js';
-import { gatherTokenmeterUsage } from '../src/hud/tokenmeter.js';
+import { gatherTokenmeterReading } from '../src/hud/tokenmeter.js';
+import cursorInput from './fixtures/tokenmeter/hud-cursor-expected.json';
 
 vi.mock('node:child_process', { spy: true });
 vi.mock('../src/core/cache.js', { spy: true });
@@ -58,8 +61,8 @@ async function stub(output: unknown, before = ''): Promise<string> {
   return text;
 }
 
-const gather = (waitForCache = true) =>
-  gatherTokenmeterUsage(root, Date.now(), { deadlineMs: CHILD_DEADLINE_MS, waitForCache });
+const gather = async (waitForCache = true) =>
+  (await gatherTokenmeterReading(root, Date.now(), { deadlineMs: CHILD_DEADLINE_MS, waitForCache })).codex;
 
 async function renderHud(waitForCache = true): Promise<string> {
   return render({
@@ -134,7 +137,7 @@ describe.skipIf(process.getuid === undefined)('tokenmeter HUD client', { timeout
       setTimeout(() => process.stdout.write(${JSON.stringify(JSON.stringify(envelope()))}), 3000);
     `, { mode: 0o600 });
 
-    expect(await gatherTokenmeterUsage(root)).toBeNull();
+    expect((await gatherTokenmeterReading(root)).codex).toBeNull();
     expect(execFile).toHaveBeenCalledWith(process.execPath, [bin, 'hud'],
       expect.objectContaining({ timeout: 700 }), expect.any(Function));
     const pidText = await fs.readFile(marker, 'utf8').catch(() => '');
@@ -286,5 +289,343 @@ describe.skipIf(process.getuid === undefined)('tokenmeter HUD client', { timeout
       releaseWrite();
       await rendered;
     }
+  });
+});
+
+describe.skipIf(process.getuid === undefined)('tokenmeter provider limits', { timeout: TEST_TIMEOUT_MS }, () => {
+  const FIXTURE_NOW = 1_793_707_200_000;
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const SLACK = 300_000;
+  const loadProviders = async () => (await import('./fixtures/tokenmeter/hud-providers.json')).default;
+  const loadKimi = async () => (await import('./fixtures/tokenmeter/hud-kimi.json')).default;
+  const rawWindow = { window: 'five_hour', pool: 'gemini', unit: 'percent', pct: 25, at: NOW, resets_at: NOW + HOUR, over: false };
+  const gemini = { id: 'gemini', state: 'known', last_good_at: NOW, windows: [rawWindow] };
+  const mainMonth = { ...rawWindow, window: 'month', pool: 'main', pct: 50 };
+  const kimi = { ...gemini, id: 'kimi', windows: [mainMonth] };
+  const normalizedWindow = { kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt: (NOW + HOUR) / 1000, limited: false, sampledAt: NOW } as const;
+  const normalized = { id: 'gemini', observedAt: NOW, windows: [normalizedWindow] } as const;
+  const kimiKinds = ['five_hour', 'week', 'month'] as const;
+  const kimiPools = ['main', 'code', 'other'] as const;
+  const normalizedKimiWindows = kimiKinds.flatMap(kind => kimiPools.map(pool => ({ ...normalizedWindow, kind, pool })));
+  const GEMINI_LINE = 'Gemini 5h ██░░░░░░ 25% (1h)';
+  const CODEX_LINE = 'Codex 5h ████░░░░ 48% (10m) limited';
+  const withProviders = (providers: unknown) => ({ ...envelope(), data: { ...envelope().data, providers } });
+  const gatherReading = () => gatherTokenmeterReading(root, Date.now(), { deadlineMs: CHILD_DEADLINE_MS });
+  const renderReading = async () => {
+    const { codex, limits } = await gatherReading();
+    return render({
+      stdin: {}, git: null, transcript: null, usage: null, codexUsage: codex, providerLimits: limits,
+      configCounts: null, curationCounts: null, costHistory: null, sessionStartTime: null,
+      config: { enabled: true, detail: false, components: ['codexQuota', 'limitQuota'] },
+      devflowDir: root, terminalWidth: 120,
+    });
+  };
+
+  it.each([[envelope(), usage], [noCodex, null]])('preserves legacy cache bytes without providers', async (input, expected) => {
+    await stub(input);
+    expect(await gatherReading()).toEqual({ codex: expected, limits: [] });
+    expect(await fs.readFile(cache, 'utf8')).toBe(JSON.stringify({ data: { usage: expected }, timestamp: NOW, ttl: 30_000 }));
+    expect(stripAnsi(await renderReading())).toBe(expected ? CODEX_LINE : '');
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a line for every provider the parser accepts', async () => {
+    const rows = Object.entries(LIMIT_PROVIDER_SPECS).map(([id, spec]) => {
+      const [window] = spec.kinds;
+      const pool = spec.pools.find(candidate => candidate.kind === undefined || candidate.kind === window);
+      assert(window !== undefined && pool !== undefined, `a supported window and pool for ${id}`);
+      return { ...gemini, id, windows: [{ ...rawWindow, window, pool: pool.id, unit: pool.unit ?? 'percent' }] };
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    await stub(withProviders(rows));
+    const { limits } = await gatherReading();
+    expect(limits.map(row => row.id)).toEqual(rows.map(row => row.id));
+    expect(stripAnsi(await renderReading()).split('\n').slice(1)).toEqual(
+      limits.map(row => expect.stringContaining(`${ROUTING_PROVIDERS[row.id].label} `)),
+    );
+  });
+
+  // The two contract fixtures come from tokenmeter commit c932fd6.
+  it('renders Codex and the two Gemini windows from hud-providers', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(await loadProviders());
+    expect(stripAnsi(await renderReading()).split('\n')).toEqual([
+      'Codex 5h █░░░░░░░ 18% (2h) · 7d ███░░░░░ 42% (3d)',
+      'Gemini 5h ██░░░░░░ 25% (2h) · 7d ██░░░░░░ 25% (3d)',
+    ]);
+    expect(execFile).toHaveBeenCalledExactlyOnceWith(process.execPath, [bin, 'hud'], expect.any(Object), expect.any(Function));
+  });
+
+  it('renders the Kimi code pool when it has the highest month percent', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(await loadKimi());
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(
+      'Kimi 5h ██░░░░░░ 25% (2h) · 7d ████░░░░ 50% (3d) · 1mo ████████ 100% (28d) limited',
+    );
+  });
+
+  it.each([
+    ['hud-providers', loadProviders, ['gemini'], /^Gemini 5h /m],
+    ['hud-kimi', loadKimi, ['gemini', 'kimi'], /^Kimi 5h /m],
+  ] as const)('omits Cursor quota for tokenmeter 0.9.0 %s', async (_name, load, expectedIds, providerLine) => {
+    setClock(FIXTURE_NOW);
+    await stub(await load());
+
+    expect((await gatherReading()).limits.map(row => row.id)).toEqual(expectedIds);
+    const output = stripAnsi(await renderReading());
+    expect(output).toMatch(providerLine);
+    expect(output).not.toMatch(/^Cursor (?:5h|7d|1mo) /m);
+  });
+
+  it('uses the primary pool countdown when the fixture month percents tie', async () => {
+    setClock(FIXTURE_NOW);
+    const input = await loadKimi();
+    const providers = input.data.providers.map(row => row.id !== 'kimi' ? row : {
+      ...row, windows: row.windows.map(w => w.pool === 'code' ? { ...w, pct: 75, resets_at: w.resets_at + DAY } : w),
+    });
+    await stub({ ...input, data: { ...input.data, providers } });
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toContain('1mo ██████░░ 75% (28d)');
+  });
+
+  it.each([
+    ...['codex', 'claude', 'constructor', 'toString', '__proto__'].map(id => [id, { ...gemini, id }] as const),
+    ['an unknown state', { ...gemini, state: 'unknown' }],
+    ['no windows', { ...gemini, windows: [] }],
+    ['only reset windows', { ...gemini, windows: [{ ...rawWindow, at: NOW - HOUR, resets_at: NOW }] }],
+    ['a 600 s old reading', { ...gemini, last_good_at: NOW - 600_000 }],
+  ] as const)('shows no quota for %s', async (_name, row) => {
+    await stub(withProviders([row]));
+    expect(stripAnsi(await renderReading())).toBe(CODEX_LINE);
+  });
+
+  it('keeps Gemini with null Codex and reuses it when the child is unavailable', async () => {
+    await stub({ ...noCodex, data: { ...noCodex.data, providers: [gemini] } });
+    expect(stripAnsi(await renderReading())).toBe(GEMINI_LINE);
+    await fs.unlink(bin);
+    expect(await gatherReading()).toEqual({ codex: null, limits: [normalized] });
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a bad state', { ...kimi, state: 'stale' }],
+    ['a bad window record', { ...kimi, windows: [mainMonth, null] }],
+    ['a bad tuple field', { ...kimi, windows: [mainMonth, { ...mainMonth, unit: null }] }],
+    ['a bad percent', { ...kimi, windows: [mainMonth, { ...mainMonth, pool: 'code', pct: 101 }] }],
+    ['a non-boolean over flag', { ...kimi, windows: [mainMonth, { ...mainMonth, pool: 'code', over: 'false' }] }],
+    ['a duplicate candidate', { ...kimi, windows: [mainMonth, mainMonth] }],
+    ['too many raw windows', { ...kimi, windows: [
+      ...normalizedKimiWindows.slice(0, 8).map(({ kind: window, pool }) => ({ ...mainMonth, window, pool })),
+      // The parser skips this kind. Only the raw list exceeds the cap.
+      { ...mainMonth, window: 'day' },
+    ] }],
+    ['a future row time', { ...kimi, last_good_at: NOW + SLACK + 1 }],
+    ['a future window time', { ...kimi, windows: [{ ...mainMonth, at: NOW + SLACK + 1 }] }],
+    ['a fractional reset', { ...kimi, windows: [{ ...mainMonth, resets_at: NOW + HOUR + 0.5 }] }],
+  ])('hides only Kimi with %s', async (_name, row) => {
+    await stub(withProviders([row, gemini]));
+    expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
+  });
+
+  it('drops both rows for a duplicate known provider id', async () => {
+    await stub(withProviders([kimi, gemini, { ...kimi, windows: [{ ...mainMonth, pct: 60 }] }]));
+    expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
+  });
+
+  it.each([['not an array', { gemini }], ['over 8 rows', [gemini, ...Array(8).fill(null)]]])(
+    'keeps Codex when providers is %s', async (_name, providers) => {
+      await stub(withProviders(providers));
+      expect(await gatherReading()).toEqual({ codex: usage, limits: [] });
+      expect(await fs.readFile(cache, 'utf8')).toContain(`"data":${JSON.stringify({ usage })},`);
+    },
+  );
+
+  it('keeps Gemini when the Codex object is malformed', async () => {
+    const input = withProviders([gemini]);
+    await stub({ ...input, data: { ...input.data, codex: {} } });
+    expect(await gatherReading()).toEqual({ codex: null, limits: [normalized] });
+  });
+
+  it.each([
+    { schema: 'tokenmeter.v2' }, { ok: false }, { data: { ...withProviders([gemini]).data, hud: 2 } },
+  ])('rejects both parts for an invalid envelope: %j', async (override) => {
+    await stub({ ...withProviders([gemini]), ...override });
+    expect(await gatherReading()).toEqual({ codex: null, limits: [] });
+  });
+
+  it.each([
+    ['five_hour', 5 * HOUR + SLACK], ['week', 8 * DAY], ['month', 31 * DAY + SLACK],
+  ])('measures the %s reset bound from the window time, not the row time or now', async (kind, horizon) => {
+    const at = NOW - 2000;
+    const edge = { ...mainMonth, window: kind, at, resets_at: at + horizon };
+    const onePast = { ...edge, resets_at: edge.resets_at + 1 };
+    await stub(withProviders([{ ...kimi, windows: [edge] }]));
+    expect((await gatherReading()).limits).toEqual([{ id: 'kimi', observedAt: NOW, windows: [
+      { kind, pool: 'main', usedPercent: 50, resetsAt: edge.resets_at / 1000, limited: false, sampledAt: at },
+    ] }]);
+    await fs.unlink(cache);
+    await stub(withProviders([{ ...kimi, windows: [onePast] }]));
+    expect((await gatherReading()).limits).toEqual([]);
+  });
+
+  // This expected-shape fixture comes from the tokenmeter Cursor plan, not a released golden.
+  const [cursor] = cursorInput.data.providers;
+  const [included, spend] = cursor.windows;
+  const cursorWeek = { ...included, window: 'week', window_minutes: 10080, resets_at: FIXTURE_NOW + 3 * DAY };
+  const CURSOR_MONTH_LINE = 'Cursor 1mo ███░░░░░ 43% (20d)';
+  const CURSOR_WEEK_LINE = 'Cursor 7d ███░░░░░ 43% (3d)';
+  const withCursorWindows = (windows: readonly unknown[]) => ({
+    ...cursorInput, data: { ...cursorInput.data, providers: [{ ...cursor, windows }] },
+  });
+
+  it('renders the fixture month with the higher percent', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(cursorInput);
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(CURSOR_MONTH_LINE);
+  });
+
+  it('ignores cents and window minutes without losing the spend window', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([spend]));
+    const clean = await renderReading();
+    expect(stripAnsi(clean).split('\n').at(-1)).toBe('Cursor 1mo ██░░░░░░ 25% (20d)');
+
+    await fs.unlink(cache);
+    const marker = '\x1b[31m\x07\r\nIGNORED_FIELD';
+    await stub(withCursorWindows([{ ...spend, used_cents: marker, limit_cents: marker, window_minutes: marker }]));
+    expect(await renderReading()).toBe(clean);
+  });
+
+  it('shows Cursor week and month after Kimi from tokenmeter row order, even on a cache hit', async () => {
+    setClock(FIXTURE_NOW);
+    const input = await loadKimi();
+    const [codexRow, geminiRow, kimiRow] = input.data.providers;
+    await stub({ ...input, data: { ...input.data, providers: [codexRow, { ...cursor, windows: [cursorWeek, spend] }, geminiRow, kimiRow] } });
+    expect((await gatherReading()).limits.map(row => row.id)).toEqual(['gemini', 'kimi', 'cursor']);
+    await fs.unlink(bin);
+    const lines = stripAnsi(await renderReading()).split('\n');
+    expect(lines.map(line => line.split(' ')[0])).toEqual(['Codex', 'Gemini', 'Kimi', 'Cursor']);
+    expect(lines[3]).toBe(`${CURSOR_WEEK_LINE} · 1mo ██░░░░░░ 25% (20d)`);
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows included at 100 percent without limited when spend is absent', async () => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([{ ...included, pct: 100 }]));
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe('Cursor 1mo ████████ 100% (20d)');
+  });
+
+  it.each([
+    ['has over true below the included percent', { ...spend, over: true }, `${CURSOR_MONTH_LINE} limited`],
+    ['reaches 100 percent', { ...spend, pct: 100 }, 'Cursor 1mo ████████ 100% (20d) limited'],
+  ] as const)('shows limited when spend %s', async (_name, window, expected) => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([included, window]));
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(expected);
+  });
+
+  it.each([
+    ['five_hour', { ...cursorWeek, window: 'five_hour', pct: null }],
+    ['the old main pool', { ...cursorWeek, pool: 'main', pct: null }],
+    ['an included window with the usd unit', { ...included, unit: 'usd', pct: null }],
+    ['a spend window with the percent unit', { ...spend, unit: 'percent', pct: null }],
+    ['a weekly spend window', { ...spend, window: 'week', pct: null }],
+  ] as const)('skips only the unsupported Cursor window for %s', async (_name, window) => {
+    setClock(FIXTURE_NOW);
+    await stub(withCursorWindows([cursorWeek, window]));
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(CURSOR_WEEK_LINE);
+  });
+
+  it('shows no Cursor line when the switch is off', async () => {
+    await stub(withProviders([{ ...cursor, state: 'unknown', reason: 'off', last_good_at: null, windows: [] }, gemini]));
+    expect(stripAnsi(await renderReading())).toBe(`${CODEX_LINE}\n${GEMINI_LINE}`);
+  });
+
+  it('hides only Cursor when a supported Cursor window is malformed', async () => {
+    await stub(withProviders([{ ...cursor, last_good_at: NOW, windows: [
+      { ...cursorWeek, at: NOW, resets_at: NOW + 3 * DAY },
+      { ...spend, at: NOW, resets_at: NOW + DAY, pct: null },
+    ] }, gemini]));
+    expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
+  });
+
+  it('does not pass controls in ignored or rejected fields to the terminal', async () => {
+    const marker = '\x1b[31m\x07\r\nFIELD_MARKER';
+    await stub(withProviders([gemini]));
+    const clean = await renderReading();
+    expect(stripAnsi(clean)).toBe(`${CODEX_LINE}\n${GEMINI_LINE}`);
+    await fs.unlink(cache);
+    await stub(withProviders([{ ...gemini, reason: marker }, { ...kimi, windows: [{ ...mainMonth, pct: marker }] }]));
+    expect(await renderReading()).toBe(clean);
+  });
+
+  it('reads a usage-only cache entry without running the child', async () => {
+    await writeCache(dirname(cache), 'tokenmeter-hud', { usage }, 30_000, NOW);
+    expect(await gatherReading()).toEqual({ codex: usage, limits: [] });
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps the usage key when the cache entry also has provider limits', async () => {
+    await stub(withProviders([gemini]));
+    expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
+    const entry = await fs.readFile(cache, 'utf8');
+    expect(entry).toBe(JSON.stringify({ data: { usage, limits: [normalized] }, timestamp: NOW, ttl: 30_000 }));
+  });
+
+  it.each([
+    ['null limits', null],
+    ['empty limits', []],
+    ['too many rows', Array(4).fill(normalized)],
+    ['too many windows', [{ ...normalized, id: 'kimi', windows: normalizedKimiWindows }]],
+    ['out of order window kinds', [{ ...normalized, id: 'kimi', windows: [
+      { ...normalizedWindow, kind: 'week', pool: 'main' },
+      { ...normalizedWindow, pool: 'main' },
+    ] }]],
+    ['duplicate rows', [normalized, normalized]],
+    ['out of order rows', [{ ...normalized, id: 'kimi', windows: [{ ...normalizedWindow, pool: 'main' }] }, normalized]],
+    ['duplicate candidates', [{ ...normalized, windows: [normalizedWindow, normalizedWindow] }]],
+    ['control bytes in a pool', [{ ...normalized, windows: [{ ...normalizedWindow, pool: 'gemini\x07' }] }]],
+    ['a forbidden kind', [{ ...normalized, windows: [{ ...normalizedWindow, kind: 'month' }] }]],
+    ['the old Cursor main pool', [{ ...normalized, id: 'cursor', windows: [{ ...normalizedWindow, kind: 'week', pool: 'main' }] }]],
+    ['a weekly Cursor spend pool', [{ ...normalized, id: 'cursor', windows: [{ ...normalizedWindow, kind: 'week', pool: 'spend' }] }]],
+    ['an excessive reset', [{ ...normalized, windows: [{ ...normalizedWindow, resetsAt: (NOW + 6 * HOUR) / 1000 }] }]],
+    ['a reset beyond its own sample horizon', [{ ...normalized, windows: [{ ...normalizedWindow,
+      sampledAt: NOW - 1000, resetsAt: (NOW + 5 * HOUR + SLACK) / 1000 }] }]],
+    ['no window sample time', [{ ...normalized, windows: [{ ...normalizedWindow, sampledAt: undefined }] }]],
+    ['a reset at the sample', [{ ...normalized, windows: [{ ...normalizedWindow, resetsAt: NOW / 1000 }] }]],
+    ['a reset between milliseconds', [{ ...normalized, windows: [{ ...normalizedWindow, resetsAt: (NOW + 0.5) / 1000 }] }]],
+  ])('refetches a usage-null cache entry with %s', async (_name, limits) => {
+    await writeCache(dirname(cache), 'tokenmeter-hud', { usage: null, limits }, 30_000, NOW);
+    await stub(withProviders([gemini]));
+    expect(await gatherReading()).toEqual({ codex: usage, limits: [normalized] });
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a window already reset at gather and keeps a live one until its exact reset', async () => {
+    const expired = { ...mainMonth, window: 'five_hour', at: NOW - HOUR, resets_at: NOW };
+    const week = { ...mainMonth, window: 'week', pct: 100, resets_at: NOW + 123 };
+    await stub(withProviders([{ ...kimi, windows: [expired, week, mainMonth] }]));
+    const liveLine = 'Kimi 7d ████████ 100% (0m) · 1mo ████░░░░ 50% (1h) limited';
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(liveLine);
+    setClock(NOW + 122);
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe(liveLine.replace('(1h)', '(59m)'));
+    setClock(NOW + 123);
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe('Kimi 7d reset · 1mo ████░░░░ 50% (59m)');
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the next cached pool after the highest pool resets without a child run', async () => {
+    const code = { ...mainMonth, pool: 'code', pct: 100, resets_at: NOW + 10_000, over: true };
+    await stub(withProviders([{ ...kimi, windows: [mainMonth, code] }]));
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe('Kimi 1mo ████████ 100% (0m) limited');
+    setClock(NOW + 10_000);
+    expect(stripAnsi(await renderReading()).split('\n').at(-1)).toBe('Kimi 1mo ████░░░░ 50% (59m)');
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides both Codex and limits when stdout exceeds the byte cap', async () => {
+    await stub(JSON.stringify(withProviders([gemini])) + ' '.repeat(16_384));
+    expect(await gatherReading()).toEqual({ codex: null, limits: [] });
+    expect(await fs.readFile(cache, 'utf8')).toBe(JSON.stringify({ data: { usage: null }, timestamp: NOW, ttl: 30_000 }));
   });
 });

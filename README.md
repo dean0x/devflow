@@ -80,11 +80,12 @@ This is the **orchestrated flow** — you stay in the loop between every step. W
 
 **Everything is composable.** 20 plugins (12 core + 8 optional). Install only what you need.
 
-**HUD.** A persistent status line updates on every prompt — project, branch, diff stats, context usage, model, cost with weekly/monthly totals, quota reset timers (Claude and Codex), and configuration counts at a glance.
+**HUD.** The status line shows your project, branch, diff stats, context use, and model. It also shows costs, quota reset times, and configuration counts.
 
 ```
 ~/devflow · main · +2 -1 · v2.0.0+3
-Context ████░░░░ 42% · 5h ████░░░░ 45% (2h 15m) · 7d ████████ 70% (3d 12h)
+Context ████░░░░ 42% · 5h ████░░░░ 45% (2h 15m) · 7d ██████░░ 70% (3d 12h)
+Gemini 5h ███░░░░░ 40% (1h 2m) · 7d █░░░░░░░ 12% (3d 4h)
 Opus 4.6 (1M) · 3 MCPs 2 rules · $1.42 · $18.50/wk · $62.30/mo
 ```
 
@@ -92,11 +93,22 @@ Opus 4.6 (1M) · 3 MCPs 2 rules · $1.42 · $18.50/wk · $62.30/mo
 
 The HUD uses the same formula as the tokenmeter forecast, but it needs no tokenmeter data. It uses the current session's `rate_limits.seven_day` from Claude Code on stdin. The HUD treats that value as current at each update. It omits the forecast if the week data is absent or invalid. It also omits the forecast for about the first five hours of the quota week.
 
-For Codex limits, the HUD runs `tokenmeter hud` when its cache expires, usually after 30 seconds. tokenmeter checks recent Codex session logs in the background. By default, tokenmeter can start `codex app-server` at most about once per minute per data folder. Codex can then use its stored sign-in to request the limits and the account token usage from OpenAI over HTTP.
+For Codex and other provider limits, the HUD runs `tokenmeter hud` when its cache expires, usually after 30 seconds. tokenmeter checks recent Codex session logs in the background. By default, tokenmeter can start `codex app-server` at most about once per minute per data folder. Codex can then use its stored sign-in to request the limits and the account token usage from OpenAI over HTTP.
 
-To stop the app server and the account usage request, and keep the log source, run `npx @dean0x/tokenmeter@0.3.0 config app_server off`.
+To stop the app server and the account usage request, and keep the log source, run `npx @dean0x/tokenmeter@0.9.0 config app_server off`.
 
-The HUD shows the age of data that is at least 10 minutes old. If tokenmeter cannot find Codex on `PATH`, log data at least 10 minutes old does not show. If neither source has data, the HUD omits the Codex segment.
+The HUD shows the age of Codex data that is at least 10 minutes old. If tokenmeter cannot find Codex on `PATH`, log data at least 10 minutes old does not show. If neither source has data, the HUD omits the Codex segment.
+
+**Provider quota rows.** Gemini and Kimi each get a row after the capacity line when tokenmeter reports valid limits. Cursor gets the next row with a later tokenmeter version that reports Cursor limits. Version 0.9.0 does not report them.
+
+Gemini and Kimi limit checks are off by default. Use the command for the check and state you want:
+
+| Provider | On | Off |
+| --- | --- | --- |
+| Gemini | `npx @dean0x/tokenmeter@0.9.0 config gemini_limits on` | `npx @dean0x/tokenmeter@0.9.0 config gemini_limits off` |
+| Kimi | `npx @dean0x/tokenmeter@0.9.0 config kimi_limits on` | `npx @dean0x/tokenmeter@0.9.0 config kimi_limits off` |
+
+When a check is on, tokenmeter uses the stored sign-in to ask that service for limits over the network. It does this at most about once every five minutes per service. A HUD cache miss can start this refresh. Devflow never writes the tokenmeter config. After a failed refresh, the HUD can hide the row until a later refresh succeeds.
 
 After an upgrade, run `devflow init` again. See the [HUD reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#hud-status-line).
 

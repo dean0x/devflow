@@ -1,0 +1,179 @@
+{
+  "schema": "tokenmeter.v1",
+  "ok": true,
+  "data": {
+    "hud": 1,
+    "codex": {
+      "at": 1793707200000,
+      "limit_reached": false,
+      "windows": [
+        {
+          "window_minutes": 300,
+          "pct": 18,
+          "resets_at": 1793714400000,
+          "at": 1793707200000,
+          "source": "appserver"
+        },
+        {
+          "window_minutes": 10080,
+          "pct": 42,
+          "resets_at": 1793966400000,
+          "at": 1793707200000,
+          "source": "appserver"
+        }
+      ]
+    },
+    "providers": [
+      {
+        "id": "codex",
+        "last_good_at": 1793707200000,
+        "stale_after_s": 691200,
+        "plan": "other",
+        "windows": [
+          {
+            "pool": "main",
+            "window": "five_hour",
+            "window_minutes": 300,
+            "pct": 18,
+            "resets_at": 1793714400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "main",
+            "window": "week",
+            "window_minutes": 10080,
+            "pct": 42,
+            "resets_at": 1793966400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          }
+        ],
+        "state": "known",
+        "reason": null
+      },
+      {
+        "id": "gemini",
+        "state": "known",
+        "reason": null,
+        "last_good_at": 1793707200000,
+        "stale_after_s": 600,
+        "plan": "other",
+        "windows": [
+          {
+            "pool": "gemini",
+            "window": "five_hour",
+            "window_minutes": 300,
+            "pct": 100,
+            "resets_at": 1793714400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "gemini",
+            "window": "week",
+            "window_minutes": 10080,
+            "pct": 100,
+            "resets_at": 1793966400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "claude_gpt",
+            "window": "five_hour",
+            "window_minutes": 300,
+            "pct": 100,
+            "resets_at": 1793714400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "claude_gpt",
+            "window": "week",
+            "window_minutes": 10080,
+            "pct": 100,
+            "resets_at": 1793966400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "other",
+            "window": "five_hour",
+            "window_minutes": 300,
+            "pct": 100,
+            "resets_at": 1793714400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "other",
+            "window": "week",
+            "window_minutes": 10080,
+            "pct": 100,
+            "resets_at": 1793966400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          }
+        ]
+      },
+      {
+        "id": "kimi",
+        "state": "known",
+        "reason": null,
+        "last_good_at": 1793707200000,
+        "stale_after_s": 600,
+        "plan": "other",
+        "windows": [
+          {
+            "pool": "main",
+            "window": "five_hour",
+            "window_minutes": 300,
+            "pct": 25,
+            "resets_at": 1793714400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "main",
+            "window": "week",
+            "window_minutes": 10080,
+            "pct": 50,
+            "resets_at": 1793966400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "main",
+            "window": "month",
+            "window_minutes": null,
+            "pct": 75,
+            "resets_at": 1796126400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          },
+          {
+            "pool": "code",
+            "window": "month",
+            "window_minutes": null,
+            "pct": 100,
+            "resets_at": 1796126400000,
+            "at": 1793707200000,
+            "unit": "percent",
+            "over": false
+          }
+        ]
+      }
+    ]
+  }
+}

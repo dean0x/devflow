@@ -401,6 +401,7 @@ d .devflow/scripts/hud/components/
 - .devflow/scripts/hud/components/directory.js
 - .devflow/scripts/hud/components/git-ahead-behind.js
 - .devflow/scripts/hud/components/git-branch.js
+- .devflow/scripts/hud/components/limit-quota.js
 - .devflow/scripts/hud/components/model.js
 - .devflow/scripts/hud/components/providers.js
 - .devflow/scripts/hud/components/release-info.js

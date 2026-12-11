@@ -362,13 +362,13 @@ The HUD (`dist/hud/index.js`) is a configurable TypeScript status line. `HUD_COM
 
 - Directory, Git branch, Git ahead/behind, diff stats, release info, and worktree count.
 - Model, context usage, version badge, and session cost.
-- Usage quota, Codex quota, provider sign-in state, todo progress, config counts, and curation counts.
+- Claude and Codex quota, provider quota rows (`limitQuota`), provider sign-in state, todo progress, config counts, and curation counts.
 
 The HUD stores `{ enabled, detail, forecast }` in `~/.devflow/hud.json`. Use `devflow hud` with `--status`, `--enable`, `--disable`, `--detail`, `--no-detail`, `--forecast`, or `--no-forecast`.
 
 The `weekForecast` component is off by default. The HUD adds it only when the HUD is on and `forecast` is `true`. The component uses `rate_limits.seven_day` from stdin. The `sessionDuration` component is not in the default list.
 
-The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. For Codex quota, it runs `tokenmeter hud` from the path in `~/.devflow/tokenmeter.json` when the HUD cache expires. `devflow init` saves this path. The HUD omits the Codex segment if it cannot use the saved path or get a reading. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the refresh rules and the app-server switch.
+The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. For Codex and other provider quotas, the HUD runs `tokenmeter hud` once on a cache miss. `devflow init` saves the tool path in `~/.devflow/tokenmeter.json`. The HUD omits each quota without a valid reading. The `limitQuota` component shows one row per provider after the capacity line, in Gemini, Kimi, Cursor order. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the switches and refresh rules.
 
 Each Git command has a 1-second deadline. If the HUD reaches its 2-second deadline, it prints nothing.
 
@@ -448,7 +448,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 | Logs | `~/.devflow/logs/` | Per-project hook logs (capped at the 200 most recently written folders) + `proxy.log` |
 | Costs | `~/.devflow/costs/` | Session cost history |
 | Cache | `~/.devflow/cache/` | Model-discovery and HUD component caches |
-| Codex quota tool path | `~/.devflow/tokenmeter.json` | Path that the HUD uses to run `tokenmeter hud` |
+| Provider quota tool path | `~/.devflow/tokenmeter.json` | Path that the HUD uses to run `tokenmeter hud` for Codex and other provider quotas |
 | Proxy state | `~/.devflow/proxy.json`, `proxy-routing.json`, `proxy.pid`, `.proxy-spawn.lock/` | Relay runtime state. `proxy.json` can also record the Node.js and Devflow paths for the session-start entry. |
 | Provider state | `~/.devflow/proxy-provider-state.json` | Sign-in snapshot for `proxy --status` and the HUD. It also holds the session notice. |
 | Provider modes | `~/.devflow/proxy-providers.json` | Saves provider mode overrides. No override means `auto`. |

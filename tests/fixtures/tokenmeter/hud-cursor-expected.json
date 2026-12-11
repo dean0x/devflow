@@ -1,0 +1,32 @@
+{
+  "schema": "tokenmeter.v1",
+  "ok": true,
+  "data": {
+    "hud": 1,
+    "codex": {
+      "at": 1793707200000,
+      "limit_reached": false,
+      "windows": [
+        {
+          "window_minutes": 300,
+          "pct": 18,
+          "resets_at": 1793714400000,
+          "at": 1793707200000,
+          "source": "appserver"
+        },
+        {
+          "window_minutes": 10080,
+          "pct": 42,
+          "resets_at": 1793966400000,
+          "at": 1793707200000,
+          "source": "appserver"
+        }
+      ]
+    },
+    "providers": [
+      {"id":"cursor","state":"known","reason":null,"last_good_at":1793707200000,"stale_after_s":600,"plan":"other","windows":[
+ {"pool":"included","window":"month","window_minutes":null,"pct":42.5,"resets_at":1795435200000,"at":1793707200000,"unit":"percent","over":false},
+ {"pool":"spend","window":"month","window_minutes":null,"pct":24.68,"resets_at":1795435200000,"at":1793707200000,"unit":"usd","used_cents":1234,"limit_cents":5000,"over":false}]}
+    ]
+  }
+}

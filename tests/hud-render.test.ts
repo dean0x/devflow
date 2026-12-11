@@ -303,6 +303,63 @@ describe('week forecast on the capacity line', () => {
   });
 });
 
+describe('provider quota lines', () => {
+  const now = Date.parse('2026-11-23T12:00:00Z');
+  const base = makeCtx({
+    config: {
+      enabled: true, detail: false, forecast: false,
+      components: resolveComponents({ enabled: true, detail: false, forecast: false })
+        .filter((id) => id !== 'versionBadge'),
+    },
+    stdin: { model: { display_name: 'Claude Opus 4' } },
+    usage: { fiveHourPercent: 30, sevenDayPercent: 40, fiveHourResetsAt: null, sevenDayResetsAt: now / 1000 + 84 * 3600 },
+    codexUsage: {
+      windows: [{ minutes: 10080, usedPercent: 12, resetsAt: now / 1000 + 86400 }],
+      limitReached: null,
+      observedAt: now,
+    },
+  });
+
+  beforeEach(() => vi.spyOn(Date, 'now').mockReturnValue(now));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('places each quota on its own line after the unchanged capacity line', async () => {
+    const resetsAt = now / 1000 + 3600;
+    const lines = (await render({
+      ...base,
+      providerLimits: [
+        { id: 'cursor', observedAt: now, windows: [{ kind: 'week', pool: 'included', usedPercent: 25, resetsAt, limited: false }] },
+        { id: 'kimi', observedAt: now, windows: [{ kind: 'month', pool: 'main', usedPercent: 50, resetsAt, limited: false }] },
+        { id: 'gemini', observedAt: now, windows: [{ kind: 'five_hour', pool: 'gemini', usedPercent: 25, resetsAt, limited: false }] },
+      ],
+    })).split('\n');
+    const baseline = (await render(base)).split('\n');
+
+    expect(lines[1]).toBe(
+      '\x1b[2m5h \x1b[0m\x1b[32m██\x1b[0m\x1b[2m░░░░░░\x1b[0m \x1b[32m30%\x1b[0m' +
+      '\x1b[2m · \x1b[0m\x1b[2m7d \x1b[0m\x1b[32m███\x1b[0m\x1b[2m░░░░░\x1b[0m \x1b[32m40%\x1b[0m\x1b[2m (3d 12h)\x1b[0m' +
+      '\x1b[2m · \x1b[0m\x1b[2mCodex \x1b[0m\x1b[2m7d \x1b[0m\x1b[32m█\x1b[0m\x1b[2m░░░░░░░\x1b[0m \x1b[32m12%\x1b[0m\x1b[2m (1d)\x1b[0m',
+    );
+    expect(lines.slice(2, 5).map(stripAnsi)).toEqual([
+      'Gemini 5h ██░░░░░░ 25% (1h)',
+      'Kimi 1mo ████░░░░ 50% (1h)',
+      'Cursor 7d ██░░░░░░ 25% (1h)',
+    ]);
+    expect([lines[0], lines[1], ...lines.slice(5)]).toEqual(baseline);
+  });
+
+  it('adds no line when there are no provider limits', async () => {
+    const baseline = await render(base);
+
+    expect(baseline.split('\n')).toHaveLength(3);
+    expect(await render({ ...base, providerLimits: [] })).toBe(baseline);
+  });
+
+  it('enables limitQuota directly after codexQuota in the default list', () => {
+    expect(HUD_COMPONENTS[HUD_COMPONENTS.indexOf('codexQuota') + 1]).toBe('limitQuota');
+  });
+});
+
 describe('config', () => {
   let tmpHome: string;
 

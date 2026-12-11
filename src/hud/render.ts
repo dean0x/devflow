@@ -17,6 +17,7 @@ import sessionDuration from './components/session-duration.js';
 import usageQuota from './components/usage-quota.js';
 import weekForecast from './components/week-forecast.js';
 import codexQuota from './components/codex-quota.js';
+import limitQuota from './components/limit-quota.js';
 import providers from './components/providers.js';
 import todoProgress from './components/todo-progress.js';
 import configCounts from './components/config-counts.js';
@@ -37,6 +38,7 @@ const COMPONENT_MAP: Record<ComponentId, ComponentFn> = {
   usageQuota,
   weekForecast,
   codexQuota,
+  limitQuota,
   todoProgress,
   providers,
   configCounts,
@@ -53,6 +55,7 @@ const COMPONENT_MAP: Record<ComponentId, ComponentFn> = {
 const LINE_GROUPS: ComponentId[][] = [
   ['directory', 'gitBranch', 'gitAheadBehind', 'releaseInfo', 'worktreeCount', 'diffStats'],
   ['contextUsage', 'usageQuota', 'weekForecast', 'codexQuota', 'todoProgress', 'providers'],
+  ['limitQuota'],
   ['model', 'configCounts', 'sessionCost'],
   ['curationCounts'],
   ['versionBadge'],
