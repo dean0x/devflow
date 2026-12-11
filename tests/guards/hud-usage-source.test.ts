@@ -23,7 +23,7 @@ function activeRelease(changelog: string): string {
 }
 
 // This scan detects known source forms. It does not analyze computed strings or calls through dependencies.
-const NETWORK_OR_CREDENTIAL = /['"`](?:node:)?(?:https?|http2|net|tls|dgram|dns(?:\/promises)?|undici|node-fetch|axios|got|ws)['"`]|\b(?:fetch|WebSocket|XMLHttpRequest|EventSource)\s*\(|(?:\bauth\.json|\bcredentials\.(?:json|toml)|\.netrc)\b|\.kimi-code\b|\.gemini[/'"`]/;
+const NETWORK_OR_CREDENTIAL = /['"`](?:node:)?(?:https?|http2|net|tls|dgram|dns(?:\/promises)?|undici|node-fetch|axios|got|ws)['"`]|\b(?:fetch|WebSocket|XMLHttpRequest|EventSource)\s*\(|(?:\bauth\.json|\bcredentials\.(?:json|toml)|\.netrc)\b|\.kimi-code\b|\.gemini[/'"`]|\b(?:state\.vscdb|cursorAuth)\b/;
 const RETIRED_READER = /\bcodex-usage\b|\bcodexSnapshotFile\b|\bquota-latest\.json\b|\.codex[/'"`]|['"`]codex-quota['"`]/;
 const RELAY_NAME = /\bsubswitch(?:\b|_)/i;
 const OLD_NETWORK_CLAIM = /\bmakes? no network call\b|\blocal files only: no credential file, no network\b/i;
@@ -86,9 +86,9 @@ function documentedOffVersions(text: string): string[] {
   return [...text.matchAll(/\bnpx\s+@dean0x\/tokenmeter@([^\s`]+)\s+config\s+app_server\s+off(?=[\s`]|$)/g)].map((match) => match[1]);
 }
 
-function documentedConfigVersions(text: string): string[] {
-  const commands = /\bnpx\s+(?:-\S+\s+)*['"]?@dean0x\/tokenmeter(?:@([^\s'"`]+))?['"]?\s+config\s+(?:app_server|gemini_limits|kimi_limits|cursor_limits)\s+(?:on|off)(?=[\s'"`]|$)/g;
-  return [...text.matchAll(commands)].map((match) => match[1] ?? '');
+function documentedConfigVersions(text: string): { version: string; switchName: string; state: string }[] {
+  const commands = /\bnpx\s+(?:-\S+\s+)*['"]?@dean0x\/tokenmeter(?:@([^\s'"`]+))?['"]?\s+config\s+(app_server|gemini_limits|kimi_limits|cursor_limits)\s+(on|off)(?=[\s'"`]|$)/g;
+  return [...text.matchAll(commands)].map((match) => ({ version: match[1] ?? '', switchName: match[2], state: match[3] }));
 }
 
 const importedModules = (source: string): string[] =>
@@ -198,9 +198,16 @@ describe('HUD Codex usage source', () => {
     expect(pin).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
     const docs = [entry(README), ...tree('docs', (file) => file.endsWith('.md'))];
     const commands = docs.flatMap(({ relPath, content }) =>
-      documentedConfigVersions(content).map((version) => ({ relPath, version })));
-    expect(commands.length).toBeGreaterThan(0);
+      documentedConfigVersions(content).map((command) => ({ relPath, ...command })));
     expect(commands.filter(({ version }) => version !== pin)).toEqual([]);
+  });
+
+  it.each([README, CLI_REFERENCE])('documents the exact limit config pairs in %s', (file) => {
+    const commands = documentedConfigVersions(read(file));
+    const pairs = new Set(commands.map(({ switchName, state }) => `${switchName} ${state}`));
+    expect(pairs).toEqual(new Set([
+      'app_server off', 'gemini_limits on', 'gemini_limits off', 'kimi_limits on', 'kimi_limits off',
+    ]));
   });
 });
 
@@ -214,7 +221,15 @@ describe('HUD source guard controls', () => {
     "const providerDir = join(home, '.kimi-code');",
     "const providerDir = join(home, '.gemini');",
     "const providerFile = join(home, '.gemini/state');",
-  ])('rejects a provider credential path: %s', (line) => expect(line).toMatch(NETWORK_OR_CREDENTIAL));
+    "const databaseName = 'state.vscdb';",
+    "const key = 'cursorAuth';",
+    "const key = 'cursorAuth/account';",
+  ])('rejects a provider credential path or key: %s', (line) => expect(line).toMatch(NETWORK_OR_CREDENTIAL));
+
+  it.each([
+    "const providerId = 'cursor';",
+    "const setting = 'cursor_limits';",
+  ])('accepts a Cursor quota reference: %s', (line) => expect(line).not.toMatch(NETWORK_OR_CREDENTIAL));
 
   it.each([
     "import { spawn } from 'node:child_process';",
@@ -276,7 +291,13 @@ describe('HUD source guard controls', () => {
       `npx ${PACKAGE} config cursor_limits off`,
       `npx ${PACKAGE}@1.2.5 config other on`,
     ].join('\n');
-    expect(documentedConfigVersions(text)).toEqual(['1.2.3', '1.2.4', '', '1.2.6', '']);
+    expect(documentedConfigVersions(text)).toEqual([
+      { version: '1.2.3', switchName: 'app_server', state: 'off' },
+      { version: '1.2.4', switchName: 'gemini_limits', state: 'on' },
+      { version: '', switchName: 'kimi_limits', state: 'off' },
+      { version: '1.2.6', switchName: 'cursor_limits', state: 'on' },
+      { version: '', switchName: 'cursor_limits', state: 'off' },
+    ]);
   });
 
   it('rejects the old HTTP claim', () => {
