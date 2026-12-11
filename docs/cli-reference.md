@@ -429,6 +429,32 @@ npx @dean0x/tokenmeter@0.9.0 config app_server off
 
 A window past its reset time shows `reset`. A reading at least 10 minutes old shows its age, for example `· data 10m old`. If tokenmeter cannot find Codex on `PATH`, log data at least 10 minutes old does not show. If neither source has data, the HUD omits the Codex segment. The Claude quota stays visible when available.
 
+**Gemini, Kimi, and Cursor quotas.** The HUD uses the same `tokenmeter hud` result for these quotas and for Codex. Each provider with a valid reading gets its own row after the capacity line. The order is Gemini, Kimi, then Cursor. The `Providers:` segment shows routing sign-in state, not quotas.
+
+The full row shows a bar, used percent, and reset countdown for each quota window. The labels `5h`, `7d`, and `1mo` mean five hours, one week, and one calendar month. The HUD uses the highest used percent across pools that have not reset for each window. On a tie, it uses the primary pool first, then the provider's pool order. The primary pools are `gemini` for Gemini, `main` for Kimi, and `included` for Cursor.
+
+The HUD shows red `limited` if any eligible pool has not reset and reports a limit or 100% use. For Cursor, only the `spend` pool can set `limited`. A full `included` pool does not set it. Below 100 measured columns, each row shows only the window with the highest used percent, with no countdown. On a tie, it shows the longer window. If the HUD cannot measure the width, it shows the full form.
+
+The HUD hides the row when all windows have reset or the last valid reading is at least 10 minutes old. After a failed refresh, the HUD can hide the row until a later refresh succeeds.
+
+Gemini and Kimi limit checks are off by default. Turn on only the checks you want:
+
+```bash
+npx @dean0x/tokenmeter@0.9.0 config gemini_limits on
+npx @dean0x/tokenmeter@0.9.0 config kimi_limits on
+```
+
+When a check is on, tokenmeter uses the stored sign-in to ask that service for limits over the network. It does this at most about once every five minutes per service. A HUD cache miss can start this refresh. Devflow never writes the tokenmeter config.
+
+To stop a check, run its `off` command:
+
+```bash
+npx @dean0x/tokenmeter@0.9.0 config gemini_limits off
+npx @dean0x/tokenmeter@0.9.0 config kimi_limits off
+```
+
+The Cursor row shows with a later tokenmeter version that reports Cursor limits. The pinned version, 0.9.0, does not report them.
+
 After an upgrade, run `devflow init` again to install the HUD and save the tool path. If the npx cache clears and the saved path is lost, run `devflow init` again.
 
 When the curation ledger (`.devflow/curation/decisions-ledger.jsonl`) exists and git tracks a file in a curation data folder, or does not answer, the HUD shows no curation counts and no skip line.

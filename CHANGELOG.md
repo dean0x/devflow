@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **HUD provider quotas** ([#841](https://github.com/dean0x/devflow/issues/841)). The HUD shows a separate row for each provider with valid limits. Gemini and Kimi require opt-in through tokenmeter 0.9.0. The Cursor row needs a later tokenmeter version that reports Cursor limits. See [HUD (Status Line)](docs/cli-reference.md#hud-status-line) for the switches and refresh rules.
+
 ---
 
 ## [3.24.0] - 2026-12-08

@@ -1,11 +1,11 @@
 ---
 feature: hud-status-line
 name: HUD status line
-description: "Use when adding or changing a HUD component, hud.json config, the week forecast, Codex quota, or the devflow hud command. Keywords: HUD, statusLine, hud.json, weekForecast, codexQuota, tokenmeter."
+description: "Use for HUD components, hud.json config, the week forecast, provider quotas, or the devflow hud command. Keywords: HUD, statusLine, hud.json, weekForecast, codexQuota, limitQuota, tokenmeter."
 category: architecture
 directories: [src/hud, src/hud/components, src/cli/commands/hud.ts, src/cli/commands/init.ts]
 created: 2026-11-23
-updated: 2026-12-06
+updated: 2026-12-11
 ---
 
 # HUD status line
@@ -18,7 +18,7 @@ updated: 2026-12-06
 - **KB-INV-4** `render` drops a component that throws or rejects and prints the others. If `run` fails or the `OVERALL_TIMEOUT` timer fires, `main` prints nothing.
 - **KB-INV-5** `weekForecastFrom` is a copy of the `forecastFrom` formula of the pinned tokenmeter release. The contract test in `tests/tokenmeter-contract.test.ts` has two parts. One part imports the package `forecastFrom` (test only) and compares the at-reset percent and the run-out timestamp with `weekForecastFrom` at a fixed time on an edge table. The other part runs the pinned `tokenmeter statusline` and compares percent and run-out hours with the HUD.
 - **KB-INV-6** The week forecast reads the raw `rate_limits.seven_day` from stdin through `parseWeekPoint`, not `ctx.usage`. Any invalid input gives output byte for byte equal to the output with the forecast off.
-- **KB-INV-7** Codex quota comes only through `src/hud/tokenmeter.ts`: it runs the verified local tokenmeter binary read from install state, with no shell, no HUD stdin, an allowlisted env, a byte cap, a deadline and a cache.
+- **KB-INV-7** Codex and other provider quotas come only through `src/hud/tokenmeter.ts`. On a cache miss it runs the verified local tokenmeter binary once, with the path from install state. It uses no shell and passes no HUD stdin. It uses an env allowlist, a filtered path, a 16 KiB byte cap, and a 700 ms deadline.
 - **KB-INV-8** `HudConfig` has three fields (`enabled`, `detail`, `forecast`). `loadConfig` builds the object from these known keys only. `detail` and `forecast` are on only for a strict `true`; `enabled` is off only for a strict `false`.
 - **KB-INV-9** Every writer of `hud.json` spreads the loaded config and changes only its own field: `{ ...loadConfig(), field }`. `devflow hud` and both HUD saves in `init.ts` follow this.
 - **KB-INV-10** The config path is always `$HOME/.devflow/hud.json`. No environment variable moves it.
@@ -32,18 +32,18 @@ updated: 2026-12-06
 - **KB-AP-6** Building a child env by copying `process.env` and deleting keys: use the `ENV_KEYS` allowlist in `tokenmeter.ts` and the filtered PATH, and keep `NODE_OPTIONS` out.
 - **KB-AP-7** Adding a component to `COMPONENT_MAP` but not to `LINE_GROUPS`: TypeScript does not catch it and the component never shows, because `render` walks only `LINE_GROUPS`.
 - **KB-AP-8** Detecting a user turn in the transcript by type `human`: Claude Code writes `user`. Build parser fixtures from sampled real entries.
-- **KB-AP-9** Awaiting the Codex cache write inside the render budget: `index.ts` passes `waitForCache: false`, and the installed-layout test checks that the cache file exists after the process exits.
+- **KB-AP-9** Do not wait for the tokenmeter cache write as part of the render budget. `index.ts` passes `waitForCache: false`. The installed-layout test checks that the cache file exists after the process exits.
 - **KB-AP-10** Reading a credential file, running the relay or inferring routing from sign-in inside `providers.ts`: the segment renders only the cached provider snapshot that the gather step passes in `ctx.providerState`.
 
 ## Overview
 
-The HUD is the status line that Claude Code starts through `~/.devflow/scripts/hud.sh`. That script runs `node hud/index.js`. Claude Code sends one JSON object on stdin (model, cwd, context window, cost, session id, transcript path and `rate_limits`). The HUD prints up to five ANSI lines.
+The HUD is the status line that Claude Code starts through `~/.devflow/scripts/hud.sh`. That script runs `node hud/index.js`. Claude Code sends one JSON object on stdin (model, cwd, context window, cost, session id, transcript path and `rate_limits`). The HUD prints ANSI lines and can add up to three provider quota rows.
 
-The flow has three steps. `src/hud/index.ts` reads stdin and `hud.json`, resolves the enabled component ids, and gathers only the data those components need (git, transcript, ledger counts, Codex quota, provider snapshot) in parallel. Then it builds a `GatherContext`. `render.ts` then runs every enabled component in parallel and joins the results by line group. The `devflow hud` command (`src/cli/commands/hud.ts`) edits `hud.json` and the `statusLine` entry in `settings.json`. It never renders.
+`src/hud/index.ts` reads stdin and `hud.json`, then selects the enabled components. It gathers only the data those components need and builds a `GatherContext`. `render.ts` runs the enabled components in parallel and joins the results by line group. The `devflow hud` command (`src/cli/commands/hud.ts`) edits `hud.json` and the `statusLine` entry in `settings.json`. It never renders.
 
 ## Components and config
 
-`HUD_COMPONENTS` in `config.ts` is the default list, in display order. It ends with `providers` after `todoProgress`. The test `shows providers by default and keeps session duration opt-in` in `tests/hud-render.test.ts` pins `providers` in the list (`toContain`) and `sessionDuration` out of it. A second test pins `codexQuota` right after `usageQuota`. No test pins the list length.
+`HUD_COMPONENTS` in `config.ts` is the default list. It puts `codexQuota` after `usageQuota` and `limitQuota` after `codexQuota`. `tests/hud-render.test.ts` checks this order. It also checks that the list has `providers` but not `sessionDuration`.
 
 Two components are outside the default list:
 
@@ -52,7 +52,9 @@ Two components are outside the default list:
 
 `detail` is saved by `devflow hud --detail` and shown by `--status`. No file in `src/hud` reads it today.
 
-`LINE_GROUPS` in `render.ts` sets the layout. The first line holds directory and git parts. The second is the capacity line: `contextUsage`, `usageQuota`, `weekForecast`, `codexQuota`, `todoProgress`, `providers`. The third holds `model`, `configCounts` and `sessionCost`. `curationCounts` and `versionBadge` each get their own line. A component whose text contains a newline gets its own line, and the single-line parts before it flush first. Parts join with a dim dot separator.
+`LINE_GROUPS` in `render.ts` sets the layout. The first group holds directory and git parts. The capacity group holds `contextUsage`, `usageQuota`, `weekForecast`, `codexQuota`, `todoProgress`, and `providers`. The next group is `limitQuota`, which can add more than one row. The model group holds `model`, `configCounts`, and `sessionCost`. `curationCounts` and `versionBadge` each get their own group.
+
+The renderer skips empty groups. A result with a newline starts on a separate line. Single-line parts in the same group join with a dim dot separator.
 
 ## Week forecast
 
@@ -68,13 +70,28 @@ The edge table in the contract test covers the cases where a copy drifts: one mi
 
 When the tokenmeter dependency pin changes, run `tests/tokenmeter-contract.test.ts` first. If it fails, update `weekForecastFrom` to match the new formula. Do not change the contract test to match the copy. The test does not cover the pinned formula in full, so re-read `forecastFrom` at each bump and add an edge case for each new branch.
 
-## Codex quota
+## Tokenmeter quotas
 
-`gatherTokenmeterUsage` in `src/hud/tokenmeter.ts` is the only Codex source. It reads the cache first. On a miss it reads the binary path from install state, runs `node <bin> hud` with `execFile` and `shell: false`, and parses the output against `schema: tokenmeter.v1`. Windows are matched by length in minutes (300 and 10080). Other lengths are skipped without discarding the supported windows. A bad shape gives `null`, and the component then hides.
+`gatherTokenmeterReading` in `src/hud/tokenmeter.ts` supplies both `codexQuota` and `limitQuota`. It reads the cache first. On a miss it reads the binary path from install state and runs `node <bin> hud` with `execFile` and `shell: false`. It checks the output against `schema: tokenmeter.v1`.
 
-The cache TTL depends on the age of the reading, so a reading near the stale limit refreshes more often. `codexQuota` shows `reset` for a window whose reset time has passed, adds `data Nm old` for old data, and shows a red `limited` mark when Codex reports a reached limit and a window has not reset.
+- **D-LIMIT-CODEX-LEGACY.** Read Codex only from `data.codex`, not from `data.providers`. Keep the 300- and 10080-minute windows. A bad Codex shape hides only Codex.
+- **D-LIMIT-CACHE.** The cache key is `tokenmeter-hud`. The cache data is `{usage}` or `{usage, limits}`. `usage` is Codex data or `null`. If present, `limits` holds one to three unique rows in Gemini, Kimi, Cursor order. One checker validates live and cached rows against the closed provider table. Keep the bounded pool candidates, not just the winner. A cached winner can reset before the cache expires.
+- **D-LIMIT-RESET-HORIZON.** Check each reset against its sample time on both the live and cache paths.
 
-The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter-bin.js`. The HUD reads state only. It never installs or resolves the package. `tests/hud-installed-layout.test.ts` pins this layout.
+The cache time depends on the age of the Codex reading. `codexQuota` shows `reset` after a window resets and `data Nm old` for old data. It shows red `limited` when Codex reports a reached limit and a window has not reset.
+
+The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter-bin.js`. The HUD reads state only. It never installs or resolves the package. `tests/hud-installed-layout.test.ts` checks this layout.
+
+## Provider quota rows
+
+`limitQuota` reads `ctx.providerLimits` and does no I/O. `LIMIT_PROVIDER_SPECS` in `src/core/routing-providers.ts` gives the supported pools and windows. `ROUTING_PROVIDERS` gives the display labels.
+
+- **D-LIMIT-LINE.** Give each provider its own row after the capacity line. Below 100 measured columns, show only the live window with the highest used percent, with no countdown. On a tie, show the longer window.
+- **D-LIMIT-STALE.** Hide a row at 10 minutes since its last valid reading. Also hide it if no live window remains.
+- **D-LIMIT-MONTH-LABEL.** Use `1mo` for a calendar month, not a fixed day count.
+- **D-LIMIT-POOL-MAX.** For each window kind, select the live pool with the highest used percent. On a tie, use the primary pool first, then the provider's pool order.
+- **D-LIMIT-LIMITED.** Show red `limited` if any live candidate from an eligible pool has `over: true` or 100% use.
+- **D-LIMIT-CURSOR-SPEND.** Only the Cursor `spend` pool can set `limited`. The `included` pool cannot set it.
 
 ## Providers segment
 
@@ -104,7 +121,7 @@ Two places in `init.ts` save the config: the `--hud-only` path and the full init
 
 **KB-AP-1, KB-AP-2.** The hud.json writers never own more than their field. Add a new field in three places together: the `HudConfig` interface, the `loadConfig` builder (with a strict check) and the `--status` output. Add a test that saves and reloads the field. Check both `init.ts` saves.
 
-**KB-AP-3, KB-AP-5.** `tests/guards/hud-usage-source.test.ts` scans `src/hud` and the Codex docs. It rejects network modules, credential file names, a PATH lookup of tokenmeter, retired reader names, local paths and unscoped install commands. It also checks that the documented `app_server off` command carries the exact dependency pin. A new HUD file is in the scan at once.
+**KB-AP-3, KB-AP-5.** `tests/guards/hud-usage-source.test.ts` scans `src/hud` and the quota docs. It rejects network modules, credential file names, a PATH lookup of tokenmeter, retired reader names, local paths, and unscoped install commands. It checks that the documented tokenmeter config commands use the exact dependency pin.
 
 **KB-AP-10.** The guard scans `src/hud` for credential file names, so a credential read in `providers.ts` fails it at once. The snapshot is written by other code (the provider refresh); the HUD never writes it.
 
@@ -137,11 +154,13 @@ Two places in `init.ts` save the config: the `--hud-only` path and the full init
 - `src/hud/config.ts`: `HUD_COMPONENTS`, `loadConfig`, `saveConfig`, `resolveComponents`.
 - `src/hud/types.ts`: `ComponentId`, `HudConfig`, `GatherContext`, stdin shape.
 - `src/hud/components/week-forecast.ts`: opt-in forecast, `parseWeekPoint`, `weekForecastFrom`.
-- `src/hud/components/codex-quota.ts` and `usage-quota.ts`: quota lines; `renderQuotaWindow` and `formatCountdown` are shared.
-- `src/hud/components/providers.ts`: provider sign-in segment; renders the cached snapshot only.
-- `src/core/provider-state-file.ts`: `readProviderState` and `isFresh`, used by the gather step.
-- `tests/hud-providers.test.ts`: providers segment tests.
-- `src/hud/tokenmeter.ts`: Codex quota reader, env allowlist, cache.
+- `src/hud/components/codex-quota.ts` and `usage-quota.ts`: Codex and Claude quota segments. `usage-quota.ts` supplies `renderQuotaWindow` and `formatCountdown`.
+- `src/hud/components/limit-quota.ts`: provider quota rows, pool selection, and compact form.
+- `src/core/routing-providers.ts`: provider labels and the supported quota pools and windows.
+- `src/hud/components/providers.ts`: provider sign-in segment. It reads only the cached snapshot.
+- `src/core/provider-state-file.ts`: `readProviderState` and `isFresh` for the gather step.
+- `tests/hud-providers.test.ts`: provider sign-in segment tests.
+- `src/hud/tokenmeter.ts`: quota reader, env allowlist, and cache.
 - `src/hud/transcript.ts`: transcript parser for todos, tools and agents.
 - `src/cli/commands/hud.ts`: `devflow hud`, statusLine ownership, add and remove.
 - `src/cli/commands/init.ts`: the two `hud.json` saves.
