@@ -84,7 +84,7 @@ The installed layout has `core/tokenmeter-bin-state.js` but not `core/tokenmeter
 
 ## Provider quota rows
 
-`limitQuota` reads `ctx.providerLimits` and does no I/O. `LIMIT_PROVIDER_SPECS` in `src/core/routing-providers.ts` gives the supported pools and windows. `ROUTING_PROVIDERS` gives the display labels.
+`limitQuota` reads `ctx.providerLimits` and does no I/O. `LIMIT_PROVIDER_SPECS` in `src/core/routing-providers.ts` gives the supported pools and windows. `LIMIT_PROVIDER_ORDER` in the same file is `Object.keys` of that table. The parser, the cache and `limitQuota` all use it for row order. `limit-quota.ts` has no order list of its own. `ROUTING_PROVIDERS` gives the display labels.
 
 - **D-LIMIT-LINE.** Give each provider its own row after the capacity line. Below 100 measured columns, show only the live window with the highest used percent, with no countdown. On a tie, show the longer window.
 - **D-LIMIT-STALE.** Hide a row at 10 minutes since its last valid reading. Also hide it if no live window remains.
@@ -121,7 +121,7 @@ Two places in `init.ts` save the config: the `--hud-only` path and the full init
 
 **KB-AP-1, KB-AP-2.** The hud.json writers never own more than their field. Add a new field in three places together: the `HudConfig` interface, the `loadConfig` builder (with a strict check) and the `--status` output. Add a test that saves and reloads the field. Check both `init.ts` saves.
 
-**KB-AP-3, KB-AP-5.** `tests/guards/hud-usage-source.test.ts` scans `src/hud` and the quota docs. It rejects network modules, credential file names, a PATH lookup of tokenmeter, retired reader names, local paths, and unscoped install commands. It checks that the documented tokenmeter config commands use the exact dependency pin.
+**KB-AP-3, KB-AP-5.** `tests/guards/hud-usage-source.test.ts` scans `src/hud` and the quota docs. It rejects network modules, credential file names and Cursor sign-in store forms (`state.vscdb`, `cursorAuth`), a PATH lookup of tokenmeter, retired reader names, local paths, and unscoped install commands. It checks that the documented tokenmeter config commands use the exact dependency pin. For `README.md` and `docs/cli-reference.md`, it asserts the exact set of documented switch and state pairs in each file.
 
 **KB-AP-10.** The guard scans `src/hud` for credential file names, so a credential read in `providers.ts` fails it at once. The snapshot is written by other code (the provider refresh); the HUD never writes it.
 
@@ -164,7 +164,7 @@ Two places in `init.ts` save the config: the `--hud-only` path and the full init
 - `src/hud/transcript.ts`: transcript parser for todos, tools and agents.
 - `src/cli/commands/hud.ts`: `devflow hud`, statusLine ownership, add and remove.
 - `src/cli/commands/init.ts`: the two `hud.json` saves.
-- `tests/tokenmeter-contract.test.ts`: forecast contract with the pinned tokenmeter (package `forecastFrom` edge table and CLI cases).
+- `tests/tokenmeter-contract.test.ts`: forecast contract with the pinned tokenmeter (package `forecastFrom` edge table and CLI cases). It also has a provider-row part. That part seeds a fresh Gemini reading in an isolated tokenmeter store and asserts that the pinned binary's row shows through the HUD.
 - `tests/guards/hud-usage-source.test.ts`: source and docs guard.
 - `tests/hud-installed-layout.test.ts`: HUD run from a composed install.
 - `tests/hud-render.test.ts`, `tests/hud-components.test.ts`, `tests/hud.test.ts`: render, component and command tests.
