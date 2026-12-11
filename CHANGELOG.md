@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.25.0] - 2026-12-11
+
 ### Added
 
 - **HUD provider quotas** ([#841](https://github.com/dean0x/devflow/issues/841)). The HUD shows a separate row for each provider with valid limits. Gemini and Kimi require opt-in through tokenmeter 0.9.0. The Cursor row needs a later tokenmeter version that reports Cursor limits. See [HUD (Status Line)](docs/cli-reference.md#hud-status-line) for the switches and refresh rules.
@@ -2696,7 +2700,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.24.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.25.0...HEAD
+[3.25.0]: https://github.com/dean0x/devflow/compare/v3.24.0...v3.25.0
 [3.24.0]: https://github.com/dean0x/devflow/compare/v3.23.1...v3.24.0
 [3.23.1]: https://github.com/dean0x/devflow/compare/v3.23.0...v3.23.1
 [3.23.0]: https://github.com/dean0x/devflow/compare/v3.22.0...v3.23.0
