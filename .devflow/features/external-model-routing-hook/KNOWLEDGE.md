@@ -30,7 +30,7 @@ updated: 2026-12-06
 - **KB-INV-6** `proxy.log` is mode 0600 in a 0700 directory; rotation temp files are created under `umask 077` so the replacement inode is born 0600.
 - **KB-INV-7** On a cold start, check the selected relay version. If the check fails, retry with the relay from Devflow's own package. Warn only if neither passes.
 - **KB-INV-8** Use only the recorded and verified entry paths for the background refresh. Never use `PATH` to recover a missing Node.js or Devflow entry.
-- **KB-INV-9** Treat a live identified relay with an old or missing version as a notice, not an instruction for the hook to stop it.
+- **KB-INV-9** Session start leaves a live relay up. The verified entry owns the restart notice. The shell hook gives its minimum-version notice only if `prove_entry` fails.
 
 ## Overview
 
@@ -55,8 +55,7 @@ The quoted `"prompt"` key cannot come from a session UUID or a cwd path, so the 
 |-------|-------|----------|
 | UserPromptSubmit | any | **immediate exit 0 before any proxy-state read**; silent (SessionStart handles all state) |
 | SessionStart | no `proxy.json`, or `enabled` not true | exit 0 |
-| SessionStart | port UP, identity correct, version supported | Leave the relay up. |
-| SessionStart | port UP, identity correct, version old or missing | Leave the relay up. Give a restart notice as `systemMessage`. |
+| SessionStart | port UP, relay identified | Leave the relay up. Use the entry's restart notice when it has one. If the entry proof fails, show the hook's minimum-version notice for an old or missing version. |
 | SessionStart | port UP, identity wrong | Warn that the port is occupied by another application. |
 | SessionStart | port UP, curl absent | Return without a health warning. `--status` checks the listener separately. |
 | SessionStart | port DOWN, config missing or no supported runtime | Warn and return. |
@@ -69,16 +68,16 @@ The hook reads the machine `proxy.json` once through a fixed system reader when 
 
 `recordTrustedEntries` in `proxy-state.ts` records canonical Node.js and Devflow CLI paths when enable or init verifies both. At use, the hook checks the state file, both recorded paths, and `provider-session-start.js` beside `dist/cli.js`. It logs a missing or unverified entry and does not search `PATH` for a substitute. This check is separate from relay startup.
 
-The entry reads the enabled flag and snapshot. If a refresh is due and no writer or doctor is active, it starts a detached refresh. The refresh checks the snapshot again under the update lock. It can update the routing config, agent files, and snapshot. The entry itself runs no doctor.
+The entry reads the enabled flag and checks the live relay and installed version before it checks the snapshot and refresh guards. Its health probe has a total budget of two seconds. The restart notice does not start a refresh. If a refresh is due and no writer or doctor is active, the entry starts a detached refresh. The refresh checks the snapshot again under the update lock and can update the routing config, agent files, and snapshot. The entry itself runs no doctor.
 
 If the snapshot has a notice, `showNotice` checks that the proxy is still on and the notice is current under the update lock. It creates a directory for that occurrence in `~/.devflow/.proxy-notice-seen/` before it emits the text. An existing claim suppresses the notice. It checks at most 64 entries to prune old claims. The notice gives only the effect and the user action.
 
-`ensure-proxy` puts the notice in `systemMessage`, never in `additionalContext`. It can include the old-relay notice in the same message. The old-relay notice tells the user to disable and re-enable the proxy.
+`ensure-proxy` puts notices in `systemMessage`, never in `additionalContext`. After `prove_entry` succeeds, only the entry can give the restart notice. If the proof fails, the shell hook can give its minimum-version notice instead. Both use the same text: `Restart external model routing: devflow proxy --disable, then devflow proxy --enable.`
 
 ## Port and Identity
 
 - **TCP probe**: a bash `/dev/tcp` connect in a subshell (Bash 3.2-safe; no `nc`). The port was digit-validated first (KB-INV-3).
-- **Identity check**: if `curl` is available, read the health response with a short `--max-time`. Parse `name` for identity and `version` for capability. If identity does not match, warn. If identity matches but the version is old or missing, leave the listener alone and ask for a restart.
+- **Identity check**: if `curl` is available, read the health response with a short `--max-time`. Parse `name` for identity. If it does not match, warn. If it matches but the entry proof failed, parse `version` for the minimum-version notice.
 
 ## Cold Start Version Check
 
