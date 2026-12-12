@@ -22,6 +22,23 @@ export function classifyRelayVersion(version: string | null, hasIdentity: boolea
   return order < 0 ? 'identity' : 'capable';
 }
 
+interface RelaySkewInput {
+  readonly runningVersion: unknown;
+  readonly installedVersion: unknown;
+  readonly drainCapable: boolean;
+  readonly hasAttemptRecord: boolean;
+  readonly matchesInstalledPath: boolean;
+}
+
+/** D-RELAY-SKEW: Only an older relay with drain support can qualify for replacement. */
+export function decideRelaySkew(input: RelaySkewInput): 'none' | 'hint' | 'restart' {
+  if (!isDoctorVersionOk(input.runningVersion)) return 'hint';
+  const order = compareRelayVersions(input.runningVersion, input.installedVersion);
+  if (order === null) return 'hint';
+  if (order >= 0) return 'none';
+  return input.drainCapable && !input.hasAttemptRecord && input.matchesInstalledPath ? 'restart' : 'hint';
+}
+
 type TcpState = 'connected' | 'absent' | 'unreadable';
 export interface RelayIdentityDeps {
   readonly probeTcp: (port: number, timeoutMs: number) => Promise<TcpState>;

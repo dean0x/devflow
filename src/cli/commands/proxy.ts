@@ -43,6 +43,7 @@ import {
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
 import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
+import { proveOwnedRelay, readPidFile, realResolveListeningPid } from '../../core/relay-ownership.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -856,71 +857,7 @@ async function applyEnableSettingsPass(
   return writeProxySettings(settingsPath, settings.value);
 }
 
-// ─── PID-to-port identity binding ─────────────────────────────────────────────
-
-const LISTENER_PID_POLL_DEADLINE_MS = 2_000;
-
-/**
- * Resolve the PID of the process currently listening on the given TCP port.
- *
- * @D-EFR-5 PID-port identity gate: signal 0 proves a PID exists; a health
- *   check proves some process on the port is our relay. Neither alone proves
- *   the pid-file PID *is* the listening process. A recycled PID can fool both
- *   checks simultaneously. The fix: use lsof to resolve the listening PID
- *   directly and require it to equal the pid-file PID before any signal.
- *
- *   lsof is the canonical tool on darwin and is commonly available on linux.
- *   On unsupported platforms or when lsof is absent/restricted, returns null
- *   so the caller fails safe (identity-unconfirmed) rather than throwing.
- *
- * On darwin and linux: `lsof -nP -iTCP:<port> -sTCP:LISTEN -t`
- *   -n  no host-name resolution  -P  no port-name resolution
- *   -sTCP:LISTEN  only LISTEN-state sockets  -t  PIDs only
- *
- * Fixed argument array — port is validated as a safe integer
- *   by the caller before this function is invoked; it is never interpolated
- *   into a shell string.
- *
- * Returns null when:
- *   • Platform is not darwin or linux
- *   • lsof is not on PATH, fails, or gives no result by the poll deadline
- *   • Zero processes are listening on the port
- *   • More than one PID is returned (ambiguous — fail safe)
- *   • The single returned value is not a valid positive integer
- */
-async function realResolveListeningPid(port: number): Promise<number | null> {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') {
-    return null;
-  }
-  return new Promise<number | null>((resolve) => {
-    // SEC: fixed argument list — port is a validated integer (1-65535).
-    const proc = cpSpawn('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    let stdout: string | undefined = '';
-    proc.stdout.on('data', (chunk: Buffer) => {
-      if (stdout !== undefined) stdout = stdout.length + chunk.length <= 32 ? stdout + chunk.toString() : undefined;
-    });
-    // The deadline limits Devflow's wait for evidence, not the life of the probe.
-    const timer = setTimeout(() => {
-      proc.stdout.destroy();
-      proc.unref();
-      proc.removeListener('close', onClose);
-      resolve(null);
-    }, LISTENER_PID_POLL_DEADLINE_MS);
-    const finish = (pid: number | null): void => {
-      clearTimeout(timer);
-      resolve(pid);
-    };
-    const onClose = (code: number | null): void => {
-      const text = stdout?.trim() ?? '';
-      const pid = code === 0 && /^[1-9][0-9]{0,9}$/.test(text) ? Number(text) : 0;
-      finish(pid > 0 && pid <= 0x7fffffff ? pid : null);
-    };
-    proc.once('error', () => finish(null));
-    proc.once('close', onClose);
-  });
-}
+// ─── Shared status/disable helpers ───────────────────────────────────────────
 
 /**
  * Injectable dependencies for terminateRelay.
@@ -936,55 +873,12 @@ export interface TerminateRelayDeps {
   resolveListeningPid: (port: number) => Promise<number | null>;
 }
 
-// ─── Shared status/disable helpers ───────────────────────────────────────────
-
-/** Relay process state as observed by TCP probe + health check. */
+/** Relay process state from the TCP probe and health check. */
 type ProcessState = 'down' | 'running-ours' | 'port-squatted' | 'unreadable';
 
 /**
- * Read and parse the relay PID file. Returns null on ENOENT, parse failure, or
- * invalid value — callers treat null as "no pid available".
- */
-async function readPidFile(pidPath: string): Promise<number | null> {
-  try {
-    const pidStr = await fs.readFile(pidPath, 'utf-8');
-    const pid = parseInt(pidStr.trim(), 10);
-    return !isNaN(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Terminate the relay process recorded in the pid file, with identity confirmation.
- *
- * Protocol:
- *   1. Read the pid file — skip silently if absent.
- *   2. Check liveness (signal 0).
- *   3. Confirm identity — three signals, ALL must pass before signalling:
- *      a. TCP probe: port is accepting connections.
- *      b. Health check: the process on the port is our relay (`isOurRelayBody`).
- *      c. PID-port binding (D-EFR-5): lsof confirms the pid-file PID is the
- *         process listening on the port. If lsof is unavailable or ambiguous,
- *         fail safe — return 'identity-unconfirmed' without signalling.
- *   4. SIGTERM → poll for death every 250 ms for up to 2 s (8 checks).
- *   5. SIGKILL → poll for death every 250 ms for up to 2 s (8 checks).
- *   6. Remove the pid file when the process is gone.
- *   7. Best-effort rmdir of .proxy-spawn.lock when stale.
- *
- * applies D-EFR-5: signal 0 and health check are independent facts; lsof
- *   binds the pid-file PID to the port owner before any signal is sent.
- * All sub-operations are non-fatal; a kill failure never aborts disable.
- * Never process.exit() inside a finally-guarded scope (it would skip the finally).
- *
- * @param deps  Optional injectable dependencies (default: real lsof implementation).
- *              Provide a stub in tests to exercise every branch without a real binary.
- *
- * @returns 'killed'     — relay stopped successfully.
- *          'not-running' — pid file absent or process already dead.
- *          'identity-unconfirmed' — pid alive but identity not positively established
- *                                   (health or lsof mismatch); no signal sent.
- *          'kill-failed' — SIGTERM + SIGKILL sent but process still alive after grace.
+ * Stop the recorded relay on disable only, after the shared ownership proof.
+ * Remove the PID file after the process stops. Remove a stale spawn lock if possible.
  */
 export async function terminateRelay(
   pidPath: string,
@@ -992,23 +886,15 @@ export async function terminateRelay(
   port: number,
   deps: TerminateRelayDeps = { resolveListeningPid: realResolveListeningPid },
 ): Promise<'killed' | 'not-running' | 'identity-unconfirmed' | 'kill-failed'> {
-  // Step 1: read pid file
-  const pid = await readPidFile(pidPath);
-  if (pid === null) return 'not-running';
-
-  // Step 2: check liveness
-  try {
-    process.kill(pid, 0);
-  } catch {
-    // Process already dead
-    try { await fs.unlink(pidPath); } catch { /* best-effort */ }
+  const ownership = await proveOwnedRelay(pidPath, port, deps.resolveListeningPid);
+  if (!ownership.ok) {
+    if (ownership.error === 'identity-unconfirmed') return 'identity-unconfirmed';
+    if (ownership.error === 'dead-pid') {
+      try { await fs.unlink(pidPath); } catch { /* best-effort */ }
+    }
     return 'not-running';
   }
-
-  // Prove both the health identity and the PID that owns the listener.
-  if (!(await verifyRelayIdentity(port)).ok || await deps.resolveListeningPid(port) !== pid) {
-    return 'identity-unconfirmed';
-  }
+  const { pid } = ownership.value;
 
   // Bounded poll helper: check if PID is alive every 250 ms, up to maxChecks iterations.
   // Returns true when the process is gone within the polling window.
