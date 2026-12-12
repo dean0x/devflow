@@ -626,7 +626,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
   beforeEach(async () => {
     const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'df-select-catalog-'));
     cacheDir = path.join(tmpBase, 'models');
-    await fs.mkdir(cacheDir, { recursive: true });
+    await fs.mkdir(cacheDir, { mode: 0o700 });
 
     // Write a valid cache entry — key must start with "external-models-v1-"
     const envelope = JSON.stringify({
@@ -673,7 +673,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
   it('proxy off + empty cache → catalog is {known:false}', async () => {
     const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'df-select-catalog-empty-'));
     const emptyDir = path.join(tmpBase, 'models');
-    await fs.mkdir(emptyDir, { recursive: true });
+    await fs.mkdir(emptyDir, { mode: 0o700 });
     const catalog = selectCatalog({ phase: 'disabled' }, emptyDir);
     expect(catalog.known).toBe(false);
     await fs.rm(tmpBase, { recursive: true, force: true });

@@ -1230,7 +1230,7 @@ describe('T7 / AC-F8: disable full post-state — whole-end-state assertion', ()
     {
       name: 'cache-hit',
       setupCache: async (cacheDir) => {
-        await fsAsync.mkdir(cacheDir, { recursive: true });
+        await fsAsync.mkdir(cacheDir, { recursive: true, mode: 0o700 });
         const stub = JSON.stringify({
           schemaVersion: 1, kind: 'models',
           providers: [{ id: 'codex', routing: 'direct' }],
@@ -1242,7 +1242,7 @@ describe('T7 / AC-F8: disable full post-state — whole-end-state assertion', ()
     {
       name: 'cache-miss',
       setupCache: async (cacheDir) => {
-        await fsAsync.mkdir(cacheDir, { recursive: true }); // dir exists, empty
+        await fsAsync.mkdir(cacheDir, { recursive: true, mode: 0o700 }); // dir exists, empty
       },
     },
     {

@@ -1,8 +1,9 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { lstatSync, mkdirSync, opendirSync, rmdirSync } from 'node:fs';
+import { mkdirSync, opendirSync, rmdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { peekDoctorMarker } from './core/doctor-json.js';
+import { ensurePrivateFolder } from './core/private-folder.js';
 import { renderNotice } from './core/provider-fallback.js';
 import {
   PROVIDER_NOTICE_CLAIM_DIR, isRefreshThrottled, parseNoticeOccurrenceTime, readProviderState,
@@ -79,9 +80,7 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
     const at = parseNoticeOccurrenceTime(occurrence);
     if (at === null || !handle.stillHeld()) return CLAIM_FAILED;
     const folder = join(handle.devflowDir, PROVIDER_NOTICE_CLAIM_DIR);
-    if (makePrivateFolder(folder) === 'failed') return CLAIM_FAILED;
-    const info = lstatSync(folder);
-    if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== PRIVATE_DIR_MODE) return CLAIM_FAILED;
+    if (!ensurePrivateFolder(folder)) return CLAIM_FAILED;
     if (!handle.stillHeld()) return CLAIM_FAILED;
     const claim = makePrivateFolder(join(folder, occurrence));
     if (claim !== 'created') return claim === 'exists' ? null : CLAIM_FAILED;

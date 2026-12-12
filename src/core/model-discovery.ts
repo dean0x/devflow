@@ -5,10 +5,7 @@
  * The only impure piece of the external-model-routing design.
  *
  * Pure core-layer module — no adapter imports.
- * cwd = os.tmpdir() so discovery never assumes the devflow
- *   directory exists (the --set read path never mkdirs, so the dir may not
- *   exist; os.tmpdir() also prevents a stale subswitch.config.json in any
- *   particular working directory from causing exit 1 in the routing runtime).
+ * Catalog commands run from devflow's private cache folder.
  * discoverExternalModels never throws or rejects — every
  *   failure path returns { known: false }.
  * Real-binary tests (T1–T4) live in tests/, never in
@@ -22,10 +19,10 @@
 import * as fs from 'node:fs';
 import { promises as fsAsync } from 'node:fs';
 import * as path from 'node:path';
-import * as os from 'node:os';
 import { spawn as cpSpawn } from 'node:child_process';
 import { MODEL_NAME_RE } from './agent-frontmatter.js';
 import { readOwnFileSync } from './read-own-file.js';
+import { checkPrivateFolder, ensurePrivateFolder } from './private-folder.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
 import { writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
 import { resolveProxyBin, RUNTIME_VERSION_RE } from './proxy-state.js';
@@ -411,6 +408,10 @@ function parseDiscoveryFileContent(
 
 type CacheEntry = NonNullable<ReturnType<typeof parseDiscoveryFileContent>>;
 
+function checkModelCacheFolder(cacheDir: string): boolean {
+  return checkPrivateFolder(path.dirname(cacheDir)) && checkPrivateFolder(cacheDir);
+}
+
 function readDiscoveryEntry(cacheDir: string, filename: string): CacheEntry | null {
   const read = readOwnFileSync(path.join(cacheDir, filename), { mode: 'any', maxBytes: MAX_ENTRY_BYTES });
   return read.kind === 'ok' ? parseDiscoveryFileContent(read.bytes) : null;
@@ -450,6 +451,7 @@ function isFresh(entry: CacheEntry): boolean {
 /** Keep at most three cache entries per catalog. */
 async function pruneOldEntries(cacheDir: string, prefix: string): Promise<void> {
   try {
+    if (!checkModelCacheFolder(cacheDir)) return;
     const candidates: { filename: string; timestamp: number }[] = [];
     for (const filename of cacheEntries(cacheDir, prefix)) {
       if (filename.includes('.json.tmp.')) {
@@ -507,8 +509,8 @@ export async function appendDiscoveryLog(logPath: string, msg: string): Promise<
 /**
  * Build the production spawnAndCollect function for a given log path.
  *
- * Spawns `process.execPath [binPath, ...argv]` with the scrubbed env and
- * os.tmpdir() as cwd. Caps stdout at STDOUT_CAP bytes; enforces
+ * Spawns `process.execPath [binPath, ...argv]` from devflow's private cache folder.
+ * Caps stdout at STDOUT_CAP bytes; enforces
  * SPAWN_TIMEOUT_MS with SIGKILL escalation after SIGKILL_GRACE_MS.
  *
  * The child's stderr goes to proxy.log via logFd so failure reasons are
@@ -528,6 +530,7 @@ function buildRealSpawnAndCollect(
     }
 
     try {
+      if (!checkModelCacheFolder(opts.cwd)) return { exitCode: -1, stdout: '', timedOut: false };
       return await new Promise<{ exitCode: number; stdout: string; timedOut: boolean }>(
         (resolve) => {
           const proc = cpSpawn(
@@ -612,17 +615,19 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
     const { binPath, version } = bin.value;
     if (deps?.requiredVersion !== undefined && version !== deps.requiredVersion) return { known: false };
     const key = cacheKey(spec, version);
-    const current = key === undefined ? null : readDiscoveryEntry(cacheDir, `${key}.json`);
+    const current = key !== undefined && checkModelCacheFolder(cacheDir) ? readDiscoveryEntry(cacheDir, `${key}.json`) : null;
     if (current !== null && isFresh(current)) {
       const parsed = spec.parse(current.data);
       if (parsed.ok) return { known: true, ...parsed.value, source: 'cache' };
     }
 
+    if (!ensurePrivateFolder(path.dirname(cacheDir)) || !ensurePrivateFolder(cacheDir)) return { known: false };
     // D-EFR-6: The registry must not include user config. Keep the explicit config path unset.
     const env = { ...scrubChildEnv(), NO_COLOR: '1', XDG_CONFIG_HOME: cacheDir };
     const spawn = deps?.spawnAndCollect ?? buildRealSpawnAndCollect(logPath);
-    const result = await spawn({ execPath: process.execPath, binPath, argv: spec.argv, env, cwd: os.tmpdir() })
+    const result = await spawn({ execPath: process.execPath, binPath, argv: spec.argv, env, cwd: cacheDir })
       .catch(() => ({ exitCode: -1, stdout: '', timedOut: false }));
+    if (!checkModelCacheFolder(cacheDir)) return { known: false };
     if (result.exitCode === 0 && !result.timedOut && result.stdout.length > 0) {
       const parsed = spec.parse(result.stdout);
       if (parsed.ok) {
@@ -638,6 +643,7 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
       await appendDiscoveryLog(logPath, `[model-discovery] ${reason}`);
     }
 
+    if (!checkModelCacheFolder(cacheDir)) return { known: false };
     const stale = spec.allowOtherVersions && deps?.requiredVersion === undefined ? newestEntry(cacheDir, spec) : current;
     if (stale !== null) {
       const parsed = spec.parse(stale.data);
@@ -655,6 +661,7 @@ function cacheKey<T>(spec: DiscoverySpec<T>, version: string | undefined): strin
 
 function cachedModels<T>(spec: DiscoverySpec<T>, cacheDir: string, version?: string): ModelCatalog<T> {
   try {
+    if (!checkModelCacheFolder(cacheDir)) return { known: false };
     const key = cacheKey(spec, version);
     if (key === undefined && version !== undefined) return { known: false };
     const entry = newestEntry(cacheDir, spec, key);

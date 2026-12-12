@@ -161,7 +161,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
     async function cache() {
       const dir = modelCacheDir(devflowDir);
-      await fs.mkdir(dir, { recursive: true });
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
       const put = (name: string, data: unknown) => fs.writeFile(path.join(dir, `${name}-test.json`), JSON.stringify({
         data: JSON.stringify(data), timestamp: Date.now(), ttl: MAX_TTL_MS,
       }));
@@ -450,7 +450,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
     async function seedCatalog(pool: string[] | null = ['free-test'], age = 0): Promise<void> {
       const cacheDir = modelCacheDir(devflowDir);
-      await fs.mkdir(cacheDir, { recursive: true });
+      await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
       const data = JSON.stringify({
         schemaVersion: 1,
         kind: 'models',

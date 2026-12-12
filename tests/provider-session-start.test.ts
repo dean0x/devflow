@@ -182,14 +182,18 @@ it.each(['free text', 'unknown kind'])('rejects a notice with %s and logs once',
   expect(existsSync(claimDir())).toBe(false);
 });
 
-it.each(['link', 'writable'])('does not claim through a %s claim folder', async kind => {
+it.each([
+  { kind: 'linked', mode: null },
+  { kind: 'group-writable', mode: 0o770 },
+  { kind: 'sticky', mode: 0o1700 },
+])('does not claim through a $kind claim folder', async ({ mode }) => {
   const now = Date.now();
   const outside = join(devflowDir, 'other');
   mkdirSync(outside, { mode: 0o700 });
-  if (kind === 'link') symlinkSync(outside, claimDir());
+  if (mode === null) symlinkSync(outside, claimDir());
   else {
     mkdirSync(claimDir(), { mode: 0o700 });
-    chmodSync(claimDir(), 0o770);
+    chmodSync(claimDir(), mode);
   }
   await publish(now, fallBack(occurrence(now)));
 
