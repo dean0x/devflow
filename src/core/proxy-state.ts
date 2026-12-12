@@ -29,7 +29,7 @@ import { readFileBytes } from './read-file-bytes.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead, type TrustedPathDeps } from './read-own-file.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwned, releaseOwned, restoreAfterFailure, type LiveFallbacks, type OwnedWriteError } from './routing-owned.js';
-import { FALLBACK_RANK, HINT_NOT_ENABLED, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS,
+import { FALLBACK_RANK, HINT_NOT_ENABLED, OLD_HINT_NOT_ENABLED, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS,
   type OptInProviderId, type RoutingProviderId } from './routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -488,7 +488,8 @@ export async function writeRoutingConfigHot(
   const withFallbacks = fallbackPatch(withProviders, change.authFallbacks);
   if (withFallbacks === null) return Err('invalid-hot-change');
   const hints = change.hints === undefined ? null : memberObject(withFallbacks, 'hints');
-  const withHints = change.hints !== undefined && hints !== null && !Object.hasOwn(hints.values, 'notEnabled')
+  const withHints = change.hints !== undefined && hints !== null &&
+    (!Object.hasOwn(hints.values, 'notEnabled') || hints.values.notEnabled === OLD_HINT_NOT_ENABLED)
     ? patchObject(withFallbacks, new Map([['hints', patchObject(hints.source, new Map([
       ['notEnabled', JSON.stringify(change.hints.notEnabled)],
     ]))]])) : withFallbacks;

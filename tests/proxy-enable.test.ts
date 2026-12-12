@@ -1,3 +1,4 @@
+import { readProviderState } from '../src/core/provider-state-file.js';
 /**
  * Tests for runEnable spawn paths — the TDD anchor for the ARCH-1/REL-1/REL-2/CPLX-2 batch.
  *
@@ -137,6 +138,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       mappingBytes?: string;
       deferredOff?: boolean | 'keep-user-block';
       namedFallback?: boolean;
+      healthVersion?: string;
+      signedIn?: readonly string[];
+      cursorPaid?: true;
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
     } = {},
   ) {
@@ -173,7 +177,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
       aliasToId: new Map([['sol', 'codex-model']]), selectableNames: ['sol'] } as const;
     const { rules: namedRules, agentSources } = deriveFallbackRules({ agentNames: ['explore'], mapping: { explore: named },
-      shippedDefaults: {}, externalCatalog, claudeCatalog, proposedBlocks: new Set(), providerModes: { codex: 'on' }, installedSources: new Set(),
+      shippedDefaults: {}, externalCatalog, claudeCatalog, proposedBlocks: new Set(), authorized: new Set(['codex']), providerModes: { codex: 'on' }, installedSources: new Set(),
     });
     const namedSource = agentSources.get('explore') ?? '';
     if (options.namedFallback) {
@@ -189,7 +193,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         const name = healthReads > 1 && options.health === 'foreign' ? 'other' : 'subswitch';
         const modelRedirects = options.namedFallback && healthReads >= 5
           ? [{ source: namedSource, kind: 'primary', enabled: true, claudeModel: primary, fallbacks: 1 }] : undefined;
-        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: '0.14.0', nonce, modelRedirects })}`);
+        socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${JSON.stringify({ name, version: options.healthVersion ?? '0.14.0', pid: process.pid, nonce, modelRedirects })}`);
       });
     });
     const listener = makeListener('1'.repeat(32));
@@ -234,6 +238,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
     }
     const routingPath = path.join(machineDir, 'proxy-routing.json');
+    if (options.cursorPaid) await fs.writeFile(routingPath, '{"providers":{"cursor":{"allowPaidModels":true}}}');
     if (options.namedFallback) {
       await fs.writeFile(routingPath, JSON.stringify({ modelRedirects: namedRules }));
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
@@ -293,8 +298,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
           if (rules[${JSON.stringify(staleSource)}] || rules['user-bad']) { process.exitCode = 2; return; }
           if (${JSON.stringify(repair)} === 'retry-fails') { process.exitCode = 1; return; }
         }
+        const signedIn = ${JSON.stringify(options.signedIn ?? (options.namedFallback ? ['codex'] : []))};
         console.log(JSON.stringify({ schema: 1, version: '0.14.0', checkedAt: '2026-12-05T10:00:00.000Z',
-          providers: [{ id: 'codex', enabled: true, state: 'signed_out', expiresAt: null, renewable: false }],
+          providers: ['codex', 'kimi', 'gemini', 'cursor'].map(id => ({ id, state: signedIn.includes(id) ? 'signed_in' : 'signed_out', expiresAt: null, renewable: false })),
         }));
         return;
       }
@@ -345,7 +351,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const nonce = require('node:crypto').randomBytes(16).toString('hex');
       const server = require('node:net').createServer((socket) => socket.once('data', () => {
         const name = ${JSON.stringify(options.health)} === 'foreign' ? 'other' : 'subswitch';
-        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.14.0', nonce }));
+        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: '0.14.0', pid: process.pid, nonce }));
       })).listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
       const stop = setInterval(() => { if (shouldStop()) server.close(); }, 20);
       const deadline = setTimeout(() => server.close(), 10000);
@@ -382,6 +388,20 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: false } });
     await expectManifestAndAgentsOff(result, expectedMapping);
   }
+
+  it.each([undefined, true] as const)('provisions signed-in providers at enable and preserves a paid choice: %s', async cursorPaid => {
+    const result = await enableWithRelay('0.14.0', 'success', { signedIn: ['kimi', 'gemini', 'cursor'], cursorPaid });
+    expect(process.exitCode).not.toBe(1);
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {}, gemini: {}, cursor: cursorPaid ? { allowPaidModels: true } : {} });
+    expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
+  });
+
+  it('enables without a hot change when the adopted listener cannot authorize new use', async () => {
+    const result = await enableWithRelay('0.14.0', 'success', { signedIn: ['cursor'], adopted: true, healthVersion: '0.13.9' });
+    expect(process.exitCode).not.toBe(1);
+    expect(JSON.parse(result.routingBytes)).not.toHaveProperty('providers.cursor');
+    expect(readProviderState(result.machineDir)).not.toHaveProperty('value.relayCapable');
+  });
 
   it.each(['link', 'directory', 'wrong root', 'malformed lock'])('refuses enable before preflight for %s', async (kind) => {
     home = await fs.mkdtemp(path.join(tmpdir(), 'proxy-enable-refusal-'));
@@ -483,7 +503,6 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const result = await enableWithRelay('0.14.0', 'success', { adopted: true });
     expect(result.healthReads).toBe(4);
     expect(result.doctorCalls).toBe('["doctor","--json"]\n'.repeat(2));
-    const { readProviderState } = await import('../src/core/provider-state-file.js');
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
     expect(process.exitCode).toBe(originalExitCode);
     expect(await proxyState.readProxyState(result.machineDir)).toMatchObject({ ok: true, value: { enabled: true } });

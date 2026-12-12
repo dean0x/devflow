@@ -1,3 +1,4 @@
+import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/cli/commands/agents.ts
  *
@@ -419,8 +420,8 @@ describe('agents TUI saves and provider view', () => {
   const writeMapping = (code: string, review: string) => fs.writeFile(mappingFile(), JSON.stringify({
     version: 1, agents: { code: { model: code }, review: { model: review } },
   }));
-  const signIn = (state: 'signed_in' | 'signed_out') => fs.writeFile(path.join(devflowDir(), 'proxy-provider-state.json'), JSON.stringify({
-    schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+  const signIn = (state: 'signed_in' | 'signed_out' | 'unknown') => fs.writeFile(path.join(devflowDir(), 'proxy-provider-state.json'), JSON.stringify({
+    schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
     providers: [{ id: 'kimi', state, active: true, expiresAt: null, renewable: false }],
   }), { mode: 0o600 });
 
@@ -447,9 +448,11 @@ describe('agents TUI saves and provider view', () => {
     await fs.mkdir(devflowDir(), { recursive: true });
     await fs.mkdir(path.dirname(agentFile()), { recursive: true });
     await fs.writeFile(agentFile(), '---\nname: Code\nmodel: sonnet\n---\n');
-    await fs.writeFile(proxyFile(), '{"enabled":true}\n');
+    await fs.writeFile(proxyFile(), '{"enabled":true,"port":49123}\n');
     await fs.writeFile(routingFile(), routing);
     await writeMapping('sonnet', 'opus');
+    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: true,
+      value: { version: '0.14.0', relayClass: 'capable', nonce: 'a'.repeat(32), pid: 1 } });
   });
 
   it.each([false, true])('keeps concurrent edits and skips a conflicting row (conflict: %s)', async conflict => {
@@ -496,6 +499,24 @@ describe('agents TUI saves and provider view', () => {
     expect(result.out).toContain('Edits were not saved.');
     expect(result.exitCode).toBe(retrySave ? 1 : undefined);
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'sonnet' } } });
+  });
+
+  it('does not offer or promote a model when the current relay cannot authorize it', async () => {
+    await signIn('signed_in');
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    const lockStates: string[] = [];
+    proof.mockImplementation(async () => {
+      lockStates.push(proxyLock.peekProxyUpdateLock(devflowDir()));
+      return { ok: true, value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } };
+    });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    await runTui(async state => {
+      expect(state.modelCycle).not.toContain('kimi-test');
+      return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
+    });
+    expect(lockStates).toEqual(['free', 'busy']);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe('kimi-test');
+    expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
   });
 
   it('uses the disabled proxy flag on save even when the picker could offer an external model', async () => {
@@ -599,7 +620,7 @@ describe('agents TUI saves and provider view', () => {
       return { action: 'cancel', state };
     });
 
-    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES, 'cursor:auto'], 'saved-inactive');
+    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES], 'saved-inactive');
   });
 });
 

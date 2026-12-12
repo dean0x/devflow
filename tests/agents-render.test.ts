@@ -369,7 +369,12 @@ describe('provider hint and labels', () => {
   it('prints each provider hint line under the footer', () => {
     const lines = renderStripped(makeState({ providerHint: OFF_HINT }));
 
-    expect(lines.slice(-OFF_HINT.length)).toEqual(OFF_HINT.map(line => `  ${line}`));
+    expect(lines.slice(-4)).toEqual([
+      `  ${OFF_HINT[0]}`,
+      '  Gemini: sign-in status unknown.',
+      '  Devflow shows Gemini models after a check confirms sign-in: agy.',
+      `  ${OFF_HINT[2]}`,
+    ]);
   });
 
   it('prints no provider hint line when every provider is on', () => {

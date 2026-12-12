@@ -153,6 +153,10 @@ describe('devflow agents (in process, temp HOME)', () => {
         if (address === null || typeof address === 'string') throw new Error('Expected a local port');
         expect(address.port).not.toBe(4141);
         await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: address.port }));
+        await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
+          schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+          providers: [{ id: 'codex', state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+        }), { mode: 0o600 });
         return address.port;
       } finally {
         await new Promise<void>(resolve => socket.close(() => resolve()));
@@ -330,7 +334,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       await fs.writeFile(routingFile(), routing, { mode: 0o600 });
       const agentFile = path.join(installDir, 'code.md');
       await fs.writeFile(agentFile, '---\nname: Code\nmodel: sonnet\n---\n');
-      identify.mockResolvedValue({ ok: true, value: { relayClass: 'capable', nonce: 'a'.repeat(32), health: {
+      identify.mockResolvedValue({ ok: true, value: { relayClass: 'capable', version: '0.14.0', pid: 1, nonce: 'a'.repeat(32), health: {
         modelRedirects: [{ source, claudeModel: primary, kind: 'primary', enabled: true }],
       } } });
       expect((await run('--set', 'code', '--model', 'sonnet', '--fallback', 'sol')).exitCode).toBeUndefined();
@@ -350,7 +354,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       await fs.writeFile(agentFile, '---\nname: Code\nmodel: sonnet\n---\n');
       identify.mockImplementationOnce(async () => {
         await fs.writeFile(routingFile(), '{}');
-        return { ok: true, value: { relayClass: 'capable', nonce: 'a'.repeat(32), health: {
+        return { ok: true, value: { relayClass: 'capable', version: '0.14.0', pid: 1, nonce: 'a'.repeat(32), health: {
           modelRedirects: [{ source, claudeModel: primary, kind: 'primary', enabled: true }],
         } } };
       });
@@ -379,20 +383,20 @@ describe('devflow agents (in process, temp HOME)', () => {
         identify.mockImplementationOnce(async () => {
           if (health === 'unavailable') return { ok: false, error: 'absent' };
           if (health === 'routing changed') await fs.writeFile(routingFile(), '{}');
-          return { ok: true, value: { relayClass: 'capable', nonce: health === 'no nonce' ? undefined : 'a'.repeat(32), health: {
+          return { ok: true, value: { relayClass: 'capable', version: '0.14.0', pid: 1, nonce: health === 'no nonce' ? undefined : 'a'.repeat(32), health: {
             modelRedirects: health === 'no matching live rule' ? [] : [{ source, claudeModel: primary, kind: 'primary', enabled: true }],
           } } };
         });
 
         const result = await run('--set', 'code', '--effort', 'high');
 
-        const confirmed = health === 'confirmed';
+        const kept = health === 'confirmed' || health === 'unavailable' || health === 'no nonce';
         expect(result.exitCode).toBeUndefined();
         expect(identify).toHaveBeenCalledOnce();
         expect(await readMapping()).toEqual({ version: 1, agents: { code: { ...mapping.agents.code, effort: 'high' } } });
-        expect(await fs.readFile(agentFile, 'utf8')).toContain(`model: ${confirmed ? source : 'sonnet'}\n`);
+        expect(await fs.readFile(agentFile, 'utf8')).toContain(`model: ${kept ? source : 'sonnet'}\n`);
         expect(await fs.readFile(routingFile(), 'utf8')).toBe(health === 'routing changed' ? '{}' : routing);
-        expect(lockPresent).toEqual(confirmed ? [] : [false]);
+        expect(lockPresent).toEqual(health === 'no matching live rule' || health === 'routing changed' ? [false] : []);
       },
     );
 
@@ -520,7 +524,7 @@ describe('devflow agents (in process, temp HOME)', () => {
     it.each([
       ['{"version":1,"providers":{"kimi":"off"}}', 'Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.'],
       ['{}', 'Kimi provider settings are unreadable.'],
-      [null, 'Kimi turns on at the next routing check after you sign in: kimi login.'],
+      [null, 'Kimi: sign-in status unavailable.'],
     ])('reports why Kimi is not usable (override: %s)', async (override, expected) => {
       await seedCatalog();
       await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true}\n');
@@ -552,7 +556,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       const result = await run('--set', 'code', '--model', 'k-test');
 
       expect(result.exitCode).toBeUndefined();
-      expect(result.out).toContain(state === 'expired' ? 'Kimi sign-in expired' : 'Kimi is signed out');
+      expect(result.out).toContain('Kimi: To sign in, run kimi login.');
       expect(result.out).toContain('kimi login');
       expect(spawn).not.toHaveBeenCalled();
       expect(await readMapping()).toMatchObject({ agents: { code: { model: 'k-test' } } });
@@ -573,7 +577,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
       expect(result.exitCode).toBeUndefined();
       expect(result.out).toContain('External model saved');
-      expect(result.out).toContain('Cursor sign-in is required');
+      expect(result.out).toContain('Cursor: sign-in status unavailable.');
       expect(result.out).not.toContain('Cursor is not turned on');
       expect(result.out).not.toContain('allowPaidModels');
       expect(open.mock.calls.filter(([filePath]) => filePath === routingFile())).toHaveLength(1);
@@ -584,13 +588,13 @@ describe('devflow agents (in process, temp HOME)', () => {
       ['k-test', 'Kimi'],
       ['gemini-test', 'Gemini'],
       ['cursor:free-test', 'Cursor'],
-    ])('saves %s before provider setup and prints the sign-in step', async (model, label) => {
+    ])('saves %s before provider setup and prints the sign-in status', async (model, label) => {
       await seedCatalog();
 
       const result = await run('--set', 'code', '--model', model);
 
       expect(result.exitCode).toBeUndefined();
-      expect(result.out).toContain(`${label} turns on at the next routing check after you sign in:`);
+      expect(result.out).toContain(`${label}: sign-in status unavailable.`);
       expect(result.out).not.toMatch(/proxy-routing\.json|proxy --disable, then|allowPaidModels/);
       expect(result.out).not.toMatch(/subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });

@@ -42,28 +42,28 @@ describe('provider setup lines', () => {
     expect(providerSetupLines(new Set(['codex', 'kimi']), {
       kimi: { mode: 'off', evidence: { kind: 'not_checked' } },
       gemini: { mode: 'auto', evidence: { kind: 'not_checked' } },
-      cursor: { mode: 'auto', evidence: { kind: 'nodata' } },
+      cursor: { mode: 'auto', evidence: { kind: 'unknown' } },
     })).toEqual([
       'Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.',
       'Gemini: sign-in status unavailable.',
-      'Cursor turns on at the next routing check after you sign in: agent login.',
+      'Cursor: sign-in status unknown. Devflow shows Cursor models after a check confirms sign-in: agent login.',
     ]);
   });
 
   it('names only providers that need a sign-in', () => {
     expect(providerSetupLines(new Set(['codex', 'kimi', 'cursor']))).toEqual([
-      'Gemini turns on at the next routing check after you sign in: agy.',
+      'Gemini: sign-in status unknown. Devflow shows Gemini models after a check confirms sign-in: agy.',
     ]);
   });
 
   it('is empty when every opt-in provider is on, and excludes Together', () => {
     expect(providerSetupLines(new Set(['codex', 'kimi', 'gemini', 'cursor']))).toEqual([]);
-    expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Codex|Together|codex login/);
+    expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Together/);
   });
 });
 
-it('uses a fixed, bounded hint with the optional provider command', () => {
-  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Run `devflow proxy --provider {id} --on`.');
+it('uses a neutral hint with no provider command', () => {
+  expect(Reflect.get(routing, 'HINT_NOT_ENABLED')).toBe('Devflow enables this provider after a check confirms sign-in.');
 });
 
 it('reserves the re-enable notice for the old relay (TP-192)', () => {

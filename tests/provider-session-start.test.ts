@@ -92,7 +92,7 @@ it('prints one notice for two parallel starts and creates private claims', async
   expect(print).toHaveBeenCalledExactlyOnceWith([
     'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
     'Gemini: The saved model is active for 1 agent. To turn it off, run devflow proxy --provider gemini --off.',
-    'Kimi: 2 agents use their default model. To sign in, run kimi login.',
+    'Kimi: 2 agents use their default model. Kimi is turned off.',
   ].join('\n'));
   expect(statSync(claimDir()).mode & 0o777).toBe(0o700);
   expect(statSync(join(claimDir(), id)).mode & 0o777).toBe(0o700);

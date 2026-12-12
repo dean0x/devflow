@@ -22,8 +22,9 @@
 
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, sameRoutingEntry } from '../../core/proxy-state.js';
-import { verifyRelayIdentity } from '../../core/relay-identity.js';
+import { inspectRoutingBase, readRoutingBase, readRoutingRules, recordTrustedEntries, sameRoutingEntry } from '../../core/proxy-state.js';
+import { wrapProviderHints } from '../agents-view/render.js';
+import type { RelayIdentity } from '../../core/relay-identity.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -49,7 +50,8 @@ import {
   type ReapplyResult,
   loadShippedAgentDefaults,
   readInstalledAgentNames,
-  readInstalledFallbackSources,
+  readInstalledFallbackUses,
+  readAgentRelayProof,
   validateWorkerValue,
   type AgentMappingFile,
   type AgentMapping,
@@ -277,14 +279,11 @@ function buildSetWarnings(model: string, catalog: ExternalModelCatalog, view: Re
   const { label, activation, signIn } = ROUTING_PROVIDERS[provider];
   const configured = view.configured.has(provider);
   const setup = providerSetupLine(provider, configured, row);
-  if (setup !== null) warnings.push(setup);
+  if (row.mode === 'unknown') warnings.push(`${label} provider settings are unreadable.`);
+  else if (setup !== null) warnings.push(setup);
   else if (!configured) warnings.push(`${label} has no routing block yet.`);
-  else if (row.mode === 'unknown') warnings.push(`${label} provider settings are unreadable.`);
   else if (view.phase === 'disabled' && activation === 'block') {
     warnings.push(`${label} sign-in is required. To sign in, run ${signIn}.`);
-  } else if (row.evidence.kind === 'problem') {
-    const reason = row.evidence.state === 'expired' ? `${label} sign-in expired` : `${label} is signed out`;
-    warnings.push(`${reason}. To sign in, run ${signIn}.`);
   }
   return warnings;
 }
@@ -645,7 +644,7 @@ async function buildTuiState(
     cursor: 0,
     activeField: 'model',
     viewportOffset: 0,
-    viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, providerHint.length),
+    viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, wrapProviderHints(providerHint, process.stdout.columns ?? 80).length),
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
     modelCycle,
@@ -734,7 +733,7 @@ function readFallbackRouting(devflowDir: string, installDir: string) {
   return {
     base, rules, redirects, ownedNames,
     existingRedirects: rules.ok ? rules.value : null,
-    installedSources: ownedNames.size === 0 ? ownedNames : readInstalledFallbackSources(installDir, ownedNames),
+    ...readInstalledFallbackUses(installDir, ownedNames),
     proposedBlocks: routing.ok ? routing.value.enabled : new Set<never>(),
     providerAliases: routing.ok ? routing.value.providerAliases : undefined,
     codexIngressAliases: routing.ok ? routing.value.codexIngressAliases : undefined,
@@ -745,7 +744,7 @@ function readFallbackRouting(devflowDir: string, installDir: string) {
 function ruleDeriveInput(context: FallbackContext, mapping: AgentMappingFile, view: ReaderView,
   externalCatalog: ExternalModelCatalog, routing: ReturnType<typeof readFallbackRouting>): DeriveFallbackRulesInput {
   const providerModes = Object.fromEntries(Object.entries(view.providers).map(([id, row]) => [id, row.mode]));
-  return { ...context, ...routing, mapping: agentOnlyMapping(mapping), externalCatalog, providerModes };
+  return { ...context, ...routing, mapping: agentOnlyMapping(mapping), externalCatalog, providerModes, authorized: view.authorized };
 }
 
 interface AgentUpdate {
@@ -800,18 +799,12 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
   return result.value.value.reapply;
 }
 
-/** D-FALLBACK-LIVE-GATE: A cache-only save can keep a name only with one fresh, bounded identity proof. */
-async function readSavedNamedSources(devflowDir: string, candidates: ReadonlyMap<string, string>,
-  redirects: Readonly<Record<string, unknown>>): Promise<ReadonlyMap<string, string> | undefined> {
-  if (candidates.size === 0) return undefined;
-  const proxy = await readProxyState(devflowDir);
-  if (!proxy.ok || !proxy.value.enabled) return undefined;
-  const { port } = proxy.value;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  const proof = await verifyRelayIdentity(port, undefined, 2_000);
-  if (!proof.ok || proof.value.nonce === undefined) return undefined;
-  return gateNamedSources({ agentSources: candidates, committedRules: redirects, relayClass: proof.value.relayClass,
-    live: parseLiveRedirectSources(proof.value.health) });
+/** D-FALLBACK-LIVE-GATE: The saved rule and current listener must agree. */
+function readSavedNamedSources(proof: RelayIdentity | undefined, candidates: ReadonlyMap<string, string>,
+  redirects: Readonly<Record<string, unknown>>): ReadonlyMap<string, string> | undefined {
+  if (proof?.relayClass !== 'capable') return undefined;
+  return gateNamedSources({ agentSources: candidates, committedRules: redirects, relayClass: proof.relayClass,
+    live: parseLiveRedirectSources(proof.health) });
 }
 
 async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile,
@@ -830,23 +823,26 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
     base: ReturnType<typeof readRoutingBase>;
     named?: ReadonlyMap<string, string>;
     installedCandidates: ReadonlySet<string>;
+    retained: ReadonlyMap<string, string>;
   } | undefined;
-  if (context !== undefined && hasFallback) {
-    const checkCap = admissionAgent !== undefined && changed.includes(admissionAgent) && mapping.agents[admissionAgent]?.fallback !== undefined;
-    if (checkCap || proxyEnabled) {
-      const routing = readFallbackRouting(handle.devflowDir, installDir);
-      const inputs = ruleDeriveInput(context, mapping, view, catalog, routing);
-      if (checkCap) {
-        if (!routing.rules.ok) return Err('Cannot read the routing rules to check the fallback limit.');
-        const count = countFallbackRuleSlots(inputs);
-        if (count > MAX_ROUTING_RULES) return Err(`This edit needs ${count} routing rules. The limit is ${MAX_ROUTING_RULES}.`);
-      }
-      if (proxyEnabled && routing.ownedNames.size > 0) {
-        const { agentSources } = deriveFallbackRules(inputs);
-        const candidates = new Map([...agentSources].filter(([, source]) => Object.hasOwn(routing.redirects, source)));
-        const installedCandidates = new Set([...candidates].filter(([, source]) => routing.installedSources.has(source)).map(([name]) => name));
-        proof = { base: routing.base, installedCandidates, named: await readSavedNamedSources(handle.devflowDir, candidates, routing.redirects) };
-      }
+  const checkCap = admissionAgent !== undefined && changed.includes(admissionAgent) && mapping.agents[admissionAgent]?.fallback !== undefined;
+  const routing = context !== undefined && hasFallback && (checkCap || proxyEnabled) ? readFallbackRouting(handle.devflowDir, installDir) : undefined;
+  const listener = proxyEnabled ? await readAgentRelayProof(handle.devflowDir) : undefined;
+  const currentRelayCapable = listener?.relayClass === 'capable' && listener.nonce !== undefined;
+  if (routing !== undefined && context !== undefined) {
+    const inputs = ruleDeriveInput(context, mapping, view, catalog, routing);
+    if (checkCap) {
+      if (!routing.rules.ok) return Err('Cannot read the routing rules to check the fallback limit.');
+      const count = countFallbackRuleSlots(inputs);
+      if (count > MAX_ROUTING_RULES) return Err(`This edit needs ${count} routing rules. The limit is ${MAX_ROUTING_RULES}.`);
+    }
+    if (proxyEnabled && routing.ownedNames.size > 0) {
+      const { agentSources, retainedAgentSources } = deriveFallbackRules({ ...inputs,
+        authorized: currentRelayCapable ? inputs.authorized : new Set() });
+      const candidates = new Map([...agentSources].filter(([, source]) => Object.hasOwn(routing.redirects, source)));
+      const installedCandidates = new Set([...candidates].filter(([name, source]) => routing.installedAgentSources.get(name) === source).map(([name]) => name));
+      proof = { base: routing.base, installedCandidates, retained: retainedAgentSources,
+        named: readSavedNamedSources(listener, candidates, routing.redirects) };
     }
   }
   if (mapping !== update.mapping) {
@@ -854,9 +850,10 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
     if (!saved.ok) return Err(`Failed to save mapping: ${saved.error}`);
   }
   // D-FALLBACK-LIVE-GATE: Drop the health proof if a file edit changed its premise.
-  const namedSources = proof?.named !== undefined && sameRoutingEntry(proof.base, readRoutingBase(handle.devflowDir)) ? proof.named : undefined;
+  const currentRules = proof !== undefined && sameRoutingEntry(proof.base, readRoutingBase(handle.devflowDir)) ? proof : undefined;
+  const namedSources = currentRules?.named;
   const result = await reapplyAgentMappingLocked(handle, {
-    devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, mapping, namedSources,
+    devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, mapping, namedSources, currentRelayCapable, retainedAgentSources: currentRules?.retained,
     shippedDefaults: context?.shippedDefaults,
   });
   for (const warning of result.warnings) p.log.warn(warning);
@@ -864,7 +861,11 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
     ? Err('Devflow could not apply the saved mapping.') : Ok(result);
   // Recover only if the save rewrote a model that had an installed candidate but no current proof.
   const demoted = result.updatedModel.some(name => proof?.installedCandidates.has(name) === true && !namedSources?.has(name));
-  return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted) });
+  const externalEdit = agentNames.some(name => {
+    const model = mapping.agents[name]?.model;
+    return model !== undefined && model !== update.mapping.agents[name]?.model && isDormantExternalModel(model, false);
+  });
+  return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted || externalEdit) });
 }
 
 function reportUpdate(result: AgentUpdateResult<ReapplyResult>, reset = false): void {
@@ -1063,6 +1064,7 @@ export const agentsCommand = new Command('agents')
     // Only in the interactive path: --list, --set, --reset never discover (AC-P4).
     // Proxy-off: cache-only via selectCatalog (0 spawns, same source as --set).
     // Proxy-on: live async discovery via discoverExternalModels.
+    const listener = proxyEnabled ? readAgentRelayProof(devflowDir) : Promise.resolve(undefined);
     const discoveryPromise: Promise<ExternalModelCatalog> = proxyEnabled
       ? discoverExternalModels(cacheDir, logPath)
       : Promise.resolve(selectCatalog(view, cacheDir));
@@ -1102,11 +1104,13 @@ export const agentsCommand = new Command('agents')
       }
     }
 
+    const canPromote = (await listener)?.relayClass === 'capable';
+    const pickerView = canPromote ? view : { ...view, usable: new Set<never>(), authorized: new Set<never>() };
     const tuiState = await buildTuiState(
       agentNames,
       mapping,
       shippedDefaults,
-      view,
+      pickerView,
       catalog,
       installDir,
     );

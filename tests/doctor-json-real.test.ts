@@ -117,7 +117,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     relay.on('error', () => { /* The health check below must still fail. */ });
     await vi.waitFor(async () => {
       expect(relay?.exitCode).toBeNull();
-      expect(await verifyRelayIdentity(port)).toEqual({ ok: true, value: { version: VERSION, relayClass: 'capable',
+      expect(await verifyRelayIdentity(port)).toEqual({ ok: true, value: { version: VERSION, relayClass: 'capable', pid: relay?.pid, nonce: expect.stringMatching(/^[a-f0-9]{32}$/),
         health: expect.objectContaining({ name: 'subswitch', version: VERSION }) } });
     }, { timeout: 6000 });
   }

@@ -76,6 +76,15 @@ const MIN_VIEWPORT = 1;
  * Return the number of data rows the terminal can display given its height
  * and the number of provider hint lines under the footer.
  */
+/** Keep the sign-in command visible when the provider hint spans two lines. */
+export function wrapProviderHints(hints: readonly string[], columns: number): readonly string[] {
+  return hints.flatMap(line => {
+    const split = line.indexOf('. Devflow shows ') + 1;
+    const lines = split > 0 && line.length + 2 > columns ? [line.slice(0, split), line.slice(split + 1)] : [line];
+    return lines.map(part => truncateVisible(`  ${part}`, columns));
+  });
+}
+
 export function computeViewportHeight(termRows: number, hintRows: number): number {
   return Math.max(MIN_VIEWPORT, termRows - FIXED_ROWS - hintRows);
 }
@@ -443,7 +452,7 @@ export function renderFrame(
   const proxyHintLine = !proxyEnabled
     ? dim(truncateVisible('  Run devflow proxy --enable to use external models.', dims.cols))
     : '';
-  const providerHintLines = providerHint.map(line => dim(truncateVisible(`  ${line}`, dims.cols)));
+  const providerHintLines = wrapProviderHints(providerHint, dims.cols).map(dim);
 
   // ---------------------------------------------------------------------------
   // Assemble

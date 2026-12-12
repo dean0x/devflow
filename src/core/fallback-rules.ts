@@ -5,7 +5,7 @@ import { CLAUDE_MODEL_ALIASES } from './external-models.js';
 import { isClaudeCatalogId, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
 import type { LiveRelayClass, ProviderViewRow } from './provider-fallback.js';
 import {
-  HINT_NOT_ENABLED, isOptInProviderId, isRoutingProviderId, parseQualifiedModel, providerSetupLine, ROUTING_PROVIDERS,
+  isOptInProviderId, isRoutingProviderId, parseQualifiedModel, providerSetupLine, ROUTING_PROVIDERS,
   type ProviderMode, type RoutingProviderId,
 } from './routing-providers.js';
 
@@ -141,7 +141,7 @@ function resolveTargets(names: readonly string[], catalog: ExternalModelCatalog)
 }
 
 type TargetView = {
-  readonly providers: Readonly<Partial<Record<RoutingProviderId, Pick<ProviderViewRow, 'active' | 'mode' | 'evidence'>>>>;
+  readonly providers: Readonly<Partial<Record<RoutingProviderId, Pick<ProviderViewRow, 'active' | 'mode' | 'evidence'> & { readonly usable?: boolean }>>>;
 };
 
 export function validateFallbackTargets(names: readonly string[], catalog: ExternalModelCatalog, providerView?: TargetView): Result<{
@@ -154,8 +154,9 @@ export function validateFallbackTargets(names: readonly string[], catalog: Exter
   const warnings = new Set<string>();
   for (const { provider } of result.value) {
     const row = providerView === undefined ? undefined : own(providerView.providers, provider);
-    if (row === undefined || ROUTING_PROVIDERS[provider].activation !== 'block' || row.active) continue;
-    warnings.add(providerSetupLine(provider, false, row) ?? HINT_NOT_ENABLED.replace('{id}', provider));
+    if (row === undefined || row.usable) continue;
+    const line = providerSetupLine(provider, row.active, row);
+    if (line !== null) warnings.add(line);
   }
   return ok({ targets: result.value.map(({ target }) => target), warnings: [...warnings] });
 }
@@ -182,7 +183,7 @@ type RuleBody = Readonly<{
   fallbacks: readonly { readonly target: string }[];
   triggers?: readonly FallbackTrigger[];
 }>;
-export type RedirectRule = RuleBody & { readonly enabled?: false };
+export type RedirectRule = RuleBody & { readonly enabled?: boolean };
 
 /** D-FALLBACK-RULES: Read only managed primary rules. Retirement keeps the Claude rewrite. */
 function readOwnedRule(source: string, value: unknown): RedirectRule | undefined {
@@ -204,7 +205,7 @@ function readOwnedRule(source: string, value: unknown): RedirectRule | undefined
     if (!parsed.ok) return undefined;
     rule = { ...body, triggers: parsed.value };
   }
-  return enabled === false ? { ...rule, enabled } : rule;
+  return enabled === undefined ? rule : { ...rule, enabled };
 }
 
 export interface DeriveFallbackRulesInput {
@@ -214,6 +215,8 @@ export interface DeriveFallbackRulesInput {
   readonly externalCatalog: ExternalModelCatalog;
   readonly claudeCatalog: ClaudeFallbackCatalog;
   readonly proposedBlocks: ReadonlySet<RoutingProviderId>;
+  readonly authorized: ReadonlySet<RoutingProviderId>;
+  readonly installedAgentSources?: ReadonlyMap<string, string>;
   readonly providerModes: Readonly<Partial<Record<RoutingProviderId, ProviderMode>>>;
   readonly existingRedirects?: unknown;
   /** Sources still named in installed agent files, not just the new mapping. */
@@ -225,6 +228,10 @@ export interface DeriveFallbackRulesInput {
 
 /** D-FALLBACK-CAPABILITY: A known eligible mode and an active proposed provider are both necessary. */
 function targetIsEligible(input: DeriveFallbackRulesInput, provider: RoutingProviderId): boolean {
+  return input.authorized.has(provider) && targetCanStay(input, provider);
+}
+
+function targetCanStay(input: DeriveFallbackRulesInput, provider: RoutingProviderId): boolean {
   const mode = own(input.providerModes, provider);
   const { activation } = ROUTING_PROVIDERS[provider];
   return (mode === 'on' || mode === 'auto') && (activation === 'always' || input.proposedBlocks.has(provider));
@@ -255,15 +262,6 @@ function resolveRule(input: Pick<DeriveFallbackRulesInput, 'externalCatalog' | '
   if (triggers === undefined) return ok({ body, targets: targets.value });
   const checked = checkTriggers(triggers);
   return checked.ok ? ok({ body: { ...body, triggers: checked.value }, targets: targets.value }) : checked;
-}
-
-function deriveBody(input: DeriveFallbackRulesInput, ruleInput: FallbackInput): Result<RuleBody> {
-  const resolved = resolveRule(input, ruleInput);
-  if (!resolved.ok) return resolved;
-  if (resolved.value === null) return err(CATALOGS_UNAVAILABLE);
-  const inactive = resolved.value.targets.find(({ provider }) => !targetIsEligible(input, provider));
-  if (inactive !== undefined) return err(`${ROUTING_PROVIDERS[inactive.provider].label} is not active for fallback.`);
-  return ok(resolved.value.body);
 }
 
 /** D-FALLBACK-RULES: Use a fixed field order for the body and keep the full hash suffix. */
@@ -315,7 +313,9 @@ function indexExistingRules(existing: JsonRecord | undefined) {
 
 function collectProposals(input: DeriveFallbackRulesInput, existing: JsonRecord | undefined) {
   const dropped = new Map<string, string>();
-  const proposals = new Map<string, { body: RuleBody; canonical: string; agents: string[] }>();
+  const proposals = new Map<string, { rule: RedirectRule; canonical: string; agents: string[] }>();
+  const affectedTargets = new Set<RoutingProviderId>();
+  const retainedAgentSources = new Map<string, string>();
   for (const agent of [...new Set(input.agentNames)].sort()) {
     const ruleInput = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog);
     if (ruleInput === undefined) continue;
@@ -323,25 +323,41 @@ function collectProposals(input: DeriveFallbackRulesInput, existing: JsonRecord 
       dropped.set(agent, 'Routing rules are not an object.');
       continue;
     }
-    const body = deriveBody(input, ruleInput);
-    if (!body.ok) {
-      dropped.set(agent, body.error);
+    const resolved = resolveRule(input, ruleInput);
+    if (!resolved.ok || resolved.value === null) {
+      dropped.set(agent, resolved.ok ? CATALOGS_UNAVAILABLE : resolved.error);
       continue;
     }
-    const canonical = JSON.stringify(body.value);
-    const source = nameRule(body.value, canonical);
+    const { body, targets } = resolved.value;
+    for (const { provider } of targets) affectedTargets.add(provider);
+    const canonical = JSON.stringify(body);
+    const source = nameRule(body, canonical);
     const prior = proposals.get(source);
+    const stored = existing?.[source];
     if (!isNamedSource(source) || hasRouteCollision(input, source)
         || (prior !== undefined && prior.canonical !== canonical)
-        || (existing !== undefined && Object.hasOwn(existing, source) && !matchesStoredBody(existing[source], body.value))) {
+        || (existing !== undefined && Object.hasOwn(existing, source) && !matchesStoredBody(stored, body))) {
       dropped.set(agent, 'The fallback source collides with another route.');
       continue;
     }
-    if (prior === undefined) proposals.set(source, { body: body.value, canonical, agents: [agent] });
+    const inactive = targets.find(({ provider }) => !targetIsEligible(input, provider));
+    if (inactive !== undefined) {
+      // D-PROVIDER-AUTHORITY: Keep the same enabled rule. Admit no new agent use.
+      if (matchesStoredBody(stored, body) && stored.enabled !== false && targets.every(({ provider }) => targetCanStay(input, provider))) {
+        if (prior === undefined) proposals.set(source, { rule: stored, canonical, agents: [] });
+        if (input.installedAgentSources?.get(agent) === source) {
+          retainedAgentSources.set(agent, source);
+          continue;
+        }
+      }
+      dropped.set(agent, `${ROUTING_PROVIDERS[inactive.provider].label} is not active for fallback.`);
+      continue;
+    }
+    if (prior === undefined) proposals.set(source, { rule: body, canonical, agents: [agent] });
     else prior.agents.push(agent);
   }
 
-  return { proposals, dropped };
+  return { proposals, dropped, affectedTargets, retainedAgentSources };
 }
 
 /** D-FALLBACK-USER-RULES: Count own user keys in file order. Return only Devflow's next rules. */
@@ -349,12 +365,14 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
   readonly rules: Readonly<Record<string, RedirectRule>>;
   readonly agentSources: ReadonlyMap<string, string>;
   readonly dropped: ReadonlyMap<string, string>;
+  readonly affectedTargets: ReadonlySet<RoutingProviderId>;
+  readonly retainedAgentSources: ReadonlyMap<string, string>;
   readonly userRuleKeys: readonly string[];
   readonly mainSessionUserRules: readonly string[];
 } {
   const existing = isRecord(input.existingRedirects) ? input.existingRedirects : undefined;
   const { history, userRuleKeys } = indexExistingRules(existing);
-  const { proposals, dropped } = collectProposals(input, existing);
+  const { proposals, dropped, affectedTargets, retainedAgentSources } = collectProposals(input, existing);
   /** D-FALLBACK-RULES: Retire stale rules. Reuse an unreferenced retired slot only under cap pressure. */
   const next = new Map<string, RedirectRule>();
   const reclaimable: string[] = [];
@@ -364,7 +382,7 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
   }
   const agentSources = new Map<string, string>();
   let reclaimIndex = 0;
-  for (const [source, { body, agents }] of proposals) {
+  for (const [source, { rule, agents }] of proposals) {
     const added = next.has(source) ? 0 : 1;
     const excess = userRuleKeys.length + next.size + added - MAX_ROUTING_RULES;
     if (excess > reclaimable.length - reclaimIndex) {
@@ -376,7 +394,7 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
       const key = reclaimable[reclaimIndex];
       if (key !== undefined) next.delete(key);
     }
-    next.set(source, body);
+    next.set(source, rule);
     for (const agent of agents) agentSources.set(agent, source);
   }
 
@@ -384,6 +402,7 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
     rules: Object.fromEntries(sortedEntries(next)),
     agentSources: new Map(sortedEntries(agentSources)),
     dropped: new Map(sortedEntries(dropped)),
+    affectedTargets, retainedAgentSources,
     userRuleKeys,
     mainSessionUserRules: userRuleKeys.filter(key => RESERVED_SOURCE_RE.test(key)),
   };

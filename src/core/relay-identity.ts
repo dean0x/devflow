@@ -1,7 +1,7 @@
 import * as net from 'net';
 import * as http from 'http';
 import * as https from 'https';
-import { isDoctorVersionOk } from './doctor-json.js';
+import { compareRelayVersions, isDoctorVersionOk, PINNED_RELAY_VERSION } from './doctor-json.js';
 import { proxyBaseUrl, type Result } from './proxy-state.js';
 
 const PROBE_TIMEOUT_MS = 2_000;
@@ -9,10 +9,19 @@ const BODY_CAP_BYTES = 64 * 1024;
 export type RelayIdentityError = 'absent' | 'foreign' | 'unreadable';
 export type RelayIdentity = {
   readonly version: string | null;
-  readonly relayClass: 'capable' | 'old';
+  readonly relayClass: 'capable' | 'identity' | 'old' | 'unreadable';
+  readonly pid?: number;
   readonly nonce?: string;
   readonly health?: Readonly<Record<string, unknown>>;
 };
+/** D-PROVIDER-AUTHORITY: Identity alone does not permit new external use. */
+export function classifyRelayVersion(version: string | null, hasIdentity: boolean, pinned: string = PINNED_RELAY_VERSION): RelayIdentity['relayClass'] {
+  if (!isDoctorVersionOk(version)) return 'old';
+  const order = compareRelayVersions(version, pinned);
+  if (!hasIdentity || order === null) return 'unreadable';
+  return order < 0 ? 'identity' : 'capable';
+}
+
 type TcpState = 'connected' | 'absent' | 'unreadable';
 export interface RelayIdentityDeps {
   readonly probeTcp: (port: number, timeoutMs: number) => Promise<TcpState>;
@@ -99,10 +108,12 @@ export async function verifyRelayIdentity(
     if (!isOurRelayBody(data)) return { ok: false, error: 'foreign' };
     const version = typeof data.version === 'string' ? data.version : null;
     // D-FALLBACK-LIVE-GATE: Bind the redirect rows to the same verified listener response.
-    const nonce = healthBudgetMs !== undefined && typeof data.nonce === 'string' && /^[a-f0-9]{32}$/.test(data.nonce)
+    const nonce = typeof data.nonce === 'string' && /^[a-f0-9]{32}$/.test(data.nonce)
       ? data.nonce : undefined;
-    return { ok: true, value: { version, relayClass: isDoctorVersionOk(version) ? 'capable' : 'old',
-      health: data, ...(nonce === undefined ? {} : { nonce }) } };
+    const pid = typeof data.pid === 'number' && Number.isInteger(data.pid) && data.pid > 0 && data.pid <= 0x7fff_ffff
+      ? data.pid : undefined;
+    return { ok: true, value: { version, relayClass: classifyRelayVersion(version, pid !== undefined && nonce !== undefined),
+      health: data, ...(pid === undefined ? {} : { pid }), ...(nonce === undefined ? {} : { nonce }) } };
   } catch {
     return { ok: false, error: 'unreadable' };
   }

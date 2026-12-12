@@ -259,6 +259,19 @@ describe('hot routing config', () => {
     if (state === 'valid') expect(await fs.readFile(target, 'utf8')).toBe(existing);
   });
 
+  it('replaces only the previous stock hint and writes an empty Cursor block', async () => {
+    const old = 'Run `devflow proxy --provider {id} --on`.';
+    await fs.writeFile(file(), JSON.stringify({ hints: { notEnabled: old } }), { mode: 0o600 });
+    const result = await run(async handle => {
+      const base = proxyState.readRoutingBase(tmpDir);
+      const staged = await proxyState.writeRoutingConfigHot(handle, { addBlocks: ['cursor'], authFallbacks: {}, hints: { notEnabled: HINT_NOT_ENABLED } }, base);
+      if (!staged.ok || staged.value.kind === 'unchanged') return false;
+      return (await proxyState.commitCandidate(handle, staged.value, base, () => true)).ok;
+    });
+    expect(result).toBe(true);
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { cursor: {} }, hints: { notEnabled: HINT_NOT_ENABLED } });
+  });
+
   it('preserves a user hint and skips a candidate if no bytes need to change', async () => {
     const source = '{ "providers": {"kimi": {}}, "hints": { "notEnabled" : "My hint" } }';
     await fs.writeFile(file(), source);

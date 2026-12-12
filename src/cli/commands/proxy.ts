@@ -1454,7 +1454,8 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (refreshed === 'unknown') p.log.warn(DOCTOR_UNKNOWN_MESSAGE);
     if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
     reportLocalFallback(effects?.fellBack ?? 0);
-    await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? []);
+    await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? [],
+      mode === 'on' && effects?.restartRequired);
   });
 }
 
@@ -1483,14 +1484,18 @@ function relayStartRecord(pid: number, configPath: string): string {
 
 /** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
 async function reportBlockEffects(
-  devflowDir: string, port: number, removed: readonly OptInProviderId[], added: readonly OptInProviderId[],
+  devflowDir: string, port: number, removed: readonly OptInProviderId[], added: readonly OptInProviderId[], restartRequired = false,
 ): Promise<void> {
   for (const id of removed) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block removal.`);
   for (const id of added) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block addition.`);
+  if (restartRequired) {
+    p.log.warn(OLD_RELAY_NOTICE);
+    return;
+  }
   if (removed.length + added.length === 0) return;
 
   const listener = await verifyRelayIdentity(port);
-  if (listener.ok && listener.value.relayClass === 'old') {
+  if (listener.ok && (listener.value.relayClass === 'old' || listener.value.relayClass === 'identity')) {
     p.log.warn(OLD_RELAY_NOTICE);
     return;
   }
@@ -1709,7 +1714,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const checkRouting = async (initial: Awaited<ReturnType<typeof verifyRelayIdentity>>): Promise<EnableDoctorCheck> => {
     const check = (input: string) => runDoctorJson(handle, { binPath, configPath: input, devflowDir });
     const doctor = await check(configPath);
-    if (doctor.ok || doctor.error !== 'config-error') return doctor;
+    if (doctor.ok || doctor.error !== 'config-error' || (initial.ok && initial.value.relayClass !== 'capable')) return doctor;
 
     /** D-FALLBACK-ENABLE-HEAL: Repair only devflow rules. The candidate gets one check under this lock. */
     const repair = await repairOwnedRouting(handle, {
@@ -1827,10 +1832,8 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     s.stop(color.green('External model routing enabled'));
   }
   const added = effects?.added ?? [];
-  if (removed.length + added.length > 0) {
-    reportLocalFallback(effects?.fellBack ?? 0);
-    await reportBlockEffects(devflowDir, port, removed, added);
-  }
+  if (removed.length + added.length > 0) reportLocalFallback(effects?.fellBack ?? 0);
+  await reportBlockEffects(devflowDir, port, removed, added, effects?.restartRequired);
   if (effects?.agentApplyFailed) return;
 
   // D-P4-1: applies-on-restart — env var takes effect only for new sessions

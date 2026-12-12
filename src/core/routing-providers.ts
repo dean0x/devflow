@@ -76,7 +76,8 @@ export function isOptInProviderId(id: RoutingProviderId): id is OptInProviderId 
 
 /** @D-FALLBACK-RANK Use only these shipped defaults as fallback targets. */
 export const FALLBACK_RANK = ['opus', 'sonnet', 'haiku'] as const;
-export const HINT_NOT_ENABLED = 'Run `devflow proxy --provider {id} --on`.';
+export const OLD_HINT_NOT_ENABLED = 'Run `devflow proxy --provider {id} --on`.';
+export const HINT_NOT_ENABLED = 'Devflow enables this provider after a check confirms sign-in.';
 export const OLD_RELAY_NOTICE = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 
 export type ProviderMode = 'off' | 'on' | 'auto' | 'unknown' | 'never';
@@ -91,10 +92,14 @@ export function providerSetupLine(id: RoutingProviderId, enabled: boolean, row?:
   const { label, activation, signIn } = ROUTING_PROVIDERS[id];
   if (activation === 'never') return null;
   if (row?.mode === 'off') return `${label} is turned off. To turn it on, run devflow proxy --provider ${id} --on.`;
-  if (activation !== 'block' || enabled || (row?.mode ?? 'auto') !== 'auto') return null;
-  return row?.evidence.kind === 'not_checked'
-    ? `${label}: sign-in status unavailable.`
-    : `${label} turns on at the next routing check after you sign in: ${signIn}.`;
+  switch (row?.evidence.kind ?? (enabled ? 'ok' : 'unknown')) {
+    case 'ok': return !enabled && activation === 'block' ? `${label}: Devflow adds the routing block at the next check.` : null;
+    case 'problem': return `${label}: To sign in, run ${signIn}.`;
+    case 'unknown': return `${label}: sign-in status unknown. Devflow shows ${label} models after a check confirms sign-in: ${signIn}.`;
+    case 'norun':
+    case 'nodata':
+    case 'not_checked': return `${label}: sign-in status unavailable.`;
+  }
 }
 
 /** @D-PROVIDER-SETUP-HINT Keep the picker and status lines in table order. */

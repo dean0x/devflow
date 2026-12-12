@@ -23,6 +23,8 @@ it.each([
   ['noncanonical expiry', { providers: [{ ...provider, expiresAt: '2026-12-05T10:00:00Z' }] }],
   ['extra provider key', { providers: [{ ...provider, text: 'inert' }] }],
   ['future pending time', { checkStatus: 'pending', pendingSince: now + 1 }],
+  ['false relay capability', { relayCapable: false }],
+  ['non-boolean relay capability', { relayCapable: "true" }],
 ])('rejects %s', (_, change) => {
   writeFileSync(file, JSON.stringify({ ...state, ...change }), { mode: 0o600 });
   expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });

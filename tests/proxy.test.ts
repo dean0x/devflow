@@ -122,7 +122,7 @@ describe('proxy status fallback rules', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
     for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(p.log, level).mockImplementation(() => {});
     vi.mocked(cpSpawn).mockClear().mockImplementation(() => { throw new Error('Status must not start a child process'); });
-    payload = { name: 'subswitch', version: '0.14.0', nonce: 'a'.repeat(32) };
+    payload = { name: 'subswitch', version: '0.14.0', pid: 1, nonce: 'a'.repeat(32) };
     healthGet.mockReset().mockImplementation(async () => ({ ok: true, value: JSON.stringify(payload) }));
     vi.spyOn(identity, 'verifyRelayIdentity').mockImplementation(port => verify(port, { probeTcp: async () => 'connected', httpGet: healthGet }));
     await fsAsync.mkdir(path.join(home, '.devflow'));
@@ -894,7 +894,7 @@ describe('runProxyPreflight', () => {
 describe('verifyRelayIdentity', () => {
   const port = 49_202;
   const nonce = '0a'.repeat(16);
-  const health = { name: 'subswitch', version: '0.14.0', nonce };
+  const health = { name: 'subswitch', version: '0.14.0', pid: 1, nonce };
 
   it.each(['absent', 'unreadable'] as const)('keeps the %s listener class without an HTTP request', async (status) => {
     const httpGet = vi.fn();
@@ -904,11 +904,11 @@ describe('verifyRelayIdentity', () => {
   });
 
   it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'], ['0.14.0', 'capable']] as const)(
-    'classifies health version %s as %s without a top-level nonce when no budget is given', async (version, relayClass) => {
+    'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };
       expect(await verifyRelayIdentity(port, {
         probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify(payload) }),
-      })).toStrictEqual({ ok: true, value: { version, relayClass, health: payload } });
+      })).toStrictEqual({ ok: true, value: { version, relayClass, pid: health.pid, nonce, health: payload } });
     },
   );
 
@@ -925,7 +925,7 @@ describe('verifyRelayIdentity', () => {
       const payload = { name: health.name, version: health.version, ...nonceField };
       expect(await verifyRelayIdentity(port, {
         probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify(payload) }),
-      }, 10)).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', health: payload } });
+      }, 10)).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'unreadable', health: payload } });
     });
 
     it('exposes a valid nonce when the probe leaves time for the health request', async () => {
@@ -934,7 +934,7 @@ describe('verifyRelayIdentity', () => {
         probeTcp: async () => { vi.advanceTimersByTime(3); return 'connected'; },
         httpGet,
       }, 10);
-      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', health, nonce } });
+      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', pid: health.pid, health, nonce } });
       expect(httpGet).toHaveBeenCalledExactlyOnceWith(expect.any(String), 7);
     });
 
