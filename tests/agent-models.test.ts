@@ -30,6 +30,7 @@ import {
   countExternalMappedAgents,
   readInstalledAgentNames,
   readInstalledFallbackSources,
+  readInstalledFallbackUses,
   reapplyAgentMapping,
   revertExternalAgents,
   loadShippedAgentDefaults,
@@ -630,6 +631,21 @@ describe('reapplyAgentMapping', async () => {
       expect(content).toContain('effort: high\n');
       expect(await fs.readFile(savedFile(), 'utf8')).not.toContain(named);
     });
+
+  it('protects all slots but still identifies other installed uses after an uncertain read', async () => {
+    const source = 'devflow-sonnet-4-5-8893995c';
+    const sources = new Set([source, 'devflow-other']);
+    const agents = ['code', 'review'];
+    for (const installed of agents) {
+      for (const agent of agents) {
+        const text = agent === installed ? `---\nmodel: ${source}\n---\n` : 'no model';
+        await fs.writeFile(path.join(tmpInstallDir, `${agent}.md`), text);
+      }
+      const uses = readInstalledFallbackUses(tmpInstallDir, sources);
+      expect(uses.installedSources).toEqual(sources);
+      expect(uses.installedAgentSources).toEqual(new Map([[installed, source]]));
+    }
+  });
 
   it('rereads the disabled flag instead of restoring a saved model from stale caller state', async () => {
     await seedCursor('signed_in');

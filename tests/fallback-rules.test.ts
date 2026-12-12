@@ -143,6 +143,18 @@ describe('deriveFallbackRules', () => {
     expect(result.agentSources.size).toBe(0);
   });
 
+  it('does not grant a new primary or reactivate a retired source without target authority', () => {
+    const retired = { ...rule, enabled: false };
+    const result = deriveFallbackRules(inputs({
+      agentNames: ['code', 'review'], mapping: { code: { fallback: ['sol'] }, review: { model: alternate, fallback: ['sol'] } },
+      existingRedirects: { [source]: retired }, authorized: new Set(), installedAgentSources: new Map([['code', source]]),
+    }));
+    expect(result.rules).toEqual({ [source]: retired });
+    expect([...result.dropped.keys()]).toEqual(['code', 'review']);
+    expect(result.retainedAgentSources.size).toBe(0);
+    expect(result.agentSources.size).toBe(0);
+  });
+
   it('shares a rule for the same effective settings and uses only roster agents', () => {
     const result = deriveFallbackRules(inputs({
       agentNames: ['review', 'code'],

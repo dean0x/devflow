@@ -196,8 +196,8 @@ export function buildPickerNameMap(
 
 /**
  * Build one flat cycle at startup. After the Claude aliases, follow provider
- * table order and preserve registry order within each provider. The proxy can
- * be off: the cache still supplies choices for mappings saved before enable.
+ * table order and preserve registry order within each authorized provider.
+ * A saved model outside the cycle stays on its own row.
  */
 export function buildModelCycle(
   catalog: ExternalModelCatalog,

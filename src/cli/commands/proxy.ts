@@ -1339,8 +1339,10 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     // D-FALLBACK-PROVIDER-OFF: Codex has no block, but its named fallbacks still need retirement.
     const removed = offBase === undefined ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
     let effects: ProviderRefreshEffects | undefined;
+    let restartRequired = false;
     const refreshed = await refreshLocked(handle, {
-      claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined,
+      claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined, explicitOn: mode === 'on',
+      onRestartRequired: () => { restartRequired = mode === 'on'; },
       stageChange: block === undefined ? undefined : (lock, change, base) => change.addBlocks.includes(block)
         ? applyExplicitBlockChange(lock, { add: block }, base, change) : writeRoutingConfigHot(lock, change, base),
       onEffects: result => { effects = result; },
@@ -1350,7 +1352,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
     reportLocalFallback(effects?.fellBack ?? 0);
     await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? [],
-      mode === 'on' && effects?.restartRequired);
+      restartRequired);
   });
 }
 
@@ -1715,8 +1717,10 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   // Step 9: Let the locked pass warm the catalogs it needs.
   s.message('Updating routing models...');
   let effects: ProviderRefreshEffects | undefined;
+  let restartRequired = false;
   const refreshed = await refreshLocked(handle, {
     claudeDir, doctorBase, doctorResult: verifyResult.value, routingRepaired, context: 'explicit',
+    onRestartRequired: () => { restartRequired = true; },
     warmExternalCatalog: true, onEffects: result => { effects = result; },
   });
   if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
@@ -1728,7 +1732,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   const added = effects?.added ?? [];
   if (removed.length + added.length > 0) reportLocalFallback(effects?.fellBack ?? 0);
-  await reportBlockEffects(devflowDir, port, removed, added, effects?.restartRequired);
+  await reportBlockEffects(devflowDir, port, removed, added, restartRequired);
   if (effects?.agentApplyFailed) return;
 
   // D-P4-1: applies-on-restart — env var takes effect only for new sessions

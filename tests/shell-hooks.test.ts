@@ -5629,9 +5629,12 @@ describe('ensure-proxy behavioral tests', () => {
       fs.mkdirSync(path.dirname(logPath));
       fs.writeFileSync(logPath, `original log start\n${'x'.repeat(2 * 1024 * 1024)}\n`);
       const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
-      const { exitCode, stdout } = runHook(PROXY_HOOK, SESSION_INPUT, homeDir);
+      const { exitCode, stdout } = runHook(PROXY_HOOK, { ...SESSION_INPUT, cwd: '' }, homeDir, { DEVFLOW_HOOK_DEBUG: '1' });
       expect(exitCode).toBe(0);
       expect(JSON.parse(stdout)).toEqual({ systemMessage: restart });
+      const trace = fs.readFileSync(path.join(homeDir, '.devflow', 'logs', '.hook-debug.log'), 'utf8');
+      expect(trace).toContain(`port ${port} up`);
+      expect(trace).not.toContain('"providers"');
 
       const trusted = fs.mkdtempSync(path.join(fs.realpathSync(process.cwd()), '.provider-hook-'));
       try {

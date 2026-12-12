@@ -577,16 +577,20 @@ export function readInstalledFallbackSources(installDir: string, sources: Readon
     if (!folder.isDirectory()) return protect();
     const directory = opendirSync(installDir);
     const found = new Set<string>();
+    let uncertain = false;
     try {
       for (let index = 0; index < MAX_INSTALLED_AGENT_ENTRIES; index++) {
         const entry = directory.readSync();
-        if (entry === null) return found;
+        if (entry === null) return uncertain ? sources : found;
         if (!entry.name.endsWith('.md')) continue;
         const file = readOwnFileSync(path.join(installDir, entry.name), { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
-        if (file.kind !== 'ok') return protect(entry.name);
-        const model = readFrontmatterModel(file.bytes.toString('utf8'));
-        // Non-canonical YAML can still name a source. Do not reclaim its slot on a guess.
-        if (!model.ok || !isValidAgentModelName(model.value)) return protect(entry.name);
+        const model = file.kind === 'ok' ? readFrontmatterModel(file.bytes.toString('utf8')) : undefined;
+        // Protect all slots on an uncertain read. Still collect the other installed uses.
+        if (!model?.ok || !isValidAgentModelName(model.value)) {
+          if (onFound === undefined) return protect(entry.name);
+          uncertain = true;
+          continue;
+        }
         if (sources.has(model.value)) {
           found.add(model.value);
           onFound?.(entry.name.slice(0, -3), model.value);
@@ -1028,7 +1032,7 @@ export async function readAgentRelayProof(devflowDir: string) {
   if (!proxy.ok || !proxy.value.enabled) return undefined;
   const { port } = proxy.value;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  const proof = await verifyRelayIdentity(port);
+  const proof = await verifyRelayIdentity(port, undefined, 2_000);
   return proof.ok ? proof.value : undefined;
 }
 
@@ -1038,10 +1042,12 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
     return failedReapply(opts, 'Devflow no longer holds the update lock.');
   }
   const proxyEnabled = opts.proxyEnabled && await isProxyEnabled(opts.devflowDir);
-  const view = proxyEnabled && opts.agentGate === undefined ? (opts.view ?? await readProviderView(opts.devflowDir)) : undefined;
+  const useView = proxyEnabled && opts.agentGate === undefined;
+  const reader = useView && opts.view === undefined ? await readProviderView(opts.devflowDir) : undefined;
+  const hasAuthority = useView && ((opts.view ?? reader)?.authorized.size ?? 0) > 0;
+  const currentRelayCapable = opts.currentRelayCapable ?? (hasAuthority && (await readAgentRelayProof(opts.devflowDir))?.relayClass === 'capable');
+  const view = opts.view ?? reader?.at(Date.now());
   const catalog = view === undefined ? undefined : (opts.catalog ?? getExternalModelsCached(modelCacheDir(opts.devflowDir)));
-  const currentRelayCapable = opts.currentRelayCapable ?? (view?.authorized.size ?
-    (await readAgentRelayProof(opts.devflowDir))?.relayClass === 'capable' : false);
   const gate = (agentName: string, model: string): FrontmatterGate => {
     if (!proxyEnabled) return 'default';
     if (opts.agentGate !== undefined) return opts.agentGate(agentName, model);

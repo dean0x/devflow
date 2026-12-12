@@ -8,7 +8,7 @@ import { agentOnlyMapping, loadShippedAgentDefaults, readAgentMapping, readInsta
 import type { AgentSourceDirs } from './assets.js';
 import { modelCacheDir } from './cache.js';
 import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult } from './doctor-json.js';
-import { deriveFallbackRules, displayRuleSource, FALLBACK_SOURCE_PREFIX, gateNamedSources, parseLiveRedirectSources,
+import { authorizedNamedSources, deriveFallbackRules, displayRuleSource, FALLBACK_SOURCE_PREFIX, gateNamedSources, parseLiveRedirectSources,
   retireOwnedRedirects } from './fallback-rules.js';
 import { discoverClaudeModels, discoverExternalModels, getClaudeModelsCached, getExternalModelsCached,
   providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
@@ -41,7 +41,6 @@ export interface ProviderRefreshEffects {
   readonly fellBack: number;
   readonly restored: number;
   readonly agentApplyFailed: boolean;
-  readonly restartRequired: boolean;
 }
 export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly doctorResult?: DoctorResult;
@@ -51,7 +50,9 @@ export interface LockedProviderRefreshOptions extends ProviderRefreshOptions {
   readonly context?: 'refresh' | 'explicit';
   readonly warmExternalCatalog?: boolean;
   readonly explicitOff?: Exclude<RoutingProviderId, 'together'>;
+  readonly explicitOn?: boolean;
   readonly stageChange?: typeof writeRoutingConfigHot;
+  readonly onRestartRequired?: () => void;
   readonly onEffects?: (effects: ProviderRefreshEffects) => void;
 }
 export interface ProviderRefreshDeps {
@@ -350,10 +351,11 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   let defaults: ReturnType<typeof loadShippedAgentDefaults> | undefined;
   const getDefaults = () => defaults ??= loadShippedAgentDefaults(deps.agentSourceDirs);
   const applyEffects = async (gate: (id: RoutingProviderId) => FrontmatterGate, added = noAdds, named = noSources, retained = noSources) => {
+    if (opts.explicitOn && restartRequired) return { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: false };
     const effects = mapping.ok && claudeDir !== undefined
       ? await applyAgentEffects(handle, claudeDir, mapping.value, await getDefaults(), catalog, gate, log, named, retained)
       : { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: !mapping.ok };
-    opts.onEffects?.({ added, fellBack: effects.fellBack, restored: effects.restored, agentApplyFailed: effects.agentApplyFailed, restartRequired });
+    opts.onEffects?.({ added, fellBack: effects.fellBack, restored: effects.restored, agentApplyFailed: effects.agentApplyFailed });
     return effects;
   };
   const base = opts.doctorBase ?? readRoutingBase(devflowDir);
@@ -369,11 +371,19 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const relay = initialListener.ok ? initialListener.value.relayClass
     : runtime?.ok && runtime.value.binPath === proxy.value.binPath ? 'absent'
     : initialListener.error === 'absent' ? 'unreadable' : initialListener.error;
+  // D-RELAY-SKEW: A busy or pending check cannot suppress the foreground notice.
   const restartRequired = relay !== 'capable' && relay !== 'absent';
+  if (restartRequired) opts.onRestartRequired?.();
   let currentListener = initialListener;
   let checkedListener = false;
   const observeListener: Identify = async budget => {
     currentListener = await identify(budget);
+    if (relay === 'absent' && !currentListener.ok && currentListener.error === 'absent') {
+      const current = await readProxyState(devflowDir);
+      if (!current.ok || !current.value.enabled || current.value.port !== proxy.value.port || current.value.binPath !== proxy.value.binPath) {
+        currentListener = { ok: false, error: 'unreadable' };
+      }
+    }
     checkedListener = true;
     return currentListener;
   };
@@ -452,6 +462,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   let evidence = live.value;
   let added = noAdds;
   let named = noSources;
+  let confirmedRules: Readonly<Record<string, unknown>> = noRules;
   let ruleChangesSkipped = prior?.ruleChangesSkipped;
   let skipPromotion = false;
 
@@ -549,7 +560,8 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
       if (committed.ok && sameRoutingEntry(committedBase, readRoutingBase(devflowDir))) {
         const agentSources = retryWithoutRules ? new Map([...derived.agentSources].filter(([, source]) =>
           isDeepStrictEqual(existingOwned[source], derived?.rules[source]))) : derived.agentSources;
-        named = await confirmNamedSources(observeListener, initialListener, agentSources, ownedRules(committed.value.modelRedirects),
+        confirmedRules = ownedRules(committed.value.modelRedirects);
+        named = await confirmNamedSources(observeListener, initialListener, agentSources, confirmedRules,
           !retryWithoutRules && changed.kind === 'committed' && ruleEdit, deps.healthClock ?? healthClock);
         if (!sameRoutingEntry(committedBase, readRoutingBase(devflowDir))) named = noSources;
       }
@@ -569,6 +581,12 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (!checkedListener && (relay === 'capable' || relay === 'absent')) await recheck();
   const finalRelay = sameRoutingListener(initialListener, currentListener) ? relay : 'unreadable';
   const view = buildProviderView(true, override, blocks, { ...context, result: evidence, relay: finalRelay }, Date.now());
+  if (named.size > 0) {
+    const allowed = authorizedNamedSources(named, confirmedRules, view.authorized);
+    // The writer keeps a source only if the installed model already names it.
+    if (allowed.size < named.size) retained = new Map([...retained, ...named]);
+    named = allowed;
+  }
   const effects = offEffects ?? await applyEffects(id => {
     const { gate } = view.providers[id];
     return gate === 'external' && (skipPromotion || finalRelay !== 'capable') ? 'keep' : gate;

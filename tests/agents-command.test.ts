@@ -420,9 +420,9 @@ describe('agents TUI saves and provider view', () => {
   const writeMapping = (code: string, review: string) => fs.writeFile(mappingFile(), JSON.stringify({
     version: 1, agents: { code: { model: code }, review: { model: review } },
   }));
-  const signIn = (state: 'signed_in' | 'signed_out' | 'unknown') => fs.writeFile(path.join(devflowDir(), 'proxy-provider-state.json'), JSON.stringify({
+  const signIn = (state: 'signed_in' | 'signed_out' | 'unknown', expiresAt: string | null = null) => fs.writeFile(path.join(devflowDir(), 'proxy-provider-state.json'), JSON.stringify({
     schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
-    providers: [{ id: 'kimi', state, active: true, expiresAt: null, renewable: false }],
+    providers: [{ id: 'kimi', state, active: true, expiresAt, renewable: false }],
   }), { mode: 0o600 });
 
   async function runTui(
@@ -502,6 +502,27 @@ describe('agents TUI saves and provider view', () => {
     expect(result.out).toContain('Edits were not saved.');
     expect(result.exitCode).toBe(retrySave ? 1 : undefined);
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'sonnet' } } });
+  });
+
+  it.each(['open', 'save'])('rechecks sign-in expiry after the %s probe', async stage => {
+    const expires = Date.now() + 30_000;
+    await signIn('signed_in', new Date(expires).toISOString());
+    const now = vi.spyOn(Date, 'now');
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    proof.mockImplementation(async () => {
+      if (proof.mock.calls.length === (stage === 'open' ? 1 : 2)) now.mockReturnValue(expires);
+      return { ok: true, value: { version: '0.14.0', relayClass: 'capable', nonce: 'a'.repeat(32), pid: 1 } };
+    });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    const offered = vi.fn();
+    await runTui(async state => {
+      offered(state.modelCycle.includes('kimi-test'));
+      if (stage === 'open') return { action: 'cancel', state };
+      return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
+    });
+    expect(offered).toHaveBeenCalledExactlyOnceWith(stage === 'save');
+    if (stage === 'save') expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe('kimi-test');
+    expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
   });
 
   it('does not offer or promote a model when the current relay cannot authorize it', async () => {

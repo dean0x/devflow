@@ -228,7 +228,6 @@ if proxy_tcp_up "$PROXY_PORT"; then
   # (the CLI --status provides the authoritative identity check; this hook is advisory).
   if command -v curl >/dev/null 2>&1; then
     HEALTH_BODY=$(curl -s --max-time 2 "http://127.0.0.1:${PROXY_PORT}/__subswitch/health" 2>/dev/null || true)
-    dbg "health_body=$HEALTH_BODY"
     # Parse the name field from the health body — key-order-independent.
     # 'subswitch' is the internal package name — acceptable in hook code and logs,
     # but must NEVER appear in user-visible strings or additionalContext messages.

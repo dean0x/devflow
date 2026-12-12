@@ -830,8 +830,8 @@ function readSavedNamedSources(proof: RelayIdentity | undefined, candidates: Rea
 
 async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile,
   admissionAgent?: string): Promise<Result<SavedAgentUpdate>> {
-  const { handle, view, catalog, agentNames } = update;
-  const proxyEnabled = view.phase !== 'disabled';
+  const { handle, catalog, agentNames } = update;
+  const proxyEnabled = update.view.phase !== 'disabled';
   const hasFallback = hasAgentFallback(mapping, agentNames);
   const context = hasFallback || hasAgentFallback(update.mapping, agentNames) ? await update.getFallbackContext() : undefined;
   const changed = context === undefined ? [] : agentNames.filter(name => {
@@ -850,6 +850,7 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   const routing = context !== undefined && hasFallback && (checkCap || proxyEnabled) ? readFallbackRouting(handle.devflowDir, installDir) : undefined;
   const listener = proxyEnabled ? await readAgentRelayProof(handle.devflowDir) : undefined;
   const currentRelayCapable = listener?.relayClass === 'capable' && listener.nonce !== undefined;
+  const view = { ...update.view, ...update.view.at(Date.now()) };
   if (routing !== undefined && context !== undefined) {
     const inputs = ruleDeriveInput(context, mapping, view, catalog, routing);
     if (checkCap) {
@@ -1133,7 +1134,8 @@ export const agentsCommand = new Command('agents')
     const [catalog, listener, installed] = opened;
     const canPromote = listener?.relayClass === 'capable';
     const restartHint = proxyEnabled ? relayRestartHint(listener, installed?.ok ? installed.value.version : undefined) : undefined;
-    const pickerView = canPromote ? view : { ...view, usable: new Set<never>(), authorized: new Set<never>() };
+    const currentView = { ...view, ...view.at(Date.now()) };
+    const pickerView = canPromote ? currentView : { ...currentView, usable: new Set<never>(), authorized: new Set<never>() };
     const tuiState = await buildTuiState(
       agentNames,
       mapping,

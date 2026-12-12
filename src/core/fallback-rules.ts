@@ -504,6 +504,21 @@ function routingTargetProvider(target: string): RoutingProviderId | null {
   return isRoutingProviderId(id) ? id : null;
 }
 
+function targetsAuthorized(targets: readonly string[], authorized: ReadonlySet<RoutingProviderId>): boolean {
+  return targets.length > 0 && targets.every(target => {
+    const provider = routingTargetProvider(target);
+    return provider !== null && authorized.has(provider);
+  });
+}
+
+/** D-PROVIDER-AUTHORITY: A sign-in can expire while the relay loads a committed rule. */
+export function authorizedNamedSources(sources: ReadonlyMap<string, string>, rules: JsonRecord, authorized: ReadonlySet<RoutingProviderId>): ReadonlyMap<string, string> {
+  return new Map([...sources].filter(([, source]) => {
+    const rule = readOwnedRule(source, own(rules, source));
+    return rule !== undefined && rule.enabled !== false && targetsAuthorized(rule.fallbacks.map(row => row.target), authorized);
+  }));
+}
+
 /** D-FALLBACK-STATUS: Name file errors that do not need a check by the relay. */
 function userRuleProblem(source: string, rule: unknown, configured: ReadonlySet<RoutingProviderId>): string | undefined {
   const reserved = RESERVED_SOURCE_RE.test(source);
@@ -535,10 +550,7 @@ export function describeRoutingRules(
   const mainSession: string[] = [];
   const warnings: string[] = [];
   const expected = new Map<string, string>();
-  const countable = (targets: readonly string[]) => authorized === undefined || (targets.length > 0 && targets.every(target => {
-    const id = routingTargetProvider(target);
-    return id !== null && authorized.has(id);
-  }));
+  const countable = (targets: readonly string[]) => authorized === undefined || targetsAuthorized(targets, authorized);
   if (redirects !== undefined && !isRecord(redirects)) warnings.push('Routing rules must be an object.');
   const entries = Object.entries(isRecord(redirects) ? redirects : {});
   for (const [source, value] of entries) {

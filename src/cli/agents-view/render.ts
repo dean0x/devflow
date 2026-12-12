@@ -73,11 +73,7 @@ const MIN_VIEWPORT = 1;
 // Viewport height (exported so terminal.ts and agents.ts share one definition)
 // ---------------------------------------------------------------------------
 
-/**
- * Return the number of data rows the terminal can display given its height
- * and the number of provider hint lines under the footer.
- */
-/** Keep the sign-in command visible when the provider hint spans two lines. */
+/** Keep the sign-in and restart commands visible when a hint spans two lines. */
 export function wrapProviderHints(hints: readonly string[], columns: number): readonly string[] {
   return hints.flatMap(line => {
     const split = line === OLD_RELAY_NOTICE ? line.indexOf(', then ') + 1 : line.indexOf('. Devflow shows ') + 1;
@@ -86,6 +82,7 @@ export function wrapProviderHints(hints: readonly string[], columns: number): re
   });
 }
 
+/** Reserve space for the footer and the visible provider hint lines. */
 export function computeViewportHeight(termRows: number, hintRows: number): number {
   return Math.max(MIN_VIEWPORT, termRows - FIXED_ROWS - hintRows);
 }

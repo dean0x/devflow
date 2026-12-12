@@ -55,7 +55,7 @@ export function normalizeEvidence(id: RoutingProviderId, context: ProviderContex
   const ageMs = resultAt === null ? null : now - resultAt;
   const classified = classifyEvidence(row, now, row === undefined ? null : ageMs);
   const pending = snapshot.value.checkStatus === 'pending';
-  if ((!pending || providers.length > 0) && ageMs !== null && ageMs < PROVIDER_STATE_MAX_AGE_MS) return classified;
+  if ((!pending || providers.length > 0) && ageMs !== null && ageMs >= 0 && ageMs < PROVIDER_STATE_MAX_AGE_MS) return classified;
   return { kind: 'nodata', state: classified.state, ageMs: row === undefined ? null : ageMs,
     segment: pending && providers.length === 0 ? 'checking' : 'stale' };
 }
@@ -170,15 +170,18 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
   readonly ruleRepairRejected?: true;
   readonly fallbackRuleWarning?: string;
   readonly configured: ReadonlySet<RoutingProviderId>;
+  /** Recheck expiry on the same inputs after a listener or catalog wait. */
+  readonly at: (time: number) => ProviderView;
 }> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
   const { enabled: configured } = await readRoutingProviders(devflowDir);
   const snapshot = readProviderState(devflowDir, now);
-  const view = buildProviderView(proxyEnabled, readOverride(devflowDir), configured, { kind: 'reader', snapshot }, now);
+  const override = readOverride(devflowDir);
+  const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot }, time);
   const state = snapshot.kind === 'valid' ? snapshot.value : undefined;
   const pending = state?.checkStatus === 'pending' ? state : undefined;
   const warning = proxyEnabled ? fallbackRuleWarning(snapshot) : undefined;
-  return { ...view, configured, checkPending: pending !== undefined,
+  return { ...at(now), at, configured, checkPending: pending !== undefined,
     ...(pending?.ruleRepairRejected ? { ruleRepairRejected: true } : {}),
     ...(warning === undefined ? {} : { fallbackRuleWarning: warning }) };
 }

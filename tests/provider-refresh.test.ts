@@ -382,6 +382,21 @@ it('discards a block when the candidate check reports unknown sign-in', async ()
   expect(currentNotice()).toBeNull();
 });
 
+it('rechecks the absent relay start path before it adds a block', async () => {
+  const base = JSON.stringify({ port, hints: hint });
+  writeFileSync(config, base);
+  const signedIn = report({ cursor: 'signed_in' });
+  deps.runDoctor.mockResolvedValueOnce(signedIn).mockImplementationOnce(async () => {
+    await setEnabled(true, '/fixture/other-relay.js');
+    return signedIn;
+  });
+  expect(await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity: identity() })).toBe('ok');
+  expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok' } });
+  expect(readProviderState(dir)).not.toHaveProperty('value.relayCapable');
+});
+
 it('does not authorize absent routing from a different start path', async () => {
   await setEnabled(true, '/fixture/other-relay.js');
   const base = JSON.stringify({ port });
@@ -672,6 +687,28 @@ it('checks one candidate with both a Kimi block and a named rule, then waits for
   expect(readFileSync(path, 'utf8')).toContain(`model: ${namedSource}\n`);
 });
 
+it('does not promote a named route if sign-in expires during the health check', async () => {
+  const { claudeDir, path, content } = await namedAgent();
+  const expires = Date.now() + 30_000;
+  const now = vi.spyOn(Date, 'now');
+  const harness = namedHarness(read => {
+    if (read === 3) now.mockReturnValue(expires);
+    return { modelRedirects: [liveRow] };
+  });
+  deps.runDoctor.mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
+    { id: 'kimi', state: 'signed_in', expiresAt: new Date(expires).toISOString(), renewable: false },
+  ] })), 0));
+  try {
+    expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+    expect(routingData()).toHaveProperty('modelRedirects', namedRules);
+    expect(harness.httpGet).toHaveBeenCalledTimes(3);
+    expect(readFileSync(path, 'utf8')).toBe(content);
+    expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
+      expect.objectContaining({ id: 'kimi', state: 'expired' }),
+    ]) } });
+  } finally { now.mockRestore(); }
+});
+
 it('keeps an enabled rule and its installed use after sign-out', async () => {
   const { claudeDir, path, content } = await namedAgent(namedSource);
   const base = JSON.stringify({ port, hints: hint, providers: { kimi: {} }, modelRedirects: namedRules });
@@ -873,6 +910,26 @@ it('does not repair on another non-zero doctor exit', async () => {
   await refreshProviderState(dir, {}, namedHarness());
   expect(deps.runDoctor).toHaveBeenCalledTimes(1);
   expect(readFileSync(config, 'utf8')).toBe(base);
+});
+
+it('keeps an installed Codex model but does not add a second use without fresh evidence', async () => {
+  const { claudeDir, path, content } = await agent('sol', 'sol');
+  const code = '---\nname: Code\nmodel: sonnet\n---\n';
+  const codePath = join(claudeDir, 'agents', 'devflow', 'code.md');
+  writeFileSync(join(dir, 'shipped', 'code.md'), code);
+  writeFileSync(codePath, code);
+  const external: ExternalModelCatalog = { ...catalog, models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
+    aliasToId: new Map([['codex-model', 'codex-model'], ['sol', 'codex-model']]) };
+  const harness = { ...hotDeps, readCatalog: () => external };
+  expect((await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'sol' }, code: { model: 'sol' } } })).ok).toBe(true);
+  deps.runDoctor.mockResolvedValue(report({ codex: 'unknown' }));
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  expect(readFileSync(path, 'utf8')).toBe(content);
+  expect(readFileSync(codePath, 'utf8')).toBe(code);
+  expect(currentNotice()).toBeNull();
+  deps.runDoctor.mockResolvedValue(report({ codex: 'signed_in' }));
+  expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  expect(readFileSync(codePath, 'utf8')).toContain('model: sol\n');
 });
 
 it('retires a Codex rule under off and reenables the same source under auto', async () => {
