@@ -191,7 +191,8 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.out).toContain('Overload and server_error make a fallback more frequent.');
       expect(result.out).toContain('A clear stops the fallback for new sessions.');
       expect(result.out).toContain('The fallback turns on when the proxy is on.');
-      expect(result.out).toContain('kimi login');
+      expect(result.out).toContain('Kimi: sign-in status unavailable.');
+      expect(result.out).not.toMatch(/kimi login|--provider kimi --on/);
       expect(result.out).not.toMatch(/subswitch|restart|paid/i);
       expect(identify).not.toHaveBeenCalled();
       expect(spawn).not.toHaveBeenCalled();

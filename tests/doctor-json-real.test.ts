@@ -221,10 +221,18 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await waitForReply(400, /Kimi is not turned on\./, true);
       const doctor = parseDoctorJson(Buffer.from(await run('doctor', '--json')), 0);
       assert(doctor.ok);
-      // Simulate sign-in for the add decision. Do not give the relay any vendor credentials.
+      // Simulate sign-in for both decisions, but let the real doctor validate the candidate config.
       const signedIn = { valid: true, state: 'signed_in', expiresAt: null, renewable: false } as const;
+      const withKimiSignIn = (result: typeof doctor.value) => ({
+        ...result, providers: { ...result.providers, kimi: signedIn },
+      });
       const refreshed = await withProxyUpdateLock(home, { wait: 'none' }, handle => refreshLocked(handle, {
-        ifStale: false, doctorResult: { ...doctor.value, providers: { ...doctor.value.providers, kimi: signedIn } },
+        ifStale: false, doctorResult: withKimiSignIn(doctor.value),
+      }, {
+        runDoctor: async (lock, paths) => {
+          const checked = await runDoctorJson(lock, paths);
+          return checked.ok ? { ok: true, value: withKimiSignIn(checked.value) } : checked;
+        },
       }));
       expect(refreshed).toEqual({ ok: true, value: 'ok' });
       const added: unknown = JSON.parse(await readFile(configPath, 'utf8'));
