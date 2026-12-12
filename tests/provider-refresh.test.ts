@@ -709,6 +709,30 @@ it('does not promote a named route if sign-in expires during the health check', 
   } finally { now.mockRestore(); }
 });
 
+it('names only the authorized provider when two blocks are added', async () => {
+  const { claudeDir } = await namedAgent();
+  writeFileSync(config, JSON.stringify({ port, hints: hint }));
+  const expires = Date.now() + 30_000;
+  deps.runDoctor.mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
+    { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
+    { id: 'cursor', state: 'signed_in', expiresAt: new Date(expires).toISOString(), renewable: false },
+  ] })), 0));
+  const now = vi.spyOn(Date, 'now');
+  const harness = namedHarness(read => {
+    if (read === 3) now.mockReturnValue(expires);
+    return { modelRedirects: [liveRow] };
+  });
+
+  try {
+    expect(await refreshProviderState(dir, { claudeDir }, harness)).toBe('ok');
+  } finally { now.mockRestore(); }
+
+  expect(routingData()).toHaveProperty('providers', { kimi: {}, cursor: {} });
+  expect(readProviderState(dir, expires)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
+    expect.objectContaining({ id: 'cursor', state: 'expired', active: true }),
+  ]), notice: { items: [{ kind: 'turned-on', provider: 'kimi', agents: 0 }] } } });
+});
+
 it('keeps an enabled rule and its installed use after sign-out', async () => {
   const { claudeDir, path, content } = await namedAgent(namedSource);
   const base = JSON.stringify({ port, hints: hint, providers: { kimi: {} }, modelRedirects: namedRules });

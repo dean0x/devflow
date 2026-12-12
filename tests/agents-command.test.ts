@@ -27,6 +27,7 @@ import {
 } from '../src/cli/commands/agents.js';
 import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
 import { rowState } from '../src/cli/agents-view/state.js';
+import * as fallbackRules from '../src/core/fallback-rules.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import * as sessionStart from '../src/provider-session-start.js';
@@ -541,6 +542,36 @@ describe('agents TUI saves and provider view', () => {
     expect(lockStates).toEqual(['free', 'busy']);
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe('kimi-test');
     expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
+  });
+
+  it('does not propose a new fallback target on save with an identity-only listener', async () => {
+    await signIn('signed_in');
+    vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
+    const source = 'devflow-sonnet-4-5-8893995c';
+    const retired = { primary: 'anthropic', claudeModel: 'claude-sonnet-4-5', fallbacks: [{ target: 'codex:sol' }], enabled: false };
+    const base = JSON.stringify({ providers: { kimi: {} }, modelRedirects: { [source]: retired } });
+    await fs.writeFile(routingFile(), base);
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['kimi-test'] } } }));
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    vi.spyOn(modelDiscovery, 'getClaudeModelsCached').mockReturnValue({ known: true, source: 'cache',
+      ids: new Set(['claude-sonnet-4-5', 'claude-opus-4-5']),
+      aliasToId: new Map([['sonnet', 'claude-sonnet-4-5'], ['opus', 'claude-opus-4-5']]),
+    });
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: null, cliPath: null });
+    const plan = vi.fn(fallbackRules.deriveFallbackRules);
+    vi.spyOn(fallbackRules, 'deriveFallbackRules').mockImplementation(plan);
+
+    const result = await runTui(async state => ({ action: 'save', state: { ...state,
+      rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'opus' } : row),
+    } }));
+
+    expect(result.exitCode).toBeUndefined();
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code).toEqual({ model: 'opus', fallback: ['kimi-test'] });
+    expect(plan).toHaveReturnedWith(expect.objectContaining({
+      rules: { [source]: retired }, agentSources: new Map(), dropped: new Map([['code', 'Kimi is not active for fallback.']]),
+    }));
+    expect(await fs.readFile(routingFile(), 'utf8')).toBe(base);
   });
 
   it('uses the disabled proxy flag on save even when the picker could offer an external model', async () => {

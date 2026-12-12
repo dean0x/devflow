@@ -51,6 +51,12 @@ it('reads a schema 1 snapshot that has no notice field', () => {
   expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: legacy });
 });
 
+it('reads the first pending snapshot with no provider rows', () => {
+  const snapshot = { ...state, checkStatus: 'pending', resultAt: null, pendingSince: now, providers: [], relayCapable: true };
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: snapshot });
+});
+
 it('reads typed notice data and accepts a retained occurrence from an earlier result', () => {
   const snapshot = { ...state, resultAt: now, notice };
   writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });

@@ -174,6 +174,17 @@ it.each(['ok', 'pending'] as const)('classifies expiry in a fresh %s snapshot', 
   expect(expired.providers.kimi).toMatchObject({ gate: 'keep', evidence: { kind: 'problem', state: 'expired' } });
 });
 
+it('shows checking and grants no authority for a pending snapshot with no rows', () => {
+  const context = reader({ kind: 'valid', value: {
+    ...cached().value, checkStatus: 'pending', pendingSince: now, providers: [], relayCapable: true,
+  } });
+  const view = buildProviderView(true, absent, committed, context, now);
+  expect(view.providers.kimi).toMatchObject({
+    active: true, evidence: { kind: 'nodata', segment: 'checking' }, segment: 'checking', gate: 'keep', usable: false,
+  });
+  expect(view.authorized).toEqual(new Set());
+});
+
 it('ignores the doctor enabled field and keeps valid Gemini not_checked evidence', () => {
   const override = { kind: 'valid', map: { gemini: 'on' } } as const;
   const view = (enabled: boolean) => buildProviderView(true, override, empty, run([{ id: 'gemini', ...notChecked, enabled }]), now);

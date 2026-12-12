@@ -683,6 +683,27 @@ describe('reapplyAgentMapping', async () => {
     expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
   });
 
+  it('keeps the installed Codex model line byte-identical without fresh evidence', async () => {
+    const model = 'gpt-5.6-sol';
+    const original = Buffer.from(codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, 'model:   sol'));
+    await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":true,"port":49123}');
+    await fs.writeFile(path.join(tmpDevflowDir, PROVIDER_STATE_FILE), JSON.stringify({
+      schema: 1, relayCapable: true, resultAt: Date.now() - PROVIDER_STATE_MAX_AGE_MS, checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'codex', state: 'signed_in', expiresAt: null, renewable: false, active: true }],
+    }), { mode: 0o600 });
+    await fs.writeFile(codeFile(), original);
+    expect(await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model } } })).toMatchObject({ ok: true });
+
+    const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), currentRelayCapable: true, catalog: {
+        known: true, source: 'cache', cursorPool: null, models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
+        aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: ['sol'],
+      } }));
+
+    expect(result).toMatchObject({ ok: true, value: { failed: [], unchanged: ['code'], updatedModel: [] } });
+    expect(await fs.readFile(codeFile())).toEqual(original);
+  });
+
   it('keeps the model bytes with a keep gate and changes only effort', async () => {
     const original = routed().replace('model: ', 'model:   ');
     await seedCursor('unknown');
