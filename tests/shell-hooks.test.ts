@@ -9,7 +9,7 @@ import { createRequire } from 'module';
 import { REMINDER_TEMPLATE } from './fixtures/ambient-templates.js';
 import { requireBuiltCli } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
-import { buildRoutingConfigJson } from '../src/core/proxy-state.js';
+import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { CURSOR_MODEL_ID_RE } from '../src/core/routing-providers.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { CURATION_DIR_NAME, LEGACY_NAMES, curationMoveMarkerKey } from '../src/core/project-paths.js';
@@ -5246,8 +5246,10 @@ describe('ensure-proxy behavioral tests', () => {
       expect(result.exitCode).toBe(0);
       if (kind === 'trusted' || kind === 'notice delivery') {
         expect(JSON.parse(result.stdout)).toEqual({
-          systemMessage: kind === 'trusted' ? 'Provider notice ready' :
+          systemMessage: kind === 'trusted' ? 'Provider notice ready' : [
+            'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.',
             'Cursor is on. To turn it off, run devflow proxy --provider cursor --off.',
+          ].join(' '),
           hookSpecificOutput: {
             hookEventName: 'SessionStart',
             additionalContext: expect.stringContaining('Warning: relay binary not found'),
@@ -5665,8 +5667,9 @@ describe('ensure-proxy behavioral tests', () => {
 
   it.each([false, true])('uses one bounded foreground health read without curl (slow: %s)', async slow => {
     const healthRead = vi.fn();
+    const healthTimedOut = vi.fn();
     const server = net.createServer(socket => {
-      socket.setTimeout(4_000, () => socket.destroy());
+      socket.setTimeout(4_000, () => { healthTimedOut(); socket.destroy(); });
       socket.on('error', () => socket.destroy());
       socket.once('data', () => {
         healthRead();
@@ -5696,7 +5699,9 @@ describe('ensure-proxy behavioral tests', () => {
         if (executable === undefined) throw new Error(`Missing system tool: ${tool}`);
         fs.symlinkSync(executable, path.join(bin, tool));
       }
-      writeProxyJson({ enabled: true, port: address.port, nodePath, cliPath });
+      const installed = await resolveProxyBin();
+      if (!installed.ok) throw new Error(installed.error);
+      writeProxyJson({ enabled: true, port: address.port, binPath: installed.value.binPath, nodePath, cliPath });
       const now = Date.now();
       fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
         schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
@@ -5708,8 +5713,9 @@ describe('ensure-proxy behavioral tests', () => {
         child.stdin?.end(JSON.stringify(SESSION_INPUT));
       });
       expect(healthRead).toHaveBeenCalledOnce();
+      expect(healthTimedOut).not.toHaveBeenCalled();
       const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
-      expect(stdout.trim()).toBe(slow ? '' : JSON.stringify({ systemMessage: restart }));
+      expect(stdout.trim()).toBe(JSON.stringify({ systemMessage: restart }));
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       fs.rmSync(trusted, { recursive: true, force: true });
