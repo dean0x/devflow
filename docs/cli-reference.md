@@ -606,13 +606,15 @@ npx devflow-kit proxy --enable --port <n>
 |--------|-------------|
 | `--enable` | Turn routing on. Devflow starts or adopts a supported relay and checks its identity. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
 | `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model choices and provider modes. It tries to stop the relay if it can confirm its identity. |
-| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, agent count, and log path. Show provider modes, cached sign-in states, and their age. The cached model list uses the current provider view. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
+| `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and log path. Show mode, provision, authorization, and cached sign-in state for each provider. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
 | `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. A supported check can update the config, agent files, and cached status. |
 | `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, `gemini`, or `cursor`. |
 | `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. |
 | `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
 
-After a change to agent files, start a new Claude Code session. The `ensure-proxy` hook can start a supported relay and request a background check at session start. It takes no action on `UserPromptSubmit`. Devflow saves routing state in `~/.devflow/proxy.json` and model choices in `~/.devflow/agent-models.json`.
+In `auto` mode, sign in and turn on the proxy. Devflow adds missing provider blocks after a check confirms sign-in. The `--on` mode also requires sign-in for new use. Devflow suggests `--on` only when the provider mode is `off`.
+
+After a change to agent files, start a new Claude Code session. The `ensure-proxy` hook can start a supported relay and request a background check at session start. It takes no action on `UserPromptSubmit`. If Devflow asks for a restart after an upgrade, run `devflow proxy --disable`, then `devflow proxy --enable`. Devflow saves routing state in `~/.devflow/proxy.json` and model choices in `~/.devflow/agent-models.json`.
 
 ## Per-Agent Model Configuration (devflow agents)
 
@@ -656,9 +658,9 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 
 **External models.** Use bare IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. It saves a valid choice even if the provider is signed out or the sign-in has expired. It can show a sign-in or setup hint.
 
-The TUI offers new choices from providers that the current provider view marks as usable. New Cursor choices come from the base pool in the catalog. A saved model can stay on its row. Use `--set <agent> --model <model>` for any valid Cursor ID. With a fresh cached pool, `--set` marks IDs outside it. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
+The picker uses the cached sign-in result and a live relay check. New choices need a fresh, valid sign-in result, a route set up for the provider, and a relay at the pinned version or later. New Cursor choices come from the base pool in the catalog. With a fresh cached pool, `--set` marks IDs outside it. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
 
-**Dormancy.** When external model routing is off, Devflow keeps external model assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A provider check can also restore a shipped model without removal of the saved choice. The TUI shows a saved inactive choice with a dim note, for example `sol saved`. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
+**Saved routes.** If the proxy or provider is off, Devflow keeps external assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A sign-in change alone leaves both the saved choice and the installed route in place. The picker keeps saved choices outside the model cycle. For a known provider without authorization, the picker and `--list` show a sign-in label on the saved row.
 
 ### Named agent fallbacks
 
@@ -684,7 +686,7 @@ A successful `--set` with `--fallback` prints these facts:
 - Overload and server_error make a fallback more frequent.
 - A clear stops the fallback for new sessions.
 
-Saves use cached model catalogs. If a catalog is absent, Devflow can save a valid name with a warning. The refresh checks the name later. When the proxy is on and a save changes a rule's inputs, Devflow requests one background refresh after the save. This does not confirm activation.
+Saves use cached model catalogs. If a catalog is absent, Devflow can save a valid name with a warning. The refresh checks the name later. A new fallback target needs fresh sign-in evidence and a capable relay. A sign-in change alone does not remove an enabled rule or its installed uses. When the proxy is on and a save changes a rule's inputs, Devflow requests one background refresh. This does not confirm activation.
 
 `devflow agents --list` shows `Fallbacks` only if an agent has a saved fallback. It shows the targets, any trigger override, and the state. It does not check the listener.
 

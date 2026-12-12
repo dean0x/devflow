@@ -2658,19 +2658,27 @@ describe('full uninstall with a routing check', () => {
   });
 
   it('rechecks doctor admission after confirmation and prevents a second doctor after reinstall', async () => {
-    await run(true, async () => {
+    expect(await run(true, async () => {
       const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, liveMarker);
       expect(locked.ok).toBe(true);
       return true;
-    });
+    })).toBe('deferred');
     await fs.access(path.join(devflowDir, 'hud.json'));
+    const markerPath = path.join(devflowDir, DOCTOR_MARKER_NAME);
+    const snapshotPath = path.join(devflowDir, PROVIDER_STATE_FILE);
+    const marker = await fs.readFile(markerPath, 'utf8');
+    const snapshot = await fs.readFile(snapshotPath, 'utf8');
     await writeProxyState(devflowDir, buildProxyState({ enabled: true, port: 4242, binPath: null, configPath: null, devflowVersion: 'test', nodePath: null, cliPath: null }));
     const spawn = vi.fn();
+    const runDoctor = vi.fn<typeof runDoctorJson>((handle, input) => runDoctorJson(handle, input, { spawn }));
     expect(await refreshProviderState(devflowDir, {}, {
       resolveBin: async () => ({ ok: true, value: { binPath: process.execPath, npxWarning: false } }),
-      runDoctor: (handle, input) => runDoctorJson(handle, input, { spawn }),
-    })).toBe('pending');
+      runDoctor,
+    })).toBe('busy');
+    expect(runDoctor).toHaveBeenCalledOnce();
     expect(spawn).not.toHaveBeenCalled();
+    await expect(fs.readFile(markerPath, 'utf8')).resolves.toBe(marker);
+    await expect(fs.readFile(snapshotPath, 'utf8')).resolves.toBe(snapshot);
   });
 
   it('preserves a concurrent writer lock and removes its artifacts on retry', async () => {

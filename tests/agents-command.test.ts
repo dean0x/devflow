@@ -1,3 +1,4 @@
+import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/cli/commands/agents.ts
  *
@@ -26,8 +27,10 @@ import {
 } from '../src/cli/commands/agents.js';
 import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
 import { rowState } from '../src/cli/agents-view/state.js';
+import * as fallbackRules from '../src/core/fallback-rules.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
+import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
 import * as sessionStart from '../src/provider-session-start.js';
 import {
   EFFORT_LEVELS,
@@ -419,18 +422,21 @@ describe('agents TUI saves and provider view', () => {
   const writeMapping = (code: string, review: string) => fs.writeFile(mappingFile(), JSON.stringify({
     version: 1, agents: { code: { model: code }, review: { model: review } },
   }));
-  const signIn = (state: 'signed_in' | 'signed_out') => fs.writeFile(path.join(devflowDir(), 'proxy-provider-state.json'), JSON.stringify({
-    schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
-    providers: [{ id: 'kimi', state, active: true, expiresAt: null, renewable: false }],
+  const signIn = (state: 'signed_in' | 'signed_out' | 'unknown', expiresAt: string | null = null) => fs.writeFile(path.join(devflowDir(), 'proxy-provider-state.json'), JSON.stringify({
+    schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+    providers: [{ id: 'kimi', state, active: true, expiresAt, renewable: false }],
   }), { mode: 0o600 });
 
-  async function runTui(edit: (state: AgentsViewState) => Promise<terminal.TuiResult>) {
+  async function runTui(
+    edit: (state: AgentsViewState) => Promise<terminal.TuiResult>,
+    discover: () => Promise<ExternalModelCatalog> = async () => catalog,
+  ) {
     const streams = [process.stdin, process.stdout];
     const tty = streams.map(stream => stream.isTTY);
     const chunks: string[] = [];
     const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
     vi.spyOn(terminal, 'runAgentsTui').mockImplementation(edit);
-    vi.spyOn(modelDiscovery, 'discoverExternalModels').mockResolvedValue(catalog);
+    vi.spyOn(modelDiscovery, 'discoverExternalModels').mockImplementation(discover);
     try {
       streams.forEach(stream => Object.defineProperty(stream, 'isTTY', { value: true, configurable: true }));
       await agentsCommand.parseAsync([], { from: 'user' });
@@ -447,9 +453,11 @@ describe('agents TUI saves and provider view', () => {
     await fs.mkdir(devflowDir(), { recursive: true });
     await fs.mkdir(path.dirname(agentFile()), { recursive: true });
     await fs.writeFile(agentFile(), '---\nname: Code\nmodel: sonnet\n---\n');
-    await fs.writeFile(proxyFile(), '{"enabled":true}\n');
+    await fs.writeFile(proxyFile(), '{"enabled":true,"port":49123}\n');
     await fs.writeFile(routingFile(), routing);
     await writeMapping('sonnet', 'opus');
+    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: true,
+      value: { version: '0.14.0', relayClass: 'capable', nonce: 'a'.repeat(32), pid: 1 } });
   });
 
   it.each([false, true])('keeps concurrent edits and skips a conflicting row (conflict: %s)', async conflict => {
@@ -496,6 +504,75 @@ describe('agents TUI saves and provider view', () => {
     expect(result.out).toContain('Edits were not saved.');
     expect(result.exitCode).toBe(retrySave ? 1 : undefined);
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf-8'))).toMatchObject({ agents: { code: { model: 'sonnet' } } });
+  });
+
+  it.each(['open', 'save'])('rechecks sign-in expiry after the %s probe', async stage => {
+    const expires = Date.now() + 30_000;
+    await signIn('signed_in', new Date(expires).toISOString());
+    const now = vi.spyOn(Date, 'now');
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    proof.mockImplementation(async () => {
+      if (proof.mock.calls.length === (stage === 'open' ? 1 : 2)) now.mockReturnValue(expires);
+      return { ok: true, value: { version: '0.14.0', relayClass: 'capable', nonce: 'a'.repeat(32), pid: 1 } };
+    });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    const offered = vi.fn();
+    await runTui(async state => {
+      offered(state.modelCycle.includes('kimi-test'));
+      if (stage === 'open') return { action: 'cancel', state };
+      return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
+    });
+    expect(offered).toHaveBeenCalledExactlyOnceWith(stage === 'save');
+    if (stage === 'save') expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe('kimi-test');
+    expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
+  });
+
+  it('does not offer or promote a model when the current relay cannot authorize it', async () => {
+    await signIn('signed_in');
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    const lockStates: string[] = [];
+    proof.mockImplementation(async () => {
+      lockStates.push(proxyLock.peekProxyUpdateLock(devflowDir()));
+      return { ok: true, value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } };
+    });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    await runTui(async state => {
+      expect(state.modelCycle).not.toContain('kimi-test');
+      return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
+    });
+    expect(lockStates).toEqual(['free', 'busy']);
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe('kimi-test');
+    expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
+  });
+
+  it('does not propose a new fallback target on save with an identity-only listener', async () => {
+    await signIn('signed_in');
+    vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
+    const source = 'devflow-sonnet-4-5-8893995c';
+    const retired = { primary: 'anthropic', claudeModel: 'claude-sonnet-4-5', fallbacks: [{ target: 'codex:sol' }], enabled: false };
+    const base = JSON.stringify({ providers: { kimi: {} }, modelRedirects: { [source]: retired } });
+    await fs.writeFile(routingFile(), base);
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['kimi-test'] } } }));
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    vi.spyOn(modelDiscovery, 'getClaudeModelsCached').mockReturnValue({ known: true, source: 'cache',
+      ids: new Set(['claude-sonnet-4-5', 'claude-opus-4-5']),
+      aliasToId: new Map([['sonnet', 'claude-sonnet-4-5'], ['opus', 'claude-opus-4-5']]),
+    });
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: null, cliPath: null });
+    const plan = vi.fn(fallbackRules.deriveFallbackRules);
+    vi.spyOn(fallbackRules, 'deriveFallbackRules').mockImplementation(plan);
+
+    const result = await runTui(async state => ({ action: 'save', state: { ...state,
+      rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'opus' } : row),
+    } }));
+
+    expect(result.exitCode).toBeUndefined();
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code).toEqual({ model: 'opus', fallback: ['kimi-test'] });
+    expect(plan).toHaveReturnedWith(expect.objectContaining({
+      rules: { [source]: retired }, agentSources: new Map(), dropped: new Map([['code', 'Kimi is not active for fallback.']]),
+    }));
+    expect(await fs.readFile(routingFile(), 'utf8')).toBe(base);
   });
 
   it('uses the disabled proxy flag on save even when the picker could offer an external model', async () => {
@@ -589,17 +666,127 @@ describe('agents TUI saves and provider view', () => {
     expect(await show()).toEqual([]);
   });
 
+  const restartLine = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
+
+  it.each([
+    ['0.13.0', 'old', '0.14.0', true],
+    ['0.14.0', 'identity', '0.15.0', true],
+    ['0.14.0', 'capable', '0.15.0', true],
+    ['0.14.0', 'capable', '0.14.0', false],
+    ['0.15.0', 'capable', '0.14.0', false],
+  ] as const)('uses one proof for picker skew (%s, %s, installed %s)', async (version, relayClass, installed, hint) => {
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    proof.mockResolvedValue({ ok: true, value: { version, relayClass } });
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: installed } });
+    const seen = vi.fn();
+    await runTui(async state => {
+      seen(state.providerHint.filter(line => line.includes('Restart external model routing')));
+      return { action: 'cancel', state };
+    });
+    expect(proof).toHaveBeenCalledOnce();
+    expect(seen).toHaveBeenCalledExactlyOnceWith(hint ? [restartLine] : []);
+  });
+
+  it('shows no restart line on a cold start, but one for an unproved listener or another path', async () => {
+    const results: string[][] = [];
+    for (const [error, binPath] of [['absent', '/fixture'], ['foreign', '/fixture'], ['absent', '/other']] as const) {
+      await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath }));
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error });
+      vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+        value: { binPath: '/fixture', npxWarning: false, version: '0.14.0' } });
+      await runTui(async state => {
+        results.push(state.providerHint.filter(line => line.includes('Restart external model routing')));
+        return { action: 'cancel', state };
+      });
+    }
+    expect(results).toEqual([[], [restartLine], [restartLine]]);
+  });
+
+  it('starts the listener probe while discovery is in progress', async () => {
+    const events: string[] = [];
+    let finishDiscovery: (value: ExternalModelCatalog) => void = () => {};
+    const pending = new Promise<ExternalModelCatalog>(resolve => { finishDiscovery = resolve; });
+    vi.mocked(relayIdentity.verifyRelayIdentity).mockImplementation(async () => {
+      events.push('probe');
+      finishDiscovery(catalog);
+      return { ok: true, value: { version: '0.14.0', relayClass: 'capable' } };
+    });
+    await runTui(async state => {
+      events.push('picker');
+      return { action: 'cancel', state };
+    }, () => {
+      events.push('discovery');
+      return pending;
+    });
+    expect(events).toEqual(['discovery', 'probe', 'picker']);
+  });
+
+  it('opens without a probe or a restart line with the proxy off', async () => {
+    await fs.writeFile(proxyFile(), '{"enabled":false}');
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    const seen = vi.fn();
+    await runTui(async state => {
+      seen(state.providerHint);
+      return { action: 'cancel', state };
+    });
+    expect(proof).not.toHaveBeenCalled();
+    expect(seen).toHaveBeenCalledOnce();
+    expect(seen.mock.calls.flat().flat()).not.toContain(restartLine);
+  });
+
+  it('shows sign-in state beside the configured model in --list without changing files', async () => {
+    await signIn('unknown');
+    await writeMapping('kimi-test', 'opus');
+    const before = await Promise.all([fs.readFile(mappingFile(), 'utf8'), fs.readFile(agentFile(), 'utf8')]);
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    const chunks: string[] = [];
+    const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
+    try {
+      await agentsCommand.parseAsync(['--list'], { from: 'user' });
+    } finally {
+      agentsCommand.setOptionValue('list', undefined);
+      output.mockRestore();
+      vi.restoreAllMocks();
+    }
+    expect(stripAnsi(chunks.join('')).split('\n').find(line => line.startsWith('code '))).toContain('kimi-test (sign-in unknown)');
+    expect(await Promise.all([fs.readFile(mappingFile(), 'utf8'), fs.readFile(agentFile(), 'utf8')])).toEqual(before);
+  });
+
+  it.each(['unknown', 'stale'] as const)('omits Codex families and does not promote a saved Codex model with %s evidence', async evidence => {
+    const model = 'gpt-5.6-sol';
+    const codexCatalog: ExternalModelCatalog = {
+      known: true, source: 'cache', cursorPool: null, models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
+      aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: [model, 'sol'],
+    };
+    await writeMapping(model, 'opus');
+    await fs.writeFile(path.join(devflowDir(), PROVIDER_STATE_FILE), JSON.stringify({
+      schema: 1, relayCapable: true, checkStatus: 'ok', pendingSince: null,
+      resultAt: Date.now() - (evidence === 'stale' ? PROVIDER_STATE_MAX_AGE_MS : 0),
+      providers: [{ id: 'codex', active: true, state: evidence === 'stale' ? 'signed_in' : 'unknown', expiresAt: null, renewable: false }],
+    }), { mode: 0o600 });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(codexCatalog);
+    const save = vi.fn(async (state: AgentsViewState): Promise<terminal.TuiResult> => ({ action: 'save', state }));
+
+    const result = await runTui(save, async () => codexCatalog);
+
+    expect(result.exitCode).toBeUndefined();
+    expect({
+      modelCycle: save.mock.lastCall?.[0].modelCycle,
+      installedModelLine: /^model:.*$/m.exec(await fs.readFile(agentFile(), 'utf8'))?.[0],
+    }).toEqual({ modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], installedModelLine: 'model: sonnet' });
+  });
+
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {
     await signIn('signed_out');
     await writeMapping('kimi-test', 'opus');
     const seen = vi.fn();
     await runTui(async state => {
       const row = state.rows.find(row => row.name === 'code');
-      seen(state.modelCycle, row && rowState(row, state));
+      seen(state.modelCycle, row && rowState(row, state), row && state.providerSignIn?.(row.configuredModel));
       return { action: 'cancel', state };
     });
 
-    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES, 'cursor:auto'], 'saved-inactive');
+    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES], 'saved-inactive', 'signed out');
   });
 });
 
@@ -626,7 +813,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
   beforeEach(async () => {
     const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'df-select-catalog-'));
     cacheDir = path.join(tmpBase, 'models');
-    await fs.mkdir(cacheDir, { recursive: true });
+    await fs.mkdir(cacheDir, { mode: 0o700 });
 
     // Write a valid cache entry — key must start with "external-models-v1-"
     const envelope = JSON.stringify({
@@ -673,7 +860,7 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
   it('proxy off + empty cache → catalog is {known:false}', async () => {
     const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'df-select-catalog-empty-'));
     const emptyDir = path.join(tmpBase, 'models');
-    await fs.mkdir(emptyDir, { recursive: true });
+    await fs.mkdir(emptyDir, { mode: 0o700 });
     const catalog = selectCatalog({ phase: 'disabled' }, emptyDir);
     expect(catalog.known).toBe(false);
     await fs.rm(tmpBase, { recursive: true, force: true });

@@ -1,18 +1,69 @@
 import * as net from 'net';
 import * as http from 'http';
 import * as https from 'https';
-import { isDoctorVersionOk } from './doctor-json.js';
+import { compareRelayVersions, isDoctorVersionOk, PINNED_RELAY_VERSION } from './doctor-json.js';
+import type { LiveRelayClass } from './provider-fallback.js';
 import { proxyBaseUrl, type Result } from './proxy-state.js';
+import { OLD_RELAY_NOTICE } from './routing-providers.js';
 
 const PROBE_TIMEOUT_MS = 2_000;
 const BODY_CAP_BYTES = 64 * 1024;
 export type RelayIdentityError = 'absent' | 'foreign' | 'unreadable';
 export type RelayIdentity = {
   readonly version: string | null;
-  readonly relayClass: 'capable' | 'old';
+  readonly relayClass: 'capable' | 'identity' | 'old' | 'unreadable';
+  readonly pid?: number;
   readonly nonce?: string;
   readonly health?: Readonly<Record<string, unknown>>;
 };
+/** D-PROVIDER-AUTHORITY: Identity alone does not permit new external use. */
+export function classifyRelayVersion(version: string | null, hasIdentity: boolean, pinned: string = PINNED_RELAY_VERSION): RelayIdentity['relayClass'] {
+  if (!isDoctorVersionOk(version)) return 'old';
+  const order = compareRelayVersions(version, pinned);
+  if (!hasIdentity || order === null) return 'unreadable';
+  return order < 0 ? 'identity' : 'capable';
+}
+
+interface RelaySkewInput {
+  readonly runningVersion: unknown;
+  readonly installedVersion: unknown;
+  readonly drainCapable: boolean;
+  readonly hasAttemptRecord: boolean;
+  readonly matchesInstalledPath: boolean;
+}
+
+/** D-RELAY-SKEW: Only an older relay with drain support can qualify for replacement. */
+export function decideRelaySkew(input: RelaySkewInput): 'none' | 'hint' | 'restart' {
+  if (!isDoctorVersionOk(input.runningVersion)) return 'hint';
+  const order = compareRelayVersions(input.runningVersion, input.installedVersion);
+  if (order === null) return 'hint';
+  if (order >= 0) return 'none';
+  return input.drainCapable && !input.hasAttemptRecord && input.matchesInstalledPath ? 'restart' : 'hint';
+}
+
+/** A cold start can use the installed relay only when the saved path matches it. */
+export function classifyLiveRelay(
+  probe: Result<RelayIdentity, RelayIdentityError>, savedBinPath: string | null, installedBinPath: string | undefined,
+): LiveRelayClass {
+  if (probe.ok) return probe.value.relayClass;
+  if (probe.error !== 'absent') return probe.error;
+  return savedBinPath === installedBinPath ? 'absent' : 'unreadable';
+}
+
+/** D-RELAY-SKEW-RESTART: A cold start at the installed path needs no manual restart. */
+export function relayRestartHint(
+  probe: Result<RelayIdentity, RelayIdentityError>, savedBinPath: string | null,
+  installed: Readonly<{ binPath: string; version?: string }> | undefined,
+): string | undefined {
+  const relay = classifyLiveRelay(probe, savedBinPath, installed?.binPath);
+  if (relay === 'absent') return undefined;
+  if (!probe.ok) return OLD_RELAY_NOTICE;
+  const skew = decideRelaySkew({ runningVersion: probe.value.version, installedVersion: installed?.version,
+    drainCapable: false, hasAttemptRecord: false, matchesInstalledPath: savedBinPath === installed?.binPath });
+  if (skew === 'restart') return undefined;
+  return skew === 'hint' || relay !== 'capable' ? OLD_RELAY_NOTICE : undefined;
+}
+
 type TcpState = 'connected' | 'absent' | 'unreadable';
 export interface RelayIdentityDeps {
   readonly probeTcp: (port: number, timeoutMs: number) => Promise<TcpState>;
@@ -86,6 +137,7 @@ export async function verifyRelayIdentity(
   deps: RelayIdentityDeps = { probeTcp: realProbeTcp, httpGet: realHttpGet },
   healthBudgetMs?: number,
 ): Promise<Result<RelayIdentity, RelayIdentityError>> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: 'unreadable' };
   try {
     const start = performance.now();
     const budget = healthBudgetMs ?? PROBE_TIMEOUT_MS;
@@ -99,10 +151,12 @@ export async function verifyRelayIdentity(
     if (!isOurRelayBody(data)) return { ok: false, error: 'foreign' };
     const version = typeof data.version === 'string' ? data.version : null;
     // D-FALLBACK-LIVE-GATE: Bind the redirect rows to the same verified listener response.
-    const nonce = healthBudgetMs !== undefined && typeof data.nonce === 'string' && /^[a-f0-9]{32}$/.test(data.nonce)
+    const nonce = typeof data.nonce === 'string' && /^[a-f0-9]{32}$/.test(data.nonce)
       ? data.nonce : undefined;
-    return { ok: true, value: { version, relayClass: isDoctorVersionOk(version) ? 'capable' : 'old',
-      health: data, ...(nonce === undefined ? {} : { nonce }) } };
+    const pid = typeof data.pid === 'number' && Number.isInteger(data.pid) && data.pid > 0 && data.pid <= 0x7fff_ffff
+      ? data.pid : undefined;
+    return { ok: true, value: { version, relayClass: classifyRelayVersion(version, pid !== undefined && nonce !== undefined),
+      health: data, ...(pid === undefined ? {} : { pid }), ...(nonce === undefined ? {} : { nonce }) } };
   } catch {
     return { ok: false, error: 'unreadable' };
   }

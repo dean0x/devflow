@@ -369,7 +369,12 @@ describe('provider hint and labels', () => {
   it('prints each provider hint line under the footer', () => {
     const lines = renderStripped(makeState({ providerHint: OFF_HINT }));
 
-    expect(lines.slice(-OFF_HINT.length)).toEqual(OFF_HINT.map(line => `  ${line}`));
+    expect(lines.slice(-4)).toEqual([
+      `  ${OFF_HINT[0]}`,
+      '  Gemini: sign-in status unknown.',
+      '  Devflow shows Gemini models after a check confirms sign-in: agy.',
+      `  ${OFF_HINT[2]}`,
+    ]);
   });
 
   it('prints no provider hint line when every provider is on', () => {
@@ -405,6 +410,24 @@ describe('provider hint and labels', () => {
 
     expect(text).toContain('k3 (Kimi)');
     expect(text).toContain('‹ sol (Codex) ● ›');
+  });
+
+  it.each(['signed out', 'sign-in unknown', 'sign-in stale'] as const)('shows (%s) beside an off-cycle external model', stateLabel => {
+    const lines = renderStripped(makeState({
+      cursor: 0,
+      rows: [makeRow({ configuredModel: 'k3', originalModel: 'k3' })],
+      providerSignIn: model => model === 'k3' ? stateLabel : undefined,
+    }));
+    expect(lines.join('\n')).toContain(`k3 (${stateLabel})`);
+    expect(lines.join('\n')).not.toContain('(unavailable)');
+  });
+
+  it('keeps both restart commands visible in an 80-column terminal', () => {
+    const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
+    const lines = renderStripped(makeState({ providerHint: [restart] }));
+    const notice = lines.slice(lines.findIndex(line => line.includes('Restart external')));
+    expect(notice.map(line => line.trim()).join(' ')).toBe(restart);
+    expect(notice.every(line => line.length <= 80)).toBe(true);
   });
 
   it('drops a label that does not fit whole, and never labels a Claude model', () => {

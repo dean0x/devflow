@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.stubEnv('HOME', home);
   vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, '.claude'));
   seed('.claude/settings.json', {});
-  seed('.devflow/proxy.json', { enabled: true, port });
+  seed('.devflow/proxy.json', { enabled: true, port, binPath: '/fixture/relay.js' });
   vi.spyOn(proxy, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture/relay.js', npxWarning: false } });
   vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error: 'absent' });
   vi.spyOn(doctor, 'runDoctorJson').mockResolvedValue(availableDoctor({ codex: 'signed_in', kimi: 'signed_in' }));
@@ -311,9 +311,36 @@ describe('explicit provider effects', () => {
     else expect(json(routing)).toMatchObject({ providers: { kimi: {} } });
   });
 
+  it.each(['busy', 'deadline'] as const)('shows the restart line for provider on even when the check returns %s', async error => {
+    seed(routing, { port });
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error });
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.13.0', relayClass: 'old' } });
+    await run('cursor', '--on');
+    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
+    expect(json(routing)).toEqual({ port });
+    expect(output().match(/Restart external model routing:/g)).toHaveLength(1);
+  });
+
+  it('saves Cursor on without a block on an identity-only relay, then adds an empty block on a capable relay', async () => {
+    seed(routing, { port });
+    pin('cursor:fixture');
+    const installed = bytes(agent);
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
+    await run('cursor', '--on');
+    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
+    expect(json(routing)).toEqual({ port });
+    expect(bytes(agent)).toBe(installed);
+    expect(output()).toContain('devflow proxy --disable, then devflow proxy --enable');
+
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+    await run('cursor', '--on');
+    expect(json(routing)).toHaveProperty('providers.cursor', {});
+  });
+
   it('applies Gemini on without consent and clears only Gemini on auto', async () => {
     vi.mocked(p.confirm).mockClear().mockRejectedValue(new Error('unexpected question'));
-    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ gemini: 'not_checked' }));
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ gemini: 'signed_in' }));
     seed(override, { version: 1, providers: { cursor: 'off' } });
     seed(routing, { providers: {} });
     await run('gemini', '--on');

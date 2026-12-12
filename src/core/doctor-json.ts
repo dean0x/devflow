@@ -11,6 +11,7 @@ import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
+export const PINNED_RELAY_VERSION = '0.14.0';
 export const DOCTOR_JSON_ARGV = ['doctor', '--json'] as const;
 export const DOCTOR_POLL_DEADLINE_MS = 30_000;
 export const DOCTOR_POLL_INTERVAL_MS = 100;
@@ -44,9 +45,21 @@ function decode(bytes: Buffer): unknown {
 
 /** @D-DOCTOR-JSON-CONTRACT The same strict version floor serves doctor and relay health. */
 export function isDoctorVersionOk(version: unknown): boolean {
-  if (typeof version !== 'string') return false;
+  const order = compareRelayVersions(version, '0.14.0');
+  return order !== null && order >= 0;
+}
+
+function parseRelayVersion(version: unknown): readonly [number, number, number] | null {
+  if (typeof version !== 'string') return null;
   const match = /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/.exec(version);
-  return match?.[0] === version && (Number(match[1]) > 0 || Number(match[2]) >= 14);
+  return match?.[0] === version ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+export function compareRelayVersions(left: unknown, right: unknown): number | null {
+  const a = parseRelayVersion(left);
+  const b = parseRelayVersion(right);
+  if (a === null || b === null) return null;
+  return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
 }
 
 function parseRow(row: Record<string, unknown>): DoctorProviderRow {

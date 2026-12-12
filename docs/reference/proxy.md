@@ -13,20 +13,24 @@ External model routing is off by default. In the init wizard, only Advanced offe
 3. If you want to use Gemini, sign in with `agy` on macOS. If Keychain asks for access, select **Allow**.
 4. If you want to use Cursor, run `agent login`. If `agent` is missing, install the Cursor CLI first.
 
-Codex needs no block. In `auto` mode, a supported routing check adds a block for Kimi, Gemini, or Cursor only with a known good sign-in.
-If a check cannot verify a sign-in, it does not turn the provider on automatically.
-`devflow proxy --status` can show `sign-in status unavailable`. The setup hint also shows this for an unchecked provider in `auto` mode without a block.
+Sign in to the provider and turn on the proxy. In `auto` mode, you do not need a provider switch or a config edit.
+On enable or refresh, Devflow adds missing blocks for Kimi, Gemini, and Cursor when a supported check confirms sign-in. Codex needs no block.
+Gemini follows this rule too. Check Google's terms for your account before you use Gemini through Devflow.
+
+New provider use needs a fresh, valid sign-in result and a relay at the pinned version or later. This applies to new picker choices, routes in agent files, fallback targets, and provider blocks. The picker and agent routes also need a live relay that Devflow can identify. If no relay runs, a check can add a block only if the saved start path matches the installed relay.
+
+A signed-out, expired, unknown, unchecked, stale, or invalid result does not permit new use. This rule also applies in `on` mode. The setup hint gives the `--on` command only when the provider mode is `off`.
 
 An automatic activation can send code to the provider if an agent already has a saved model for it.
-Devflow keeps existing blocks when you sign out. It does not remove them during a refresh.
+A sign-in change does not remove a block or change an installed agent route or its enabled named fallback rule.
 
 Use `devflow proxy --provider <id>` to see the mode and cached sign-in state. The IDs are `codex`, `kimi`, `gemini`, and `cursor`.
 
 | Mode | Effect |
 |---|---|
-| `--on` | Save the on mode. With routing on, a supported check can add a block even if the provider is not signed in. |
+| `--on` | Save the on mode. A new route still needs a check that confirms sign-in. |
 | `--off` | Keep the provider out of the picker. With routing on, restore shipped agent models for that provider and keep saved choices. |
-| `--auto` | Clear the saved mode. Use sign-in evidence for future additions. Keep any existing block. |
+| `--auto` | Clear the saved mode. Use sign-in results for future additions. Keep any existing block. |
 
 When the proxy is on, `--off` removes the Kimi, Gemini, or Cursor provider block. It also retires Devflow rules that name the provider as a fallback target. If a supported relay uses that file, it stops new requests to that provider at the next accepted reload. Requests in progress keep their current config. If the relay is old, restart it to apply the removal.
 
@@ -48,8 +52,7 @@ Each route sends data to its vendor:
 Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
 If the cache has a fresh base pool, `--set` marks a model outside that pool. The mark does not predict a charge.
 The picker offers new Cursor choices only from the base pool in the catalog. A saved model can stay on its row.
-An empty Cursor block (`"cursor": {}`) allows paid models.
-Devflow does not set the relay's paid model policy.
+Devflow writes an empty Cursor block (`"cursor": {}`) when it adds Cursor. It does not set `allowPaidModels`. If you set that option, Devflow keeps your value.
 
 ### State and checks
 
@@ -71,7 +74,7 @@ Devflow sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_
 
 A supported refresh can add Kimi, Gemini, or Cursor blocks and update `authFallbacks`, `hints.notEnabled`, and Devflow keys in `modelRedirects`. It does not change existing provider blocks. Only `--off` or enable with a saved off mode can remove a block. Only the full setup in enable or init can write the routing port.
 
-Devflow checks a proposed config before it replaces the live file. It adds the setup hint only if the file has none. It replaces or removes an `authFallbacks` value only if it still matches the value Devflow recorded.
+Devflow checks a proposed config before it replaces the live file. The check must still confirm sign-in for each new block and fallback target. The standard setup hint says that the provider turns on after a check confirms sign-in. Devflow keeps your own hint. It replaces or removes an `authFallbacks` value only if it still matches the value Devflow recorded.
 
 Enable and init keep user rules in `modelRedirects` and retire Devflow rules. The next supported refresh can enable valid rules. If a config check fails with a config error, enable can check one repair that changes only Devflow rules. A refresh with enabled Devflow rules can also try this repair. If the repair passes, agents use their Claude primary until a later refresh. Devflow does not change user rules to fix an error.
 
@@ -93,9 +96,7 @@ After the relay first starts Cursor, restart the relay to apply changes to other
 
 ### Agent model fallback
 
-A supported check can restore the shipped Claude model in an agent file if the agent's provider is signed out or cannot renew its sign-in.
-Devflow keeps the saved external choice. A later check can restore that choice when the provider is active and signed in.
-If the current session already loaded the files, start a new session to use the new agent models.
+Sign-out, expiry, or loss of a sign-in result alone does not replace an installed external model with the shipped Claude model. Devflow keeps the saved choice too. If the proxy or provider is off, Devflow uses the shipped model and keeps the saved choice. If the current session already loaded the files, start a new session after a change to use the new agent models.
 
 Devflow can also write `authFallbacks` entries for recognized external models. Each entry names one Claude model for that external model.
 Devflow selects the highest shipped default among agents with that saved model: Opus, then Sonnet, then Haiku.
@@ -109,11 +110,11 @@ A 403 does not indicate a sign-in failure. The relay returns the same error and 
 
 ### Named fallback rules
 
-A named rule starts with a Claude primary and can send the full request to Codex or Kimi. A target needs `on` or `auto` mode. Kimi also needs its provider block. The relay skips a signed-out target. If no fallback can answer, the agent gets the Claude error. The default trigger is `limit`.
+A named rule starts with a Claude primary and can send the full request to Codex or Kimi. A new target needs `on` or `auto` mode, fresh sign-in evidence, and a capable relay. Kimi also needs its provider block. Devflow keeps an enabled rule and its existing agent routes on a sign-in change. The relay skips a signed-out target. If no fallback can answer, the agent gets the Claude error. The default trigger is `limit`.
 
 After a clear, reset, or change to the rule inputs, the refresh retires the old rule with `enabled: false`. The old name then sends requests only to Claude. This lets sessions that still use that name continue. A retired rule uses one of the 16 slots that Devflow and user rules share. To free a slot, Devflow can delete a retired rule that no installed agent file names.
 
-`devflow proxy --status` counts agents with a saved fallback, Devflow rules, and user rules. It lists user rules for main-session names. It can give user rule errors that it finds in the file. It does not run a routing check.
+`devflow proxy --status` counts agents with saved fallbacks, enabled Devflow rules, and valid user rules only if all their targets are authorized. It can still report errors in the routing file. It does not run a routing check.
 
 | Devflow fallback rules | Meaning |
 |---|---|
@@ -141,8 +142,8 @@ The target in the file needs a provider prefix. In contrast, `devflow agents --s
 
 ### Provider sign-in status
 
-`devflow proxy --status` checks the live listener and shows provider modes and cached sign-in states. The provider view uses both the config and the saved mode.
-Run `devflow proxy --refresh-state` to request a fresh check while routing is on.
+`devflow proxy --status` checks the live listener. For each provider it shows the mode, provision, authorization, and cached sign-in state with its age. Provision means the block exists. Codex shows `provisioned not required`. `routing on` means the route is set up and the saved view authorizes new use. This is not proof that a request will succeed.
+Run `devflow proxy --refresh-state` to request a fresh sign-in check while routing is on.
 
 | Sign-in state | Meaning |
 |---|---|
@@ -152,11 +153,21 @@ Run `devflow proxy --refresh-state` to request a fresh check while routing is on
 | Unknown | The relay could not determine the state. |
 | Not checked | The relay skipped the provider under its check policy. |
 
-Status marks old results as stale. If a check does not complete by the 30-second poll deadline, Devflow keeps the last result and marks it stale. If there is no result, status reports a pending check and unavailable sign-in status. No new check starts while that check still runs. Devflow never kills or wraps a command with a fixed timeout. A poll deadline that Devflow owns is not a command timeout.
+Status marks results past the age limit as stale. If a check does not complete by the 30-second poll deadline, Devflow keeps the last result and reports a pending check. If there is no result, status also reports that sign-in status is unavailable. No new sign-in check starts while that check still runs.
 
 The HUD shows a `Providers:` segment for providers that the snapshot marks as active. It marks a known sign-in problem in red. The full form also shows unknown (`?`) and unavailable states. A stale snapshot shows its age. On narrow terminals with a measured width, the segment shows only known problems and check status.
 
-After an upgrade or a move of Node.js, run `devflow proxy --enable` or `devflow init` once to restore the background check. If the session asks you to restart external model routing, run `devflow proxy --disable`, then `devflow proxy --enable`.
+### Restart after an upgrade
+
+Devflow does not stop a live relay on its own after an upgrade. When Devflow detects an older relay or cannot read its version, the picker and session start give one restart notice each. At session start, the hook gives its minimum-version notice only if it cannot verify the session-start entry. The two paths do not repeat the notice in one session.
+
+> Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
+
+After a move of Node.js, run `devflow proxy --enable` or `devflow init` once to restore the background check.
+
+### Model catalog cache
+
+Catalog commands run from Devflow's private cache folder, `~/.devflow/cache/models`. Before a catalog cache read, Devflow checks that folder and its parent. If either check fails, Devflow does not use the cache.
 
 ## Code Mode
 

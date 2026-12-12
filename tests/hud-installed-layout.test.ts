@@ -105,8 +105,9 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     const configPath = path.join(devflowDir, 'proxy-routing.json');
     fs.mkdirSync(devflowDir, { mode: 0o700 });
     const opts = { home: routingHome };
+    const binPath = path.join(devflowDir, 'fake-doctor');
     const flag = (enabled: boolean) => writeProxyState(devflowDir, buildProxyState({ enabled, port: 4242, configPath,
-      binPath: null, nodePath: null, cliPath: null, devflowVersion: null }));
+      binPath, nodePath: null, cliPath: null, devflowVersion: null }));
     const evidence = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.14.0', providers: [
       { id: 'codex', state: 'signed_in', expiresAt: null, renewable: false },
       { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
@@ -115,7 +116,7 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     const publish = () => withProxyUpdateLock(devflowDir, { wait: 'none' },
       handle => refreshLocked(handle, { doctorResult: evidence.value }, {
         verifyIdentity: async () => ({ ok: false, error: 'absent' }),
-        resolveBin: async () => ({ ok: true, value: { binPath: path.join(devflowDir, 'fake-doctor'), npxWarning: false } }),
+        resolveBin: async () => ({ ok: true, value: { binPath, npxWarning: false } }),
         runDoctor: async () => evidence,
       }));
 

@@ -30,6 +30,7 @@ export type ProviderState = Readonly<{
   schema: 1;
   providers: readonly ProviderStateRow[];
   notice?: ProviderNotice | null;
+  readonly relayCapable?: true;
   /** A successful partial update still needs a full rule refresh. */
   ruleChangesSkipped?: true;
 } & (
@@ -95,6 +96,8 @@ function parseSnapshot(value: unknown, now: number): ProviderState | null {
   const hasKey = (key: string) => value !== null && typeof value === 'object' && Object.hasOwn(value, key);
   const rejected = hasKey('ruleRepairRejected');
   const skipped = hasKey('ruleChangesSkipped');
+  const capable = hasKey('relayCapable');
+  if (capable) keys.push('relayCapable');
   if (rejected) keys.push('ruleRepairRejected');
   if (skipped) keys.push('ruleChangesSkipped');
   const withNotice = hasExactKeys(value, [...keys, 'notice']);
@@ -102,9 +105,10 @@ function parseSnapshot(value: unknown, now: number): ProviderState | null {
   const { schema, resultAt, checkStatus, pendingSince } = value;
   if (rejected && (value.ruleRepairRejected !== true || checkStatus !== 'pending')) return null;
   if (skipped && value.ruleChangesSkipped !== true) return null;
+  if (capable && value.relayCapable !== true) return null;
   const notice = value.notice === null ? null : parseNotice(value.notice, resultAt);
   if (withNotice && value.notice !== null && notice === null) return null;
-  const extra = { ...(withNotice ? { notice } : {}), ...(skipped ? { ruleChangesSkipped: true as const } : {}) };
+  const extra = { ...(capable ? { relayCapable: true as const } : {}), ...(withNotice ? { notice } : {}), ...(skipped ? { ruleChangesSkipped: true as const } : {}) };
   if (schema !== 1 || !Array.isArray(value.providers) || value.providers.length > Object.keys(ROUTING_PROVIDERS).length) return null;
   const providers: ProviderStateRow[] = [];
   for (const raw of value.providers as unknown[]) {

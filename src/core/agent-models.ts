@@ -1,3 +1,4 @@
+import { verifyRelayIdentity } from './relay-identity.js';
 /**
  * Agent model mapping engine — schema, persistence, and convergence for the
  * per-agent model configuration feature.
@@ -28,7 +29,7 @@ import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
 import { readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
-import { isProxyEnabled } from './proxy-state.js';
+import { isProxyEnabled, readProxyState } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { readFileBytes } from './read-file-bytes.js';
@@ -564,7 +565,7 @@ export async function readAgentMapping(
 
 /** D-FALLBACK-REFRESH: Uncertain reads forbid reuse of retired slots. */
 export function readInstalledFallbackSources(installDir: string, sources: ReadonlySet<string>,
-  onUncertain?: (entry?: string) => void,
+  onUncertain?: (entry?: string) => void, onFound?: (agent: string, source: string) => void,
 ): ReadonlySet<string> {
   const protect = (entry?: string) => {
     onUncertain?.(entry);
@@ -576,17 +577,24 @@ export function readInstalledFallbackSources(installDir: string, sources: Readon
     if (!folder.isDirectory()) return protect();
     const directory = opendirSync(installDir);
     const found = new Set<string>();
+    let uncertain = false;
     try {
       for (let index = 0; index < MAX_INSTALLED_AGENT_ENTRIES; index++) {
         const entry = directory.readSync();
-        if (entry === null) return found;
+        if (entry === null) return uncertain ? sources : found;
         if (!entry.name.endsWith('.md')) continue;
         const file = readOwnFileSync(path.join(installDir, entry.name), { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
-        if (file.kind !== 'ok') return protect(entry.name);
-        const model = readFrontmatterModel(file.bytes.toString('utf8'));
-        // Non-canonical YAML can still name a source. Do not reclaim its slot on a guess.
-        if (!model.ok || !isValidAgentModelName(model.value)) return protect(entry.name);
-        if (sources.has(model.value)) found.add(model.value);
+        const model = file.kind === 'ok' ? readFrontmatterModel(file.bytes.toString('utf8')) : undefined;
+        // Protect all slots on an uncertain read. Still collect the other installed uses.
+        if (!model?.ok || !isValidAgentModelName(model.value)) {
+          if (onFound === undefined) return protect(entry.name);
+          uncertain = true;
+          continue;
+        }
+        if (sources.has(model.value)) {
+          found.add(model.value);
+          onFound?.(entry.name.slice(0, -3), model.value);
+        }
       }
     } finally {
       directory.closeSync();
@@ -595,6 +603,13 @@ export function readInstalledFallbackSources(installDir: string, sources: Readon
     return protect();
   }
   return protect();
+}
+/** Keep slot protection and proof of each installed use separate. */
+export function readInstalledFallbackUses(installDir: string, sources: ReadonlySet<string>) {
+  const installedAgentSources = new Map<string, string>();
+  const installedSources = sources.size === 0 ? sources : readInstalledFallbackSources(installDir, sources, undefined,
+    (agent, source) => installedAgentSources.set(agent, source));
+  return { installedSources, installedAgentSources };
 }
 // ---------------------------------------------------------------------------
 
@@ -944,12 +959,13 @@ export interface LockedReapplyOptions extends ReapplyOptions {
   agentGate?: (agentName: string, model: string) => FrontmatterGate;
   /** D-FALLBACK-SCHEMA: The locked refresh supplies only confirmed live sources. */
   namedSources?: ReadonlyMap<string, string>;
+  retainedAgentSources?: ReadonlyMap<string, string>;
+  /** One current listener proof for the batch, if the caller already has it. */
+  currentRelayCapable?: boolean;
   linkPolicy?: 'skip' | 'replace';
   /** Use the same locked inputs for routing keys and agent effects. */
   mapping?: AgentMappingFile;
   shippedDefaults?: Readonly<Record<string, ShippedAgentDefault>>;
-  /** Report an installed agent only after its shipped default is in effect. */
-  onDefault?: (agentName: string) => void;
 }
 
 export interface ReapplyResult {
@@ -1010,13 +1026,27 @@ function failedReapply(opts: ReapplyOptions, message: string): ReapplyResult {
   return { ...emptyReapply([message]), failed: [message] };
 }
 
+/** D-PROVIDER-AUTHORITY: One live proof serves the entire locked agent batch. */
+export async function readAgentRelayProof(devflowDir: string) {
+  const proxy = await readProxyState(devflowDir);
+  if (!proxy.ok || !proxy.value.enabled) return undefined;
+  const { port } = proxy.value;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  const proof = await verifyRelayIdentity(port, undefined, 2_000);
+  return proof.ok ? proof.value : undefined;
+}
+
 /** @D-AGENT-REAPPLY-LOCK Require a held handle and fresh permission for a CLI restore. */
 export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: LockedReapplyOptions): Promise<ReapplyResult> {
   if (handle.devflowDir !== path.resolve(opts.devflowDir) || !handle.stillHeld()) {
     return failedReapply(opts, 'Devflow no longer holds the update lock.');
   }
   const proxyEnabled = opts.proxyEnabled && await isProxyEnabled(opts.devflowDir);
-  const view = proxyEnabled && opts.agentGate === undefined ? (opts.view ?? await readProviderView(opts.devflowDir)) : undefined;
+  const useView = proxyEnabled && opts.agentGate === undefined;
+  const reader = useView && opts.view === undefined ? await readProviderView(opts.devflowDir) : undefined;
+  const hasAuthority = useView && ((opts.view ?? reader)?.authorized.size ?? 0) > 0;
+  const currentRelayCapable = opts.currentRelayCapable ?? (hasAuthority && (await readAgentRelayProof(opts.devflowDir))?.relayClass === 'capable');
+  const view = opts.view ?? reader?.at(Date.now());
   const catalog = view === undefined ? undefined : (opts.catalog ?? getExternalModelsCached(modelCacheDir(opts.devflowDir)));
   const gate = (agentName: string, model: string): FrontmatterGate => {
     if (!proxyEnabled) return 'default';
@@ -1024,7 +1054,8 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
     if (view === undefined || catalog === undefined) return 'keep';
     const provider = providerOfName(catalog, model);
     if (provider === null) return 'keep';
-    return view.providers[provider].restoreExternal ? 'external' : 'default';
+    const { gate } = view.providers[provider];
+    return gate === 'external' && !currentRelayCapable ? 'keep' : gate;
   };
   const warnings: string[] = [];
   const warn = (msg: string): void => {
@@ -1118,7 +1149,10 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
       const saved = mapping.agents[agentName]?.model;
       const modelGate = saved !== undefined && isDormantExternalModel(saved, false) ? gate(agentName, saved) : 'external';
       const namedSource = proxyEnabled ? opts.namedSources?.get(agentName) : undefined;
-      const keepModel = namedSource === undefined && (modelGate === 'keep' || modelGate === 'n/a');
+      const keptSource = proxyEnabled ? opts.retainedAgentSources?.get(agentName) : undefined;
+      const installedModel = keptSource === undefined ? undefined : readFrontmatterModel(currentContent);
+      const keepNamed = installedModel?.ok === true && installedModel.value === keptSource;
+      const keepModel = namedSource === undefined && (keepNamed || modelGate === 'keep' || modelGate === 'n/a');
       const effective = resolveEffective(agentName, mapping, shippedDefaults, namedSource !== undefined || modelGate === 'external', namedSource);
       if (effective.model === undefined && !keepModel) return { bucket: 'unchanged', localWarnings };
 
@@ -1138,20 +1172,13 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         return fail(`reapplyAgentMapping: cannot rewrite frontmatter in ${agentName}.md (${rewriteResult.error})`);
       }
 
-      const reportDefault = () => {
-        if (modelGate === 'default' && model !== undefined) opts.onDefault?.(agentName);
-      };
-      if (!rewriteResult.value.changed) {
-        reportDefault();
-        return { bucket: 'unchanged', localWarnings };
-      }
+      if (!rewriteResult.value.changed) return { bucket: 'unchanged', localWarnings };
 
       try {
         const links = newLinkReport();
         const written = await writeFileReplacingLink(installPath, rewriteResult.value.content, links, () =>
           handle.stillHeld() && lstatSync(opts.installDir).isDirectory() && (!skipLinks || lstatSync(installPath).isFile()));
         if (!written) return fail(`Cannot commit the update to ${agentName}.md.`);
-        reportDefault();
         const original = readFrontmatterModel(currentContent);
         const modelChanged = model !== undefined && original.ok && original.value !== model;
         return { bucket: 'updated', localWarnings, replacedLinks: links.replacedLinks, modelChanged };
@@ -1237,12 +1264,13 @@ export async function revertExternalAgents(opts: RevertOptions): Promise<Reapply
  * bug where discovery-driven counting would miss such entries).
  *
  * Used by: proxy --status display.
+ * An optional authority check limits the count to models proved by the reader.
  * Pure function — no I/O.
  */
-export function countExternalMappedAgents(mapping: AgentMappingFile): number {
+export function countExternalMappedAgents(mapping: AgentMappingFile, authorized?: (model: string) => boolean): number {
   let count = 0;
   for (const entry of Object.values(agentOnlyMapping(mapping))) {
-    if (isDormantExternalModel(entry.model, false)) {
+    if (entry.model !== undefined && isDormantExternalModel(entry.model, false) && (authorized?.(entry.model) ?? true)) {
       count++;
     }
   }
