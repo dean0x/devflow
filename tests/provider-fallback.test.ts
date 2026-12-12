@@ -185,6 +185,19 @@ it('shows checking and grants no authority for a pending snapshot with no rows',
   expect(view.authorized).toEqual(new Set());
 });
 
+it.each(['auto', 'on'] as const)('gives active Kimi no authority with not_checked evidence in %s mode', mode => {
+  const override = mode === 'auto' ? absent : { kind: 'valid', map: { kimi: mode } } as const;
+  const context = reader({ kind: 'valid', value: { ...cached(now, notChecked).value, relayCapable: true } });
+
+  const view = buildProviderView(true, override, committed, context, now);
+
+  expect(view.providers.kimi).toMatchObject({
+    active: true, mode, evidence: { kind: 'not_checked', validRow: true }, gate: 'keep', usable: false,
+  });
+  expect(view.usable.has('kimi')).toBe(false);
+  expect(view.authorized.has('kimi')).toBe(false);
+});
+
 it('ignores the doctor enabled field and keeps valid Gemini not_checked evidence', () => {
   const override = { kind: 'valid', map: { gemini: 'on' } } as const;
   const view = (enabled: boolean) => buildProviderView(true, override, empty, run([{ id: 'gemini', ...notChecked, enabled }]), now);

@@ -30,6 +30,7 @@ import { rowState } from '../src/cli/agents-view/state.js';
 import * as fallbackRules from '../src/core/fallback-rules.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
+import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
 import * as sessionStart from '../src/provider-session-start.js';
 import {
   EFFORT_LEVELS,
@@ -749,6 +750,30 @@ describe('agents TUI saves and provider view', () => {
     }
     expect(stripAnsi(chunks.join('')).split('\n').find(line => line.startsWith('code '))).toContain('kimi-test (sign-in unknown)');
     expect(await Promise.all([fs.readFile(mappingFile(), 'utf8'), fs.readFile(agentFile(), 'utf8')])).toEqual(before);
+  });
+
+  it.each(['unknown', 'stale'] as const)('omits Codex families and does not promote a saved Codex model with %s evidence', async evidence => {
+    const model = 'gpt-5.6-sol';
+    const codexCatalog: ExternalModelCatalog = {
+      known: true, source: 'cache', cursorPool: null, models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
+      aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: [model, 'sol'],
+    };
+    await writeMapping(model, 'opus');
+    await fs.writeFile(path.join(devflowDir(), PROVIDER_STATE_FILE), JSON.stringify({
+      schema: 1, relayCapable: true, checkStatus: 'ok', pendingSince: null,
+      resultAt: Date.now() - (evidence === 'stale' ? PROVIDER_STATE_MAX_AGE_MS : 0),
+      providers: [{ id: 'codex', active: true, state: evidence === 'stale' ? 'signed_in' : 'unknown', expiresAt: null, renewable: false }],
+    }), { mode: 0o600 });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(codexCatalog);
+    const save = vi.fn(async (state: AgentsViewState): Promise<terminal.TuiResult> => ({ action: 'save', state }));
+
+    const result = await runTui(save, async () => codexCatalog);
+
+    expect(result.exitCode).toBeUndefined();
+    expect({
+      modelCycle: save.mock.lastCall?.[0].modelCycle,
+      installedModelLine: /^model:.*$/m.exec(await fs.readFile(agentFile(), 'utf8'))?.[0],
+    }).toEqual({ modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], installedModelLine: 'model: sonnet' });
   });
 
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {
