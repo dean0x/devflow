@@ -22,10 +22,9 @@
 
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectRoutingBase, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
-import { relayRestartHint } from '../../core/relay-identity.js';
+import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
+import { relayRestartHint, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
 import { wrapProviderHints } from '../agents-view/render.js';
-import type { RelayIdentity } from '../../core/relay-identity.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -1092,7 +1091,11 @@ export const agentsCommand = new Command('agents')
       installedRelay !== undefined
         ? discoverExternalModels(cacheDir, logPath, { resolveProxyBin: () => installedRelay })
         : selectCatalog(view, cacheDir),
-      proxyEnabled ? readAgentRelayProof(devflowDir) : undefined,
+      proxyEnabled ? readProxyState(devflowDir).then(async proxy => {
+        if (!proxy.ok || !proxy.value.enabled) return undefined;
+        const { port, binPath } = proxy.value;
+        return { binPath, proof: await verifyRelayIdentity(port, undefined, 2_000) };
+      }) : undefined,
       installedRelay,
     ]);
 
@@ -1132,8 +1135,9 @@ export const agentsCommand = new Command('agents')
     }
 
     const [catalog, listener, installed] = opened;
-    const canPromote = listener?.relayClass === 'capable';
-    const restartHint = proxyEnabled ? relayRestartHint(listener, installed?.ok ? installed.value.version : undefined) : undefined;
+    const canPromote = listener?.proof.ok === true && listener.proof.value.relayClass === 'capable';
+    const restartHint = listener === undefined ? undefined
+      : relayRestartHint(listener.proof, listener.binPath, installed?.ok ? installed.value : undefined);
     const currentView = { ...view, ...view.at(Date.now()) };
     const pickerView = canPromote ? currentView : { ...currentView, usable: new Set<never>(), authorized: new Set<never>() };
     const tuiState = await buildTuiState(

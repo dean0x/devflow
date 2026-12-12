@@ -655,6 +655,21 @@ describe('agents TUI saves and provider view', () => {
     expect(seen).toHaveBeenCalledExactlyOnceWith(hint ? [restartLine] : []);
   });
 
+  it('shows no restart line on a cold start, but one for an unproved listener or another path', async () => {
+    const results: string[][] = [];
+    for (const [error, binPath] of [['absent', '/fixture'], ['foreign', '/fixture'], ['absent', '/other']] as const) {
+      await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath }));
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error });
+      vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+        value: { binPath: '/fixture', npxWarning: false, version: '0.14.0' } });
+      await runTui(async state => {
+        results.push(state.providerHint.filter(line => line.includes('Restart external model routing')));
+        return { action: 'cancel', state };
+      });
+    }
+    expect(results).toEqual([[], [restartLine], [restartLine]]);
+  });
+
   it('starts the listener probe while discovery is in progress', async () => {
     const events: string[] = [];
     let finishDiscovery: (value: ExternalModelCatalog) => void = () => {};

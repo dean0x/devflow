@@ -22,7 +22,7 @@ import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, 
   readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
-import { verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
+import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
 import { HINT_NOT_ENABLED, isRoutingProviderId, ROUTING_PROVIDERS, type OptInProviderId,
@@ -368,9 +368,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const initialListener: Listener = routing.ok ? await identify() : { ok: false, error: 'unreadable' };
   const { check, resolveBin } = makeCheck(handle, deps);
   const runtime = !initialListener.ok && initialListener.error === 'absent' ? await resolveBin() : undefined;
-  const relay = initialListener.ok ? initialListener.value.relayClass
-    : runtime?.ok && runtime.value.binPath === proxy.value.binPath ? 'absent'
-    : initialListener.error === 'absent' ? 'unreadable' : initialListener.error;
+  const relay = classifyLiveRelay(initialListener, proxy.value.binPath, runtime?.ok ? runtime.value.binPath : undefined);
   // D-RELAY-SKEW: A busy or pending check cannot suppress the foreground notice.
   const restartRequired = relay !== 'capable' && relay !== 'absent';
   if (restartRequired) opts.onRestartRequired?.();

@@ -116,17 +116,11 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     const state = await readProxyState(devflowDir);
     if (!state.ok || !state.value.enabled) return 0;
     const print = deps.print ?? (text => process.stdout.write(text));
-    const { port } = state.value;
-    let separator = '';
-    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
-      const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
-      // A cold start or an unproved listener has no running version to report.
-      const hint = identity.ok ? relayRestartHint(identity.value, installed.ok ? installed.value.version : undefined) : undefined;
-      if (hint !== undefined) {
-        print(hint);
-        separator = '\n';
-      }
-    }
+    const { port, binPath } = state.value;
+    const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
+    const hint = relayRestartHint(identity, binPath, installed.ok ? installed.value : undefined);
+    if (hint !== undefined) print(hint);
+    const separator = hint === undefined ? '' : '\n';
     const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
     if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
     if (snapshot.kind === 'valid') {

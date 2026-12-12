@@ -18,8 +18,10 @@ const deps = () => ({ devflowDir, spawnRefresh, log });
 beforeEach(() => {
   vi.clearAllMocks();
   devflowDir = mkdtempSync(join(tmpdir(), 'provider-session-start-'));
-  writeFileSync(join(devflowDir, 'proxy.json'), '{"enabled":true}');
+  writeFileSync(join(devflowDir, 'proxy.json'), '{"enabled":true,"port":49123,"binPath":"/fixture"}');
   vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error: 'absent' });
+  vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+    value: { binPath: '/fixture', npxWarning: false, version: '0.14.0' } });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(devflowDir, { recursive: true, force: true }); });
 
@@ -45,6 +47,20 @@ it.each([
   expect(spawnRefresh).not.toHaveBeenCalled();
   expect(readdirSync(devflowDir)).toEqual(files);
   expect(files.map(file => readFileSync(join(devflowDir, file)))).toEqual(before);
+});
+
+it('prints no restart line on a cold start, but one for an unproved listener or another path', async () => {
+  await publish(Date.now(), null);
+  const results: string[][] = [];
+  for (const [error, binPath] of [['absent', '/fixture'], ['foreign', '/fixture'], ['absent', '/other']] as const) {
+    writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({ enabled: true, port: 49123, binPath }));
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: false, error });
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    results.push(print.mock.calls.flat());
+  }
+  const restartLine = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
+  expect(results).toEqual([[], [restartLine], [restartLine]]);
 });
 
 it('shows the restart line when a busy update lock prevents refresh', async () => {

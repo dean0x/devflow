@@ -37,6 +37,12 @@ describe('relay class', () => {
   });
 });
 
+it('omits the restart line for an absent relay with the installed path', () => {
+  expect(identity.relayRestartHint({ ok: false, error: 'absent' }, '/fixture', {
+    binPath: '/fixture', version: '0.14.0',
+  })).toBeUndefined();
+});
+
 describe('relay skew', () => {
   const eligible = {
     runningVersion: '0.14.9', installedVersion: '0.15.0', drainCapable: true,
