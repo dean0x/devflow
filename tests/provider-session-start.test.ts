@@ -5,6 +5,8 @@ import { isAbsolute, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runSessionStart } from '../src/provider-session-start.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as identity from '../src/core/relay-identity.js';
+import * as proxyState from '../src/core/proxy-state.js';
 import { readProviderState, writeProviderState, type ProviderNotice } from '../src/core/provider-state-file.js';
 
 let devflowDir: string;
@@ -17,8 +19,42 @@ beforeEach(() => {
   vi.clearAllMocks();
   devflowDir = mkdtempSync(join(tmpdir(), 'provider-session-start-'));
   writeFileSync(join(devflowDir, 'proxy.json'), '{"enabled":true}');
+  vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error: 'absent' });
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(devflowDir, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(devflowDir, { recursive: true, force: true }); });
+
+it.each([
+  ['0.13.0', 'old', '0.14.0', true],
+  ['0.14.0', 'identity', '0.15.0', true],
+  ['0.14.0', 'capable', '0.15.0', true],
+  ['0.14.0', 'capable', '0.14.0', false],
+  ['0.15.0', 'capable', '0.14.0', false],
+] as const)('prints at most one restart line before a throttled refresh (%s, %s, installed %s)', async (version, relayClass, installed, hint) => {
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version, relayClass } });
+  vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: installed } });
+  const print = vi.fn();
+  await publish(Date.now(), null);
+  const files = readdirSync(devflowDir);
+  const before = files.map(file => readFileSync(join(devflowDir, file)));
+
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+
+  expect(print.mock.calls.flat().join('').trim()).toBe(hint ?
+    'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.' : '');
+  expect(identity.verifyRelayIdentity).toHaveBeenCalledOnce();
+  expect(spawnRefresh).not.toHaveBeenCalled();
+  expect(readdirSync(devflowDir)).toEqual(files);
+  expect(files.map(file => readFileSync(join(devflowDir, file)))).toEqual(before);
+});
+
+it('shows the restart line when a busy update lock prevents refresh', async () => {
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable' } });
+  vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.0' } });
+  const print = vi.fn();
+  await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart({ ...deps(), print }));
+  expect(print.mock.calls.flat().join('').trim()).toBe('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
+  expect(spawnRefresh).not.toHaveBeenCalled();
+});
 
 it('throttles from a validated snapshot and ignores the mtime of a malformed snapshot', async () => {
   const file = join(devflowDir, 'proxy-provider-state.json');

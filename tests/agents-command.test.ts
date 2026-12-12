@@ -425,13 +425,16 @@ describe('agents TUI saves and provider view', () => {
     providers: [{ id: 'kimi', state, active: true, expiresAt: null, renewable: false }],
   }), { mode: 0o600 });
 
-  async function runTui(edit: (state: AgentsViewState) => Promise<terminal.TuiResult>) {
+  async function runTui(
+    edit: (state: AgentsViewState) => Promise<terminal.TuiResult>,
+    discover: () => Promise<ExternalModelCatalog> = async () => catalog,
+  ) {
     const streams = [process.stdin, process.stdout];
     const tty = streams.map(stream => stream.isTTY);
     const chunks: string[] = [];
     const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
     vi.spyOn(terminal, 'runAgentsTui').mockImplementation(edit);
-    vi.spyOn(modelDiscovery, 'discoverExternalModels').mockResolvedValue(catalog);
+    vi.spyOn(modelDiscovery, 'discoverExternalModels').mockImplementation(discover);
     try {
       streams.forEach(stream => Object.defineProperty(stream, 'isTTY', { value: true, configurable: true }));
       await agentsCommand.parseAsync([], { from: 'user' });
@@ -610,17 +613,88 @@ describe('agents TUI saves and provider view', () => {
     expect(await show()).toEqual([]);
   });
 
+  const restartLine = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
+
+  it.each([
+    ['0.13.0', 'old', '0.14.0', true],
+    ['0.14.0', 'identity', '0.15.0', true],
+    ['0.14.0', 'capable', '0.15.0', true],
+    ['0.14.0', 'capable', '0.14.0', false],
+    ['0.15.0', 'capable', '0.14.0', false],
+  ] as const)('uses one proof for picker skew (%s, %s, installed %s)', async (version, relayClass, installed, hint) => {
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    proof.mockResolvedValue({ ok: true, value: { version, relayClass } });
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: installed } });
+    const seen = vi.fn();
+    await runTui(async state => {
+      seen(state.providerHint.filter(line => line.includes('Restart external model routing')));
+      return { action: 'cancel', state };
+    });
+    expect(proof).toHaveBeenCalledOnce();
+    expect(seen).toHaveBeenCalledExactlyOnceWith(hint ? [restartLine] : []);
+  });
+
+  it('starts the listener probe while discovery is in progress', async () => {
+    const events: string[] = [];
+    let finishDiscovery: (value: ExternalModelCatalog) => void = () => {};
+    const pending = new Promise<ExternalModelCatalog>(resolve => { finishDiscovery = resolve; });
+    vi.mocked(relayIdentity.verifyRelayIdentity).mockImplementation(async () => {
+      events.push('probe');
+      finishDiscovery(catalog);
+      return { ok: true, value: { version: '0.14.0', relayClass: 'capable' } };
+    });
+    await runTui(async state => {
+      events.push('picker');
+      return { action: 'cancel', state };
+    }, () => {
+      events.push('discovery');
+      return pending;
+    });
+    expect(events).toEqual(['discovery', 'probe', 'picker']);
+  });
+
+  it('opens without a probe or a restart line with the proxy off', async () => {
+    await fs.writeFile(proxyFile(), '{"enabled":false}');
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    const seen = vi.fn();
+    await runTui(async state => {
+      seen(state.providerHint);
+      return { action: 'cancel', state };
+    });
+    expect(proof).not.toHaveBeenCalled();
+    expect(seen).toHaveBeenCalledOnce();
+    expect(seen.mock.calls.flat().flat()).not.toContain(restartLine);
+  });
+
+  it('shows sign-in state beside the configured model in --list without changing files', async () => {
+    await signIn('unknown');
+    await writeMapping('kimi-test', 'opus');
+    const before = await Promise.all([fs.readFile(mappingFile(), 'utf8'), fs.readFile(agentFile(), 'utf8')]);
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    const chunks: string[] = [];
+    const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
+    try {
+      await agentsCommand.parseAsync(['--list'], { from: 'user' });
+    } finally {
+      agentsCommand.setOptionValue('list', undefined);
+      output.mockRestore();
+      vi.restoreAllMocks();
+    }
+    expect(stripAnsi(chunks.join('')).split('\n').find(line => line.startsWith('code '))).toContain('kimi-test (sign-in unknown)');
+    expect(await Promise.all([fs.readFile(mappingFile(), 'utf8'), fs.readFile(agentFile(), 'utf8')])).toEqual(before);
+  });
+
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {
     await signIn('signed_out');
     await writeMapping('kimi-test', 'opus');
     const seen = vi.fn();
     await runTui(async state => {
       const row = state.rows.find(row => row.name === 'code');
-      seen(state.modelCycle, row && rowState(row, state));
+      seen(state.modelCycle, row && rowState(row, state), row && state.providerSignIn?.(row.configuredModel));
       return { action: 'cancel', state };
     });
 
-    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES], 'saved-inactive');
+    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES], 'saved-inactive', 'signed out');
   });
 });
 

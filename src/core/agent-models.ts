@@ -1258,12 +1258,13 @@ export async function revertExternalAgents(opts: RevertOptions): Promise<Reapply
  * bug where discovery-driven counting would miss such entries).
  *
  * Used by: proxy --status display.
+ * An optional authority check limits the count to models proved by the reader.
  * Pure function — no I/O.
  */
-export function countExternalMappedAgents(mapping: AgentMappingFile): number {
+export function countExternalMappedAgents(mapping: AgentMappingFile, authorized?: (model: string) => boolean): number {
   let count = 0;
   for (const entry of Object.values(agentOnlyMapping(mapping))) {
-    if (isDormantExternalModel(entry.model, false)) {
+    if (entry.model !== undefined && isDormantExternalModel(entry.model, false) && (authorized?.(entry.model) ?? true)) {
       count++;
     }
   }

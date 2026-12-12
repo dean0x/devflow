@@ -58,7 +58,8 @@ import {
   type AgentsViewState,
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
-import { parseQualifiedModel } from '../../core/routing-providers.js';
+import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
+import { OLD_RELAY_NOTICE, parseQualifiedModel } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Layout constants
@@ -79,7 +80,7 @@ const MIN_VIEWPORT = 1;
 /** Keep the sign-in command visible when the provider hint spans two lines. */
 export function wrapProviderHints(hints: readonly string[], columns: number): readonly string[] {
   return hints.flatMap(line => {
-    const split = line.indexOf('. Devflow shows ') + 1;
+    const split = line === OLD_RELAY_NOTICE ? line.indexOf(', then ') + 1 : line.indexOf('. Devflow shows ') + 1;
     const lines = split > 0 && line.length + 2 > columns ? [line.slice(0, split), line.slice(split + 1)] : [line];
     return lines.map(part => truncateVisible(`  ${part}`, columns));
   });
@@ -164,6 +165,7 @@ interface RenderModelCellOptions {
   readonly maxWidth: number;
   readonly modelCycle: readonly string[];
   readonly modelProviders: ReadonlyMap<string, string>;
+  readonly signIn: ProviderSignInLabel | undefined;
 }
 
 /**
@@ -195,6 +197,7 @@ function renderModelCell({
   maxWidth,
   modelCycle,
   modelProviders,
+  signIn,
 }: RenderModelCellOptions): string {
   const dirty = isDirtyModel(row);
 
@@ -206,6 +209,11 @@ function renderModelCell({
   const safeShippedDefault = stripAnsi(row.shippedDefault);
   const safeDormantModel = row.dormantModel !== null ? stripAnsi(row.dormantModel) : null;
 
+  // Reserve space for the whole sign-in mark before shortening the model.
+  let wrapperWidth = 0;
+  if (isCursor && isActive) wrapperWidth = dirty ? 3 : 2;
+  else if (isCursor && dirty) wrapperWidth = 2;
+  const room = maxWidth - wrapperWidth;
   let valueStr: string;
 
   if (row.configuredModel === 'default') {
@@ -216,19 +224,16 @@ function renderModelCell({
       valueStr += ` ${dim(`${safeDormantModel} saved`)}`;
     }
   } else if (
-    !row.worker && isOffCycle(modelCycle, row.configuredModel) && !parseQualifiedModel(row.configuredModel).ok
+    signIn === undefined && !row.worker && isOffCycle(modelCycle, row.configuredModel) && !parseQualifiedModel(row.configuredModel).ok
   ) {
     valueStr = `${safeConfiguredModel} (unavailable)`;
   } else {
-    // The narrowest wrapper of this cell: tight "‹value●›" or the "● " mark.
-    let wrapperWidth = 0;
-    if (isCursor && isActive) wrapperWidth = dirty ? 3 : 2;
-    else if (isCursor && dirty) wrapperWidth = 2;
-    valueStr = withProviderLabel(
-      safeConfiguredModel,
-      modelProviders.get(row.configuredModel),
-      maxWidth - wrapperWidth,
-    );
+    valueStr = withProviderLabel(safeConfiguredModel, modelProviders.get(row.configuredModel), room);
+  }
+
+  if (signIn !== undefined) {
+    const mark = ` (${signIn})`;
+    if (mark.length < room) valueStr = truncateVisible(valueStr, room - mark.length) + dim(mark);
   }
 
   let cell: string;
@@ -404,6 +409,7 @@ export function renderFrame(
         maxWidth: modelW,
         modelCycle,
         modelProviders,
+        signIn: state.providerSignIn?.(row.dormantModel ?? row.configuredModel),
       }),
       modelW,
     );

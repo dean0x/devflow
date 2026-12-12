@@ -1211,10 +1211,16 @@ async function runStatus(): Promise<void> {
     trafficOn: isTrafficOn(record, env),
   })) p.log.warn(line);
 
-  // Agent mapping count
+  // Cache-only: status never runs discovery or a sign-in check.
+  const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
+  const view = await readProviderView(devflowDir);
+  const modelAuthorized = (model: string): boolean => {
+    const provider = providerOfName(catalog, model);
+    return provider !== null && view.authorized.has(provider);
+  };
   const mappingResult = await readAgentMapping(devflowDir);
   if (mappingResult.ok) {
-    const count = countExternalMappedAgents(mappingResult.value);
+    const count = countExternalMappedAgents(mappingResult.value, modelAuthorized);
     if (count > 0) {
       p.log.info(`External-mapped agents: ${color.cyan(String(count))}`);
     } else {
@@ -1222,24 +1228,23 @@ async function runStatus(): Promise<void> {
     }
   }
 
-  // External models registry (cache-only, zero spawns — avoids multi-second silent pause in --status)
-  const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
-  const catalog = getExternalModelsCached(cacheDir);
-  const view = await readProviderView(devflowDir);
-  const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value)).filter(entry => entry.fallback !== undefined).length : 0;
+  const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value))
+    .filter(entry => entry.fallback !== undefined && entry.fallback.every(modelAuthorized)).length : 0;
   const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
-  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health), view.ruleRepairRejected);
+  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health, view.authorized), view.ruleRepairRejected);
   if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
-  const enabled = new Set<RoutingProviderId>();
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     const row = view.providers[id];
-    const on = row.active && row.mode !== 'off';
-    if (on) enabled.add(id);
-    p.log.info(`${ROUTING_PROVIDERS[id].label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}`);
+    const { activation, label } = ROUTING_PROVIDERS[id];
+    let provisioned = view.configured.has(id) ? 'yes' : 'no';
+    if (activation === 'always') provisioned = 'not required';
+    const authorized = view.authorized.has(id);
+    const on = row.active && authorized;
+    p.log.info(`${label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(row)}`);
   }
-  const setupLines = providerSetupLines(enabled, view.providers);
+  const setupLines = providerSetupLines(view.configured, view.providers);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
 
   // Log path
@@ -1268,18 +1273,21 @@ function reportFallbackStatus(agents: number, rules: ReturnType<typeof describeR
   }
   if (rules.mainSession.length > 0) p.log.info(`Main-session routing rules: ${rules.mainSession.join(', ')}.`);
   if (rules.managed > 0) p.log.info(`Devflow fallback rules: ${rules.state}.`);
-  if (repairRejected && rules.managed + rules.user > 0) {
+  if (repairRejected && rules.hasRules) {
     p.log.warn('The last check rejected the config with Devflow rules retired. Check your routing settings.');
   }
   for (const warning of rules.warnings) p.log.warn(warning);
 }
 
 function formatProviderMode(row: ProviderViewRow): string {
-  const mode = `mode ${row.mode} (${row.source})`;
-  if (row.evidence.ageMs === null) return `${mode}, sign-in status unavailable`;
+  return `mode ${row.mode} (${row.source})`;
+}
+
+function formatProviderSignIn(row: ProviderViewRow): string {
+  if (row.evidence.ageMs === null) return 'sign-in status unavailable';
   const age = Math.floor(row.evidence.ageMs / 1000);
   const state = row.evidence.state.replace('_', ' ');
-  return `${mode}, ${state} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
+  return `${state} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
 }
 
 // ─── Provider overrides ───────────────────────────────────────────────────────
@@ -1299,7 +1307,8 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   const { label } = ROUTING_PROVIDERS[id];
   if (mode === undefined) {
     const view = await readProviderView(devflowDir);
-    p.log.info(`${label}: ${formatProviderMode(view.providers[id])}`);
+    const row = view.providers[id];
+    p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(row)}`);
     return;
   }
   if (mode !== 'off' && !(await checkEnableCodeMode(claudeDir, devflowDir))) return;

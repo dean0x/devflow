@@ -22,7 +22,8 @@
 
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectRoutingBase, readRoutingBase, readRoutingRules, recordTrustedEntries, sameRoutingEntry } from '../../core/proxy-state.js';
+import { inspectRoutingBase, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
+import { relayRestartHint } from '../../core/relay-identity.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import type { RelayIdentity } from '../../core/relay-identity.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
@@ -69,7 +70,7 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
-import { readProviderView, type ProviderView } from '../../core/provider-fallback.js';
+import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   isPaidModelName,
@@ -295,6 +296,14 @@ function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (
   };
 }
 
+function externalSignIn(view: ProviderView, catalog: ExternalModelCatalog): (model: string) => ProviderSignInLabel | undefined {
+  return model => {
+    if (!isDormantExternalModel(model, false)) return undefined;
+    const provider = providerOfName(catalog, model);
+    return provider !== null && !view.authorized.has(provider) ? providerSignInLabel(view.providers[provider].evidence) : undefined;
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Pure helper: applySetMapping
 // ---------------------------------------------------------------------------
@@ -353,6 +362,7 @@ export interface ListRow {
   /** The effort the shipped source carries, if any; shown as `default (<effort>)` when `effort` is 'default'. */
   shippedEffort?: EffortLevel;
   state: AgentState;
+  signIn?: ProviderSignInLabel;
   fallback?: readonly string[];
   triggers?: readonly FallbackTrigger[];
   fallbackState?: FallbackRuleState;
@@ -365,6 +375,7 @@ export interface BuildListRowsInput {
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>;
   proxyEnabled: boolean;
   providerUsable?: (model: string) => boolean;
+  providerSignIn?: (model: string) => ProviderSignInLabel | undefined;
   fallbackStates?: ReadonlyMap<string, FallbackRuleState>;
 }
 
@@ -375,7 +386,7 @@ export interface BuildListRowsInput {
 export async function buildListRows(
   input: BuildListRowsInput,
 ): Promise<ListRow[]> {
-  const { agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable } = input;
+  const { agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable, providerSignIn } = input;
 
   // Foundation B: one readdir replaces N fs.access calls.
   const installedNames = await readInstalledAgentNames(installDir);
@@ -389,7 +400,9 @@ export async function buildListRows(
     const installed = installedNames.has(name);
     // inRegistry is always true here — agentNames comes from the registry.
     const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true });
+    const signIn = providerSignIn?.(configured);
     return { name, defaultModel, configured, effort, shippedEffort, state,
+      ...(signIn === undefined ? {} : { signIn }),
       ...(entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
         fallbackState: input.fallbackStates?.get(name) ?? { kind: proxyEnabled ? 'saved' : 'proxy off' } }),
     };
@@ -443,6 +456,11 @@ const DEFAULT_COLUMN_MIN_WIDTH = 10;
 /** Narrowest the CONFIGURED column of `--list` renders; it widens to fit a longer configured model. */
 const CONFIGURED_COLUMN_MIN_WIDTH = 16;
 
+function configuredLabel(row: ListRow): string {
+  const model = stripAnsi(row.configured);
+  return row.signIn === undefined ? model : `${model} (${row.signIn})`;
+}
+
 export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string {
   const lines: string[] = [];
   const AGENT_W = 20;
@@ -456,7 +474,7 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
   );
   const CONFIGURED_W = Math.max(
     CONFIGURED_COLUMN_MIN_WIDTH,
-    ...rows.map(row => stripAnsi(row.configured).length),
+    ...rows.map(row => configuredLabel(row).length),
   );
   const EFFORT_W = EFFORT_COLUMN_WIDTH;
 
@@ -505,7 +523,7 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
       [
         stripAnsi(row.name).padEnd(AGENT_W).slice(0, AGENT_W),
         stripAnsi(row.defaultModel).padEnd(DEFAULT_W).slice(0, DEFAULT_W),
-        stripAnsi(row.configured).padEnd(CONFIGURED_W).slice(0, CONFIGURED_W),
+        configuredLabel(row).padEnd(CONFIGURED_W),
         stripAnsi(formatEffortDisplay(row.effort, row.shippedEffort)).padEnd(EFFORT_W).slice(0, EFFORT_W),
         stateStr,
       ].join('  ')
@@ -572,12 +590,14 @@ async function buildTuiState(
   view: ReaderView,
   catalog: ExternalModelCatalog,
   installDir: string,
+  restartHint: string | undefined,
 ): Promise<AgentsViewState> {
   // Build the cycle, its labels and the picker-name map once — shared across all rows and all keypresses.
   const proxyEnabled = view.phase !== 'disabled';
   const modelCycle = buildModelCycle(catalog, view.usable);
   const modelProviders = buildModelProviderLabels(catalog, view.usable);
-  const providerHint = providerSetupLines(view.configured, view.providers);
+  const setupHints = providerSetupLines(view.configured, view.providers);
+  const providerHint = restartHint === undefined ? setupHints : [restartHint, ...setupHints];
   const pickerNameMap = buildPickerNameMap(catalog);
 
   // Foundation B: one readdir for install state of all agents.
@@ -647,6 +667,7 @@ async function buildTuiState(
     viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, wrapProviderHints(providerHint, process.stdout.columns ?? 80).length),
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
+    providerSignIn: externalSignIn(view, catalog),
     modelCycle,
     modelProviders,
     providerHint,
@@ -1046,7 +1067,8 @@ export const agentsCommand = new Command('agents')
         ? describeFallbackRules(ruleDeriveInput({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) },
           mapping, view, catalog, readFallbackRouting(devflowDir, installDir))) : undefined;
       const rows = await buildListRows({
-        agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog), fallbackStates,
+        agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
+        providerSignIn: externalSignIn(view, catalog), fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
       if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);
@@ -1064,26 +1086,30 @@ export const agentsCommand = new Command('agents')
     // Only in the interactive path: --list, --set, --reset never discover (AC-P4).
     // Proxy-off: cache-only via selectCatalog (0 spawns, same source as --set).
     // Proxy-on: live async discovery via discoverExternalModels.
-    const listener = proxyEnabled ? readAgentRelayProof(devflowDir) : Promise.resolve(undefined);
-    const discoveryPromise: Promise<ExternalModelCatalog> = proxyEnabled
-      ? discoverExternalModels(cacheDir, logPath)
-      : Promise.resolve(selectCatalog(view, cacheDir));
+    const installedRelay = proxyEnabled ? resolveProxyBin() : undefined;
+    const pickerRead = Promise.all([
+      installedRelay !== undefined
+        ? discoverExternalModels(cacheDir, logPath, { resolveProxyBin: () => installedRelay })
+        : selectCatalog(view, cacheDir),
+      proxyEnabled ? readAgentRelayProof(devflowDir) : undefined,
+      installedRelay,
+    ]);
 
     p.intro(color.bgCyan(color.black(' Devflow Agents ')));
 
     // Await the catalog. Show a spinner only if discovery exceeds 250 ms so the
     // TUI never sits silently. On fast cache hits (typical) no spinner appears.
     const DISCOVERY_SPINNER_DELAY_MS = 250;
-    let catalog: ExternalModelCatalog;
+    let opened: Awaited<typeof pickerRead>;
     type RaceResult =
-      | { kind: 'done'; catalog: ExternalModelCatalog }
+      | { kind: 'done'; opened: Awaited<typeof pickerRead> }
       | { kind: 'timeout' };
     // Capture the timer so we can clear it on the fast path. Without
     // clearTimeout, a fast cache hit leaves a 250ms handle pending and keeps
     // the event loop alive after the TUI resolves.
     let spinnerTimer: ReturnType<typeof setTimeout> | undefined;
     const raceOutcome = await Promise.race<RaceResult>([
-      discoveryPromise.then(c => ({ kind: 'done' as const, catalog: c })),
+      pickerRead.then(opened => ({ kind: 'done' as const, opened })),
       new Promise<RaceResult>(r => {
         spinnerTimer = setTimeout(() => r({ kind: 'timeout' }), DISCOVERY_SPINNER_DELAY_MS);
       }),
@@ -1091,20 +1117,22 @@ export const agentsCommand = new Command('agents')
     if (raceOutcome.kind === 'done') {
       // Fast path: disarm the pending timer so it does not hold the event loop.
       clearTimeout(spinnerTimer);
-      catalog = raceOutcome.catalog;
+      opened = raceOutcome.opened;
     } else {
       // Slow path: timer has already fired; show a spinner for the remaining wait.
-      // try/finally ensures spinner.stop() runs even if discoveryPromise rejects.
+      // try/finally ensures spinner.stop() runs even if a picker read rejects.
       const spinner = p.spinner();
       spinner.start('Discovering available external models…');
       try {
-        catalog = await discoveryPromise;
+        opened = await pickerRead;
       } finally {
         spinner.stop('');
       }
     }
 
-    const canPromote = (await listener)?.relayClass === 'capable';
+    const [catalog, listener, installed] = opened;
+    const canPromote = listener?.relayClass === 'capable';
+    const restartHint = proxyEnabled ? relayRestartHint(listener, installed?.ok ? installed.value.version : undefined) : undefined;
     const pickerView = canPromote ? view : { ...view, usable: new Set<never>(), authorized: new Set<never>() };
     const tuiState = await buildTuiState(
       agentNames,
@@ -1113,6 +1141,7 @@ export const agentsCommand = new Command('agents')
       pickerView,
       catalog,
       installDir,
+      restartHint,
     );
 
     // Lazy-import terminal to avoid loading readline/tty in non-TTY paths

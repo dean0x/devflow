@@ -45,6 +45,7 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { type ExternalModel, type ExternalModelCatalog } from '../../core/model-discovery.js';
+import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -101,6 +102,7 @@ export interface AgentsViewState {
   readonly viewportHeight: number;
   readonly proxyEnabled: boolean;
   readonly providerUsable?: (model: string) => boolean;
+  readonly providerSignIn?: (model: string) => ProviderSignInLabel | undefined;
   /**
    * Prebuilt flat cycle for all rows: ['default', ...claude, ...external].
    * Built once in buildTuiState; never reallocated per keypress (AC-P6).

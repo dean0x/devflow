@@ -98,10 +98,10 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     seedFile('.devflow/proxy.json', JSON.stringify({ enabled: true, port: 49200 }));
     seedFile('.devflow/proxy-providers.json', JSON.stringify({ version: 1, providers: { kimi: 'off', gemini: 'on' } }));
     const output = (await statusInfo({ kimi: {}, cursor: {} })).join('\n');
-    expect(output).toContain('Kimi: routing off, mode off (stored)');
-    expect(output).toContain('Gemini: routing off, mode on (stored)');
-    expect(output).toContain('Cursor: routing on, mode auto (default)');
-    expect(output).toContain('Codex: routing on, mode auto (default)');
+    expect(output).toContain('Kimi: routing off, mode off (stored), provisioned yes, authorized no');
+    expect(output).toContain('Gemini: routing off, mode on (stored), provisioned no, authorized no');
+    expect(output).toContain('Cursor: routing off, mode auto (default), provisioned yes, authorized no');
+    expect(output).toContain('Codex: routing off, mode auto (default), provisioned not required, authorized no');
     expect(output).toContain('devflow proxy --provider kimi --on');
   });
 
@@ -146,8 +146,8 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     seedFile('.devflow/proxy-provider-state.json', state);
     const file = join(home, '.devflow', 'proxy-provider-state.json');
     const output = (await statusInfo(null)).join('\n');
-    expect(output).toMatch(/Codex: routing on, mode auto \(default\), signed out \(\d+s ago\)/);
-    expect(output).toContain('Gemini: routing off, mode auto (default), sign-in status unavailable');
+    expect(output).toMatch(/Codex: routing off, mode auto \(default\), provisioned not required, authorized no, signed out \(\d+s ago\)/);
+    expect(output).toContain('Gemini: routing off, mode auto (default), provisioned no, authorized no, sign-in status unavailable');
     expect(output).toContain('Provider check: pending');
     expect(readFileSync(file, 'utf8')).toBe(state);
   });

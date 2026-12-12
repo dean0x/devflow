@@ -412,6 +412,24 @@ describe('provider hint and labels', () => {
     expect(text).toContain('‹ sol (Codex) ● ›');
   });
 
+  it.each(['signed out', 'sign-in unknown', 'sign-in stale'] as const)('shows (%s) beside an off-cycle external model', stateLabel => {
+    const lines = renderStripped(makeState({
+      cursor: 0,
+      rows: [makeRow({ configuredModel: 'k3', originalModel: 'k3' })],
+      providerSignIn: model => model === 'k3' ? stateLabel : undefined,
+    }));
+    expect(lines.join('\n')).toContain(`k3 (${stateLabel})`);
+    expect(lines.join('\n')).not.toContain('(unavailable)');
+  });
+
+  it('keeps both restart commands visible in an 80-column terminal', () => {
+    const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
+    const lines = renderStripped(makeState({ providerHint: [restart] }));
+    const notice = lines.slice(lines.findIndex(line => line.includes('Restart external')));
+    expect(notice.map(line => line.trim()).join(' ')).toBe(restart);
+    expect(notice.every(line => line.length <= 80)).toBe(true);
+  });
+
   it('drops a label that does not fit whole, and never labels a Claude model', () => {
     const longName = 'gemini-4-hydrogen-medium';
     const state = makeState({

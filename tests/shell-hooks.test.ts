@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
-import { execFileSync, execSync, spawnSync, spawn } from 'child_process';
+import { execFile, execFileSync, execSync, spawnSync, spawn } from 'child_process';
+import { once } from 'node:events';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -5627,9 +5628,27 @@ describe('ensure-proxy behavioral tests', () => {
       const logPath = path.join(homeDir, '.devflow', 'logs', 'proxy.log');
       fs.mkdirSync(path.dirname(logPath));
       fs.writeFileSync(logPath, `original log start\n${'x'.repeat(2 * 1024 * 1024)}\n`);
+      const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
       const { exitCode, stdout } = runHook(PROXY_HOOK, SESSION_INPUT, homeDir);
       expect(exitCode).toBe(0);
-      expect(JSON.parse(stdout)).toEqual({ systemMessage: expect.stringContaining('Restart external model routing:') });
+      expect(JSON.parse(stdout)).toEqual({ systemMessage: restart });
+
+      const trusted = fs.mkdtempSync(path.join(fs.realpathSync(process.cwd()), '.provider-hook-'));
+      try {
+        const dist = path.join(trusted, 'dist');
+        fs.mkdirSync(dist);
+        const cliPath = path.join(dist, 'cli.js');
+        fs.writeFileSync(cliPath, '');
+        const nodePath = path.join(trusted, 'node');
+        fs.writeFileSync(nodePath, '#!/bin/bash\nexec /bin/bash "$@"\n', { mode: 0o700 });
+        fs.writeFileSync(path.join(dist, 'provider-session-start.js'), `printf '%s' '${restart}'`);
+        writeProxyJson({ enabled: true, port, nodePath, cliPath });
+        const run = runHook(PROXY_HOOK, SESSION_INPUT, homeDir);
+        expect(run.exitCode).toBe(0);
+        expect(JSON.parse(run.stdout)).toEqual({ systemMessage: restart });
+      } finally {
+        fs.rmSync(trusted, { recursive: true, force: true });
+      }
       const log = fs.readFileSync(logPath, 'utf-8');
       expect(log).toContain('healthy (correct identity)');
       expect(log.startsWith('original log start\n')).toBe(true);
@@ -5640,6 +5659,59 @@ describe('ensure-proxy behavioral tests', () => {
       }
     }
   });
+
+  it.each([false, true])('uses one bounded foreground health read without curl (slow: %s)', async slow => {
+    const healthRead = vi.fn();
+    const server = net.createServer(socket => {
+      socket.setTimeout(4_000, () => socket.destroy());
+      socket.on('error', () => socket.destroy());
+      socket.once('data', () => {
+        healthRead();
+        if (slow) return;
+        const body = '{"name":"subswitch","version":"0.13.0"}';
+        socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
+      });
+    });
+    const trusted = fs.mkdtempSync(path.join(fs.realpathSync(process.cwd()), '.provider-hook-'));
+    try {
+      await once(server.listen(0, '127.0.0.1'), 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No test port');
+      const dist = path.join(trusted, 'dist');
+      fs.mkdirSync(dist);
+      const cliPath = path.join(dist, 'cli.js');
+      const nodePath = path.join(trusted, 'node');
+      fs.writeFileSync(cliPath, '');
+      fs.writeFileSync(nodePath, '#!/bin/bash\nexec /bin/bash "$@"\n', { mode: 0o700 });
+      const builtEntry = path.join(path.dirname(requireBuiltCli()), 'provider-session-start.js');
+      const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+      fs.writeFileSync(path.join(dist, 'provider-session-start.js'), `exec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
+      const bin = path.join(tmpDir, 'no-curl-tools');
+      fs.mkdirSync(bin);
+      for (const tool of ['dirname', 'cat', 'mkdir', 'chmod', 'date', 'stat', 'tr']) {
+        const executable = [`/usr/bin/${tool}`, `/bin/${tool}`].find(candidate => fs.existsSync(candidate));
+        if (executable === undefined) throw new Error(`Missing system tool: ${tool}`);
+        fs.symlinkSync(executable, path.join(bin, tool));
+      }
+      writeProxyJson({ enabled: true, port: address.port, nodePath, cliPath });
+      const now = Date.now();
+      fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
+        schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
+      }), { mode: 0o600 });
+      const stdout = await new Promise<string>((resolve, reject) => {
+        const child = execFile('/bin/bash', [PROXY_HOOK], {
+          env: { ...process.env, HOME: homeDir, PATH: bin }, timeout: 15_000,
+        }, (error, output) => error ? reject(error) : resolve(output));
+        child.stdin?.end(JSON.stringify(SESSION_INPUT));
+      });
+      expect(healthRead).toHaveBeenCalledOnce();
+      const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
+      expect(stdout.trim()).toBe(slow ? '' : JSON.stringify({ systemMessage: restart }));
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(trusted, { recursive: true, force: true });
+    }
+  }, 16_000);
 
   // ── Relay spawn path (stub relay) ────────────────────────────────────────────
 

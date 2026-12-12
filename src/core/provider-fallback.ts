@@ -112,6 +112,19 @@ export function decideOutputs(mode: ProviderMode, active: boolean, evidence: Evi
 }
 
 export type ProviderViewRow = ModeDecision & ProviderOutputs & Readonly<{ active: boolean; evidence: EvidenceDetail }>;
+export type ProviderSignInLabel = 'signed in' | 'signed out' | 'sign-in expired' | 'sign-in unknown' | 'sign-in stale';
+
+/** D-PROVIDER-AUTHORITY: Show the evidence, even when the saved route cannot be offered. */
+export function providerSignInLabel(evidence: EvidenceDetail): ProviderSignInLabel {
+  switch (evidence.kind) {
+    case 'ok': return 'signed in';
+    case 'problem': return evidence.state === 'expired' ? 'sign-in expired' : 'signed out';
+    case 'nodata': return evidence.segment === 'stale' ? 'sign-in stale' : 'sign-in unknown';
+    case 'unknown':
+    case 'not_checked':
+    case 'norun': return 'sign-in unknown';
+  }
+}
 export interface ProviderView {
   readonly phase: 'disabled' | 'pending' | 'ready';
   readonly providers: Readonly<Record<RoutingProviderId, ProviderViewRow>>;

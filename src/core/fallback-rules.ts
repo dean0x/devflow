@@ -497,6 +497,13 @@ export function userRuleTargets(rule: unknown): readonly string[] {
     .filter((target): target is string => typeof target === 'string');
 }
 
+function routingTargetProvider(target: string): RoutingProviderId | null {
+  const separator = target.indexOf(':');
+  if (separator < 1 || separator === target.length - 1) return null;
+  const id = target.slice(0, separator);
+  return isRoutingProviderId(id) ? id : null;
+}
+
 /** D-FALLBACK-STATUS: Name file errors that do not need a check by the relay. */
 function userRuleProblem(source: string, rule: unknown, configured: ReadonlySet<RoutingProviderId>): string | undefined {
   const reserved = RESERVED_SOURCE_RE.test(source);
@@ -504,18 +511,20 @@ function userRuleProblem(source: string, rule: unknown, configured: ReadonlySet<
   if (Object.hasOwn(rule, 'target') && !reserved) return 'needs a main-session name';
   if (rule.primary === 'anthropic' && !reserved && !isClaudeCatalogId(rule.claudeModel)) return 'needs a Claude model ID';
   for (const target of userRuleTargets(rule)) {
-    const separator = target.indexOf(':');
-    const id = target.slice(0, separator);
-    if (separator < 1 || separator === target.length - 1 || !isRoutingProviderId(id)) return 'needs a provider-qualified target';
+    const id = routingTargetProvider(target);
+    if (id === null) return 'needs a provider-qualified target';
     if (isOptInProviderId(id) && !configured.has(id)) return `needs the ${ROUTING_PROVIDERS[id].label} routing block`;
   }
   return undefined;
 }
 
 /** D-FALLBACK-STATUS: Use counts from the file and live state only from a verified health body. */
-export function describeRoutingRules(redirects: unknown, configured: ReadonlySet<RoutingProviderId>, health: unknown): {
+export function describeRoutingRules(
+  redirects: unknown, configured: ReadonlySet<RoutingProviderId>, health: unknown, authorized?: ReadonlySet<RoutingProviderId>,
+): {
   readonly managed: number;
   readonly user: number;
+  readonly hasRules: boolean;
   readonly mainSession: readonly string[];
   readonly warnings: readonly string[];
   readonly state: 'live' | 'awaiting reload' | 'not confirmed';
@@ -526,28 +535,38 @@ export function describeRoutingRules(redirects: unknown, configured: ReadonlySet
   const mainSession: string[] = [];
   const warnings: string[] = [];
   const expected = new Map<string, string>();
+  const countable = (targets: readonly string[]) => authorized === undefined || (targets.length > 0 && targets.every(target => {
+    const id = routingTargetProvider(target);
+    return id !== null && authorized.has(id);
+  }));
   if (redirects !== undefined && !isRecord(redirects)) warnings.push('Routing rules must be an object.');
-  for (const [source, value] of Object.entries(isRecord(redirects) ? redirects : {})) {
+  const entries = Object.entries(isRecord(redirects) ? redirects : {});
+  for (const [source, value] of entries) {
     if (isOwnedSource(source)) {
-      managed++;
       const rule = readOwnedRule(source, value);
       if (rule === undefined) invalidManaged = true;
       else if (rule.enabled !== false) expected.set(source, rule.claudeModel);
+      if (authorized === undefined || (rule !== undefined && rule.enabled !== false && countable(rule.fallbacks.map(({ target }) => target)))) {
+        managed++;
+      }
     } else {
-      user++;
       if (FALLBACK_SOURCE_RE.exec(source)?.[0] !== source) {
+        if (authorized === undefined) user++;
         warnings.push(`Your routing rule ${displayRuleSource(source)} has an invalid name.`);
         continue;
       }
-      if (RESERVED_SOURCE_RE.test(source)) mainSession.push(source);
       const problem = userRuleProblem(source, value, configured);
       if (problem !== undefined) warnings.push(`Your routing rule ${source} ${problem}.`);
+      if (authorized === undefined || (problem === undefined && countable(userRuleTargets(value)))) {
+        user++;
+        if (RESERVED_SOURCE_RE.test(source)) mainSession.push(source);
+      }
     }
   }
   const live = managed === 0 || invalidManaged ? undefined : readLiveRedirectSources(health, true);
   let state: 'live' | 'awaiting reload' | 'not confirmed' = 'not confirmed';
   if (live !== undefined) state = isDeepStrictEqual(live, expected) ? 'live' : 'awaiting reload';
-  return { managed, user, mainSession, warnings, state };
+  return { managed, user, hasRules: entries.length > 0, mainSession, warnings, state };
 }
 
 /** D-FALLBACK-LIVE-GATE: A missing summary means no rules. Reject malformed summaries. */

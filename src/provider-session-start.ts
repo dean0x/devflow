@@ -10,7 +10,8 @@ import {
   type ProviderStateRead,
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
-import { isProxyEnabled } from './core/proxy-state.js';
+import { isProxyEnabled, readProxyState, resolveProxyBin } from './core/proxy-state.js';
+import { relayRestartHint, verifyRelayIdentity } from './core/relay-identity.js';
 import { peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
 
 interface DetachedRefresh {
@@ -112,13 +113,26 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
   const log = (message: string) => (deps.log ?? logProxyDiagnostic)(devflowDir, message);
   const logFailure = () => log('[provider session start] Cannot launch provider refresh.');
   try {
-    if (!(await isProxyEnabled(devflowDir))) return 0;
+    const state = await readProxyState(devflowDir);
+    if (!state.ok || !state.value.enabled) return 0;
+    const print = deps.print ?? (text => process.stdout.write(text));
+    const { port } = state.value;
+    let separator = '';
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+      const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
+      // A cold start or an unproved listener has no running version to report.
+      const hint = identity.ok ? relayRestartHint(identity.value, installed.ok ? installed.value.version : undefined) : undefined;
+      if (hint !== undefined) {
+        print(hint);
+        separator = '\n';
+      }
+    }
     const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
     if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
     if (snapshot.kind === 'valid') {
       const { notice } = snapshot.value;
       if (notice != null) {
-        const diagnostic = await showNotice(devflowDir, notice.occurrence, deps.print ?? (text => process.stdout.write(text)));
+        const diagnostic = await showNotice(devflowDir, notice.occurrence, text => print(separator + text));
         if (diagnostic !== null) await log(diagnostic);
       }
       if (isRefreshThrottled(snapshot.value)) return 0;

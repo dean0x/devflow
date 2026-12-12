@@ -42,6 +42,7 @@ import {
 } from '../src/core/agent-models.js';
 import { writeCache } from '../src/core/cache.js';
 import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
+import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
 import * as identity from '../src/core/relay-identity.js';
@@ -151,14 +152,26 @@ describe('proxy status fallback rules', () => {
     payload = { ...payload, ...health };
     const dir = path.join(home, '.devflow');
     await fsAsync.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
-      explore: { fallback: ['sol'] }, plan: { fallback: ['sol'] },
+      explore: { fallback: ['sol'] }, plan: { fallback: ['k-test'] }, code: { model: 'sol' }, debug: { model: 'k-test' },
     } }), { mode: 0o600 });
-    await routing({ modelRedirects: { [source]: managed, 'devflow-retired': { ...managed, enabled: false },
-      opus: { target: 'codex:sol' }, 'user-plan': managed } });
+    await fsAsync.writeFile(path.join(dir, PROVIDER_STATE_FILE), JSON.stringify({
+      schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+      providers: ['codex', 'kimi'].map(id => ({ id, state: id === 'codex' ? 'signed_in' : 'signed_out', active: true, expiresAt: null, renewable: false })),
+    }), { mode: 0o600 });
+    vi.spyOn(discovery, 'getExternalModelsCached').mockReturnValue({ known: true, source: 'cache',
+      models: [{ provider: 'codex', id: 'sol', aliases: [] }, { provider: 'kimi', id: 'k-test', aliases: [] }],
+      aliasToId: new Map([['sol', 'sol'], ['k-test', 'k-test']]), selectableNames: ['sol', 'k-test'], cursorPool: [],
+    });
+    await routing({ providers: { kimi: {} }, modelRedirects: { [source]: managed,
+      'devflow-retired': { ...managed, enabled: false },
+      opus: { target: 'codex:sol' }, 'user-plan': managed, 'user-kimi': { ...managed, fallbacks: [{ target: 'kimi:k-test' }] } } });
     const files = await fsAsync.readdir(dir);
     const before = await Promise.all(files.map(file => fsAsync.readFile(path.join(dir, file))));
     await proxyCommand.parseAsync(['--status'], { from: 'user' });
-    expect(lines()).toContain('Fallbacks: 2 agents, 2 Devflow rules, 2 user rules.');
+    expect(lines()).toContain(`External-mapped agents: ${color.cyan('1')}`);
+    expect(lines()).toContainEqual(expect.stringContaining('Kimi: routing off, mode auto (default), provisioned yes, authorized no, signed out'));
+    expect(lines()).toContainEqual(expect.stringContaining('Codex: routing on, mode auto (default), provisioned not required, authorized yes, signed in'));
+    expect(lines()).toContain('Fallbacks: 1 agent, 1 Devflow rule, 2 user rules.');
     expect(lines()).toContain('Main-session routing rules: opus.');
     expect(lines()).toContain(`Devflow fallback rules: ${state}.`);
     expect(lines().join('\n')).not.toMatch(/subswitch|restart|paid|workspace/i);

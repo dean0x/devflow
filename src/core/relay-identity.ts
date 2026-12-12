@@ -3,6 +3,7 @@ import * as http from 'http';
 import * as https from 'https';
 import { compareRelayVersions, isDoctorVersionOk, PINNED_RELAY_VERSION } from './doctor-json.js';
 import { proxyBaseUrl, type Result } from './proxy-state.js';
+import { OLD_RELAY_NOTICE } from './routing-providers.js';
 
 const PROBE_TIMEOUT_MS = 2_000;
 const BODY_CAP_BYTES = 64 * 1024;
@@ -37,6 +38,14 @@ export function decideRelaySkew(input: RelaySkewInput): 'none' | 'hint' | 'resta
   if (order === null) return 'hint';
   if (order >= 0) return 'none';
   return input.drainCapable && !input.hasAttemptRecord && input.matchesInstalledPath ? 'restart' : 'hint';
+}
+
+/** D-RELAY-SKEW-RESTART: Give the manual command when the running relay cannot serve new routes. */
+export function relayRestartHint(relay: RelayIdentity | undefined, installedVersion: string | undefined): string | undefined {
+  const skew = decideRelaySkew({ runningVersion: relay?.version, installedVersion,
+    drainCapable: false, hasAttemptRecord: false, matchesInstalledPath: false });
+  if (skew === 'restart') return undefined;
+  return skew === 'hint' || relay?.relayClass !== 'capable' ? OLD_RELAY_NOTICE : undefined;
 }
 
 type TcpState = 'connected' | 'absent' | 'unreadable';
