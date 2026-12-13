@@ -1486,11 +1486,11 @@
     },
     {
       "id": "setup-body-max",
-      "ceiling": 17633,
-      "pattern": "['setup', 'on', 17_633],",
+      "ceiling": 17465,
+      "pattern": "['setup', 'on', 17_465],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Setup agent body, src/assets/agents/setup.md, in bytes. It is hand-authored, with one build. Each turn of a Setup spawn reads it. Lower the ceiling from 18,118 bytes to 17,633 bytes. This is the measured size after the Iteration Policy and Assignee sections were removed."
+      "description": "The Setup agent body, src/assets/agents/setup.md, in bytes. Each turn of a Setup spawn reads it. The shorter catalog description lowers the measured ceiling from 17,633 to 17,465 bytes."
     },
     {
       "id": "catalog-description-max",

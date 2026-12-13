@@ -1,6 +1,6 @@
 ---
 name: Setup
-description: Background agent that probes the configured issue tracker's capabilities, infers repository conventions within bounds, and writes ~/.devflow/tracker/{provider}.md exactly once. Spawned only by the session-start setup directive; never from a command or another agent.
+description: Learn the configured issue tracker's conventions at session start and save them once per provider.
 model: sonnet
 skills:
   - devflow:git

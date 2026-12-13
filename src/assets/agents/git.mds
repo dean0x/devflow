@@ -5,9 +5,9 @@ output-dir: dist/agents
 ---
 name: Git
 <!-- compliance:on -->
-description: All git/GitHub operations - issues, PR comments, tech debt, releases
+description: Manage git branches, PRs, PR comments and releases
 <!-- compliance:off -->
-description: All git/GitHub operations - issues, releases
+description: Manage git branches, PRs and releases
 <!-- compliance:end -->
 model: haiku
 effort: medium

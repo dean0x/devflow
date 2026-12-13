@@ -4,7 +4,7 @@ output-dir: dist/agents
 @import "./_partials/_safety.mds" as safety
 ---
 name: Track
-description: Run issue tracker operations for GitHub, Jira or Linear
+description: Run configured issue tracker operations
 model: haiku
 effort: medium
 skills:

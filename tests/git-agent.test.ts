@@ -3406,9 +3406,20 @@ describe('Git and Track: the compliance-off build carries no posting operation (
     expect(off, 'check-merge-readiness stays, so its `- Test plan:` line stays exempt').toContain('`- Test plan:`');
   });
 
-  it('describes itself without PR comments or tech debt, and keeps Principles 5 and 8 whole', () => {
-    expect(on).toMatch(/^description: .*PR comments, tech debt/m);
-    expect(off).toMatch(/^description: All git\/GitHub operations - issues, releases$/m);
+  it('describes branch, PR and release work in both builds and PR comments only with compliance on', () => {
+    const onDescription = /^description: (.+)$/m.exec(on)?.[1];
+    const offDescription = /^description: (.+)$/m.exec(off)?.[1];
+    for (const description of [onDescription, offDescription]) {
+      expect(description).toMatch(/\bbranches\b/);
+      expect(description).toMatch(/\bPRs\b/);
+      expect(description).toMatch(/\breleases\b/);
+      expect(description).not.toMatch(/\b(?:issues?|tech debt)\b/i);
+    }
+    expect(onDescription).toContain('PR comments');
+    expect(offDescription).not.toContain('PR comments');
+  });
+
+  it('keeps Principles 5 and 8 whole with compliance off', () => {
     expect(off).toContain('5. **Attribution** - every comment carries its `<!-- devflow:* -->` marker (dedup and attribution).\n');
     expect(off).toContain('- **Never reproduced in a posted body**: no body-posting op reproduces verbatim `<external-thread>` or `<untrusted-issue-body>` content');
     expect(off).toContain('- **Marker neutralisation**');
