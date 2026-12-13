@@ -658,6 +658,55 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
   # attempt against the cap.
   TRACKER_PROCESSING_STALE_SECS=600
 
+  TRACKER_AGENT_SCAN_MAX_FILES=500  # per agents folder
+  TRACKER_AGENT_SCAN_MAX_LINES=60   # includes both frontmatter delimiters
+  TRACKER_AGENT_SCAN_MAX_LINE_BYTES=4096
+
+  # Return 0 for an exact Setup name, 1 for no match, or 2 if the scan cannot finish.
+  _sc_tracker_setup_frontmatter() {
+    local LC_ALL=C line="" lines=0 setup=0
+    local delimiter=$'^---[ \t]*$'
+    local setup_name=$'^name[ \t]*:[ \t]+(Setup|"Setup"|\'Setup\')([ \t]+#.*)?[ \t]*$'
+    while [ "$lines" -lt "$TRACKER_AGENT_SCAN_MAX_LINES" ] &&
+          { IFS= read -r -n "$TRACKER_AGENT_SCAN_MAX_LINE_BYTES" line || [ -n "$line" ]; }; do
+      [ "${#line}" -lt "$TRACKER_AGENT_SCAN_MAX_LINE_BYTES" ] || return 2
+      line="${line%$'\r'}"
+      lines=$(( lines + 1 ))
+      if [ "$lines" -eq 1 ]; then
+        [[ ${line#$'\xef\xbb\xbf'} =~ $delimiter ]] || return 1
+      elif [[ $line =~ $delimiter ]]; then
+        [ "$setup" -eq 1 ]
+        return
+      elif [[ $line =~ $setup_name ]]; then
+        setup=1
+      fi
+    done 2>/dev/null < "$1" || return 2
+    [ "$lines" -lt "$TRACKER_AGENT_SCAN_MAX_LINES" ] || return 2
+    return 1
+  }
+
+  # Look only at .md files in the agents folder and one subfolder level.
+  _sc_tracker_setup_conflict() {
+    local agents file files
+    for agents in "$PROJECT_ROOT/.claude/agents" "$1"; do
+      files=0
+      for file in "$agents"/*.md "$agents"/*/*.md; do
+        case "$file" in
+          "$2") continue ;;
+          "$agents/*.md"|"$agents/*/*.md")
+            # Skip an unmatched glob, but count a file with a literal * in its name.
+            [ -e "$file" ] || [ -L "$file" ] || continue ;;
+        esac
+        files=$(( files + 1 ))
+        [ "$files" -le "$TRACKER_AGENT_SCAN_MAX_FILES" ] || return 2
+        [ -f "$file" ] || continue
+        _sc_tracker_setup_frontmatter "$file"
+        case "$?" in 0) return 0 ;; 2) return 2 ;; esac
+      done
+    done
+    return 1
+  }
+
   # tracker_gates_open — every gate after the provider, cheapest first, each one
   # an early `return 1`.
   #
@@ -812,16 +861,28 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
       return 1
     fi
 
-    # Do not request Setup or spend an attempt if devflow's copy is absent.
-    _SC_TRK_CLAUDE="$HOME/.claude"
+    # Gate 6 — use Devflow's Setup agent only if no project or user agent shares its name.
+    local _SC_TRK_CLAUDE="$HOME/.claude" setup_agent setup_skip
     case "${CLAUDE_CONFIG_DIR:-}" in /*) _SC_TRK_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
-    if [ -L "$_SC_TRK_CLAUDE/agents/devflow" ] ||
-       [ -L "$_SC_TRK_CLAUDE/agents/devflow/setup.md" ] || [ ! -f "$_SC_TRK_CLAUDE/agents/devflow/setup.md" ]; then
+    setup_agent="$_SC_TRK_CLAUDE/agents/devflow/setup.md"
+    if [ -L "$_SC_TRK_CLAUDE/agents/devflow" ] || [ -L "$setup_agent" ] || [ ! -f "$setup_agent" ]; then
       dbg "tracker directive suppressed: devflow Setup agent is absent or linked"
       return 1
     fi
+    _sc_tracker_setup_conflict "$_SC_TRK_CLAUDE/agents" "$setup_agent"
+    case "$?" in
+      0) setup_skip='another agent is named Setup' ;;
+      2) setup_skip='could not complete the Setup agent check' ;;
+    esac
+    if [ -n "$setup_skip" ]; then
+      # Write one line without the date process that log and dbg use.
+      if [ ! -L "$LOG_FILE" ] && { [ ! -e "$LOG_FILE" ] || [ -f "$LOG_FILE" ]; }; then
+        printf '[session-start-context] tracker directive suppressed: %s\n' "$setup_skip" 2>/dev/null >> "$LOG_FILE" || true
+      fi
+      return 1
+    fi
 
-    # Gate 6 — the increment must LAND. [DR-02] Increment on EMISSION, not on the
+    # Gate 7 — the increment must LAND. [DR-02] Increment on EMISSION, not on the
     # agent's completion: a crashed agent never reaches its own increment, so without
     # this the crash-loop case stays uncapped even with the agent-side counter. The
     # agent DELETES the counter on a successful write, so a healthy path never

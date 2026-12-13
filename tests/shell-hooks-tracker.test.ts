@@ -9,7 +9,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { TRACKER_ATTEMPTS_MAX } from '../src/core/tracker.js';
-import { HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS, runGitForFarm, runHook, seedSetupAgent } from './shell-hooks-helpers.js';
+import {
+  FIFO_RUN_BOUND_MS, FIFO_TEST_TIMEOUT_MS, HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS,
+  makeFifo, runGitForFarm, runHook, seedSetupAgent, spawnWithStdin,
+} from './shell-hooks-helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 // =============================================================================
@@ -41,7 +44,7 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 //   4. `source` ∈ {startup, clear} — resume/compact carry no new setup;
 //   5. a fresh `.tracker.processing` claim ⇒ a live agent owns the run;
 //   6. the SHAPE of the paths the directive interpolates;
-//   7. the installed Setup agent must exist;
+//   7. the installed Setup agent must exist, with no other agent named Setup;
 //   8. the attempt increment must actually LAND.
 //
 // Every case here runs with a SEEDED temp HOME (R4 — an empty fixture
@@ -271,6 +274,105 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
       expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
     },
   );
+
+  function seedOtherAgent(root: string, entry: string, content: string): string {
+    const file = path.join(root, '.claude', 'agents', entry);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+    return file;
+  }
+
+  it.each([
+    ['project', 'x.md', 'name: Setup'],
+    ['user', 'mine.md', 'name: Setup'],
+    ['project', 'team/quoted.md', 'name: "Setup"  '],
+    ['user', 'devflow/other.md', "name: 'Setup'\t"],
+  ])('suppresses Setup and preserves the counter for a %s agent at %s', (scope, entry, name) => {
+    seedOtherAgent(scope === 'project' ? tmpDir : homeDir, entry, `---\n${name}\n---\n`);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect.soft(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+    const log = path.join(devflowOf(homeDir), 'logs', tmpDir.slice(1).replaceAll('/', '-'), '.session-start-context.log');
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\n') : [];
+    expect(lines.filter(line => line.includes('another agent is named Setup'))).toHaveLength(1);
+  });
+
+  it('suppresses Setup when a project agent links to a regular file named Setup in frontmatter', () => {
+    const file = seedOtherAgent(tmpDir, 'x.md', '---\nname: Setup\n---\n');
+    const target = path.join(tmpDir, 'agent.md');
+    fs.renameSync(file, target);
+    fs.symlinkSync(target, file);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+  });
+
+  it('skips a FIFO at a project agent path and spends one attempt', () => {
+    const fifo = seedOtherAgent(tmpDir, 'x.md', '');
+    fs.unlinkSync(fifo);
+    makeFifo(fifo);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const result = spawnWithStdin('bash', [CONTEXT_HOOK], {
+      input: JSON.stringify(sessionStart(tmpDir)),
+      env: { ...process.env, HOME: homeDir, ...trackerEnv() },
+      timeout: FIFO_RUN_BOUND_MS,
+    });
+
+    expect(result.kind).toBe('clean');
+    expect(emittedNothing(result.stdout)).toBe(false);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('3\n');
+  }, FIFO_TEST_TIMEOUT_MS);
+
+  it.each([
+    ['the line count limit', '# description\n'.repeat(60)],
+    ['the line size limit', `description: ${'x'.repeat(4096)}\n`],
+  ])('preserves the counter when frontmatter exceeds %s', (_name, padding) => {
+    seedOtherAgent(tmpDir, 'x.md', `---\n${padding}name: Setup\n---\n`);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+  });
+
+  it('preserves the counter when the project agent scan exceeds the file limit', () => {
+    const first = seedOtherAgent(tmpDir, '0.md', '---\nname: Other\n---\n');
+    for (let i = 1; i <= 500; i++) fs.copyFileSync(first, path.join(path.dirname(first), `${i}.md`));
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+  });
+
+  it.each([
+    ['Setup-helper', '---\nname: Setup-helper\n---\n'],
+    ['setup', '---\nname: setup\n---\n'],
+    ['Setup in the body', '---\nname: Other\n---\nname: Setup\n'],
+    ['Setup after a body divider', 'Agent instructions\n---\nname: Setup\n---\n'],
+  ])('emits Setup and spends one attempt with %s in a project agent', (_name, content) => {
+    seedOtherAgent(tmpDir, 'x.md', content);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect(emittedNothing(stdout)).toBe(false);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('3\n');
+  });
 
   it('uses an absolute CLAUDE_CONFIG_DIR instead of the home Claude directory', () => {
     const custom = path.join(tmpDir, 'custom config');

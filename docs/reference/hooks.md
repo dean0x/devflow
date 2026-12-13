@@ -52,6 +52,7 @@ Section 3 of `session-start-context` can start Setup during `startup` or `clear`
 If the provider has a conventions file, the hook does not start Setup.
 Before the hook spends an attempt, it checks for `agents/devflow/setup.md` in the Claude Code configuration directory.
 The hook uses an absolute `$CLAUDE_CONFIG_DIR` if set, or `~/.claude` otherwise.
+If another project or user agent has the name `Setup`, the hook does not start Setup or spend an attempt.
 The directive names no model. Setup uses the model and effort in its installed frontmatter.
 
 ## Working Memory
