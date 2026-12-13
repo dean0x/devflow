@@ -6,7 +6,7 @@ category: architecture
 directories:
   - src/assets/agents/curate.md
   - src/assets/skills/agent-references/references/curate
-  - src/assets/agents/tracker.md
+  - src/assets/agents/setup.md
   - src/assets/scripts/hooks/session-start-context
   - src/cli/commands/curation.ts
   - src/core/curation-store.ts
@@ -103,7 +103,7 @@ The hook assembles `additionalContext` from numbered sections. Section 1 (the de
   - The machine provider comes from the `.tracker.enabled` sentinel (provider name on one line, read with `read`, zero forks), overridden by committed `project.json` or narrowed by personal `config.json` only when a bounded read shows a `"tracker"` key (one fork of `resolve-settings.cjs`; a git-tracked `config.json` is ignored, D-PERSONAL-UNTRACKED). Then a POSITIVE `jira|linear` allowlist (never `!= github`) and a skip when `~/.devflow/tracker/$P.md` exists.
   - `tracker_gates_open()` runs cheapest first: attempt cap, git marker, `source` in {startup, clear}, claim freshness, path shape, and the counter increment must land. GitHub and a learned provider fork nothing.
   - `.tracker.{provider}.attempts` is one decimal-integer line (absent, malformed or zero-padded counts as 0 and is self-healed; an over-long digit run counts as `TRACKER_ATTEMPTS_MAX`); the hook increments on emission, the agent deletes it only on a successful write and the claim file last. The section is capped at `TRACKER_SECTION_MAX_CHARS` (the numeric-floors ceiling `tracker-section-max-chars`).
-  - The Tracker agent (`tracker.md`, `model: sonnet`) has the same claim and heartbeat shape with its own `TRACKER_PROCESSING_STALE_SECS` bound; provider selection and schema belong to the `tracker-feature` KB.
+  - The Setup agent (`setup.md`) has the same claim and heartbeat shape with its own `TRACKER_PROCESSING_STALE_SECS` bound; provider selection and schema belong to the `tracker-feature` KB.
 - **Section 4** (D-LEGACY-LOCAL-NOTICE): one line asking the user, once, to run `devflow uninstall --scope local` when `<root>/.claude/settings.json` registers a devflow hook (a command ending in `/scripts/hooks/run-hook <marker>`).
 - **Sections 5 and 6** have nothing to do with curation and add no exit path. Section 5 (D-COMPACT-RESUME-DIRECTIVE): on a positive `compact` case of the SessionStart `source` (read with `cwd` in one `json_extract_cwd_field` subprocess), one fixed single-quoted line, capped by the numeric-floors ceiling `compact-directive-max-chars`, is appended to the context, telling the model to re-read a running devflow command from the phase in progress. Section 6 (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): an audit of CLAUDE.md `@path` imports by `claude-md-audit.cjs`, reported in a top-level `systemMessage` that never enters the model's context, with a stamp at `~/.devflow/.claude-md-audit` that makes an unchanged start free of forks.
 
@@ -144,7 +144,7 @@ A thin router (status, list, show, configure, reset, clear, restore, enable, dis
 
 | File | Purpose |
 |------|---------|
-| `src/assets/agents/curate.md` · `tracker.md` | The two hook-spawned agents |
+| `src/assets/agents/curate.md` · `setup.md` | The two hook-spawned agents |
 | `src/assets/skills/agent-references/references/curate/maintain.md` | Part 2's ladder, the `claim-due` output format and the close-out batch; read by explicit path once `claim-due` hands out an entry (the skill's `SKILL.md` names the owner of each file) |
 | `src/assets/scripts/hooks/session-start-context` | Sections 1 to 6; Sections 2 to 6 are recorded here |
 | `src/cli/commands/curation.ts` | `devflow curation`; `--enable/--disable` converge the installed prompts through `applyCurationToggle` |
@@ -169,6 +169,6 @@ A thin router (status, list, show, configure, reset, clear, restore, enable, dis
 - `.devflow/features/curation-capture-system-store/KNOWLEDGE.md`: the ops the agent calls, the lock, `clearUnreferenced` and `resetCuration`, rendering.
 - `.devflow/features/curation-capture-system-delivery/KNOWLEDGE.md`: session-start Section 1, `DECISIONS_CONTEXT`, the curation variants and the converge that `--enable/--disable` runs.
 - `.devflow/features/curation-capture-system-links/KNOWLEDGE.md`: the symbolic-link rules behind `firstSymbolicLink`, `touchClaim`, `df_file_below` and `readBoundedLedger`.
-- `.devflow/features/tracker-feature/KNOWLEDGE.md`: provider selection, the Tracker agent's schema and the Git agent's reader side for Section 3.
+- `.devflow/features/tracker-feature/KNOWLEDGE.md`: provider selection, the Setup agent's schema and the Git agent's reader side for Section 3.
 - `.devflow/features/external-model-routing/KNOWLEDGE.md`: the `agents.*` entries in `agent-models.json` and the `devflow agents` writer the Curate mapping rides on.
 - `docs/reference/hooks.md`, `docs/cli-reference.md`: the Curation pipeline and the `devflow curation` flags.

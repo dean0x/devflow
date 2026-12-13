@@ -603,7 +603,7 @@ export interface VariantModule {
  *
  * `learn-conventions` holds that operation's bounded scan and its untrusted-string
  * discipline. It is GENERATED rather than hand-authored on purpose [DR-15]: the
- * Phase-3 Tracker agent NAMES this file instead of copying the block, so the
+ * Phase-3 Setup agent NAMES this file instead of copying the block, so the
  * bounded-scan literals and the post-composition verbatim-match check never exist
  * in a second, independently maintained copy outside the single-authority corpus.
  *

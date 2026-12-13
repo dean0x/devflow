@@ -1,7 +1,7 @@
 /**
  * Writer ↔ reader seam: the dedup ladder is ONE vocabulary with two ends.
  *
- * `## Dedup Strategy` in `~/.devflow/tracker.md` is written by the Tracker agent
+ * `## Dedup Strategy` in `~/.devflow/tracker.md` is written by the Setup agent
  * and read by the provider mechanics. The two ends never meet at runtime: the agent
  * writes the file on one machine-wide setup run, and the mechanics read it months
  * later inside a Git spawn. Nothing reconciles them, and the failure is silent —
@@ -152,7 +152,7 @@ export function collectContractCapabilities(source: string): string[] {
 }
 
 /**
- * Named collector: the tokens the Tracker agent's `## Dedup Strategy` row admits.
+ * Named collector: the tokens the Setup agent's `## Dedup Strategy` row admits.
  *
  * The schema table is the writer's closed set — the row that says what may be
  * written into the file at all — so it is the writer side of this seam. Backticked
@@ -186,7 +186,7 @@ export function collectWriterProbeFills(agent: string): string[] {
 
 describe('tracker dedup ladder seam: the writer records rungs the readers can act on', () => {
   const contract = readFileSync(MCP_MODULE, 'utf-8');
-  const agent = resolveAgentSource('tracker').content;
+  const agent = resolveAgentSource('setup').content;
   const rungs = collectLadderRungs(contract);
 
   it('the contract states the ladder (collector is live)', () => {
@@ -228,11 +228,11 @@ describe('tracker dedup ladder seam: the writer records rungs the readers can ac
     ).toBe(0);
   });
 
-  it('the Tracker agent states its closed set of rung tokens (collector is live)', () => {
+  it('the Setup agent states its closed set of rung tokens (collector is live)', () => {
     const enumTokens = collectWriterRungEnum(agent);
     expect(
       enumTokens,
-      `the Tracker agent's \`${SCHEMA_SECTION}\` schema row admits no backticked token — the ` +
+      `the Setup agent's \`${SCHEMA_SECTION}\` schema row admits no backticked token — the ` +
         'writer half of this seam is missing, and the comparison below would pass over an empty set',
     ).not.toHaveLength(0);
 
@@ -253,7 +253,7 @@ describe('tracker dedup ladder seam: the writer records rungs the readers can ac
     const unstated = enumTokens.filter(token => !ladderTokens.includes(token));
     expect(
       unstated,
-      `the Tracker agent may record rung token(s) no provider's ladder states: ${unstated.join(', ')}. ` +
+      `the Setup agent may record rung token(s) no provider's ladder states: ${unstated.join(', ')}. ` +
         'A recorded rung is a hint that NARROWS the probe order (OD-11), so a token the reader ' +
         'cannot place narrows the probe toward a rung that was never probed — a wrong narrowing, ' +
         'not a refused one.',
@@ -262,7 +262,7 @@ describe('tracker dedup ladder seam: the writer records rungs the readers can ac
     const unrecordable = ladderTokens.filter(token => !enumTokens.includes(token));
     expect(
       unrecordable,
-      `the ladder has rung(s) the Tracker agent cannot record: ${unrecordable.join(', ')}. The rung ` +
+      `the ladder has rung(s) the Setup agent cannot record: ${unrecordable.join(', ')}. The rung ` +
         'the mechanics actually land on must be writable, or the hint is silent exactly where it ' +
         'would have helped.',
     ).toEqual([]);

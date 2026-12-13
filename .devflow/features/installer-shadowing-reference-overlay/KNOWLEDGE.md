@@ -91,7 +91,7 @@ A SUBTREE-GENERIC sweep: given a root and the manifest paths relative to it, it 
 ## Mode Normalisation and Rendering
 
 - `chmodRecursive` normalises the WHOLE `references/` tree to `0644` (`D-OVERLAY-MODE-SCOPE`), not only this run's files: `copyDirectory` preserves source modes, and a reference is read-only instruction text however it got there. Best effort: a filesystem that ignores mode bits must not fail the install. Bounded by `MAX_REFERENCE_SWEEP_DEPTH`; the overlay reports a breach through `warn()` rather than throwing. It is the ONE step reaching a file the overlay does not otherwise own, which is why the module's boundary reads "never REPLACE or DELETE" rather than "never touch": the settings.json ownership contract's corollary (a guard protects deletion, not overwrite) licenses normalising the mode of a hand-authored reference outside the manifest, never replacing or deleting one. The prune's manifest-driven scope is a separate design choice that contract does not govern.
-- The overlay's summary renderers live in `src/cli/commands/install-report.ts`, not `init.ts`: `SummaryLine`, `formatOverlaySummary`, `describeOverlayFailureState`, `formatTrackerAssetSummary` (provider, previous provider, installed/removed reference counts, Tracker agent state) and `formatSkillScopeSummary` (the removed-skill line and one dormant-shadow line per shadow). `formatSweepSummary` stays in `init.ts` and imports the type. `overlaidRefs` and `overlayFailures` exist because `formatOverlaySummary` renders them; a report field needs a render site.
+- The overlay's summary renderers live in `src/cli/commands/install-report.ts`, not `init.ts`: `SummaryLine`, `formatOverlaySummary`, `describeOverlayFailureState`, `formatTrackerAssetSummary` (provider, previous provider, installed/removed reference counts, Setup agent state) and `formatSkillScopeSummary` (the removed-skill line and one dormant-shadow line per shadow). `formatSweepSummary` stays in `init.ts` and imports the type. `overlaidRefs` and `overlayFailures` exist because `formatOverlaySummary` renders them; a report field needs a render site.
 
 ## Uninstall
 
@@ -128,7 +128,7 @@ Uninstall needs no reference-cleanup step: generated references live inside `~/.
 ## Related
 
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md` — hub: accessors, sweeps, `InstallReport`, the install conditions this overlay is exempt from
-- `.devflow/features/installer-shadowing-tracker-wiring/KNOWLEDGE.md` — the Tracker agent file and `devflow tracker --set`, which converge no reference
+- `.devflow/features/installer-shadowing-tracker-wiring/KNOWLEDGE.md` — the Setup agent file and `devflow tracker --set`, which converge no reference
 - `.devflow/features/tracker-references/KNOWLEDGE.md` — contract/mechanics split, MDS build side, byte budget, containment oracle, provider-resolution preamble
 - `.devflow/features/tracker-feature/KNOWLEDGE.md` — what a provider selection means at read time
 - `.devflow/features/compliance-feature/KNOWLEDGE.md` — the compliance switch that picks the manifest, the source root and the removal list

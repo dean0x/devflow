@@ -16,7 +16,7 @@
  * The roster is DERIVED from DEVFLOW_PLUGINS, never listed here, so a new agent
  * without a cap line fails the guard instead of slipping past a stale list.
  * Two agents are excluded, each by name and for a stated reason: `curate` and
- * `tracker` are spawned by the session-start hook and are never roster members of a
+ * `setup` are spawned by the session-start hook and are never roster members of a
  * command or workflow. `git` was a third until the Git agent split (#425) gave it
  * an `## Output` section that ends in a cap line and paid for it out of that
  * split's byte cut; its per-operation Output templates stay where they are.
@@ -39,7 +39,7 @@ import { DEVFLOW_PLUGINS } from '../../src/core/plugins.js'
 /** Agents outside the roster, with the reason each is out. */
 const EXCLUDED: Readonly<Record<string, string>> = {
   curate: 'hook-spawned by the session-start curation directive, never a roster member',
-  tracker: 'hook-spawned by the session-start tracker-setup directive, never a roster member',
+  setup: 'hook-spawned by the session-start tracker-setup directive, never a roster member',
 }
 
 /** The Output heading each agent uses when it is not `## Output`. */
@@ -166,8 +166,8 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
     expect(Object.keys(EXEMPT_MARKERS).sort(), 'every roster agent has an exempt-field record').toEqual([...roster].sort())
   })
 
-  it('excludes curate and tracker by name, each with a reason; git is on the roster', () => {
-    expect(Object.keys(EXCLUDED).sort()).toEqual(['curate', 'tracker'])
+  it('excludes curate and setup by name, each with a reason; git is on the roster', () => {
+    expect(Object.keys(EXCLUDED).sort()).toEqual(['curate', 'setup'])
     expect(roster, 'the Git agent split removed git\'s exclusion').toContain('git')
     for (const [name, reason] of Object.entries(EXCLUDED)) {
       expect(reason.length, `${name} needs a stated reason`).toBeGreaterThan(20)

@@ -6,7 +6,7 @@
  *
  *   - Knowledge never receives `FEATURE_KNOWLEDGE`; it refreshes `EXISTING_KB`, so it drops
  *     `apply-feature-knowledge` and its own body says to check a kept assertion against the code;
- *   - Tracker holds its input rules in its Core rules, so it drops `boundary-validation`;
+ *   - Setup holds its input rules in its Core rules, so it drops `boundary-validation`;
  *   - Synthesize reads no skill: the three review categories sit in its review mode as a table
  *     (`review-methodology` is gone), and its callers pass every output path (`docs-framework` is gone,
  *     with `/plan` and `/research` loading the skill on the main thread where they name a document);
@@ -24,7 +24,7 @@ import { parseFrontmatterSkills, readAgentReference, requireDistFile, requireDis
 /** Skills each agent no longer preloads, in unprefixed form. */
 const DROPPED: ReadonlyArray<readonly [string, string]> = [
   ['knowledge', 'apply-feature-knowledge'],
-  ['tracker', 'boundary-validation'],
+  ['setup', 'boundary-validation'],
   ['synthesize', 'review-methodology'],
   ['synthesize', 'docs-framework'],
   ['triage', 'security'],
@@ -33,7 +33,7 @@ const DROPPED: ReadonlyArray<readonly [string, string]> = [
 /** The preloads each of the four agents keeps after the cleanup, in file order. */
 const KEPT: Readonly<Record<string, readonly string[]>> = {
   knowledge: ['feature-knowledge', 'apply-decisions', 'worktree-support'],
-  tracker: ['git'],
+  setup: ['git'],
   synthesize: ['worktree-support'],
   triage: ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
 }

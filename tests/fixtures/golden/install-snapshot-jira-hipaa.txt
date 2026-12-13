@@ -32,10 +32,10 @@ d .claude/agents/devflow/
 - .claude/agents/devflow/refactor.md
 - .claude/agents/devflow/research.md
 - .claude/agents/devflow/review.md
+- .claude/agents/devflow/setup.md
 - .claude/agents/devflow/skim.md
 - .claude/agents/devflow/synthesize.md
 - .claude/agents/devflow/test.md
-- .claude/agents/devflow/tracker.md
 - .claude/agents/devflow/triage.md
 - .claude/agents/devflow/validate.md
 d .claude/commands/

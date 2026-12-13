@@ -302,8 +302,8 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
   // -------------------------------------------------------------------------
   {
     literal: '[DR-02]',
-    removedFrom: 'src/assets/agents/tracker.md (`## Finishing` step 1)',
-    scope: ['src/assets/agents/tracker.md'],
+    removedFrom: 'src/assets/agents/setup.md (`## Finishing` step 1)',
+    scope: ['src/assets/agents/setup.md'],
     justification:
       'The prompt told the model that the session-start gate spends the attempt, and then cited ' +
       'the decision record that says so. The claim is what the agent acts on and it is stated in ' +

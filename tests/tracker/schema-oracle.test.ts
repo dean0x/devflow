@@ -93,7 +93,7 @@ describe('the §14.3 heading oracle cannot silently shrink', () => {
 
   it('a SYNCHRONIZED rename is a declared NON-GOAL, and the probe records it as one', () => {
     // What a clean result does NOT cover, proven rather than asserted in prose.
-    // A heading renamed here AND in the Tracker agent's template AND in the
+    // A heading renamed here AND in the Setup agent's template AND in the
     // Git-agent's reader block is well formed, so this collector is silent. Nothing
     // committed can arbitrate it: §14.3 lives under `.devflow/docs/design/`, which is
     // gitignored, so there is no fourth artifact to compare against.

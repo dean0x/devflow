@@ -18,7 +18,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { installViaFileCopy, type Spinner } from '../../src/targets/claude-code/installer.js';
+import { installViaFileCopy, type FileCopyOptions, type Spinner } from '../../src/targets/claude-code/installer.js';
 import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { testBackups } from '../helpers.js';
 import {
@@ -67,6 +67,7 @@ async function run(opts: {
   plugins: PluginDefinition[];
   effectivePlugins?: PluginDefinition[];
   isPartialInstall: boolean;
+  versionCheck?: FileCopyOptions['versionCheck'];
 }) {
   const effective = opts.effectivePlugins ?? opts.plugins;
   return installViaFileCopy({
@@ -78,6 +79,7 @@ async function run(opts: {
     skillsMap: buildScopedSkillsMap(effective),
     agentsMap: new Map(),
     isPartialInstall: opts.isPartialInstall,
+    versionCheck: opts.versionCheck,
     spinner: noopSpinner,
     warn: (msg) => { warnings.push(msg); },
     backups: await testBackups(claudeDir, { claudeDir, devflowDir }),
@@ -98,6 +100,32 @@ afterEach(async () => {
 // ---------------------------------------------------------------------------
 // What lands
 // ---------------------------------------------------------------------------
+
+describe('partial command copy', () => {
+  it.each([
+    { installedVersion: '2.0.0', runningVersion: '2.0.0', matches: true },
+    { installedVersion: '1.0.0', runningVersion: '2.0.0', matches: false },
+    { installedVersion: '1.0.0', runningVersion: '2.0.0', matches: true },
+    { installedVersion: '2.0.0', runningVersion: '2.0.0', matches: false },
+  ])('copies other commands based on matches=$matches ($installedVersion to $runningVersion)', async versionCheck => {
+    const installed = plugin('devflow-self-review');
+    await run({ plugins: [installed], isPartialInstall: false });
+    const target = path.join(claudeDir, 'commands', 'devflow', 'self-review.md');
+    const shipped = await fs.readFile(target, 'utf-8');
+    const stale = `${shipped}\n<!-- prior content -->\n`;
+    await fs.writeFile(target, stale);
+    const selected = plugin('devflow-typescript');
+
+    await run({
+      plugins: [selected],
+      effectivePlugins: [installed, selected],
+      isPartialInstall: true,
+      versionCheck,
+    });
+
+    expect(await fs.readFile(target, 'utf-8')).toBe(versionCheck.matches ? stale : shipped);
+  });
+});
 
 describe('install set: a selection installs its closure and nothing else', () => {
   it('a full install lands exactly skillsOf(selected), prefixed', async () => {
@@ -502,7 +530,7 @@ describe('formatTrackerAssetSummary', () => {
     });
     expect(moved).toHaveLength(2);
     expect(moved[1].message).toContain('+32 reference(s)');
-    expect(moved[1].message).toContain('tracker agent installed');
+    expect(moved[1].message).toContain('Setup agent installed');
   });
 
   it('names no agent movement on a provider change — the agent is installed on every machine', () => {
@@ -601,11 +629,11 @@ describe('a full re-init leaves the overlay-owned reference tree for the overlay
 });
 
 // ---------------------------------------------------------------------------
-// Who owns agents/devflow/tracker.md
+// Who owns agents/devflow/setup.md
 // ---------------------------------------------------------------------------
 
 /**
- * The Tracker agent is `convergeTrackerArtifacts`'s file, not the agent loop's.
+ * The Setup agent is `convergeTrackerArtifacts`'s file, not the agent loop's.
  *
  * The agent stays DECLARED in `devflow-core-skills.agents` — the roster floor and the
  * reverse-spawn guards both key on the registry — and exactly one owner writes it
@@ -616,18 +644,18 @@ describe('a full re-init leaves the overlay-owned reference tree for the overlay
  * The arms below pin the split from the loop's side. The converge side is
  * tests/tracker-install.test.ts.
  */
-describe('the agent copy loop leaves the Tracker agent to convergeTrackerArtifacts', () => {
+describe('the agent copy loop leaves the Setup agent to convergeTrackerArtifacts', () => {
   const everyPlugin = (): PluginDefinition[] => [...DEVFLOW_PLUGINS];
-  const trackerAgentFile = (): string => path.join(claudeDir, 'agents', 'devflow', 'tracker.md');
+  const setupAgentFile = (): string => path.join(claudeDir, 'agents', 'devflow', 'setup.md');
 
   async function installedAgents(): Promise<string[]> {
     try { return (await fs.readdir(path.join(claudeDir, 'agents', 'devflow'))).sort(); }
     catch { return []; }
   }
 
-  /** Every declared agent but the Tracker agent, as installed filenames. */
+  /** Every declared agent but the Setup agent, as installed filenames. */
   const everyOtherAgent = (): string[] =>
-    getAllAgentNames().filter(name => name !== 'tracker').map(name => `${name}.md`).sort();
+    getAllAgentNames().filter(name => name !== 'setup').map(name => `${name}.md`).sort();
 
   async function installAll() {
     return installViaFileCopy({
@@ -645,11 +673,11 @@ describe('the agent copy loop leaves the Tracker agent to convergeTrackerArtifac
     });
   }
 
-  it('writes every other agent and never the Tracker agent — converge owns it', async () => {
+  it('writes every other agent and never the Setup agent — converge owns it', async () => {
     await installAll();
 
     expect(
-      await exists(trackerAgentFile()),
+      await exists(setupAgentFile()),
       'the loop copies every agent but the one convergeTrackerArtifacts owns',
     ).toBe(false);
     expect(
@@ -660,7 +688,7 @@ describe('the agent copy loop leaves the Tracker agent to convergeTrackerArtifac
 
   it('converge is what puts the agent there', async () => {
     await installAll();
-    expect(await exists(trackerAgentFile())).toBe(false);
+    expect(await exists(setupAgentFile())).toBe(false);
 
     const result = await convergeTrackerArtifacts({
       claudeDir,
@@ -668,23 +696,23 @@ describe('the agent copy loop leaves the Tracker agent to convergeTrackerArtifac
     });
 
     expect(result.agent, 'a fresh install has an agent to announce').toBe('installed');
-    expect(await exists(trackerAgentFile())).toBe(true);
+    expect(await exists(setupAgentFile())).toBe(true);
   });
 
-  it('a re-install leaves a converged Tracker agent standing for converge to compare', async () => {
+  it('a re-install leaves a converged Setup agent standing for converge to compare', async () => {
     await installAll();
     await convergeTrackerArtifacts({ claudeDir, warn: () => {} });
-    const converged = await fs.readFile(trackerAgentFile(), 'utf-8');
+    const converged = await fs.readFile(setupAgentFile(), 'utf-8');
 
     await installAll();
 
     // Both halves of the carve-out, and the reason for it: converge reports
     // `unchanged` only if there is still an installed copy to compare against.
     expect(
-      await exists(trackerAgentFile()),
+      await exists(setupAgentFile()),
       'the pre-clean empties the directory AROUND it and the sweep keys on the full registry',
     ).toBe(true);
-    expect(await fs.readFile(trackerAgentFile(), 'utf-8')).toBe(converged);
+    expect(await fs.readFile(setupAgentFile(), 'utf-8')).toBe(converged);
 
     const second = await convergeTrackerArtifacts({ claudeDir, warn: () => {} });
     expect(second.agent, 'a steady-state re-init has nothing to announce').toBe('unchanged');
@@ -699,6 +727,6 @@ describe('the agent copy loop leaves the Tracker agent to convergeTrackerArtifac
     await installAll();
 
     await expect(fs.access(stray)).rejects.toThrow();
-    expect(await exists(trackerAgentFile())).toBe(true);
+    expect(await exists(setupAgentFile())).toBe(true);
   });
 });

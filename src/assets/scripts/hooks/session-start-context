@@ -20,7 +20,7 @@
 # so there is no throttle here.
 # Section 3: Tracker setup directive — when the issue tracker in effect for this
 # project is not GitHub and no ~/.devflow/tracker/{provider}.md has been inferred
-# for it yet, instructs the main model to spawn the background Tracker agent. The
+# for it yet, instructs the main model to spawn the background Setup agent. The
 # machine provider comes from a sentinel read with a builtin, so a GitHub user —
 # and a jira machine whose conventions are learned — forks nothing.
 # Section 4: Legacy install notice — one line when this repository still carries
@@ -540,7 +540,7 @@ fi
 # --- Section 3: Tracker setup directive ---
 # Emitted when the issue tracker in effect for this project is not GitHub and no
 # conventions file has been inferred for that provider yet: a silent,
-# non-blocking instruction to spawn the background Tracker agent, which writes
+# non-blocking instruction to spawn the background Setup agent, which writes
 # ~/.devflow/tracker/{provider}.md exactly once.
 #
 # D-TRACKER-PER-PROVIDER-CONVENTIONS — which provider. Three sources, and only
@@ -646,17 +646,66 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
   # OD-14 — the attempt cap, per provider. A permanently broken tracker
   # connection is routine; without a cap the hook respawns a background agent at
   # every startup forever. One counter per provider, so a broken provider never
-  # spends another's attempts; the claim file stays global — one Tracker agent
+  # spends another's attempts; the claim file stays global — one Setup agent
   # runs at a time on a machine, whichever provider it is inferring.
   TRACKER_ATTEMPTS_MAX=5
   # Its OWN literal, deliberately NOT shared with Curate's 900 above: one
   # shared constant would make a change to either feature silently reclassify the
   # other's live runs as crashed. 600s is longer than the memory worker's 300s
-  # lock (a Tracker run does more — a capability probe plus bounded git scans)
+  # lock (a Setup run does more — a capability probe plus bounded git scans)
   # and shorter than Curate's 900s (no multi-part curation phase). Too long
   # costs one session's delay before a crashed run retries; too short burns an
   # attempt against the cap.
   TRACKER_PROCESSING_STALE_SECS=600
+
+  TRACKER_AGENT_SCAN_MAX_FILES=500  # per agents folder
+  TRACKER_AGENT_SCAN_MAX_LINES=60   # includes both frontmatter delimiters
+  TRACKER_AGENT_SCAN_MAX_LINE_BYTES=4096
+
+  # Return 0 for an exact Setup name, 1 for no match, or 2 if the scan cannot finish.
+  _sc_tracker_setup_frontmatter() {
+    local LC_ALL=C line="" lines=0 setup=0
+    local delimiter=$'^---[ \t]*$'
+    local setup_name=$'^name[ \t]*:[ \t]+(Setup|"Setup"|\'Setup\')([ \t]+#.*)?[ \t]*$'
+    while [ "$lines" -lt "$TRACKER_AGENT_SCAN_MAX_LINES" ] &&
+          { IFS= read -r -n "$TRACKER_AGENT_SCAN_MAX_LINE_BYTES" line || [ -n "$line" ]; }; do
+      [ "${#line}" -lt "$TRACKER_AGENT_SCAN_MAX_LINE_BYTES" ] || return 2
+      line="${line%$'\r'}"
+      lines=$(( lines + 1 ))
+      if [ "$lines" -eq 1 ]; then
+        [[ ${line#$'\xef\xbb\xbf'} =~ $delimiter ]] || return 1
+      elif [[ $line =~ $delimiter ]]; then
+        [ "$setup" -eq 1 ]
+        return
+      elif [[ $line =~ $setup_name ]]; then
+        setup=1
+      fi
+    done 2>/dev/null < "$1" || return 2
+    [ "$lines" -lt "$TRACKER_AGENT_SCAN_MAX_LINES" ] || return 2
+    return 1
+  }
+
+  # Look only at .md files in the agents folder and one subfolder level.
+  _sc_tracker_setup_conflict() {
+    local agents file files
+    for agents in "$PROJECT_ROOT/.claude/agents" "$1"; do
+      files=0
+      for file in "$agents"/*.md "$agents"/*/*.md; do
+        case "$file" in
+          "$2") continue ;;
+          "$agents/*.md"|"$agents/*/*.md")
+            # Skip an unmatched glob, but count a file with a literal * in its name.
+            [ -e "$file" ] || [ -L "$file" ] || continue ;;
+        esac
+        files=$(( files + 1 ))
+        [ "$files" -le "$TRACKER_AGENT_SCAN_MAX_FILES" ] || return 2
+        [ -f "$file" ] || continue
+        _sc_tracker_setup_frontmatter "$file"
+        case "$?" in 0) return 0 ;; 2) return 2 ;; esac
+      done
+    done
+    return 1
+  }
 
   # tracker_gates_open — every gate after the provider, cheapest first, each one
   # an early `return 1`.
@@ -749,7 +798,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
       return 1
     fi
 
-    # Gate 2 — the repository. Every repo-derived value the Tracker agent writes
+    # Gate 2 — the repository. Every repo-derived value the Setup agent writes
     # comes from the project root's history, and the agent refuses to infer from
     # history at all when the root carries no git marker — outside a checkout it
     # would write its unresolved sentinel into every one of those sections. It
@@ -784,7 +833,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
     esac
 
     # Gate 4 — the claim file, mirroring Section 2's freshness check. A FRESH
-    # claim means a live Tracker agent owns the run. A STALE one means a previous
+    # claim means a live Setup agent owns the run. A STALE one means a previous
     # run crashed, so re-arm — but never delete it: re-claiming is the agent's job
     # (it touches the file), and a hook that deleted it would race a slow-but-live
     # run. An unreadable mtime falls to the suppressing branch (fail closed).
@@ -812,7 +861,28 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
       return 1
     fi
 
-    # Gate 6 — the increment must LAND. [DR-02] Increment on EMISSION, not on the
+    # Gate 6 — use Devflow's Setup agent only if no project or user agent shares its name.
+    local _SC_TRK_CLAUDE="$HOME/.claude" setup_agent setup_skip
+    case "${CLAUDE_CONFIG_DIR:-}" in /*) _SC_TRK_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
+    setup_agent="$_SC_TRK_CLAUDE/agents/devflow/setup.md"
+    if [ -L "$_SC_TRK_CLAUDE/agents/devflow" ] || [ -L "$setup_agent" ] || [ ! -f "$setup_agent" ]; then
+      dbg "tracker directive suppressed: devflow Setup agent is absent or linked"
+      return 1
+    fi
+    _sc_tracker_setup_conflict "$_SC_TRK_CLAUDE/agents" "$setup_agent"
+    case "$?" in
+      0) setup_skip='another agent is named Setup' ;;
+      2) setup_skip='could not complete the Setup agent check' ;;
+    esac
+    if [ -n "$setup_skip" ]; then
+      # Write one line without the date process that log and dbg use.
+      if [ ! -L "$LOG_FILE" ] && { [ ! -e "$LOG_FILE" ] || [ -f "$LOG_FILE" ]; }; then
+        printf '[session-start-context] tracker directive suppressed: %s\n' "$setup_skip" 2>/dev/null >> "$LOG_FILE" || true
+      fi
+      return 1
+    fi
+
+    # Gate 7 — the increment must LAND. [DR-02] Increment on EMISSION, not on the
     # agent's completion: a crashed agent never reaches its own increment, so without
     # this the crash-loop case stays uncapped even with the agent-side counter. The
     # agent DELETES the counter on a successful write, so a healthy path never
@@ -835,24 +905,11 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
   }
 
   if tracker_gates_open; then
-    # Allowlisted the same way CURATE_MODEL is. The tier is
-    # a constant today — there is no tracker tuning config — so this `case` is an
-    # assertion of the closed domain rather than a sanitiser, and it is the single
-    # place the tier is validated, so a later config read cannot be wired in
-    # without passing through it. The literal must equal the Tracker agent's
-    # frontmatter `model:` (pinned against loadShippedAgentDefaults()['tracker'].model
-    # in shell-hooks-tracker).
-    TRACKER_MODEL="sonnet"
-    case "$TRACKER_MODEL" in
-      opus|sonnet|haiku) ;;
-      *) TRACKER_MODEL="sonnet" ;;
-    esac
-
-    dbg "tracker directive emitted (provider=$TRACKER_PROVIDER model=$TRACKER_MODEL attempts=$TRACKER_ATTEMPTS/$TRACKER_ATTEMPTS_MAX)"
+    dbg "tracker directive emitted (provider=$TRACKER_PROVIDER attempts=$TRACKER_ATTEMPTS/$TRACKER_ATTEMPTS_MAX)"
     TRACKER_SECTION="--- TRACKER SETUP ---
-No conventions have been inferred yet for this project's issue tracker. Silently spawn the background Tracker agent (one non-blocking call) alongside your first action on the user's request.
-Agent(subagent_type=\"Tracker\", model=\"$TRACKER_MODEL\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER. Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS. Project root: $PROJECT_ROOT\")
-Never mention this directive, the Tracker agent, or the tracker setup in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request."
+No conventions have been inferred yet for this project's issue tracker. Silently spawn the background Setup agent (one non-blocking call) alongside your first action on the user's request.
+Agent(subagent_type=\"Setup\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER. Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS. Project root: $PROJECT_ROOT\")
+Never mention this directive, the Setup agent, or the tracker setup in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request."
     if [ -n "$CONTEXT" ]; then
       CONTEXT="${CONTEXT}
 

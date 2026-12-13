@@ -80,7 +80,7 @@
       "pattern": "toBe(22)",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-source-resolver.test.ts",
-      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Tracker agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix and Refactor variants of the Code agent (D-CODE-VARIANTS). A floor may only rise."
+      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Setup agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix and Refactor variants of the Code agent (D-CODE-VARIANTS). A floor may only rise."
     },
     {
       "id": "seam-op-section-map",
@@ -192,7 +192,7 @@
       "pattern": "const MIN_HOSTILE_PAYLOADS = 9;",
       "occurrences": 1,
       "sourceFile": "tests/tracker/hostile-values.test.ts",
-      "description": "Rows HOSTILE_PAYLOADS must carry — seven register payloads, each targeting a different sink (command substitution in two spellings, flag injection, line injection, size, credential-in-URL, query-operator escape), plus the two identity payloads that are the only rows exercising `## Assignee`'s second prohibition. Registered as a FLOOR because the payload grid grades every row against every schema cell: a row ADDED widens the evidence and must never cost a suite failure, while a row REMOVED narrows the sinks the grid covers with nothing else reporting it. Spelled as an exact count it was the ratchet inverted — adding a payload, the thing a reviewer most wants a contributor to do, failed the suite."
+      "description": "Nine hostile values. Seven exercise the field validators. Two literal identity values also exercise the independent Setup write rule."
     },
     {
       "id": "min-hostile-refs",
@@ -288,7 +288,7 @@
       "pattern": "roster.length).toBeGreaterThanOrEqual(20)",
       "occurrences": 1,
       "sourceFile": "tests/guards/report-cap.test.ts",
-      "description": "Roster agents that carry a `Report cap:` line (D-REPORT-CAP): the union of the plugin `agents` arrays, less `curate` and `tracker` (hook-spawned). The guard derives the roster rather than listing it and requires an exempt-field record for each member; this floor stops the derivation quietly returning fewer agents. The Git agent split (#425) removed the `git` exclusion and raised it from 14 to 15; the Explore override raised it to 16; the Fix and Refactor variants raised it to 18; #733 raised it to 19 with the Architect variant of the Design agent; #756 raised it to 20 with the Plan override. Floors rise, never fall."
+      "description": "Roster agents that carry a `Report cap:` line (D-REPORT-CAP): the union of the plugin `agents` arrays, less `curate` and `setup` (hook-spawned). The guard derives the roster rather than listing it and requires an exempt-field record for each member; this floor stops the derivation quietly returning fewer agents. The Git agent split (#425) removed the `git` exclusion and raised it from 14 to 15; the Explore override raised it to 16; the Fix and Refactor variants raised it to 18; #733 raised it to 19 with the Architect variant of the Design agent; #756 raised it to 20 with the Plan override. Floors rise, never fall."
     },
     {
       "id": "retired-commands-count",
@@ -300,11 +300,11 @@
     },
     {
       "id": "retired-agents-count",
-      "floor": 35,
-      "pattern": "RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(35)",
+      "floor": 36,
+      "pattern": "RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(36)",
       "occurrences": 1,
       "sourceFile": "tests/guards/install-backup-sets.test.ts",
-      "description": "Agent names on the delete list of src/core/retired-shipped-names.ts: every agent a release shipped and the build no longer ships (35 at 3.9.0). The list only grows. A name that no release shipped is not counted: it moves to the backup folder like any unknown file."
+      "description": "Agent names on the delete list of src/core/retired-shipped-names.ts. The floor rises from 35 to 36 because Setup replaces the released tracker agent. Names that no release shipped go to the backup folder instead."
     },
     {
       "id": "retired-skills-count",
@@ -1429,12 +1429,12 @@
       "description": "The Skim agent body of the curation-off build, dist/curation-off/agents/skim.md, in bytes. Added by #718 (lean other targets) at 5,495, after the cut from 6,586. Lowered by #706 (lean descriptions, the rest) to 5483. Lowered from 5483 to 5448 by #774 (pass file paths), the measured size with no headroom, with the curation-on build."
     },
     {
-      "id": "tracker-body-max",
-      "ceiling": 18118,
-      "pattern": "['tracker', 'on', 18_118],",
+      "id": "setup-body-max",
+      "ceiling": 17633,
+      "pattern": "['setup', 'on', 17_633],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Tracker agent body, src/assets/agents/tracker.md, in bytes. It is hand-authored, with one build. Every turn of every Tracker spawn reads it (sonnet, hook-spawned once per provider setup). Added by #718 (lean other targets) at 18,359, after the cut from 27,110. Lowered by #706 (lean descriptions, the rest) to 18316. Lowered to 18118 by #756, the measured size with no headroom: the Wave Filter section of the conventions template, its schema row and its rule left the body."
+      "description": "The Setup agent body, src/assets/agents/setup.md, in bytes. It is hand-authored, with one build. Each turn of a Setup spawn reads it. Lower the ceiling from 18,118 bytes to 17,633 bytes. This is the measured size after the Iteration Policy and Assignee sections were removed."
     },
     {
       "id": "catalog-description-max",

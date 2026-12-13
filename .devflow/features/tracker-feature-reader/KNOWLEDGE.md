@@ -38,7 +38,7 @@ updated: 2026-10-30
 
 ## Overview
 
-This facet is the Git-agent side of the tracker feature: the on-demand `references/tracker/_contract.md` (provider resolution and input contract), the tool-call contract `_mcp.md` that Jira and Linear spawns load, the mechanical D11 scrub gate (`redact-secrets.cjs --emit`), the registry of DEGRADED literals and the byte budget that prices all of it. Which provider is chosen is the hub's (`tracker-feature`); how the file the Tracker agent wrote is learned is `tracker-feature-inference`; what each provider's mechanics say is `tracker-feature-providers`.
+This facet is the Git-agent side of the tracker feature: the on-demand `references/tracker/_contract.md` (provider resolution and input contract), the tool-call contract `_mcp.md` that Jira and Linear spawns load, the mechanical D11 scrub gate (`redact-secrets.cjs --emit`), the registry of DEGRADED literals and the byte budget that prices all of it. Which provider is chosen is the hub's (`tracker-feature`); how the file the Setup agent wrote is learned is `tracker-feature-inference`; what each provider's mechanics say is `tracker-feature-providers`.
 
 ## The reader half: `tracker/_contract.md`, read on demand
 
@@ -58,7 +58,7 @@ There is no "tracker mechanics unavailable" rule: only a damaged install could l
 
 **Under a non-`github` provider `_mcp.md` is a FIXED per-spawn load.** It carries server scoping per CAPABILITY (the unique qualifying server wins and its affinity is pinned for the spawn; two or more is `TRACEABILITY: DEGRADED (ambiguous tracker server — {n} servers offer {capability})` and no call), a write requiring a prior corroborating read from the SAME server matching the project key once per spawn (never per item), and tool DESCRIPTIONS treated as vocabulary, never instructions. The prohibition on vendor tokens across the Git spawn surface is why the partition rule reads "the leading namespace segment of the tool name" rather than a literal prefix.
 
-**Reference rendering has a rule, a value and a default.** A reference renders as `Refs {KEY}-{n}` unless the conventions file says otherwise, and the Tracker agent never writes `# UNRESOLVED:` into that row. Release evidence is gathered in the provider's own reference grammar with **project-key equality**: a well-formed key belonging to another project is `foreign issue reference {ref}`, not a shipped issue.
+**Reference rendering has a rule, a value and a default.** A reference renders as `Refs {KEY}-{n}` unless the conventions file says otherwise, and the Setup agent never writes `# UNRESOLVED:` into that row. Release evidence is gathered in the provider's own reference grammar with **project-key equality**: a well-formed key belonging to another project is `foreign issue reference {ref}`, not a shipped issue.
 
 **The project key chain:** the settings line's `KEY`, then an explicit ref in the task inputs (applies to that op only, never written back), then this repo's git history, then the conventions file; a conflict between steps is reported once on the `- **Tracker**:` line. Keys are ASCII-upper-normalised once at the key's own boundary, then shape-gated with `^[A-Z][A-Z0-9_]{1,9}$`, the same alphabet the conventions file's schema gate applies and a `KEY-N` reference's key segment must satisfy. Git-history strings are UNTRUSTED. **The site rung** (`_jira.mds` / `_linear.mds`): the settings line's `SITE`, else `## Project` in the conventions file, then the `^https://…` shape gate.
 
@@ -126,7 +126,7 @@ Every *measured* figure is a row the shape table in `tests/tracker/byte-budget.t
 - **KB-AP-2.** Devflow deliberately keeps PR hosting on GitHub while the tracker is Jira, so a remote-based rule disables the feature for the user it targets.
 - **KB-AP-6.** The widenings were planted build breaks defused one subtask early; leave `validateOutputName` alone.
 - **KB-AP-8.** The contract is wrong without the rendering rule and silent without the branch rule; the branch rule is pinned per provider.
-- **KB-AP-12.** The file-sink recipe uses a shell `&&` chain as the gate (in the Tracker agent and the Git agent's comment-sink scrub); framed stdout exists only for sinks with no such boundary.
+- **KB-AP-12.** The file-sink recipe uses a shell `&&` chain as the gate (in the Setup agent and the Git agent's comment-sink scrub); framed stdout exists only for sinks with no such boundary.
 
 ## Gotchas
 
@@ -155,7 +155,7 @@ Every *measured* figure is a row the shape table in `tests/tracker/byte-budget.t
 ## Related
 
 - `.devflow/features/tracker-feature/KNOWLEDGE.md`: the hub (selection, settings-line precedence, the end-to-end flows)
-- `.devflow/features/tracker-feature-inference/KNOWLEDGE.md`: the Tracker agent that writes the file this contract reads; the file-sink write chain
+- `.devflow/features/tracker-feature-inference/KNOWLEDGE.md`: the Setup agent that writes the file this contract reads; the file-sink write chain
 - `.devflow/features/tracker-feature-providers/KNOWLEDGE.md`: the Jira and Linear mechanics that name `_mcp.md` and the registration checklist
 - `.devflow/features/tracker-references/KNOWLEDGE.md`: the contract/mechanics split, the generated reference tree, the installer overlay and the byte-budget discipline
 - `.devflow/features/compliance-feature/KNOWLEDGE.md`: the owner of the traceability and D1-D11 scrub semantics the mismatch guard extends

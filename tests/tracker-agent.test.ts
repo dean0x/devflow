@@ -1,7 +1,7 @@
 /**
- * Static content guards for the Tracker agent (P3a-S9, P3a-S16, P3a-S10).
+ * Static content guards for the Setup agent (P3a-S9, P3a-S16, P3a-S10).
  *
- * The Tracker agent is spawned only by the session-start setup directive, runs in
+ * The Setup agent is spawned only by the session-start setup directive, runs in
  * the background, and its summary is never seen — so the FILE IT WRITES is its
  * only report surface. That makes every rule in its prompt unobservable at
  * runtime: nothing downstream fails loudly when the prompt stops saying
@@ -20,7 +20,7 @@
  *   - the agent declares NO `tools:` key (G3.2). provider-scope.test.ts pins the
  *     same property for the Git agent only, deliberately scoping its vendor arm
  *     away from src/assets/agents/ so the QA agent may keep naming Chrome tools.
- *     The Tracker agent's omission has a different reason (unenumerable
+ *     The Setup agent's omission has a different reason (unenumerable
  *     user-configured tracker servers) and therefore needs its own site.
  *   - the `~/.devflow/tracker.md` SCHEMA (§14.3) — this agent owns the writer
  *     half of it (conflict C12). The reader half lands in 3a-4, and both halves
@@ -62,10 +62,10 @@ import {
 } from './helpers.js';
 
 /** Registry key, filename stem and (capitalised) frontmatter name are one identity. */
-const TRACKER_SLUG = 'tracker';
-const TRACKER_NAME = 'Tracker';
+const SETUP_SLUG = 'setup';
+const SETUP_NAME = 'Setup';
 
-const TRACKER_SOURCE = resolveAgentSource(TRACKER_SLUG);
+const TRACKER_SOURCE = resolveAgentSource(SETUP_SLUG);
 const TRACKER_TEXT = TRACKER_SOURCE.content;
 
 // ---------------------------------------------------------------------------
@@ -95,7 +95,7 @@ export function collectToolsEntries(inner: string): string[] | null {
   return list[1].split(',').map(item => item.trim().replace(/^(["'])(.*)\1$/, '$2')).filter(item => item !== '');
 }
 
-/** Lines naming a delegation primitive. The Tracker agent never spawns anything. */
+/** Lines naming a delegation primitive. The Setup agent never spawns anything. */
 export function collectDelegationLiterals(content: string): string[] {
   return content
     .split('\n')
@@ -766,37 +766,34 @@ function breakScrubChain(fence: string): string {
 // Frontmatter and identity
 // ---------------------------------------------------------------------------
 
-describe('Tracker agent frontmatter', () => {
+describe('Setup agent frontmatter', () => {
   it('resolves through the shared resolver and is registry-declared', () => {
     expect(
       getAllAgentNames(),
-      `'${TRACKER_SLUG}' must be declared in DEVFLOW_PLUGINS — an unregistered agent file is ` +
+      `'${SETUP_SLUG}' must be declared in DEVFLOW_PLUGINS — an unregistered agent file is ` +
       'an orphan that build.test.ts fails and no installer copies',
-    ).toContain(TRACKER_SLUG);
+    ).toContain(SETUP_SLUG);
     expect([...resolveAllAgents().keys()]).toEqual(expect.arrayContaining(getAllAgentNames()));
-    expect(TRACKER_TEXT.length, 'resolved Tracker agent is empty').toBeGreaterThan(0);
+    expect(TRACKER_TEXT.length, 'resolved Setup agent is empty').toBeGreaterThan(0);
   });
 
-  it(`declares name: ${TRACKER_NAME} byte-exactly`, () => {
+  it(`declares name: ${SETUP_NAME} byte-exactly`, () => {
     // Byte-exact because agent-name-guards.test.ts requires every subagent_type
     // literal to byte-equal a frontmatter name:, and 3a-3's hook spells this one.
     const split = splitFrontmatter(TRACKER_TEXT);
     expect(split, `${TRACKER_SOURCE.path}: no frontmatter block at offset 0`).not.toBeNull();
-    expect(split!.inner.split('\n')).toContain(`name: ${TRACKER_NAME}`);
+    expect(split!.inner.split('\n')).toContain(`name: ${SETUP_NAME}`);
   });
 
-  it('declares model: sonnet, matching the hook allowlist literal (OD-10)', () => {
+  it('declares the shipped Claude alias in Setup frontmatter', () => {
     const split = splitFrontmatter(TRACKER_TEXT);
     expect(split!.inner.split('\n')).toContain('model: sonnet');
   });
 
-  it("loadShippedAgentDefaults() covers the registry and reports tracker as 'sonnet' (EC-77)", async () => {
+  it("loadShippedAgentDefaults() covers the registry and reports Setup as 'sonnet'", async () => {
     const defaults = await loadShippedAgentDefaults();
     expect(Object.keys(defaults)).toEqual(expect.arrayContaining([...getAllAgentNames()]));
-    expect(
-      defaults[TRACKER_SLUG]?.model,
-      "the shipped default must equal the hook's allowlisted TRACKER_MODEL literal",
-    ).toBe('sonnet');
+    expect(defaults[SETUP_SLUG]?.model).toBe('sonnet');
   });
 
   it('holds a tools: allowlist that names no tracker server, and says why (EC-69)', () => {
@@ -821,11 +818,11 @@ describe('Tracker agent frontmatter', () => {
   });
 
   it('known-bad probe: a seeded tracker server in the shipped list is reported, a built-in tool is not', () => {
-    const seeded = 'name: Tracker\nmodel: sonnet\ntools: ["Bash", "mcp__github"]\n';
+    const seeded = 'name: Setup\nmodel: sonnet\ntools: ["Bash", "mcp__github"]\n';
     expect(collectToolsEntries(seeded)).toEqual(['Bash', 'mcp__github']);
-    expect(collectToolsEntries('name: Tracker\ntools: []\n')).toEqual([]);
-    expect(collectToolsEntries('name: Tracker\nskills:\n  - devflow:git\n')).toBeNull();
-    expect(collectToolsEntries('name: Tracker\n  tools: ["Bash"]\n')).toBeNull();
+    expect(collectToolsEntries('name: Setup\ntools: []\n')).toEqual([]);
+    expect(collectToolsEntries('name: Setup\nskills:\n  - devflow:git\n')).toBeNull();
+    expect(collectToolsEntries('name: Setup\n  tools: ["Bash"]\n')).toBeNull();
     expect(collectFrontmatterKeys(seeded)).toEqual(['name', 'model', 'tools']);
     expect(collectFrontmatterKeys('skills:\n  - devflow:git\n  tools: Read\n')).toEqual(['skills']);
   });
@@ -850,7 +847,7 @@ describe('Tracker agent frontmatter', () => {
 // Read-only boundary, no delegation, no write-side command
 // ---------------------------------------------------------------------------
 
-describe('Tracker agent read-only boundary (§14.9 constraint 12, EC-69)', () => {
+describe('Setup agent read-only boundary (§14.9 constraint 12, EC-69)', () => {
   it('opens with an Iron Law', () => {
     expect(TRACKER_TEXT).toContain('## Iron Law');
   });
@@ -951,7 +948,7 @@ describe('Tracker agent read-only boundary (§14.9 constraint 12, EC-69)', () =>
 // `## Environment` — ONE resolution, stated before it is derived from
 // ---------------------------------------------------------------------------
 
-describe('Tracker agent devflow-directory resolution', () => {
+describe('Setup agent devflow-directory resolution', () => {
   /** The directive's field name, as `session-start-context` spells it. */
   const PROMPT_FIELD = 'Devflow directory:';
   /** The resolution expression, as BOTH sides must spell it. */
@@ -1024,7 +1021,7 @@ describe('Tracker agent devflow-directory resolution', () => {
 // Claim / heartbeat / final-act — the lifecycle 3a-3's hook shares
 // ---------------------------------------------------------------------------
 
-describe('Tracker agent claim-file lifecycle (AC-3.17, EC-28)', () => {
+describe('Setup agent claim-file lifecycle (AC-3.17, EC-28)', () => {
   it('names the claim file and the per-provider attempt counter by their shared basenames', () => {
     // These basenames are exported from src/core/tracker.ts and read by the
     // session-start hook. Three spellings of one path can drift apart.
@@ -1213,7 +1210,7 @@ describe('Tracker agent claim-file lifecycle (AC-3.17, EC-28)', () => {
 // The write path: capability probe, D11 gate, create-exclusive write
 // ---------------------------------------------------------------------------
 
-describe('Tracker agent write path (AC-3.9, AC-3.15, §14.9 constraints 3 and 11)', () => {
+describe('Setup agent write path (AC-3.9, AC-3.15, §14.9 constraints 3 and 11)', () => {
   it('probes capabilities by description and degrades with the canonical literal', () => {
     expect(TRACKER_TEXT).toContain('## Capability probe');
     expect(
@@ -1435,7 +1432,7 @@ const CONCURRENT_CLAIMANTS = 8;
 /** The status a loser exits with, as `## Step 0` spells it. */
 const LOST_STATUS = 3;
 
-describe('Tracker agent claim primitive, executed', () => {
+describe('Setup agent claim primitive, executed', () => {
   it(`${CONCURRENT_CLAIMANTS} concurrent claimants: exactly one CLAIMED, every loser LOST and exit ${LOST_STATUS}`, async () => {
     const sandbox = makeSandbox();
     const script = `${BOUND_ENV}\n${CLAIM_FENCE}`;
@@ -1535,7 +1532,7 @@ describe('Tracker agent claim primitive, executed', () => {
   });
 });
 
-describe('Tracker agent write chain, executed (AC-3.15)', () => {
+describe('Setup agent write chain, executed (AC-3.15)', () => {
   it('publishes a complete 0600 file and leaves no staging behind', () => {
     const sandbox = makeSandbox();
     const run = runShell(writeChain(COMPOSED_FILE), sandbox);
@@ -1593,7 +1590,7 @@ describe('Tracker agent write chain, executed (AC-3.15)', () => {
     // every row of it is a value that failed its own shape gate.
     const sandbox = makeSandbox();
     const withSubstitutions =
-      `${COMPOSED_FILE}\n\n### Substitutions\n- ## Assignee: discarded scanned value, default applied`;
+      `${COMPOSED_FILE}\n\n### Substitutions\n- ## Reference Rendering: discarded scanned value, default applied`;
     expect(
       withSubstitutions.indexOf('### Substitutions'),
       'the fixture must place the section AFTER the tail anchor, or it proves nothing',
@@ -1745,7 +1742,7 @@ describe('Tracker agent write chain, executed (AC-3.15)', () => {
 // Inference bounds, sentinels and provenance
 // ---------------------------------------------------------------------------
 
-describe('Tracker agent inference bounds (EC-27, EC-72, EC-73, [DR-15])', () => {
+describe('Setup agent inference bounds (EC-27, EC-72, EC-73, [DR-15])', () => {
   it('NAMES the bounded-scan reference instead of restating it [DR-15]', () => {
     expect(
       TRACKER_TEXT,
@@ -1819,10 +1816,20 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
     expect(headings).toEqual([...TRACKER_SCHEMA_SECTIONS]);
   });
 
+  it('defines eight sections and uses current-user identity only for dedup', () => {
+    expect(TRACKER_SCHEMA_SECTIONS).toHaveLength(8);
+    expect(TRACKER_TEXT).not.toMatch(/## (?:Iteration Policy|Assignee)\b/);
+    expect(TRACKER_TEXT).toContain('| identify the current user | `## Dedup Strategy` (`authored-marker`) |');
+
+    const assumptions = readFileSync(path.join(ROOT, 'docs/reference/platform-assumptions.md'), 'utf-8');
+    expect(assumptions).not.toMatch(/## (?:Iteration Policy|Assignee)\b/);
+    expect(assumptions).toContain('| identify current user | dedup rung selection |');
+  });
+
   it('known-bad probe: a renamed or dropped heading is reported', () => {
     const renamed = template!.replace('## Tech Debt', '## Technical Debt');
     expect(collectTrackerTemplateHeadings(renamed)).not.toEqual([...TRACKER_SCHEMA_SECTIONS]);
-    const dropped = template!.split('\n').filter(l => l.trim() !== '## Assignee').join('\n');
+    const dropped = template!.split('\n').filter(l => l.trim() !== '## Dedup Strategy').join('\n');
     expect(collectTrackerTemplateHeadings(dropped)).not.toEqual([...TRACKER_SCHEMA_SECTIONS]);
   });
 
@@ -1896,9 +1903,9 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
   });
 
   it('known-bad probe: the row parser reports a blanked cell and ignores escaped pipes', () => {
-    const blanked = '| `## Assignee` | global-safe |  | enum |';
+    const blanked = '| `## Dedup Strategy` | global-safe |  | enum |';
     expect(collectTrackerSchemaRows(blanked)[0].absent).toBe('');
-    const escaped = '| `## Assignee` | global-safe | `none` | enum: `none` \\| `self` |';
+    const escaped = '| `## Dedup Strategy` | global-safe | `none` | enum: `none` \\| `self` |';
     const parsed = collectTrackerSchemaRows(escaped);
     expect(parsed).toHaveLength(1);
     expect(parsed[0].validator).toContain('self');
@@ -1923,7 +1930,7 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
     // predicate is the rule's own: global-safe, a closed enum, and a documented
     // default that is ITSELF one of that enum's values. `## Dedup Strategy` is a
     // closed enum whose default is a live probe, so it is deliberately outside
-    // the rule — a third row that qualified would have to be named here in the
+    // the rule — another row that qualified would have to be named here in the
     // same commit as the table change that made it qualify.
     const rows = collectTrackerSchemaRows(TRACKER_TEXT);
     const bare = (cell: string): string => cell.replace(/`/g, '').trim();
@@ -1934,7 +1941,7 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
     expect(
       constantEnumRows.map(row => bare(row.section)),
       'the rows the rule governs — global-safe, closed enum, default inside the enum',
-    ).toEqual(['## Assignee', '## Tech Debt']);
+    ).toEqual(['## Tech Debt']);
     expect(
       rows.filter(row => row.scope === 'global-safe' && /^enum: /.test(row.validator)).length,
       'a closed-enum global-safe row whose default is NOT a member must exist, or the rule\'s ' +
@@ -1947,15 +1954,15 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
 // Registration (P3a-S10) — structural Guard-5 pass
 // ---------------------------------------------------------------------------
 
-describe('Tracker agent registration (P3a-S10, EC-68)', () => {
+describe('Setup agent registration (P3a-S10, EC-68)', () => {
   it('is declared by a commands-less plugin, so Guard 5 reverse passes structurally', () => {
     // registry-integrity's reverse check skips plugins whose commands spawn
     // nothing (`if (spawned.size === 0) continue`). A hook-spawned agent escapes
     // it because its owning plugin ships no commands — NOT because it is
     // exempted. Recording it here is what stops the next reader from "fixing"
     // the pass with an exemption, which is the vacuous-guard trap.
-    const owners = DEVFLOW_PLUGINS.filter(p => p.agents.includes(TRACKER_SLUG));
-    expect(owners.length, `${TRACKER_SLUG} must be declared by exactly one plugin`).toBe(1);
+    const owners = DEVFLOW_PLUGINS.filter(p => p.agents.includes(SETUP_SLUG));
+    expect(owners.length, `${SETUP_SLUG} must be declared by exactly one plugin`).toBe(1);
     expect(
       owners[0].commands,
       `${owners[0].name} must stay commands-less for the structural pass to hold`,
@@ -1966,7 +1973,7 @@ describe('Tracker agent registration (P3a-S10, EC-68)', () => {
     // curate escapes Guard 5 reverse for exactly the same reason. Asserting
     // they sit together means a future split of that plugin cannot silently move
     // one out from under the structural pass.
-    const owners = DEVFLOW_PLUGINS.filter(p => p.agents.includes(TRACKER_SLUG));
+    const owners = DEVFLOW_PLUGINS.filter(p => p.agents.includes(SETUP_SLUG));
     expect(owners[0].agents).toContain('curate');
   });
 
@@ -1975,6 +1982,6 @@ describe('Tracker agent registration (P3a-S10, EC-68)', () => {
       path.join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'assets', 'orchestrator-charter.md'),
       'utf-8',
     );
-    expect(charter).not.toContain(TRACKER_NAME);
+    expect(charter).not.toContain(SETUP_NAME);
   });
 });

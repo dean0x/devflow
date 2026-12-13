@@ -285,11 +285,11 @@ describe('a link nested under the kept references/tracker and references/pr subt
 });
 
 // The full install's pre-clean removes a link at a path that a later step writes: the overlay writes
-// `references/pr`, and the tracker converge that init runs after the install writes the tracker agent.
+// `references/pr`, and the tracker converge that init runs after the install writes the Setup agent.
 // The summary says a real file or folder stands where the link stood, so a link is reported only once
 // that later write has put one there.
 describe('a link at a path that a later step writes is reported only once a real entry stands there', () => {
-  const trackerAgent = (): string => path.join(claudeDir, 'agents', 'devflow', 'tracker.md');
+  const setupAgent = (): string => path.join(claudeDir, 'agents', 'devflow', 'setup.md');
   const prDir = (): string => path.join(installedRefs(), 'pr');
 
   /** Replace what a first install wrote at `entry` by a link to a place that holds a 0600 file of the user's. */
@@ -322,9 +322,9 @@ describe('a link at a path that a later step writes is reported only once a real
     }
   }
 
-  it('the tracker agent link: the install leaves it for the converge, which replaces it and reports it', async () => {
+  it('the Setup agent link: the install leaves it for the converge, which replaces it and reports it', async () => {
     await install(false);
-    const outside = await linkToUserPlace(trackerAgent(), 'file');
+    const outside = await linkToUserPlace(setupAgent(), 'file');
     const before = await snapshot(outside);
 
     const installed = await install(false);
@@ -336,25 +336,25 @@ describe('a link at a path that a later step writes is reported only once a real
 
     expect(converged.converged, warnings.join('\n')).toBe(true);
     expect(await snapshot(outside), 'no byte or mode at the target changed').toEqual(before);
-    const stat = await fs.lstat(trackerAgent());
+    const stat = await fs.lstat(setupAgent());
     expect(stat.isSymbolicLink(), 'the link is gone').toBe(false);
     expect(stat.isFile(), 'a real file stands in its place').toBe(true);
     const lines = formatReplacedLinksSummary(mergeLinkReports(installed, converged));
     expect(lines).toHaveLength(1);
-    expect(lines[0].message).toContain(trackerAgent());
+    expect(lines[0].message).toContain(setupAgent());
   });
 
-  it('the tracker agent link, with a converge that cannot write: nothing is reported as replaced, and the link is as it was', async () => {
+  it('the Setup agent link, with a converge that cannot write: nothing is reported as replaced, and the link is as it was', async () => {
     await install(false);
-    const outside = await linkToUserPlace(trackerAgent(), 'file');
+    const outside = await linkToUserPlace(setupAgent(), 'file');
     const before = await snapshot(outside);
 
     const installed = await install(false);
-    const converged = await withRefusedRename(trackerAgent(), () => convergeTrackerArtifacts({ claudeDir, warn }));
+    const converged = await withRefusedRename(setupAgent(), () => convergeTrackerArtifacts({ claudeDir, warn }));
 
     expect(converged.converged, 'precondition: the converge could not write').toBe(false);
     expect(await snapshot(outside)).toEqual(before);
-    expect((await fs.lstat(trackerAgent())).isSymbolicLink(), 'no real file stands there').toBe(true);
+    expect((await fs.lstat(setupAgent())).isSymbolicLink(), 'no real file stands there').toBe(true);
     expect(formatReplacedLinksSummary(mergeLinkReports(installed, converged)), 'no line says a real file stands there').toEqual([]);
   });
 

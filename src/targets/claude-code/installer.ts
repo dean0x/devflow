@@ -24,11 +24,11 @@ import { discardDisplacedFolder } from './folder-swap.js';
 import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, type LinkReport } from './linked-folder.js';
 import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
-import { TRACKER_AGENT_NAME } from './tracker-install.js';
+import { SETUP_AGENT_NAME } from './tracker-install.js';
 import { isTrackerStampedAgent } from './tracker-servers.js';
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
-import { BUILTIN_OVERRIDE_AGENTS, findForeignAgentOwner } from './agent-type-owner.js';
+import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { restampInstalledCommands } from './language-stamp.js';
 import {
   CHARTER_RELPATH,
@@ -1887,6 +1887,12 @@ export interface FileCopyOptions {
   /** Rules to install from selected plugins. Defaults to empty map (no rules). */
   rulesMap?: Map<string, string>;
   isPartialInstall: boolean;
+  /** Init supplies both versions and decides whether they match. An absent check does not widen the copy. */
+  versionCheck?: Readonly<{
+    installedVersion: string | null;
+    runningVersion: string | null;
+    matches: boolean;
+  }>;
   spinner: Spinner;
   /**
    * The machine's SETTLED switches, one per axis — required,
@@ -1931,7 +1937,7 @@ export interface FileCopyOptions {
   agentSourceDirs?: AgentSourceDirs;
   /**
    * The tracker tool servers stamped onto the installed Git agent's `tools:` line as it is
-   * written (D-TRACKER-SERVER-ALLOWLIST; the Tracker agent is stamped by its own converge).
+   * written (D-TRACKER-SERVER-ALLOWLIST; the Setup agent is stamped by its own converge).
    * `devflow init` passes the manifest's setting; absent means the default list, the same
    * meaning an absent manifest field has.
    */
@@ -1981,49 +1987,6 @@ async function writeStampedAgent(
     return;
   }
   await fs.writeFile(target, stamped.value.content);
-}
-
-/**
- * D-EXPLORE-NO-CLOBBER, install half: true when `agentName` takes over a built-in
- * agent type (Explore, Plan) and the user already owns an agent of that type under
- * `{claudeDir}/agents`, so devflow's copy must not be installed.
- *
- * The user's file is only ever read. A copy of devflow's own left by an earlier install
- * is removed from `agentsTarget`, since two user-level agents of one type fall back to
- * file load order and the stale one could win. Every outcome that is not a conflict
- * installs: an unreadable agents directory warns and installs rather than withholding
- * the override on a guess. Warn-not-throw, so it never aborts an install.
- */
-async function skipsForUserOwnedType(
-  agentName: string,
-  claudeDir: string,
-  agentsTarget: string,
-  warn: (msg: string) => void,
-): Promise<boolean> {
-  const agentType = BUILTIN_OVERRIDE_AGENTS.get(agentName);
-  if (agentType === undefined) return false;
-
-  const scan = await findForeignAgentOwner({
-    agentsRoot: path.join(claudeDir, 'agents'),
-    ownDir: agentsTarget,
-    agentType,
-  });
-  if (!scan.ok) {
-    warn(`Could not check ${scan.error.dir} for an existing ${agentType} agent (${scan.error.reason}); installing devflow's ${agentType} agent`);
-    return false;
-  }
-  if (scan.value === undefined) return false;
-
-  try {
-    await fs.rm(path.join(agentsTarget, mdFileName(agentName)), { force: true });
-  } catch (err) {
-    warn(`Could not remove devflow's earlier ${agentType} agent — ${String(err)}`);
-  }
-  warn(
-    `Skipped devflow's ${agentType} agent: ${scan.value} already defines ${agentType}, and Claude Code keys agents by name. ` +
-    `That file is left untouched; delete or rename it and re-run \`devflow init\` to use devflow's.`,
-  );
-  return true;
 }
 
 /**
@@ -2454,13 +2417,13 @@ async function requireVariantFiles(opts: {
  * BOTH is a build/packaging failure and throws rather than silently skipping (matches the
  * command pattern); the message names the build step as well as the tree.
  *
- * D-TRACKER-AGENT-OWNER: every declared agent but ONE. The Tracker agent is converged by
+ * D-TRACKER-AGENT-OWNER: every declared agent but ONE. The Setup agent is converged by
  * `convergeTrackerArtifacts` alone (plan A3), which runs after the install in init and
  * reports whether this run wrote it. Copying it here too would make every install do the
  * work twice, and a fresh install would never report `installed` because converge would
  * find this loop's byte-identical copy already in place. The name is skipped from the COPY
  * set only. It stays declared in `devflow-core-skills.agents`, so the agent sweep — which
- * keys on the full registry via getAllAgentNames() — still treats a converged tracker.md as
+ * keys on the full registry via getAllAgentNames() — still treats a converged setup.md as
  * known and leaves it alone.
  */
 export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): Promise<void> {
@@ -2508,7 +2471,7 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
   const allAgentNames = new Set<string>();
   for (const plugin of plugins) {
     for (const agent of plugin.agents) {
-      if (agent === TRACKER_AGENT_NAME) continue;
+      if (agent === SETUP_AGENT_NAME) continue;
       if (!allAgentNames.has(agent) && agentsMap.get(agent) === plugin.name) {
         allAgentNames.add(agent);
       }
@@ -2650,7 +2613,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   const skillFolder = (name: string): string => path.join(skillsRoot, prefixSkillName(name));
   const registrySkills = new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]);
   const overlayOwned = overlayOwnedSkillPaths(refsManifest);
-  const trackerAgentFile = mdFileName(TRACKER_AGENT_NAME);
+  const setupAgentFile = mdFileName(SETUP_AGENT_NAME);
 
   // Every root this run would change is checked first, with the same link checks the install uses
   // for its writes, and before the first move or removal. A refused root (a link that stays, or a
@@ -2684,14 +2647,14 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     // emptied AROUND the one file `convergeTrackerArtifacts` owns: taking it
     // would leave converge with nothing to byte-compare against, so a
     // steady-state re-init would re-copy the agent and announce
-    // `tracker agent installed` on every run. The scan leaves that file out, and
+    // `Setup agent installed` on every run. The scan leaves that file out, and
     // the file is still converged on this run — drift in it is restored, so
     // preserving it strands nothing.
     //
     // A link at that file is left standing: the converge replaces it with a real file and reports it
     // once it has written, so the install does not claim a replacement the converge may not make.
     if (await mayChangeBelow(agentsTarget, report, true)) {
-      prepassTargets.push({ folder: agentsTarget, include: relative => relative !== trackerAgentFile });
+      prepassTargets.push({ folder: agentsTarget, include: relative => relative !== setupAgentFile });
       wipedFolders.push(agentsTarget);
     }
 
@@ -2859,14 +2822,11 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     );
   recordSweep(report, 'agent', agentSweep);
 
-  // A partial install writes the selected plugins' commands and agents and leaves every
-  // other plugin's files alone, which is only safe while those files still name agents
-  // that exist. After a retired agent was removed they do not, so a partial install
-  // writes the commands and agents of every plugin the manifest records instead. The
-  // widening is conditional because an ordinary add-one run has nothing to repair and
-  // must not rewrite files the user did not ask about. An agent file the pre-pass moved out of the
-  // folder is the same sign: it came from an earlier release, so the commands may still name it.
-  const widenToInstalled = isPartialInstall && (agentSweep.removed.length > 0 || movedFromAgents);
+  // Refresh commands and agents for every installed plugin when an agent was removed or
+  // moved, or the versions do not match. Other plugins' commands can name an agent from an
+  // earlier release. Keep the copy scoped on a same-version run with no agent file changes.
+  const versionsMatch = options.versionCheck?.matches ?? true;
+  const widenToInstalled = isPartialInstall && (agentSweep.removed.length > 0 || movedFromAgents || !versionsMatch);
   const commandAgentPlugins = widenToInstalled ? (options.effectivePlugins ?? plugins) : plugins;
   const commandAgentMap = widenToInstalled ? buildAssetMaps(commandAgentPlugins).agentsMap : agentsMap;
 

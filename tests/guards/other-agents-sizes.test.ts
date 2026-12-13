@@ -28,7 +28,7 @@ const AGENT_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['debug', 'off', 9_026],
   ['skim', 'on', 6_570],
   ['skim', 'off', 5_448],
-  ['tracker', 'on', 18_118],
+  ['setup', 'on', 17_633],
   ['harden', 'on', 4_891],
   ['harden', 'off', 4_323],
   ['polish', 'on', 4_580],
@@ -56,10 +56,12 @@ describe('the agents with no ceiling elsewhere sit under their ceilings', () => 
     expect(collectSizeDefects(`${agent}.md (${build})`, text, ceiling)).toEqual([])
   })
 
-  it('the Evaluate design-on ceiling equals the measured bytes', () => {
-    const row = AGENT_MAX_BYTES.find(([agent, build]) => agent === 'evaluate' && build === 'design-on')
-    expect(row?.[2]).toBe(Buffer.byteLength(bodyOf('evaluate', 'design-on')))
-  })
+  it.each([['evaluate', 'design-on'], ['setup', 'on']] as const)(
+    'the %s %s ceiling equals the measured bytes', (agent, build) => {
+      const row = AGENT_MAX_BYTES.find(([name, key]) => name === agent && key === build)
+      expect(row?.[2]).toBe(Buffer.byteLength(bodyOf(agent, build)))
+    },
+  )
 
   it('probes: one byte over a ceiling is reported, and the ceiling itself passes', () => {
     const [agent, build, ceiling] = AGENT_MAX_BYTES[0]

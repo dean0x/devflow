@@ -272,6 +272,16 @@ describe('released names that the registries no longer ship are retired', () => 
     const missing = released.filter(name => !retired.includes(name) && !shipped.has(name));
     expect(missing, `released ${kind} that are neither retired nor shipped today`).toEqual([]);
   });
+
+  it('recognizes tracker as released and retired, and reports it when removed from the retired set', () => {
+    const retired = RETIRED_SHIPPED.agents;
+    const released = RELEASED_SHIPPED_NAMES.agents;
+    expect(retired).toContain('tracker');
+    expect(released).toContain('tracker');
+    expect(legacyFileProblems('agent', ['tracker'], released, retired, today.agents)).toEqual([]);
+    expect(legacyFileProblems('agent', ['tracker'], released, retired.filter(name => name !== 'tracker'), today.agents))
+      .toEqual([expect.stringContaining('agent "tracker" was released but is neither in RETIRED_SHIPPED nor shipped today')]);
+  });
 });
 
 /**
@@ -333,7 +343,7 @@ describe('the name lists only grow', () => {
 
   it('keeps each retired list at or above its floor', () => {
     expect(RETIRED_SHIPPED.commands.length).toBeGreaterThanOrEqual(19);
-    expect(RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(35);
+    expect(RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(36);
     expect(RETIRED_SHIPPED.skills.length).toBeGreaterThanOrEqual(189);
     expect(retiredSkillFileCount).toBeGreaterThanOrEqual(5);
   });
@@ -446,7 +456,7 @@ describe('shipped set', () => {
     return loaded.shipped;
   }
 
-  it('holds every command, agent and rule of every plugin, the feature-owned rules and the tracker agent', async () => {
+  it('holds every command, agent and rule of every plugin, the feature-owned rules and the Setup agent', async () => {
     const shipped = await load();
     const commands = DEVFLOW_PLUGINS.flatMap(plugin => plugin.commands.map(cmd => (cmd.startsWith('/') ? cmd.slice(1) : cmd)));
     const missing = [
@@ -454,7 +464,7 @@ describe('shipped set', () => {
       ...getAllAgentNames().map(name => `agents/devflow/${name}.md`),
       ...getAllRuleNames().map(name => `rules/devflow/${name}.md`),
       ...FEATURE_OWNED_RULES.map(name => `rules/devflow/${name}.md`),
-      'agents/devflow/tracker.md',
+      'agents/devflow/setup.md',
     ].filter(file => !shipped.files.has(file));
     expect(missing).toEqual([]);
   });
@@ -768,7 +778,7 @@ describe('sidecar names', () => {
 
   it.each([
     ['the atomic writer', () => rel(atomicTempPath(path.join(CLAUDE, 'commands', 'devflow', 'code-review.md'))), 'file'],
-    ['the link replacement writer', () => rel(linkReplacementTempPath(path.join(CLAUDE, 'agents', 'devflow', 'tracker.md'))), 'file'],
+    ['the link replacement writer', () => rel(linkReplacementTempPath(path.join(CLAUDE, 'agents', 'devflow', 'setup.md'))), 'file'],
     ['the compliance-off copy', () => rel(copyTempPath(path.join(CLAUDE, 'skills', 'devflow:git', 'references', 'publication-gate.md'))), 'file'],
     ['the compliance skill build', () => rel(complianceSkillTempPath(CLAUDE)), 'directory'],
     ['the compliance skill aside folder', () => rel(complianceSkillAsidePath(CLAUDE)), 'directory'],

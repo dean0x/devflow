@@ -55,7 +55,7 @@ Notes for a cut:
 | Skim | haiku, medium | 7,708 / 6,586 / 7,708 / 6,586 | worktree-support: 1,510 | 9,218 | 6 | 24 | 1 | No |
 | Fix | sonnet, high | 8,384 / 7,953 / 8,384 / 7,953 | git, testing, worktree-support, apply-decisions: 14,848 | 23,232 | about 80 | not measured | not measured | Yes |
 | Refactor | sonnet, high | 6,393 / 5,962 / 6,393 / 5,962 | git, worktree-support, apply-decisions: 10,200 | 16,593 | about 15 | not measured | not measured | Yes |
-| Tracker | sonnet, inherit | 27,110 in every key | git: 6,383 | 33,493 | rare, once for each tracker setup | not measured | low | No |
+| Setup | sonnet, inherit | 27,110 in every key | git: 6,383 | 33,493 | rare, once for each tracker setup | not measured | low | No |
 
 The Code agent carries more re-read volume than all other agents together. Its preloads are 70% of its load.
 
@@ -98,10 +98,10 @@ A preloaded skill loads in every spawn of each agent that lists it. Another skil
 | Skill | SKILL.md bytes | Reference bytes | Preloaded by | Re-read MB as a preload |
 |---|---|---|---|---|
 | test-driven-development | 9,055 | 3,248 | Code | 410 |
-| git | 6,383 | 38,435, plus the compiled operation files | Code, Fix, Refactor, Git, Tracker | at least 316 |
+| git | 6,383 | 38,435, plus the compiled operation files | Code, Fix, Refactor, Git, Setup | at least 316 |
 | testing | 4,648 | 31,260 | Code, Fix | at least 210 |
 | apply-decisions | 2,307 | 0 | Code, Debug, Design, Fix, Harden, Knowledge, Refactor, Research, Review, Triage | at least 155 |
-| worktree-support | 1,510 | 4,031 | every agent except Curate, Explore and Tracker | at least 131 |
+| worktree-support | 1,510 | 4,031 | every agent except Curate, Explore and Setup | at least 131 |
 | apply-feature-knowledge | 1,584 | 0 | Code, Debug, Design, Evaluate, Harden, Research, Review, Triage | 104 |
 | feature-knowledge | 17,282 | 0 | Knowledge | 70 |
 | software-design | 4,851 | 44,222 | Harden, Polish | 52 |
@@ -122,7 +122,7 @@ Rank by re-read volume. A target with a blank turn count ranks by its load and i
 |---|---|---|---|
 | 1 | Code agent body (`_code` partial and the Code host) | 485 | The largest volume: 10,718 bytes, re-read over 566 spawns of 80 turns. |
 | 2 | `test-driven-development` skill | 410 | A 9,055-byte preload of Code, the largest `SKILL.md` that a busy agent preloads. |
-| 3 | `git` skill | at least 316 | Preloaded by Code, Fix, Refactor, Git and Tracker. |
+| 3 | `git` skill | at least 316 | Preloaded by Code, Fix, Refactor, Git and Setup. |
 | 4 | `testing` skill | at least 210 | Preloaded by Code and Fix. |
 | 5 | Core rules | at least 206 | In every turn of Code, Fix, Refactor, Harden, Polish, Design, Debug and Review, and in every main turn on top. |
 | 6 | `apply-decisions` skill | at least 155 | Preloaded by ten agents. |
@@ -158,6 +158,6 @@ Each group is one pull request. No two groups cut the same file. A group that ch
 | Plan path | agents `design.mds`, `explore.md`, `plan.md`, skills `gap-analysis`, `design-review`, the `plan` host text | Subtract. Turn audit. |
 | Command partials | the command partials shared by more than one family: `_settings`, `_knowledge`, `_decisions`, `_evidence_policy`, `_docs_root`, `_compliance`, `_tracker`, `_plan_contract`, `_publication` | Cut each partial once, in this group only. Scripts that print the next action or their own fail-closed line. |
 | Resolve | the `resolve` host text, agent `triage.mds` | Subtract. Rare escalation arms to references. Scripts that print the next action. |
-| Other targets | agents Validate, Evaluate, Synthesize, Skim, Research, Debug, Tracker; the other command hosts; the skills that no agent preloads; the hook text | One target at a time, by measured spend. Debug has 11 capital-emphasis hits. |
+| Other targets | agents Validate, Evaluate, Synthesize, Skim, Research, Debug, Setup; the other command hosts; the skills that no agent preloads; the hook text | One target at a time, by measured spend. Debug has 11 capital-emphasis hits. |
 
 The Code family and the Code-path skills can share one pull request when the review stays in one round. One number, the Code load per spawn, measures both.

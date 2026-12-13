@@ -90,6 +90,7 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
     'skimmer',
     'synthesizer',
     'tech-debt',
+    'tracker',
     'validator',
   ]),
   rules: names([]),

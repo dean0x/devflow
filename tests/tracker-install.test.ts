@@ -3,9 +3,9 @@
  * overlay as every install now runs it, and `devflow tracker --set` / `--status`.
  *
  * D-INSTALL-ALL-PROVIDERS: every install carries every provider's mechanics, the
- * tool-call contract and the Tracker agent, whatever the machine selected — a
+ * tool-call contract and the Setup agent, whatever the machine selected — a
  * repository can select its own tracker in its committed project.json. So:
- *   - the Tracker AGENT file — `convergeTrackerArtifacts` — installs, always, and
+ *   - the Setup agent file — `convergeTrackerArtifacts` — installs, always, and
  *     reports whether this run wrote it;
  *   - the generated REFERENCE subtree converges to ONE manifest, the full one;
  *   - `devflow tracker --set` writes only the manifest, the attempt counters and
@@ -47,7 +47,7 @@ let warnings: string[];
 const warn = (msg: string): void => { warnings.push(msg); };
 /** A converge that met no link: both lists are empty. */
 const NO_LINKS = { replacedLinks: [], refusedFolders: [] };
-const agentFile = (): string => path.join(claudeDir, 'agents', 'devflow', 'tracker.md');
+const agentFile = (): string => path.join(claudeDir, 'agents', 'devflow', 'setup.md');
 const refsTarget = (): string => path.join(claudeDir, 'skills', 'devflow:git', 'references');
 
 async function exists(p: string): Promise<boolean> {
@@ -79,7 +79,7 @@ afterEach(async () => {
 // convergeTrackerArtifacts — the agent file, installed on every machine
 // ---------------------------------------------------------------------------
 
-describe('convergeTrackerArtifacts: the Tracker agent file', () => {
+describe('convergeTrackerArtifacts: the Setup agent file', () => {
   it('installs the agent — it takes no provider, because every machine needs it', async () => {
     const result = await convergeTrackerArtifacts({ claudeDir, warn });
     expect(result).toEqual({ converged: true, agent: 'installed', ...NO_LINKS });
@@ -96,6 +96,33 @@ describe('convergeTrackerArtifacts: the Tracker agent file', () => {
       'the file is byte-identical, so this run wrote nothing and must not claim it did',
     ).toEqual({ converged: true, agent: 'unchanged', ...NO_LINKS });
     expect(await exists(agentFile())).toBe(true);
+  });
+
+  it('keeps the installed model and effort when it restamps tracker servers', async () => {
+    await convergeTrackerArtifacts({ claudeDir, warn });
+    const body = await fs.readFile(agentFile(), 'utf-8');
+    await fs.writeFile(agentFile(), body.replace(/^model: sonnet$/m, 'model: opus\neffort: high'));
+
+    const result = await convergeTrackerArtifacts({ claudeDir, warn, servers: ['linear'] });
+
+    expect(result).toEqual({ converged: true, agent: 'installed', ...NO_LINKS });
+    const installed = await fs.readFile(agentFile(), 'utf-8');
+    expect(installed).toMatch(/^model: opus\neffort: high$/m);
+    expect(installed).toContain('mcp__linear');
+  });
+
+  it('replaces a link even when it points to the exact wanted Setup bytes', async () => {
+    await convergeTrackerArtifacts({ claudeDir, warn });
+    const target = path.join(tempHome, 'linked-agent.md');
+    const bytes = await fs.readFile(agentFile());
+    await fs.rename(agentFile(), target);
+    await fs.symlink(target, agentFile());
+
+    const result = await convergeTrackerArtifacts({ claudeDir, warn });
+
+    expect(result).toEqual({ converged: true, agent: 'installed', ...NO_LINKS, replacedLinks: [agentFile()] });
+    expect((await fs.lstat(agentFile())).isFile()).toBe(true);
+    expect(await fs.readFile(target)).toEqual(bytes);
   });
 
   it('reports a hand-edited agent as INSTALLED — drift is converged, never hidden', async () => {

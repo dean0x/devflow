@@ -66,7 +66,7 @@ interface CorpusEntry {
  * Composing a single agent's `.md` path onto `agentsDir()`.
  *
  * The SECOND way to bypass the resolver, and the one the literal ban leaves open:
- * `path.join(agentsDir(ROOT), 'tracker.md')` contains no literal at all, so it
+ * `path.join(agentsDir(ROOT), 'setup.md')` contains no literal at all, so it
  * reads past this guard while doing exactly what the guard forbids — pinning the
  * `src/` copy of one agent instead of asking `resolveAgentSource` for whichever
  * copy the installer would prefer. Harmless while `dist/agents/` holds one agent;
@@ -80,7 +80,7 @@ interface CorpusEntry {
  * an `.mds` GENERATOR HOST path, which `resolveAgentSource` cannot resolve — it
  * reads `.md` only. So the shape required is `agentsDir(` on the line together
  * with a quoted string that ends in `.md` and has a non-empty basename:
- * `'tracker.md'` and `` `${name}.md` `` match; `'.md'` in an extension list and
+ * `'setup.md'` and `` `${name}.md` `` match; `'.md'` in an extension list and
  * `'git.mds'` do not.
  *
  * DELIBERATE NON-GOAL: composition split across lines — `const dir =
@@ -216,7 +216,7 @@ describe('literal-agent-path guard: no src/assets/agents/ literals in new test f
     // The second bypass shape, driven through the SAME collector. Both spellings
     // an author reaches for: a quoted filename and a template one.
     for (const content of [
-      "const p = path.join(agentsDir(ROOT), 'tracker.md');\n",
+      "const p = path.join(agentsDir(ROOT), 'setup.md');\n",
       'const p = path.join(agentsDir(), `${name}.md`);\n',
       "const p = join(agentsDir(ROOT), \"git.md\");\n",
     ]) {
@@ -244,7 +244,7 @@ describe('literal-agent-path guard: no src/assets/agents/ literals in new test f
       "const gitSource = path.join(agentsDir(ROOT), 'git.mds');\n",
       'content: readFileSync(path.join(agentsDir(), `${name}.mds`), \'utf-8\'),\n',
       // A comment naming the shape is documentation, not resolution.
-      "// dir comes from agentsDir(), never from a literal 'tracker.md' path\n",
+      "// dir comes from agentsDir(), never from a literal 'setup.md' path\n",
     ]) {
       expect(
         collectLiteralAgentPathViolations([{ relPath: 'tests/guards/synthetic-ok.ts', content }]),

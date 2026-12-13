@@ -9,7 +9,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { TRACKER_ATTEMPTS_MAX } from '../src/core/tracker.js';
-import { HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS, runGitForFarm, runHook } from './shell-hooks-helpers.js';
+import {
+  FIFO_RUN_BOUND_MS, FIFO_TEST_TIMEOUT_MS, HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS,
+  makeFifo, runGitForFarm, runHook, seedSetupAgent, spawnWithStdin,
+} from './shell-hooks-helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 // =============================================================================
@@ -19,7 +22,7 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 // When the issue tracker in effect for the project is not GitHub and no
 // ~/.devflow/tracker/{provider}.md has been inferred for it yet,
 // session-start-context emits a "--- TRACKER SETUP ---" directive instructing the
-// main model to silently spawn the background Tracker agent. The provider comes
+// main model to silently spawn the background Setup agent. The provider comes
 // from two sources only (D-TRACKER-PER-PROVIDER-CONVENTIONS):
 //
 //   - the machine default, from the `.tracker.enabled` sentinel — the provider
@@ -41,7 +44,8 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 //   4. `source` ∈ {startup, clear} — resume/compact carry no new setup;
 //   5. a fresh `.tracker.processing` claim ⇒ a live agent owns the run;
 //   6. the SHAPE of the paths the directive interpolates;
-//   7. the attempt increment must actually LAND.
+//   7. the installed Setup agent must exist, with no other agent named Setup;
+//   8. the attempt increment must actually LAND.
 //
 // Every case here runs with a SEEDED temp HOME (R4 — an empty fixture
 // would pass vacuously). The hook reads the machine root at $HOME/.devflow and
@@ -85,6 +89,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     execFileSync('git', ['init', '-q'], { cwd: tmpDir, stdio: 'pipe' });
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-tracker-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedSetupAgent(path.join(homeDir, '.claude'));
   });
 
   afterEach(() => {
@@ -206,7 +211,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * whole of its isolation (AC-3.22).
    */
   function trackerEnv(extra: Record<string, string> = {}): Record<string, string> {
-    return { ...extra };
+    return { CLAUDE_CONFIG_DIR: '', ...extra };
   }
 
   function contextOf(stdout: string): string {
@@ -229,11 +234,178 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     return stdout.trim() === '' || !contextOf(stdout).includes(BANNER);
   }
 
+  it.each([undefined, '2\n'])('suppresses Setup and preserves the attempt counter (%j) without an installed agent', (attempts) => {
+    fs.unlinkSync(path.join(homeDir, '.claude', 'agents', 'devflow', 'setup.md'));
+    seedTracker(homeDir, { provider: 'jira', attempts });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect(emittedNothing(stdout)).toBe(true);
+    const counter = attemptsOf(homeDir);
+    expect(fs.existsSync(counter) ? fs.readFileSync(counter, 'utf-8') : undefined).toBe(attempts);
+  });
+
+  it('emits Setup and spends an attempt through a linked agents folder', () => {
+    const agents = path.join(homeDir, '.claude', 'agents');
+    const outside = path.join(homeDir, 'outside');
+    fs.renameSync(agents, outside);
+    fs.symlinkSync(outside, agents);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect(emittedNothing(stdout)).toBe(false);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('3\n');
+  });
+
+  it.each(['agents/devflow', 'agents/devflow/setup.md'])(
+    'does not spend an attempt when %s is a link', entry => {
+      const file = path.join(homeDir, '.claude', entry);
+      const outside = path.join(homeDir, 'outside');
+      fs.renameSync(file, outside);
+      fs.symlinkSync(outside, file);
+      seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+      const { stdout, exitCode } = run();
+      expect(exitCode).toBe(0);
+      expect(emittedNothing(stdout)).toBe(true);
+      expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+    },
+  );
+
+  function seedOtherAgent(root: string, entry: string, content: string): string {
+    const file = path.join(root, '.claude', 'agents', entry);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+    return file;
+  }
+
+  it.each([
+    ['project', 'x.md', 'name: Setup'],
+    ['user', 'mine.md', 'name: Setup'],
+    ['project', 'team/quoted.md', 'name: "Setup"  '],
+    ['user', 'devflow/other.md', "name: 'Setup'\t"],
+  ])('suppresses Setup and preserves the counter for a %s agent at %s', (scope, entry, name) => {
+    seedOtherAgent(scope === 'project' ? tmpDir : homeDir, entry, `---\n${name}\n---\n`);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect.soft(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+    const log = path.join(devflowOf(homeDir), 'logs', tmpDir.slice(1).replaceAll('/', '-'), '.session-start-context.log');
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('\n') : [];
+    expect(lines.filter(line => line.includes('another agent is named Setup'))).toHaveLength(1);
+  });
+
+  it('suppresses Setup when a project agent links to a regular file named Setup in frontmatter', () => {
+    const file = seedOtherAgent(tmpDir, 'x.md', '---\nname: Setup\n---\n');
+    const target = path.join(tmpDir, 'agent.md');
+    fs.renameSync(file, target);
+    fs.symlinkSync(target, file);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+  });
+
+  it('skips a FIFO at a project agent path and spends one attempt', () => {
+    const fifo = seedOtherAgent(tmpDir, 'x.md', '');
+    fs.unlinkSync(fifo);
+    makeFifo(fifo);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const result = spawnWithStdin('bash', [CONTEXT_HOOK], {
+      input: JSON.stringify(sessionStart(tmpDir)),
+      env: { ...process.env, HOME: homeDir, ...trackerEnv() },
+      timeout: FIFO_RUN_BOUND_MS,
+    });
+
+    expect(result.kind).toBe('clean');
+    expect(emittedNothing(result.stdout)).toBe(false);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('3\n');
+  }, FIFO_TEST_TIMEOUT_MS);
+
+  it.each([
+    ['the line count limit', '# description\n'.repeat(60)],
+    ['the line size limit', `description: ${'x'.repeat(4096)}\n`],
+  ])('preserves the counter when frontmatter exceeds %s', (_name, padding) => {
+    seedOtherAgent(tmpDir, 'x.md', `---\n${padding}name: Setup\n---\n`);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+  });
+
+  it('preserves the counter when the project agent scan exceeds the file limit', () => {
+    const first = seedOtherAgent(tmpDir, '0.md', '---\nname: Other\n---\n');
+    for (let i = 1; i <= 500; i++) fs.copyFileSync(first, path.join(path.dirname(first), `${i}.md`));
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect.soft(emittedNothing(stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('2\n');
+  });
+
+  it.each([
+    ['Setup-helper', '---\nname: Setup-helper\n---\n'],
+    ['setup', '---\nname: setup\n---\n'],
+    ['Setup in the body', '---\nname: Other\n---\nname: Setup\n'],
+    ['Setup after a body divider', 'Agent instructions\n---\nname: Setup\n---\n'],
+  ])('emits Setup and spends one attempt with %s in a project agent', (_name, content) => {
+    seedOtherAgent(tmpDir, 'x.md', content);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect(emittedNothing(stdout)).toBe(false);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('3\n');
+  });
+
+  it('uses an absolute CLAUDE_CONFIG_DIR instead of the home Claude directory', () => {
+    const custom = path.join(tmpDir, 'custom config');
+    const env = { CLAUDE_CONFIG_DIR: custom };
+    seedTracker(homeDir, { provider: 'jira' });
+
+    expect(emittedNothing(run(sessionStart(tmpDir), homeDir, env).stdout)).toBe(true);
+    expect(fs.existsSync(attemptsOf(homeDir))).toBe(false);
+
+    seedSetupAgent(custom);
+    expect(contextOf(run(sessionStart(tmpDir), homeDir, env).stdout)).toContain(BANNER);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('1\n');
+  });
+
+  it('uses the home Claude directory instead of a relative CLAUDE_CONFIG_DIR', () => {
+    const custom = path.join(tmpDir, 'custom config');
+    const env = { CLAUDE_CONFIG_DIR: path.relative(process.cwd(), custom) };
+    const homeSetup = path.join(homeDir, '.claude', 'agents', 'devflow', 'setup.md');
+    seedTracker(homeDir, { provider: 'jira' });
+
+    expect(contextOf(run(sessionStart(tmpDir), homeDir, env).stdout)).toContain(BANNER);
+
+    fs.unlinkSync(homeSetup);
+    seedSetupAgent(custom);
+    expect(emittedNothing(run(sessionStart(tmpDir), homeDir, env).stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('1\n');
+  });
+
   // ---------------------------------------------------------------------------
   // The positive path
   // ---------------------------------------------------------------------------
 
-  it('emits the directive for jira: Tracker agent, sonnet, background, validated provider', () => {
+  it('emits the directive for jira: Setup agent, no model, background, validated provider', () => {
     seedTracker(homeDir, { provider: 'jira' });
 
     const { stdout, exitCode } = run();
@@ -241,8 +413,9 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
     const ctx = contextOf(stdout);
     expect(ctx).toContain(BANNER);
-    expect(ctx).toContain('subagent_type="Tracker"');
-    expect(ctx).toContain('model="sonnet"');
+    const directive = ctx.split('\n').find(line => line.startsWith('Agent(subagent_type="Setup"'));
+    expect(directive).toBeDefined();
+    expect(directive).not.toMatch(/\bmodel\s*[:=]/);
     expect(ctx).toContain('run_in_background: true');
     expect(ctx).toContain('Provider: jira');
     // The resolved absolute ~/.devflow path, never a literal `~` (§14.5).
@@ -793,7 +966,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   // TP-37 — the project's own tracker, on a machine that never chose one
   // ---------------------------------------------------------------------------
 
-  it('TP-37: a github machine whose project.json selects jira directs the Tracker agent to the jira file', () => {
+  it('TP-37: a github machine whose project.json selects jira directs the Setup agent to the jira file', () => {
     const repo = makeGitRepo('devflow-ctx-tracker-tp37-');
     try {
       writeProjectTracker(repo, 'jira');
@@ -1268,7 +1441,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   // The git-repo precondition
   // ---------------------------------------------------------------------------
   //
-  // The Tracker agent refuses to infer from history outside a real project root,
+  // The Setup agent refuses to infer from history outside a real project root,
   // and it writes ~/.devflow/tracker.md exactly once, create-exclusive. A session
   // started outside a checkout would therefore fix this machine's conventions at
   // `# UNRESOLVED:` for every repo-derived section — permanently, since there is
@@ -1452,20 +1625,20 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(clauses[0].frame).toBe(`${SILENCE_HEAD}{SUBJECTS}${SILENCE_MID}${SILENCE_TAIL}`);
     // …and the subjects are the part that must differ.
     expect(clauses[0].subjects).toContain('Curate agent');
-    expect(clauses[1].subjects).toContain('Tracker agent');
+    expect(clauses[1].subjects).toContain('Setup agent');
     expect(clauses[0].subjects).not.toBe(clauses[1].subjects);
   });
 
   it('known-bad probe: the same collector reports a reworded clause and a broken one', () => {
     const reworded = [
       `${SILENCE_HEAD}the Curate agent, or the queue${SILENCE_MID}${SILENCE_TAIL}`,
-      `${SILENCE_HEAD}the Tracker agent, or the setup${SILENCE_MID}Do not narrate the spawn.`,
+      `${SILENCE_HEAD}the Setup agent, or the setup${SILENCE_MID}Do not narrate the spawn.`,
     ].join('\n');
     const seen = collectSilenceClauses(reworded);
     expect(seen).toHaveLength(2);
     expect(seen[0].frame).not.toBe(seen[1].frame);
 
-    const broken = `${SILENCE_HEAD}the Tracker agent everywhere. ${SILENCE_TAIL}`;
+    const broken = `${SILENCE_HEAD}the Setup agent everywhere. ${SILENCE_TAIL}`;
     expect(collectSilenceClauses(broken)).toEqual([{ frame: null, subjects: null }]);
   });
 
@@ -1515,7 +1688,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * the RAW manifest value would write an unvalidated third-party string there,
    * which is the same sink problem as additionalContext with a slower fuse.
    */
-  const DBG_ALLOWED_VARS = ['TRACKER_PROVIDER', 'TRACKER_MODEL', 'TRACKER_ATTEMPTS', 'TRACKER_ATTEMPTS_MAX'];
+  const DBG_ALLOWED_VARS = ['TRACKER_PROVIDER', 'TRACKER_ATTEMPTS', 'TRACKER_ATTEMPTS_MAX'];
 
   function collectTrackerDbgViolations(source: string): string[] {
     const section = source.slice(source.indexOf('# --- Section 3:'));
@@ -1548,31 +1721,6 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(collectTrackerDbgViolations(seeded)).toEqual([
       'dbg "tracker provider rejected: $TRACKER_RAW_VALUE" — $TRACKER_RAW_VALUE',
     ]);
-  });
-
-  // ---------------------------------------------------------------------------
-  // Model tier parity — the hook literal and the agent frontmatter are one value
-  // ---------------------------------------------------------------------------
-
-  it("the hook's model literal equals the Tracker agent's shipped default", async () => {
-    const { loadShippedAgentDefaults } = await import('../src/core/agent-models.js');
-    const defaults = await loadShippedAgentDefaults();
-    const trackerModel = defaults.tracker?.model;
-    expect(trackerModel, 'no shipped default for the tracker agent — run `npm run build`')
-      .toBeDefined();
-    expect(HOOK_SOURCE).toContain(`TRACKER_MODEL="${trackerModel}"`);
-
-    seedTracker(homeDir, { provider: 'jira' });
-    expect(contextOf(run().stdout)).toContain(`model="${trackerModel}"`);
-  });
-
-  it('the model tier is a constant, never read from a config file', () => {
-    // There is no tracker tuning config. The `case` is an assertion of the closed
-    // domain, not a sanitiser — and it is the single place the tier is validated,
-    // so a later config read cannot be wired in without passing through it.
-    const section = HOOK_SOURCE.slice(HOOK_SOURCE.indexOf('# --- Section 3:'));
-    expect(section).toMatch(/case "\$TRACKER_MODEL" in\n\s*opus\|sonnet\|haiku\)/);
-    expect(section).not.toMatch(/TRACKER_MODEL=\$\(/);
   });
 
   // ---------------------------------------------------------------------------
@@ -1895,6 +2043,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
   /** A ~/.devflow under an arbitrary HOME, seeded for the jira directive. */
   function seedHomeDevflow(dir: string): void {
+    seedSetupAgent(path.join(path.dirname(dir), '.claude'));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '.tracker.enabled'), 'jira\n');
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
@@ -1952,7 +2101,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     const cleanHome = path.join(tmpDir, 'home-clean');
     const cleanDevflow = path.join(cleanHome, '.devflow');
     seedHomeDevflow(cleanDevflow);
-    const viaHome = contextOf(runHook(CONTEXT_HOOK, sessionStart(tmpDir), cleanHome).stdout);
+    const viaHome = contextOf(run(sessionStart(tmpDir), cleanHome).stdout);
     expect(viaHome).toContain(BANNER);
     expect(viaHome).toContain(`Devflow directory: ${cleanDevflow}`);
   });
@@ -2061,6 +2210,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
     // The machine root is $HOME/.devflow (D-ONE-HOME): the hostile shape rides in on HOME.
     const hostileHome = path.join(tmpDir, 'dev flow home');
+    seedSetupAgent(path.join(hostileHome, '.claude'));
     fs.mkdirSync(path.join(hostileHome, '.devflow'), { recursive: true });
     fs.writeFileSync(path.join(hostileHome, '.devflow', '.tracker.enabled'), 'jira\n');
 

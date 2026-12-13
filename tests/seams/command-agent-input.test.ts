@@ -244,12 +244,12 @@ beforeAll(() => {
 
   // Scan all compiled commands for Git and Code fences.
   keysPassedByOp = new Map()
-  // 'Tracker' is a CEILING of zero, not a floor like the other two (plan §8.4):
-  // the Tracker agent is spawned by the SessionStart hook's directive, never by a
-  // command, so a `Agent(subagent_type="Tracker")` fence anywhere in dist/commands
+  // 'Setup' is a CEILING of zero, not a floor like the other two (plan §8.4):
+  // the Setup agent is spawned by the SessionStart hook's directive, never by a
+  // command, so a `Agent(subagent_type="Setup")` fence anywhere in dist/commands
   // would mean a second spawn site for an agent whose whole claim-file lifecycle
   // assumes one. Its counter reads every fence, whatever the fence's language tag.
-  fencesScanned = new Map([['Git', 0], ['Code', 0], ['Tracker', 0]])
+  fencesScanned = new Map([['Git', 0], ['Code', 0], ['Setup', 0]])
   /** Count one fence for `agent`, refusing a key the counter map never declared. */
   const bumpFence = (agent: string): void => {
     const seen = fencesScanned.get(agent)
@@ -267,8 +267,8 @@ beforeAll(() => {
   for (const entry of corpusEntries) {
     const fences = parseFences(entry.content)
     for (const fence of fences) {
-      if (isAgentBlock(fence, 'Tracker')) {
-        bumpFence('Tracker')
+      if (isAgentBlock(fence, 'Setup')) {
+        bumpFence('Setup')
       }
       if (isAgentBlock(fence, 'Git')) {
         bumpFence('Git')
@@ -305,34 +305,34 @@ describe('non-vacuity: per-agent-type fence counts', () => {
     ).toBeGreaterThan(0)
   })
 
-  it('NO Tracker agent fence is scanned — it is never a command-spawned type (§8.4)', () => {
+  it('NO Setup agent fence is scanned — it is never a command-spawned type (§8.4)', () => {
     expect(
-      fencesScanned.get('Tracker'),
-      `${fencesScanned.get('Tracker')} command fence(s) spawn the Tracker agent. It is spawned by ` +
+      fencesScanned.get('Setup'),
+      `${fencesScanned.get('Setup')} command fence(s) spawn the Setup agent. It is spawned by ` +
       'the SessionStart hook\'s directive and by nothing else: a command-side spawn would be a ' +
       'second site racing the same claim file, and the loser of that race exits silently — so the ' +
       'symptom is a missing tracker configuration, not an error',
     ).toBe(0)
   })
 
-  it('known-bad probe: the same predicate DOES fire on a seeded Tracker fence', () => {
+  it('known-bad probe: the same predicate DOES fire on a seeded Setup fence', () => {
     // Mechanic (b). Without this, the ceiling above is satisfied by a predicate
-    // that recognises nothing — the difference between "no command spawns Tracker"
-    // and "nothing can see a Tracker spawn" is invisible in a green log.
+    // that recognises nothing — the difference between "no command spawns Setup"
+    // and "nothing can see a Setup spawn" is invisible in a green log.
     // Both spawn spellings isAgentBlock accepts are seeded, and a language-tagged
     // fence too, because the counter above reads every fence.
     for (const seeded of [
-      'Agent(subagent_type="Tracker")',
-      'agentType: "Tracker"',
-      '```js\nAgent(subagent_type="Tracker")\n```',
+      'Agent(subagent_type="Setup")',
+      'agentType: "Setup"',
+      '```js\nAgent(subagent_type="Setup")\n```',
     ]) {
       expect(
-        isAgentBlock(seeded, 'Tracker'),
-        `the predicate must recognise ${JSON.stringify(seeded.slice(0, 40))} as a Tracker spawn`,
+        isAgentBlock(seeded, 'Setup'),
+        `the predicate must recognise ${JSON.stringify(seeded.slice(0, 40))} as a Setup spawn`,
       ).toBe(true)
     }
-    // …and the control: a sibling agent's fence is not a Tracker fence.
-    expect(isAgentBlock('Agent(subagent_type="Git")', 'Tracker')).toBe(false)
+    // …and the control: a sibling agent's fence is not a Setup fence.
+    expect(isAgentBlock('Agent(subagent_type="Git")', 'Setup')).toBe(false)
   })
 
   it('every prose Git fence that mentions OPERATION: is actually parsed (anchor coverage)', () => {
