@@ -148,11 +148,11 @@
     },
     {
       "id": "generated-reference-manifest-size",
-      "floor": 40,
-      "pattern": "toBeGreaterThanOrEqual(40)",
+      "floor": 42,
+      "pattern": "toBeGreaterThanOrEqual(42)",
       "occurrences": 2,
       "sourceFile": "tests/installer/reference-overlay.test.ts",
-      "description": "Phase 2: 44 to 40 because two sets of three provider copies become two shared code-host references. BUILD/TARBALL SCOPE: the manifest the build EMITS, which is every provider plus the provider-independent trees. Since #393 every install carries this whole manifest (installed-reference-count-{github,provider} pin the install side at the same 47). 47 = 11 GitHub ops + 11 Jira ops + 11 Linear ops (the SAME TRACKER_OPS roster, which is what makes file-set parity structural) + 8 PR-host ops (PR_HOST_OPS, under no provider: pull requests stay on GitHub whatever the tracker is) + 4 cross-cutting documents + the tool-call contract, whose generation gate the first tool-call provider opens + the tracker contract tracker/_contract.md, which is ungated (#425; 47 until then, 44 until #364, PR5, added associate-release to the roster). #451 (D-OP-ONE-REF) folded pr/ensure-pr-ready.md into the three per-provider ensure-pr-ready files, so the manifest fell from 48 to 47 by that one file and no operation lost a reference; every other count in this sum is unchanged. Two sites — the manifest shape assertion and the 0644 normalisation's installed-file count. A manifest short enough to enumerate by hand makes every convergence assertion vacuous (GAP-42), which is the same reason MIN_VARIANT_PAIRS exists. A floor may only rise, and here it rises by a whole module at a time. LOWERED 48 -> 47 by #451 (a deliberate exception to \"a floor may only rise\"): the build no longer emits references/pr/ensure-pr-ready.md (ensure-pr-ready is a tracker operation with one reference per provider, D-OP-ONE-REF), so the manifest it counts lost that one file and no operation lost a reference. Old value 48; accepted by the user 2026-10-12 as a retire-and-re-register of the count. LOWERED 47 -> 44 by #756 (a deliberate exception to \"a floor may only rise\") on 2026-11-05: the post-wave-report reference left each of the three providers, so the manifest it counts lost three files and no other operation lost a reference; 44 = 10 GitHub ops + 10 Jira ops + 10 Linear ops + 8 PR-host ops + 4 cross-cutting documents + the tool-call contract + the tracker contract. Old value 47."
+      "description": "Moves from 44 to 42: ensure-pr-ready, create-release and setup-task each replace three provider copies with one shared reference. Three prepare-task-issue files and tracker/_contract_offgithub.md join the manifest. The build emits 24 provider files, 10 host files, 5 root documents and 3 tracker contracts."
     },
     {
       "id": "issue-pr-link-pr-open-sites",
@@ -164,19 +164,19 @@
     },
     {
       "id": "packed-reference-manifest-size",
-      "floor": 40,
-      "pattern": "toBeGreaterThanOrEqual(40)",
+      "floor": 42,
+      "pattern": "toBeGreaterThanOrEqual(42)",
       "occurrences": 1,
       "sourceFile": "tests/packaging.test.ts",
-      "description": "Phase 2: 44 to 40 because two sets of three provider copies become two shared code-host references. BUILD/TARBALL SCOPE: prefix-shippability clause (i) — the tarball must carry every file the reference overlay converges to. The floor keeps the packed-set assertion non-vacuous if the manifest is ever narrowed. It pins the same manifest as generated-reference-manifest-size at the OTHER sink, and the two must move together, or a module could ship un-packed. LOWERED 48 -> 47 by #451 (a deliberate exception to \"a floor may only rise\"): the build no longer emits references/pr/ensure-pr-ready.md (ensure-pr-ready is a tracker operation with one reference per provider, D-OP-ONE-REF), so the manifest it counts lost that one file and no operation lost a reference. Old value 48; accepted by the user 2026-10-12 as a retire-and-re-register of the count. LOWERED 47 -> 44 by #756 (a deliberate exception to \"a floor may only rise\") on 2026-11-05: the post-wave-report reference left each of the three providers, so the manifest it counts lost three files and no other operation lost a reference. Old value 47."
+      "description": "Moves from 44 to 42: ensure-pr-ready, create-release and setup-task each replace three provider copies with one shared reference. Three prepare-task-issue files and tracker/_contract_offgithub.md join the manifest. The tarball must carry the same generated files as the build."
     },
     {
       "id": "capability-hoist-block-floor",
-      "floor": 35,
-      "pattern": "toBeGreaterThanOrEqual(35)",
+      "floor": 36,
+      "pattern": "toBeGreaterThanOrEqual(36)",
       "occurrences": 1,
       "sourceFile": "tests/guards/capability-hoist.test.ts",
-      "description": "Phase 2: 39 to 35 because two sets of three provider copies become two shared code-host references. Total `**Process:**` / `### Process` blocks in the tracker corpus (dist/agents/git.md + the generated reference tree). The corpus split is asserted by provenance as well as by count: since #451 (D-OP-ONE-REF) the agent body declares no operation, so every block is in the generated tree and a block found in git.md is itself a failure. 39 = 1 learn-conventions + 30 provider blocks (ten per-op references for each of the three providers) + 8 PR-host blocks. It was 63 while git.md carried twenty `**Process:**` labels of its own and pr/ensure-pr-ready.md was a ninth PR-host file; those twenty-one blocks left with the operation text, whose steps are the `### Process` blocks counted here. A provider adds its whole roster at once, so the floor moves by a module rather than by a file. LOWERED 63 -> 42 by #451 (a deliberate exception to \"a floor may only rise\"): the agent's twenty `**Process:**` blocks and pr/ensure-pr-ready.md's block left with the operation text they labelled (D-OP-ONE-REF); the steps are the `### Process` blocks counted here, and none of them was removed. Old value 63; accepted by the user 2026-10-12 as a retire-and-re-register of the count. LOWERED 42 -> 39 by #756 (a deliberate exception to \"a floor may only rise\") on 2026-11-05: the post-wave-report reference left each of the three providers, so the three counted blocks are removed and no coverage is lost. Old value 42."
+      "description": "Moves from 39 to 36: three shared operation blocks replace nine provider blocks. Each prepare-task-issue file adds a block. The off-GitHub contract adds none. Every Process block belongs to a generated reference."
     },
     {
       "id": "min-reference-chars",
@@ -220,27 +220,35 @@
     },
     {
       "id": "installed-reference-count-github",
-      "floor": 40,
-      "pattern": "const INSTALLED_REFS = 40;",
+      "floor": 42,
+      "pattern": "const INSTALLED_REFS = 42;",
       "occurrences": 1,
       "sourceFile": "tests/mds-variants.test.ts",
-      "description": "Phase 2: 44 to 40 because two sets of three provider copies become two shared code-host references. Reference files a GITHUB-machine install carries. Since #393 (PR6, D-INSTALL-ALL-PROVIDERS) every install carries every provider's tree, the PR-host tree, the cross-cutting documents and tracker/_mcp.md whatever the machine selected — a repository can select its own tracker in .devflow/project.json — so this floor and installed-reference-count-provider pin ONE shared constant (INSTALLED_REFS) and rose to meet at the build's 47. History: 21 at the PR-host tree (2026-09-22); 23 since #363; 24 since #364; 47 since #393; 48 since #425 (tracker/_contract.md); 47 since #451 (pr/ensure-pr-ready.md folded into the per-provider ensure-pr-ready files, D-OP-ONE-REF); 44 since #756 (the post-wave-report reference left each of the three providers). LOWERED 48 -> 47 by #451 (a deliberate exception to \"a floor may only rise\"): the build no longer emits references/pr/ensure-pr-ready.md (ensure-pr-ready is a tracker operation with one reference per provider, D-OP-ONE-REF), so the manifest it counts lost that one file and no operation lost a reference. Old value 48; accepted by the user 2026-10-12 as a retire-and-re-register of the count. LOWERED 47 -> 44 by #756 (a deliberate exception to \"a floor may only rise\") on 2026-11-05: the post-wave-report reference left each of the three providers, so the manifest it counts lost three files and no other operation lost a reference. Old value 47."
+      "description": "Moves from 44 to 42: ensure-pr-ready, create-release and setup-task each replace three provider copies with one shared reference. Three prepare-task-issue files and tracker/_contract_offgithub.md join the manifest. A compliance-on GitHub install carries every provider tree."
     },
     {
       "id": "installed-reference-count-provider",
-      "floor": 40,
-      "pattern": "const INSTALLED_REFS = 40;",
+      "floor": 42,
+      "pattern": "const INSTALLED_REFS = 42;",
       "occurrences": 1,
       "sourceFile": "tests/mds-variants.test.ts",
-      "description": "Phase 2: 44 to 40 because two sets of three provider copies become two shared code-host references. Reference files a JIRA- or LINEAR-machine install carries. Since #393 (PR6, D-INSTALL-ALL-PROVIDERS) the install is no longer a function of the machine's selection, so this floor pins the same shared constant as installed-reference-count-github (INSTALLED_REFS) — the two ids are kept, never deleted, and both rose to the build's 47. History: 32 at the PR-host tree (2026-09-22); 34 since #363; 36 since #364; 47 since #393; 48 since #425 (tracker/_contract.md); 47 since #451 (pr/ensure-pr-ready.md folded into the per-provider ensure-pr-ready files, D-OP-ONE-REF); 44 since #756 (the post-wave-report reference left each of the three providers). LOWERED 48 -> 47 by #451 (a deliberate exception to \"a floor may only rise\"): the build no longer emits references/pr/ensure-pr-ready.md (ensure-pr-ready is a tracker operation with one reference per provider, D-OP-ONE-REF), so the manifest it counts lost that one file and no operation lost a reference. Old value 48; accepted by the user 2026-10-12 as a retire-and-re-register of the count. LOWERED 47 -> 44 by #756 (a deliberate exception to \"a floor may only rise\") on 2026-11-05: the post-wave-report reference left each of the three providers, so the manifest it counts lost three files and no other operation lost a reference. Old value 47."
+      "description": "Moves from 44 to 42: ensure-pr-ready, create-release and setup-task each replace three provider copies with one shared reference. Three prepare-task-issue files and tracker/_contract_offgithub.md join the manifest. A compliance-on Jira or Linear install carries every provider tree."
     },
     {
       "id": "installed-reference-count-compliance-off",
-      "floor": 26,
-      "pattern": "const INSTALLED_REFS_COMPLIANCE_OFF = 26;",
+      "floor": 28,
+      "pattern": "const INSTALLED_REFS_COMPLIANCE_OFF = 28;",
       "occurrences": 1,
       "sourceFile": "tests/mds-variants.test.ts",
-      "description": "Phase 2: 30 to 26 because two sets of three provider copies become two shared code-host references. Reference files a COMPLIANCE-OFF install carries (#648, AC-49). installed-reference-count-github and installed-reference-count-provider stay on the compliance-ON install at 44. The compliance-off install omits the 13 posting operation files (4 pr/ files and 9 tracker files) and the publication-gate document, so 30 = 44 - 14, measured 2026-10-28 from installedReferenceManifest({ compliance: false }) and unchanged by #756, which removed three posting operation files and moved the compliance-ON install from 47 to 44. A floor may only rise: a new kept reference raises it."
+      "description": "Moves from 30 to 28: ensure-pr-ready, create-release and setup-task each replace three provider copies with one shared reference. Three prepare-task-issue files and tracker/_contract_offgithub.md join the manifest. The off tree still omits thirteen operation files and the publication gate."
+    },
+    {
+      "id": "installed-reference-provider-dirs",
+      "floor": 3,
+      "pattern": "const INSTALLED_REFERENCE_PROVIDER_DIRS = 3;",
+      "occurrences": 1,
+      "sourceFile": "tests/mds-variants.test.ts",
+      "description": "New floor: 3. The on and off set checks count distinct tracker provider folders with a reference file: GitHub, Jira and Linear."
     },
     {
       "id": "git-agent-remote-io-ops",
@@ -438,19 +446,19 @@
     },
     {
       "id": "budget-loaded-set-ensure-pr-ready",
-      "ceiling": 32597,
-      "pattern": "const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_597;",
+      "ceiling": 32584,
+      "pattern": "const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_584;",
       "occurrences": 1,
       "sourceFile": "tests/tracker/byte-budget.test.ts",
-      "description": "Measured in the phase 2 build: 32597 characters for the preload and pr/ensure-pr-ready.md. The spawn reads no tracker contract."
+      "description": "New ceiling: 32,584 characters. ensure-pr-ready has one shared reference and no tracker contract. The built preload costs 17,157 characters. The operation and its reference loads cost 15,427 characters."
     },
     {
       "id": "budget-loaded-set-create-release",
-      "ceiling": 20844,
-      "pattern": "const BUDGET_LOADED_SET_CREATE_RELEASE = 20_844;",
+      "ceiling": 20831,
+      "pattern": "const BUDGET_LOADED_SET_CREATE_RELEASE = 20_831;",
       "occurrences": 1,
       "sourceFile": "tests/tracker/byte-budget.test.ts",
-      "description": "Measured in the phase 2 build: 20844 characters for the preload and pr/create-release.md. The spawn reads no tracker contract."
+      "description": "New ceiling: 20,831 characters. create-release has one shared reference and no tracker contract. The built preload costs 17,157 characters. The operation costs 3,674 characters."
     },
     {
       "id": "git-op-load-max",

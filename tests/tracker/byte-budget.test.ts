@@ -416,9 +416,8 @@ const BUDGET_LOADED_SET_LINEAR = 51_087;
  *
  * Re-derived by #451 from a measured 24_706: the same git.md cut, and each `pr/{op}.md` now carries
  * its own contract, which the worst op (`post-review-summary` with the publication gate) pays for.
- * `ensure-pr-ready` left this tree — it is a tracker operation with one reference per provider — so
- * the row ranges over eight operations and #448's paste gates, which landed in ensure-pr-ready, do
- * not reach it. Re-derived by #448 as that measurement plus the 80 ch general headroom: 24_786.
+ * Re-derived by #448 as that measurement plus the 80 ch general headroom: 24_786.
+ * This row covers the eight PR host ops. The code-host ops have their own ceilings below.
  *
  * Re-derived by #710 from a measured 23_895 plus the 80 ch headroom: 23_975 (the same preload cuts).
  * Re-derived by #712 from a measured 23_320 plus the 80 ch headroom: 23_400 (the git.md cut).
@@ -427,8 +426,10 @@ const BUDGET_LOADED_SET_LINEAR = 51_087;
  * tests/fixtures/numeric-floors.json.
  */
 const BUDGET_LOADED_SET_PR_HOST = 23_245;
-const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_597;
-const BUDGET_LOADED_SET_CREATE_RELEASE = 20_844;
+// The built preload is 17,157 characters. Neither op reads a tracker contract.
+// Add 15,427 for pr/ensure-pr-ready.md and its loads. Add 3,674 for pr/create-release.md.
+const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_584;
+const BUDGET_LOADED_SET_CREATE_RELEASE = 20_831;
 const CODE_HOST_CEILINGS = {
   'ensure-pr-ready': BUDGET_LOADED_SET_ENSURE_PR_READY,
   'create-release': BUDGET_LOADED_SET_CREATE_RELEASE,

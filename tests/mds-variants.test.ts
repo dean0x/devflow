@@ -102,9 +102,11 @@ import {
   type VariantModule,
   type WorkflowFolder,
 } from '../src/core/mds-variants.js';
-import { compiledWorkflowFoldersDir, workflowFoldersSourceDir } from '../src/core/assets.js';
+import { compiledWorkflowFoldersDir, skillsDir, workflowFoldersSourceDir } from '../src/core/assets.js';
 import { ALL_MDS_HOSTS, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
 import { walkFiles } from './helpers.js';
+import { createSandbox, findConfig, removeSandbox, runCliOk } from './install-snapshot-helpers.js';
+import { getPackFiles } from './packaging-helpers.js';
 import {
   ALL_SWITCHES_ON,
   BOTH_OFF_OUTPUT_DIR,
@@ -1709,27 +1711,14 @@ describe('the build id (D-BUILD-ID)', () => {
 // installedReferenceManifest — what one INSTALL carries: everything the BUILD emits
 // ---------------------------------------------------------------------------
 
-/**
- * Files one install carries — every provider's tree, the PR-host tree, the
- * cross-cutting documents and the tool-call contract (D-INSTALL-ALL-PROVIDERS).
- * A floor, not an equality: a new reference raises it. ONE constant, because the
- * github and jira/linear installs are now the same install; registered in
- * tests/fixtures/numeric-floors.json under both of the ids that used to pin them
- * apart (installed-reference-count-github, installed-reference-count-provider),
- * which rose from 24 and 36 to meet here. This is the compliance-ON install; the
- * compliance-off install has its own floor, INSTALLED_REFS_COMPLIANCE_OFF.
- * LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
- * post-wave-report references left the manifest, so the counted code is removed and no coverage is lost.
- */
-const INSTALLED_REFS = 40;
+// Every compliance-on install gets 24 provider, 10 host, 5 root and 3 tracker contract files.
+// Moves from 44 to 42: three shared references replace nine provider copies.
+// Three prepare-task-issue files and the off-GitHub contract join the manifest.
+const INSTALLED_REFS = 42;
 
-/**
- * Files a compliance-OFF install carries: the compliance-on manifest less the thirteen
- * posting operation files and the publication-gate document (40 - 14). Registered in
- * tests/fixtures/numeric-floors.json as installed-reference-count-compliance-off.
- * The code-host move takes it from 30 to 26; two sets of three references become two files.
- */
-const INSTALLED_REFS_COMPLIANCE_OFF = 26;
+// The compliance-off manifest omits 13 operation files and the publication gate.
+// Moves from 30 to 28: it has the same net loss of two files as the compliance-on manifest.
+const INSTALLED_REFS_COMPLIANCE_OFF = 28;
 
 describe('installedReferenceManifest — every provider, whatever the machine selected', () => {
   const generated = generatedReferenceManifest();
@@ -1770,6 +1759,49 @@ describe('installedReferenceManifest — every provider, whatever the machine se
     // compile-time constant, so a refusal is a programming error no caller could
     // sensibly continue past.
     expect(() => installedReferenceManifest({ modules: [] })).toThrow(/does not expand/);
+  });
+});
+
+// Count provider directories with a file, not the number of files or tracker/ itself.
+const INSTALLED_REFERENCE_PROVIDER_DIRS = 3;
+
+function referencePaths(root: string): string[] {
+  return walkFiles(root, () => true).map(file => path.relative(root, file).split(path.sep).join('/')).sort();
+}
+
+function expectReferenceSets(installed: string[], generated: string[], packed: string[]): void {
+  expect(installed, 'installed references differ from the build').toEqual(generated);
+  expect(packed, 'packed references differ from the build').toEqual(generated);
+  const dirs = new Set(installed.filter(rel => /^tracker\/[^/]+\/[^/]+\.md$/.test(rel)).map(path.posix.dirname));
+  expect(dirs.size, 'the install must carry files in every tracker provider folder')
+    .toBeGreaterThanOrEqual(INSTALLED_REFERENCE_PROVIDER_DIRS);
+  expect([...dirs]).toEqual(expect.arrayContaining(['tracker/github', 'tracker/jira', 'tracker/linear']));
+}
+
+describe('installed, generated and packed reference sets (AC-23, TP-33)', () => {
+  it.each([
+    { compliance: true, config: 'jira-hipaa', root: SKILL_REFS_OUTPUT_DIR },
+    { compliance: false, config: 'all-off', root: COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR },
+  ])('match with compliance=$compliance', ({ compliance, config, root }) => {
+    const generated = referencePaths(path.join(ROOT, root));
+    expect(generated, 'build files differ from the install manifest').toEqual([...installedReferenceManifest({ compliance })].sort());
+    const packed = getPackFiles().filter(file => file.startsWith(`${root}/`)).map(file => file.slice(root.length + 1)).sort();
+    const authored = new Set(referencePaths(path.join(skillsDir(), 'git', 'references')));
+    const sb = createSandbox();
+    let installed: string[];
+    try {
+      runCliOk(sb, ['init', ...findConfig(config).initArgs]);
+      installed = referencePaths(path.join(sb.home, '.claude', 'skills', 'devflow:git', 'references')).filter(rel => !authored.has(rel));
+    } finally {
+      removeSandbox(sb);
+    }
+    expectReferenceSets(installed, generated, packed);
+  });
+
+  it('rejects a provider folder absent from all three sets', () => {
+    const withoutJira = generatedReferenceManifest().filter(rel => !rel.startsWith('tracker/jira/')).sort();
+    expect(() => expectReferenceSets(withoutJira, withoutJira, withoutJira))
+      .toThrow('the install must carry files in every tracker provider folder');
   });
 });
 

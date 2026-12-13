@@ -211,12 +211,12 @@ describe('generated reference manifest (bidirectional registry doctrine)', () =>
     const manifest = generatedReferenceManifest();
     expect(
       manifest.length,
-      // LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
-      // post-wave-report references left the manifest (numeric-floors.json: generated-reference-manifest-size).
+      // Moves from 44 to 42: see generated-reference-manifest-size in numeric-floors.json.
       'a manifest short enough to enumerate by hand makes every convergence assertion vacuous',
-    ).toBeGreaterThanOrEqual(40);
+    ).toBeGreaterThanOrEqual(42);
     expect(manifest).toContain('tracker/github/prepare-task-issue.md');
     expect(manifest).toContain('decision-markers.md');
+    // Moves from 10 to 8: three ops move to shared files and prepare-task-issue joins the provider.
     expect(manifest.filter(p => p.startsWith('tracker/github/')).length).toBeGreaterThanOrEqual(8);
     // The THIRD shape, and the one whose mis-bucketing was a release blocker: a file
     // landing directly in `tracker/`, beside the provider directories rather than
@@ -641,9 +641,8 @@ describe('converge-not-merge staged swap (GAP-24)', () => {
     await overlayWithBackups({ referencesTarget: target, sourceRoot, manifest });
 
     const files = (await walkTree(target)).filter(p => !p.endsWith('/'));
-    // LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
-    // post-wave-report references left the manifest (the same count as generated-reference-manifest-size).
-    expect(files.length, 'no files installed — the mode assertion would be vacuous').toBeGreaterThanOrEqual(40);
+    // Moves from 44 to 42: see generated-reference-manifest-size in numeric-floors.json.
+    expect(files.length, 'too few files installed for the mode assertion').toBeGreaterThanOrEqual(42);
     for (const rel of files) {
       const stat = await fs.stat(abs(target, rel));
       expect(stat.mode & 0o777, `${rel} must be normalised to 0644`).toBe(0o644);
@@ -2002,7 +2001,8 @@ describe('compliance-off reference install (AC-41, AC-50)', () => {
     const report = await install({ compliance: false });
 
     const offManifest = installedReferenceManifest({ compliance: false });
-    // Moves from 26 to 28: the off-GitHub contract and shared setup-task each add one file.
+    // Moves from 30 to 28: three shared files replace nine provider copies.
+    // Three prepare-task-issue files and the off-GitHub contract join the manifest.
     expect(offManifest).toHaveLength(28);
     for (const rel of offManifest) {
       const installed = await fs.readFile(abs(installedRefs(), rel));

@@ -309,12 +309,12 @@ describe('capability-hoist: no capability probe runs inside a loop [DR-11]', () 
       'unreadable, and the guard would pass without reading anything. Run `npm run build`.',
     ).toBeGreaterThan(0);
 
-    // 35 = learn-conventions.md + 24 provider blocks + 10 shared host blocks.
-    // The code-host move replaces six per-provider blocks with two shared blocks.
+    // Moves from 39 to 36: three shared blocks replace nine provider blocks.
+    // Each prepare-task-issue reference adds a block. The off-GitHub contract adds none.
     expect(
       blocks.length,
       'too few process blocks to be scanning the generated references',
-    ).toBeGreaterThanOrEqual(35);
+    ).toBeGreaterThanOrEqual(36);
 
     expect(LOOP_MARKERS.length, 'LOOP_MARKERS must be non-empty').toBeGreaterThan(0);
     expect(PROBE_MARKERS.length, 'PROBE_MARKERS must be non-empty').toBeGreaterThan(0);

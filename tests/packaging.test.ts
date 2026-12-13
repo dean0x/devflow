@@ -33,7 +33,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { execFileSync, execSync } from 'child_process';
+import { execFileSync } from 'child_process';
+import { getPackFiles } from './packaging-helpers.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -516,26 +517,6 @@ describe('Guard 5 (files[] coverage): package.json includes required directories
  * block. `npm pack --dry-run --json` is fast (~1-2s) and creates no artifacts.
  */
 describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source dirs and pins command count', () => {
-  let packFilesCache: string[] | undefined;
-
-  function getPackFiles(): string[] {
-    if (packFilesCache !== undefined) return packFilesCache;
-    let raw: string;
-    try {
-      raw = execSync('npm pack --dry-run --json', {
-        cwd: ROOT,
-        timeout: 30_000,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      }).toString();
-    } catch {
-      packFilesCache = [];
-      return packFilesCache;
-    }
-    const parsed = JSON.parse(raw) as Array<{ files: Array<{ path: string }> }>;
-    packFilesCache = parsed[0].files.map(f => f.path);
-    return packFilesCache;
-  }
-
   it('tarball contains no plugins/ or shared/ paths (source-tree dirs must not be published)', () => {
     const files = getPackFiles();
     expect(
@@ -998,10 +979,9 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
     const manifest = generatedReferenceManifest();
     expect(
       manifest.length,
-      // LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
-      // post-wave-report references left the manifest (numeric-floors.json: packed-reference-manifest-size).
+      // Moves from 44 to 42: see packed-reference-manifest-size in numeric-floors.json.
       'a manifest short enough to enumerate by hand makes this assertion vacuous',
-    ).toBeGreaterThanOrEqual(40);
+    ).toBeGreaterThanOrEqual(42);
 
     expect(
       collectMissingPackedReferences(files, manifest),
