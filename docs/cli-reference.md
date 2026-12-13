@@ -614,7 +614,7 @@ npx devflow-kit proxy --enable --port <n>
 
 In `auto` mode, sign in and turn on the proxy. Devflow adds missing provider blocks after a check confirms sign-in. The `--on` mode also requires sign-in for new use. Devflow suggests `--on` only when the provider mode is `off`.
 
-After a change to agent files, start a new Claude Code session. The `ensure-proxy` hook can start a supported relay and request a background check at session start. It takes no action on `UserPromptSubmit`. If Devflow asks for a restart after an upgrade, run `devflow proxy --disable`, then `devflow proxy --enable`. Devflow saves routing state in `~/.devflow/proxy.json` and model choices in `~/.devflow/agent-models.json`.
+After a change to agent files, start a new Claude Code session. The `ensure-proxy` hook can start a supported relay and request a background check at session start. It takes no action on `UserPromptSubmit`. If Devflow asks for a restart after an upgrade, run `devflow proxy --disable`. Then run `devflow proxy --enable`. See [Restart after an upgrade](reference/proxy.md#restart-after-an-upgrade) for automatic handover and the manual restart on version 0.14. Devflow saves routing state in `~/.devflow/proxy.json` and model choices in `~/.devflow/agent-models.json`.
 
 ## Per-Agent Model Configuration (devflow agents)
 

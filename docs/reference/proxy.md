@@ -52,7 +52,7 @@ Each route sends data to its vendor:
 Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
 If the cache has a fresh base pool, `--set` marks a model outside that pool. The mark does not predict a charge.
 The picker offers new Cursor choices only from the base pool in the catalog. A saved model can stay on its row.
-Devflow writes an empty Cursor block (`"cursor": {}`) when it adds Cursor. It does not set `allowPaidModels`. If you set that option, Devflow keeps your value.
+Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, the relay refuses paid-only models. Set `allowPaidModels: true` in the Cursor block to allow them. Devflow keeps your value.
 
 ### State and checks
 
@@ -103,10 +103,8 @@ Devflow selects the highest shipped default among agents with that saved model: 
 If a Sonnet agent and an Opus agent share one external model, its entry names Opus. Each agent keeps its own shipped default.
 Agent saves and resets do not update these entries. Run a supported refresh to update them.
 
-With a supported relay, a request falls back to the Claude model in its `authFallbacks` entry if the provider has no sign-in.
-The same rule applies if the sign-in has expired and cannot renew, or if the provider rejects it on the last attempt (401).
-If the model has no fallback entry, the relay returns the error.
-A 403 does not indicate a sign-in failure. The relay returns the same error and does not fall back.
+If the sign-in is absent or has expired, the relay returns an error. The error names the provider and its sign-in command. The relay does not switch providers.
+A final 401 from Codex, Kimi, or Gemini can switch to the Claude model in a matching `authFallbacks` entry. The relay does not switch on a Cursor failure or a 403.
 
 ### Named fallback rules
 
@@ -159,11 +157,12 @@ The HUD shows a `Providers:` segment for providers that the snapshot marks as ac
 
 ### Restart after an upgrade
 
-A background check can hand the port to the installed relay if the live relay supports handover. Open requests can finish on the old relay. A relay at 0.14.0 or earlier needs a manual restart.
+If the live relay supports handover, the background refresh uses `subswitch restart` to hand the port to the new version. Open requests can finish on the old relay. Devflow sends no stop signal.
 
-If Devflow cannot start or verify a handover, session start or the picker gives one restart notice. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
+A relay at 0.14 needs one manual restart after the upgrade. If Devflow cannot start or verify a handover, session start or the picker gives one restart notice. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
 
-> Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
+1. Run `devflow proxy --disable`.
+2. Run `devflow proxy --enable`.
 
 After a move of Node.js, run `devflow proxy --enable` or `devflow init` once to restore the background check.
 
