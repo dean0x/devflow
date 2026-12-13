@@ -1762,7 +1762,7 @@ describe('the common contract states both issue reference formats (AC-3.11, §14
     // swept them along would render a PR reference no host resolves.
     // The Output templates are the contract blocks of the operation references (D-OP-ONE-REF).
     const templates = gitOperationReferenceCorpus().map(entry => entry.content).join('\n');
-    for (const slot of ['- **Issue**: {ISSUE_REF}', '- **Number**: {ISSUE_REF}', '## Issue {ISSUE_REF']) {
+    for (const slot of ["- **Issue**: {ISSUE_ID} (from the caller's facts) | none", '## Issue {ISSUE_REF']) {
       expect(templates, `the Output templates must carry ${JSON.stringify(slot)}`).toContain(slot);
     }
     expect(

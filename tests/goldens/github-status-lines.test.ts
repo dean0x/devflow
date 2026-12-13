@@ -26,8 +26,8 @@
  * github-status-lines.txt is frozen, and the --unfreeze refusal guard below
  * protects that fixture only. Overriding the freeze takes an explicit, dated user
  * authorisation naming the exact bytes it permits, and each such authorisation is
- * spent by the single commit that uses it. Eleven have been granted and all
- * eleven are spent:
+ * spent by the single commit that uses it. Twelve have been granted and all
+ * twelve are spent:
  *
  *   2026-09-14  e4876e0  the extractor retarget after the mechanics split
  *   2026-09-15  c0b9860  the two `**Mechanics:**` pointer lines, at fixture
@@ -98,6 +98,12 @@
  *                        post-wave-report reference from its closed list.
  *                        Nothing was added; the other 232 lines are
  *                        byte-identical.
+ *   2026-12-13  (#660 PR3; founder)  the twelfth re-capture, explicitly
+ *                        authorised for old lines 6, 48, 50-56, 77-79, 228 and
+ *                        230 to split issue operations from Git into Track.
+ *                        This commit spends the authorisation on all 14 lines:
+ *                        four changes and ten deletions; 17,334 to 17,100 bytes.
+ *                        The other 218 lines are byte-identical.
  *
  * THE AUTHORISATION IS SPENT. Any further change to this fixture requires a new
  * explicit authorisation; none is outstanding.
@@ -197,8 +203,8 @@ export const TOTAL_CHARS = 17_157
 export const TOTAL_LINES = 360
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
-export const FIXTURE_BYTES = 17_334
-export const FIXTURE_NEWLINES = 232
+export const FIXTURE_BYTES = 17_100
+export const FIXTURE_NEWLINES = 222
 
 describe('golden: github-status-lines frozen fixture (AC-0.9)', () => {
   it('extractStatusLines() is byte-equal to the golden fixture', () => {

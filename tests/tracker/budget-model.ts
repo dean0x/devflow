@@ -975,13 +975,13 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
       'trust rule loaded; resolve-review-threads consumes THREAD_MAP and never enumerates.',
   },
   // Always-loaded text: held to "no hop at all", so its informational mentions are listed too.
-  ...['resolve-review-threads', 'backlink-shipped-issues'].map(target => ({
+  {
     file: 'agents/git.md',
-    target,
-    anchor: '**Rate backpressure for batch ops** (`resolve-review-threads` and `backlink-shipped-issues`)',
-    why: 'Scope of the always-loaded D4 backpressure rule — the two batch operations it governs; ' +
-      'the rule itself is written on the same line, so no mechanics load follows.',
-  })),
+    target: 'resolve-review-threads',
+    anchor: '**Rate backpressure for batch ops** (`resolve-review-threads`)',
+    why: 'Scope of the always-loaded D4 backpressure rule; the rule itself is written on the same line, ' +
+      'so no mechanics load follows.',
+  },
   // The agent body is always-loaded from end to end (it declares no operation, D-OP-ONE-REF), so the
   // generic `## Output` cap and the Principles that name the operations they govern are scanned too.
   ...['check-ci-status', 'manage-debt', 'validate-branch', 'ensure-pr-ready'].map(target => ({

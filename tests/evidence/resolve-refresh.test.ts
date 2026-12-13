@@ -165,9 +165,9 @@ function collectReadinessDefects(md: string): string[] {
 /** The six resolve.mds lines the frozen fixture samples by first match (tests/helpers.ts extractStatusLines). */
 const FIXTURE_ANCHORS = [
   'Set `Tracked` for FIX_SEPARATE and TECH_DEBT items',
-  '- **DEGRADED**: if Git agent returns `TRACEABILITY: DEGRADED',
+  '- **DEGRADED**: if Track agent returns `TRACEABILITY: DEGRADED',
   '├─ Phase 5: Write resolution-summary.md (compaction safety',
-  '├─ Phase 9: Git agent (manage-debt)',
+  '├─ Phase 9: Track agent (manage-debt)',
   '| gh/GitHub absent | manage-debt degrades',
   '| Issue | File:Line | Reason | Tracked |',
 ] as const

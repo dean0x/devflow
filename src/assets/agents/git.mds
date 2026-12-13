@@ -27,7 +27,7 @@ omitClaudeMd: true
 
 **Worktree Support**: If `WORKTREE_PATH` is provided, follow the `devflow:worktree-support` skill. If omitted, use cwd.
 
-{{safety.degradation("`resolve-review-threads` and `backlink-shipped-issues`")}}
+{{safety.degradation("`resolve-review-threads`")}}
 
 ## Loading the mechanics
 
