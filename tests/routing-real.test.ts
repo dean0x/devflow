@@ -3,6 +3,7 @@ import { buildRoutingTable, MODEL_REGISTRY, resolveModel } from 'subswitch/dist/
 import { decideRoute } from 'subswitch/dist/router.js';
 import { loadConfig } from 'subswitch/dist/config.js';
 import { buildPickerCatalog } from 'subswitch/dist/models-catalog.js';
+import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
 import { buildModelChoices } from '../src/core/model-choices.js';
 import { parseModelsJson } from '../src/core/model-discovery.js';
@@ -15,7 +16,12 @@ describe('pinned relay model routing', () => {
     if (!config.ok) throw new Error('Cannot load the relay fixture.');
     const parsed = parseModelsJson(JSON.stringify(buildPickerCatalog(config.value.config)));
     if (!parsed.ok) throw new Error(parsed.error);
-    const choices = buildModelChoices({ known: true, source: 'live', ...parsed.value });
+    const catalog = { known: true, source: 'live', ...parsed.value } as const;
+    const choices = buildModelChoices(catalog);
+    expect(choices).toContainEqual(expect.objectContaining({
+      provider: 'codex', name: 'astra', modelLine: 'astra', targetId: 'gpt-6.3-astra', kind: 'family',
+    }));
+    expect(buildPickerAxes(catalog, new Set(['codex'])).models.get('codex')).toContain('astra');
     expect(choices.filter(({ provider }) => provider === 'cursor').map(({ modelLine }) => modelLine))
       .toEqual(['composer', 'grok']);
     expect(choices).toHaveLength(11);
