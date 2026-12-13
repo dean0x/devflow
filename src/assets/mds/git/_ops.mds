@@ -17,7 +17,7 @@ for it. The agent body holds the shared rules and a table naming that reference
 table names: `pr/{op}.md` for a PR-host operation, `tracker/{provider}/{op}.md` for a
 tracker operation, `learn-conventions.md` for the one operation whose reference is a
 named document. A tracker operation also reads the tracker contract once per spawn
-(`tracker/_contract.md`, plus `tracker/_mcp.md` off GitHub); that is the contract of the
+(`tracker/_contract.md`, plus `tracker/_contract_offgithub.md` and `tracker/_mcp.md` off GitHub); that is the contract of the
 tracker, not of the operation.
 
 D-OP-CONTRACT-ONCE. An operation's contract is its description, its `**Input:**`, its

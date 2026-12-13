@@ -63,6 +63,26 @@ import {
 } from '../helpers.js';
 import { MIN_REFERENCE_CHARS } from './reference-floor.js';
 
+describe('off-GitHub conventions distinguish damage from absence (AC-20)', () => {
+  const common = path.join(compiledSkillRefsDir(), 'tracker', '_contract.md');
+  const offGithub = path.join(compiledSkillRefsDir(), 'tracker', '_contract_offgithub.md');
+  const damaged = /Present but unreadable, unparseable, truncated, or frontmatter not at offset 0[^\n]*TRACEABILITY: DEGRADED \(tracker configuration unreadable\)[^\n]*repair the conventions file[^\n]*stop: no tracker call or write/;
+
+  it('stops on a damaged file and uses neutral defaults only for a missing file', () => {
+    expect(readFileSync(common, 'utf-8')).not.toContain('tracker configuration unreadable');
+    const contract = readFileSync(offGithub, 'utf-8');
+    expect(contract).toMatch(damaged);
+    expect(contract).toMatch(/Missing file[^\n]*neutral defaults/);
+    expect(contract).not.toMatch(/resolve `github`/i);
+  });
+
+  it('rejects the previous resolve-github rule as a damaged-file response', () => {
+    const contract = readFileSync(offGithub, 'utf-8');
+    expect(contract).toMatch(damaged);
+    expect(contract.replace('stop: no tracker call or write', 'resolve `github`')).not.toMatch(damaged);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Sources and generated files
 // ---------------------------------------------------------------------------

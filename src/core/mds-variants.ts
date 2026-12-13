@@ -835,6 +835,15 @@ export interface GatedReferenceModule {
  * exists to keep out of its two callers.
  */
 export const GATED_REFERENCE_MODULES: readonly GatedReferenceModule[] = [
+  {
+    module: {
+      source: 'src/assets/mds/tracker/_contract_offgithub.mds',
+      subdir: TRACKER_DESTINATION_ROOT,
+      kind: 'contract',
+      ops: ['_contract_offgithub'],
+    },
+    isGenerated: mcpContractIsGenerated,
+  },
   { module: MCP_CONTRACT_MODULE, isGenerated: mcpContractIsGenerated },
 ];
 

@@ -194,10 +194,13 @@ export const MCP_CONTRACT_REL = 'tracker/_mcp.md';
  * included: it is generated ungated and every install carries it.
  */
 export const CONTRACT_REL = 'tracker/_contract.md';
+export const OFFGITHUB_CONTRACT_REL = 'tracker/_contract_offgithub.md';
 
 /** The per-spawn contract documents one provider's tracker spawn reads, in read order. */
 export function contractTermRels(provider: string): readonly string[] {
-  return MCP_BACKED_PROVIDERS.includes(provider) ? [CONTRACT_REL, MCP_CONTRACT_REL] : [CONTRACT_REL];
+  return MCP_BACKED_PROVIDERS.includes(provider)
+    ? [CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL]
+    : [CONTRACT_REL];
 }
 
 const CONTRACT_PATH = path.join(REFS_DIR, ...CONTRACT_REL.split('/'));
@@ -356,7 +359,7 @@ export const MODEL_CROSS_CUTTING_ON_DEMAND: readonly string[] = ['decision-marke
  * The cross-cutting references the always-loaded part names that ARE asserted —
  * the other half of the same declaration, kept beside it rather than folded in.
  *
- * `tracker/_mcp.md` and `tracker/_contract.md` are named from the retained
+ * The three tracker contracts are named from the retained
  * `## Loading the mechanics` section because each is read once per SPAWN — the
  * first under every non-github provider, the second under every provider — and
  * their cost is already a summed term of the per-provider rows
@@ -370,7 +373,7 @@ export const MODEL_CROSS_CUTTING_ON_DEMAND: readonly string[] = ['decision-marke
  * the on-demand ones as mandatory?" and must see only the first — a contract
  * already inside the asserted gate would be counted twice there.
  */
-export const MODEL_CROSS_CUTTING_ASSERTED: readonly string[] = [MCP_CONTRACT_REL, CONTRACT_REL];
+export const MODEL_CROSS_CUTTING_ASSERTED: readonly string[] = [CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL];
 
 /**
  * The cross-cutting references the BUDGET MODEL attributes to each operation,
@@ -714,7 +717,7 @@ export function worstCaseProviderLoad(provider: string): OpMax {
  * reads once, whatever operation it runs (D-TRACKER-CONTRACT-ON-DEMAND).
  *
  *   - `tracker/_contract.md` — every provider, the GitHub path included;
- *   - `tracker/_mcp.md` — the tool-call contract, only under an MCP-backed
+ *   - `tracker/_contract_offgithub.md` and `tracker/_mcp.md` — only under an MCP-backed
  *     provider, 0 on the GitHub path.
  *
  * Read by the tracker rows through {@link providerLoadedSet} and by no PR-host
@@ -732,7 +735,7 @@ export function contractTerm(provider: string): number {
  * nothing besides:
  *
  *   the always-preloaded set
- *   + the per-spawn contract term (_contract.md, plus _mcp.md off the GitHub path)
+ *   + the per-spawn contract term (common, plus both off-GitHub references)
  *   + max over TRACKER ops of chars(summedForProvider(provider, op))
  *
  * The rows used to add a fourth term, `max_op chars(tracker/{provider}/{op}.md)`, and
@@ -1147,8 +1150,7 @@ export const AGENT_ALWAYS_LOADED = 'agents/git.md';
 /**
  * Every body a Git spawn holds before it runs any operation: the whole agent (it declares
  * no operation, D-OP-ONE-REF), the two preloaded skills, and the contract documents
- * a tracker spawn reads once (`_contract.md` on every provider, the tool-call
- * contract `_mcp.md` under an MCP-backed one).
+ * a tracker spawn reads once (the common part and both off-GitHub parts).
  *
  * Held to a STRICTER rule than a per-op body — no hop at all. An op named here as a
  * load would be paid by every spawn, which no per-op row can express, so the only
@@ -1172,7 +1174,7 @@ export function alwaysLoadedBodies(
       text: readFileSync(path.join(skillsDir(), 'worktree-support', 'SKILL.md'), 'utf-8'),
     },
   ];
-  for (const rel of [CONTRACT_REL, MCP_CONTRACT_REL]) {
+  for (const rel of MODEL_CROSS_CUTTING_ASSERTED) {
     const contract = readReference(rel);
     if (contract !== null) bodies.push({ file: rel, text: contract });
   }
@@ -1190,31 +1192,18 @@ export function dispatchRowOp(line: string): string | null {
 
 /** Line 1 of the compiled `_contract.md`: its one unfenced level-2 title. */
 export const CONTRACT_TITLE = '## Tracker contract';
-/** The two sections the moved text sits under, in order. */
-export const CONTRACT_SECTIONS = ['### Tracker provider resolution', '### Tracker input contract'] as const;
+export const OFFGITHUB_CONTRACT_TITLE = '## Off-GitHub tracker contract';
 
-/**
- * The tracker contract as it appears in the compiled `tracker/_contract.md` — the
- * block `PREAMBLE_MAX_LINES` bounds, and the one the provider-selection checks
- * parse the settings-line grammar, the static map and the fail-closed line from.
- *
- * Throws — never returns a sentinel — when the file does not open with its title
- * or lacks either section, in order: a budget that silently measured an empty
- * block would report 0 lines and pass.
- */
-export function contractBlock(content: string = CONTRACT_CONTENT): string {
-  if (!content.startsWith(`${CONTRACT_TITLE}\n`)) {
-    throw new Error(
-      `${CONTRACT_REL} must open with '${CONTRACT_TITLE}' on line 1 — the contract is missing or was renamed`,
-    );
+/** Read the whole part. Refuse a missing title or section before use. */
+export function contractBlock(content: string = CONTRACT_CONTENT, offGithub = false): string {
+  const title = offGithub ? OFFGITHUB_CONTRACT_TITLE : CONTRACT_TITLE;
+  const heading = offGithub ? '### Tracker input contract' : '### Tracker provider resolution';
+  const rel = offGithub ? OFFGITHUB_CONTRACT_REL : CONTRACT_REL;
+  if (!content.startsWith(`${title}\n`)) {
+    throw new Error(`${rel} must open with '${title}' on line 1`);
   }
-  let at = 0;
-  for (const heading of CONTRACT_SECTIONS) {
-    const found = content.indexOf(`\n${heading}\n`, at);
-    if (found === -1) {
-      throw new Error(`'${heading}' not found, or out of order, in ${CONTRACT_REL}`);
-    }
-    at = found + 1;
+  if (!content.includes(`\n${heading}\n`)) {
+    throw new Error(`'${heading}' not found in ${rel}`);
   }
   return content.replace(/\n+$/, '');
 }

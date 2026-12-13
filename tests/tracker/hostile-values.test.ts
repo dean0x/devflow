@@ -70,6 +70,46 @@ function readGeneratedReference(relPath: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// The settings gate (AC-19)
+// ---------------------------------------------------------------------------
+
+function collectSettingsStopDefects(contract: string): string[] {
+  const stops = [
+    ['Anything else', 'tracker settings unreadable', 'run devflow init'],
+    ['`TRACKER_WARN=invalid`', 'unknown tracker provider', 'correct the tracker provider'],
+  ] as const;
+  const lines = contract.split('\n');
+  const defects: string[] = [];
+  for (const [trigger, reason, fix] of stops) {
+    const line = lines.find(text => text.replaceAll('**', '').includes(`${trigger} ⇒`));
+    if (!line?.includes(`TRACEABILITY: DEGRADED (${reason})`) || !line.includes(fix) ||
+        !line.includes('stop: no tracker call or write')) defects.push(reason);
+  }
+  if (/TRACKER=github TRACKER_SOURCE=default|`TRACKER` stands/i.test(contract)) {
+    defects.push('settings failure retains a provider');
+  }
+  return defects;
+}
+
+describe('tracker settings fail closed before provider selection', () => {
+  const contract = readGeneratedReference('tracker/_contract.md');
+
+  it('refuses unreadable or rejected output and an invalid warning, with a fix and no tracker call', () => {
+    expect(collectSettingsStopDefects(contract)).toEqual([]);
+  });
+
+  it.each([
+    ['tracker settings unreadable', 'use `TRACKER=github TRACKER_SOURCE=default`'],
+    ['unknown tracker provider', '`TRACKER` stands'],
+  ])('detects a fall-back or bypass after %s', (reason, bypass) => {
+    const stop = contract.split('\n').find(line => line.includes(`DEGRADED (${reason})`));
+    expect(stop).toContain('stop: no tracker call or write');
+    expect(collectSettingsStopDefects(contract.replace(stop ?? '', stop?.replace('stop: no tracker call or write', bypass) ?? '')))
+      .toEqual([reason, 'settings failure retains a provider']);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The payload table (non-vacuity register row 22)
 // ---------------------------------------------------------------------------
 

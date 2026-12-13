@@ -87,12 +87,13 @@ const GIT_MD = GIT_AGENT.content;
 const TRACKER_MD = resolveAgentSource('setup').content;
 
 /**
- * The compiled tracker contract, `tracker/_contract.md` — the provider resolution and
- * the tracker input contract that left the always-loaded agent for a file a tracker
- * spawn reads once (D-TRACKER-CONTRACT-ON-DEMAND). Read at module scope, fail-loud.
+ * The common tracker contract owns the provider map and issue reference rules.
+ * The off-GitHub part owns the conventions reader. Both reads fail loud.
  */
 const CONTRACT_PATH = path.join(compiledSkillRefsDir(), 'tracker', '_contract.md');
 const CONTRACT_MD = readFileSync(CONTRACT_PATH, 'utf-8');
+const READER_PATH = path.join(compiledSkillRefsDir(), 'tracker', '_contract_offgithub.md');
+const READER_MD = readFileSync(READER_PATH, 'utf-8');
 
 const PREAMBLE_CONTRACT_HEADING = '### Tracker input contract';
 const PREAMBLE_RESOLUTION_HEADING = '### Tracker provider resolution';
@@ -105,11 +106,11 @@ const PREAMBLE_RESOLUTION_HEADING = '### Tracker provider resolution';
  * would make direction 1 of the heading test report every section as missing and
  * direction 2 report none, which reads as a writer problem.
  */
-function preambleContractBlock(content: string = CONTRACT_MD): string {
+function preambleContractBlock(content: string = READER_MD): string {
   const start = content.indexOf(PREAMBLE_CONTRACT_HEADING);
   if (start === -1) {
     throw new Error(
-      `'${PREAMBLE_CONTRACT_HEADING}' not found in ${CONTRACT_PATH} — the reader half of the ` +
+      `'${PREAMBLE_CONTRACT_HEADING}' not found in ${READER_PATH} — the reader half of the ` +
       `schema is missing or was renamed (P3a-S14).`,
     );
   }
@@ -443,14 +444,11 @@ export function collectTrackerFileReaders(corpus: readonly CorpusEntry[]): strin
   return sites;
 }
 
-/** The provider resolution: from its heading to the input contract that follows it. */
+/** Read provider resolution from the common contract, not the conventions reader. */
 function resolutionPreambleBlock(content: string = CONTRACT_MD): string {
   const start = content.indexOf(PREAMBLE_RESOLUTION_HEADING);
-  const end = content.indexOf(PREAMBLE_CONTRACT_HEADING);
-  if (start === -1 || end === -1 || end < start) {
-    throw new Error(`the provider resolution is not bounded in ${CONTRACT_PATH}`);
-  }
-  return content.slice(start, end);
+  if (start === -1) throw new Error(`the provider resolution is absent from ${CONTRACT_PATH}`);
+  return content.slice(start);
 }
 
 describe('AC-3.16: the tracker configuration file has exactly ONE reader', () => {
@@ -511,22 +509,22 @@ describe('AC-3.16: the tracker configuration file has exactly ONE reader', () =>
   });
 
   it('no generated reference reads it — the tracker contract is the one reader', () => {
-    // The reader moved with the rest of the provider resolution from the agent's
-    // preamble into tracker/_contract.md (D-TRACKER-CONTRACT-ON-DEMAND), so it is the
-    // one generated file allowed to name the configuration file; the positive arm
-    // above reads that block. Every other reference stays an absence.
-    const refs = gitAgentSinkCorpus().filter(
-      e => e.path !== GIT_AGENT.path && e.path !== CONTRACT_PATH,
-    );
+    // The common map names the files. Only the off-GitHub part directs the Read.
+    const corpus = gitAgentSinkCorpus();
+    const refs = corpus.filter(e => e.path !== GIT_AGENT.path && e.path !== READER_PATH);
+    const mapRows = /^\| `(?:jira|linear)` \| `tracker\/(?:jira|linear)\/` \| `~\/\.devflow\/tracker\/(?:jira|linear)\.md` \|$/gm;
+    const outsideMap = refs.map(e => e.path === CONTRACT_PATH
+      ? { ...e, content: e.content.replace(mapRows, '') }
+      : e);
     expect(refs.length, 'the generated reference corpus is empty — run `npm run build`')
       .toBeGreaterThan(0);
     expect(
-      gitAgentSinkCorpus().some(e => e.path === CONTRACT_PATH),
-      'the sink corpus must contain the contract, or the exclusion above excludes nothing',
+      corpus.some(e => e.path === READER_PATH),
+      'the sink corpus must contain the reader, or the exclusion excludes nothing',
     ).toBe(true);
-    expect(collectTrackerFileReaders(refs)).toEqual([]);
+    expect(collectTrackerFileReaders(outsideMap)).toEqual([]);
     expect(
-      collectTrackerFileReaders([{ path: CONTRACT_PATH, content: CONTRACT_MD }]).length,
+      collectTrackerFileReaders([{ path: READER_PATH, content: READER_MD }]).length,
       'the contract is the reader, so it must name the file',
     ).toBeGreaterThan(0);
   });
@@ -776,6 +774,7 @@ describe('AC-3.18: no HTTP fallback and no credential read in the Git spawn surf
 
 /** §14.2 rows whose emitting site exists at THIS boundary. */
 const LIVE_REASONS: readonly string[] = [
+  'tracker settings unreadable',
   'unknown tracker provider',
   'tracker configuration unreadable',
   'tracker.md exceeds size bound',
@@ -1736,11 +1735,11 @@ export function collectMissingRenderingClauses(
     .map(clause => `${label}: missing ${clause.label} — ${clause.why}`);
 }
 
-describe('the reader block states the non-github rendering rule (AC-3.11, §14.1)', () => {
-  it('names the unprefixed provider-canonical form and reclassifies the templates\' `#`', () => {
+describe('the common contract states both issue reference formats (AC-3.11, §14.1)', () => {
+  it('names the provider-canonical form off GitHub and the number form on GitHub', () => {
     const violations = collectMissingRenderingClauses(
-      PREAMBLE_CONTRACT_HEADING,
-      preambleContractBlock(),
+      PREAMBLE_RESOLUTION_HEADING,
+      resolutionPreambleBlock(),
       RENDERING_CLAUSES,
     );
     expect(
@@ -1778,7 +1777,7 @@ describe('the reader block states the non-github rendering rule (AC-3.11, §14.1
     // Mechanic (b) — built from the shipped bytes inside this `it`, per ROW, so a
     // pattern that has drifted off the shipped wording cannot sit here matching
     // nothing while the arm above passes on the other two.
-    const pristine = preambleContractBlock();
+    const pristine = resolutionPreambleBlock();
     expect(
       collectMissingRenderingClauses('pristine', pristine, RENDERING_CLAUSES),
       'the collector must be silent on the shipped block, or the probe proves nothing',
@@ -1855,7 +1854,7 @@ function renderSiteReferences(): CorpusEntry[] {
     .map(file => ({ path: path.relative(refs, file), content: readFileSync(file, 'utf-8') }))
     // The tracker contract lists `### Substitutions` among the sections it reads; it
     // renders no token, so it owes no discard record.
-    .filter(entry => entry.path !== path.join('tracker', '_contract.md'))
+    .filter(entry => entry.path !== path.join('tracker', '_contract_offgithub.md'))
     .filter(entry => entry.content.includes('### Substitutions'));
 }
 

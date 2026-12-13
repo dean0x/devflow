@@ -1025,7 +1025,7 @@ describe('the tool-call contract module is gated on a provider that needs it', (
     }
   });
 
-  it('resolveVariantModules appends the contract module only when the gate is open', () => {
+  it('resolveVariantModules appends both off-GitHub contracts only when the gate is open', () => {
     expect(
       resolveVariantModules(CLI_ONLY_REGISTRY),
       'a shut gate appends nothing at all',
@@ -1036,8 +1036,8 @@ describe('the tool-call contract module is gated on a provider that needs it', (
         .toContain(MCP_CONTRACT_MODULE);
       expect(
         opened.length,
-        'exactly one module is appended — a duplicated append would make two hosts claim one file',
-      ).toBe(CLI_ONLY_REGISTRY.length + 2);
+        'two contract modules join the provider module, once each',
+      ).toBe(CLI_ONLY_REGISTRY.length + 3);
     }
     // And on the shipped registry, which already opens the gate: appended once.
     expect(
@@ -1059,7 +1059,7 @@ describe('the tool-call contract module is gated on a provider that needs it', (
       generatedReferenceManifest(),
       'the contract lands at the tracker/ ROOT, beside the provider directories rather than inside ' +
       'one: it is provider-independent, and a copy per provider is the duplication it removes',
-    ).toContain('tracker/_mcp.md');
+    ).toEqual(expect.arrayContaining(['tracker/_contract_offgithub.md', 'tracker/_mcp.md']));
 
     const shut = expandVariants(resolveVariantModules(CLI_ONLY_REGISTRY));
     expect(shut.ok, `expansion must succeed: ${JSON.stringify(shut)}`).toBe(true);
@@ -1068,6 +1068,7 @@ describe('the tool-call contract module is gated on a provider that needs it', (
       'and a registry with no tool-call provider must NOT name it — the installer converges to ' +
       'this list, so a name here is a file installed for everyone',
     ).not.toContain('tracker/_mcp.md');
+    expect(shut.ok && shut.value.map(p => p.relPath)).not.toContain('tracker/_contract_offgithub.md');
   });
 
   it('★ the emitted filename is proven against the module, not against the gate state', () => {

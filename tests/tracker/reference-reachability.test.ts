@@ -284,7 +284,8 @@ function providerReachablePaths(template: string): string[] {
  */
 const TRACKER_CONTRACT_REL = 'tracker/_contract.md';
 const TOOL_CALL_CONTRACT_REL = 'tracker/_mcp.md';
-const CONTRACT_RELS = [TRACKER_CONTRACT_REL, TOOL_CALL_CONTRACT_REL] as const;
+const OFFGITHUB_CONTRACT_REL = 'tracker/_contract_offgithub.md';
+const CONTRACT_RELS = [TRACKER_CONTRACT_REL, OFFGITHUB_CONTRACT_REL, TOOL_CALL_CONTRACT_REL] as const;
 
 /**
  * The CONTRACT documents' own reachability rule — a third kind, matching their third
@@ -399,8 +400,8 @@ function collectLoadingPlacementDefects(agentContent: string, contractContent: s
  */
 function collectMissingContractRules(text: string): string[] {
   return text.split('\n').filter(line =>
-    /_contract(?:\.md)?/.test(line)
-    && /\b(?:DEGRADED|stop|abort|missing|absent|unavailable|not found|cannot be read|fails? to load)\b/i.test(line));
+    /_contract(?:_offgithub)?(?:\.md)?/.test(line)
+    && /\b(?:DEGRADED|stop(?! rules)|abort|missing|absent|unavailable|not found|cannot be read|fails? to load)\b/i.test(line));
 }
 
 /**
@@ -571,12 +572,12 @@ describe('generated references: every reference is reachable from the agent (AC-
     ).toEqual(CONTRACT_RELS.filter(rel => generatedReferenceManifest().includes(rel)));
     expect(
       CONTRACT_RELS.filter(rel => generatedReferenceManifest().includes(rel)),
-      'both contracts are generated on this tree: the tracker contract ungated, the tool-call ' +
+      'all three contracts are generated on this tree: the common part ungated, the other parts ' +
       'contract because a tool-call provider is registered',
     ).toEqual([...CONTRACT_RELS]);
   });
 
-  it('the contracts are FIXED per-spawn loads: no generated op file names either', () => {
+  it('the contracts are FIXED per-spawn loads: no generated op file names one', () => {
     // The inverse of the rule above, and the half that makes it a fix rather than a
     // relocation. While the per-operation files were the namers, five of ten named
     // it and five did not, and every guard in the tree was satisfied by the five.
@@ -648,6 +649,8 @@ describe('generated references: every reference is reachable from the agent (AC-
     const contract = requireFile('tracker contract', path.join(REFS_DIR, ...TRACKER_CONTRACT_REL.split('/')));
     expect(collectMissingContractRules(agent.content), 'git.md').toEqual([]);
     expect(collectMissingContractRules(contract), '_contract.md').toEqual([]);
+    const offGithub = requireFile('off-GitHub contract', path.join(REFS_DIR, OFFGITHUB_CONTRACT_REL));
+    expect(collectMissingContractRules(offGithub), OFFGITHUB_CONTRACT_REL).toEqual([]);
     expect(
       agent.content.split('\n').filter(l => /_contract\.md/.test(l)).length,
       'the agent names the contract on exactly one line, so the absence above is not vacuous',
@@ -657,6 +660,7 @@ describe('generated references: every reference is reachable from the agent (AC-
   it('known-bad probe: a rule for a missing contract is reported by the same collector', () => {
     expect(collectMissingContractRules('If `references/tracker/_contract.md` is missing, stop.')).toHaveLength(1);
     expect(collectMissingContractRules('- DEGRADED when _contract.md cannot be read')).toHaveLength(1);
+    expect(collectMissingContractRules('Stop if _contract_offgithub.md is missing')).toHaveLength(1);
     expect(collectMissingContractRules('read `references/tracker/_contract.md` once per spawn')).toEqual([]);
   });
 

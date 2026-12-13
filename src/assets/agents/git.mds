@@ -54,7 +54,7 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 | `learn-conventions` | `references/learn-conventions.md` |
 | every other operation in `## Operations` | the tracker reference, per **Tracker mechanics** |
 
-- **Tracker mechanics:** a tracker operation reads the `devflow:git` skill's `references/tracker/_contract.md` once per spawn, before its first tracker step, and runs the settings line it defines; under any non-`github` provider it then reads `references/tracker/_mcp.md` once, before its first tracker call — both fixed literals, composed from nothing; then it reads `references/tracker/{provider}/{op}.md` for the resolved provider — the single load instruction; no other line composes a path from the provider token.
+- **Tracker mechanics:** read `references/tracker/_contract.md` once and run its settings line. Follow its stop rules before provider selection. For a resolved non-`github` provider, read `references/tracker/_contract_offgithub.md` and `references/tracker/_mcp.md` once each. Follow their stop rules before any tracker call. Then read `references/tracker/{provider}/{op}.md` from the selected row.
 
 {{safety.scrub(" (the summary ops' cap re-check)")}}
 

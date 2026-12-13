@@ -445,6 +445,7 @@ export const MDS_REFERENCE_MODULES = [
   'src/assets/mds/tracker/_linear.mds',
   'src/assets/mds/tracker/_mcp.mds',
   'src/assets/mds/tracker/_contract.mds',
+  'src/assets/mds/tracker/_contract_offgithub.mds',
   'src/assets/mds/git/_pr.mds',
   'src/assets/mds/git/_references.mds',
 ] as const;
