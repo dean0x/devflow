@@ -198,13 +198,6 @@ const ALLOWLISTED_PROVIDER_REGIONS: readonly AllowlistedRegion[] = [
     justification: PASTE_GATE_JUSTIFICATION,
   },
   {
-    label: 'the shipped section paste gate',
-    files: ['src/assets/mds/git/_ops_steps.mds', 'dist/skills/git/references/pr/create-release.md'],
-    from: 'Add `--grammar github`',
-    to: ' When that value is absent',
-    justification: 'These fixed arguments select a validator row, never a tracker or reference path. Unlisted values never reach the command.',
-  },
-  {
     label: "the settings partial's accepted-line shape",
     files: [
       ...SETTINGS_BLOCK_HOSTS.flatMap(h => [`src/assets/commands/${h}.md`, `dist/commands/${h}.md`]),

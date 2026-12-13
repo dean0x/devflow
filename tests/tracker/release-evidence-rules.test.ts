@@ -613,7 +613,7 @@ describe('#364/#365: `--limit` on every `gh pr list` in the agent, the reference
 })
 
 const SHIPPED_WRITE_PREFIX = '   - If `SHIPPED_SECTION` is present and not `(none)`, ' +
-  'require `SHIPPED_GRAMMAR` exactly `github`, `jira` or `linear`. If admitted, Write the section'
+  'require `SHIPPED_GRAMMAR` to equal a `shipped-check` grammar. If admitted, Write the section'
 
 /** Allow the input declaration and the gated Write for shipped-check, not another use of the raw field. */
 function hasUnapprovedShippedSectionUse(body: string): boolean {
