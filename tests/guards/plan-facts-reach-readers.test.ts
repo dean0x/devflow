@@ -145,7 +145,6 @@ describe('the plan command keeps the never-lower clause, the Breaking Changes so
 
 const MAPPING_ROW = '| Known Limits | Known Limits |'
 const TEMPLATE_SECTION = '## Known Limits'
-const PROVIDERS = ['github', 'jira', 'linear'] as const
 
 /** Named collector: how an ensure-pr-ready reference falls short of mapping the Known Limits guidance field. */
 export function collectMappingDefects(label: string, reference: string): string[] {
@@ -158,10 +157,10 @@ export function collectTemplateDefects(patterns: string): string[] {
 }
 
 describe('the Known Limits guidance field reaches the PR body', () => {
-  const references: Array<[string, string]> = PROVIDERS.flatMap((provider): Array<[string, string]> => [
-    [`${provider} (compliance on)`, path.join(ROOT, 'dist', 'skills', 'git', 'references', 'tracker', provider, 'ensure-pr-ready.md')],
-    [`${provider} (compliance off)`, path.join(ROOT, 'dist', 'compliance-off', 'skills', 'git', 'references', 'tracker', provider, 'ensure-pr-ready.md')],
-  ])
+  const references = [
+    ['compliance on', path.join(ROOT, 'dist', 'skills', 'git', 'references', 'pr', 'ensure-pr-ready.md')],
+    ['compliance off', path.join(ROOT, 'dist', 'compliance-off', 'skills', 'git', 'references', 'pr', 'ensure-pr-ready.md')],
+  ] as const
 
   it.each(references)('%s maps the field to a section', (label, file) => {
     expect(existsSync(file), `${file} is built: run \`npm run build:mds\``).toBe(true)
@@ -175,8 +174,10 @@ describe('the Known Limits guidance field reaches the PR body', () => {
   })
 
   it('known-bad probes: a lost row and a lost section are each reported', () => {
-    const reference = readFileSync(references[0][1], 'utf-8')
-    expect(collectMappingDefects('r', seed(reference, `${MAPPING_ROW}\n`, ''))).toEqual(['r: the guidance mapping has no Known Limits row'])
+    for (const [label, file] of references) {
+      const reference = readFileSync(file, 'utf-8')
+      expect(collectMappingDefects(label, seed(reference, `${MAPPING_ROW}\n`, ''))).toEqual([`${label}: the guidance mapping has no Known Limits row`])
+    }
     const patterns = readSrc('skills', 'git', 'references', 'patterns.md')
     expect(collectTemplateDefects(seed(patterns, `${TEMPLATE_SECTION}\n`, '## Limits\n'))).toEqual(['the PR template has no Known Limits section'])
   })

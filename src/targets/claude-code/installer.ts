@@ -52,7 +52,7 @@ export interface ShadowSkip {
  * Asset namespaces a registry-diff sweep can prune.
  *
  * `reference` names an entry of the generated `devflow:git` reference tree, whose
- * registry key is a relative path (`tracker/github/setup-task.md`) rather than a bare
+ * registry key is a relative path (`tracker/github/fetch-issue.md`) rather than a bare
  * asset name — see src/core/reference-sweep.ts.
  */
 export type SweptAssetKind = 'skill' | 'command' | 'agent' | 'reference';
@@ -82,7 +82,7 @@ export interface InstallReport {
   sweepFailures: SweepFailure[];
   /**
    * Manifest-relative paths of the generated `devflow:git` references this install
-   * actually WROTE, e.g. `tracker/github/setup-task.md`.
+   * actually WROTE, e.g. `tracker/github/fetch-issue.md`.
    *
    * A reference already installed byte-for-byte is not listed — see
    * {@link ReferenceOverlayResult.unchangedRefs} — which is what makes a re-init over an
@@ -1679,7 +1679,7 @@ async function refusedOverlayFailures(
  * Paths are skill-relative, and what an entry contributes depends on whether a prune
  * converges the directory it lands in — the one thing that makes preserving a whole
  * directory safe:
- *   - an entry under a {@link CONVERGED_SUBTREES} directory (`tracker/jira/setup-task.md`)
+ *   - an entry under a {@link CONVERGED_SUBTREES} directory (`tracker/jira/fetch-issue.md`)
  *     contributes that SUBTREE, `references/tracker`. The overlay prunes everything under
  *     it the manifest does not name, so preserving it whole cannot strand an orphan — a
  *     file the manifest lost leaves through {@link prunePreservingRecoveryCopies} on this

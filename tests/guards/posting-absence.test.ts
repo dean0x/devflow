@@ -104,7 +104,7 @@ const POSTING_PATTERNS: readonly PostingPattern[] = [
   { id: 'PR_TEST_PLAN_BLOCK input', re: /\bPR_TEST_PLAN_BLOCK\b/ },
   { id: 'PR_EXCEPTIONS input', re: /\bPR_EXCEPTIONS\b/ },
   { id: 'TRACEABILITY_EXCEPTIONS input', re: /\bTRACEABILITY_EXCEPTIONS\b/ },
-  { id: 'SHIPPED_ISSUES input', re: /\bSHIPPED_ISSUES\b/ },
+  { id: 'SHIPPED_SECTION input', re: /\bSHIPPED_SECTION\b/ },
   { id: 'PLAN_ARTIFACT_PATH input', re: /\bPLAN_ARTIFACT_PATH\b/ },
   { id: 'gap-synthesis REQUIREMENTS input', re: /REQUIREMENTS: \{discovered requirements summary from Phase 6 gap synthesis/ },
   { id: 'Code report text in PR_DESCRIPTION_GUIDANCE', re: /Code agents' reports from `?CODE_AGENT_OUTPUT/ },
@@ -553,9 +553,7 @@ const AC44_ALLOWLIST: readonly AllowEntry[] = [
   // ensure-pr-ready keeps two PR writes with compliance off (AC-14): the retitle of step 4c (the title
   // is validated before use) and the `## Related Issues` body edit of step 4b (through the D11 scrub).
   // The PR body is kept.
-  { file: 'skills/git/references/tracker/github/ensure-pr-ready.md', pattern: 'gh pr edit command', reason: 'plain-op' },
-  { file: 'skills/git/references/tracker/jira/ensure-pr-ready.md', pattern: 'gh pr edit command', reason: 'plain-op' },
-  { file: 'skills/git/references/tracker/linear/ensure-pr-ready.md', pattern: 'gh pr edit command', reason: 'plain-op' },
+  { file: 'skills/git/references/pr/ensure-pr-ready.md', pattern: 'gh pr edit command', reason: 'plain-op' },
 ]
 
 /**

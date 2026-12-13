@@ -127,10 +127,12 @@ export const MDS_REFERENCE_PARTIALS = [
   'src/assets/mds/tracker/_common.mds',
   'src/assets/mds/tracker/_steps.mds',
   'src/assets/mds/git/_ops.mds',
+  'src/assets/mds/git/_setup_task.mds',
   'src/assets/mds/git/_ops_pr.mds',
   'src/assets/mds/git/_ops_steps.mds',
   'src/assets/agents/_partials/_code.mds',
   'src/assets/agents/_partials/_design.mds',
+  'src/assets/agents/_partials/_safety.mds',
 ] as const;
 
 /**
@@ -370,23 +372,20 @@ export const DESIGN_OFF_TREES = [
  * its first compliance arm.
  */
 export const COMPLIANCE_ARMED_REFERENCES: readonly string[] = [
+  'setup-task.md',
   'decision-markers.md',
-  'tracker/github/create-release.md',
-  'tracker/github/ensure-pr-ready.md',
+  'pr/create-release.md',
+  'pr/ensure-pr-ready.md',
   'tracker/github/ensure-traceable-issue.md',
   'tracker/github/fetch-issue.md',
   'tracker/github/gather-release-evidence.md',
-  'tracker/github/setup-task.md',
-  'tracker/jira/create-release.md',
-  'tracker/jira/ensure-pr-ready.md',
+  'tracker/github/prepare-task-issue.md',
   'tracker/jira/ensure-traceable-issue.md',
   'tracker/jira/gather-release-evidence.md',
-  'tracker/jira/setup-task.md',
-  'tracker/linear/create-release.md',
-  'tracker/linear/ensure-pr-ready.md',
+  'tracker/jira/prepare-task-issue.md',
   'tracker/linear/ensure-traceable-issue.md',
   'tracker/linear/gather-release-evidence.md',
-  'tracker/linear/setup-task.md',
+  'tracker/linear/prepare-task-issue.md',
 ];
 
 /**
@@ -448,6 +447,7 @@ export const MDS_REFERENCE_MODULES = [
   'src/assets/mds/tracker/_linear.mds',
   'src/assets/mds/tracker/_mcp.mds',
   'src/assets/mds/tracker/_contract.mds',
+  'src/assets/mds/tracker/_contract_offgithub.mds',
   'src/assets/mds/git/_pr.mds',
   'src/assets/mds/git/_references.mds',
 ] as const;

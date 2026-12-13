@@ -64,7 +64,7 @@ import {
 } from './fixtures/mds-manifest.js';
 import {
   MCP_BACKED_PROVIDER_SUBDIRS,
-  MCP_CONTRACT_MODULE,
+  resolveVariantModules,
   TRACKER_OPS,
   VARIANT_MODULES,
   GIT_CROSS_CUTTING_DOCS,
@@ -166,23 +166,12 @@ async function hashDistTree(root: string): Promise<Map<string, string>> {
 
 /**
  * The generated skill references, keyed as hashDistTree keys them.
- * Derived from the production op roster, never retyped.
+ * Derived from the active reference modules, never retyped.
  */
 const EXPECTED_REFERENCE_KEYS: readonly string[] = [
-  // One key per (provider, op) pair, derived from the registry's own provider
-  // rows rather than listed: a provider added to VARIANT_MODULES appears here by
-  // construction, and file-set parity across providers needs no second roster.
-  ...VARIANT_MODULES
-    .filter(mod => mod.kind === 'fanout')
+  ...resolveVariantModules()
+    .filter(mod => mod.kind === 'fanout' || mod.kind === 'contract')
     .flatMap(mod => mod.ops.map(op => `skills/git/references/${mod.subdir}/${op}.md`)),
-  // The UNGATED contract documents in the registry (the tracker contract,
-  // D-TRACKER-CONTRACT-ON-DEMAND), keyed the same way: `ops` carries the single
-  // emitted basename, so the shape is the same as a provider row's.
-  ...VARIANT_MODULES
-    .filter(mod => mod.kind === 'contract')
-    .flatMap(mod => mod.ops.map(op => `skills/git/references/${mod.subdir}/${op}.md`)),
-  // The gated contract document, keyed the same way.
-  ...MCP_CONTRACT_MODULE.ops.map(op => `skills/git/references/${MCP_CONTRACT_MODULE.subdir}/${op}.md`),
   ...GIT_CROSS_CUTTING_DOCS.map(doc => `skills/git/references/${doc}.md`),
 ];
 
@@ -923,9 +912,12 @@ describe('printed host/partial counts agree with the manifest (AC-1.8)', () => {
     );
     expect(
       deferredReferenceModuleSources(withoutToolCallProvider),
-      'the deferral predicate must still hold back the contract module for a registry with no ' +
+      'the deferral predicate must still hold back both off-GitHub contracts for a registry with no ' +
       'provider that needs it — otherwise the zero above is a mechanism that stopped working',
-    ).toEqual([MCP_CONTRACT_MODULE.source]);
+    ).toEqual([
+      'src/assets/mds/tracker/_contract_offgithub.mds',
+      'src/assets/mds/tracker/_mcp.mds',
+    ]);
     expect(
       withoutToolCallProvider.length,
       'the probe registry must actually differ from the shipped one',

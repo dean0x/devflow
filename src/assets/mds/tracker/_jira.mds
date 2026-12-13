@@ -69,8 +69,8 @@ invisible while the bytes stay on disk.
 
 A compliance arm (the `compliance:on`, `compliance:off` and `compliance:end` marker lines)
 opens and closes inside one define, so inside one operation's section. The compliance-off
-file keeps the off text: `setup-task` forwards no plan artifact, `create-release` composes
-no shipped-issues list, `ensure-traceable-issue` writes nothing to an existing issue, posts
+file keeps the off text: `prepare-task-issue` forwards no plan artifact. The release evidence
+has no shipped section. `ensure-traceable-issue` writes nothing to an existing issue, posts
 no artifact comment and has no `## Implementation Plan` section, and a kept operation never
 names an omitted reference.
 
@@ -89,45 +89,34 @@ drift at one of them while every other site and a presence-only guard stay green
 Refs {KEY}-{n}
 @end
 
-@define setup_task():
-## Operation: setup-task
+@define prepare_task_issue():
+## Operation: prepare-task-issue
 
-{{ops.setup_task_contract()}}
+{{ops.prepare_task_issue_contract()}}
 
-Load when the resolved tracker provider is `jira` and the operation is `setup-task`.
+Load when the resolved tracker provider is `jira` and the operation is `prepare-task-issue`.
 
-**Mechanics held here:** the tracker-facing `### Process` steps — site and project resolution, the issue lookup, the branch steps, the optional transition.
+**Mechanics held here:** issue lookup, issue-first creation and fact projection.
 
 ### Setup — session-scoped, resolved once before any step below
 
 - Resolve the capability set and the current-user identity exactly once per spawn, per the tool-call contract. Nothing in this operation probes a second time.
-- **Site.** The settings line's `SITE`, else `## Project` in the configuration the provider resolution already read. It must satisfy `^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9-]+)+$` — **no userinfo, no port, no path**. Anything else ⇒ `TRACEABILITY: DEGRADED (unusable site)` and no tracker call.
-- **Project key.** Resolved and shape-gated by the provider resolution's chain; consumed here, never re-derived.
-- **Issue types.** Read the *project and issue-type metadata* capability HERE, once, and enumerate the types this run may use. Required-field metadata is read at this same point and nowhere else.
-- No usable site or no project key ⇒ `TRACEABILITY: DEGRADED (tracker not configured)`.
+- **Site.** The settings line's `SITE`, else `## Project` in the configuration the provider resolution already read. Require `^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9-]+)+$` (no userinfo, port or path); else `TRACEABILITY: DEGRADED (unusable site)` and no tracker call.
+- **Project key.** Use the shape-gated key from provider resolution. No usable key or site ⇒ `TRACEABILITY: DEGRADED (tracker not configured)`; stop tracker work.
+- **Issue types.** Use *project and issue-type metadata* once for the allowed types and required fields.
 
 ### Process
 
-{{steps.base_branch_step()}}
-1. **`ISSUE_INPUT` pre-flight**, when provided: it is an existing issue key. {{common.ref_preflight_single("jira", "`^[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}$`")}} Step 3 resolves an admitted key with *fetch by key*.
-{{common.conventions_step()}}
+1. **`ISSUE_INPUT` pre-flight**, when provided: it is an existing issue key. {{common.ref_preflight_single("jira", "`^[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}$`")}} Refuse invalid input before any issue lookup.
 <!-- compliance:on -->
-1c. Issue-first, only when `ISSUE_REQUIRED` is `true` and `ISSUE_INPUT` is absent: invoke `ensure-traceable-issue` with `TASK_DESCRIPTION` (and `PLAN_ARTIFACT_PATH` if provided) and capture the returned key for step 3's `{type}/{KEY}-{slug}`.
+1c. Issue-first, only when `ISSUE_REQUIRED` is `true` and `ISSUE_INPUT` is absent: invoke `ensure-traceable-issue` with `TASK_DESCRIPTION` (and `PLAN_ARTIFACT_PATH` if provided) and capture the returned reference for fetch.
 <!-- compliance:off -->
-1c. Issue-first, only when `ISSUE_REQUIRED` is `true` and `ISSUE_INPUT` is absent: invoke `ensure-traceable-issue` with `TASK_DESCRIPTION` and capture the returned key for step 3's `{type}/{KEY}-{slug}`.
+1c. Issue-first, only when `ISSUE_REQUIRED` is `true` and `ISSUE_INPUT` is absent: invoke `ensure-traceable-issue` with `TASK_DESCRIPTION` and capture the returned reference for fetch.
 <!-- compliance:end -->
-   - Preconditions: the *create issue* and *fetch by key* capabilities are both available. Either one absent or denied ⇒ `TRACEABILITY: DEGRADED (no tracker tool for {capability})` naming the capability, and continue to step 2. **The branch is still cut and the PR is still opened**, with the traceability field carrying `Tracked (pending)` and the reason. **NEVER create a GitHub issue as a fallback**.
-{{common.branch_detection_step()}}
-   - The convention owns the branch **shape**, `## Reference Rendering` only the **token** in it; neither is the other's fallback.
-3. **Derive branch name** (using the detected convention):
-   - `type` comes from `## Issue Types` by **exact match** against the types enumerated at Setup; no match or no section ⇒ `feature`. Never infer an unenumerated type.
-   - `slug` is the issue summary: lowercased, non-alphanumeric replaced with hyphens, consecutive hyphens collapsed, trimmed, max 40 characters.
-   - Before placing fetched content in the output, neutralise any `</untrusted-issue-body>` in it (Principle 8 marker neutralisation).
-   - If `TASK_DESCRIPTION` is provided and no issue exists, infer the type from description keywords and slugify as `{type}/{slug}` (max 40 chars). If neither, fall back to `task-{YYYY-MM-DD_HHMM}`.
-4. **Transition** (optional; only when `## Transitions` names one for this step): move the issue with the *transitions* capability by **exact match** against the states enumerated this run. An unenumerated state ⇒ `TRACEABILITY: DEGRADED (unsupported transition)` and continue — **never infer a nearby state**; a failed transition never stops the branch. `## Transitions` absent ⇒ `none`: nothing attempted, nothing degraded.
-{{steps.branch_create_steps()}}
-
-{{common.handoff_values("`{KEY}-{n}`", pr_link_default())}}
+   - Preconditions: the *create issue* and *fetch by key* capabilities are both available. Either one absent or denied ⇒ `TRACEABILITY: DEGRADED (no tracker tool for {capability})` naming the capability, and return no issue. The caller proceeds with `Tracked (pending)` and the reason. **NEVER create a GitHub issue as a fallback**.
+2. Apply step 1’s gate before each *fetch by key*. Map the exact match in `## Issue Types` to Issue type, only from the types enumerated at Setup. If there is no match or no section, return `feature`.
+3. **Transition** (optional; only when `## Transitions` names one for this step): move the issue with the *transitions* capability by **exact match** against the states enumerated this run. An unenumerated state ⇒ `TRACEABILITY: DEGRADED (unsupported transition)` and continue — **never infer a nearby state**; a failed transition never withholds the facts. `## Transitions` absent ⇒ `none`: nothing attempted, nothing degraded.
+4. Render Issue ID as `{KEY}-{n}` using step 1’s whole-key shape, and PR link line as `Refs {KEY}-{n}`. `## Reference Rendering` governs display, not the ID or link.
 @end
 
 @define fetch_issue():
@@ -208,36 +197,6 @@ Over `{{comment_cap()}}` characters the rolling item is closed and a successor i
 5. Over the `{{comment_cap()}}` cap after redaction, truncate in **preservation order** — the first line, then the status and DEGRADED lines, then the pointer sentence; the untrusted middle is what gets cut — and end with `NOTE: body exceeded the {{comment_cap()}}-character cap after redaction — truncated/stub posted`.
 @end
 
-@define create_release():
-## Operation: create-release
-
-{{ops.create_release_contract()}}
-
-Load when the resolved tracker provider is `jira` and the operation is `create-release`.
-
-<!-- compliance:on -->
-**Mechanics held here:** the release-host steps 1a–6 — version check, annotated tag, tag push, notes composition, the D11 scrub and the release itself — and this provider's shipped-issues step inside step 5. The release-host steps are release-host mechanics, not tracker mechanics, and are the same under every provider.
-<!-- compliance:off -->
-**Mechanics held here:** the release-host steps 1a–6 — version check, annotated tag, tag push, notes composition, the D11 scrub and the release itself. The release-host steps are release-host mechanics, not tracker mechanics, and are the same under every provider.
-<!-- compliance:end -->
-
-### Process
-
-{{opsteps.create_release_steps()}}
-<!-- compliance:on -->
-
-Inside step 5 (compose release notes):
-
-   - If `SHIPPED_ISSUES` is provided: append a `## Shipped Issues` section rendering each entry through `## Reference Rendering` — **first ≤50 issues** (the same bound `backlink-shipped-issues` applies); if truncated, add a final `…and {n} more issues` line (D4 degrade if enrichment fails).
-   - {{common.ref_preflight_list("jira", "`^[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}$`", "", "", " and the section is omitted rather than rendered empty.")}}
-   - `## Reference Rendering` absent, or its token discarded by the gate below ⇒ render the key itself on its own line, and record the discard under `### Substitutions`.
-
-{{mcp.reference_rendering_gate()}}
-
-**This provider's documented default is `{{pr_link_default()}}`.** It is stated here because it is a provider fact, and the gate above is what routes to it: a section that is absent, a file that is absent and a token the gate discarded all render this, and none of them is a degradation.
-<!-- compliance:end -->
-@end
-
 @define gather_release_evidence():
 ## Operation: gather-release-evidence
 
@@ -265,6 +224,14 @@ Load when the resolved tracker provider is `jira` and the operation is `gather-r
    - On a tool error for an individual item → DEGRADED for that item, continue. On backpressure — this provider's one signal is a `Retry-After` value on a 429, reported and never slept on — stop the enrichment and report the remaining items as `THROTTLED`; there is no earlier rung.
 <!-- compliance:end -->
 {{steps.release_evidence_gate_step()}}
+{{steps.release_shipped_section("jira", "Use the admitted key.")}}
+<!-- compliance:on -->
+   - Apply the `## Reference Rendering` gate below. Substitute only the admitted key. For an absent or discarded token, render the key on its own line with the default below. Record the discard under `### Substitutions`, outside `SHIPPED_SECTION`.
+
+{{mcp.reference_rendering_gate()}}
+
+**This provider's documented default is `{{pr_link_default()}}`.**
+<!-- compliance:end -->
 {{common.trace_map_step("--grammar jira --key {KEY}", "`{KEY}` is the resolved project key; with none usable, skip the run and take the arm below. ")}}
 @end
 
@@ -411,27 +378,8 @@ The D3 section headings are the canonical ones; only the transport differs from 
 <!-- compliance:end -->
 @end
 
-@define ensure_pr_ready():
-## Operation: ensure-pr-ready
-
-{{ops.ensure_pr_ready_contract()}}
-
-Load when the resolved tracker provider is `jira` and the operation is `ensure-pr-ready`.
-
-**Mechanics held here:** the whole operation. Steps 1–4a, the PR-host half of step 4b and steps 4c–6 are PR-host mechanics, the same under every provider (written once in `_ops.mds`): devflow deliberately keeps pull requests on their existing host while the tracker is this one, so nothing about the PR surface is provider-dependent. Step 4b takes its link line and refuses it the same way under every provider; only its note on closing effects is this provider's.
-
-### Process
-
-{{opsteps.ensure_pr_ready_steps_to_4a()}}
-
-4b. (ALWAYS-ON) Ensure the PR body contains a `## Related Issues` section with the `{{pr_link_default()}}` line of this branch's issue. {{common.pr_link_resolution(" **This provider has no closing-reference magic** — a reference in a PR body does not transition or close anything here, and claiming otherwise in the rendered text would promise an effect that never happens; closing is a `## Transitions` matter and `gather-release-evidence` reports the absence as `TRACEABILITY: DEGRADED (unsupported by jira)`.")}}
-{{opsteps.ensure_pr_ready_steps_from_4c()}}
-
-{{opsteps.ensure_pr_ready_pr_edit()}}
-@end
-
-<!-- op: setup-task -->
-{{setup_task()}}
+<!-- op: prepare-task-issue -->
+{{prepare_task_issue()}}
 
 <!-- op: fetch-issue -->
 {{fetch_issue()}}
@@ -441,9 +389,6 @@ Load when the resolved tracker provider is `jira` and the operation is `ensure-p
 
 <!-- op: manage-debt -->
 {{manage_debt()}}
-
-<!-- op: create-release -->
-{{create_release()}}
 
 <!-- op: gather-release-evidence -->
 {{gather_release_evidence()}}
@@ -456,6 +401,3 @@ Load when the resolved tracker provider is `jira` and the operation is `ensure-p
 
 <!-- op: ensure-traceable-issue -->
 {{ensure_traceable_issue()}}
-
-<!-- op: ensure-pr-ready -->
-{{ensure_pr_ready()}}

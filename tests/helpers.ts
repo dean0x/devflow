@@ -567,6 +567,14 @@ export function compiledBuilds(kind: VariantKind, name: string, root: string = R
   })
 }
 
+/** Agents that carry the shared safety rules. */
+export const SAFETY_AGENTS: readonly string[] = ['git']
+
+/** Every installed variant of each agent that carries the shared safety rules. */
+export function safetyAgentBuilds(agents = SAFETY_AGENTS): (Build & { readonly agent: string })[] {
+  return agents.flatMap(agent => compiledBuilds('agents', agent).map(build => ({ ...build, agent })))
+}
+
 /**
  * Resolve all agents declared in DEVFLOW_PLUGINS.
  * Returns a Map keyed by agent name. Every consumer must assert:
@@ -885,6 +893,34 @@ export function collectUnfencedH2(text: string): UnfencedH2[] {
   return collectUnfencedLines(text, line => line.startsWith('## '))
 }
 
+const SAFETY_SECTION_STARTS = {
+  degradation: '**Degradation contract (D4):**',
+  scrub: '## Comment-sink scrub (D11)',
+  core_rules: '## Core rules',
+} as const
+
+/** The rendered safety blocks, with their original whitespace and line endings. */
+export function collectSafetySections(text: string): Record<string, string> {
+  const sites = collectUnfencedLines(text, line => /^## |^\d+\. |^\*\*Degradation contract \(D4\):\*\*/.test(line))
+  const sections: Record<string, string> = {}
+  const endOf = (start: UnfencedLine, closes: (line: string) => boolean) =>
+    sites.find(site => site.index > start.index && closes(site.text))?.index ?? text.length
+  const heading = (line: string) => line.startsWith('## ')
+  for (const [name, anchor] of Object.entries(SAFETY_SECTION_STARTS)) {
+    const start = sites.find(site => site.text.startsWith(anchor))
+    if (start !== undefined) sections[name] = text.slice(start.index, endOf(start, heading))
+  }
+  const principles = sites.find(site => site.text === '## Principles')
+  if (principles !== undefined) {
+    const stop = endOf(principles, heading)
+    for (const n of [3, 5, 8]) {
+      const start = sites.find(site => site.index > principles.index && site.index < stop && site.text.startsWith(`${n}. `))
+      if (start !== undefined) sections[`principle_${n}`] = text.slice(start.index, endOf(start, line => /^\d+\. |^## /.test(line)))
+    }
+  }
+  return sections
+}
+
 /**
  * Named collector: the opening delimiter of a fence `text` never closes.
  *
@@ -1105,33 +1141,16 @@ export function walkFiles(
   return result.sort()
 }
 
-// ── Git agent sink corpus ────────────────────────────────────────────────────
-//
-// git.md ∪ dist/skills/git/references/** (ENOENT-tolerant on the dist side).
-// Used by the D11 forward/reverse/bypass guards so the floor stays ≥ 8
-// when posting-op mechanics move into compiled reference files (Phase 2+).
-
 /**
- * Build the D11 sink-class corpus: git.md (via the dist-preferred resolver)
- * plus all compiled skill references under dist/skills/git/references/**
- * (ENOENT-tolerant for Phase 0, before dist/skills/ is built).
- *
- * The references/ tree is walked recursively because Phase 2 nests operation
- * files at references/tracker/github/{op}.md — a flat readdirSync would miss
- * that depth.
- *
- * @param root - Repository root to resolve paths against (default: ROOT).
- *   Pass a temp-dir root in tests to keep corpus construction hermetic.
+ * Each safety agent body plus the compiled Git skill references, including nested provider files.
+ * The resolver prefers compiled agent bodies. The generated reference tree can be absent in fixtures.
  */
-export function gitAgentSinkCorpus(root = ROOT): CorpusEntry[] {
-  const corpus: CorpusEntry[] = []
+export function gitAgentSinkCorpus(root = ROOT, agents = SAFETY_AGENTS): CorpusEntry[] {
+  const corpus: CorpusEntry[] = agents.map(name => {
+    const { path, content } = resolveAgentSource(name, root)
+    return { path, content }
+  })
 
-  // Primary: git.md (via dist-preferred resolver)
-  const git = resolveAgentSource('git', root)
-  corpus.push({ path: git.path, content: git.content })
-
-  // Secondary: compiled skill references — walked recursively so Phase 2's
-  // references/tracker/github/{op}.md depth is covered (ENOENT-tolerant)
   const refsDir = path.join(root, 'dist', 'skills', 'git', 'references')
   const refFiles = walkFiles(refsDir, f => f.endsWith('.md'))
   for (const filePath of refFiles) {
@@ -1209,13 +1228,9 @@ export function gitOperationReferenceCorpus(provider = 'github', root = ROOT): C
 }
 
 /**
- * The compiled `ensure-pr-ready` reference under one provider: the operation that opens the PR
- * (D-PR-BY-GIT), holding the paste gates.
+ * The shared `ensure-pr-ready` reference that opens the PR and holds the paste gates.
  *
- * The PR skeleton is one write expanded into three provider files, so the GitHub copy stands
- * for it in the single-valued guards. Fail-loud on an absent file.
- *
- * @param provider - Tracker provider whose copy to read.
+ * @param provider - Tracker provider passed to the reference resolver.
  * @param root - Repository root to resolve paths against (default: ROOT).
  */
 export function ensurePrReadyReference(provider = 'github', root = ROOT): string {
@@ -1227,53 +1242,6 @@ export function ensurePrReadyReference(provider = 'github', root = ROOT): string
   } catch {
     throw new Error(`ensurePrReadyReference: ${abs} is absent\n  Run \`npm run build\` first — the references are generated artifacts`)
   }
-}
-
-// ── Host steps inside a tracker operation's reference ─────────────────────────
-//
-// Two tracker operations are also GitHub-host operations: `create-release` cuts a GitHub
-// release and `ensure-pr-ready` opens a GitHub pull request, whatever issue tracker the
-// repository uses. Their host steps are written once in `_ops_steps.mds` and expanded into
-// every provider's reference for the operation (D-OP-ONE-REF), so the Jira and Linear
-// references carry `gh release` and `gh pr` text — a host fact, not tracker transport.
-//
-// The provider guards that police the tracker half of a reference (no CLI transport, no
-// foreign cap literal) therefore read it WITHOUT those steps. The exemption is by exact
-// line, read from the same source the build expands, so it covers the host steps and nothing
-// else: a tracker step that smuggles `gh issue` in is still a line the exemption does not name.
-
-/** The `_ops_steps.mds` defines that carry GitHub-host text, not tracker text. */
-export const HOST_STEP_DEFINES = [
-  'create_release_steps',
-  'ensure_pr_ready_steps_to_4a',
-  'ensure_pr_ready_steps_from_4c',
-  'ensure_pr_ready_pr_edit',
-] as const
-
-/** The non-blank lines of the host-step defines, exactly as the build emits them. */
-export function hostStepLines(): string[] {
-  const source = readFileSync(path.join(ROOT, 'src', 'assets', 'mds', 'git', '_ops_steps.mds'), 'utf-8')
-  const lines: string[] = []
-  for (const name of HOST_STEP_DEFINES) {
-    const open = `@define ${name}():\n`
-    const start = source.indexOf(open)
-    const end = source.indexOf('\n@end', start)
-    if (start === -1 || end === -1) throw new Error(`_ops_steps.mds: no \`@define ${name}()\` block`)
-    lines.push(...source.slice(start + open.length, end).split('\n').filter(line => line.trim() !== ''))
-  }
-  return lines
-}
-
-/**
- * A generated reference with the host steps removed, line for line.
- *
- * It does not know which operation it was handed: it removes whichever host lines are present
- * and leaves every other line, blank lines included. A reference with no host step comes back
- * unchanged.
- */
-export function withoutHostSteps(generated: string): string {
-  const host = new Set(hostStepLines())
-  return generated.split('\n').filter(line => !host.has(line)).join('\n')
 }
 
 // ── Tracker reference-naming collector ───────────────────────────────────────
@@ -1737,14 +1705,14 @@ export const STATUS_LINE_REFERENCE_FILES = [
   'pr/resolve-review-threads.md',
   'pr/validate-branch.md',
   'tracker/github/backlink-shipped-issues.md',
-  'tracker/github/create-release.md',
-  'tracker/github/ensure-pr-ready.md',
+  'pr/create-release.md',
+  'pr/ensure-pr-ready.md',
   'tracker/github/ensure-traceable-issue.md',
   'tracker/github/fetch-issue.md',
   'tracker/github/fetch-issues-batch.md',
   'tracker/github/gather-release-evidence.md',
   'tracker/github/manage-debt.md',
-  'tracker/github/setup-task.md',
+  'setup-task.md',
 ] as const
 
 /** A path `STATUS_LINE_REFERENCE_FILES` declares — derived, never re-spelled. */
@@ -2440,11 +2408,9 @@ export function splitFrontmatter(text: string): FrontmatterSplit | null {
 //   use is worse than an honest gap, and it is the single most plausible thing an
 //   author reaches for when a capability probe comes back empty.
 //
-//   AC-3.11 — the branch shape `{type}/{KEY}-{slug}` with the type EXACT-matched
-//   against `## Issue Types`. The always-loaded agent deliberately does not
-//   restate this (the byte budget refuses a second copy, and GAP-37 forbids one),
-//   so each provider's own setup-task mechanics is the only statement of it and
-//   the only place it can be pinned.
+//   AC-3.11 — the shared `setup-task.md` reference holds the branch template
+//   `{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}`. Each tool-call provider maps the type
+//   by exact match in `## Issue Types` in its `prepare-task-issue` reference.
 //
 //   §14.3 — a discarded `## Reference Rendering` token degrades to the documented
 //   default AND records the discard under `### Substitutions`. Both halves or
@@ -2511,7 +2477,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: '`Tracked (pending)` carries the reason when the capability is missing',
     criterion: 'AC-3.3',
-    ops: ['setup-task', 'ensure-traceable-issue'],
+    ops: ['prepare-task-issue', 'ensure-traceable-issue'],
     pattern: () => /`Tracked \(pending\)`/,
     why:
       'the traceability field has to say SOMETHING, and "pending with a reason" is the only ' +
@@ -2519,10 +2485,10 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
       'an issue that exists. Both operations reach this state, so both must name the value',
   },
   {
-    label: 'the branch is still cut and the PR is still opened',
+    label: 'the caller proceeds with the pending status and reason',
     criterion: 'AC-3.3',
-    ops: ['setup-task'],
-    pattern: () => /\*\*The branch is still cut and the PR is still opened\*\*/,
+    ops: ['prepare-task-issue'],
+    pattern: () => /The caller proceeds with `Tracked \(pending\)` and the reason/,
     why:
       'D4\'s whole promise is that a traceability gap never aborts the caller\'s workflow. Without ' +
       'this clause an author reading "the capability is absent ⇒ DEGRADED" has no instruction to ' +
@@ -2531,7 +2497,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'never a GitHub issue as a fallback',
     criterion: 'AC-3.3',
-    ops: ['setup-task'],
+    ops: ['prepare-task-issue'],
     pattern: () => /\*\*NEVER create a GitHub issue as a fallback\*\*/,
     why:
       'the single most plausible improvisation when a tracker capability comes back empty, and the ' +
@@ -2548,19 +2514,10 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
       'operation that actually creates issues never reads',
   },
   {
-    label: 'the branch shape is `{type}/{TOKEN}-{slug}`',
-    criterion: 'AC-3.11',
-    ops: ['setup-task'],
-    pattern: v => new RegExp(`\\{type\\}/\\{${v.refToken}\\}-\\{slug\\}`),
-    why:
-      'the requester\'s own journey. The always-loaded agent does not restate the shape — the byte ' +
-      'budget refuses a second copy and GAP-37 forbids one — so this file is its only statement',
-  },
-  {
     label: 'the type comes from `## Issue Types` by exact match',
     criterion: 'AC-3.11',
-    ops: ['setup-task'],
-    pattern: () => /`## Issue Types` by \*\*exact match\*\*/,
+    ops: ['prepare-task-issue'],
+    pattern: () => /Map the exact match in `## Issue Types` to Issue type, only from the types enumerated/,
     why:
       'an inferred type is a value the tracker never enumerated, so the create call fails at the ' +
       'far end or, worse, succeeds against a type that means something else in that project',
@@ -2572,7 +2529,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'the fallback renders the reference itself',
     criterion: '§14.3',
-    ops: ['create-release'],
+    ops: ['gather-release-evidence'],
     pattern: v => new RegExp(`[Rr]ender the ${v.refNoun}\\b`),
     why:
       'the DEFAULT half. Without it a discarded token leaves the operation with no instruction for ' +
@@ -2581,7 +2538,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'the fallback reference goes on its own line',
     criterion: '§14.3',
-    ops: ['create-release'],
+    ops: ['gather-release-evidence'],
     pattern: () => /on its own line/,
     why:
       'the documented shape of that default. A reference folded into surrounding prose is a ' +
@@ -2591,7 +2548,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'the discard is recorded under `### Substitutions`',
     criterion: '§14.3',
-    ops: ['create-release'],
+    ops: ['gather-release-evidence'],
     pattern: () => /[Rr]ecord the discard under `### Substitutions`/,
     why:
       'the RECORD half — both halves or neither. A default with no record is a silent substitution: ' +
@@ -2622,7 +2579,7 @@ export interface ProviderCorpus {
 /**
  * Named collector: what is wrong with a tool-call provider's site rung (AC-42).
  *
- * The rung is the `- **Site.**` line of a setup-task reference. A team that
+ * The rung is the `- **Site.**` line of a prepare-task-issue reference. A team that
  * commits `tracker.site` in `.devflow/project.json` must get that site ahead of
  * the one the conventions file's `## Project` recorded, so the rung names the
  * settings line's `SITE` FIRST and the conventions section as its fallback.

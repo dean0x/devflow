@@ -49,7 +49,7 @@ import {
   GIT_OPERATIONS,
   MIN_VARIANT_PAIRS,
   PR_HOST_DESTINATION_ROOT,
-  PR_HOST_OPS,
+  PR_REFERENCE_OPS,
   VARIANT_MODULES,
   expandVariants,
   generatedReferenceManifest,
@@ -284,7 +284,8 @@ function providerReachablePaths(template: string): string[] {
  */
 const TRACKER_CONTRACT_REL = 'tracker/_contract.md';
 const TOOL_CALL_CONTRACT_REL = 'tracker/_mcp.md';
-const CONTRACT_RELS = [TRACKER_CONTRACT_REL, TOOL_CALL_CONTRACT_REL] as const;
+const OFFGITHUB_CONTRACT_REL = 'tracker/_contract_offgithub.md';
+const CONTRACT_RELS = [TRACKER_CONTRACT_REL, OFFGITHUB_CONTRACT_REL, TOOL_CALL_CONTRACT_REL] as const;
 
 /**
  * The CONTRACT documents' own reachability rule — a third kind, matching their third
@@ -399,8 +400,8 @@ function collectLoadingPlacementDefects(agentContent: string, contractContent: s
  */
 function collectMissingContractRules(text: string): string[] {
   return text.split('\n').filter(line =>
-    /_contract(?:\.md)?/.test(line)
-    && /\b(?:DEGRADED|stop|abort|missing|absent|unavailable|not found|cannot be read|fails? to load)\b/i.test(line));
+    /_contract(?:_offgithub)?(?:\.md)?/.test(line)
+    && /\b(?:DEGRADED|stop(?! rules)|abort|missing|absent|unavailable|not found|cannot be read|fails? to load)\b/i.test(line));
 }
 
 /**
@@ -571,12 +572,12 @@ describe('generated references: every reference is reachable from the agent (AC-
     ).toEqual(CONTRACT_RELS.filter(rel => generatedReferenceManifest().includes(rel)));
     expect(
       CONTRACT_RELS.filter(rel => generatedReferenceManifest().includes(rel)),
-      'both contracts are generated on this tree: the tracker contract ungated, the tool-call ' +
+      'all three contracts are generated on this tree: the common part ungated, the other parts ' +
       'contract because a tool-call provider is registered',
     ).toEqual([...CONTRACT_RELS]);
   });
 
-  it('the contracts are FIXED per-spawn loads: no generated op file names either', () => {
+  it('the contracts are FIXED per-spawn loads: no generated op file names one', () => {
     // The inverse of the rule above, and the half that makes it a fix rather than a
     // relocation. While the per-operation files were the namers, five of ten named
     // it and five did not, and every guard in the tree was satisfied by the five.
@@ -648,6 +649,8 @@ describe('generated references: every reference is reachable from the agent (AC-
     const contract = requireFile('tracker contract', path.join(REFS_DIR, ...TRACKER_CONTRACT_REL.split('/')));
     expect(collectMissingContractRules(agent.content), 'git.md').toEqual([]);
     expect(collectMissingContractRules(contract), '_contract.md').toEqual([]);
+    const offGithub = requireFile('off-GitHub contract', path.join(REFS_DIR, OFFGITHUB_CONTRACT_REL));
+    expect(collectMissingContractRules(offGithub), OFFGITHUB_CONTRACT_REL).toEqual([]);
     expect(
       agent.content.split('\n').filter(l => /_contract\.md/.test(l)).length,
       'the agent names the contract on exactly one line, so the absence above is not vacuous',
@@ -657,6 +660,7 @@ describe('generated references: every reference is reachable from the agent (AC-
   it('known-bad probe: a rule for a missing contract is reported by the same collector', () => {
     expect(collectMissingContractRules('If `references/tracker/_contract.md` is missing, stop.')).toHaveLength(1);
     expect(collectMissingContractRules('- DEGRADED when _contract.md cannot be read')).toHaveLength(1);
+    expect(collectMissingContractRules('Stop if _contract_offgithub.md is missing')).toHaveLength(1);
     expect(collectMissingContractRules('read `references/tracker/_contract.md` once per spawn')).toEqual([]);
   });
 
@@ -682,7 +686,7 @@ describe('generated references: every reference is reachable from the agent (AC-
 
   it('known-bad probe: an emitted file outside the registry is reported as unreachable', () => {
     const reachable = new Set(reachablePaths(LOAD_INSTRUCTION_TEMPLATE, 'github', TRACKER_GITHUB_OPS));
-    const emitted = ['tracker/github/setup-task.md', 'tracker/github/smuggled.md'];
+    const emitted = ['tracker/github/prepare-task-issue.md', 'tracker/github/smuggled.md'];
     expect(emitted.filter(rel => !reachable.has(rel))).toEqual(['tracker/github/smuggled.md']);
   });
 
@@ -728,7 +732,7 @@ describe('generated references: every reference is reachable from the agent (AC-
 
   // ── The PR-host tree: parity, and its own reachability direction (#326) ────
 
-  it('PR-host parity: every PR_HOST_OPS entry has a non-trivial file, and every pr/ file has an op', () => {
+  it('PR-host parity: every PR_REFERENCE_OPS entry has a non-trivial file, and every pr/ file has an op', () => {
     // The same claim the provider trees carry, for the tree that belongs to no
     // provider. Both directions, because the forward one alone lets a stray file
     // ship unreferenced and the reverse one alone lets a listed op emit nothing —
@@ -740,14 +744,14 @@ describe('generated references: every reference is reachable from the agent (AC-
       .sort();
     expect(
       emitted,
-      'the pr/ tree and PR_HOST_OPS must be the same set in both directions',
-    ).toEqual([...PR_HOST_OPS].map(prHostRel).sort());
+      'the pr/ tree and PR_REFERENCE_OPS must be the same set in both directions',
+    ).toEqual([...PR_REFERENCE_OPS].map(prHostRel).sort());
     expect(
-      PR_HOST_OPS.length,
+      PR_REFERENCE_OPS.length,
       'the PR-host roster is below the fan-out floor — every parity assertion over it is vacuous',
     ).toBeGreaterThanOrEqual(MIN_VARIANT_PAIRS);
 
-    for (const op of PR_HOST_OPS) {
+    for (const op of PR_REFERENCE_OPS) {
       const body = requireFile('PR-host reference', path.join(REFS_DIR, PR_HOST_DESTINATION_ROOT, `${op}.md`));
       expect(
         body.length,
@@ -768,7 +772,7 @@ describe('generated references: every reference is reachable from the agent (AC-
     // function the live arm calls — over two seeded bodies instead, both
     // directions, so the probe fails on a predicate that has been weakened to
     // accept a displaced anchor AND on one that has gone constant-false.
-    const op = PR_HOST_OPS[0];
+    const op = PR_REFERENCE_OPS[0];
     const displaced = `Load this first.\n\n## Operation: ${op}\n\nSteps.\n`;
     expect(
       anchorsOnLineOne(displaced, op),
@@ -786,10 +790,10 @@ describe('generated references: every reference is reachable from the agent (AC-
   it('pr/ reachability: the agent names exactly the PR-host roster, both directions', () => {
     expect(
       collectPrHostNames(agent.content),
-      'the pr/ paths the agent spells out and the PR_HOST_OPS roster must be the same set — a ' +
+      'the pr/ paths the agent spells out and the PR_REFERENCE_OPS roster must be the same set — a ' +
       'pointer with no file degrades every spawn of that op, and a file with no pointer is ' +
       'installed on every machine and read by nothing',
-    ).toEqual([...PR_HOST_OPS].map(prHostRel).sort());
+    ).toEqual([...PR_REFERENCE_OPS].map(prHostRel).sort());
   });
 
   it('pr/ reachability known-bad probe: deleting one pointer line makes its file unreachable', () => {
@@ -826,7 +830,7 @@ describe('generated references: every reference is reachable from the agent (AC-
 
 /** Every emitted `pr/…` reference, keyed by op. */
 function prHostFiles(): Map<string, string> {
-  return new Map(PR_HOST_OPS.map(op => [
+  return new Map(PR_REFERENCE_OPS.map(op => [
     op,
     requireFile('PR-host reference', path.join(REFS_DIR, PR_HOST_DESTINATION_ROOT, `${op}.md`)),
   ]));
@@ -846,7 +850,7 @@ function collectUnloadedDeferrals(body: string): string[] {
   const named = collectLiteralReferenceNames(body);
   return [...body.matchAll(/same logic as `([a-z-]+)`/g)]
     .map(m => m[1])
-    .filter(op => !((PR_HOST_OPS as readonly string[]).includes(op) && named.has(prHostRel(op))));
+    .filter(op => !((PR_REFERENCE_OPS as readonly string[]).includes(op) && named.has(prHostRel(op))));
 }
 
 const PROVIDER_SUBDIRS = VARIANT_MODULES
@@ -914,12 +918,6 @@ describe('PR-host references: the merged step list is executable from what one s
   });
 
   it('AC-102: each operation reference declares its own operation once and no other', () => {
-    // ensure-pr-ready is the case that had two references (a PR half and a provider half): it is now one
-    // file per provider, so neither a pr/ copy nor a second anchor may exist.
-    expect(
-      (PR_HOST_OPS as readonly string[]).includes('ensure-pr-ready'),
-      'ensure-pr-ready is a tracker operation; a PR-host entry for it would be a second reference',
-    ).toBe(false);
     const offenders: string[] = [];
     for (const op of GIT_OPERATIONS) {
       for (const subdir of PROVIDER_SUBDIRS) {

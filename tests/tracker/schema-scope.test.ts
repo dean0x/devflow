@@ -87,12 +87,13 @@ const GIT_MD = GIT_AGENT.content;
 const TRACKER_MD = resolveAgentSource('setup').content;
 
 /**
- * The compiled tracker contract, `tracker/_contract.md` — the provider resolution and
- * the tracker input contract that left the always-loaded agent for a file a tracker
- * spawn reads once (D-TRACKER-CONTRACT-ON-DEMAND). Read at module scope, fail-loud.
+ * The common tracker contract owns the provider map and issue reference rules.
+ * The off-GitHub part owns the conventions reader. Both reads fail loud.
  */
 const CONTRACT_PATH = path.join(compiledSkillRefsDir(), 'tracker', '_contract.md');
 const CONTRACT_MD = readFileSync(CONTRACT_PATH, 'utf-8');
+const READER_PATH = path.join(compiledSkillRefsDir(), 'tracker', '_contract_offgithub.md');
+const READER_MD = readFileSync(READER_PATH, 'utf-8');
 
 const PREAMBLE_CONTRACT_HEADING = '### Tracker input contract';
 const PREAMBLE_RESOLUTION_HEADING = '### Tracker provider resolution';
@@ -105,11 +106,11 @@ const PREAMBLE_RESOLUTION_HEADING = '### Tracker provider resolution';
  * would make direction 1 of the heading test report every section as missing and
  * direction 2 report none, which reads as a writer problem.
  */
-function preambleContractBlock(content: string = CONTRACT_MD): string {
+function preambleContractBlock(content: string = READER_MD): string {
   const start = content.indexOf(PREAMBLE_CONTRACT_HEADING);
   if (start === -1) {
     throw new Error(
-      `'${PREAMBLE_CONTRACT_HEADING}' not found in ${CONTRACT_PATH} — the reader half of the ` +
+      `'${PREAMBLE_CONTRACT_HEADING}' not found in ${READER_PATH} — the reader half of the ` +
       `schema is missing or was renamed (P3a-S14).`,
     );
   }
@@ -429,7 +430,7 @@ describe('a conventions file with retired sections is read, not degraded', () =>
  * `tracker.md`, so a bare match reports every one of those imports and the guard
  * would be permanently red for a reason that has nothing to do with reading the
  * file. The per-provider arm admits one path segment only, so a generated
- * reference path (`tracker/jira/setup-task.md`, `tracker/_mcp.md`) is not a hit.
+ * reference path (`tracker/jira/prepare-task-issue.md`, `tracker/_mcp.md`) is not a hit.
  */
 export function collectTrackerFileReaders(corpus: readonly CorpusEntry[]): string[] {
   const sites: string[] = [];
@@ -443,14 +444,11 @@ export function collectTrackerFileReaders(corpus: readonly CorpusEntry[]): strin
   return sites;
 }
 
-/** The provider resolution: from its heading to the input contract that follows it. */
+/** Read provider resolution from the common contract, not the conventions reader. */
 function resolutionPreambleBlock(content: string = CONTRACT_MD): string {
   const start = content.indexOf(PREAMBLE_RESOLUTION_HEADING);
-  const end = content.indexOf(PREAMBLE_CONTRACT_HEADING);
-  if (start === -1 || end === -1 || end < start) {
-    throw new Error(`the provider resolution is not bounded in ${CONTRACT_PATH}`);
-  }
-  return content.slice(start, end);
+  if (start === -1) throw new Error(`the provider resolution is absent from ${CONTRACT_PATH}`);
+  return content.slice(start);
 }
 
 describe('AC-3.16: the tracker configuration file has exactly ONE reader', () => {
@@ -511,22 +509,22 @@ describe('AC-3.16: the tracker configuration file has exactly ONE reader', () =>
   });
 
   it('no generated reference reads it — the tracker contract is the one reader', () => {
-    // The reader moved with the rest of the provider resolution from the agent's
-    // preamble into tracker/_contract.md (D-TRACKER-CONTRACT-ON-DEMAND), so it is the
-    // one generated file allowed to name the configuration file; the positive arm
-    // above reads that block. Every other reference stays an absence.
-    const refs = gitAgentSinkCorpus().filter(
-      e => e.path !== GIT_AGENT.path && e.path !== CONTRACT_PATH,
-    );
+    // The common map names the files. Only the off-GitHub part directs the Read.
+    const corpus = gitAgentSinkCorpus();
+    const refs = corpus.filter(e => e.path !== GIT_AGENT.path && e.path !== READER_PATH);
+    const mapRows = /^\| `(?:jira|linear)` \| `tracker\/(?:jira|linear)\/` \| `~\/\.devflow\/tracker\/(?:jira|linear)\.md` \|$/gm;
+    const outsideMap = refs.map(e => e.path === CONTRACT_PATH
+      ? { ...e, content: e.content.replace(mapRows, '') }
+      : e);
     expect(refs.length, 'the generated reference corpus is empty — run `npm run build`')
       .toBeGreaterThan(0);
     expect(
-      gitAgentSinkCorpus().some(e => e.path === CONTRACT_PATH),
-      'the sink corpus must contain the contract, or the exclusion above excludes nothing',
+      corpus.some(e => e.path === READER_PATH),
+      'the sink corpus must contain the reader, or the exclusion excludes nothing',
     ).toBe(true);
-    expect(collectTrackerFileReaders(refs)).toEqual([]);
+    expect(collectTrackerFileReaders(outsideMap)).toEqual([]);
     expect(
-      collectTrackerFileReaders([{ path: CONTRACT_PATH, content: CONTRACT_MD }]).length,
+      collectTrackerFileReaders([{ path: READER_PATH, content: READER_MD }]).length,
       'the contract is the reader, so it must name the file',
     ).toBeGreaterThan(0);
   });
@@ -565,7 +563,7 @@ describe('AC-3.16: the tracker configuration file has exactly ONE reader', () =>
     expect(
       collectTrackerFileReaders([{
         path: 'seed.md',
-        content: 'load `references/tracker/jira/setup-task.md` and `references/tracker/_mcp.md`',
+        content: 'load `references/tracker/jira/prepare-task-issue.md` and `references/tracker/_mcp.md`',
       }]),
       'a generated mechanics path is not the configuration file',
     ).toEqual([]);
@@ -776,6 +774,7 @@ describe('AC-3.18: no HTTP fallback and no credential read in the Git spawn surf
 
 /** §14.2 rows whose emitting site exists at THIS boundary. */
 const LIVE_REASONS: readonly string[] = [
+  'tracker settings unreadable',
   'unknown tracker provider',
   'tracker configuration unreadable',
   'tracker.md exceeds size bound',
@@ -813,6 +812,10 @@ const LIVE_REASONS: readonly string[] = [
   'no parseable refs for provider {p}',
   'unusable site',
   'unsupported transition',
+  'no team key',
+  'branch not created',
+  'branch template refused',
+  'release tag convention refused',
   // The plan artifact is posted as CONTENT, so there is a body that can exceed the
   // provider's field limit. Over the cap the operation posts none of the plan and
   // says so: a truncated plan is worse than a pointer, because the reader cannot
@@ -1044,13 +1047,10 @@ const SHIPPED_ISSUES_LEGACY_REASONS: readonly string[] = [
 /** The references that carry the shared shipped-issues step 0, under every tracker provider. */
 const SHIPPED_ISSUES_REFERENCE_PATH = /[\\/]tracker[\\/][a-z]+[\\/](?:backlink-shipped-issues|associate-release)\.md$/;
 
-/**
- * LIVE PR-host reasons that `ensure-pr-ready` states in its PR skeleton, which every provider's
- * reference for the operation carries beside its own step 4b (D-OP-ONE-REF). The skeleton is
- * written once in `_ops_steps.mds`; the reasons belong to the PR host (no tracker is involved),
- * so they are excused in `tracker/{provider}/ensure-pr-ready.md` and reported in every other
- * provider reference.
- */
+/** Only create-release checks the shipped section before publication. */
+const SHIPPED_PASTE_REASONS: readonly string[] = ['shipped issue line refused', 'shipped issue section unavailable'];
+
+/** Reasons scoped to the shared ensure-pr-ready reference. */
 const HOST_COMPOSED_REASONS: readonly string[] = [
   'cannot push to fork',
   'test-plan block does not match its grammar',
@@ -1065,8 +1065,12 @@ const HOST_COMPOSED_REASONS: readonly string[] = [
   'base name unreadable; fix: re-run',
 ];
 
-/** The one provider reference that composes the PR skeleton, under every tracker provider. */
-const HOST_COMPOSED_REFERENCE_PATH = /[\\/]tracker[\\/][a-z]+[\\/]ensure-pr-ready\.md$/;
+/** Use the same scope for the registry check and its reverse check. */
+const SCOPED_REASONS = [
+  ['shipped-issues', (file: string) => SHIPPED_ISSUES_REFERENCE_PATH.test(file), SHIPPED_ISSUES_LEGACY_REASONS, TRACKER_PROVIDERS.map(provider => provider.id)],
+  ['host-composed', (file: string) => isPrHostEntryPath(file, 'ensure-pr-ready'), HOST_COMPOSED_REASONS, ['pr']],
+  ['shipped-paste', (file: string) => isPrHostEntryPath(file, 'create-release'), SHIPPED_PASTE_REASONS, ['pr']],
+] as const;
 
 /**
  * LIVE DEGRADED reasons whose only emitters are the PR-host references — the
@@ -1227,8 +1231,7 @@ export function collectUnregisteredReasons(corpus: readonly CorpusEntry[]): stri
       if (entry.path === GIT_AGENT.path && GIT_AGENT_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_REASONS.includes(reason)) continue;
-      if (SHIPPED_ISSUES_REFERENCE_PATH.test(entry.path) && SHIPPED_ISSUES_LEGACY_REASONS.includes(reason)) continue;
-      if (HOST_COMPOSED_REFERENCE_PATH.test(entry.path) && HOST_COMPOSED_REASONS.includes(reason)) continue;
+      if (SCOPED_REASONS.some(([, matches, reasons]) => matches(entry.path) && reasons.includes(reason))) continue;
       unregistered.push(`${entry.path}: "${reason}"`);
     }
   }
@@ -1535,7 +1538,7 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
 
     // Scope probe: the registered spelling in a provider reference IS reported…
     const foreign: CorpusEntry = {
-      path: 'dist/skills/git/references/tracker/jira/setup-task.md',
+      path: 'dist/skills/git/references/tracker/jira/prepare-task-issue.md',
       content: `emit \`TRACEABILITY: DEGRADED (${PR_HOST_REASONS[0]})\``,
     };
     expect(collectUnregisteredReasons([foreign])).toEqual([`${foreign.path}: "${PR_HOST_REASONS[0]}"`]);
@@ -1550,20 +1553,16 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
     expect(collectUnregisteredReasons([seeded])).toEqual([`${seeded.path}: "${misspelled}"`]);
   });
 
-  it('every shipped-issues and host-composed exemption is really emitted, and really scoped to its reference', () => {
-    // The third and fourth scoped registries, asserted the way the first two are: nothing parked,
-    // nothing excused outside the reference that emits it.
+  it('every scoped reason occurs in its own reference and fails the check elsewhere', () => {
     const corpus = gitAgentSinkCorpus();
-    for (const [label, scope, reasons] of [
-      ['shipped-issues', SHIPPED_ISSUES_REFERENCE_PATH, SHIPPED_ISSUES_LEGACY_REASONS],
-      ['host-composed', HOST_COMPOSED_REFERENCE_PATH, HOST_COMPOSED_REASONS],
-    ] as const) {
-      const carriers = corpus.filter(entry => scope.test(entry.path));
+    for (const [label, matches, reasons, dirs] of SCOPED_REASONS) {
+      expect(reasons.length, `${label}: empty registry`).toBeGreaterThan(0);
+      const carriers = corpus.filter(entry => matches(entry.path));
       expect(carriers.length, `${label}: no scoped reference is in the corpus — run \`npm run build\``).toBeGreaterThan(0);
       expect(
         new Set(carriers.map(entry => path.basename(path.dirname(entry.path)))),
-        `${label}: the scoped references must cover every registered tracker provider`,
-      ).toEqual(new Set(TRACKER_PROVIDERS.map(provider => provider.id)));
+        `${label}: the scoped references must cover their registered directories`,
+      ).toEqual(new Set(dirs));
       for (const carrier of carriers) {
         const emitted = new Set(collectDegradedReasons(carrier.content));
         expect(
@@ -1574,7 +1573,7 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
       }
       // Scope probe: the registered spelling in an unrelated provider reference IS reported.
       const foreign: CorpusEntry = {
-        path: 'dist/skills/git/references/tracker/jira/setup-task.md',
+        path: 'dist/skills/git/references/tracker/jira/prepare-task-issue.md',
         content: `emit \`TRACEABILITY: DEGRADED (${reasons[0]})\``,
       };
       expect(
@@ -1739,11 +1738,11 @@ export function collectMissingRenderingClauses(
     .map(clause => `${label}: missing ${clause.label} — ${clause.why}`);
 }
 
-describe('the reader block states the non-github rendering rule (AC-3.11, §14.1)', () => {
-  it('names the unprefixed provider-canonical form and reclassifies the templates\' `#`', () => {
+describe('the common contract states both issue reference formats (AC-3.11, §14.1)', () => {
+  it('names the provider-canonical form off GitHub and the number form on GitHub', () => {
     const violations = collectMissingRenderingClauses(
-      PREAMBLE_CONTRACT_HEADING,
-      preambleContractBlock(),
+      PREAMBLE_RESOLUTION_HEADING,
+      resolutionPreambleBlock(),
       RENDERING_CLAUSES,
     );
     expect(
@@ -1781,7 +1780,7 @@ describe('the reader block states the non-github rendering rule (AC-3.11, §14.1
     // Mechanic (b) — built from the shipped bytes inside this `it`, per ROW, so a
     // pattern that has drifted off the shipped wording cannot sit here matching
     // nothing while the arm above passes on the other two.
-    const pristine = preambleContractBlock();
+    const pristine = resolutionPreambleBlock();
     expect(
       collectMissingRenderingClauses('pristine', pristine, RENDERING_CLAUSES),
       'the collector must be silent on the shipped block, or the probe proves nothing',
@@ -1849,7 +1848,7 @@ const RENDER_TOKEN_DENYLIST: readonly DeniedMetachar[] = [
  * than by a list of filenames or by the gate's own wording. A filename list rots
  * silently when an operation is added; keying on the gate's wording would make the
  * arm circular, green whenever the sentence is present and blind whenever it is
- * rephrased. `setup-task` names the section but substitutes no token, so it is
+ * rephrased. `prepare-task-issue` names the section but substitutes no token, so it is
  * correctly not in this set.
  */
 function renderSiteReferences(): CorpusEntry[] {
@@ -1858,7 +1857,7 @@ function renderSiteReferences(): CorpusEntry[] {
     .map(file => ({ path: path.relative(refs, file), content: readFileSync(file, 'utf-8') }))
     // The tracker contract lists `### Substitutions` among the sections it reads; it
     // renders no token, so it owes no discard record.
-    .filter(entry => entry.path !== path.join('tracker', '_contract.md'))
+    .filter(entry => entry.path !== path.join('tracker', '_contract_offgithub.md'))
     .filter(entry => entry.content.includes('### Substitutions'));
 }
 
@@ -1903,7 +1902,7 @@ describe('the read site carries the `## Reference Rendering` gate it names (secu
     // `ensure-pr-ready` is not a render site: its step 4b publishes the Handoff Values
     // line as given and renders nothing, so it carries neither the gate nor a discard record.
     const expected = (MCP_BACKED_PROVIDER_SUBDIRS as readonly string[])
-      .map(subdir => `${subdir}/create-release.md`)
+      .map(subdir => `${subdir}/gather-release-evidence.md`)
       .map(rel => rel.split('/').join(path.sep))
       .sort();
     expect(expected.length, 'no tool-call provider is registered').toBeGreaterThan(0);

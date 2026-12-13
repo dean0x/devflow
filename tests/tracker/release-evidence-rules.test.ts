@@ -18,13 +18,13 @@
  * locally, render each number `#{n}` before the gate, and report what the listing
  * could not cover instead of calling an empty result "empty, not degraded".
  *
- * create-release. Every provider's reference appends the shipped issues under
- * `## Shipped Issues`, the heading every release carries and the name the
- * SHIPPED_ISSUES input and backlink-shipped-issues use.
+ * Each provider returns a references-only SHIPPED_SECTION. The shared
+ * create-release reference checks that section before it adds the notes.
  */
 
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'fs'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import * as path from 'path'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
@@ -571,7 +571,7 @@ describe('#364/#365: `--limit` on every `gh pr list` in the agent, the reference
       'commands/release.md',
       'skills/git/references/learn-conventions.md',
       'skills/git/references/tracker/github/gather-release-evidence.md',
-      'skills/git/references/tracker/github/ensure-pr-ready.md',
+      'skills/git/references/pr/ensure-pr-ready.md',
       'src/assets/skills/git/SKILL.md',
       'src/assets/skills/git/references/patterns.md',
     ]) {
@@ -605,23 +605,112 @@ describe('#364/#365: `--limit` on every `gh pr list` in the agent, the reference
   })
 
   it('known-bad probe: the pre-#365 open-PR lookup in the ensure-pr-ready reference is reported', () => {
-    const prReady = corpus.find(c => c.file === 'skills/git/references/tracker/github/ensure-pr-ready.md')!.content
+    const prReady = corpus.find(c => c.file === 'skills/git/references/pr/ensure-pr-ready.md')!.content
     const seeded = prReady.replace('--state open --limit 1', '--state open')
     expect(seeded, 'the seed must land on the shipped lookup').not.toBe(prReady)
     expect(collectUnboundedInvocations(seeded)).toEqual(['gh pr list --head {branch} --state open'])
   })
 })
 
-// ---------------------------------------------------------------------------
-// create-release — the shipped-issues heading
-// ---------------------------------------------------------------------------
+const SHIPPED_WRITE_PREFIX = '   - If `SHIPPED_SECTION` is present and not `(none)`, ' +
+  'require `SHIPPED_GRAMMAR` to equal a `shipped-check` grammar. If admitted, Write the section'
 
-describe('create-release names the shipped-issues section the releases carry', () => {
-  it.each(PROVIDERS)('%s appends a `## Shipped Issues` section, and names no closed-issues step', provider => {
-    const ref = requireRef(`tracker/${provider}/create-release.md`)
-    const steps = ref.split('\n').filter(line => line.includes('If `SHIPPED_ISSUES`'))
-    expect(steps, 'the reference holds exactly one SHIPPED_ISSUES step').toHaveLength(1)
-    expect(steps[0]).toContain('append a `## Shipped Issues` section')
-    expect(ref).not.toMatch(/closed[- ]issues/i)
+/** Allow the input declaration and the gated Write for shipped-check, not another use of the raw field. */
+function hasUnapprovedShippedSectionUse(body: string): boolean {
+  return body.split('\n').some(line => {
+    let rest = line
+    if (line.startsWith('**Input:** ')) {
+      rest = line.replace(', `SHIPPED_SECTION` (optional), ', ', ')
+    } else if (line.startsWith(SHIPPED_WRITE_PREFIX)) {
+      rest = line.slice(SHIPPED_WRITE_PREFIX.length)
+    }
+    return /\bSHIPPED_SECTION\b/i.test(rest)
+  })
+}
+
+// TP-20 excludes tracker conventions; the release's repo version naming read stays.
+describe('code-host release notes', () => {
+  it('uses only the gated shipped section, never tracker mechanics or inputs', () => {
+    const ref = requireRef('pr/create-release.md')
+    expect(ref).not.toMatch(/_contract\.md|_contract_offgithub|_mcp\.md|tracker\/|\.tracker\.|SHIPPED_ISSUES/)
+    expect(ref).toContain('`SHIPPED_SECTION` (optional)')
+    expect(ref).toContain('shipped-check --file "$F"')
+    expect(ref.indexOf('shipped-check --file')).toBeLessThan(ref.indexOf('gh release create'))
+    expect(ref).toContain('paste only admitted stdout lines before `SHIPPED kept:<n> refused:<n>`, never the status line')
+    expect(ref).toContain('If refused is greater than zero, report `TRACEABILITY: DEGRADED (shipped issue line refused)`')
+    expect(hasUnapprovedShippedSectionUse(ref)).toBe(false)
+  })
+
+  it('requires one named grammar and omits shipped notes if no grammar is admitted', () => {
+    const ref = requireRef('pr/create-release.md')
+    const step = ref.split('\n').find(line => line.startsWith('   - If `SHIPPED_SECTION`')) ?? ''
+    expect(step.startsWith(SHIPPED_WRITE_PREFIX)).toBe(true)
+    expect(step).toContain('shipped-check --file "$F" --grammar {admitted grammar}')
+    expect(step).toContain('On absent or unlisted grammar, failed Write, non-zero exit or missing status, omit the section')
+    expect(step).toContain('`TRACEABILITY: DEGRADED (shipped issue section unavailable)`')
+  })
+
+  it('checks the rendered convention tag before use and reports a refused tag without its value', () => {
+    const ref = requireRef('pr/create-release.md')
+    const gate = ref.split('\n').find(line => line.startsWith('1a. ')) ?? ''
+    expect(gate).toContain('Before step 3, admit a rendered tag only if it whole-matches')
+    expect(gate).toContain('`^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`')
+    expect(gate).toContain('Then require `git check-ref-format "refs/tags/{tag}"` to pass')
+    expect(gate).toContain('If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`')
+    expect(gate).toContain('Quote the chosen tag in all calls.')
+    expect(ref).toContain('gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"')
+  })
+
+  it('flags a raw field use regardless of the verb, but allows the gated reference', () => {
+    const ref = requireRef('pr/create-release.md')
+    expect(hasUnapprovedShippedSectionUse(ref)).toBe(false)
+    expect(hasUnapprovedShippedSectionUse(`${ref}\nPaste \`SHIPPED_SECTION\` verbatim.`)).toBe(true)
+    expect(hasUnapprovedShippedSectionUse(`${ref}\nInclude \`SHIPPED_SECTION\` in the notes.`)).toBe(true)
+    expect(hasUnapprovedShippedSectionUse(ref.replace(
+      SHIPPED_WRITE_PREFIX, `${SHIPPED_WRITE_PREFIX} (include SHIPPED_SECTION in the notes)`,
+    ))).toBe(true)
+  })
+
+  it('passes the section and grammar to release creation, and the raw list only to tracker operations', () => {
+    const release = readFileSync(path.join(ROOT, 'dist/commands/release.md'), 'utf8')
+    const step = (op: string) => release.split('\n').find(line => line.includes(`with \`${op}\` operation`))
+    for (const op of ['gather-release-evidence', 'create-release']) {
+      expect(step(op), op).toContain('`SHIPPED_SECTION`')
+      expect(step(op), op).toContain('`SHIPPED_GRAMMAR`')
+    }
+    expect(step('create-release')).not.toContain('`SHIPPED_ISSUES`')
+    for (const op of ['backlink-shipped-issues', 'associate-release']) {
+      expect(step(op), op).toContain('`SHIPPED_ISSUES`')
+    }
+  })
+
+  it.each(['jira', 'linear'])('%s uses one default for absent or discarded display tokens', provider => {
+    const ref = gatherRef(provider)
+    expect(ref).toMatch(/^ +- (?:For team keys, )?apply the `## Reference Rendering` gate\b/im)
+    expect(ref).toMatch(/For an absent or discarded token, render .* with the default\b/)
+    expect(ref).toContain('the SAME outcome: the documented default')
+    expect(ref).toContain('`### Substitutions`, outside `SHIPPED_SECTION`')
+    expect(ref).not.toMatch(/absent or discarded, render the (?:key|reference) itself/)
+  })
+
+  it('pins the Linear internal-id row to the gather reference', () => {
+    const script = path.join(ROOT, 'src/assets/scripts/release-trace.cjs')
+    const { LINEAR_INTERNAL_ID_RE } = createRequire(import.meta.url)(script) as { LINEAR_INTERNAL_ID_RE: RegExp }
+    const gather = requireRef('tracker/linear/gather-release-evidence.md')
+    expect(gather).toContain(`internal-id form \`${LINEAR_INTERNAL_ID_RE.source}\``)
+    expect(gather).toContain('If the confirmed issue has no team key')
+  })
+
+  it.each(PROVIDERS)('%s gathers only references for the shipped section', provider => {
+    const ref = requireRef(`tracker/${provider}/gather-release-evidence.md`)
+    expect(ref).toContain(`SHIPPED_GRAMMAR: ${provider}`)
+    const template = ref.match(/^### SHIPPED_SECTION\n([\s\S]*?)\n\n### TRACE_MAP$/m)?.[1]
+    expect(template?.split('\n').filter(line => line.startsWith('- '))).toEqual(['- {rendered ref}'])
+    expect(ref).toContain('one `- {rendered ref}` per line')
+    expect(ref).toContain('Never include an issue title')
+    expect(ref).toContain('its KEY must equal the resolved project key')
+    expect(ref).toContain('first ≤50')
+    expect(ref).toContain('…and {n} more issues')
+    expect(ref).not.toContain('D4 degrade if enrichment fails')
   })
 })

@@ -2,6 +2,7 @@
 output-dir: dist/skills/git/references
 ---
 @import "./_ops.mds" as ops
+@import "./_setup_task.mds" as setup
 
 Cross-cutting references for the `devflow:git` skill — provider-independent, so
 they land at the root of `references/` rather than under a per-provider directory.
@@ -135,6 +136,9 @@ Who counts as a trusted author of a PR comment, review thread or review. `fetch-
 
 <!-- op: learn-conventions -->
 {{learn_conventions()}}
+
+<!-- op: setup-task -->
+{{setup.setup_task()}}
 
 <!-- op: publication-gate -->
 {{publication_gate()}}

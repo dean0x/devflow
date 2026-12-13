@@ -250,9 +250,27 @@ describe('a link nested under the kept references/tracker and references/pr subt
     expect(report.overlayFailures).toEqual([]);
   });
 
+  it('removes retired provider references on upgrade without backing them up', async () => {
+    await install(false);
+    const retired = ['github', 'jira', 'linear'].flatMap(provider =>
+      ['create-release', 'ensure-pr-ready', 'setup-task'].map(op =>
+        path.join(installedRefs(), 'tracker', provider, `${op}.md`)),
+    );
+    for (const file of retired) await fs.writeFile(file, 'old devflow reference\n', 'utf-8');
+
+    const report = await install(false);
+
+    expect(report.overlayFailures).toEqual([]);
+    expect(report.backups.moved).toEqual([]);
+    for (const file of retired) expect(await exists(file), file).toBe(false);
+    for (const rel of ['pr/ensure-pr-ready.md', 'pr/create-release.md', 'setup-task.md']) {
+      expect(await exists(path.join(installedRefs(), rel)), rel).toBe(true);
+    }
+  });
+
   const OVERLAY_ROWS = [
     { name: 'a provider folder', kind: 'dir', rel: path.join('tracker', 'github') },
-    { name: 'a file of a provider', kind: 'file', rel: path.join('tracker', 'github', 'setup-task.md') },
+    { name: 'a file of a provider', kind: 'file', rel: path.join('tracker', 'github', 'prepare-task-issue.md') },
     { name: 'the tool-call contract of tracker/', kind: 'file', rel: path.join('tracker', '_contract.md') },
     { name: 'a file of pr/', kind: 'file', rel: path.join('pr', 'validate-branch.md') },
   ] as const;

@@ -63,6 +63,7 @@ import {
   COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR,
   SKILL_REFS_OUTPUT_DIR,
   generatedReferenceManifest,
+  GIT_OPERATIONS,
   installedReferenceManifest,
 } from '../src/core/mds-variants.js';
 import {
@@ -150,6 +151,44 @@ async function ensureInit(): Promise<void> {
     mdsInitialised = true;
   }
 }
+
+const SAFETY_PARTIAL = 'src/assets/agents/_partials/_safety.mds';
+const SAFETY_DEFINES = ['degradation', 'scrub', 'core_rules', 'principle_3', 'principle_5', 'principle_8'];
+
+function collectSafetyDefines(source: string): Map<string, string> {
+  return new Map([...source.matchAll(/^@define (\w+)\([^\n]*\):\n([\s\S]*?)^@end$/gm)]
+    .map(([, name, body]) => [name, body]));
+}
+
+function gitOpsInSafetyBody(body: string): string[] {
+  const words = new Set(body.match(/[\w-]+/g));
+  return GIT_OPERATIONS.filter(op => words.has(op));
+}
+
+describe('shared agent safety partial', () => {
+  it('registers the safety partial and imports it by alias', () => {
+    expect(ALL_MDS_PARTIALS).toContain(SAFETY_PARTIAL);
+    const host = readFileSync(path.join(ROOT, 'src/assets/agents/git.mds'), 'utf-8');
+    expect(host).toMatch(/^@import "\.\/_partials\/_safety\.mds" as safety$/m);
+    for (const name of SAFETY_DEFINES) expect(host).toContain(`{{safety.${name}(`);
+  });
+
+  it('owns the principle numbers and lets the host supply operation names', () => {
+    const partial = readFileSync(path.join(ROOT, SAFETY_PARTIAL), 'utf-8');
+    const defines = collectSafetyDefines(partial);
+    expect([...defines.keys()].sort()).toEqual([...SAFETY_DEFINES].sort());
+    for (const [name, body] of defines) {
+      expect(gitOpsInSafetyBody(body), name).toEqual([]);
+      const number = name.match(/^principle_(\d+)$/)?.[1];
+      if (number !== undefined) expect(body).toMatch(new RegExp(`^${number}\\. `, 'm'));
+    }
+  });
+
+  it('reports a Git operation named directly inside a define', () => {
+    const defines = collectSafetyDefines('@define principle_8(posting_ops):\n8. Use `post-review-summary`.\n@end\n');
+    expect([...defines.values()].flatMap(gitOpsInSafetyBody)).toEqual(['post-review-summary']);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // 1. Discovery == 10

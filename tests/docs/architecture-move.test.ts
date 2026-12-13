@@ -53,7 +53,8 @@ const MOVED_PARAGRAPHS: readonly MovedParagraph[] = [
   { lead: 'Review publication', bytes: 1420, sha256: '494c9c9fbbc36dd1d93610630d34f58aa474922a189540432a959801d84fe775' },
   { lead: 'Evidence policy', bytes: 1419, sha256: 'e8f0f7b9d8cb829e070e2f2d8c83c88e1a8009c85f4687a342372f7117c63052' },
   { lead: 'Tracker', bytes: 938, sha256: '75e5680b4d6171d324f9690d6ee06a92c099f25a959411b5ce427894914571a7' },
-  { lead: 'Tracker operations', bytes: 1557, sha256: 'f93baf91cb6fa4eb54c3b0514475dc6607627d1910f1c8dd27f112ce549fed01' },
+  // Moves from 1557 to 1390 bytes: the shorter text states the split contracts and when tracker calls stop.
+  { lead: 'Tracker operations', bytes: 1390, sha256: '1141b2c29f025f60fcc33aeafca54249ea9ea179e30551969a1a4a1ba8b34d82' },
   { lead: 'Tracker lifecycle', bytes: 917, sha256: '239e7ce8a33e3200b446987dce1d3254edee4977cfc20b462742db874e25d151' },
 ];
 

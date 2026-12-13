@@ -80,7 +80,7 @@ import { RESOLVE_BASE_SCRIPT, SUBPROCESS_TIMEOUT_MS } from '../evidence/seam.js'
 // The script seam: the exported constants are the one source of truth
 // ---------------------------------------------------------------------------
 
-interface ParsedArgs { readonly kind: 'ok' | 'stdin' | 'usage' }
+interface ParsedArgs { readonly kind: 'ok' | 'stdin' | 'name' | 'usage' }
 
 interface ResolverExports {
   readonly STRICT_NAME_RE: RegExp
@@ -401,12 +401,21 @@ const CALL_BUDGET: Readonly<Record<string, CallBudget>> = {
   'git-ops/ensure-pr-ready.md': { direct: 1, mode: 'pr' },
   // One call per validate-branch run.
   'git-ops/validate-branch.md': { direct: 1, mode: 'pr' },
+  'git-ops/setup-task.md': { direct: 1 },
   // A PR takes the pr rule; no PR takes the pre-PR local rule.
   'references/implement-revalidate.md': { direct: 2, modes: ['pr', 'local'] },
 }
 
 function callSpans(p: Prompt): string[] {
   return sourceLines(p.text).flatMap(line => commandSpans(line).filter(s => s.includes('resolve-base.cjs')))
+}
+
+const NAME_CHECK_FILE = 'git-ops/setup-task.md'
+const NAME_CHECK_CALL = 'check() { verdict=$(node "$HOME/.devflow/scripts/resolve-base.cjs" name --name-stdin) && [ "$verdict" = NAME=ok ]; }'
+
+/** This branch-name check takes stdin from its caller, not a base-name argument. */
+function nameCheckErrors(span: string): string[] {
+  return squash(span) === NAME_CHECK_CALL ? [] : ['the name check must take only stdin and require an exact NAME=ok verdict']
 }
 
 /** The shell variables a resolver call may bind or expand: HOME in the script path, the name file F and the cross value X. */
@@ -455,7 +464,7 @@ function callFindings(p: Prompt): Unmet[] {
   const out: Unmet[] = []
   if (calls.length !== budget.direct) out.push({ anchor: 'call count', detail: `found ${calls.length} direct call(s), expected ${budget.direct}` })
   for (const span of calls) {
-    const errors = invocationErrors(span)
+    const errors = p.file === NAME_CHECK_FILE ? nameCheckErrors(span) : invocationErrors(span)
     if (errors.length > 0) out.push({ anchor: 'invocation', detail: errors.join('; ') })
     const mode = modeOf(span)
     if (budget.mode !== undefined && mode !== budget.mode) out.push({ anchor: 'invocation', detail: `mode ${mode} where ${budget.mode} is expected` })
@@ -775,7 +784,7 @@ describe('the corpus the guard reads', () => {
     const budgeted = prompts.reduce((total, p) => total + (CALL_BUDGET[p.file]?.direct ?? 0), 0)
     expect(spans.length, 'the resolver call spans differ from the call budget').toBe(budgeted)
     expect(spans.filter(hasName).map(squash), 'a resolver call span that holds a name word').toEqual([])
-    expect(spans.filter(span => !/ --name-stdin\b[^;]*< "\$F"; echo "exit=\$\?"/.test(span)).map(squash), 'a resolver call span that does not read the name file').toEqual([])
+    expect(spans.filter(span => nameCheckErrors(span).length > 0 && !/ --name-stdin\b[^;]*< "\$F"; echo "exit=\$\?"/.test(span)).map(squash), 'a resolver call span that does not read the name file').toEqual([])
   })
 
   it('the shell-line collector sees base-value lines: names and BASE_REF uses', () => {
@@ -977,8 +986,20 @@ describe('known-bad probes: each collector reports the seeded bad text and passe
     })
   })
 
-  it('resolver-call: every built resolver span reports each defect seeded into its own text', () => {
-    const spans = prompts.flatMap(callSpans)
+  it('resolver-call: rejects altered name checks in the setup reference', () => {
+    const prompt = prompts.find(p => p.file === NAME_CHECK_FILE)
+    expect(prompt).toBeDefined()
+    const spans = callSpans(prompt!)
+    expect(spans).toHaveLength(1)
+    for (const span of spans) {
+      expect(nameCheckErrors(span)).toEqual([])
+      expect(nameCheckErrors(span.replace('--name-stdin', 'main'))).not.toEqual([])
+      expect(nameCheckErrors(span.replace('NAME=ok', 'NAME=invalid'))).not.toEqual([])
+    }
+  })
+
+  it('resolver-call: every built base resolver span reports each defect seeded into its own text', () => {
+    const spans = prompts.filter(p => p.file !== NAME_CHECK_FILE).flatMap(callSpans)
     expect(spans.length, 'the corpus holds too few resolver call spans').toBeGreaterThanOrEqual(5)
     const mutations: ReadonlyArray<readonly [string, (span: string) => string]> = [
       ['a positional name in the name slot', span => span.replace('--name-stdin', '"${B}"')],

@@ -466,6 +466,8 @@ describe('Guard 6 (build-gated): OPERATION: values ↔ git.md ## Operations rout
     // Invoked by setup-task step 1b when .devflow/conventions.md is absent — internal
     // to the Git agent; no compiled command calls it directly.
     'learn-conventions',
+    // Task setup runs this operation in the same Git spawn.
+    'prepare-task-issue',
     // Run as step 3 of check-merge-readiness ("Fetch CI status (same logic as
     // `check-ci-status`)"), which loads references/pr/check-ci-status.md and applies it to its
     // own PR_NUMBER in the same spawn. The commands that used to spawn it directly now wait on

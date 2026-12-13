@@ -52,7 +52,7 @@ Invariants:
 34. Every install carries every tracker provider. `session-start-context` Section 3 always installs and gates at runtime.
 35. `requires:` lists used, unowned skills. The closure guard has one exception: Review's focus reference.
 36. Tracker settings come from the settings line. `config.json` only narrows them.
-37. A tracker spawn reads `_contract.md` once, and `_mcp.md` once off GitHub. A PR-host spawn reads neither.
+37. A tracker spawn reads `_contract.md` once; off GitHub it also reads the off-GitHub part and `_mcp.md` once. A PR-host or code-host spawn reads neither.
 38. Two or more qualifying servers: degraded run, no call.
 39. Release evidence matches the project key, never a bare number.
 40. A refusal reports `TRACEABILITY: DEGRADED (<reason>)`. On Linear, post the back-link with the dedup warning.
@@ -90,7 +90,7 @@ node dist/cli.js init --plugin=code-review       # Single plugin
 /code-review
 ```
 
-**Build commands**: `npm run build` (full — TypeScript + MDS), `npm run build:cli` (TypeScript only — **does not produce installable agents**; a generator host stays uncompiled and the installer has nothing in `dist/agents/` to prefer), `npm run build:mds` (every MDS host, to the `dist/` paths above), `npm run test:golden:update -- <target>` (`git-agent` regenerates the Git-agent golden in a fixture-only commit; `github-status-lines` refuses without `--unfreeze`; `install-snapshot` rewrites the install-snapshot and hook-matrix goldens from the built CLI)
+**Build commands**: `npm run build` (full — TypeScript + MDS), `npm run build:cli` (TypeScript only — **does not produce installable agents**), `npm run build:mds` (every MDS host, to the `dist/` paths above), `npm run test:golden:update -- <target>` (`git-agent` regenerates the Git-agent golden in a fixture-only commit; `github-status-lines` refuses without `--unfreeze`; `install-snapshot` rewrites the install-snapshot and hook-matrix goldens from the built CLI)
 
 The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rather than counted, and the build's own printed counts are asserted against it.
 

@@ -414,7 +414,8 @@ describe('AC-8: `## Traceability exceptions` — rendering, persistence and sink
     const text = release()
     const lines = text.split('\n')
     const step4 = lines.find(l => l.startsWith('4. **Tag and GitHub Release**'))
-    expect(step4).toContain('`TRACEABILITY_EXCEPTIONS` when composed (Record, or the no-ask exempt rule)')
+    expect(step4).toContain('plus `TRACEABILITY_EXCEPTIONS` if composed')
+    expect(step4).toContain('`SHIPPED_SECTION`, and `SHIPPED_GRAMMAR` from RELEASE_EVIDENCE')
     const completion = lines.find(l => l.startsWith('- GitHub Release created with release notes'))
     expect(completion).toContain('`## Traceability exceptions` last, when composed (Record, or the no-ask exempt rule)')
     // "when recorded" names only Record, so the exempt-only block the no-ask rule
@@ -449,12 +450,16 @@ describe('AC-8: `## Traceability exceptions` — rendering, persistence and sink
   })
 })
 
+const EXCEPTIONS_BULLET = '   - If `TRACEABILITY_EXCEPTIONS` provided:'
+const CAP_BULLET = '   - Cap the composed body at 60000 characters'
+
 /** The create-release step-5 bullets that must appear in this order. */
 const NOTES_ORDER: readonly string[] = [
   '   - Start with `CHANGELOG_CONTENT`',
   '   - If `COMMIT_LIST` provided:',
-  '   - If `TRACEABILITY_EXCEPTIONS` provided: append it verbatim, last; the cap below never drops it',
-  '   - Cap the composed body at 60000 characters',
+  '   - If `SHIPPED_SECTION` is present',
+  `${EXCEPTIONS_BULLET} append it verbatim, last; the cap below never drops it`,
+  CAP_BULLET,
 ]
 
 /** Named collector: order defects among create-release's step-5 bullets. */
@@ -475,16 +480,17 @@ describe('AC-8: create-release appends the exceptions last, where the cap never 
     expect(section.split('\n').find(l => l.startsWith('**Input:**'))).toContain('`TRACEABILITY_EXCEPTIONS` (optional)')
   })
 
-  it('the bullet sits between the commit list and the cap, and the cap drops only `## Commits`', () => {
+  it('exceptions follow shipped issues, and the cap drops only `## Commits`', () => {
     expect(collectNotesOrderDefects(section)).toEqual([])
-    const cap = section.split('\n').find(l => l.startsWith(NOTES_ORDER[3]))
+    const cap = section.split('\n').find(l => l.startsWith(CAP_BULLET))
     expect(cap).toContain('drop the `## Commits` section first')
     expect(cap).not.toMatch(/Traceability|EXCEPTIONS/)
   })
 
   it('known-bad probe: the bullet moved below the cap is reported', () => {
     const lines = section.split('\n')
-    const i = lines.findIndex(l => l.startsWith(NOTES_ORDER[2]))
+    const i = lines.findIndex(l => l.startsWith(EXCEPTIONS_BULLET))
+    expect(i).toBeGreaterThan(0)
     const moved = [...lines.slice(0, i), lines[i + 1], lines[i], ...lines.slice(i + 2)].join('\n')
     expect(collectNotesOrderDefects(moved).length).toBeGreaterThan(0)
   })
@@ -507,7 +513,7 @@ const CAP_RECHECK = 'Re-apply step 5\'s cap'
  */
 export function collectNotesCapDefects(section: string): string[] {
   const lines = section.split('\n')
-  const cap = lines.find(l => l.startsWith(NOTES_ORDER[3]))
+  const cap = lines.find(l => l.startsWith(CAP_BULLET))
   if (cap === undefined) return ['no cap bullet']
   const defects = CAP_CUT_TERMS.filter(term => !cap.includes(term)).map(term => `cap omits ${term}`)
   const drop = cap.indexOf('drop the `## Commits` section first')
@@ -531,7 +537,7 @@ describe('S2: oversized release notes are cut at a line boundary, with a note', 
 
   it('known-bad probes: a mid-line cut, a missing note, the old host limit and a missing re-cap are each reported', () => {
     const lines = section.split('\n')
-    const cap = lines.find(l => l.startsWith(NOTES_ORDER[3]))!
+    const cap = lines.find(l => l.startsWith(CAP_BULLET))!
     const step6 = lines.find(l => l.startsWith('6. '))!
     const seed = (from: string, to: string, what: string): string => {
       const seeded = section.replace(from, to)

@@ -62,6 +62,19 @@ import {
 // Corpus
 // ---------------------------------------------------------------------------
 
+describe('tracker contract routing (AC-18)', () => {
+  it('loads the off-GitHub part and MCP contract once, only for a resolved non-GitHub tracker', () => {
+    const rel = 'tracker/_contract_offgithub.md';
+    expect(generatedReferenceManifest()).toContain(rel);
+    const agent = readFileSync(path.join(ROOT, 'dist', 'agents', 'git.md'), 'utf-8');
+    const names = agent.split('\n').filter(line => line.includes(`references/${rel}`));
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/For a resolved non-`github` provider, read `references\/tracker\/_contract_offgithub\.md` and `references\/tracker\/_mcp\.md` once each/);
+    expect(names[0]).toMatch(/Follow (?:its|their) stop rules before/);
+    expect(readGeneratedReferences().filter(entry => entry.content.includes(rel))).toEqual([]);
+  });
+});
+
 interface GeneratedReference {
   /** Manifest-relative path, e.g. `tracker/github/manage-debt.md`. */
   relPath: string;
