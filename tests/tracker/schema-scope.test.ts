@@ -814,6 +814,8 @@ const LIVE_REASONS: readonly string[] = [
   'unsupported transition',
   'no team key',
   'branch not created',
+  'branch template refused',
+  'release tag convention refused',
   // The plan artifact is posted as CONTENT, so there is a body that can exceed the
   // provider's field limit. Over the cap the operation posts none of the plan and
   // says so: a truncated plan is worse than a pointer, because the reader cannot
