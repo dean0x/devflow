@@ -885,6 +885,34 @@ export function collectUnfencedH2(text: string): UnfencedH2[] {
   return collectUnfencedLines(text, line => line.startsWith('## '))
 }
 
+const SAFETY_SECTION_STARTS = {
+  degradation: '**Degradation contract (D4):**',
+  scrub: '## Comment-sink scrub (D11)',
+  core_rules: '## Core rules',
+} as const
+
+/** The rendered safety blocks, with their original whitespace and line endings. */
+export function collectSafetySections(text: string): Record<string, string> {
+  const sites = collectUnfencedLines(text, line => /^## |^\d+\. |^\*\*Degradation contract \(D4\):\*\*/.test(line))
+  const sections: Record<string, string> = {}
+  const endOf = (start: UnfencedLine, closes: (line: string) => boolean) =>
+    sites.find(site => site.index > start.index && closes(site.text))?.index ?? text.length
+  const heading = (line: string) => line.startsWith('## ')
+  for (const [name, anchor] of Object.entries(SAFETY_SECTION_STARTS)) {
+    const start = sites.find(site => site.text.startsWith(anchor))
+    if (start !== undefined) sections[name] = text.slice(start.index, endOf(start, heading))
+  }
+  const principles = sites.find(site => site.text === '## Principles')
+  if (principles !== undefined) {
+    const stop = endOf(principles, heading)
+    for (const n of [3, 5, 8]) {
+      const start = sites.find(site => site.index > principles.index && site.index < stop && site.text.startsWith(`${n}. `))
+      if (start !== undefined) sections[`principle_${n}`] = text.slice(start.index, endOf(start, line => /^\d+\. |^## /.test(line)))
+    }
+  }
+  return sections
+}
+
 /**
  * Named collector: the opening delimiter of a fence `text` never closes.
  *

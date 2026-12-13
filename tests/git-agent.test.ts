@@ -39,7 +39,7 @@ import {
   VARIANT_MODULES,
   operationReferenceRel,
 } from '../src/core/mds-variants.js';
-import { ROOT, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
+import { ROOT, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, collectSafetySections, compiledBuilds, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
 import { RESOLVE_BASE_SCRIPT } from './evidence/seam.js';
 import { COMPLIANCE_ARMED_REFERENCES, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
 
@@ -3399,6 +3399,34 @@ export function collectLoadingRowNames(content: string): string[] {
   }
   return names;
 }
+
+describe('Git agent safety blocks against the pre-extraction build', () => {
+  const separator = '\n<!-- pre660: compliance-off -->\n';
+  const frozen = readFileSync(path.join(ROOT, 'tests/fixtures/golden/git-agent-pre660.md'), 'utf-8');
+  const [on, off] = frozen.split(separator);
+  const expected = { on, 'compliance-off': off };
+
+  it('keeps all six safety blocks byte-identical in each compliance build', () => {
+    const builds = compiledBuilds('agents', 'git');
+    expect(builds.map(build => build.key)).toEqual(['on', 'compliance-off']);
+    for (const { key, text, label } of builds) {
+      const baseline = expected[key as keyof typeof expected];
+      expect(baseline, `${label}: missing frozen variant`).toBeDefined();
+      const sections = collectSafetySections(baseline);
+      expect(Object.keys(sections).sort(), label).toEqual([
+        'core_rules', 'degradation', 'principle_3', 'principle_5', 'principle_8', 'scrub',
+      ]);
+      expect(collectSafetySections(text), label).toEqual(sections);
+    }
+  });
+
+  it('detects one line removed from the rendered scrub block', () => {
+    const changed = on.replace(/^- Scrubber stdout:.*\n/m, '');
+    const sections = collectSafetySections(on);
+    expect(sections.scrub).toContain('- Scrubber stdout:');
+    expect(collectSafetySections(changed)).not.toEqual(sections);
+  });
+});
 
 /** The `## Comment-sink scrub (D11)` section of a Git agent text, heading included, or `''` when it has none. */
 export function scrubSectionOf(content: string): string {

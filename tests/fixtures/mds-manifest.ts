@@ -131,6 +131,7 @@ export const MDS_REFERENCE_PARTIALS = [
   'src/assets/mds/git/_ops_steps.mds',
   'src/assets/agents/_partials/_code.mds',
   'src/assets/agents/_partials/_design.mds',
+  'src/assets/agents/_partials/_safety.mds',
 ] as const;
 
 /**
