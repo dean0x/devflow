@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isValidModelName } from './agent-frontmatter.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
-import { isClaudeCatalogId, providerOfEntry, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
+import { buildModelChoices, type ModelChoice } from './model-choices.js';
+import { isClaudeCatalogId, providerOfEntry, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
 import type { LiveRelayClass, ProviderViewRow } from './provider-fallback.js';
 import {
   isOptInProviderId, isRoutingProviderId, parseQualifiedModel, providerSetupLine, ROUTING_PROVIDERS,
@@ -117,30 +118,38 @@ export function parseTriggers(raw: string): Result<readonly FallbackTrigger[]> {
 }
 
 type ResolvedTarget = Readonly<{ provider: RoutingProviderId; target: string }>;
-function resolveTargets(names: readonly string[], catalog: ExternalModelCatalog): Result<readonly ResolvedTarget[] | null> {
+type FallbackChoices = readonly ModelChoice[] | null;
+
+function fallbackChoices(catalog: ExternalModelCatalog): FallbackChoices {
+  return catalog.known ? buildModelChoices(catalog, 'routable') : null;
+}
+
+function resolveTargets(names: readonly string[], choices: FallbackChoices): Result<readonly ResolvedTarget[] | null> {
   const checked = checkFallbackNames(names);
   if (!checked.ok) return checked;
-  if (!catalog.known) return ok(null);
+  if (choices === null) return ok(null);
   const seen = new Set<string>();
   const targets: ResolvedTarget[] = [];
   for (const name of checked.value) {
     const qualified = parseQualifiedModel(name);
-    const provider = qualified.ok ? qualified.value.provider : providerOfName(catalog, name);
-    if (provider === null) return err(`Fallback model ${name} is not available.`);
-    const reason = capabilityError(provider);
-    if (reason !== undefined) return err(reason);
-    const lookup = qualified.ok ? qualified.value.id : name;
     const row = qualified.ok
-      ? catalog.rows.find(row => row.provider === provider && row.routable && !row.retired
-        && (row.routedName === name || row.family === lookup || row.resolvedId === lookup))
-      : catalog.bareLines.get(name);
-    if (row === undefined || !row.routable || row.retired) return err(`Fallback model ${name} is not available.`);
-    const canonical = `${provider}:${row.resolvedId}`;
+      ? choices.find(choice => choice.provider === qualified.value.provider
+        && (choice.routedName === name || choice.name === qualified.value.id || choice.targetId === qualified.value.id))
+      : choices.find(choice => choice.modelLine === name);
+    if (row === undefined) return err(`Fallback model ${name} is not available.`);
+    const reason = capabilityError(row.provider);
+    if (reason !== undefined) return err(reason);
+    const canonical = `${row.provider}:${row.targetId}`;
     if (seen.has(canonical)) return err('Use each fallback model only once, also when it has an alias.');
     seen.add(canonical);
-    targets.push({ provider, target: qualified.ok ? name : row.routedName });
+    targets.push({ provider: row.provider, target: qualified.ok ? name : row.routedName });
   }
   return ok(targets);
+}
+
+export function fallbackTargetsAuthorized(names: readonly string[], choices: readonly ModelChoice[], authorized: ReadonlySet<RoutingProviderId>): boolean {
+  const result = resolveTargets(names, choices);
+  return result.ok && result.value !== null && result.value.every(({ provider }) => authorized.has(provider));
 }
 
 type TargetView = {
@@ -151,7 +160,7 @@ export function validateFallbackTargets(names: readonly string[], catalog: Exter
   readonly targets: readonly string[] | null;
   readonly warnings: readonly string[];
 }> {
-  const result = resolveTargets(names, catalog);
+  const result = resolveTargets(names, fallbackChoices(catalog));
   if (!result.ok) return result;
   if (result.value === null) return ok({ targets: null, warnings: ['Fallback catalog unavailable. Devflow will check the models later.'] });
   const warnings = new Set<string>();
@@ -257,11 +266,11 @@ export function fallbackRuleInput(entry: FallbackEntry | undefined, shippedModel
   return [primary, entry.fallback, entry.triggers];
 }
 
-function resolveRule(input: Pick<DeriveFallbackRulesInput, 'externalCatalog' | 'claudeCatalog'>,
+function resolveRule(claudeCatalog: ClaudeFallbackCatalog, choices: FallbackChoices,
   [model, names, triggers]: FallbackInput): Result<{ body: RuleBody; targets: readonly ResolvedTarget[] } | null> {
-  const primary = validateFallbackPrimary(model, input.claudeCatalog);
+  const primary = validateFallbackPrimary(model, claudeCatalog);
   if (!primary.ok) return primary;
-  const targets = resolveTargets(names, input.externalCatalog);
+  const targets = resolveTargets(names, choices);
   if (!targets.ok) return targets;
   if (primary.value.claudeModel === null || targets.value === null) return ok(null);
   const body: RuleBody = { primary: 'anthropic', claudeModel: primary.value.claudeModel, fallbacks: targets.value.map(({ target }) => ({ target })) };
@@ -318,6 +327,7 @@ function indexExistingRules(existing: JsonRecord | undefined) {
 }
 
 function collectProposals(input: DeriveFallbackRulesInput, existing: JsonRecord | undefined) {
+  const choices = fallbackChoices(input.externalCatalog);
   const dropped = new Map<string, string>();
   const proposals = new Map<string, { rule: RedirectRule; canonical: string; agents: string[] }>();
   const affectedTargets = new Set<RoutingProviderId>();
@@ -329,7 +339,7 @@ function collectProposals(input: DeriveFallbackRulesInput, existing: JsonRecord 
       dropped.set(agent, 'Routing rules are not an object.');
       continue;
     }
-    const resolved = resolveRule(input, ruleInput);
+    const resolved = resolveRule(input.claudeCatalog, choices, ruleInput);
     if (!resolved.ok || resolved.value === null) {
       dropped.set(agent, resolved.ok ? CATALOGS_UNAVAILABLE : resolved.error);
       continue;
@@ -419,10 +429,11 @@ export function countFallbackRuleSlots(input: Pick<DeriveFallbackRulesInput,
   'agentNames' | 'mapping' | 'shippedDefaults' | 'externalCatalog' | 'claudeCatalog' | 'existingRedirects' | 'installedSources' | 'relayVersion'>): number {
   const { history, userRuleKeys } = indexExistingRules(isRecord(input.existingRedirects) ? input.existingRedirects : undefined);
   const desired = new Set<string>();
+  const choices = fallbackChoices(input.externalCatalog);
   for (const agent of input.agentNames) {
     const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog, input.externalCatalog, input.relayVersion);
     if (choice === undefined) continue;
-    const resolved = resolveRule(input, choice);
+    const resolved = resolveRule(input.claudeCatalog, choices, choice);
     if (!resolved.ok) continue;
     const body = resolved.value?.body;
     desired.add(body === undefined ? JSON.stringify(choice) : nameRule(body, JSON.stringify(body)));
@@ -441,10 +452,11 @@ export function describeFallbackRules(input: DeriveFallbackRulesInput): Readonly
   const { dropped } = deriveFallbackRules(input);
   const committed = isRecord(input.existingRedirects) ? input.existingRedirects : undefined;
   const states = new Map<string, FallbackRuleState>();
+  const choices = fallbackChoices(input.externalCatalog);
   for (const agent of input.agentNames) {
     const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog, input.externalCatalog, input.relayVersion);
     if (choice === undefined) continue;
-    const resolved = resolveRule(input, choice);
+    const resolved = resolveRule(input.claudeCatalog, choices, choice);
     if (committed !== undefined && resolved.ok && resolved.value !== null) {
       const { body } = resolved.value;
       const stored = own(committed, nameRule(body, JSON.stringify(body)));

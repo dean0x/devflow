@@ -220,7 +220,8 @@ A pure-reducer, pure-renderer, thin-shell split:
 - **Prune**: after each successful live write `pruneOldEntries(cacheDir, prefix)` keeps `CACHE_PRUNE_KEEP` entries per catalog (by prefix, so one catalog never evicts another) by embedded timestamp and reaps orphaned `.json.tmp.*` files from a crashed write. Non-fatal.
 - **Log hygiene**: runtime-derived strings (model ids, parse errors) reach the log only through the exported `appendDiscoveryLog`, which replaces control characters (`/[\x00-\x1f\x7f]/g`) with a space before it adds the line separator, and caps each message (`LOG_WRITE_CAP`).
 - **Test seams**: `Result<T,E>`, `ParsedCatalog`, `SPAWN_TIMEOUT_MS` and `SIGKILL_GRACE_MS` are exported; tests derive timing bounds from the constants rather than mirroring literals.
-- **`ExternalModelCatalog`** is a discriminated union: `{ known: true; models; aliasToId; selectableNames; cursorPool; source } | { known: false }` (the known arm is `ParsedCatalog` plus `source`).
+- **`ExternalModelCatalog`** has a known arm with `rows`, `bareLines`, `families`, `subswitchVersion`, `droppedRows` and `source`. The unknown arm has only `known: false`.
+- **`buildModelChoices`** supplies exact model lines, local names, and target IDs. The picker, list and status show picker choices. Set and fallback checks can also use routable rows that the picker does not offer.
 
 **Who reads what.** The picker offers the relay’s selectable family lines. When the proxy is on, the TUI calls `discoverExternalModels`. The non-interactive readers use `getExternalModelsCached` and do not start discovery.
 

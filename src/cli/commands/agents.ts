@@ -73,6 +73,7 @@ import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
+  CLAUDE_PROVIDER_LABEL,
   isPaidModelName,
   isRoutingProviderId,
   OLD_RELAY_NOTICE,
@@ -156,7 +157,8 @@ interface SetContext {
 }
 
 /** D-FALLBACK-SAVE: Parse only the edited fields. Keep independent model and effort edits. */
-function parseSetFallback(args: SetArgs, selection: SetModel, context: SetContext | undefined, catalog: ExternalModelCatalog): Result<ParsedSetArgs> {
+function parseSetFallback(args: SetArgs, selection: SetModel, context: SetContext | undefined,
+  catalog: ExternalModelCatalog, relayVersion: string | null): Result<ParsedSetArgs> {
   const { effort, fallback, triggers } = args;
   const { model } = selection;
   const patch: ParsedSetArgs = { ...selection, effort };
@@ -168,6 +170,12 @@ function parseSetFallback(args: SetArgs, selection: SetModel, context: SetContex
   if (triggers !== undefined && fallback === undefined && saved === undefined) return Err('Set a fallback before you set --triggers.');
   if (fallback === undefined && (saved === undefined || (model === undefined && triggers === undefined))) return Ok(patch);
   if (fallback === undefined && model === undefined && triggers === 'default') return Ok({ ...patch, triggers });
+  if (model === undefined && context?.entry !== undefined) {
+    const pair = providerOfEntry(catalog, context.entry, relayVersion);
+    if (pair.kind === 'mismatch' || pair.kind === 'unproven') {
+      return Err('Set a Claude model before you edit the fallback. Devflow cannot verify the saved model and provider.');
+    }
+  }
   const primary = model === 'default' ? context?.shippedModel : model ?? context?.entry?.model ?? context?.shippedModel;
   if (isDormantExternalModel(model, false)) return Err('Set a Claude model or clear the fallback with --fallback default.');
   const check = validateFallbackPrimary(primary, context?.claudeCatalog ?? { known: false });
@@ -240,8 +248,10 @@ function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
 
   const scope = qualified.ok ? qualified.value.provider : provider;
   const localName = qualified.ok ? qualified.value.id : model;
-  const row = scope === undefined ? catalog.bareLines.get(model) : catalog.families.get(scope)?.get(localName);
-  if (row === undefined || !row.routable || row.retired) {
+  const row = scope === undefined
+    ? buildModelChoices(catalog, 'routable').find(choice => choice.modelLine === model)
+    : buildModelChoices(catalog).find(choice => choice.provider === scope && choice.name === localName);
+  if (row === undefined) {
     return Err(`Unknown model "${model}". Valid providers: ${SET_PROVIDERS}. Use --provider to select a provider's model.`);
   }
   return validateAgentSetModel({ model: row.modelLine, provider: row.provider }, catalog, relayVersion);
@@ -271,7 +281,7 @@ export function validateSetArgs(
     ? (catalog.known ? catalog.subswitchVersion : null) : context.relayVersion;
   const selection = normalizeSetModel(args, worker, catalog, relayVersion);
   if (!selection.ok) return selection;
-  const parsed = parseSetFallback(args, selection.value, context, catalog);
+  const parsed = parseSetFallback(args, selection.value, context, catalog, relayVersion);
   if (!parsed.ok) return parsed;
 
   if (effort !== undefined) {
@@ -292,8 +302,8 @@ export function validateSetArgs(
   if (!worker && effort !== undefined && isEffortLevel(effort) && catalog.known && entry?.model !== undefined) {
     const owner = providerOfEntry(catalog, entry, relayVersion);
     if (owner.kind === 'agreed' || owner.kind === 'legacy') {
-      const row = catalog.rows.find(row => row.modelLine === entry.model && row.provider === owner.provider);
-      if (row?.routable === true && !row.retired && !row.efforts.includes(effort)) {
+      const row = buildModelChoices(catalog, 'routable').find(choice => choice.modelLine === entry.model && choice.provider === owner.provider);
+      if (row !== undefined && !row.efforts.includes(effort)) {
         const warning = `${row.modelLine} does not accept effort ${effort}. The relay uses its default.`;
         return Ok({ ...parsed.value, warnings: [...parsed.value.warnings ?? [], warning] });
       }
@@ -399,6 +409,8 @@ export interface ListRow {
   name: string;
   defaultModel: string;
   configured: string;
+  provider?: RoutingProviderId | 'claude';
+  modelName?: string;
   /** The configured effort: a level, `inherit`, or 'default' when unset. */
   effort: string;
   /** The effort the shipped source carries, if any; shown as `default (<effort>)` when `effort` is 'default'. */
@@ -420,7 +432,7 @@ export interface BuildListRowsInput {
   providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
   catalog?: ExternalModelCatalog;
   relayVersion?: string | null;
-  providerSignIn?: (model: string, provider?: RoutingProviderId) => ProviderSignInLabel | undefined;
+  providerSignIn?: (provider: RoutingProviderId) => ProviderSignInLabel;
   fallbackStates?: ReadonlyMap<string, FallbackRuleState>;
 }
 
@@ -435,6 +447,8 @@ export async function buildListRows(
 
   // Foundation B: one readdir replaces N fs.access calls.
   const installedNames = await readInstalledAgentNames(installDir);
+  const catalog = input.catalog ?? { known: false };
+  const byLine = new Map(buildModelChoices(catalog).map(choice => [choice.modelLine, choice]));
 
   const rows: ListRow[] = agentNames.map((name): ListRow => {
     const entry = mapping.agents[name];
@@ -444,11 +458,16 @@ export async function buildListRows(
     const shippedEffort = shippedDefaults[name]?.effort;
     const installed = installedNames.has(name);
     // inRegistry is always true here — agentNames comes from the registry.
-    const pair = providerOfEntry(input.catalog ?? { known: false }, entry ?? {}, input.relayVersion);
+    const pair = providerOfEntry(catalog, entry ?? {}, input.relayVersion);
     const rejected = pair.kind === 'mismatch' || pair.kind === 'unproven';
     const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true, pair });
-    const signIn = rejected ? undefined : providerSignIn?.(configured, pair.kind === 'agreed' ? pair.provider : undefined);
-    return { name, defaultModel, configured, effort, shippedEffort, state,
+    const external = 'provider' in pair ? pair.provider ?? undefined : undefined;
+    const savedProvider = entry?.provider;
+    const provider = pair.kind === 'claude' ? 'claude' : external ??
+      (rejected && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider) ? savedProvider : undefined);
+    const choice = external === undefined ? undefined : byLine.get(configured);
+    const signIn = external === undefined ? undefined : providerSignIn?.(external);
+    return { name, defaultModel, configured, provider, modelName: choice?.name, effort, shippedEffort, state,
       ...(pair.kind === 'mismatch' ? { mismatch: true } : {}),
       ...(signIn === undefined ? {} : { signIn }),
       ...(rejected || entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
@@ -478,6 +497,7 @@ export function buildWorkerListRows(mapping: AgentMappingFile): ListRow[] {
       name,
       defaultModel: shipped.model,
       configured: entry?.model ?? 'default',
+      provider: 'claude',
       effort: entry?.effort ?? 'default',
       shippedEffort: shipped.effort,
       state: 'worker',
@@ -501,11 +521,17 @@ const EFFORT_COLUMN_WIDTH = Math.max(
 /** Narrowest the DEFAULT column of `--list` renders; it widens to fit a longer shipped default. */
 const DEFAULT_COLUMN_MIN_WIDTH = 10;
 
-/** Narrowest the CONFIGURED column of `--list` renders; it widens to fit a longer configured model. */
-const CONFIGURED_COLUMN_MIN_WIDTH = 16;
+/** Narrowest the MODEL column of `--list` renders; it widens to fit a longer model. */
+const MODEL_COLUMN_MIN_WIDTH = 16;
+const PROVIDER_COLUMN_WIDTH = Math.max('PROVIDER'.length, ...Object.values(ROUTING_PROVIDERS).map(({ label }) => label.length));
 
-function configuredLabel(row: ListRow): string {
-  const model = stripAnsi(row.configured);
+function providerLabel(provider: ListRow['provider']): string {
+  if (provider === undefined) return '—';
+  return provider === 'claude' ? CLAUDE_PROVIDER_LABEL : ROUTING_PROVIDERS[provider].label;
+}
+
+function listModelLabel(row: ListRow): string {
+  const model = stripAnsi(row.modelName ?? row.configured);
   if (row.mismatch) return `${model} (mismatch)`;
   return row.signIn === undefined ? model : `${model} (${row.signIn})`;
 }
@@ -513,7 +539,7 @@ function configuredLabel(row: ListRow): string {
 export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string {
   const lines: string[] = [];
   const AGENT_W = 20;
-  // DEFAULT and CONFIGURED grow to the longest value in their column, so a full
+  // DEFAULT and MODEL grow to the longest value in their column, so a full
   // model identifier (the memory worker ships claude-sonnet-5-5; a user maps
   // claude-sonnet-4-6) is shown whole, not cut to a fixed width and read as a
   // different model.
@@ -521,9 +547,9 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     DEFAULT_COLUMN_MIN_WIDTH,
     ...rows.map(row => stripAnsi(row.defaultModel).length),
   );
-  const CONFIGURED_W = Math.max(
-    CONFIGURED_COLUMN_MIN_WIDTH,
-    ...rows.map(row => configuredLabel(row).length),
+  const MODEL_W = Math.max(
+    MODEL_COLUMN_MIN_WIDTH,
+    ...rows.map(row => listModelLabel(row).length),
   );
   const EFFORT_W = EFFORT_COLUMN_WIDTH;
 
@@ -532,7 +558,8 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     [
       color.gray('AGENT'.padEnd(AGENT_W)),
       color.gray('DEFAULT'.padEnd(DEFAULT_W)),
-      color.gray('CONFIGURED'.padEnd(CONFIGURED_W)),
+      color.gray('PROVIDER'.padEnd(PROVIDER_COLUMN_WIDTH)),
+      color.gray('MODEL'.padEnd(MODEL_W)),
       color.gray('EFFORT'.padEnd(EFFORT_W)),
       color.gray('STATE'),
     ].join('  ')
@@ -572,7 +599,8 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
       [
         stripAnsi(row.name).padEnd(AGENT_W).slice(0, AGENT_W),
         stripAnsi(row.defaultModel).padEnd(DEFAULT_W).slice(0, DEFAULT_W),
-        configuredLabel(row).padEnd(CONFIGURED_W),
+        providerLabel(row.provider).padEnd(PROVIDER_COLUMN_WIDTH),
+        listModelLabel(row).padEnd(MODEL_W),
         stripAnsi(formatEffortDisplay(row.effort, row.shippedEffort)).padEnd(EFFORT_W).slice(0, EFFORT_W),
         stateStr,
       ].join('  ')
@@ -1159,7 +1187,8 @@ export const agentsCommand = new Command('agents')
           mapping, view, catalog, readFallbackRouting(devflowDir, installDir)), relayVersion }) : undefined;
       const rows = await buildListRows({
         agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
-        providerSignIn: externalSignIn(view, catalog), catalog, relayVersion, fallbackStates,
+        providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+        catalog, relayVersion, fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
       if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);

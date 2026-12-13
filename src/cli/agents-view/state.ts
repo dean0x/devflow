@@ -17,8 +17,7 @@
  *   display annotation and untouched-preservation on save.
  *
  * Off-cycle pin semantics (Phase D):
- *   When proxy is on and a row's saved model is absent from the discovered
- *   selectableNames (retired model), offCyclePin holds the saved model.
+ *   When proxy is on and a saved model is outside the cycle, offCyclePin holds it.
  *   The per-row effective cycle is [...modelCycle, offCyclePin], so the
  *   pin is always reachable after a full cycle without pressing 'd'.
  *

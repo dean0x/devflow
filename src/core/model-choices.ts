@@ -10,21 +10,24 @@ export interface ModelChoice {
   readonly efforts: readonly EffortLevel[];
   readonly billing: ModelBilling;
   readonly targetId: string;
+  readonly routedName: string;
 }
 
 const PROVIDER_ORDER = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
 
 /** D-MODEL-CHOICES: Follow provider table order and preserve relay order within each provider. */
-export function buildModelChoices(catalog: ExternalModelCatalog): readonly ModelChoice[] {
+export function buildModelChoices(catalog: ExternalModelCatalog, scope: 'picker' | 'routable' = 'picker'): readonly ModelChoice[] {
   if (!catalog.known) return [];
-  const choices: ModelChoice[] = [];
-  for (const provider of PROVIDER_ORDER) {
-    for (const [name, row] of catalog.families.get(provider) ?? []) {
-      choices.push({
-        provider, name, modelLine: row.modelLine, kind: row.family === null ? 'model' : 'family',
-        efforts: row.efforts, billing: row.billing, targetId: row.resolvedId,
-      });
-    }
+  const byProvider = new Map<RoutingProviderId, ModelChoice[]>();
+  for (const row of catalog.rows) {
+    if (!row.routable || row.retired || (scope === 'picker' && !row.picker)) continue;
+    const choices = byProvider.get(row.provider) ?? [];
+    choices.push({
+      provider: row.provider, name: row.family ?? row.resolvedId, modelLine: row.modelLine,
+      kind: row.family === null ? 'model' : 'family', efforts: row.efforts, billing: row.billing,
+      targetId: row.resolvedId, routedName: row.routedName,
+    });
+    byProvider.set(row.provider, choices);
   }
-  return choices;
+  return PROVIDER_ORDER.flatMap(provider => byProvider.get(provider) ?? []);
 }

@@ -1360,6 +1360,17 @@ describe('formatExternalModelsLine (AC-F6)', () => {
       .toBe(`External models: ${color.cyan('sol, terra, kimi')}`);
   });
 
+  it('reports only selectable choices, in provider order, with exact model lines', () => {
+    const catalog = modelCatalog([
+      modelRow('cursor', 'astra', { bareName: null, modelLine: 'cursor:astra', resolvedId: 'gpt-astra' }),
+      modelRow('codex', 'astra', { resolvedId: 'gpt-astra' }),
+      modelRow('codex', 'specific-version', { family: null, picker: false }),
+      modelRow('cursor', 'composer', { picker: false }),
+    ]);
+    expect(formatExternalModelsLine(catalog, LOG_PATH, new Set(['codex', 'cursor'])))
+      .toBe(`External models: ${color.cyan('astra, cursor:astra')}`);
+  });
+
   it('known catalog with no lines for the enabled provider → no names shown, no log path', () => {
     const catalog = modelCatalog([modelRow('gemini', 'gemini')]);
     const result = formatExternalModelsLine(catalog, LOG_PATH, codexOnly);

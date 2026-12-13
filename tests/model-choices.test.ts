@@ -45,8 +45,8 @@ describe('buildModelChoices', () => {
       modelRow('codex', 'v-next', { resolvedId: 'gpt-next-version', aliases: [{ name: 'my-custom-name' }] }),
     ]);
     expect(buildModelChoices(catalog)).toEqual([
-      { provider: 'codex', name: 'v-next', modelLine: 'v-next', kind: 'family', efforts: [], billing: 'subscription', targetId: 'gpt-next-version' },
-      { provider: 'kimi', name: 'solo', modelLine: 'solo', kind: 'model', efforts: ['low', 'high'], billing: 'subscription', targetId: 'solo' },
+      { provider: 'codex', name: 'v-next', modelLine: 'v-next', kind: 'family', efforts: [], billing: 'subscription', targetId: 'gpt-next-version', routedName: 'codex:v-next' },
+      { provider: 'kimi', name: 'solo', modelLine: 'solo', kind: 'model', efforts: ['low', 'high'], billing: 'subscription', targetId: 'solo', routedName: 'kimi:solo' },
     ]);
   });
 

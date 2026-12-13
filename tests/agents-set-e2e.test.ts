@@ -563,9 +563,12 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(spawn).not.toHaveBeenCalled();
       expect(await readMapping()).toMatchObject({ agents: { code: { model: 'k-test' } } });
       expect(await fs.readFile(agent, 'utf-8')).toMatch(/^model: sonnet$/m);
+      identify.mockResolvedValueOnce({ ok: true, value: { relayClass: 'capable', version: '0.15.0', nonce: 'a'.repeat(32) } });
       const list = await run('--list');
-      expect(list.out).toMatch(/^code\s+sonnet\s+k-test\s+.*saved-inactive$/m);
+      const signIn = state === 'expired' ? 'sign-in expired' : 'signed out';
+      expect(list.out).toMatch(new RegExp(`^code\\s+sonnet\\s+Kimi\\s+k-test \\(${signIn}\\)\\s+.*saved-inactive$`, 'm'));
       expect((await run('--reset', '--yes')).exitCode).toBeUndefined();
+      expect(spawn).not.toHaveBeenCalled();
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
@@ -807,7 +810,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       const lines = result.out.split('\n');
       const memoryAt = lines.findIndex(l => l.startsWith('memory'));
       expect(memoryAt, `no memory row in:\n${result.out}`).toBeGreaterThan(0);
-      expect(lines[memoryAt]).toMatch(/^memory\s+claude-sonnet-5-5\s+default\s+default \(high\)\s+worker$/);
+      expect(lines[memoryAt]).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
       const agentRows = lines.slice(1, memoryAt).filter(l => l.trim() !== '');
       expect(agentRows.length, 'agent rows must precede the worker row').toBeGreaterThan(10);
       expect(agentRows.some(l => l.startsWith('memory'))).toBe(false);
@@ -840,7 +843,7 @@ describe('devflow agents (in process, temp HOME)', () => {
 
       const line = (await run('--list')).out.split('\n').find(l => l.startsWith('memory'));
 
-      expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+sonnet\s+medium\s+worker$/);
+      expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+sonnet\s+medium\s+worker$/);
     });
 
     it('--reset --yes removes agents.memory', async () => {
@@ -890,7 +893,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.out).toContain('gpt-5');
       expect(result.out).toMatch(/dropping out-of-domain model "gpt-5" for worker "memory"/);
       const line = result.out.split('\n').find(l => l.startsWith('memory'));
-      expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+default\s/);
+      expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s/);
     });
 
     it('an unknown agent name is still rejected', async () => {

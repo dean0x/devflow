@@ -56,8 +56,6 @@ import { buildProviderView } from '../src/core/provider-fallback.js';
 // (9 stops total; canonical ids gpt-5.6-* are NOT in the cycle since each has
 //  an alias; gpt-5.5 keeps its stop because its aliases[] is empty)
 //
-// catalog.selectableNames is NOT used to build the cycle — it doubles as the
-// --set validation allowlist and includes both aliases and canonical ids.
 // ---------------------------------------------------------------------------
 
 const MOCK_CATALOG_KNOWN = modelCatalog([

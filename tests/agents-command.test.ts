@@ -82,16 +82,21 @@ describe('validateSetArgs', () => {
   });
 
   it('accepts GPT model IDs when catalog is known', () => {
-    // When the catalog is known, validateSetArgs validates against selectableNames.
     const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' }), modelRow('codex', 'gpt-5.5', { family: null, picker: false })]);
-    for (const name of catalog.selectableNames) {
+    for (const name of ['sol', 'gpt-5.5']) {
       const result = validateSetArgs({ model: name }, catalog);
       expect(result.ok).toBe(true);
     }
   });
 
+  it('does not add a fallback to a saved primary with a mismatched provider', () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol')]);
+    expect(validateSetArgs({ fallback: 'sol' }, catalog, 'code', {
+      entry: { model: 'opus', provider: 'codex' },
+    })).toMatchObject({ ok: false, error: expect.stringContaining('model and provider') });
+  });
+
   it('rejects unknown model when catalog is known', () => {
-    // When catalog is known, models not in 'default' | CLAUDE_MODEL_ALIASES | selectableNames are rejected.
     const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]);
     const result = validateSetArgs({ model: 'turbo-3000' }, catalog);
     expect(result.ok).toBe(false);
@@ -319,6 +324,23 @@ describe('buildListRows', () => {
     expect(output).toContain('opus (mismatch)');
     expect(output).toContain('custom');
     expect(output).not.toContain('signed in');
+  });
+
+  it('shows the chosen provider and local model name, with sign-in on the saved route', async () => {
+    const catalog = modelCatalog([
+      modelRow('gemini', 'carbon', { resolvedId: 'gemini-carbon' }),
+      modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'gemini-carbon' }),
+    ]);
+    const rows = await buildListRows({ agentNames: ['code', 'review', 'git'], installDir, shippedDefaults: {}, proxyEnabled: true,
+      catalog, relayVersion: '0.15.0', providerSignIn: provider => provider === 'cursor' ? 'signed out' : 'signed in',
+      mapping: { version: 1, agents: {
+        code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'gemini' }, git: { model: 'opus' },
+      } } });
+    const output = stripAnsi(formatListOutput(rows, true));
+    expect(output).toMatch(/^AGENT\s+DEFAULT\s+PROVIDER\s+MODEL\s+EFFORT\s+STATE$/m);
+    expect(output).toMatch(/^code\s+unknown\s+Cursor\s+carbon \(signed out\)/m);
+    expect(output).toMatch(/^review\s+unknown\s+Gemini\s+carbon \(signed in\)/m);
+    expect(output).toMatch(/^git\s+unknown\s+Claude\s+opus\s+default/m);
   });
 
   it('returns a row for each agent name', async () => {
@@ -573,7 +595,7 @@ describe('agents TUI saves and provider view', () => {
       expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value });
       vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
       await runTui(async state => {
-        cycles.push(state.modelCycle.filter(name => catalog.selectableNames.includes(name)));
+        cycles.push(state.modelCycle.filter(name => !CLAUDE_MODEL_ALIASES.some(alias => alias === name) && name !== 'default'));
         return { action: 'cancel', state };
       });
     }
@@ -1029,8 +1051,8 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     const catalog = selectCatalog({ phase: 'disabled' }, cacheDir);
     expect(catalog.known).toBe(true);
     if (!catalog.known) return; // never reached — type narrowing
-    expect(catalog.selectableNames).toContain('test1');
-    expect(catalog.selectableNames).not.toContain('gpt-test-1');
+    expect(catalog.rows.map(row => row.modelLine)).toContain('test1');
+    expect(catalog.rows.map(row => row.modelLine)).not.toContain('gpt-test-1');
   });
 
   it('proxy off + populated cache → buildModelCycle includes the alias (not canonical id) — Fix 1', () => {
@@ -1610,6 +1632,7 @@ describe('buildWorkerListRows', () => {
         name: 'memory',
         defaultModel: 'claude-sonnet-5-5',
         configured: 'default',
+        provider: 'claude',
         effort: 'default',
         shippedEffort: 'high',
         state: 'worker',
@@ -1646,6 +1669,7 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     configured: 'default',
     effort: 'default',
     shippedEffort: 'high',
+    provider: 'claude',
     state: 'worker',
     ...overrides,
   });
@@ -1687,13 +1711,13 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
 
   it('renders the worker row: DEFAULT claude-sonnet-5-5, EFFORT default (high), STATE worker', () => {
     const line = lineFor(formatListOutput([agentRow(), workerRow()], false), 'memory');
-    expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+default\s+default \(high\)\s+worker$/);
+    expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
   });
 
   it('widens DEFAULT to the longest shipped default: a full model identifier is not cut and every column stays aligned', () => {
     const lines = strip(formatListOutput([agentRow(), workerRow()], false)).split('\n');
     const header = lines[0];
-    const configuredAt = header.indexOf('CONFIGURED');
+    const configuredAt = header.indexOf('MODEL');
     expect(configuredAt).toBeGreaterThan(0);
     for (const name of ['code', 'memory']) {
       const line = lines.find(l => l.startsWith(name));
@@ -1703,7 +1727,7 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     expect(lines.find(l => l.startsWith('memory'))).toContain(' claude-sonnet-5-5 ');
   });
 
-  it('widens CONFIGURED to the longest configured model: a 17-character identifier is not cut and the EFFORT column stays aligned', () => {
+  it('widens MODEL to the longest configured model: a 17-character identifier is not cut and the EFFORT column stays aligned', () => {
     const lines = strip(formatListOutput(
       [agentRow({ configured: 'claude-sonnet-4-6' }), workerRow({ configured: 'claude-opus-4-1-20250805' })],
       false,
@@ -1718,10 +1742,10 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     }
   });
 
-  it('keeps CONFIGURED at 16 characters when every configured value is shorter', () => {
+  it('keeps MODEL at 16 characters when every configured value is shorter', () => {
     const lines = strip(formatListOutput([agentRow()], false)).split('\n');
-    // AGENT 20 + 2, DEFAULT 10 + 2, CONFIGURED 16 + 2 => EFFORT starts at 52.
-    expect(lines[0].indexOf('EFFORT')).toBe(52);
+    // AGENT 20 + 2, DEFAULT 10 + 2, PROVIDER 8 + 2, MODEL 16 + 2.
+    expect(lines[0].indexOf('EFFORT')).toBe(62);
   });
 
   it('the footer counts agent rows only: totals are the same with and without a configured memory entry', () => {

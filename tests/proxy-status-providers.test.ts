@@ -227,6 +227,22 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     } finally { catalog.mockRestore(); }
   });
 
+  it('counts a Claude fallback only if its target is in the catalog and authorized', async () => {
+    const models = await import('../src/core/model-discovery.js');
+    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue(modelCatalog([modelRow('codex', 'sol')]));
+    seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
+      code: { model: 'sonnet', fallback: ['codex:sol'] }, docs: { fallback: ['codex:unknown'] },
+    } }));
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(),
+      checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'codex', state: 'signed_in', active: true, expiresAt: null, renewable: false }] }));
+
+    try {
+      const output = stripVTControlCharacters((await statusInfo({})).join('\n'));
+      expect(output).toContain('Fallbacks: 1 agent, 0 Devflow rules, 0 user rules.');
+    } finally { catalog.mockRestore(); }
+  });
+
   it('prints no provider hint when every opt-in provider is on', async () => {
     const info = await statusInfo({ codex: {}, kimi: {}, gemini: {}, cursor: {} });
 

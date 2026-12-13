@@ -72,6 +72,7 @@ import {
 } from '../src/core/model-discovery.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as discovery from '../src/core/model-discovery.js';
+import { buildModelChoices } from '../src/core/model-choices.js';
 import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { scrubChildEnv } from '../src/core/proxy-log.js';
@@ -361,7 +362,7 @@ it('keeps the native bare line and the other provider’s routed line for a shar
         resolvedId: 'gpt-astra', routable: true, retired: false, picker: true },
     ],
   }));
-  expect(result).toMatchObject({ ok: true, value: { selectableNames: ['astra', 'cursor:astra'] } });
+  expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'astra' }, { modelLine: 'cursor:astra' }] } });
 });
 
 describe('schema 4 catalog', () => {
@@ -373,7 +374,7 @@ describe('schema 4 catalog', () => {
 
   it('does not index a user alias or treat a version ID as a model line', () => {
     const result = parseModelsJson(VALID_PAYLOAD);
-    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['sol', 'terra'], droppedRows: 0 } });
+    expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'sol' }, { modelLine: 'terra' }], droppedRows: 0 } });
   });
 
   it('drops all rows with the same bare line, with no winner', () => {
@@ -390,7 +391,7 @@ describe('schema 4 catalog', () => {
       modelRow('cursor', 'custom-id'),
       modelRow('codex', 'sol', { resolvedId: 'custom-id' }),
     ])));
-    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['sol'], droppedRows: 1 } });
+    expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'sol' }], droppedRows: 1 } });
   });
 
   it('drops conflicting provider-local family choices instead of picking a winner', () => {
@@ -398,7 +399,7 @@ describe('schema 4 catalog', () => {
       modelRow('codex', 'sol'), modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
       modelRow('cursor', 'grok'),
     ])));
-    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['grok'], droppedRows: 2 } });
+    expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'grok' }], droppedRows: 2 } });
   });
 
   it.each([
@@ -407,7 +408,7 @@ describe('schema 4 catalog', () => {
     { provider: 'together' }, { modelLine: 'sol\n' }, { picker: 'true' },
   ])('drops and counts a malformed row: %j', patch => {
     const result = parseModelsJson(JSON.stringify(modelPayload([modelRow('codex', 'sol', patch), modelRow('cursor', 'grok')])));
-    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['grok'], droppedRows: 1 } });
+    expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: 'grok' }], droppedRows: 1 } });
   });
 
   it.each(['inherit', 'default', 'best', 'claude-opus-test'])('drops reserved routed name %s', name => {
@@ -420,7 +421,7 @@ describe('schema 4 catalog', () => {
       modelRow('cursor', name, { bareName: null, modelLine: `cursor:${name}` }), modelRow('cursor', name),
       modelRow('codex', name, { bareName: null, modelLine: `codex:${name}` }),
     ])));
-    expect(result).toMatchObject({ ok: true, value: { selectableNames: [`cursor:${name}`], droppedRows: 2 } });
+    expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: `cursor:${name}` }], droppedRows: 2 } });
   });
 
   it('keeps non-picker bare ownership, but excludes non-picker and inactive rows from families', () => {
@@ -431,7 +432,7 @@ describe('schema 4 catalog', () => {
     ])));
     if (!result.ok) assert.fail(result.error);
     expect([...result.value.families.get('kimi') ?? []]).toEqual([['kimi', expect.objectContaining({
-      modelLine: 'kimi', contextWindow: null, billing: 'paid-only', efforts: ['low', 'max'],
+      modelLine: 'kimi', contextWindow: null, billing: 'subscription', efforts: ['low', 'max'],
     })]]);
     expect(result.value.bareLines.get('k3')).toMatchObject({ family: null, resolvedId: 'k3' });
   });
@@ -442,7 +443,7 @@ describe('schema 4 catalog', () => {
     })]), providers: [{ id: 'cursor', qualifier: 'fake:', enabled: false, allowPaidModels: true }], pins: { grok: 'other' } }));
     if (!result.ok) assert.fail(result.error);
     expect(result.value.bareLines.get('grok')).toMatchObject({ modelLine: 'grok', billing: 'included-quota', contextWindow: 100 });
-    expect(result.value.selectableNames).toEqual(['grok']);
+    expect(result.value.rows.map(row => row.modelLine)).toEqual(['grok']);
   });
 
   it('caps the row count and byte count before parsing rows', () => {
@@ -495,7 +496,6 @@ describe('getExternalModelsCached', () => {
     expect(result.known).toBe(true);
     if (!result.known) return;
     expect(result.rows.length).toBe(2);
-    expect(result.cursorPool).toBeNull();
     // Fresh entry with full 24h TTL must yield 'cache', not 'stale-cache'.
     // Deleting the cache read path would make this fail.
     expect(result.source).toBe('cache');
@@ -505,7 +505,7 @@ describe('getExternalModelsCached', () => {
     const raw = JSON.stringify({ ...VALID_RESPONSE, danglingAliases: '"'.repeat(129_000) });
     const key = `${CACHE_KEY_PREFIX}0.15.0`;
     await writeCache(cacheDir, key, raw, CACHE_TTL_MS);
-    expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, selectableNames: ['sol', 'terra'] });
+    expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, rows: [{ modelLine: 'sol' }, { modelLine: 'terra' }] });
   });
 
   it('does not discover a catalog from the v1 cache prefix', async () => {
@@ -1179,7 +1179,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     expect(result.rows.find(row => row.modelLine === 'cursor:opus')).toMatchObject({
       provider: 'cursor', family: 'opus', resolvedId: 'claude-opus-5-5', picker: false, routable: false, billing: 'paid-only',
     });
-    expect(result.selectableNames).not.toContain('gpt-5.5');
+    expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine)).not.toContain('gpt-5.5');
 
     const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.15.0.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
@@ -1355,7 +1355,7 @@ describe('T13: Real-binary — user-level runtime config is isolated from discov
 
     assert(result.known, discoveryLog());
     expect(result.source).toBe('live');
-    expect(result.selectableNames).not.toContain('user-only-alias');
+    expect(result.rows.map(row => row.modelLine)).not.toContain('user-only-alias');
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);
 
   it('keeps the built-in Claude aliases with a user-level alias override', async () => {

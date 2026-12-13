@@ -257,8 +257,6 @@ export interface ParsedCatalog {
   readonly families: ReadonlyMap<RoutingProviderId, ReadonlyMap<string, ExternalModel>>;
   readonly subswitchVersion: string | null;
   readonly droppedRows: number;
-  readonly selectableNames: readonly string[];
-  readonly cursorPool: null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -342,19 +340,16 @@ export function parseModelsJson(raw: string): Result<ParsedCatalog> {
   if (rows.length === 0) return Err('zero rows survived filtering');
   const bareLines = new Map<string, ExternalModel>();
   const families = new Map<RoutingProviderId, Map<string, ExternalModel>>();
-  const selectableNames: string[] = [];
   for (const row of rows) {
     if (MODEL_NAME_RE.test(row.modelLine)) bareLines.set(row.modelLine, row);
-    if (!row.routable || row.retired) continue;
-    selectableNames.push(row.modelLine);
-    if (!row.picker) continue;
+    if (!row.picker || !row.routable || row.retired) continue;
     const names = families.get(row.provider) ?? new Map<string, ExternalModel>();
     names.set(row.family ?? row.resolvedId, row);
     families.set(row.provider, names);
   }
   const { subswitchVersion } = parsed;
   return Ok({
-    rows, bareLines, families, selectableNames, cursorPool: null, droppedRows: parsed.families.length - rows.length,
+    rows, bareLines, families, droppedRows: parsed.families.length - rows.length,
     subswitchVersion: typeof subswitchVersion === 'string' && RUNTIME_VERSION_RE.test(subswitchVersion) ? subswitchVersion : null,
   });
 }
