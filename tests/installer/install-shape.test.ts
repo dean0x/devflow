@@ -102,7 +102,12 @@ afterEach(async () => {
 // ---------------------------------------------------------------------------
 
 describe('partial command copy', () => {
-  it.each([true, false])('leaves other commands alone only when versions match (%s)', async matches => {
+  it.each([
+    { installedVersion: '2.0.0', runningVersion: '2.0.0', matches: true },
+    { installedVersion: '1.0.0', runningVersion: '2.0.0', matches: false },
+    { installedVersion: '1.0.0', runningVersion: '2.0.0', matches: true },
+    { installedVersion: '2.0.0', runningVersion: '2.0.0', matches: false },
+  ])('copies other commands based on matches=$matches ($installedVersion to $runningVersion)', async versionCheck => {
     const installed = plugin('devflow-self-review');
     await run({ plugins: [installed], isPartialInstall: false });
     const target = path.join(claudeDir, 'commands', 'devflow', 'self-review.md');
@@ -115,16 +120,10 @@ describe('partial command copy', () => {
       plugins: [selected],
       effectivePlugins: [installed, selected],
       isPartialInstall: true,
-      versionCheck: { installedVersion: matches ? '2.0.0' : '1.0.0', runningVersion: '2.0.0', matches },
+      versionCheck,
     });
 
-    expect(await fs.readFile(target, 'utf-8')).toBe(matches ? stale : shipped);
-  });
-
-  it('leaves the version comparison in init', async () => {
-    const source = await fs.readFile(new URL('../../src/targets/claude-code/installer.ts', import.meta.url), 'utf-8');
-    expect(source).toContain('export async function installViaFileCopy');
-    expect(source).not.toMatch(/\bfrom\s+['"][^'"]*curation-install\.js['"]/);
+    expect(await fs.readFile(target, 'utf-8')).toBe(versionCheck.matches ? stale : shipped);
   });
 });
 
