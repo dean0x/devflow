@@ -3,7 +3,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GIT_OPERATIONS, POSTING_OPS, TRACKER_OPS } from '../../src/core/mds-variants.js';
 import * as registry from '../../src/core/mds-variants.js';
-import { ROOT } from '../helpers.js';
+import { ISSUE_CAPTURE_CONTRACT } from '../fixtures/issue-capture-contract.js';
+import { ROOT, resolveAgentSource } from '../helpers.js';
 
 function agent(slug: string, tree = 'dist'): string {
   const file = path.join(ROOT, tree, 'agents', `${slug}.md`);
@@ -20,15 +21,17 @@ function scrub(body: string): string | undefined {
 }
 
 const posting = new Set<string>(POSTING_OPS);
+const tracker = new Set<string>(TRACKER_OPS);
 
 it('sets up a branch from validated issue facts without a tracker hop', () => {
-  const setup = readFileSync(path.join(ROOT, 'dist/skills/git/references/setup-task.md'), 'utf8');
-  for (const fact of ['ISSUE_ID', 'ISSUE_TYPE', 'ISSUE_SLUG']) expect(setup).toContain(fact);
-  expect(setup).not.toMatch(/prepare-task-issue|ISSUE_INPUT|ISSUE_PR_LINK|PLAN_ARTIFACT_PATH/);
-  expect(setup).toContain('For absent or invalid facts, leave the template file empty.');
-  expect(setup).toContain('name --name-stdin');
+  for (const tree of ['dist', 'dist/compliance-off']) {
+    const setup = readFileSync(path.join(ROOT, tree, 'skills/git/references/setup-task.md'), 'utf8');
+    for (const fact of ['ISSUE_ID', 'ISSUE_TYPE', 'ISSUE_SLUG']) expect(setup).toContain(fact);
+    expect(setup).not.toMatch(/prepare-task-issue|ISSUE_INPUT|ISSUE_PR_LINK|PLAN_ARTIFACT_PATH/);
+    expect(setup).toContain('For absent or invalid facts, leave the template file empty.');
+    expect(setup).toContain('name --name-stdin');
+  }
 });
-const tracker = new Set<string>(TRACKER_OPS);
 
 describe('Git and Track operation ownership', () => {
   it('routes each tracker operation through Track and not Git', () => {
@@ -49,6 +52,10 @@ describe('Git and Track operation ownership', () => {
   it('resolves the reference folder with the shared config-directory rule', () => {
     const prefix = 'd="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac;';
     const track = agent('track');
+    const synthesize = resolveAgentSource('synthesize').content;
+    const implement = readFileSync(path.join(ROOT, 'dist/commands/implement.md'), 'utf8');
+    expect(synthesize).toContain(prefix);
+    expect(implement).toContain(prefix);
     expect(track).toContain(`${prefix} printf '%s\\n' "$d/skills/devflow:git/references"`);
     for (const ref of ['_contract.md', '_contract_offgithub.md', '_mcp.md', '{provider}/{op}.md']) {
       expect(track).toContain(`$d/tracker/${ref}`);
@@ -64,4 +71,11 @@ describe('Git and Track operation ownership', () => {
       ]) expect(cap, `${tree}: ${field}`).toContain(field);
     }
   });
+});
+
+it('captures exactly the issue keys declared in the contract table', () => {
+  const plan = readFileSync(path.join(ROOT, 'dist/commands/plan.md'), 'utf8');
+  const capture = plan.split('**Capture from the Track agent\'s Output block, as written:**')[1]?.split('\n\n')[0] ?? '';
+  const keys = [...capture.matchAll(/`((?:ISSUE|ACCEPTANCE)_[A-Z_]+)`/g)].map(match => match[1]);
+  expect(new Set(keys)).toEqual(new Set(ISSUE_CAPTURE_CONTRACT.map(entry => entry.label)));
 });

@@ -374,7 +374,6 @@ export const DESIGN_OFF_TREES = [
  * its first compliance arm.
  */
 export const COMPLIANCE_ARMED_REFERENCES: readonly string[] = [
-  'setup-task.md',
   'decision-markers.md',
   'pr/create-release.md',
   'pr/ensure-pr-ready.md',

@@ -47,6 +47,8 @@ import {
 import { collectTrackerNamingLines, prHostRel } from '../helpers.js';
 import {
   AGENT_ALWAYS_LOADED,
+  TRACK_ALWAYS_LOADED,
+  TRACK_AGENT,
   ALL_OPS,
   CLOSURE_STEP_LIMIT,
   CONTRACT_REL,
@@ -214,9 +216,9 @@ import type {
  * pattern in the same commit; that is the permitted direction for a ceiling, and the
  * manifest guard's probe still proves an INCREMENT would go red.
  *
- * Re-derived by #712 (lean Git agent) from a measured 10_144 plus the 80 ch headroom: 10_224.
+ * 10_102 to 8_554: tracker routes, load rules and report fields move to Track.
  */
-const BUDGET_GIT_MD = 10_102;
+const BUDGET_GIT_MD = 8_554;
 
 /**
  * Design-time derivation: the PRE-SPLIT capture of skills/git/SKILL.md, less the
@@ -1189,21 +1191,21 @@ describe('byte budget: the tracker contract and the loading section', () => {
     // on the same line adds no second place a path is built. The arm below is the
     // other half: it holds the fixed literal to that same line, so the two claims
     // cannot be satisfied by two lines between them.
-    const naming = collectTrackerNamingLines(GIT_AGENT.content);
+    const naming = collectTrackerNamingLines(TRACK_AGENT.content);
     expect(
       naming.length,
       `expected exactly 1 line naming a references/tracker/ path, found ${naming.length}:\n  ` +
       naming.join('\n  '),
     ).toBe(1);
 
-    const block = loadingBlock();
+    const block = loadingBlock(TRACK_AGENT.content);
     expect(
       block.includes(naming[0]),
       'the single reference-naming line must live inside the loading section, not in an op body',
     ).toBe(true);
 
     expect(
-      /references\/tracker\/\\?\{provider\\?\}/.test(naming[0]),
+      /\$d\/tracker\/\\?\{provider\\?\}/.test(naming[0]),
       'the single naming line must COMPOSE the mechanics path from the provider token — an ' +
       'instruction that hard-codes a provider cannot reach the tree the registry emits',
     ).toBe(true);
@@ -1224,7 +1226,7 @@ describe('byte budget: the tracker contract and the loading section', () => {
     // The reachability suite owns the inverse (no generated op file names
     // it); this arm owns the byte-budget half: it rides the existing line, so the
     // fix costs one clause rather than a second preloaded naming line.
-    const naming = collectTrackerNamingLines(GIT_AGENT.content);
+    const naming = collectTrackerNamingLines(TRACK_AGENT.content);
     expect(
       naming.length,
       'the composition arm above is the precondition for this one',
@@ -1234,7 +1236,7 @@ describe('byte budget: the tracker contract and the loading section', () => {
       'the loading section must name references/tracker/_mcp.md on the SAME line that composes the ' +
       'mechanics path. A line of its own would be a second preloaded naming line; a naming site ' +
       'inside an operation would make a per-spawn load look per-operation.',
-    ).toContain('references/tracker/_mcp.md');
+    ).toContain('$d/tracker/_mcp.md');
   });
 
   it('the tracker contract is named as a fixed literal on that same line, before the mechanics path', () => {
@@ -1242,18 +1244,18 @@ describe('byte budget: the tracker contract and the loading section', () => {
     // first tracker step, and the settings line it defines is what yields the provider
     // token the composed path needs — so the contract has to be read first, and named on the
     // one line rather than on a second preloaded naming line.
-    const naming = collectTrackerNamingLines(GIT_AGENT.content);
+    const naming = collectTrackerNamingLines(TRACK_AGENT.content);
     expect(naming.length, 'the composition arm above is the precondition for this one').toBe(1);
-    expect(naming[0]).toContain('references/tracker/_contract.md');
+    expect(naming[0]).toContain('$d/tracker/_contract.md');
     expect(
-      naming[0].indexOf('references/tracker/_contract.md'),
+      naming[0].indexOf('$d/tracker/_contract.md'),
       'the contract is read before the provider mechanics path it makes resolvable',
-    ).toBeLessThan(naming[0].search(/references\/tracker\/\\?\{provider\\?\}/));
+    ).toBeLessThan(naming[0].search(/\$d\/tracker\/\\?\{provider\\?\}/));
   });
 
   it('known-bad probe: a seeded second naming line is detected by the same collector', () => {
     const seeded =
-      `${GIT_AGENT.content}\n\nSee \`references/tracker/github/setup-task.md\` for the mechanics.\n`;
+      `${TRACK_AGENT.content}\n\nSee \`references/tracker/github/setup-task.md\` for the mechanics.\n`;
     expect(
       collectTrackerNamingLines(seeded).length,
       'the collector must see a second naming line — otherwise the single-line assertion is inert',
@@ -1331,7 +1333,7 @@ describe('byte budget: formula file-set ↔ nameable file-set (both directions)'
     // above the first `## Operation:` heading was summed by nothing and scanned by
     // nothing — the one place a file could be added to every user's install with
     // no term anywhere in the budget.
-    const scanned = nameableCrossCutting(GIT_AGENT.content);
+    const scanned = nameableCrossCutting(`${GIT_AGENT.content}\n${TRACK_AGENT.content}`);
     // Both declared halves: the glossary the agent may consult and the contract it
     // must have. The scope question is 'does the model know the agent can name this',
     // and a name in either half is a name the model knows about.
@@ -1605,7 +1607,7 @@ function scanAlwaysLoaded(
   const informational: InformationalOpMention[] = [];
   for (const body of bodies) {
     for (const mention of collectOpMentions(body.file, body.text)) {
-      if (body.file === AGENT_ALWAYS_LOADED && dispatchRowOp(mention.line) === mention.target) {
+      if ((body.file === AGENT_ALWAYS_LOADED || body.file === TRACK_ALWAYS_LOADED) && dispatchRowOp(mention.line) === mention.target) {
         dispatch.push(mention.target);
         continue;
       }
@@ -1701,7 +1703,7 @@ describe('byte budget: body-hop closure (D-BODY-HOP-CLOSURE)', () => {
         .toBeGreaterThan(0);
     }
     expect(ALWAYS.map(b => b.file), 'every always-loaded body must be read, the contract included')
-      .toEqual([AGENT_ALWAYS_LOADED, 'skills/git/SKILL.md', 'skills/worktree-support/SKILL.md', CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL]);
+      .toEqual([AGENT_ALWAYS_LOADED, TRACK_ALWAYS_LOADED, 'skills/git/SKILL.md', 'skills/worktree-support/SKILL.md', CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL]);
   });
 
   it('every op a loaded body names is priced or listed (direction A)', () => {
@@ -1750,29 +1752,22 @@ describe('byte budget: body-hop closure (D-BODY-HOP-CLOSURE)', () => {
     expect(reported).toEqual(expected);
   });
 
-  it('the required-policy chain: `required` sets ISSUE_REQUIRED, which takes setup-task 1c into ensure-traceable-issue — priced on every provider', () => {
-    // The hop that made this model necessary is not a corner case: under the `required`
-    // evidence policy (this repo's own, .devflow/project.json) ISSUE_REQUIRED is true, so
-    // every setup-task spawn without an ISSUE_INPUT runs ensure-traceable-issue's
-    // mechanics in the same context window. Pinned as a named set per provider, never a
-    // count, so a chain that loses or gains a file goes red naming it.
+  it('prices the required-policy tracker hop separately from Git branch setup', () => {
     expect(EVIDENCE_RESOLVER.MECHANISM_INPUTS.required.ISSUE_REQUIRED).toBe(true);
     for (const provider of TRACKER_PROVIDER_IDS) {
-      const setupRel = 'setup-task.md';
       const prepareRel = `tracker/${provider}/prepare-task-issue.md`;
-      const closure = LIVE.find(c => c.provider === provider && c.op === 'setup-task')!.closure;
-      expect(closure.hops.some(m => m.file === setupRel && m.target === 'prepare-task-issue')).toBe(true);
-      const hops = closure.hops.filter(m => m.file === prepareRel && m.target === 'ensure-traceable-issue');
-      expect(hops.length, `${provider}: setup-task no longer hops to ensure-traceable-issue`).toBeGreaterThan(0);
-      const setupBody = readReferenceFromDisk(prepareRel) ?? '';
+      const closure = LIVE.find(c => c.provider === provider && c.op === 'prepare-task-issue')!.closure;
+      const hops = closure.hops.filter(hop => hop.file === prepareRel && hop.target === 'ensure-traceable-issue');
+      expect(hops.length, `${provider}: prepare-task-issue must price the issue-creation hop`).toBeGreaterThan(0);
+      const prepareBody = readReferenceFromDisk(prepareRel) ?? '';
       expect(
-        hops.map(hop => stepHeaderOf(setupBody, hop.line) ?? '').filter(header => header.includes('`ISSUE_REQUIRED` is `true`')),
-        `${provider}: the hop must sit in the ISSUE_REQUIRED-gated step, or the chain is not the ` +
-        'one the required policy drives',
-      ).not.toEqual([]);
-      expect([...summedForProvider(provider, 'setup-task')].sort()).toEqual(
-        ['learn-conventions.md', `tracker/${provider}/ensure-traceable-issue.md`, setupRel, prepareRel].sort(),
+        hops.map(hop => stepHeaderOf(prepareBody, hop.line) ?? '').some(header => header.includes('`ISSUE_REQUIRED` is `true`')),
+        `${provider}: the hop must sit in the ISSUE_REQUIRED-gated step`,
+      ).toBe(true);
+      expect([...summedForProvider(provider, 'prepare-task-issue')].sort()).toEqual(
+        [`tracker/${provider}/ensure-traceable-issue.md`, prepareRel].sort(),
       );
+      expect([...summedForProvider(provider, 'setup-task')].sort()).toEqual(['learn-conventions.md', 'setup-task.md']);
     }
   });
 
@@ -1911,17 +1906,17 @@ describe('byte budget: body-hop closure — seeded-reader probes (in memory, nev
   });
 
   it('P5 — a pointer inside a HOP TARGET is followed to a fixed point, not one hop deep', () => {
-    // setup-task → ensure-traceable-issue (priced) → associate-release (seeded) →
+    // prepare-task-issue → ensure-traceable-issue (priced) → associate-release (seeded) →
     // backlink-shipped-issues (associate-release's own hop). A one-hop scan would
     // report neither of the last two.
     const readReference = seededReader({
       'tracker/linear/ensure-traceable-issue.md': body =>
         `${body}\nHand the evidence to \`associate-release\` afterwards.\n`,
     });
-    const closure = nameableFromProvider('linear', 'setup-task', { readReference });
-    expect(collectUnpricedHops('linear', 'setup-task', closure).sort()).toEqual([
-      'linear/setup-task → tracker/linear/associate-release.md',
-      'linear/setup-task → tracker/linear/backlink-shipped-issues.md',
+    const closure = nameableFromProvider('linear', 'prepare-task-issue', { readReference });
+    expect(collectUnpricedHops('linear', 'prepare-task-issue', closure).sort()).toEqual([
+      'linear/prepare-task-issue → tracker/linear/associate-release.md',
+      'linear/prepare-task-issue → tracker/linear/backlink-shipped-issues.md',
     ]);
     expect(closure.hops.some(m => m.file === 'tracker/linear/ensure-traceable-issue.md' && m.target === 'associate-release'))
       .toBe(true);
@@ -1946,24 +1941,24 @@ describe('byte budget: body-hop closure — seeded-reader probes (in memory, nev
     const readReference = seededReader({
       'tracker/jira/prepare-task-issue.md': body => body.replaceAll('`ensure-traceable-issue`', 'the issue-creation operation'),
     });
-    const closure = nameableFromProvider('jira', 'setup-task', { readReference });
-    expect(collectDeadTransitiveRows('jira', 'setup-task', closure)).toEqual(['jira/setup-task → ensure-traceable-issue']);
-    expect(collectMissingFrom('jira/setup-task', summedForProvider('jira', 'setup-task'), closure.files))
-      .toEqual(['jira/setup-task → tracker/jira/ensure-traceable-issue.md']);
+    const closure = nameableFromProvider('jira', 'prepare-task-issue', { readReference });
+    expect(collectDeadTransitiveRows('jira', 'prepare-task-issue', closure)).toEqual(['jira/prepare-task-issue → ensure-traceable-issue']);
+    expect(collectMissingFrom('jira/prepare-task-issue', summedForProvider('jira', 'prepare-task-issue'), closure.files))
+      .toEqual(['jira/prepare-task-issue → tracker/jira/ensure-traceable-issue.md']);
   });
 
   it('P8 — a reworded informational line loses its exemption: its row goes stale and the mention becomes a hop', () => {
-    const anchor = 'that `setup-task` or `fetch-issue` returned for this branch';
+    const anchor = 'that `prepare-task-issue` or `fetch-issue` returned for this branch';
     const readReference = seededReader({
-      'pr/ensure-pr-ready.md': body => body.replace(anchor, 'that `setup-task` returned'),
+      'pr/ensure-pr-ready.md': body => body.replace(anchor, 'that `prepare-task-issue` returned'),
     });
     expect(collectStaleRows(INFORMATIONAL_OP_MENTIONS, ALWAYS_FOR_PROBES, readReference)).toEqual([
-      `pr/ensure-pr-ready.md → setup-task: anchor "${anchor}" is gone`,
+      `pr/ensure-pr-ready.md → prepare-task-issue: anchor "${anchor}" is gone`,
       `pr/ensure-pr-ready.md → fetch-issue: anchor "${anchor}" is gone`,
     ]);
     const closure = nameableFromProvider('github', 'ensure-pr-ready', { readReference });
     expect(collectUnpricedHops('github', 'ensure-pr-ready', closure))
-      .toContain('github/ensure-pr-ready → setup-task.md');
+      .toContain('github/ensure-pr-ready → tracker/github/prepare-task-issue.md');
   });
 
   it('P9 — a project-key pointer in the off-GitHub contract is an unpriced hop', () => {

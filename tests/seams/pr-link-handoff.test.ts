@@ -8,57 +8,12 @@ import { compiledSkillRefsDir } from '../../src/core/assets.js'
 /** The generated `devflow:git` reference tree — the providers' own mechanics. */
 const REFS_DIR = compiledSkillRefsDir()
 
-// -------------------------------------------------------------------------
-// `### Handoff Values` — Git agent producer ↔ ensure-pr-ready consumer (P2-S10, GAP-15; D-PR-BY-GIT, #448).
-//
-// GAP-15 found `ISSUE_PR_LINK` and `ISSUE_BRANCH_TOKEN` consumed with no
-// producer anywhere: the ALWAYS-ON `Closes #{n}` rule had nothing to paste, and
-// failed silently on the GitHub path too. T2b added the producers to setup-task
-// and fetch-issue; this file pins both ends of that seam so a later edit cannot
-// drop one side and leave the other looking healthy.
-//
-// The consumer is the Git agent's ensure-pr-ready reference, which opens the PR
-// under every strategy (D-PR-BY-GIT, #448) and holds the paste gates. The failure
-// mode a one-sided guard misses: a guard that only checks the producers stays green
-// when the consumer stops pasting the block, and a guard that only checks the
-// consumer stays green when the producers stop emitting it. Either way the PR
-// body silently loses its issue link — the exact defect, restored.
-//
-// Both ends are Git operation references (D-OP-ONE-REF): the producer text is the
-// setup-task and fetch-issue references, the consumer text is the ensure-pr-ready
-// reference. Both compliance builds use the shared PR reference.
-//
-// Header doctrine and framing copied from tests/resolve/duplicate-verdict.test.ts:4-15
-// (the repo's original two-sided producer/consumer test).
-// -------------------------------------------------------------------------
-
-/** The operations' producer text: each operation's one reference (GitHub), joined. */
+/** The Track producers and Git consumer use the generated operation references. */
 const GIT = gitOperationReferenceCorpus().map(entry => entry.content).join('\n')
-
-/** The PR-opening consumer of the handoff values (D-PR-BY-GIT): the shared ensure-pr-ready reference. */
 const PR_READY = ensurePrReadyReference()
 
 afterAll(cleanupCommittedTree)
 
-/** The producer lines, verbatim as git.md emits them under ### Handoff Values. */
-const PRODUCER_LINES = [
-  '- **PR link line**: {rendered}',
-  '- **Branch token**: {branch-name}',
-  '- **Branch token**: {suggested-branch}',
-  '- **Issue ID**: {ISSUE_ID}',
-] as const
-
-/**
- * The branch token IS the branch name (#376 S5), per operation: setup-task's is
- * the branch it created, the placeholder its `## Task Setup:` heading uses, and
- * fetch-issue's is the one its `### Suggested Branch` section names.
- */
-const BRANCH_TOKEN_SOURCES = [
-  { op: 'setup-task', line: '- **Branch token**: {branch-name}', source: '## Task Setup: {branch-name}' },
-  { op: 'fetch-issue', line: '- **Branch token**: {suggested-branch}', source: '### Suggested Branch' },
-] as const
-
-/** git.md's section for one operation, from its heading to the next operation's. */
 function gitOpSection(git: string, op: string): string {
   const start = git.indexOf(`## Operation: ${op}\n`)
   if (start === -1) return ''
@@ -66,57 +21,19 @@ function gitOpSection(git: string, op: string): string {
   return next === -1 ? git.slice(start) : git.slice(start, next)
 }
 
-/** Named collector: each operation whose branch token is not the branch name it returns. */
-function collectBranchTokenDefects(git: string): string[] {
-  const out: string[] = []
-  for (const { op, line, source } of BRANCH_TOKEN_SOURCES) {
-    const section = gitOpSection(git, op)
-    if (section === '') out.push(`${op}: no section`)
-    else if (!section.includes(line) || !section.includes(source)) out.push(`${op}: branch token is not ${source}'s branch name`)
-  }
-  if (git.includes('- **Branch token**: {token}')) out.push('an opaque {token} placeholder is still emitted')
-  return out
-}
-
-describe('Git operation references — ### Handoff Values producer block', () => {
-  it('is non-vacuous', () => {
-    expect(GIT.length).toBeGreaterThan(10000)
+describe('Track operation references — Handoff Values producer block', () => {
+  it.each(['prepare-task-issue', 'fetch-issue'])('%s emits the ID and PR link line, not a branch', op => {
+    const section = gitOpSection(GIT, op)
+    const handoff = section.split('### Handoff Values\n')[1] ?? ''
+    expect(handoff).toContain('- **Issue ID**:')
+    expect(handoff).toContain('- **PR link line**:')
+    expect(section).not.toMatch(/### Suggested Branch|- \*\*Branch token\*\*:/)
   })
 
-  it('emits all three handoff values under a ### Handoff Values heading', () => {
-    expect(GIT, 'the producer block must be headed so a reader can find it').toContain('### Handoff Values')
-    for (const line of PRODUCER_LINES) {
-      expect(
-        GIT,
-        `the setup-task and fetch-issue references must emit ${line} — the ensure-pr-ready consumer reads it by this exact label, not by prose`,
-      ).toContain(line)
-    }
-  })
-
-  it('defines the branch token as the branch name each operation returns (#376 S5)', () => {
-    expect(collectBranchTokenDefects(GIT)).toEqual([])
-  })
-
-  it('known-bad probes: an opaque {token}, and a setup-task token that is not its branch, are reported', () => {
-    const opaque = GIT.replace('- **Branch token**: {suggested-branch}', '- **Branch token**: {token}')
-    expect(opaque, 'the seed must land').not.toBe(GIT)
-    expect(collectBranchTokenDefects(opaque)).toEqual([
-      'fetch-issue: branch token is not ### Suggested Branch\'s branch name',
-      'an opaque {token} placeholder is still emitted',
-    ])
-    const swapped = GIT.replace('- **Branch token**: {branch-name}', '- **Branch token**: {suggested-branch}')
-    expect(collectBranchTokenDefects(swapped)).toEqual(['setup-task: branch token is not ## Task Setup: {branch-name}\'s branch name'])
-  })
-
-  it('emits the block from both issue-returning operations, not just one', () => {
-    // setup-task and fetch-issue are separate entry points into /implement.
-    // A block on only one of them makes the consumer's paste rule depend on
-    // which command the user ran.
-    const count = GIT.split('### Handoff Values').length - 1
-    expect(
-      count,
-      'both setup-task and fetch-issue must carry the block — one copy means one of the two entry points returns nothing to paste',
-    ).toBeGreaterThanOrEqual(2)
+  it('setup-task returns its branch, not an issue handoff', () => {
+    const section = gitOpSection(GIT, 'setup-task')
+    expect(section).toContain('- **Branch name**:')
+    expect(section).not.toMatch(/### Handoff Values|- \*\*Branch token\*\*:/)
   })
 })
 
@@ -130,10 +47,7 @@ describe('ensure-pr-ready — ### Handoff Values consumer', () => {
       PR_READY,
       'the consumer must name `- **PR link line**:` — naming only the variable would not survive a producer relabel',
     ).toContain('- **PR link line**:')
-    expect(
-      PR_READY,
-      'the consumer must name `- **Branch token**:` for the same reason',
-    ).toContain('- **Branch token**:')
+    expect(PR_READY).not.toContain('- **Branch token**:')
   })
 
   it('re-checks the shape before pasting, and degrades instead of coercing', () => {
@@ -172,7 +86,7 @@ describe('ensure-pr-ready — ### Handoff Values consumer', () => {
 // holds no provider knowledge and forwards the rendered line verbatim, so the
 // consumer does not re-derive the provider from it. So the gate is a
 // provider-free UNION: a value is pasted when it matches any one row. That is a
-// sink check on the line's shape; setup-task or fetch-issue, which did resolve
+// sink check on the line's shape; prepare-task-issue or fetch-issue, which did resolve
 // the provider, is what chose the grammar.
 //
 // The arms are read OUT of the prompt and RUN here rather than re-typed. A
@@ -474,8 +388,8 @@ function collectStep4bComposition(block: string): string[] {
   has('a line built from a verified issue number', /verified issue number/.test(block))
   if (!block.includes('Do not infer a line from the issue number or branch name.')) out.push('no ban on composing from an issue number or branch name')
   if (!block.includes('Apply step 4a\'s same whole-line gate.')) out.push('no pass through step 4a\'s shape check')
-  if (!(block.includes('`setup-task`') && block.includes('`fetch-issue`') && block.includes('### Handoff Values'))) {
-    out.push('no Handoff Values source naming setup-task and fetch-issue')
+  if (!(block.includes('`prepare-task-issue`') && block.includes('`fetch-issue`') && block.includes('### Handoff Values'))) {
+    out.push('no Handoff Values source naming prepare-task-issue and fetch-issue')
   }
   if (!block.includes('On mismatch, use step 4a\'s refusal and publish nothing.')) out.push('no refusal outcome from step 4a')
   if (!block.includes('When `ISSUE_PR_LINK` is absent, use only the `PR link line`')) out.push('the fallback is not limited to an absent link and a verbatim handoff')
@@ -545,7 +459,7 @@ describe('ensure-pr-ready — a supplied ISSUE_PR_LINK is final and step 4b comp
     expect(collectStep4bComposition('4b. Render the line.')).toEqual([
       'no ban on composing from an issue number or branch name',
       'no pass through step 4a\'s shape check',
-      'no Handoff Values source naming setup-task and fetch-issue',
+      'no Handoff Values source naming prepare-task-issue and fetch-issue',
       'no refusal outcome from step 4a',
       'the fallback is not limited to an absent link and a verbatim handoff',
     ])
@@ -617,14 +531,7 @@ describe('ensure-pr-ready — shared step 4b never derives a closing line (#486,
   })
 })
 
-describe('handoff seam — setup-task and fetch-issue producers ↔ ensure-pr-ready consumer', () => {
-  it('both sides spell the two pasted labels identically', () => {
-    for (const label of ['- **PR link line**:', '- **Branch token**:']) {
-      expect(GIT, `the Git operation references must produce ${label}`).toContain(label)
-      expect(PR_READY, `ensure-pr-ready must consume ${label}`).toContain(label)
-    }
-  })
-
+describe('handoff seam — prepare-task-issue and fetch-issue producers ↔ ensure-pr-ready consumer', () => {
   it('ISSUE_NUMBER is kept as the spawn key, with its value tied to the ISSUE_ID producer', () => {
     // §14.5: ISSUE_NUMBER (singular) is the spawn key; only its VALUE became
     // provider-canonical. A rename here would silently break the PR-opening spawn,
@@ -642,7 +549,7 @@ describe('handoff seam — setup-task and fetch-issue producers ↔ ensure-pr-re
 // -------------------------------------------------------------------------
 // The forwarding leg (GAP-15, second half), after D-PR-BY-GIT (#448).
 //
-// The producer↔consumer pair above proves setup-task and fetch-issue emit the PR
+// The producer↔consumer pair above proves prepare-task-issue and fetch-issue emit the PR
 // link line and ensure-pr-ready knows how to paste it. It says nothing about the
 // wire BETWEEN them. GAP-15's residue was exactly that gap: `issue_capture_contract()`
 // captured ISSUE_PR_LINK at the command layer, the consumer knew how to paste it,

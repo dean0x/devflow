@@ -150,9 +150,6 @@ const ISSUE_PRODUCER_OPS: readonly string[] = [
   ...new Set(ISSUE_CAPTURE_CONTRACT.flatMap(e => e.producerOps)),
 ]
 
-/** The keys Direction 3 checks, as a set — used by the _tracker.mds parity test. */
-const ISSUE_CAPTURE_LABELS = ISSUE_CAPTURE_CONTRACT.map(e => e.label)
-
 // ── Build state shared across all directions (beforeAll) ─────────────────────
 
 // The op→section index is built ONCE per corpus in beforeAll [DR-24].
@@ -846,27 +843,6 @@ describe('third direction: every issue_capture_contract() value has a producer i
     for (const { label, producerOps } of ISSUE_CAPTURE_CONTRACT) {
       expect(producerOps.length, `${label} must name at least one producer op`).toBeGreaterThan(0)
     }
-  })
-
-  it('the compiled _tracker.mds define names the same key set', () => {
-    // Two-sided: this file's table is the checker's view of the contract; the
-    // compiled define is what the commands actually instruct. A key added to one
-    // and not the other is the drift the seam exists to catch.
-    const planCmd = readFileSync(path.join(DIST_COMMANDS_DIR, 'plan.md'), 'utf-8')
-    const start = planCmd.indexOf("**Capture from the Track agent's Output block, as written:**")
-    expect(start, 'the compiled issue_capture_contract() body must be present in plan.md').toBeGreaterThan(-1)
-    const body = planCmd.slice(start, planCmd.indexOf('\n\n', start))
-
-    for (const label of ISSUE_CAPTURE_LABELS) {
-      expect(body, `issue_capture_contract() must name ${label}`).toContain(`\`${label}\``)
-    }
-    // Reverse direction: no additional backticked ISSUE_*/ACCEPTANCE_* identifier in
-    // the define that this table does not know about.
-    const named = [...body.matchAll(/`((?:ISSUE|ACCEPTANCE)_[A-Z_]+)`/g)].map(m => m[1])
-    expect(
-      [...new Set(named)].sort(),
-      'the define and the checker table must name the same key set',
-    ).toEqual([...ISSUE_CAPTURE_LABELS].sort())
   })
 })
 

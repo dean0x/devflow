@@ -90,16 +90,13 @@ Pre-flight: make the branch ready for review and open its PR.
 @end
 
 @define setup_task_contract():
-Set up task environment: derive branch name, create feature branch, and optionally fetch issue.
+Set up the task branch from the task facts.
 
 **Input:**
-- `BASE_BRANCH`: Branch to create from (track this for PR target)
-- `ISSUE_INPUT` (optional): Issue number to fetch
-- `TASK_DESCRIPTION` (optional): Free-text task description (when no issue)
-- `ISSUE_REQUIRED`, `APPLY_CONVENTIONS`: `true`/`false` from the caller's evidence policy
-<!-- compliance:on -->
-- `PLAN_ARTIFACT_PATH` (optional): Plan path; pass it to `prepare-task-issue` for attachment to the issue
-<!-- compliance:end -->
+- `BASE_BRANCH`: Branch to create from (PR target)
+- `ISSUE_ID`, `ISSUE_TYPE`, `ISSUE_SLUG` (optional): Issue facts from the caller
+- `TASK_DESCRIPTION` (optional): Free-text task description for the fallback name
+- `APPLY_CONVENTIONS`: `true`/`false` from the caller's evidence policy
 
 **Output:**
 ```markdown

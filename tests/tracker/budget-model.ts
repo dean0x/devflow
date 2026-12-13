@@ -26,6 +26,7 @@ import * as path from 'path';
 import { skillsDir, compiledSkillRefsDir } from '../../src/core/assets.js';
 import {
   GIT_OPERATIONS,
+  TRACK_OPERATIONS,
   MCP_BACKED_PROVIDER_SUBDIRS,
   PR_HOST_OPS,
   PR_REFERENCE_OPS,
@@ -78,6 +79,7 @@ export function measureOptional(label: string, filePath: string): Measurement {
 }
 
 export const GIT_AGENT = resolveAgentSource('git');
+export const TRACK_AGENT = resolveAgentSource('track');
 const GIT_SKILL_REFS_SRC = path.join(skillsDir(), 'git', 'references');
 export const REFS_DIR = compiledSkillRefsDir();
 
@@ -218,7 +220,7 @@ const CONTRACT_CONTENT = readFileSync(CONTRACT_PATH, 'utf-8');
 // `## Operation:` headings (which finds none).
 
 /** Every Git operation the agent routes, from the registry — never scanned out of the agent. */
-export const ALL_OPS: readonly string[] = [...GIT_OPERATIONS];
+export const ALL_OPS: readonly string[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS];
 
 /**
  * The reference an operation loads on the GitHub path, relative to `references/`.
@@ -232,7 +234,7 @@ export function ownReferenceRel(op: string): string {
 }
 
 /** Skill-relative `references/…` names literally mentioned in a slice of text. */
-const REFERENCE_MENTION_RE = /references\/([A-Za-z0-9._/{}-]+\.md)/g;
+const REFERENCE_MENTION_RE = /(?:references|\$d)\/([A-Za-z0-9._/{}-]+\.md)/g;
 
 function referenceMentions(text: string): string[] {
   return [...text.matchAll(REFERENCE_MENTION_RE)].map(m => m[1]);
@@ -484,19 +486,16 @@ export type TransitiveRefs = Readonly<Record<string, Readonly<Record<string, rea
  */
 export const MODEL_TRANSITIVE_REFS: TransitiveRefs = {
   github: {
-    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
     'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
   jira: {
-    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
     'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
   linear: {
-    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
     'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
@@ -874,9 +873,9 @@ export interface InformationalOpMention {
  */
 export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
   ...[
-    'that `setup-task` or `fetch-issue` returned for this branch',
-    'The `setup-task` and `fetch-issue` Output blocks end with a `### Handoff Values` block',
-  ].flatMap(anchor => ['setup-task', 'fetch-issue'].map(target => ({
+    'that `prepare-task-issue` or `fetch-issue` returned for this branch',
+    'The `prepare-task-issue` and `fetch-issue` Output blocks contain a `### Handoff Values` block',
+  ].flatMap(anchor => ['prepare-task-issue', 'fetch-issue'].map(target => ({
     file: 'pr/ensure-pr-ready.md',
     target,
     anchor,
@@ -888,7 +887,7 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
     target: 'setup-task',
     anchor: '(same slug logic as setup-task)',
     why: 'Provenance of the title rule, not a load: the title is taken from TASK_DESCRIPTION, and ' +
-      'the spawn that needs setup-task\'s branch-slug steps (its step 1c) already holds them. ' +
+      'the tracker operation applies its title rule without loading the Git operation. ' +
       'This line is sampled by the frozen status-lines fixture and cannot be reworded.',
   },
   ...['jira', 'linear'].map(id => ({
@@ -896,8 +895,7 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
     target: 'setup-task',
     anchor: '(same slug logic as `setup-task`)',
     why: 'Provenance of the summary/title rule, not a load: the text is taken from ' +
-      'TASK_DESCRIPTION, and the spawn that needs setup-task\'s branch-slug steps (its step 1c) ' +
-      'already holds them.',
+      'TASK_DESCRIPTION. The title rule requires no branch or branch conventions.',
   })),
   {
     file: 'tracker/github/fetch-issue.md',
@@ -911,7 +909,7 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
     target: 'ensure-pr-ready',
     anchor: '`ensure-pr-ready` writes the link explicitly',
     why: 'Explains why the server\'s branch auto-link is not relied on: a later operation writes ' +
-      'the PR link line in its own spawn, and setup-task runs none of its steps.',
+      'the PR link line in its own spawn, and prepare-task-issue runs none of its steps.',
   },
   // gather-release-evidence names the operation that consumes what it returns.
   ...TRACKER_PROVIDERS.map(({ id }) => ({
@@ -984,14 +982,12 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
   },
   // The agent body is always-loaded from end to end (it declares no operation, D-OP-ONE-REF), so the
   // generic `## Output` cap and the Principles that name the operations they govern are scanned too.
-  ...['check-ci-status', 'manage-debt', 'validate-branch', 'ensure-pr-ready'].map(target => ({
+  ...['check-ci-status', 'validate-branch', 'ensure-pr-ready'].map(target => ({
     file: 'agents/git.md',
     target,
     anchor: target === 'check-ci-status'
       ? 'check-ci-status\'s `**Status**:` being the enum'
-      : target === 'manage-debt'
-        ? 'manage-debt\'s issue reference'
-        : 'the validate-branch and ensure-pr-ready fields',
+      : 'the validate-branch and ensure-pr-ready fields',
     why: 'Names which operations\' return fields the report cap keeps inline because callers parse ' +
       'them; it states a rule about the returned message and tells the spawn to run nothing.',
   })),
@@ -1002,12 +998,21 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
     why: 'Scope of Principle 5\'s footer rule — the two summary operations that append it; the rule is ' +
       'written on the same line, so no operation\'s mechanics are needed to apply it.',
   })),
-  ...['post-review-summary', 'post-resolution-summary', 'backlink-shipped-issues'].map(target => ({
+  ...['post-review-summary', 'post-resolution-summary'].map(target => ({
     file: 'agents/git.md',
     target,
-    anchor: 'no comment-posting op (e.g. `post-review-summary`, `post-resolution-summary`, `backlink-shipped-issues`)',
+    anchor: 'no comment-posting op (e.g. `post-review-summary`, `post-resolution-summary`)',
     why: 'Scope of Principle 8\'s no-reproduction rule — the posting operations it governs; the rule ' +
       'itself is written on the same line, so no operation\'s mechanics are needed to apply it.',
+  })),
+  ...[
+    '**Rate backpressure for batch ops** (`backlink-shipped-issues`)',
+    'no comment-posting op (e.g. `backlink-shipped-issues`)',
+  ].map(anchor => ({
+    file: 'agents/track.md',
+    target: 'backlink-shipped-issues',
+    anchor,
+    why: 'Names the operation governed by the inline rule. No additional reference loads.',
   })),
   {
     file: 'skills/git/SKILL.md',
@@ -1149,6 +1154,7 @@ export interface AlwaysLoadedBody {
 
 /** The label the agent's always-loaded part carries in mentions and table rows. */
 export const AGENT_ALWAYS_LOADED = 'agents/git.md';
+export const TRACK_ALWAYS_LOADED = 'agents/track.md';
 
 /**
  * Every body a Git spawn holds before it runs any operation: the whole agent (it declares
@@ -1171,6 +1177,7 @@ export function alwaysLoadedBodies(
 ): AlwaysLoadedBody[] {
   const bodies: AlwaysLoadedBody[] = [
     { file: AGENT_ALWAYS_LOADED, text: content },
+    { file: TRACK_ALWAYS_LOADED, text: TRACK_AGENT.content },
     { file: 'skills/git/SKILL.md', text: readFileSync(path.join(skillsDir(), 'git', 'SKILL.md'), 'utf-8') },
     {
       file: 'skills/worktree-support/SKILL.md',
