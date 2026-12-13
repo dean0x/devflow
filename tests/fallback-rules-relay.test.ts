@@ -40,7 +40,7 @@ function chooseFallback() {
   const catalog = { known: true as const, source: 'cache' as const, ...external.value };
   const derived = deriveFallbackRules({
     agentNames: ['review'], mapping: { review: { fallback: ['sol', kimiModel] } }, shippedDefaults: { review: { model: 'sonnet' } },
-    providerModes: { codex: 'auto', kimi: 'auto' }, proposedBlocks: new Set(['codex', 'kimi']), installedSources: new Set(),
+    providerModes: { codex: 'auto', kimi: 'auto' }, proposedBlocks: new Set(['codex', 'kimi']), authorized: new Set(['codex', 'kimi']), installedSources: new Set(),
     externalCatalog: catalog, claudeCatalog: { known: true, ...claude.value },
   });
   const source = derived.agentSources.get('review') ?? '';

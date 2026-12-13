@@ -23,6 +23,8 @@ it.each([
   ['noncanonical expiry', { providers: [{ ...provider, expiresAt: '2026-12-05T10:00:00Z' }] }],
   ['extra provider key', { providers: [{ ...provider, text: 'inert' }] }],
   ['future pending time', { checkStatus: 'pending', pendingSince: now + 1 }],
+  ['false relay capability', { relayCapable: false }],
+  ['non-boolean relay capability', { relayCapable: "true" }],
 ])('rejects %s', (_, change) => {
   writeFileSync(file, JSON.stringify({ ...state, ...change }), { mode: 0o600 });
   expect(readProviderState(dir, now)).toEqual({ kind: 'invalid' });
@@ -47,6 +49,12 @@ const notice = {
 it('reads a schema 1 snapshot that has no notice field', () => {
   writeFileSync(file, JSON.stringify(legacy), { mode: 0o600 });
   expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: legacy });
+});
+
+it('reads the first pending snapshot with no provider rows', () => {
+  const snapshot = { ...state, checkStatus: 'pending', resultAt: null, pendingSince: now, providers: [], relayCapable: true };
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(readProviderState(dir, now)).toEqual({ kind: 'valid', value: snapshot });
 });
 
 it('reads typed notice data and accepts a retained occurrence from an earlier result', () => {

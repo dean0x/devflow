@@ -29,7 +29,7 @@ import { readFileBytes } from './read-file-bytes.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead, type TrustedPathDeps } from './read-own-file.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwned, releaseOwned, restoreAfterFailure, type LiveFallbacks, type OwnedWriteError } from './routing-owned.js';
-import { FALLBACK_RANK, HINT_NOT_ENABLED, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS,
+import { FALLBACK_RANK, HINT_NOT_ENABLED, OLD_HINT_NOT_ENABLED, isOptInProviderId, isRoutingProviderId, ROUTING_PROVIDERS,
   type OptInProviderId, type RoutingProviderId } from './routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -92,9 +92,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Require a JSON object and use defaults for missing or invalid fields.
  * Return a default disabled state when the file is missing.
  */
-export async function readProxyState(devflowDir: string): Promise<Result<ProxyState, string>> {
+export async function readProxyState(devflowDir: string, requireManagedPort = false): Promise<Result<ProxyState, string>> {
   const statePath = join(devflowDir, 'proxy.json');
-  const bytes = await readFileBytes(statePath, MAX_PROXY_FILE_BYTES);
+  const readManagedState = () => {
+    const file = readOwnFileSync(statePath, ROUTING_FILE_POLICY);
+    return file.kind === 'ok' ? file.bytes : file.kind;
+  };
+  const bytes = requireManagedPort ? readManagedState() : await readFileBytes(statePath, MAX_PROXY_FILE_BYTES);
   if (bytes === 'absent') {
     return Ok({ version: 1, enabled: false, port: DEFAULT_PROXY_PORT,
       binPath: null, configPath: null, nodePath: null, cliPath: null, resolvedAt: null, devflowVersion: null });
@@ -105,6 +109,9 @@ export async function readProxyState(devflowDir: string): Promise<Result<ProxySt
     const data: unknown = JSON.parse(content);
     if (!isPlainObject(data)) return Err(PROXY_STATE_PARSE_ERROR);
 
+    if (requireManagedPort && (typeof data.port !== 'number' || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535)) {
+      return Err(PROXY_STATE_PARSE_ERROR);
+    }
     // Tolerant parse: provide safe defaults for missing/invalid fields.
     const { nodePath, cliPath } = data;
     const hasEntries = typeof nodePath === 'string' && ancestorDirs(nodePath) !== null &&
@@ -488,7 +495,8 @@ export async function writeRoutingConfigHot(
   const withFallbacks = fallbackPatch(withProviders, change.authFallbacks);
   if (withFallbacks === null) return Err('invalid-hot-change');
   const hints = change.hints === undefined ? null : memberObject(withFallbacks, 'hints');
-  const withHints = change.hints !== undefined && hints !== null && !Object.hasOwn(hints.values, 'notEnabled')
+  const withHints = change.hints !== undefined && hints !== null &&
+    (!Object.hasOwn(hints.values, 'notEnabled') || hints.values.notEnabled === OLD_HINT_NOT_ENABLED)
     ? patchObject(withFallbacks, new Map([['hints', patchObject(hints.source, new Map([
       ['notEnabled', JSON.stringify(change.hints.notEnabled)],
     ]))]])) : withFallbacks;
@@ -632,7 +640,7 @@ export async function applyExplicitBlockChange(
 /**
  * Top-level keys Devflow reads and writes for its default routing setup.
  *
- * @D-EFR-4 For the 0.14.0 FileConfigSchema, carry only the keys below and the
+ * @D-EFR-4 For the pinned relay's FileConfigSchema, carry only the keys below and the
  * existing authFallbacks and hints when required. Do not carry explicit subscription
  * routes or native Codex ingress. The anthropic and limits blocks accept partial values.
  */
@@ -666,8 +674,9 @@ const ROUTING_CONFIG_ALLOWED_TOP_KEYS = new Set<string>([
  *   limits.maxSseEventBytes       — valid in 0.3.0, moved to
  *     providers.codex.maxSseEventBytes in 0.4.0.
  *
- * Keys retired before the 0.2.0 baseline are deliberately absent: only keys reachable
- * in a config written by a previously pinned devflow version belong on this list.
+ * Include only keys reachable in a config written by a previously pinned devflow
+ * version. The top-level filter drops `reasoningCache` and `codex`, including
+ * `codex.models`. Check the full relay legacy-key table at each pin change.
  */
 const ROUTING_CONFIG_REJECTED_SUBKEYS: Readonly<Record<'anthropic' | 'limits', readonly string[]>> = {
   anthropic: ['streamIdleTimeoutMs'],

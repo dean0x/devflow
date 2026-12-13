@@ -42,7 +42,9 @@ import {
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
-import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
+import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps, type RelayProbe } from '../../core/relay-identity.js';
+import { proveOwnedRelay, readPidFile, realResolveListeningPid, relayStartRecord } from '../../core/relay-ownership.js';
+import { retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked } from '../../core/relay-upgrade.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -856,71 +858,7 @@ async function applyEnableSettingsPass(
   return writeProxySettings(settingsPath, settings.value);
 }
 
-// ─── PID-to-port identity binding ─────────────────────────────────────────────
-
-const LISTENER_PID_POLL_DEADLINE_MS = 2_000;
-
-/**
- * Resolve the PID of the process currently listening on the given TCP port.
- *
- * @D-EFR-5 PID-port identity gate: signal 0 proves a PID exists; a health
- *   check proves some process on the port is our relay. Neither alone proves
- *   the pid-file PID *is* the listening process. A recycled PID can fool both
- *   checks simultaneously. The fix: use lsof to resolve the listening PID
- *   directly and require it to equal the pid-file PID before any signal.
- *
- *   lsof is the canonical tool on darwin and is commonly available on linux.
- *   On unsupported platforms or when lsof is absent/restricted, returns null
- *   so the caller fails safe (identity-unconfirmed) rather than throwing.
- *
- * On darwin and linux: `lsof -nP -iTCP:<port> -sTCP:LISTEN -t`
- *   -n  no host-name resolution  -P  no port-name resolution
- *   -sTCP:LISTEN  only LISTEN-state sockets  -t  PIDs only
- *
- * Fixed argument array — port is validated as a safe integer
- *   by the caller before this function is invoked; it is never interpolated
- *   into a shell string.
- *
- * Returns null when:
- *   • Platform is not darwin or linux
- *   • lsof is not on PATH, fails, or gives no result by the poll deadline
- *   • Zero processes are listening on the port
- *   • More than one PID is returned (ambiguous — fail safe)
- *   • The single returned value is not a valid positive integer
- */
-async function realResolveListeningPid(port: number): Promise<number | null> {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') {
-    return null;
-  }
-  return new Promise<number | null>((resolve) => {
-    // SEC: fixed argument list — port is a validated integer (1-65535).
-    const proc = cpSpawn('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    let stdout: string | undefined = '';
-    proc.stdout.on('data', (chunk: Buffer) => {
-      if (stdout !== undefined) stdout = stdout.length + chunk.length <= 32 ? stdout + chunk.toString() : undefined;
-    });
-    // The deadline limits Devflow's wait for evidence, not the life of the probe.
-    const timer = setTimeout(() => {
-      proc.stdout.destroy();
-      proc.unref();
-      proc.removeListener('close', onClose);
-      resolve(null);
-    }, LISTENER_PID_POLL_DEADLINE_MS);
-    const finish = (pid: number | null): void => {
-      clearTimeout(timer);
-      resolve(pid);
-    };
-    const onClose = (code: number | null): void => {
-      const text = stdout?.trim() ?? '';
-      const pid = code === 0 && /^[1-9][0-9]{0,9}$/.test(text) ? Number(text) : 0;
-      finish(pid > 0 && pid <= 0x7fffffff ? pid : null);
-    };
-    proc.once('error', () => finish(null));
-    proc.once('close', onClose);
-  });
-}
+// ─── Shared status/disable helpers ───────────────────────────────────────────
 
 /**
  * Injectable dependencies for terminateRelay.
@@ -936,55 +874,12 @@ export interface TerminateRelayDeps {
   resolveListeningPid: (port: number) => Promise<number | null>;
 }
 
-// ─── Shared status/disable helpers ───────────────────────────────────────────
-
-/** Relay process state as observed by TCP probe + health check. */
+/** Relay process state from the TCP probe and health check. */
 type ProcessState = 'down' | 'running-ours' | 'port-squatted' | 'unreadable';
 
 /**
- * Read and parse the relay PID file. Returns null on ENOENT, parse failure, or
- * invalid value — callers treat null as "no pid available".
- */
-async function readPidFile(pidPath: string): Promise<number | null> {
-  try {
-    const pidStr = await fs.readFile(pidPath, 'utf-8');
-    const pid = parseInt(pidStr.trim(), 10);
-    return !isNaN(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Terminate the relay process recorded in the pid file, with identity confirmation.
- *
- * Protocol:
- *   1. Read the pid file — skip silently if absent.
- *   2. Check liveness (signal 0).
- *   3. Confirm identity — three signals, ALL must pass before signalling:
- *      a. TCP probe: port is accepting connections.
- *      b. Health check: the process on the port is our relay (`isOurRelayBody`).
- *      c. PID-port binding (D-EFR-5): lsof confirms the pid-file PID is the
- *         process listening on the port. If lsof is unavailable or ambiguous,
- *         fail safe — return 'identity-unconfirmed' without signalling.
- *   4. SIGTERM → poll for death every 250 ms for up to 2 s (8 checks).
- *   5. SIGKILL → poll for death every 250 ms for up to 2 s (8 checks).
- *   6. Remove the pid file when the process is gone.
- *   7. Best-effort rmdir of .proxy-spawn.lock when stale.
- *
- * applies D-EFR-5: signal 0 and health check are independent facts; lsof
- *   binds the pid-file PID to the port owner before any signal is sent.
- * All sub-operations are non-fatal; a kill failure never aborts disable.
- * Never process.exit() inside a finally-guarded scope (it would skip the finally).
- *
- * @param deps  Optional injectable dependencies (default: real lsof implementation).
- *              Provide a stub in tests to exercise every branch without a real binary.
- *
- * @returns 'killed'     — relay stopped successfully.
- *          'not-running' — pid file absent or process already dead.
- *          'identity-unconfirmed' — pid alive but identity not positively established
- *                                   (health or lsof mismatch); no signal sent.
- *          'kill-failed' — SIGTERM + SIGKILL sent but process still alive after grace.
+ * Stop the recorded relay on disable only, after the shared ownership proof.
+ * Remove the PID file after the process stops. Remove a stale spawn lock if possible.
  */
 export async function terminateRelay(
   pidPath: string,
@@ -992,23 +887,15 @@ export async function terminateRelay(
   port: number,
   deps: TerminateRelayDeps = { resolveListeningPid: realResolveListeningPid },
 ): Promise<'killed' | 'not-running' | 'identity-unconfirmed' | 'kill-failed'> {
-  // Step 1: read pid file
-  const pid = await readPidFile(pidPath);
-  if (pid === null) return 'not-running';
-
-  // Step 2: check liveness
-  try {
-    process.kill(pid, 0);
-  } catch {
-    // Process already dead
-    try { await fs.unlink(pidPath); } catch { /* best-effort */ }
+  const ownership = await proveOwnedRelay(pidPath, port, deps.resolveListeningPid);
+  if (!ownership.ok) {
+    if (ownership.error === 'identity-unconfirmed') return 'identity-unconfirmed';
+    if (ownership.error === 'dead-pid') {
+      try { await fs.unlink(pidPath); } catch { /* best-effort */ }
+    }
     return 'not-running';
   }
-
-  // Prove both the health identity and the PID that owns the listener.
-  if (!(await verifyRelayIdentity(port)).ok || await deps.resolveListeningPid(port) !== pid) {
-    return 'identity-unconfirmed';
-  }
+  const { pid } = ownership.value;
 
   // Bounded poll helper: check if PID is alive every 250 ms, up to maxChecks iterations.
   // Returns true when the process is gone within the polling window.
@@ -1042,14 +929,17 @@ export async function terminateRelay(
   return 'killed';
 }
 
-/**
- * Resolve relay process state from the existing TCP and health identity check.
- * Always probes — does not short-circuit when the feature is disabled.
- * This ensures `--status` surfaces the divergence case where the feature is
- * disabled but the relay process is still listening (the relay is not killed on
- * `--disable` for live-session continuity; it may outlive the disable operation).
- */
-function resolveProcessState(identity: Awaited<ReturnType<typeof verifyRelayIdentity>>): ProcessState {
+async function unownedRelayNotice(port: number, recordedPid: number, identity: RelayProbe): Promise<string | null> {
+  if (!identity.ok) return null;
+  const listenerPid = await realResolveListeningPid(port);
+  // Health can show a different relay, but only the socket lookup supplies the PID for display.
+  if ((listenerPid ?? identity.value.pid ?? recordedPid) === recordedPid) return null;
+  const pidLabel = listenerPid === null ? '' : ` (pid ${listenerPid})`;
+  return `A relay still answers on port ${port}${pidLabel}. Devflow did not start it.`;
+}
+
+/** Resolve process state from the TCP and health probe, even when routing is off. */
+function resolveProcessState(identity: RelayProbe): ProcessState {
   if (identity.ok) return 'running-ours';
   if (identity.error === 'absent') return 'down';
   return identity.error === 'foreign' ? 'port-squatted' : 'unreadable';
@@ -1166,6 +1056,7 @@ interface ProxyOptions {
   off?: boolean;
   auto?: boolean;
   ifStale?: boolean;
+  backgroundRefresh?: boolean;
   claudeConfigDir?: string;
   port?: string;
 }
@@ -1181,6 +1072,7 @@ export const proxyCommand = new Command('proxy')
   .option('--off', 'Turn the selected provider off')
   .option('--auto', 'Use the default mode for the selected provider')
   .addOption(new Option('--if-stale').hideHelp())
+  .addOption(new Option('--background-refresh').hideHelp())
   .addOption(new Option('--claude-config-dir <dir>').hideHelp())
   .option('--port <n>', 'Port for the local relay (default: remembered or 4141)')
   .action(async (options: ProxyOptions) => {
@@ -1188,7 +1080,7 @@ export const proxyCommand = new Command('proxy')
     if (options.provider !== undefined) {
       const id = options.provider;
       if (!isRoutingProviderId(id) || id === 'together' || modes.length > 1 || options.enable ||
-          options.disable || options.status || options.refreshState || options.ifStale ||
+          options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh ||
           options.claudeConfigDir !== undefined || options.port !== undefined) {
         p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
         process.exitCode = 1;
@@ -1202,7 +1094,7 @@ export const proxyCommand = new Command('proxy')
       process.exitCode = 1;
       return;
     }
-    if ((options.ifStale && !options.refreshState) ||
+    if (((options.ifStale || options.backgroundRefresh) && !options.refreshState) ||
         (options.claudeConfigDir !== undefined && (!options.refreshState || !path.isAbsolute(options.claudeConfigDir))) ||
         (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
       p.log.error('Use --refresh-state on its own or with --if-stale.');
@@ -1213,7 +1105,9 @@ export const proxyCommand = new Command('proxy')
       const result = await refreshProviderState(getDevFlowDirectory(), {
         ifStale: options.ifStale,
         claudeDir: options.claudeConfigDir ?? getClaudeDirectory(),
+        ...(options.backgroundRefresh ? { beforeRefresh: runRelayUpgradeLocked } : {}),
       });
+      if (options.backgroundRefresh) return;
       if (result === 'disabled') p.log.info('External model routing is off.');
       else if (!options.ifStale && result === 'ok') p.log.info('Provider sign-in states are current.');
       else if (!options.ifStale && result === 'pending') p.log.info('Provider check: pending.');
@@ -1283,29 +1177,25 @@ async function runStatus(): Promise<void> {
   const identity = await verifyRelayIdentity(port);
   const processState = resolveProcessState(identity);
 
-  // Divergence: feature is disabled but the relay is still responding.
-  // This is the expected state immediately after `--disable` — the relay
-  // keeps serving any live Claude Code sessions whose env captured the URL.
-  if (!stateEnabled && processState === 'running-ours') {
-    p.log.warn(
-      `Relay is still running on port ${port} even though external model routing is disabled. ` +
-      `Live Claude Code sessions whose env captured the relay URL continue routing through it. ` +
-      `Run ${color.cyan('devflow proxy --disable')} again to stop the relay, ` +
-      `or restart Claude Code to clear the routed session.`,
-    );
-  }
   const pidFromFile = await readPidFile(pidPath);
-  let pidAlive = false;
-  if (pidFromFile !== null) {
-    try { process.kill(pidFromFile, 0); pidAlive = true; } catch { /* dead */ }
-  }
-  const processLine = formatProcessLine(processState, pidAlive, pidFromFile, port);
-  if (processLine !== null) {
-    if (processLine.level === 'warn') {
-      p.log.warn(processLine.msg);
-    } else {
-      p.log.info(processLine.msg);
+  const unownedNotice = pidFromFile === null ? null : await unownedRelayNotice(port, pidFromFile, identity);
+  if (unownedNotice !== null) {
+    p.log.warn(`Process: ${unownedNotice}`);
+  } else {
+    if (!stateEnabled && processState === 'running-ours') {
+      p.log.warn(
+        `Relay is still running on port ${port} even though external model routing is disabled. ` +
+        `Live Claude Code sessions whose env captured the relay URL continue routing through it. ` +
+        `Run ${color.cyan('devflow proxy --disable')} again to stop the relay, ` +
+        `or restart Claude Code to clear the routed session.`,
+      );
     }
+    let pidAlive = false;
+    if (pidFromFile !== null) {
+      try { process.kill(pidFromFile, 0); pidAlive = true; } catch { /* dead */ }
+    }
+    const processLine = formatProcessLine(processState, pidAlive, pidFromFile, port);
+    if (processLine !== null) p.log[processLine.level](processLine.msg);
   }
 
   // Env state
@@ -1325,10 +1215,16 @@ async function runStatus(): Promise<void> {
     trafficOn: isTrafficOn(record, env),
   })) p.log.warn(line);
 
-  // Agent mapping count
+  // Cache-only: status never runs discovery or a sign-in check.
+  const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
+  const view = await readProviderView(devflowDir);
+  const modelAuthorized = (model: string): boolean => {
+    const provider = providerOfName(catalog, model);
+    return provider !== null && view.authorized.has(provider);
+  };
   const mappingResult = await readAgentMapping(devflowDir);
   if (mappingResult.ok) {
-    const count = countExternalMappedAgents(mappingResult.value);
+    const count = countExternalMappedAgents(mappingResult.value, modelAuthorized);
     if (count > 0) {
       p.log.info(`External-mapped agents: ${color.cyan(String(count))}`);
     } else {
@@ -1336,25 +1232,24 @@ async function runStatus(): Promise<void> {
     }
   }
 
-  // External models registry (cache-only, zero spawns — avoids multi-second silent pause in --status)
-  const cacheDir = modelCacheDir(devflowDir); // authoritative path from cache.ts
-  const catalog = getExternalModelsCached(cacheDir);
-  const view = await readProviderView(devflowDir);
-  const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value)).filter(entry => entry.fallback !== undefined).length : 0;
+  const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value))
+    .filter(entry => entry.fallback !== undefined && entry.fallback.every(modelAuthorized)).length : 0;
   const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
-  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health), view.ruleRepairRejected);
-  if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
+  reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health, view.authorized), view.ruleRepairRejected);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
-  const enabled = new Set<RoutingProviderId>();
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     const row = view.providers[id];
-    const on = row.active && row.mode !== 'off';
-    if (on) enabled.add(id);
-    p.log.info(`${ROUTING_PROVIDERS[id].label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}`);
+    const { activation, label } = ROUTING_PROVIDERS[id];
+    let provisioned = view.configured.has(id) ? 'yes' : 'no';
+    if (activation === 'always') provisioned = 'not required';
+    const authorized = view.authorized.has(id);
+    const on = row.active && authorized;
+    p.log.info(`${label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(row)}`);
   }
-  const setupLines = providerSetupLines(enabled, view.providers);
+  const setupLines = providerSetupLines(view.configured, view.providers);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
+  if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
 
   // Log path
   p.log.info(`Proxy log: ${color.dim(logPath)}`);
@@ -1382,18 +1277,21 @@ function reportFallbackStatus(agents: number, rules: ReturnType<typeof describeR
   }
   if (rules.mainSession.length > 0) p.log.info(`Main-session routing rules: ${rules.mainSession.join(', ')}.`);
   if (rules.managed > 0) p.log.info(`Devflow fallback rules: ${rules.state}.`);
-  if (repairRejected && rules.managed + rules.user > 0) {
+  if (repairRejected && rules.hasRules) {
     p.log.warn('The last check rejected the config with Devflow rules retired. Check your routing settings.');
   }
   for (const warning of rules.warnings) p.log.warn(warning);
 }
 
 function formatProviderMode(row: ProviderViewRow): string {
-  const mode = `mode ${row.mode} (${row.source})`;
-  if (row.evidence.ageMs === null) return `${mode}, sign-in status unavailable`;
+  return `mode ${row.mode} (${row.source})`;
+}
+
+function formatProviderSignIn(row: ProviderViewRow): string {
+  if (row.evidence.ageMs === null) return 'sign-in status unavailable';
   const age = Math.floor(row.evidence.ageMs / 1000);
   const state = row.evidence.state.replace('_', ' ');
-  return `${mode}, ${state} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
+  return `${state} (${age}s ago${row.evidence.kind === 'nodata' ? ', stale' : ''})`;
 }
 
 // ─── Provider overrides ───────────────────────────────────────────────────────
@@ -1413,7 +1311,8 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
   const { label } = ROUTING_PROVIDERS[id];
   if (mode === undefined) {
     const view = await readProviderView(devflowDir);
-    p.log.info(`${label}: ${formatProviderMode(view.providers[id])}`);
+    const row = view.providers[id];
+    p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(row)}`);
     return;
   }
   if (mode !== 'off' && !(await checkEnableCodeMode(claudeDir, devflowDir))) return;
@@ -1444,8 +1343,10 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     // D-FALLBACK-PROVIDER-OFF: Codex has no block, but its named fallbacks still need retirement.
     const removed = offBase === undefined ? 'unchanged' : await removeProviderBlock(handle, id, undefined, offBase);
     let effects: ProviderRefreshEffects | undefined;
+    let restartRequired = false;
     const refreshed = await refreshLocked(handle, {
-      claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined,
+      claudeDir, context: 'explicit', explicitOff: mode === 'off' ? id : undefined, explicitOn: mode === 'on',
+      onRestartRequired: () => { restartRequired = mode === 'on'; },
       stageChange: block === undefined ? undefined : (lock, change, base) => change.addBlocks.includes(block)
         ? applyExplicitBlockChange(lock, { add: block }, base, change) : writeRoutingConfigHot(lock, change, base),
       onEffects: result => { effects = result; },
@@ -1454,7 +1355,8 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (refreshed === 'unknown') p.log.warn(DOCTOR_UNKNOWN_MESSAGE);
     if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
     reportLocalFallback(effects?.fellBack ?? 0);
-    await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? []);
+    await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? [],
+      restartRequired);
   });
 }
 
@@ -1477,20 +1379,20 @@ function reportLocalFallback(count: number): void {
   p.log.info(`Local fallback: ${count} ${count === 1 ? 'agent' : 'agents'} changed to the default model.`);
 }
 
-function relayStartRecord(pid: number, configPath: string): string {
-  return `${pid}\n${JSON.stringify(configPath)}\n`;
-}
-
 /** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
 async function reportBlockEffects(
-  devflowDir: string, port: number, removed: readonly OptInProviderId[], added: readonly OptInProviderId[],
+  devflowDir: string, port: number, removed: readonly OptInProviderId[], added: readonly OptInProviderId[], restartRequired = false,
 ): Promise<void> {
   for (const id of removed) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block removal.`);
   for (const id of added) p.log.info(`${ROUTING_PROVIDERS[id].label}: saved routing block addition.`);
+  if (restartRequired) {
+    p.log.warn(OLD_RELAY_NOTICE);
+    return;
+  }
   if (removed.length + added.length === 0) return;
 
   const listener = await verifyRelayIdentity(port);
-  if (listener.ok && listener.value.relayClass === 'old') {
+  if (listener.ok && (listener.value.relayClass === 'old' || listener.value.relayClass === 'identity')) {
     p.log.warn(OLD_RELAY_NOTICE);
     return;
   }
@@ -1613,7 +1515,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     process.exitCode = 1;
     return;
   }
-  const { binPath, npxWarning, adopted } = preflightResult.value;
+  const { binPath, npxWarning, adopted, version: installedVersion } = preflightResult.value;
 
   const override = readOverride(devflowDir);
   const removed: OptInProviderId[] = [];
@@ -1709,7 +1611,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   const checkRouting = async (initial: Awaited<ReturnType<typeof verifyRelayIdentity>>): Promise<EnableDoctorCheck> => {
     const check = (input: string) => runDoctorJson(handle, { binPath, configPath: input, devflowDir });
     const doctor = await check(configPath);
-    if (doctor.ok || doctor.error !== 'config-error') return doctor;
+    if (doctor.ok || doctor.error !== 'config-error' || (initial.ok && initial.value.relayClass !== 'capable')) return doctor;
 
     /** D-FALLBACK-ENABLE-HEAL: Repair only devflow rules. The candidate gets one check under this lock. */
     const repair = await repairOwnedRouting(handle, {
@@ -1787,10 +1689,9 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
 
   // A detached launch can report an existing listener. Only a direct child proves its launch config.
-  if (spawnedPid !== undefined && handle.stillHeld()) {
+  const savedPid = spawnedPid !== undefined && handle.stillHeld() &&
     await writeFileAtomicExclusive(pidPath, relayStartRecord(spawnedPid, configPath), { exactMode: 0o600 }, handle.stillHeld)
       .catch(() => false);
-  }
 
   s.message('Updating settings...');
 
@@ -1804,6 +1705,10 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     return;
   }
 
+  if (savedPid && spawnedPid !== undefined) {
+    await retireRelayUpgradeAfterEnableLocked(handle, port, installedVersion, spawnedPid);
+  }
+
   // Step 8: Sync manifest
   if (!handle.stillHeld()) {
     s.stop('');
@@ -1815,8 +1720,10 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   // Step 9: Let the locked pass warm the catalogs it needs.
   s.message('Updating routing models...');
   let effects: ProviderRefreshEffects | undefined;
+  let restartRequired = false;
   const refreshed = await refreshLocked(handle, {
     claudeDir, doctorBase, doctorResult: verifyResult.value, routingRepaired, context: 'explicit',
+    onRestartRequired: () => { restartRequired = true; },
     warmExternalCatalog: true, onEffects: result => { effects = result; },
   });
   if (refreshed === 'failed') p.log.warn('Cannot update the provider sign-in states.');
@@ -1827,10 +1734,8 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     s.stop(color.green('External model routing enabled'));
   }
   const added = effects?.added ?? [];
-  if (removed.length + added.length > 0) {
-    reportLocalFallback(effects?.fellBack ?? 0);
-    await reportBlockEffects(devflowDir, port, removed, added);
-  }
+  if (removed.length + added.length > 0) reportLocalFallback(effects?.fellBack ?? 0);
+  await reportBlockEffects(devflowDir, port, removed, added, restartRequired);
   if (effects?.agentApplyFailed) return;
 
   // D-P4-1: applies-on-restart — env var takes effect only for new sessions
@@ -1944,10 +1849,28 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
     p.log.success('External model routing disabled');
   }
 
-  // Step 5: Terminate the relay process.
-  // Identity is confirmed via TCP + health before signalling — a recycled PID
-  // must never be killed. All sub-operations are non-fatal.
-  const spawnLockPath = path.join(devflowDir, '.proxy-spawn.lock');
+  // Step 5: Stop only a relay that Devflow can prove it started.
+  await reportRelayStop(pidPath, path.join(devflowDir, '.proxy-spawn.lock'), managedPort);
+
+  // Existing sessions keep the relay URL that they read at start.
+  p.log.warn(
+    'Already-running Claude Code sessions remain routed through the relay until they are restarted. ' +
+    'Restart Claude Code to fully stop routing in those sessions.',
+  );
+}
+
+async function reportRelayStop(pidPath: string, spawnLockPath: string, managedPort: number): Promise<void> {
+  const recordedPid = await readPidFile(pidPath);
+  if (recordedPid !== null) {
+    const identity = await verifyRelayIdentity(managedPort);
+    const unownedNotice = await unownedRelayNotice(managedPort, recordedPid, identity);
+    if (unownedNotice !== null) {
+      // Keep the record for status. Do not signal either process on this path.
+      p.log.warn(`${unownedNotice} Devflow left it running.`);
+      return;
+    }
+  }
+
   const terminateResult = await terminateRelay(pidPath, spawnLockPath, managedPort);
   switch (terminateResult) {
     case 'killed':
@@ -1970,13 +1893,4 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
       );
       break;
   }
-
-  // Always-print warning: already-running Claude Code sessions captured
-  // ANTHROPIC_BASE_URL in their process env before the disable. The env var
-  // is now stripped from settings.json so NEW sessions will not route, but
-  // any session that was open during enable continues routing until restarted.
-  p.log.warn(
-    'Already-running Claude Code sessions remain routed through the relay until they are restarted. ' +
-    'Restart Claude Code to fully stop routing in those sessions.',
-  );
 }

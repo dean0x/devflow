@@ -42,6 +42,7 @@ import {
 } from '../src/core/agent-models.js';
 import { writeCache } from '../src/core/cache.js';
 import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
+import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
 import * as identity from '../src/core/relay-identity.js';
@@ -50,6 +51,8 @@ import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
+import { writeProviderState } from '../src/core/provider-state-file.js';
+import * as upgrade from '../src/core/relay-upgrade.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
@@ -95,6 +98,37 @@ it.each([true, false])('disable removes the snapshot and preserves only a live d
   }
 });
 
+it('runs handover before a stale-only background refresh, never from a manual refresh', async () => {
+  const home = await fsAsync.realpath(await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+  assertTempHome(home);
+  const dir = path.join(home, '.devflow');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  const exitCode = process.exitCode;
+  const handover = vi.spyOn(upgrade, 'runRelayUpgradeLocked').mockResolvedValue('done');
+  const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+  try {
+    await fsAsync.mkdir(dir, { mode: 0o700 });
+    await fsAsync.writeFile(path.join(dir, 'proxy.json'), '{"enabled":true,"port":49123}');
+    await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, {
+      schema: 1, checkStatus: 'ok', resultAt: Date.now(), pendingSince: null, providers: [],
+    }));
+    proxyCommand.setOptionValue('disable', undefined);
+    await proxyCommand.parseAsync(['--refresh-state', '--if-stale'], { from: 'user' });
+    expect(handover).not.toHaveBeenCalled();
+    await proxyCommand.parseAsync(['--refresh-state', '--if-stale', '--background-refresh'], { from: 'user' });
+    expect(handover).toHaveBeenCalledOnce();
+    expect(info).not.toHaveBeenCalled();
+  } finally {
+    for (const flag of ['refreshState', 'ifStale', 'backgroundRefresh']) proxyCommand.setOptionValue(flag, undefined);
+    process.exitCode = exitCode;
+    info.mockRestore();
+    handover.mockRestore();
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  }
+});
+
 vi.mock('child_process', async importOriginal => {
   const real = await importOriginal<typeof import('child_process')>();
   return { ...real, spawn: vi.fn(real.spawn) };
@@ -122,7 +156,7 @@ describe('proxy status fallback rules', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
     for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(p.log, level).mockImplementation(() => {});
     vi.mocked(cpSpawn).mockClear().mockImplementation(() => { throw new Error('Status must not start a child process'); });
-    payload = { name: 'subswitch', version: '0.14.0', nonce: 'a'.repeat(32) };
+    payload = { name: 'subswitch', version: '0.15.0', pid: 1, nonce: 'a'.repeat(32) };
     healthGet.mockReset().mockImplementation(async () => ({ ok: true, value: JSON.stringify(payload) }));
     vi.spyOn(identity, 'verifyRelayIdentity').mockImplementation(port => verify(port, { probeTcp: async () => 'connected', httpGet: healthGet }));
     await fsAsync.mkdir(path.join(home, '.devflow'));
@@ -139,26 +173,39 @@ describe('proxy status fallback rules', () => {
   });
 
   it.each([
-    ['live', { version: '0.14.0', modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel, fallbacks: 1 }] }],
-    ['awaiting reload', { version: '0.14.0' }],
-    ['awaiting reload', { version: '0.14.0', modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel: 'claude-opus-4-6', fallbacks: 1 }] }],
-    ['awaiting reload', { version: '0.14.0', modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel, fallbacks: 1 },
+    ['live', { modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel, fallbacks: 1 }] }],
+    ['awaiting reload', {}],
+    ['awaiting reload', { modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel: 'claude-opus-4-6', fallbacks: 1 }] }],
+    ['awaiting reload', { modelRedirects: [{ source, kind: 'primary', enabled: true, claudeModel, fallbacks: 1 },
       { source: 'devflow-removed', kind: 'primary', enabled: true, claudeModel, fallbacks: 1 }] }],
-    ['not confirmed', { version: '0.14.0', modelRedirects: {} }],
+    ['not confirmed', { modelRedirects: {} }],
+    ['not confirmed', { version: '0.14.0' }],
     ['not confirmed', { version: '0.12.0' }],
-    ['not confirmed', { version: '0.14.0', name: 'other' }],
+    ['not confirmed', { name: 'other' }],
   ] as const)('reports %s from the existing listener check (%j)', async (state, health) => {
     payload = { ...payload, ...health };
     const dir = path.join(home, '.devflow');
     await fsAsync.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
-      explore: { fallback: ['sol'] }, plan: { fallback: ['sol'] },
+      explore: { fallback: ['sol'] }, plan: { fallback: ['k-test'] }, code: { model: 'sol' }, debug: { model: 'k-test' },
     } }), { mode: 0o600 });
-    await routing({ modelRedirects: { [source]: managed, 'devflow-retired': { ...managed, enabled: false },
-      opus: { target: 'codex:sol' }, 'user-plan': managed } });
+    await fsAsync.writeFile(path.join(dir, PROVIDER_STATE_FILE), JSON.stringify({
+      schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+      providers: ['codex', 'kimi'].map(id => ({ id, state: id === 'codex' ? 'signed_in' : 'signed_out', active: true, expiresAt: null, renewable: false })),
+    }), { mode: 0o600 });
+    vi.spyOn(discovery, 'getExternalModelsCached').mockReturnValue({ known: true, source: 'cache',
+      models: [{ provider: 'codex', id: 'sol', aliases: [] }, { provider: 'kimi', id: 'k-test', aliases: [] }],
+      aliasToId: new Map([['sol', 'sol'], ['k-test', 'k-test']]), selectableNames: ['sol', 'k-test'], cursorPool: [],
+    });
+    await routing({ providers: { kimi: {} }, modelRedirects: { [source]: managed,
+      'devflow-retired': { ...managed, enabled: false },
+      opus: { target: 'codex:sol' }, 'user-plan': managed, 'user-kimi': { ...managed, fallbacks: [{ target: 'kimi:k-test' }] } } });
     const files = await fsAsync.readdir(dir);
     const before = await Promise.all(files.map(file => fsAsync.readFile(path.join(dir, file))));
     await proxyCommand.parseAsync(['--status'], { from: 'user' });
-    expect(lines()).toContain('Fallbacks: 2 agents, 2 Devflow rules, 2 user rules.');
+    expect(lines()).toContain(`External-mapped agents: ${color.cyan('1')}`);
+    expect(lines()).toContainEqual(expect.stringContaining('Kimi: routing off, mode auto (default), provisioned yes, authorized no, signed out'));
+    expect(lines()).toContainEqual(expect.stringContaining('Codex: routing on, mode auto (default), provisioned not required, authorized yes, signed in'));
+    expect(lines()).toContain('Fallbacks: 1 agent, 1 Devflow rule, 2 user rules.');
     expect(lines()).toContain('Main-session routing rules: opus.');
     expect(lines()).toContain(`Devflow fallback rules: ${state}.`);
     expect(lines().join('\n')).not.toMatch(/subswitch|restart|paid|workspace/i);
@@ -894,7 +941,7 @@ describe('runProxyPreflight', () => {
 describe('verifyRelayIdentity', () => {
   const port = 49_202;
   const nonce = '0a'.repeat(16);
-  const health = { name: 'subswitch', version: '0.14.0', nonce };
+  const health = { name: 'subswitch', version: '0.15.0', pid: 1, nonce };
 
   it.each(['absent', 'unreadable'] as const)('keeps the %s listener class without an HTTP request', async (status) => {
     const httpGet = vi.fn();
@@ -903,12 +950,15 @@ describe('verifyRelayIdentity', () => {
     expect(httpGet).not.toHaveBeenCalled();
   });
 
-  it.each([[null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'], ['0.14.0', 'capable']] as const)(
-    'classifies health version %s as %s without a top-level nonce when no budget is given', async (version, relayClass) => {
+  it.each([
+    [null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'],
+    ['0.14.0', 'identity'], ['0.15.0', 'capable'],
+  ] as const)(
+    'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };
       expect(await verifyRelayIdentity(port, {
         probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify(payload) }),
-      })).toStrictEqual({ ok: true, value: { version, relayClass, health: payload } });
+      })).toStrictEqual({ ok: true, value: { version, relayClass, pid: health.pid, nonce, health: payload } });
     },
   );
 
@@ -925,7 +975,7 @@ describe('verifyRelayIdentity', () => {
       const payload = { name: health.name, version: health.version, ...nonceField };
       expect(await verifyRelayIdentity(port, {
         probeTcp: async () => 'connected', httpGet: async () => ({ ok: true, value: JSON.stringify(payload) }),
-      }, 10)).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', health: payload } });
+      }, 10)).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'unreadable', health: payload } });
     });
 
     it('exposes a valid nonce when the probe leaves time for the health request', async () => {
@@ -934,7 +984,7 @@ describe('verifyRelayIdentity', () => {
         probeTcp: async () => { vi.advanceTimersByTime(3); return 'connected'; },
         httpGet,
       }, 10);
-      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', health, nonce } });
+      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', pid: health.pid, health, nonce } });
       expect(httpGet).toHaveBeenCalledExactlyOnceWith(expect.any(String), 7);
     });
 
@@ -1230,7 +1280,7 @@ describe('T7 / AC-F8: disable full post-state — whole-end-state assertion', ()
     {
       name: 'cache-hit',
       setupCache: async (cacheDir) => {
-        await fsAsync.mkdir(cacheDir, { recursive: true });
+        await fsAsync.mkdir(cacheDir, { recursive: true, mode: 0o700 });
         const stub = JSON.stringify({
           schemaVersion: 1, kind: 'models',
           providers: [{ id: 'codex', routing: 'direct' }],
@@ -1242,7 +1292,7 @@ describe('T7 / AC-F8: disable full post-state — whole-end-state assertion', ()
     {
       name: 'cache-miss',
       setupCache: async (cacheDir) => {
-        await fsAsync.mkdir(cacheDir, { recursive: true }); // dir exists, empty
+        await fsAsync.mkdir(cacheDir, { recursive: true, mode: 0o700 }); // dir exists, empty
       },
     },
     {

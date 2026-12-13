@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **External model routing** ([#846](https://github.com/dean0x/devflow/issues/846)). Sign in and turn on the proxy. In auto mode, Devflow adds missing provider blocks after a check confirms sign-in. New routes need a fresh sign-in result and a supported relay. A sign-in change leaves installed routes in place. Proxy status shows provision and authorization separately. After an upgrade, Devflow shows the manual restart command if the relay needs it. Devflow clears a failed restart notice after it verifies recovery. See [Devflow Proxy](docs/reference/proxy.md).
+- **Routing relay pin: 0.15.0.** The relay can hand over the port and let open requests finish. It refuses paid-only Cursor models unless you opt in.
+
 ---
 
 ## [3.25.0] - 2026-12-11

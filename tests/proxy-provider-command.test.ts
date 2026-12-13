@@ -10,6 +10,7 @@ import * as atomic from '../src/core/fs-atomic.js';
 import * as models from '../src/core/model-discovery.js';
 import * as proxy from '../src/core/proxy-state.js';
 import * as identity from '../src/core/relay-identity.js';
+import { readProviderState } from '../src/core/provider-state-file.js';
 
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn() }));
 const { bindPid } = vi.hoisted(() => ({ bindPid: vi.fn<() => { stdout: string; code: number }>() }));
@@ -65,7 +66,7 @@ beforeEach(() => {
   vi.stubEnv('HOME', home);
   vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, '.claude'));
   seed('.claude/settings.json', {});
-  seed('.devflow/proxy.json', { enabled: true, port });
+  seed('.devflow/proxy.json', { enabled: true, port, binPath: '/fixture/relay.js' });
   vi.spyOn(proxy, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture/relay.js', npxWarning: false } });
   vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error: 'absent' });
   vi.spyOn(doctor, 'runDoctorJson').mockResolvedValue(availableDoctor({ codex: 'signed_in', kimi: 'signed_in' }));
@@ -311,9 +312,55 @@ describe('explicit provider effects', () => {
     else expect(json(routing)).toMatchObject({ providers: { kimi: {} } });
   });
 
+  it.each(['busy', 'deadline'] as const)('shows the restart line for provider on even when the check returns %s', async error => {
+    seed(routing, { port });
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue({ ok: false, error });
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.13.0', relayClass: 'old' } });
+    await run('cursor', '--on');
+    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
+    expect(json(routing)).toEqual({ port });
+    expect(output().match(/Restart external model routing:/g)).toHaveLength(1);
+  });
+
+  it.each([
+    ['absent', `{ "port": ${port} }\n`],
+    ['existing', `{ "port": ${port}, "providers": { "cursor": { "allowPaidModels": true } } }\n`],
+  ] as const)('saves Cursor on without hot changes or promotion on a 0.14 listener (%s block)', async (_name, base) => {
+    seed(routing, base);
+    pin('cursor:fixture');
+    const installed = '---\nname: Explore\nmodel: sonnet\n---\n';
+    seed(agent, installed);
+    seed(snapshot, { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, relayCapable: true,
+      providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: true }] });
+    expect(readProviderState(join(home, '.devflow'))).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
+
+    await run('cursor', '--on');
+
+    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
+    expect(bytes(routing)).toBe(base);
+    expect(doctor.runDoctorJson).toHaveBeenCalledOnce();
+    expect(bytes(agent)).toBe(installed);
+    expect(output().match(/^Restart external model routing: devflow proxy --disable, then devflow proxy --enable\.$/gm) ?? []).toHaveLength(1);
+  });
+
+  it('adds an empty Cursor block when provider on sees a capable relay', async () => {
+    seed(routing, { port });
+    pin('cursor:fixture');
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+
+    await run('cursor', '--on');
+
+    expect(json(routing)).toHaveProperty('providers.cursor', {});
+  });
+
   it('applies Gemini on without consent and clears only Gemini on auto', async () => {
     vi.mocked(p.confirm).mockClear().mockRejectedValue(new Error('unexpected question'));
-    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ gemini: 'not_checked' }));
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ gemini: 'signed_in' }));
     seed(override, { version: 1, providers: { cursor: 'off' } });
     seed(routing, { providers: {} });
     await run('gemini', '--on');
