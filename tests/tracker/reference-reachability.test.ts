@@ -174,6 +174,18 @@ const PER_COMMIT_FANOUT_SAMPLE =
   'merged PRs that include that commit and collect their `closingIssuesReferences` via `gh api`; ' +
   'merge with the commit-message set.';
 
+describe('gather-commit-list runs without a tracker', () => {
+  it('keeps the tag fallback, commit bound and status in one code-host reference', () => {
+    const { content } = extractOpSectionFromCorpus(gitOperationReferenceCorpus(), 'gather-commit-list', { mode: 'sole' });
+    expect(content).toMatch(/^1\. Find last tag:.*git describe.*initial commit/m);
+    expect(content).toMatch(/^1a\. .*release-trace\.cjs" last-tag.*keep step 1's tag.*INDETERMINATE/m);
+    expect(content).toMatch(/^2\. Collect commit list:.*≤100 entries.*more commits/m);
+    expect(content).toMatch(/^COMMIT_LIST:.*\n### Status:/m);
+    expect(content).toContain('**Degradation (D4):**');
+    expect(content).not.toMatch(/_contract\.md|conventions\.md|\bgh\b|SHIPPED_ISSUES|TRACE_MAP/);
+  });
+});
+
 describe('gather-release-evidence: batch-first, never one call per commit [DR-17]', () => {
   const RELEASE_EVIDENCE = path.join(REFS_DIR, 'tracker', 'github', 'gather-release-evidence.md');
 

@@ -247,6 +247,20 @@ Update tech debt backlog from `{REVIEW_DIR}/resolution-summary.md`:
 ```
 @end
 
+@define gather_commit_list_contract():
+Return the commits since the last release tag.
+
+**Input:** `WORKTREE_PATH` (optional)
+
+**Degradation (D4):** If Git cannot list the commits, report `TRACEABILITY: DEGRADED (commit list unavailable)`.
+
+**Output:**
+```markdown
+COMMIT_LIST: {commit list, or (unavailable)}
+### Status: OK | INDETERMINATE (last release tag unresolved) | DEGRADED (commit list unavailable)
+```
+@end
+
 @define create_release_contract():
 Create a tagged GitHub release.
 
@@ -400,6 +414,7 @@ Create or enrich a tracker issue using the D3 issue template.
 @export fetch_issues_batch_contract
 @export manage_debt_contract
 @export create_release_contract
+@export gather_commit_list_contract
 @export gather_release_evidence_contract
 @export learn_conventions_contract
 @export backlink_shipped_issues_contract

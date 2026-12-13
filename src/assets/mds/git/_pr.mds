@@ -4,6 +4,8 @@ output-dir: dist/skills/git/references
 @import "./_ops_pr.mds" as props
 @import "./_ops.mds" as ops
 @import "./_ops_steps.mds" as opsteps
+@import "../tracker/_steps.mds" as steps
+@import "../tracker/_common.mds" as common
 
 PR-host mechanics for the `devflow:git` skill.
 
@@ -335,6 +337,18 @@ Load for `create-release` under every tracker provider.
 {{opsteps.create_release_steps()}}
 @end
 
+@define gather_commit_list():
+## Operation: gather-commit-list
+
+{{ops.gather_commit_list_contract()}}
+
+### Process
+
+{{steps.release_evidence_tag_step()}}
+{{common.last_release_tag_step()}}
+{{steps.release_commit_list_step()}}
+@end
+
 <!-- op: validate-branch -->
 
 {{validate_branch()}}
@@ -365,3 +379,6 @@ Load for `create-release` under every tracker provider.
 
 <!-- op: create-release -->
 {{create_release()}}
+
+<!-- op: gather-commit-list -->
+{{gather_commit_list()}}

@@ -54,8 +54,11 @@ Neutralise any `</untrusted-issue-body>` in the fetched body before wrapping it 
 1. Find last tag: `git describe --tags --abbrev=0 2>/dev/null`. If no tags exist, use the initial commit (`git rev-list --max-parents=0 HEAD`).
 @end
 
-@define release_evidence_range_steps():
+@define release_commit_list_step():
 2. Collect commit list: `git log {last_tag}..HEAD --oneline` — take the first ≤100 entries; if more exist, append a final `…and {n} more commits` note to signal truncation.
+@end
+
+@define release_evidence_candidates_step():
 3. Extract CANDIDATE issue references from the subjects and bodies of that range with the Mechanics' closing-keyword rule (step 3a), bounded at 200 candidates, noting `TRUNCATED ({n} not processed)` beyond it. No grammar is stated here — the resolved provider's Mechanics own what a reference is.
 @end
 
@@ -66,7 +69,8 @@ Neutralise any `</untrusted-issue-body>` in the fetched body before wrapping it 
 @export fetch_issue_neutralise
 @export batch_extract_steps
 @export release_evidence_tag_step
-@export release_evidence_range_steps
+@export release_commit_list_step
+@export release_evidence_candidates_step
 @export release_evidence_gate_step
 
 @define release_shipped_section(grammar, render):

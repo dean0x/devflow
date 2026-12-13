@@ -3277,6 +3277,7 @@ export const GIT_OPERATION_ROSTER: readonly string[] = [
   'post-review-summary',
   'check-ci-status',
   'create-release',
+  'gather-commit-list',
   'learn-conventions',
   'fetch-review-threads',
   'resolve-review-threads',
@@ -3324,7 +3325,7 @@ describe('git agent: the operation roster is unchanged (registry Guard 6)', () =
 
   it('the roster check is non-vacuous, and the collector sees a seeded change', () => {
     // 20 to 12: Track owns all eight tracker operations.
-    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(12);
+    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(13);
     const seeded = '## Operations\n\n| Operation | Purpose |\n|---|---|\n| `setup-task` | a |\n| `renamed-op` | b |\n\n## Output\n\n| `later-op` | c |\n';
     expect(collectOperationNames(seeded)).toEqual(['setup-task', 'renamed-op']);
   });

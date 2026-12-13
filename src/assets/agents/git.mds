@@ -22,10 +22,8 @@ omitClaudeMd: true
 
 ## Input
 
-- **OPERATION**: Which task to perform
-- **Operation-specific parameters**: See the operation's `**Input:**` in its reference
-
-**Worktree Support**: If `WORKTREE_PATH` is provided, follow the `devflow:worktree-support` skill. If omitted, use cwd.
+- **OPERATION**: Select the reference below. Its `**Input:**` lists the parameters.
+- **WORKTREE_PATH**: Follow `devflow:worktree-support`. Default: cwd.
 
 {{safety.degradation("`resolve-review-threads`")}}
 
@@ -51,6 +49,7 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 <!-- compliance:end -->
 | `ensure-pr-ready` | `references/pr/ensure-pr-ready.md` |
 | `create-release` | `references/pr/create-release.md` |
+| `gather-commit-list` | `references/pr/gather-commit-list.md` |
 | `learn-conventions` | `references/learn-conventions.md` |
 | `setup-task` | `references/setup-task.md` |
 
@@ -68,6 +67,7 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 <!-- compliance:end -->
 | `check-ci-status` | Check the CI status of a branch |
 | `create-release` | Create GitHub release with version tag |
+| `gather-commit-list` | List commits since the last release |
 | `learn-conventions` | Bounded scan, then write .devflow/conventions.md once |
 | `fetch-review-threads` | Return external review threads as ext-* records |
 <!-- compliance:on -->
@@ -90,7 +90,7 @@ D4 and D11 are defined here; every other `D{N}` label is defined in the `devflow
 
 ## Output
 
-Each operation's `**Output:**` template, in its reference, is its return.
+Use the reference's `**Output:**` template.
 
 <!-- compliance:on -->
 Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line, `cannot push to fork` included; every `**Status**:`, `### Status:`, `**Publication**:` and `- Test plan:` line, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `THREAD_MAP`; `**PR**: #{number}`; the `- **Branch name**:` line; the `## PR Evidence` block; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count` and `diff_files`; and the JSON returns `merged`, `reason`, `mergeSha`, `treeEqual` and `undone`.
@@ -103,9 +103,9 @@ Report cap: final message at most about 1,500 tokens; longer material goes to a 
 1. **Rate limit aware** - throttle per D4.
 2. **Fail gracefully** - degrade named and warn per D4.
 {{safety.principle_3()}}
-4. **Actionable output** - every response includes next steps.
+4. **Actionable output** - give next steps.
 {{safety.principle_5("; only the summary ops (`post-review-summary`, `post-resolution-summary`) also append the *Posted by [devflow](...)* footer")}}
-6. **Be decisive** - categorise with confidence.
+6. **Be decisive** - classify results.
 7. **No bare file removal** - never instruct bare `rm` for cleanup; use failure-tolerant patterns.
 {{safety.principle_8("`post-review-summary`, `post-resolution-summary`")}}
 

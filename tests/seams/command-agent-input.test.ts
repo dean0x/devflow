@@ -44,7 +44,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import { readFileSync, readdirSync } from 'fs'
 import * as path from 'path'
-import { GIT_OPERATIONS } from '../../src/core/mds-variants.js'
+import { GIT_OPERATIONS, TRACK_OPERATIONS } from '../../src/core/mds-variants.js'
 import { ISSUE_CAPTURE_CONTRACT } from '../fixtures/issue-capture-contract.js'
 import {
   compiledBuilds,
@@ -52,7 +52,9 @@ import {
   extractOpSectionFromCorpus,
   parseFences,
   isAgentBlock,
+  requireDistFile,
   requireDistFiles,
+  resolveVariantOffSource,
   type CorpusEntry,
 } from '../helpers.js'
 
@@ -203,15 +205,15 @@ let corpusEntries: CorpusEntry[]
 let opSectionMap: Map<string, string>   // op → section text from the operation-reference sole corpus
 let gitCorpus: CorpusEntry[]            // sole corpus (one reference per operation, for Direction 1)
 
-// All keys passed by any Git fence, keyed by op name.
+// All keys passed by any Git or Track fence, keyed by op name.
 let keysPassedByOp: Map<string, Set<string>>
 // All fences scanned, by agent type.
 let fencesScanned: Map<string, number>
-// Git fences whose text mentions OPERATION: anywhere (the population the parser
+// Git and Track fences whose text mentions OPERATION: anywhere (the population the parser
 // must cover) vs the ones harvestFence actually parsed. Divergence means the
 // anchors stopped matching the corpus — the vacuity failure mode.
-let gitFencesMentioningOperation: number
-let gitFencesOpMatched: number
+let routedFencesMentioningOperation: number
+let routedFencesOpMatched: number
 
 beforeAll(() => {
   distFiles = requireDistFiles()
@@ -231,22 +233,22 @@ beforeAll(() => {
   // so the three providers' copies cannot differ.
   gitCorpus = gitOperationReferenceCorpus()
 
-  // Build op→section map once [DR-24]: sole corpus, every Git operation.
+  // Build op→section map once [DR-24]: sole corpus, every Git and Track operation.
   opSectionMap = new Map()
-  const opNames: readonly string[] = GIT_OPERATIONS
+  const opNames: readonly string[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS]
   for (const op of opNames) {
     const { content } = extractOpSectionFromCorpus(gitCorpus, op, { mode: 'sole' })
     opSectionMap.set(op, content)
   }
 
-  // Scan all compiled commands for Git and Code fences.
+  // Scan all compiled commands for Git, Track and Code fences.
   keysPassedByOp = new Map()
   // 'Setup' is a CEILING of zero, not a floor like the other two (plan §8.4):
   // the Setup agent is spawned by the SessionStart hook's directive, never by a
   // command, so a `Agent(subagent_type="Setup")` fence anywhere in dist/commands
   // would mean a second spawn site for an agent whose whole claim-file lifecycle
   // assumes one. Its counter reads every fence, whatever the fence's language tag.
-  fencesScanned = new Map([['Git', 0], ['Code', 0], ['Setup', 0]])
+  fencesScanned = new Map([['Git', 0], ['Track', 0], ['Code', 0], ['Setup', 0]])
   /** Count one fence for `agent`, refusing a key the counter map never declared. */
   const bumpFence = (agent: string): void => {
     const seen = fencesScanned.get(agent)
@@ -258,8 +260,8 @@ beforeAll(() => {
     }
     fencesScanned.set(agent, seen + 1)
   }
-  gitFencesMentioningOperation = 0
-  gitFencesOpMatched = 0
+  routedFencesMentioningOperation = 0
+  routedFencesOpMatched = 0
 
   for (const entry of corpusEntries) {
     const fences = parseFences(entry.content)
@@ -267,13 +269,14 @@ beforeAll(() => {
       if (isAgentBlock(fence, 'Setup')) {
         bumpFence('Setup')
       }
-      if (isAgentBlock(fence, 'Git')) {
-        bumpFence('Git')
-        if (fence.includes('OPERATION:')) gitFencesMentioningOperation++
+      const routedAgent = ['Git', 'Track'].find(agent => isAgentBlock(fence, agent))
+      if (routedAgent !== undefined) {
+        bumpFence(routedAgent)
+        if (fence.includes('OPERATION:')) routedFencesMentioningOperation++
 
         const harvested = harvestFence(fence)
         if (!harvested) continue
-        gitFencesOpMatched++
+        routedFencesOpMatched++
 
         const existing = keysPassedByOp.get(harvested.op) ?? new Set<string>()
         for (const k of harvested.keys) existing.add(k)
@@ -285,6 +288,39 @@ beforeAll(() => {
   }
 })
 
+// Count fences and the canonical prose spawns. A host with no compliance
+// variant (debug) uses its on build under either compliance setting.
+describe('Git and Track spawn counts (TP-37)', () => {
+  it.each([
+    ['plan', [0, 3], [0, 3]],
+    ['debug', [0, 1], [0, 1]],
+    ['implement', [2, 1], [2, 1]],
+    ['resolve', [4, 1], [1, 0]],
+    ['release', [1, 3], [2, 0]],
+    ['code-review', [2, 0], [1, 0]],
+    ['bug-analysis', [1, 0], [1, 0]],
+  ] as const)('%s has the expected [Git, Track] counts in both trees', (name, on, off) => {
+    const count = (text: string): number[] => ['Git', 'Track'].map(agent =>
+      parseFences(text).filter(fence => isAgentBlock(fence, agent)).length +
+      text.split('\n').filter(line => line.includes(`spawn \`Agent(subagent_type="${agent}")\` with `)).length,
+    )
+    const built = requireDistFile(`${name}.md`)
+    const builtOff = name === 'debug' ? built : resolveVariantOffSource('compliance-off', 'commands', name)
+    expect(count(built), 'compliance on').toEqual(on)
+    expect(builtOff, 'compliance off build').not.toBeNull()
+    expect(count(builtOff!), 'compliance off').toEqual(off)
+  })
+})
+
+it('release gathers evidence through Track only with compliance on', () => {
+  const on = requireDistFile('release.md')
+  const off = resolveVariantOffSource('compliance-off', 'commands', 'release')
+  expect(on).toContain('spawn `Agent(subagent_type="Track")` with `OPERATION: gather-release-evidence`')
+  expect(on).not.toContain('gather-commit-list')
+  expect(off).toContain('spawn `Agent(subagent_type="Git")` with `OPERATION: gather-commit-list`')
+  expect(off).not.toContain('gather-release-evidence')
+})
+
 // ── Non-vacuity ───────────────────────────────────────────────────────────────
 
 describe('non-vacuity: per-agent-type fence counts', () => {
@@ -293,6 +329,10 @@ describe('non-vacuity: per-agent-type fence counts', () => {
       fencesScanned.get('Git'),
       `No Git agent fences found in DIST_FILES — the forward check would pass vacuously`,
     ).toBeGreaterThan(0)
+  })
+
+  it('at least one Track agent fence is scanned from DIST_FILES', () => {
+    expect(fencesScanned.get('Track')).toBeGreaterThan(0)
   })
 
   it('at least one Code agent fence is scanned from DIST_FILES', () => {
@@ -332,45 +372,28 @@ describe('non-vacuity: per-agent-type fence counts', () => {
     expect(isAgentBlock('Agent(subagent_type="Git")', 'Setup')).toBe(false)
   })
 
-  it('every prose Git fence that mentions OPERATION: is actually parsed (anchor coverage)', () => {
+  it('every Git or Track fence that mentions OPERATION: is actually parsed (anchor coverage)', () => {
     // The assertion that would have caught the original defect. Counting fences
     // is not enough: a fence can be scanned, fail the OPERATION anchor, and be
     // skipped while `fencesScanned > 0` stays green. This compares the parsed
     // population against the population that must be parsed, so a regex that
     // stops matching the corpus fails here instead of going quietly vacuous.
     expect(
-      gitFencesMentioningOperation,
-      'no Git fence mentions OPERATION: — the corpus shape changed',
+      routedFencesMentioningOperation,
+      'no Git or Track fence mentions OPERATION: — the corpus shape changed',
     ).toBeGreaterThan(0)
     expect(
-      gitFencesOpMatched,
-      `${gitFencesOpMatched}/${gitFencesMentioningOperation} Git fences with an OPERATION: line were parsed. ` +
+      routedFencesOpMatched,
+      `${routedFencesOpMatched}/${routedFencesMentioningOperation} Git and Track fences with an OPERATION: line were parsed. ` +
       'The OPERATION anchor no longer matches the compiled fence shape — the forward/reverse ' +
       'directions would iterate an empty map and pass vacuously.',
-    ).toBe(gitFencesMentioningOperation)
+    ).toBe(routedFencesMentioningOperation)
   })
 
   it('at least 11 operations have a live caller fence (key-map non-vacuity)', () => {
     // Directions 1 and 2 iterate keysPassedByOp. An empty or near-empty map makes
     // both of them assert nothing regardless of how many fences were counted.
-    // M9: git.md declares 19 ## Operation: sections; 11 have a live caller fence in
-    // dist/commands/. The eight without are:
-    //   - learn-conventions: internal — invoked by setup-task step 1b inside the Git
-    //     agent itself, not by any command fence.
-    //   - check-ci-status: no command spawns it. `ci-wait.cjs` replaced the Git CI re-spawn
-    //     and /resolve now reads CI through the script. The operation stays defined for two
-    //     readers that are not command fences: its Output `**Status**:` enum is the authority
-    //     `ci-wait.cjs` is pinned to (tests/evidence/merge-readiness.test.ts), and
-    //     check-merge-readiness step 3 loads its PR-host reference for the classification.
-    //   - update-pr-evidence and check-merge-readiness (#455): /implement and /resolve
-    //     run them through `verify-evidence.cjs publish` and `readiness`
-    //     instead of a Git spawn. Both operations stay defined in PR_HOST_OPS and route to the
-    //     same scripts, so a direct delegation still works; the commands' script calls are
-    //     pinned in tests/evidence/implement-flow.test.ts and resolve-refresh.test.ts.
-    //   - create-release, gather-release-evidence, backlink-shipped-issues,
-    //     associate-release (#364): described only in the hand-authored release.md
-    //     prose; the operation names appear in plain text, not in Agent(…) spawn
-    //     fences the parser recognises.
+    // The bounded release spawns are prose. The key map counts fences only.
     // Raise when new caller fences are added (numeric-floors.json seam-ops-with-callers).
     // LOWERED 12 -> 11 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the
     // post-wave-report operation, whose only caller fence sat in the dynamic-build host, left with that
@@ -538,17 +561,20 @@ describe('forward: every KEY: passed is declared in **Input:**', () => {
     expect(
       forwardViolationsFor(requireOpSection('setup-task'), harvested.keys),
       'COMPLIANCE is no longer an agent input; a caller passing it must fail the forward direction',
-    ).toEqual(['COMPLIANCE'])
+    ).toEqual(['COMPLIANCE', 'PLAN_ARTIFACT_PATH'])
   })
 
-  it('setup-task and ensure-pr-ready declare the mechanism inputs as required, never optional (#362)', () => {
+  it('each operation requires the mechanism input it owns (#362)', () => {
     // Required, not optional: the seam's reverse direction then insists a caller
     // passes them, which is what lets the ops carry no absent-input prose.
     const setup = parseInputIdentifiers(requireOpSection('setup-task'))
-    expect(setup.required).toEqual(expect.arrayContaining(['ISSUE_REQUIRED', 'APPLY_CONVENTIONS']))
+    const prepare = parseInputIdentifiers(requireOpSection('prepare-task-issue'))
+    expect(setup.required).toContain('APPLY_CONVENTIONS')
+    expect(setup.required.concat(setup.optional)).not.toContain('ISSUE_REQUIRED')
+    expect(prepare.required).toContain('ISSUE_REQUIRED')
     const prReady = parseInputIdentifiers(requireOpSection('ensure-pr-ready'))
     expect(prReady.required).toContain('APPLY_CONVENTIONS')
-    for (const { required, optional } of [setup, prReady]) {
+    for (const { required, optional } of [setup, prepare, prReady]) {
       expect(required.concat(optional), 'the op-level COMPLIANCE input is retired').not.toContain('COMPLIANCE')
     }
   })

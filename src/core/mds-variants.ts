@@ -506,7 +506,7 @@ export const PR_HOST_OPS = [
 export const PR_HOST_DESTINATION_ROOT = 'pr';
 
 /** Code-host operations with separate load budgets. */
-export const CODE_HOST_OPS = ['ensure-pr-ready', 'create-release'] as const;
+export const CODE_HOST_OPS = ['ensure-pr-ready', 'create-release', 'gather-commit-list'] as const;
 
 /** All operations emitted in the provider-independent pr/ tree. */
 export const PR_REFERENCE_OPS = [...PR_HOST_OPS, ...CODE_HOST_OPS] as const;
