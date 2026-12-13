@@ -458,11 +458,16 @@ export function readStampedTools(content: string): Result<string[], StampToolsEr
  * the carry, switching an agent between prompt variants would drop its stamp and compare
  * unequal to the installed copy on every run.
  *
- * `source` is returned unchanged when there is nothing safe to carry: either side has no
+ * For other agents, remove any whole-server entries from the source.
+ * A stamped agent keeps its source when there is nothing safe to carry: either side has no
  * well-formed inline `tools:` line, or the installed copy carries no entries.
  * Pure function — no I/O.
  */
-export function carryStampedTools(source: string, installed: string): string {
+export function carryStampedTools(source: string, installed: string, carry = true): string {
+  if (!carry) {
+    const stripped = stampAgentTools(source, []);
+    return stripped.ok ? stripped.value.content : source;
+  }
   const carried = readStampedTools(installed);
   if (!carried.ok || carried.value.length === 0) return source;
   const stamped = stampAgentTools(source, carried.value);

@@ -21,13 +21,13 @@ import { generatedReferenceManifest, installedReferenceManifest, PR_HOST_DESTINA
 import { sweepOrphanedReferences, MAX_REFERENCE_SWEEP_DEPTH, type ReferenceSweepDelegate } from '../../core/reference-sweep.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
-import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, type LinkReport } from './linked-folder.js';
+import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
-import { isTrackerStampedAgent } from './tracker-servers.js';
+import { isTrackerStampedAgent, stripGitTrackerStamp } from './tracker-servers.js';
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
-import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
+import { TRACK_AGENT_NAME, TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
 import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { restampInstalledCommands } from './language-stamp.js';
 import {
@@ -1936,7 +1936,7 @@ export interface FileCopyOptions {
    */
   agentSourceDirs?: AgentSourceDirs;
   /**
-   * The tracker tool servers stamped onto the installed Git agent's `tools:` line as it is
+   * The tracker tool servers stamped onto the installed Track agent's `tools:` line as it is
    * written (D-TRACKER-SERVER-ALLOWLIST; the Setup agent is stamped by its own converge).
    * `devflow init` passes the manifest's setting; absent means the default list, the same
    * meaning an absent manifest field has.
@@ -1969,24 +1969,26 @@ export interface FileCopyOptions {
  * `servers` appended to its `tools:` line, written in one step so no copy of it ever sits on
  * disk unstamped (D-TRACKER-SERVER-ALLOWLIST, src/targets/claude-code/tracker-servers.ts).
  *
- * A source that cannot take the stamp is installed as shipped and reported: an install must
- * not die on a stamp, and the unstamped agent then reaches no tracker server, which
- * `devflow tracker --servers` or a re-run of `devflow init` repairs.
+ * A failed read, stamp or write leaves the prior copy in place and reports a warning.
  */
 async function writeStampedAgent(
   srcFile: string,
   target: string,
   servers: readonly string[],
+  links: LinkReport | undefined,
   warn: (msg: string) => void,
 ): Promise<void> {
-  const source = await fs.readFile(srcFile, 'utf-8');
-  const stamped = stampAgentTools(source, trackerServerTools(servers));
-  if (!stamped.ok) {
-    warn(`tracker servers: ${path.basename(target)} could not be stamped (${stamped.error}); installed without tracker servers`);
-    await fs.copyFile(srcFile, target);
-    return;
+  try {
+    const source = await fs.readFile(srcFile, 'utf-8');
+    const stamped = stampAgentTools(source, trackerServerTools(servers));
+    if (!stamped.ok) {
+      warn(`tracker servers: ${path.basename(target)} could not be stamped (${stamped.error}); left as it is`);
+      return;
+    }
+    await writeFileReplacingLink(target, stamped.value.content, links);
+  } catch (err) {
+    warn(`tracker servers: failed to install ${target} — ${String(err)}`);
   }
-  await fs.writeFile(target, stamped.value.content);
 }
 
 /**
@@ -2269,7 +2271,7 @@ export interface CommandsAndAgentsOptions {
   switches: VariantSwitches;
   /** Package root to read from; see {@link FileCopyOptions.packageRoot}. */
   packageRoot?: string;
-  /** The tracker tool servers stamped onto the Git agent's `tools:` line (D-TRACKER-SERVER-ALLOWLIST). */
+  /** The tracker tool servers stamped onto the Track agent's `tools:` line (D-TRACKER-SERVER-ALLOWLIST). */
   trackerServers: readonly string[];
   /** Agent source directories, most-preferred first; see {@link FileCopyOptions.agentSourceDirs}. */
   agentSourceDirs?: AgentSourceDirs;
@@ -2491,10 +2493,9 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
         );
       }
       const agentTarget = path.join(agentsTarget, mdFileName(agentName));
-      if (!(await clearLinkForWrite(agentTarget, opts.links))) continue;
       if (isTrackerStampedAgent(agentName)) {
-        await writeStampedAgent(srcFile, agentTarget, trackerServers, warn);
-      } else {
+        await writeStampedAgent(srcFile, agentTarget, trackerServers, opts.links, warn);
+      } else if (await clearLinkForWrite(agentTarget, opts.links)) {
         await fs.copyFile(srcFile, agentTarget);
       }
     }
@@ -2613,7 +2614,8 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   const skillFolder = (name: string): string => path.join(skillsRoot, prefixSkillName(name));
   const registrySkills = new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]);
   const overlayOwned = overlayOwnedSkillPaths(refsManifest);
-  const setupAgentFile = mdFileName(SETUP_AGENT_NAME);
+  const keptAgents = new Set([mdFileName(SETUP_AGENT_NAME)]);
+  if (agentsMap.has(TRACK_AGENT_NAME)) keptAgents.add(mdFileName(TRACK_AGENT_NAME));
 
   // Every root this run would change is checked first, with the same link checks the install uses
   // for its writes, and before the first move or removal. A refused root (a link that stays, or a
@@ -2654,7 +2656,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     // A link at that file is left standing: the converge replaces it with a real file and reports it
     // once it has written, so the install does not claim a replacement the converge may not make.
     if (await mayChangeBelow(agentsTarget, report, true)) {
-      prepassTargets.push({ folder: agentsTarget, include: relative => relative !== setupAgentFile });
+      prepassTargets.push({ folder: agentsTarget, include: relative => !keptAgents.has(relative) });
       wipedFolders.push(agentsTarget);
     }
 
@@ -2709,6 +2711,9 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   // only when the selection has a rule, so only then is it proved.
   const commandsRefused = await refuseUnrealFolder(report, commandsTarget);
   const agentsRefused = await refuseUnrealFolder(report, agentsTarget);
+  if (isPartialInstall && !agentsRefused && !agentsMap.has('git')) {
+    await stripGitTrackerStamp(agentsTarget, report, warn);
+  }
   const rulesRefused = rulesMap.size > 0 && await refuseUnrealFolder(report, rulesTarget);
 
   // Sweep stale devflow:* skill dirs — ungated: runs on every install shape,

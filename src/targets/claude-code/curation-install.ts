@@ -87,6 +87,7 @@ import {
   variantOffDir,
 } from '../../core/assets.js';
 import { carryStampedTools } from '../../core/agent-frontmatter.js';
+import { isTrackerStampedAgent } from './tracker-servers.js';
 import { carryAgentOverrides, reapplyAgentMapping } from '../../core/agent-models.js';
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
@@ -365,11 +366,11 @@ async function firstReadable(candidates: readonly string[]): Promise<{ file: str
  * stays the authority: it reads agent-models.json after the converge and the carry only agrees
  * with it (see carryAgentOverrides).
  *
- * D-TRACKER-SERVER-ALLOWLIST, composition: the installed Git agent carries the tracker-server
+ * D-TRACKER-SERVER-ALLOWLIST, composition: the installed Track agent carries the tracker-server
  * entries the install stamped onto its `tools:` line, and the variant source carries none.
  * The stamp is carried the same way (carryStampedTools), so a variant switch keeps the list
  * and a copy already holding the right variant and its stamp compares byte-equal. Install
- * and `devflow tracker --servers` are the only writers of the list; a converge never changes it.
+ * and `devflow tracker --servers` set the list. A converge never carries it onto other agents.
  *
  * Pure.
  */
@@ -383,7 +384,9 @@ function withInstalledState(
   if (kind === 'agents') {
     const sourceText = source.toString('utf-8');
     const installedText = installed.toString('utf-8');
-    const carried = carryStampedTools(carryAgentOverrides(sourceText, installedText), installedText);
+    const carried = carryStampedTools(
+      carryAgentOverrides(sourceText, installedText), installedText, isTrackerStampedAgent(fileName.slice(0, -3)),
+    );
     return carried === sourceText ? source : Buffer.from(carried, 'utf-8');
   }
   return LANGUAGE_STAMPED_COMMANDS.includes(fileName.replace(/\.md$/, ''))

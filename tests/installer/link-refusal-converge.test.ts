@@ -193,9 +193,9 @@ const FOLDER_ROWS: readonly FolderRow[] = [
   {
     name: 'the tracker server stamp, agents/devflow',
     folder: installedAgents,
-    seed: { 'git.md': AGENT_WITH_TOOLS('Git'), 'setup.md': AGENT_WITH_TOOLS('Setup') },
+    seed: { 'track.md': AGENT_WITH_TOOLS('Track'), 'setup.md': AGENT_WITH_TOOLS('Setup') },
     run: restamp,
-    worked: async folder => expect(await fs.readFile(path.join(folder, 'git.md'), 'utf-8')).toContain('mcp__linear'),
+    worked: async folder => expect(await fs.readFile(path.join(folder, 'track.md'), 'utf-8')).toContain('mcp__linear'),
   },
   {
     name: 'the Setup agent converge, agents/devflow',
@@ -332,9 +332,9 @@ const FILE_ROWS: readonly FileRow[] = [
     check: text => expect(text).toContain('model: opus'),
   },
   {
-    name: 'the git agent, tracker server stamp',
-    entry: () => path.join(installedAgents(), 'git.md'),
-    pointsTo: AGENT_WITH_TOOLS('Git'),
+    name: 'the Track agent, tracker server stamp',
+    entry: () => path.join(installedAgents(), 'track.md'),
+    pointsTo: AGENT_WITH_TOOLS('Track'),
     run: restamp,
     after: 'real file',
     check: text => expect(text).toContain('mcp__linear'),

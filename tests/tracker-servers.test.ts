@@ -1,5 +1,5 @@
 /**
- * D-TRACKER-SERVER-ALLOWLIST: the Git and Setup agents hold a tool allowlist, and the tracker
+ * D-TRACKER-SERVER-ALLOWLIST: the Track and Setup agents hold a tool allowlist, and the tracker
  * tool servers the user has connected are stamped onto the INSTALLED `tools:` line of those two
  * agents (src/targets/claude-code/tracker-servers.ts). `devflow tracker --servers` sets the list.
  *
@@ -7,7 +7,7 @@
  * ~/.devflow; the one subprocess layer pins HOME to a temp directory through sandboxEnv):
  *   - the domain: the default list, the strict parser, the manifest normaliser
  *   - the manifest reader: absent and malformed `servers` heal without losing the manifest
- *   - every path that writes an installed git.md or setup.md, and the ones that must preserve it
+ *   - every path that writes an installed track.md or setup.md, and the ones that must preserve it
  *   - the `--servers` orchestrator and the `--status` line
  *   - AC-401: the compiled CLI, installing under each provider and re-stamping
  *
@@ -44,7 +44,8 @@ const noopSpinner: Spinner = { start() {}, stop() {}, message() {} };
 /** A converge that met no link: both lists are empty. */
 const NO_LINKS = { replacedLinks: [], refusedFolders: [] };
 
-const GIT_CORE = ['Bash', 'Read', 'Write', 'ToolSearch'];
+const GIT_CORE = ['Bash', 'Read', 'Write'];
+const TRACK_CORE = [...GIT_CORE, 'ToolSearch'];
 const TRACKER_CORE = ['Bash', 'Read', 'ToolSearch'];
 const DEFAULT_TOOLS = trackerServerTools(TRACKER_MCP_SERVERS_DEFAULT);
 
@@ -310,46 +311,48 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
   };
 
   describe('installViaFileCopy (full install and --plugin)', () => {
-    it('stamps Git with the default list when none is given, over the shipped tools', async () => {
+    it('stamps Track with the default list when none is given, over the shipped tools', async () => {
       await install(['devflow-plan']);
-      expect(toolsOf(await read('git'))).toEqual([...GIT_CORE, ...DEFAULT_TOOLS]);
+      expect(toolsOf(await read('track'))).toEqual([...TRACK_CORE, ...DEFAULT_TOOLS]);
       expect(warnings).toEqual([]);
     });
 
-    it('stamps Git with the given list, in order, and nothing from the default', async () => {
-      await install(['devflow-plan'], { trackerServers: ['corp_tracker', 'github'] });
-      expect(toolsOf(await read('git'))).toEqual([...GIT_CORE, 'mcp__corp_tracker', 'mcp__github']);
+    it('stamps Track with the given list, in order, and nothing from the default', async () => {
+      await install(['devflow-implement'], { trackerServers: ['corp_tracker', 'github'] });
+      expect(toolsOf(await read('track'))).toEqual([...TRACK_CORE, 'mcp__corp_tracker', 'mcp__github']);
     });
 
     it('installs the shipped source with only the tools line different', async () => {
       await install(['devflow-plan']);
-      const stripped = stampAgentTools(await read('git'), []);
-      expect(stripped.ok && stripped.value.content).toBe(resolveAgentSource('git').content);
+      const stripped = stampAgentTools(await read('track'), []);
+      expect(stripped.ok && stripped.value.content).toBe(resolveAgentSource('track').content);
     });
 
     it('is byte-stable: a second identical install rewrites the same bytes', async () => {
       await install(['devflow-plan'], { trackerServers: ['a'] });
-      const first = await read('git');
+      const first = await read('track');
       await install(['devflow-plan'], { trackerServers: ['a'] });
-      expect(await read('git')).toBe(first);
+      expect(await read('track')).toBe(first);
     });
 
     it('re-installing with a different list replaces the stamp instead of adding to it', async () => {
       await install(['devflow-plan'], { trackerServers: ['a', 'b'] });
       await install(['devflow-plan'], { trackerServers: ['c'] });
-      expect(toolsOf(await read('git'))).toEqual([...GIT_CORE, 'mcp__c']);
+      expect(toolsOf(await read('track'))).toEqual([...TRACK_CORE, 'mcp__c']);
     });
 
-    it('a --plugin install that does not install Git leaves the stamped Git alone', async () => {
-      await install(['devflow-plan'], { trackerServers: ['corp_tracker'] });
-      const before = await read('git');
-      await install(['devflow-explore'], { partial: true, trackerServers: ['corp_tracker'] });
-      expect(await read('git')).toBe(before);
+    it.each([false, true])('strips an old Git stamp (partial: %s)', async partial => {
+      await fs.mkdir(path.dirname(installed('git')), { recursive: true });
+      await fs.writeFile(installed('git'), stamped(resolveAgentSource('git').content, ['mcp__old']));
+
+      await install([partial ? 'devflow-explore' : 'devflow-implement'], { partial });
+
+      expect(toolsOf(await read('git'))).toEqual(GIT_CORE);
     });
 
-    it('does not stamp any agent but Git and Setup', async () => {
+    it('does not stamp any agent but Track and Setup', async () => {
       await install(['devflow-implement']);
-      for (const name of ['code', 'validate', 'knowledge', 'test']) {
+      for (const name of ['git', 'code', 'validate', 'knowledge', 'test']) {
         expect(await read(name), name).toBe(resolveAgentSource(name).content);
       }
     });
@@ -383,64 +386,40 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
     });
   });
 
-  describe('the prompt variant converge carries the stamp instead of dropping it', () => {
-    // The shipped roster holds neither Git nor Setup today (neither has a curation arm), so a
-    // temp package root gives the converge a Git variant to write: the path a future arm would take.
-    let packageRoot: string;
-
-    const variant = (marker: string): string => `${stamped(resolveAgentSource('git').content, [])}\n${marker}\n`;
-
-    beforeEach(async () => {
-      packageRoot = path.join(root, 'pkg');
-      await fs.mkdir(path.join(packageRoot, 'dist', 'agents'), { recursive: true });
-      await fs.mkdir(path.join(packageRoot, 'dist', 'commands'), { recursive: true });
-      await fs.mkdir(path.join(packageRoot, 'dist', 'curation-off', 'agents'), { recursive: true });
-      await fs.mkdir(path.join(packageRoot, 'dist', 'curation-off', 'commands'), { recursive: true });
-      await fs.writeFile(path.join(packageRoot, 'dist', 'agents', 'git.md'), variant('CURATION-ON'));
-      await fs.writeFile(path.join(packageRoot, 'dist', 'curation-off', 'agents', 'git.md'), variant('CURATION-OFF'));
+  it('carries the Track stamp across compliance switches and drops an old Git stamp', async () => {
+    await install(['devflow-implement'], { trackerServers: ['corp_tracker', 'github'] });
+    const stamp = ['mcp__corp_tracker', 'mcp__github'];
+    await fs.writeFile(installed('git'), stamped(await read('git'), stamp));
+    const run = (compliance: boolean) => convergePromptVariants({
+      claudeDir, switches: { ...ALL_SWITCHES_ON, compliance }, plugins: [plugin('devflow-implement')], warn: m => warnings.push(m),
     });
 
-    const run = (curation: boolean) =>
-      convergePromptVariants({ claudeDir, switches: { ...ALL_SWITCHES_ON, curation }, plugins: [plugin('devflow-plan')], warn: m => warnings.push(m), packageRoot });
-
-    it('keeps the list across an on to off to on switch, and a repeat run writes nothing', async () => {
-      await fs.mkdir(path.dirname(installed('git')), { recursive: true });
-      const stamp = trackerServerTools(['corp_tracker', 'github']);
-      await fs.writeFile(installed('git'), stamped(variant('CURATION-ON'), stamp));
-
-      const off = await run(false);
-      expect(off.agentsRewritten).toEqual(['git.md']);
-      expect(await read('git')).toContain('CURATION-OFF');
-      expect(readStampedTools(await read('git'))).toEqual({ ok: true, value: stamp });
-
-      const offAgain = await run(false);
-      expect(offAgain.agentsRewritten, 'a steady-state converge writes nothing').toEqual([]);
-
-      const on = await run(true);
-      expect(on.agentsRewritten).toEqual(['git.md']);
-      expect(await read('git')).toContain('CURATION-ON');
-      expect(readStampedTools(await read('git'))).toEqual({ ok: true, value: stamp });
-      expect(warnings).toEqual([]);
-    });
+    for (const compliance of [false, true]) {
+      const switched = await run(compliance);
+      expect(switched.agentsRewritten).toEqual(expect.arrayContaining(['git.md', 'track.md']));
+      expect(readStampedTools(await read('git'))).toEqual({ ok: true, value: [] });
+      expect(readStampedTools(await read('track'))).toEqual({ ok: true, value: stamp });
+      expect((await run(compliance)).agentsRewritten).toEqual([]);
+    }
   });
 
   describe('paths that go through the frontmatter rewriter preserve the stamp', () => {
     it('reapplyAgentMapping (devflow agents, init, the proxy) keeps the tools line byte for byte', async () => {
       await install(['devflow-plan'], { trackerServers: ['corp_tracker'] });
-      const before = (await read('git')).split('\n').find(l => l.startsWith('tools:'));
-      await saveAgentMapping(devflowDir, { version: 1, agents: { git: { model: 'opus', effort: 'high' } } });
-      const result = await reapplyAgentMapping({ installDir: path.dirname(installed('git')), devflowDir, proxyEnabled: false });
-      expect(result.updated).toContain('git');
-      const after = await read('git');
+      const before = (await read('track')).split('\n').find(l => l.startsWith('tools:'));
+      await saveAgentMapping(devflowDir, { version: 1, agents: { track: { model: 'opus', effort: 'high' } } });
+      const result = await reapplyAgentMapping({ installDir: path.dirname(installed('track')), devflowDir, proxyEnabled: false });
+      expect(result.updated).toContain('track');
+      const after = await read('track');
       expect(after).toContain('model: opus');
       expect(after.split('\n').find(l => l.startsWith('tools:'))).toBe(before);
     });
 
     it('revertExternalAgents (proxy disable, uninstall) keeps it too', async () => {
       await install(['devflow-plan'], { trackerServers: ['corp_tracker'] });
-      const before = (await read('git')).split('\n').find(l => l.startsWith('tools:'));
-      await revertExternalAgents({ installDir: path.dirname(installed('git')), devflowDir });
-      expect((await read('git')).split('\n').find(l => l.startsWith('tools:'))).toBe(before);
+      const before = (await read('track')).split('\n').find(l => l.startsWith('tools:'));
+      await revertExternalAgents({ installDir: path.dirname(installed('track')), devflowDir });
+      expect((await read('track')).split('\n').find(l => l.startsWith('tools:'))).toBe(before);
     });
   });
 
@@ -448,25 +427,27 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
     const restamp = (servers: readonly string[]) => restampTrackerAgents({ claudeDir, servers, warn: m => warnings.push(m) });
 
     it('stamps both installed agents, replaces a previous list, and is idempotent', async () => {
-      await install(['devflow-plan']);
+      await install(['devflow-implement']);
       await convergeTrackerArtifacts({ claudeDir, warn: () => {} });
 
+      await fs.writeFile(installed('git'), stamped(await read('git'), ['mcp__old']));
       const first = await restamp(['x', 'y']);
-      expect(first).toEqual({ rewritten: ['git', 'setup'], unchanged: [], absent: [], failed: [], ...NO_LINKS });
-      expect(toolsOf(await read('git'))).toEqual([...GIT_CORE, 'mcp__x', 'mcp__y']);
+      expect(first).toEqual({ rewritten: ['setup', 'track', 'git'], unchanged: [], absent: [], failed: [], ...NO_LINKS });
+      expect(toolsOf(await read('track'))).toEqual([...TRACK_CORE, 'mcp__x', 'mcp__y']);
       expect(toolsOf(await read('setup'))).toEqual([...TRACKER_CORE, 'mcp__x', 'mcp__y']);
+      expect(toolsOf(await read('git'))).toEqual(GIT_CORE);
 
-      expect(await restamp(['x', 'y'])).toEqual({ rewritten: [], unchanged: ['git', 'setup'], absent: [], failed: [], ...NO_LINKS });
+      expect(await restamp(['x', 'y'])).toEqual({ rewritten: [], unchanged: ['setup', 'track'], absent: [], failed: [], ...NO_LINKS });
 
       await restamp([...TRACKER_MCP_SERVERS_DEFAULT]);
-      expect(toolsOf(await read('git'))).toEqual([...GIT_CORE, ...DEFAULT_TOOLS]);
+      expect(toolsOf(await read('track'))).toEqual([...TRACK_CORE, ...DEFAULT_TOOLS]);
       expect(warnings).toEqual([]);
     });
 
     it('leaves an absent agent absent and reports it', async () => {
       await install(['devflow-plan']);
       const result = await restamp(['x']);
-      expect(result.rewritten).toEqual(['git']);
+      expect(result.rewritten).toEqual(['track']);
       expect(result.absent).toEqual(['setup']);
       expect(await exists(installed('setup'))).toBe(false);
     });
@@ -474,16 +455,16 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
     it('refuses a file it cannot stamp and says so, without touching it', async () => {
       await install(['devflow-plan']);
       const broken = '# not an agent file\n';
-      await fs.writeFile(installed('git'), broken);
+      await fs.writeFile(installed('track'), broken);
       const result = await restamp(['x']);
-      expect(result.failed).toEqual(['git']);
-      expect(await read('git')).toBe(broken);
-      expect(warnings.join('\n')).toContain('could not be stamped');
+      expect(result.failed).toEqual(['track']);
+      expect(await read('track')).toBe(broken);
+      expect(warnings.join('\n')).toContain('could not update its allowlist');
     });
 
     it('refuses a relative claudeDir instead of resolving it against the working directory', async () => {
       const result = await restampTrackerAgents({ claudeDir: 'relative/.claude', servers: ['x'], warn: m => warnings.push(m) });
-      expect(result.failed).toEqual(['git', 'setup']);
+      expect(result.failed).toEqual(['setup', 'track']);
       expect(warnings.join('\n')).toContain('not an absolute path');
     });
   });
@@ -506,8 +487,8 @@ describe('runTrackerServers: manifest first, then the installed agents', () => {
       restamp: async (_claudeDir, servers) => {
         calls.push(`restamp:${servers.join('+')}`);
         return opts.absent
-          ? { rewritten: [], unchanged: [], absent: ['git', 'setup'], failed: [] }
-          : { rewritten: ['git', 'setup'], unchanged: [], absent: [], failed: [] };
+          ? { rewritten: [], unchanged: [], absent: ['track', 'setup'], failed: [] }
+          : { rewritten: ['track', 'setup'], unchanged: [], absent: [], failed: [] };
       },
     };
     return { calls, written, io };
@@ -600,15 +581,17 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
   }
   const init = (provider: string) =>
     cli(['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules', '--tracker', provider]);
-  const agent = (name: string): Promise<string> => fs.readFile(path.join(home, '.claude', 'agents', 'devflow', `${name}.md`), 'utf-8');
+  const installed = (name: string): string => path.join(home, '.claude', 'agents', 'devflow', `${name}.md`);
+  const agent = (name: string): Promise<string> => fs.readFile(installed(name), 'utf-8');
   const manifestTracker = async (): Promise<Record<string, unknown>> =>
     (JSON.parse(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf-8')) as { features: { tracker: Record<string, unknown> } }).features.tracker;
 
   for (const provider of ['github', 'jira', 'linear']) {
-    it(`an install under ${provider} carries the core tools and the default servers in git.md and setup.md`, async () => {
+    it(`an install under ${provider} carries the core tools and the default servers only in track.md and setup.md`, async () => {
       const result = init(provider);
       expect(result.status, result.out).toBe(0);
-      expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, ...DEFAULT_TOOLS]);
+      expect(toolsOf(await agent('git'))).toEqual(GIT_CORE);
+      expect(toolsOf(await agent('track'))).toEqual([...TRACK_CORE, ...DEFAULT_TOOLS]);
       expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
       expect(await manifestTracker()).toEqual({ provider });
     }, SPAWN_TIMEOUT_MS + 10_000);
@@ -617,9 +600,11 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
   it('--servers re-stamps both agents at once, survives a re-init, and `default` restores the list and the key', async () => {
     expect(init('jira').status).toBe(0);
 
+    await fs.writeFile(installed('git'), stamped(await agent('git'), ['mcp__old']));
     const set = cli(['tracker', '--servers', 'corp_tracker,github']);
     expect(set.status, set.out).toBe(0);
-    expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, 'mcp__corp_tracker', 'mcp__github']);
+    expect(toolsOf(await agent('git'))).toEqual(GIT_CORE);
+    expect(toolsOf(await agent('track'))).toEqual([...TRACK_CORE, 'mcp__corp_tracker', 'mcp__github']);
     expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, 'mcp__corp_tracker', 'mcp__github']);
     expect(await manifestTracker()).toEqual({ provider: 'jira', servers: ['corp_tracker', 'github'] });
 
@@ -629,7 +614,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
 
     // A re-init changes nothing about the setting and re-stamps with it.
     expect(init('jira').status).toBe(0);
-    expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, 'mcp__corp_tracker', 'mcp__github']);
+    expect(toolsOf(await agent('track'))).toEqual([...TRACK_CORE, 'mcp__corp_tracker', 'mcp__github']);
     expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, 'mcp__corp_tracker', 'mcp__github']);
     expect(await manifestTracker()).toEqual({ provider: 'jira', servers: ['corp_tracker', 'github'] });
 
@@ -639,7 +624,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
 
     const restored = cli(['tracker', '--servers', 'default']);
     expect(restored.status, restored.out).toBe(0);
-    expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, ...DEFAULT_TOOLS]);
+    expect(toolsOf(await agent('track'))).toEqual([...TRACK_CORE, ...DEFAULT_TOOLS]);
     expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
     expect(await manifestTracker()).toEqual({ provider: 'linear' });
     expect(cli(['tracker', '--status']).out).toMatch(/Servers:\s+atlassian, jira.*\(default\)/);
@@ -647,13 +632,13 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
 
   it('refuses a bad name before any I/O: exit 1, no agent or manifest change', async () => {
     expect(init('jira').status).toBe(0);
-    const gitBefore = await agent('git');
+    const trackBefore = await agent('track');
     const manifestBefore = await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf-8');
     for (const bad of ['a b', 'a,,b', 'mcp__x', 'default,x', '']) {
       const result = cli(['tracker', '--servers', bad]);
       expect(result.status, `--servers ${JSON.stringify(bad)}: ${result.out}`).toBe(1);
     }
-    expect(await agent('git')).toBe(gitBefore);
+    expect(await agent('track')).toBe(trackBefore);
     expect(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf-8')).toBe(manifestBefore);
   }, SPAWN_TIMEOUT_MS * 2);
 

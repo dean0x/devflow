@@ -17,7 +17,7 @@
  *   back to github removes what flipping away wrote.
  * A failed re-arm or sentinel step warns, it never aborts.
  * --servers sets the machine's tracker tool servers (D-TRACKER-SERVER-ALLOWLIST) and
- *   re-stamps the installed Git and Setup agents at once; it is orthogonal to --set and
+ *   re-stamps the installed Track and Setup agents at once; it is orthogonal to --set and
  *   neither flag touches the other's manifest field.
  */
 
@@ -387,7 +387,7 @@ export async function runTrackerServers(opts: {
   const restamp = await io.restamp(claudeDir, servers, (message) => messages.push({ level: 'warn', text: message }));
   const done = restamp.rewritten.length + restamp.unchanged.length;
   if (restamp.absent.length === TRACKER_STAMPED_AGENTS.length && restamp.failed.length === 0) {
-    messages.push({ level: 'info', text: 'No installed Git or Setup agent to update — run devflow init' });
+    messages.push({ level: 'info', text: 'No installed Track or Setup agent to update — run devflow init' });
   } else if (restamp.rewritten.length > 0) {
     messages.push({ level: 'info', text: `Updated the installed ${restamp.rewritten.join(' and ')} agent${restamp.rewritten.length > 1 ? 's' : ''}` });
   } else if (done > 0 && restamp.failed.length === 0) {
@@ -412,7 +412,7 @@ export const trackerCommand = new Command('tracker')
   .option('--set <id>', 'Set the machine\'s default issue tracker provider: github, jira, or linear')
   .option(
     '--servers <names>',
-    'Set the tracker servers the Git and Setup agents may call: comma-separated names, or "default"',
+    'Set the tracker servers the Track and Setup agents may call: comma-separated names, or "default"',
   )
   .action(async (options: TrackerOptions) => {
     const devflowDir = getDevFlowDirectory();
