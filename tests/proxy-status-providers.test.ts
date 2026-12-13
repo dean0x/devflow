@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createConnection, createServer } from 'net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeManifest } from './helpers.js';
@@ -206,7 +207,7 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
       ] }));
 
     try {
-      const output = (await statusInfo({ kimi: {}, gemini: {} })).join('\n');
+      const output = stripVTControlCharacters((await statusInfo({ kimi: {}, gemini: {} })).join('\n'));
       expect(output).toContain('External-mapped agents: 1');
       expect(output).toContain('Kimi: routing on, mode auto (default), provisioned yes, authorized yes, signed in');
       expect(output).toContain('Gemini: routing off, mode auto (default), provisioned yes, authorized no, signed out');
