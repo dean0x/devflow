@@ -27,7 +27,7 @@ omitClaudeMd: true
 
 ## Loading the mechanics
 
-Each operation has ONE reference in the `devflow:git` skill: its contract (`**Input:**`, degradation notes, `**Output:**` template), then its steps, one numbered list run in numeric order. Read the reference the operation names below, once, before the operation's first step. Read another operation's reference only when a step tells you to run that operation or to follow its reference.
+Each operation has ONE reference in `devflow:git`. Read it once before step 1. Run steps in order. Read another operation's reference only when a step tells you to run that operation or to follow its reference.
 
 | Operation | Reference |
 |-----------|-----------|
@@ -35,10 +35,13 @@ Each operation has ONE reference in the `devflow:git` skill: its contract (`**In
 | `check-ci-status` | `references/pr/check-ci-status.md` |
 | `fetch-review-threads` | `references/pr/fetch-review-threads.md` |
 | `check-merge-readiness` | `references/pr/check-merge-readiness.md` |
+| `ensure-pr-ready` | `references/pr/ensure-pr-ready.md` |
+| `create-release` | `references/pr/create-release.md` |
 | `learn-conventions` | `references/learn-conventions.md` |
+| `setup-task` | `references/setup-task.md` |
 | every other operation in `## Operations` | the tracker reference, per **Tracker mechanics** |
 
-- **Tracker mechanics:** a tracker operation reads the `devflow:git` skill's `references/tracker/_contract.md` once per spawn, before its first tracker step, and runs the settings line it defines; under any non-`github` provider it then reads `references/tracker/_mcp.md` once, before its first tracker call — both fixed literals, composed from nothing; then it reads `references/tracker/{provider}/{op}.md` for the resolved provider — the single load instruction; no other line composes a path from the provider token.
+- **Tracker mechanics:** read `references/tracker/_contract.md` once and run its settings line. Follow its stop rules before provider selection. For a resolved non-`github` provider, read `references/tracker/_contract_offgithub.md` and `references/tracker/_mcp.md` once each. Follow their stop rules before any tracker call. Then read `references/tracker/{provider}/{op}.md` from the selected row.
 
 ## Comment-sink scrub (D11)
 
@@ -65,6 +68,7 @@ A pipeline's exit status swallows a scrubber crash (fail-open). Chain with `&&` 
 | `ensure-pr-ready` | Commit, push, open the PR |
 | `validate-branch` | Check branch state for /resolve |
 | `setup-task` | Create the branch; optionally fetch or create the issue |
+| `prepare-task-issue` | Return issue facts for branch setup |
 | `fetch-issue` | Fetch one tracker issue |
 | `fetch-issues-batch` | Fetch several tracker issues |
 | `check-ci-status` | Check the CI status of a branch |
