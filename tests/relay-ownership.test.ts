@@ -47,6 +47,15 @@ describe('read-only relay ownership proof', () => {
     await expect(readdir(dir)).resolves.toEqual(['proxy.pid']);
   });
 
+  it('proves handover ownership from the live listener without process.kill', async () => {
+    healthReply(validHealth);
+    const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+    expect(await proveOwnedRelay(pidPath, port, async () => pid, 'listener-only')).toEqual({
+      ok: true, value: { kind: 'bound', pid, nonce, version },
+    });
+    expect(signal).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['legacy health', { name: 'subswitch' }],
     ['a different health PID', { ...validHealth, pid: pid + 1 }],

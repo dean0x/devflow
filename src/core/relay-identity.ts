@@ -61,11 +61,13 @@ export function supportsRelayHandover(version: unknown): boolean {
 
 export function relayRestartDecision(
   probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined,
-  attempt: 'none' | 'done' | 'failed' = 'none',
+  attempt: 'none' | 'reserved' | 'done' | 'failed' = 'none',
 ): ReturnType<typeof decideRelaySkew> {
   const relay = classifyLiveRelay(probe, savedBinPath, installed?.binPath);
   if (relay === 'absent') return 'none';
   if (!probe.ok || attempt === 'failed') return 'hint';
+  // D-RELAY-SKEW-RESTART: A current reservation can still succeed. Do not offer a manual stop.
+  if (attempt === 'reserved') return 'none';
   const { version, pid, nonce, relayClass } = probe.value;
   const skew = decideRelaySkew({ runningVersion: version, installedVersion: installed?.version,
     drainCapable: pid !== undefined && nonce !== undefined && supportsRelayHandover(version),

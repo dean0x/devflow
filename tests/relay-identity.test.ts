@@ -45,6 +45,14 @@ it('omits the restart line for an absent relay with the installed path', () => {
   })).toBeUndefined();
 });
 
+it.each([
+  ['missing version', {}], ['wrong version type', { version: 15 }],
+  ['unparsable version', { version: '0.15' }], ['0.14.x', { version: '0.14.9' }],
+])('shows a hint, never restart, for health with %s', async (_label, fields) => {
+  const running = await probe({ name: 'subswitch', pid, nonce, ...fields });
+  expect(identity.relayRestartDecision(running, '/fixture', { binPath: '/fixture', version: '0.16.0' })).toBe('hint');
+});
+
 describe('relay skew', () => {
   const eligible = {
     runningVersion: '0.14.9', installedVersion: '0.15.0', drainCapable: true,

@@ -70,20 +70,24 @@ type RelayOwnershipError = 'no-pid' | 'dead-pid' | 'identity-unconfirmed';
 
 /**
  * @D-RELAY-SKEW Bind the health reply to the recorded listener before use.
- * Disable can use the port owner alone. A handover needs the bound identity.
+ * Disable checks for a dead PID so it can remove a stale record.
+ * For handover, the live socket owner proves liveness without a signal probe.
  */
 export async function proveOwnedRelay(
   pidPath: string,
   port: number,
   resolveListeningPid: (port: number) => Promise<number | null> = realResolveListeningPid,
+  liveness: 'check-pid' | 'listener-only' = 'check-pid',
 ): Promise<Result<OwnedRelay, RelayOwnershipError>> {
   const pid = await readPidFile(pidPath);
   if (pid === null) return { ok: false, error: 'no-pid' };
 
-  try {
-    process.kill(pid, 0);
-  } catch {
-    return { ok: false, error: 'dead-pid' };
+  if (liveness === 'check-pid') {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return { ok: false, error: 'dead-pid' };
+    }
   }
 
   const identity = await verifyRelayIdentity(port);
