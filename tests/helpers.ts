@@ -25,6 +25,31 @@ export const ROOT = path.resolve(import.meta.dirname, '..')
 
 const DIST_COMMANDS_DIR = path.join(ROOT, 'dist', 'commands')
 
+/** On commands and every emitted off command tree. Paths are relative to the repo. */
+export function compiledCommandTrees(root = ROOT): string[] {
+  requireDistFiles(root)
+  const variants = readdirSync(path.join(root, 'dist'), { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.endsWith('-off'))
+    .map(entry => `dist/${entry.name}/commands`)
+    .filter(tree => existsSync(path.join(root, tree)))
+    .sort()
+  return ['dist/commands', ...variants]
+}
+
+/** First-cell operation names in the agent's routing table, in table order. */
+export function collectOperationNames(content: string): string[] {
+  const start = content.search(/^## Operations[ \t]*$/m)
+  if (start < 0) return []
+  const names: string[] = []
+  for (const line of content.slice(start).split('\n').slice(1)) {
+    if (/^## /.test(line)) break
+    const row = /^\|\s*`([a-z][a-z0-9-]*)`\s*\|/.exec(line)
+    if (row !== null) names.push(row[1])
+  }
+  return names
+}
+
+
 /**
  * Ensure dist/commands/ exists and return its .md files.
  * Throws — does NOT return — when absent. A guard that silently skips
@@ -1210,9 +1235,11 @@ export function isPrHostEntryPath(entryPath: string, op?: string): boolean {
  * @param provider - Tracker provider whose references stand for the tracker operations.
  * @param root - Repository root to resolve paths against (default: ROOT).
  */
-export function gitOperationReferenceCorpus(provider = 'github', root = ROOT): CorpusEntry[] {
+export function gitOperationReferenceCorpus(
+  provider = 'github', root = ROOT, operations: readonly string[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS],
+): CorpusEntry[] {
   const refsDir = compiledSkillRefsDir(root)
-  return [...GIT_OPERATIONS, ...TRACK_OPERATIONS].map(op => {
+  return operations.map(op => {
     const rel = operationReferenceRel(op, provider)
     if (rel === null) throw new Error(`gitOperationReferenceCorpus: no reference path for "${op}"`)
     const abs = path.join(refsDir, ...rel.split('/'))

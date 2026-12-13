@@ -231,14 +231,15 @@ beforeAll(() => {
   // is the right corpus: unioning providers would let a key declared by one provider
   // satisfy the forward check (DR-18), and the contract is one write in `_ops.mds`
   // so the three providers' copies cannot differ.
-  gitCorpus = gitOperationReferenceCorpus()
-
-  // Build op→section map once [DR-24]: sole corpus, every Git and Track operation.
+  gitCorpus = []
   opSectionMap = new Map()
-  const opNames: readonly string[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS]
-  for (const op of opNames) {
-    const { content } = extractOpSectionFromCorpus(gitCorpus, op, { mode: 'sole' })
-    opSectionMap.set(op, content)
+  for (const roster of [GIT_OPERATIONS, TRACK_OPERATIONS]) {
+    const corpus = gitOperationReferenceCorpus(undefined, undefined, roster)
+    gitCorpus.push(...corpus)
+    for (const op of roster) {
+      const { content } = extractOpSectionFromCorpus(corpus, op, { mode: 'sole' })
+      opSectionMap.set(op, content)
+    }
   }
 
   // Scan all compiled commands for Git, Track and Code fences.
@@ -408,7 +409,7 @@ describe('non-vacuity: per-agent-type fence counts', () => {
   it('op→section map covers at least 17 operations [DR-24]', () => {
     expect(
       opSectionMap.size,
-      `op→section map has only ${opSectionMap.size} ops — expected ≥ 17 (matching opsCovered floor); is git.md truncated?`,
+      `op→section map has only ${opSectionMap.size} ops — expected ≥ 17 (matching opsCovered floor); did a Git or Track reference go missing?`,
     ).toBeGreaterThanOrEqual(17)
   })
 
@@ -485,7 +486,7 @@ describe('forward: every KEY: passed is declared in **Input:**', () => {
     const section = opSectionMap.get(op)
     if (section === undefined) {
       throw new Error(
-        `op '${op}' has no section in the git.md corpus (${opSectionMap.size} op(s) parsed) — ` +
+        `op '${op}' has no section in the operation-reference corpus (${opSectionMap.size} op(s) parsed) — ` +
         `this arm has no subject to compare the harvested keys against`,
       )
     }
