@@ -458,7 +458,7 @@ type RoutedAgent = keyof typeof ROUTED_OPS;
 type RouteMap = ReadonlyMap<RoutedAgent, ReadonlySet<string>>;
 const ROUTED_AGENTS = ['Git', 'Track'] as const satisfies readonly RoutedAgent[];
 const isRoutedAgent = (agent: string | undefined): agent is RoutedAgent => agent === 'Git' || agent === 'Track';
-const ROUTED_OP_MENTION = new RegExp(`(?<![\w-])(?:${Object.values(ROUTED_OPS).flat().join('|')})(?![\w-])`, 'g');
+const ROUTED_OP_MENTION = new RegExp(String.raw`(?<![\w-])(?:${Object.values(ROUTED_OPS).flat().join('|')})(?![\w-])`, 'g');
 const ROUTED_OP_SET = new Set<string>(Object.values(ROUTED_OPS).flat());
 const OPERATION_VALUE = /\bOPERATION:[ \t]+([a-z][a-z0-9-]*)\b/g;
 
@@ -493,18 +493,18 @@ function collectOperationCalls(file: string, text: string): OperationCall[] {
       }
       continue;
     }
+    const agent = /\bsubagent_type\s*=\s*"([^"]+)"/.exec(line)?.[1];
+    const explicit = [...line.matchAll(OPERATION_VALUE)].map(match => match[1]);
     const inline = INLINE_OPERATIONS.find(row => path.basename(file) === row.file && row.pattern.test(line));
-    if (inline !== undefined) {
+    if (inline !== undefined && agent === undefined && explicit.length === 0) {
       calls.push({ agent: 'Git', op: inline.op, location, inline: true });
       continue;
     }
-    const agent = /\bsubagent_type\s*=\s*"([^"]+)"/.exec(line)?.[1];
-    const explicit = [...line.matchAll(OPERATION_VALUE)].map(match => match[1]);
     // A reference to a previous spawn, or a prohibition on a second spawn, is not a call.
-    const positiveSpawn = /\bspawn\s+(?:`|[A-Za-z])/i.test(line) && !/\bspawn\s+(?:returned|nothing)\b/i.test(line) && !/\b(?:never|do not) spawn\b/i.test(line);
+    const positiveSpawn = /\bspawns?\s+(?:`|[A-Za-z])/i.test(line) && !/\bspawn\s+(?:returned|nothing)\b/i.test(line) && !/\b(?:never|do not) spawn\b/i.test(line);
     const mentioned = positiveSpawn ? [...line.matchAll(ROUTED_OP_MENTION)].map(match => match[0]) : [];
     for (const op of new Set([...explicit, ...mentioned])) {
-      if (isRoutedAgent(agent) || mentioned.includes(op) || (agent === undefined && ROUTED_OP_SET.has(op))) {
+      if (isRoutedAgent(agent) || ROUTED_OP_SET.has(op)) {
         calls.push({ agent: isRoutedAgent(agent) ? agent : undefined, op, location });
       }
     }
@@ -591,6 +591,17 @@ describe('Guard 6: Git and Track operation calls match their routing tables', ()
       'probe.md:2: Git does not route fetch-issue',
       'probe.md:3: OPERATION: fetch-issue has no Git or Track agent type',
     ]);
+  });
+
+  it('requires the correct agent for whole operation names, even beside inline work', () => {
+    const calls = collectOperationCalls('resolve.md', [
+      'Use `Agent(subagent_type="Code")` with `OPERATION: fetch-issue`.',
+      'The command spawns the Git agent for `fetch-issue`.',
+      'Run the script inline — it is the whole `update-pr-evidence` operation, with no Git agent spawn: `OPERATION: fetch-issue`.',
+      'Spawn the Code agent with `prefetch-issue` or `fetch-issue_extra`.',
+    ].join('\n'));
+    expect(invalidCalls(routes, calls)).toEqual([1, 2, 3].map(line =>
+      `resolve.md:${line}: OPERATION: fetch-issue has no Git or Track agent type`));
   });
 
   it('counts an off-only call but rejects an uncalled Track route', () => {

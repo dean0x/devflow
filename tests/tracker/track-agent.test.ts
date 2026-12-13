@@ -28,7 +28,13 @@ it('sets up a branch from validated issue facts without a tracker hop', () => {
     const setup = readFileSync(path.join(ROOT, tree, 'skills/git/references/setup-task.md'), 'utf8');
     for (const fact of ['ISSUE_ID', 'ISSUE_TYPE', 'ISSUE_SLUG']) expect(setup).toContain(fact);
     expect(setup).not.toMatch(/prepare-task-issue|ISSUE_INPUT|ISSUE_PR_LINK|PLAN_ARTIFACT_PATH/);
-    expect(setup).toContain('For absent or invalid facts, leave the template file empty.');
+    const gate = setup.split('\n1c. ')[1]?.split('\n2. ')[0] ?? '';
+    expect(gate).toContain('`ISSUE_ID` matching `^(?:[A-Z][A-Z0-9_]{0,9}-)?[1-9][0-9]{0,8}$`, with no newline');
+    expect(gate).toContain('`ISSUE_TYPE` to be exactly `feature`, `fix`, `docs`, `refactor` or `chore`');
+    expect(gate).toContain('`ISSUE_SLUG` to match `^[a-z0-9]+(-[a-z0-9]+)*$` as a whole value, with no newline and at most 40 characters');
+    expect(gate).toContain('For absent or invalid facts, leave the template file empty.');
+    expect(setup).toContain('Use the validated `ISSUE_TYPE` for the template prefix.');
+    expect(setup).toContain('Report the issue ID only when the issue facts pass step 1c.');
     expect(setup).toContain('name --name-stdin');
   }
 });

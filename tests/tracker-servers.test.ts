@@ -20,7 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { readStampedTools, stampAgentTools } from '../src/core/agent-frontmatter.js';
-import { reapplyAgentMapping, revertExternalAgents, saveAgentMapping } from '../src/core/agent-models.js';
+import { MAX_AGENT_FILE_BYTES, reapplyAgentMapping, revertExternalAgents, saveAgentMapping } from '../src/core/agent-models.js';
 import { readManifest, syncManifestFeature, writeManifest, type ManifestData } from '../src/core/manifest.js';
 import { DEVFLOW_PLUGINS, buildAssetMaps, type PluginDefinition } from '../src/core/plugins.js';
 import {
@@ -462,6 +462,23 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
       expect(warnings.join('\n')).toContain('could not update its allowlist');
     });
 
+    it('keeps oversize files intact and still updates other agents', async () => {
+      await install(['devflow-implement']);
+      await convergeTrackerArtifacts({ claudeDir, warn: m => warnings.push(m) });
+      const source = '---\ntools: ["Bash"]\n---\n';
+      const track = source.padEnd(MAX_AGENT_FILE_BYTES);
+      const git = stamped(source, ['mcp__old']).padEnd(MAX_AGENT_FILE_BYTES + 1);
+      await fs.writeFile(installed('track'), track);
+      await fs.writeFile(installed('git'), git);
+
+      const result = await restamp(['x']);
+      expect(result.failed).toEqual(['track', 'git']);
+      expect(result.rewritten).toEqual(['setup']);
+      expect(warnings).toEqual([expect.stringContaining('track.md too large'), expect.stringContaining('cannot read git.md')]);
+      expect(await read('track')).toBe(track);
+      expect(await read('git')).toBe(git);
+    });
+
     it('refuses a relative claudeDir instead of resolving it against the working directory', async () => {
       const result = await restampTrackerAgents({ claudeDir: 'relative/.claude', servers: ['x'], warn: m => warnings.push(m) });
       expect(result.failed).toEqual(['setup', 'track']);
@@ -528,6 +545,17 @@ describe('runTrackerServers: manifest first, then the installed agents', () => {
     const out = await run(io, { provider: 'github', servers: ['x'] }, { kind: 'list', servers: ['x'] });
     const text = out.messages.map(m => m.text).join('\n');
     expect(text).toContain('(unchanged)');
+    expect(text).toContain('run devflow init');
+  });
+
+  it('reports the Git update and the init step if Track and Setup are absent', async () => {
+    const { io } = makeIo();
+    const out = await run({
+      ...io,
+      restamp: async () => ({ rewritten: ['git'], unchanged: [], absent: ['track', 'setup'], failed: [] }),
+    }, { provider: 'github' }, { kind: 'default' });
+    const text = out.messages.map(m => m.text).join('\n');
+    expect(text).toContain('Updated the installed git agent');
     expect(text).toContain('run devflow init');
   });
 

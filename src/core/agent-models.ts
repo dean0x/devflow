@@ -655,9 +655,18 @@ export async function readInstalledAgentNames(
  * Atomically write the agent mapping to ~/.devflow/agent-models.json.
  * Creates the directory if needed.
  */
-export async function saveAgentMapping(
+export function saveAgentMapping(
   devflowDir: string,
   mapping: AgentMappingFile,
+  handle?: ProxyUpdateLock,
+): Promise<Result<void, string>> {
+  return saveAgentMappingEnvelope(devflowDir, mapping, handle);
+}
+
+/** Apply the same size and lock checks to migrations that preserve unknown fields. */
+export async function saveAgentMappingEnvelope(
+  devflowDir: string,
+  mapping: { readonly agents: Readonly<Record<string, unknown>> },
   handle?: ProxyUpdateLock,
 ): Promise<Result<void, string>> {
   const filePath = path.join(devflowDir, 'agent-models.json');

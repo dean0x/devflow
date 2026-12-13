@@ -13,6 +13,7 @@ import {
   type RunMigrationsResult,
 } from '../src/core/migrations.js';
 import { LEGACY_AGENT_KEYS } from '../src/core/agent-models.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
 describe('readAppliedMigrations', () => {
   let tmpDir: string;
@@ -967,7 +968,67 @@ describe('copy-git-override-to-track-v1 migration', () => {
     expect((await run()).warnings).toEqual([]);
   });
 
-  it('returns a warning and keeps the mapping if the write fails', async () => {
+  it('warns once without adding an empty Track row for a paid model alone', async () => {
+    await seed({ git: { model: 'cursor:example-model' } });
+    const before = await fs.readFile(file, 'utf-8');
+
+    const result = await run();
+    expect(result.warnings).toEqual([expect.stringContaining('can incur charges')]);
+    expect(result.newlyApplied).toContain(id);
+    expect((await run()).warnings).toEqual([]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(before);
+  });
+
+  it('keeps a full mapping readable instead of adding a row beyond the reader limit', async () => {
+    const rows = Object.fromEntries(Array.from({ length: 1023 }, (_, i) => [`other-${i}`, {}]));
+    await seed({ git: { model: 'opus' }, ...rows });
+    const before = await fs.readFile(file, 'utf-8');
+
+    const result = await run();
+    expect(result.warnings).toEqual([expect.stringContaining('Too many agent mapping rows')]);
+    expect(result.newlyApplied).not.toContain(id);
+    expect(await fs.readFile(file, 'utf-8')).toBe(before);
+  });
+
+  it('does not replace a readable mapping with one that exceeds the byte limit', async () => {
+    const mapping = { version: 1, agents: { git: { model: 'opus' } }, extra: '' };
+    const limit = 256 * 1024;
+    const before = JSON.stringify({ ...mapping, extra: 'x'.repeat(limit - JSON.stringify(mapping).length) });
+    await fs.writeFile(file, before);
+
+    const result = await run();
+    expect(result.warnings).toEqual([expect.stringContaining('agent mapping is too large')]);
+    expect(result.newlyApplied).not.toContain(id);
+    expect(await fs.readFile(file, 'utf-8')).toBe(before);
+  });
+
+  it('retries after a read failure without replacing an intervening Track override', async () => {
+    await fs.mkdir(file);
+    const result = await run();
+    expect(result.warnings).toContainEqual(expect.stringContaining(`${id}: cannot read`));
+    expect(result.newlyApplied).not.toContain(id);
+
+    await fs.rmdir(file);
+    const agents = { git: { model: 'opus' }, track: { effort: 'low' } };
+    await seed(agents);
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await read()).toEqual({ version: 1, agents });
+  });
+
+  it('leaves the override pending while another update holds the lock', async () => {
+    const git = { effort: 'inherit' };
+    await seed({ git });
+    const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, run);
+    expect(locked.ok).toBe(true);
+    expect(locked.ok && locked.value.newlyApplied.includes(id)).toBe(false);
+    expect(locked.ok && locked.value.warnings).toEqual([expect.stringContaining(id)]);
+    expect(await read()).toEqual({ version: 1, agents: { git } });
+
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: git } });
+  }, 10_000);
+
+  it('warns on a failed write and copies the override on the next init', async () => {
     await seed({ git: { model: 'opus' } });
     const before = await fs.readFile(file, 'utf-8');
     const rename = fs.rename.bind(fs);
@@ -980,6 +1041,11 @@ describe('copy-git-override-to-track-v1 migration', () => {
 
     expect(result.failures).toEqual([]);
     expect(result.warnings).toEqual([expect.stringContaining('mapping write error')]);
+    expect(result.newlyApplied).not.toContain(id);
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
+
+    vi.restoreAllMocks();
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await read()).toEqual({ version: 1, agents: { git: { model: 'opus' }, track: { model: 'opus' } } });
   });
 });

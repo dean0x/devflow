@@ -14,7 +14,9 @@ import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { pooled } from './pool.js';
 import { getMemoryDir } from './project-paths.js';
-import { EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, parseAgentMappingEnvelope } from './agent-models.js';
+import {
+  EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, parseAgentMappingEnvelope, saveAgentMappingEnvelope,
+} from './agent-models.js';
 import { isEffortLevel, isValidAgentModelName } from './agent-frontmatter.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock } from './proxy-update-lock.js';
 import { isPaidModelName } from './routing-providers.js';
@@ -52,6 +54,8 @@ export type PerProjectMigrationContext = {
 export interface MigrationRunResult {
   infos: string[];
   warnings: string[];
+  /** Report the warning but leave this migration off the applied list until the next init. */
+  retry?: true;
 }
 
 /**
@@ -141,13 +145,15 @@ const COPY_GIT_OVERRIDE = 'copy-git-override-to-track-v1';
 
 /** D-PAID: A model that can incur charges needs an explicit choice for Track. */
 async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): Promise<MigrationRunResult> {
+  const retry = (message: string): MigrationRunResult => ({
+    infos: [], warnings: [`${COPY_GIT_OVERRIDE}: ${message}`], retry: true,
+  });
   const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async lock => {
     const infos: string[] = [];
     const warnings: string[] = [];
-    const filePath = path.join(devflowDir, 'agent-models.json');
-    const parsed = await parseAgentMappingEnvelope(filePath);
-    if (parsed.kind === 'warn') warnings.push(`${COPY_GIT_OVERRIDE}: ${parsed.message}`);
-    if (parsed.kind !== 'ok' || Object.hasOwn(parsed.rawAgents, TRACK_AGENT_NAME)) return { infos, warnings };
+    const parsed = await parseAgentMappingEnvelope(path.join(devflowDir, 'agent-models.json'));
+    if (parsed.kind === 'warn') return retry(parsed.message);
+    if (parsed.kind === 'skip' || Object.hasOwn(parsed.rawAgents, TRACK_AGENT_NAME)) return { infos, warnings };
 
     const git = parsed.rawAgents.git;
     if (typeof git !== 'object' || git === null || Array.isArray(git)) return { infos, warnings };
@@ -165,15 +171,10 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
     if (track.model === undefined && track.effort === undefined) return { infos, warnings };
 
     const updated = { ...parsed.envelope, agents: { ...parsed.rawAgents, [TRACK_AGENT_NAME]: track } };
-    try {
-      const wrote = await writeFileAtomicExclusive(filePath, JSON.stringify(updated, null, 2) + '\n', undefined, lock.stillHeld);
-      if (!wrote) warnings.push(`${COPY_GIT_OVERRIDE}: Devflow no longer holds the update lock.`);
-    } catch (err) {
-      warnings.push(`${COPY_GIT_OVERRIDE}: could not write ${filePath} — ${String(err)}`);
-    }
-    return { infos, warnings };
+    const saved = await saveAgentMappingEnvelope(devflowDir, updated, lock);
+    return saved.ok ? { infos, warnings } : retry(saved.error);
   });
-  return result.ok ? result.value : { infos: [], warnings: [`${COPY_GIT_OVERRIDE}: ${proxyUpdateLockMessage(result.error)}`] };
+  return result.ok ? result.value : retry(proxyUpdateLockMessage(result.error));
 }
 
 /**
@@ -195,19 +196,11 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
  * This was acceptable with an empty MIGRATIONS registry (D37: the vacuous-truth
  * case); this registry's first real entry is added below. Fix deferred.
  *
- * Note how that interacts with the `canonicalise-agent-keys-vN` entries: runGlobalMigration
- * marks a migration applied for ANY non-throwing return, and those entries never
- * throw — it catches every I/O and parse failure and returns it as a *warning*.
- * So it does NOT hit the unbounded-retry path. It hits the opposite one: a
- * transient EACCES or a failed write records the migration as applied and it
- * never runs again, leaving legacy keys on disk permanently.
- *
- * That is survivable by design rather than by luck: `readAgentMapping` applies
- * canonicaliseAgentKeys on EVERY read, so a user whose disk migration silently
- * failed still resolves their overrides correctly, and the next write persists
- * the canonical keys. The disk file self-heals; only the one-time rewrite is
- * lost. A future fix should make genuine I/O failure (as distinct from
- * "malformed file, skip it") throw so the runner retries it.
+ * A warning alone counts as success. The `canonicalise-agent-keys-vN` entries
+ * use this rule because `readAgentMapping` applies the same key map on each
+ * read. The Track copy has no such fallback. It returns `retry: true` with
+ * a warning if it cannot check or save the override. The next init checks
+ * the file again, so a Track override that the user added takes precedence.
  */
 export const MIGRATIONS: readonly AnyMigration[] = [
   {
@@ -397,7 +390,7 @@ async function runGlobalMigration(
 }> {
   try {
     const runResult = await migration.run(ctx);
-    return { applied: true, failure: null, infos: runResult.infos, warnings: runResult.warnings };
+    return { applied: !runResult.retry, failure: null, infos: runResult.infos, warnings: runResult.warnings };
   } catch (error) {
     return {
       applied: false,
@@ -477,7 +470,7 @@ async function runPerProjectMigration(
     }
   }
 
-  const applied = results.every(r => r.status === 'fulfilled');
+  const applied = results.every(r => r.status === 'fulfilled' && !r.value.retry);
   return { applied, failures, infos, warnings };
 }
 
@@ -520,13 +513,10 @@ export async function runMigrations(
         devflowDir: ctx.devflowDir,
       };
       const outcome = await runGlobalMigration(migration, globalCtx);
-      if (outcome.applied) {
-        newlyApplied.push(migration.id);
-        infos.push(...outcome.infos);
-        warnings.push(...outcome.warnings);
-      } else if (outcome.failure) {
-        failures.push(outcome.failure);
-      }
+      infos.push(...outcome.infos);
+      warnings.push(...outcome.warnings);
+      if (outcome.applied) newlyApplied.push(migration.id);
+      if (outcome.failure) failures.push(outcome.failure);
     } else if (migration.scope === 'per-project') {
       const outcome = await runPerProjectMigration(migration, ctx, discoveredProjects);
       failures.push(...outcome.failures);

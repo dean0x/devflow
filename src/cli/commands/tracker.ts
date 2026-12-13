@@ -385,13 +385,13 @@ export async function runTrackerServers(opts: {
   messages.push({ level: unchanged ? 'info' : 'success', text: `Tracker servers: ${label}${unchanged ? ' (unchanged)' : ''}` });
 
   const restamp = await io.restamp(claudeDir, servers, (message) => messages.push({ level: 'warn', text: message }));
-  const done = restamp.rewritten.length + restamp.unchanged.length;
-  if (restamp.absent.length === TRACKER_STAMPED_AGENTS.length && restamp.failed.length === 0) {
-    messages.push({ level: 'info', text: 'No installed Track or Setup agent to update — run devflow init' });
-  } else if (restamp.rewritten.length > 0) {
+  if (restamp.rewritten.length > 0) {
     messages.push({ level: 'info', text: `Updated the installed ${restamp.rewritten.join(' and ')} agent${restamp.rewritten.length > 1 ? 's' : ''}` });
-  } else if (done > 0 && restamp.failed.length === 0) {
+  } else if (restamp.unchanged.length > 0 && restamp.failed.length === 0) {
     messages.push({ level: 'info', text: 'The installed agents already carry this list' });
+  }
+  if (restamp.absent.length === TRACKER_STAMPED_AGENTS.length) {
+    messages.push({ level: 'info', text: 'No installed Track or Setup agent to update — run devflow init' });
   }
 
   return { ok: true, state: next, messages };

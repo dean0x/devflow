@@ -31,11 +31,12 @@
  *
  * Never throws: every failure is a warning, because the install must not die on a stamp.
  */
-import { promises as fs } from 'fs';
 import * as path from 'path';
 
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
+import { MAX_AGENT_FILE_BYTES } from '../../core/agent-models.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
+import { readFileBytes } from '../../core/read-file-bytes.js';
 import { TRACK_AGENT_NAME, trackerServerTools } from '../../core/tracker.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
@@ -134,21 +135,23 @@ async function rewriteInstalledAgentTools(
   agentsDir: string, agent: string, tools: readonly string[], links: LinkReport, warn: (message: string) => void,
 ): Promise<StampOutcome> {
   const target = path.join(agentsDir, mdFileName(agent));
-  let current: string;
-  try {
-    current = await fs.readFile(target, 'utf-8');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';
-    warn(`tracker servers: cannot read ${mdFileName(agent)} (${target}) — ${String(err)}`);
+  const current = await readFileBytes(target, MAX_AGENT_FILE_BYTES);
+  if (current === 'absent') return 'absent';
+  if (typeof current === 'string') {
+    warn(`tracker servers: cannot read ${mdFileName(agent)} (${target}) — ${current}`);
     return 'failed';
   }
 
-  const stamped = stampAgentTools(current, tools);
+  const stamped = stampAgentTools(current.toString('utf8'), tools);
   if (!stamped.ok) {
     warn(`tracker servers: ${mdFileName(agent)} could not update its allowlist (${stamped.error}). Run devflow init to reinstall it.`);
     return 'failed';
   }
   if (!stamped.value.changed) return 'unchanged';
+  if (Buffer.byteLength(stamped.value.content) > MAX_AGENT_FILE_BYTES) {
+    warn(`tracker servers: the new list would make ${mdFileName(agent)} too large. Run devflow init to reinstall it.`);
+    return 'failed';
+  }
   try {
     await writeFileReplacingLink(target, stamped.value.content, links);
     return 'rewritten';
