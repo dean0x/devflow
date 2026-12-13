@@ -1471,20 +1471,28 @@ describe('T3: Catalog commands use the model cache folder', () => {
   it.each([
     ['external', discoverExternalModels],
     ['Claude', discovery.discoverClaudeModels],
-  ] as const)('loads the %s catalog with a settings file in the system temp folder', async (_name, discover) => {
+  ] as const)('keeps the live %s catalog unchanged by system temp settings', async (_name, discover) => {
     expect(await resolveProxyBin()).toMatchObject({ ok: true });
     const scratchTemp = path.join(tmpDir, 'system-temp');
     await fsAsync.mkdir(scratchTemp, { mode: 0o700 });
-    await fsAsync.writeFile(path.join(scratchTemp, 'subswitch.config.json'), '{');
     vi.stubEnv('TMPDIR', scratchTemp);
     try {
       expect(os.tmpdir()).toBe(scratchTemp);
-      const result = await discover(cacheDir, logPath, liveRuntimeDeps);
-      expect(result, discoveryLog()).toMatchObject({ known: true, source: 'live' });
+      const before = await discover(cacheDir, logPath, liveRuntimeDeps);
+      assert(before.known, discoveryLog());
+      expect(before.source).toBe('live');
+      expect(before.aliasToId.size).toBeGreaterThan(0);
+
+      await fsAsync.writeFile(path.join(scratchTemp, 'subswitch.config.json'), JSON.stringify({
+        providers: { codex: { aliases: { 'temp-only-alias': 'gpt-6.1-terra' } } },
+        codexIngress: { claude: { aliases: { opus: 'claude-temp-only' } } },
+      }));
+      const after = await discover(path.join(tmpDir, 'fresh-cache'), logPath, liveRuntimeDeps);
+      expect(after, discoveryLog()).toEqual(before);
     } finally {
       vi.unstubAllEnvs();
     }
-  }, LIVE_SPAWN_TEST_TIMEOUT_MS);
+  }, 2 * LIVE_SPAWN_TEST_TIMEOUT_MS);
 });
 
 // ---------------------------------------------------------------------------

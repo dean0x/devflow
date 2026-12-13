@@ -10,6 +10,7 @@ import * as atomic from '../src/core/fs-atomic.js';
 import * as models from '../src/core/model-discovery.js';
 import * as proxy from '../src/core/proxy-state.js';
 import * as identity from '../src/core/relay-identity.js';
+import { readProviderState } from '../src/core/provider-state-file.js';
 
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn() }));
 const { bindPid } = vi.hoisted(() => ({ bindPid: vi.fn<() => { stdout: string; code: number }>() }));
@@ -321,29 +322,17 @@ describe('explicit provider effects', () => {
     expect(output().match(/Restart external model routing:/g)).toHaveLength(1);
   });
 
-  it('saves Cursor on without a block on an identity-only relay, then adds an empty block on a capable relay', async () => {
-    seed(routing, { port });
-    pin('cursor:fixture');
-    const installed = bytes(agent);
-    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
-    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
-    await run('cursor', '--on');
-    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
-    expect(json(routing)).toEqual({ port });
-    expect(bytes(agent)).toBe(installed);
-    expect(output()).toContain('devflow proxy --disable, then devflow proxy --enable');
-
-    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
-    await run('cursor', '--on');
-    expect(json(routing)).toHaveProperty('providers.cursor', {});
-  });
-
-  it('keeps an existing Cursor block and defers promotion on provider on with a 0.14 listener', async () => {
-    const base = '{"providers":{"cursor":{ "allowPaidModels": true }}}';
+  it.each([
+    ['absent', `{ "port": ${port} }\n`],
+    ['existing', `{ "port": ${port}, "providers": { "cursor": { "allowPaidModels": true } } }\n`],
+  ] as const)('saves Cursor on without hot changes or promotion on a 0.14 listener (%s block)', async (_name, base) => {
     seed(routing, base);
-    seed(mapping, { version: 1, agents: { explore: { model: 'cursor:fixture' } } });
-    seed(agent, '---\nname: Explore\nmodel: sonnet\n---\n');
-    const installed = bytes(agent);
+    pin('cursor:fixture');
+    const installed = '---\nname: Explore\nmodel: sonnet\n---\n';
+    seed(agent, installed);
+    seed(snapshot, { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, relayCapable: true,
+      providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: true }] });
+    expect(readProviderState(join(home, '.devflow'))).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
     vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
       value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
@@ -352,8 +341,21 @@ describe('explicit provider effects', () => {
 
     expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
     expect(bytes(routing)).toBe(base);
+    expect(doctor.runDoctorJson).toHaveBeenCalledOnce();
     expect(bytes(agent)).toBe(installed);
-    expect(output().match(/Restart external model routing:/g)).toHaveLength(1);
+    expect(output().match(/^Restart external model routing: devflow proxy --disable, then devflow proxy --enable\.$/gm) ?? []).toHaveLength(1);
+  });
+
+  it('adds an empty Cursor block when provider on sees a capable relay', async () => {
+    seed(routing, { port });
+    pin('cursor:fixture');
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+
+    await run('cursor', '--on');
+
+    expect(json(routing)).toHaveProperty('providers.cursor', {});
   });
 
   it('applies Gemini on without consent and clears only Gemini on auto', async () => {
