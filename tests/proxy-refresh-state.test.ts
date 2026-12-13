@@ -55,7 +55,7 @@ it('accepts the refresh arguments from SessionStart and uses its config director
   await parseProxy(args.slice(2));
 
   expect(process.exitCode).toBe(0);
-  expect(refresh).toHaveBeenCalledExactlyOnceWith(devflowDir, { ifStale: true, claudeDir });
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(devflowDir, { ifStale: true, claudeDir, beforeRefresh: expect.any(Function) });
   expect(p.log.error).not.toHaveBeenCalled();
   expect(p.log.info).not.toHaveBeenCalled();
 });
@@ -69,7 +69,7 @@ it('accepts the unthrottled refresh from an agent save and uses its config direc
   expect(args[1]).toBe('proxy');
   await parseProxy(args.slice(2));
   expect(process.exitCode).toBe(0);
-  expect(refresh).toHaveBeenCalledExactlyOnceWith(devflowDir, { ifStale: undefined, claudeDir });
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(devflowDir, { ifStale: undefined, claudeDir, beforeRefresh: expect.any(Function) });
 });
 
 it.each([

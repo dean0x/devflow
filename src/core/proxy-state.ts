@@ -92,9 +92,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Require a JSON object and use defaults for missing or invalid fields.
  * Return a default disabled state when the file is missing.
  */
-export async function readProxyState(devflowDir: string): Promise<Result<ProxyState, string>> {
+export async function readProxyState(devflowDir: string, requireManagedPort = false): Promise<Result<ProxyState, string>> {
   const statePath = join(devflowDir, 'proxy.json');
-  const bytes = await readFileBytes(statePath, MAX_PROXY_FILE_BYTES);
+  const readManagedState = () => {
+    const file = readOwnFileSync(statePath, ROUTING_FILE_POLICY);
+    return file.kind === 'ok' ? file.bytes : file.kind;
+  };
+  const bytes = requireManagedPort ? readManagedState() : await readFileBytes(statePath, MAX_PROXY_FILE_BYTES);
   if (bytes === 'absent') {
     return Ok({ version: 1, enabled: false, port: DEFAULT_PROXY_PORT,
       binPath: null, configPath: null, nodePath: null, cliPath: null, resolvedAt: null, devflowVersion: null });
@@ -105,6 +109,9 @@ export async function readProxyState(devflowDir: string): Promise<Result<ProxySt
     const data: unknown = JSON.parse(content);
     if (!isPlainObject(data)) return Err(PROXY_STATE_PARSE_ERROR);
 
+    if (requireManagedPort && (typeof data.port !== 'number' || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535)) {
+      return Err(PROXY_STATE_PARSE_ERROR);
+    }
     // Tolerant parse: provide safe defaults for missing/invalid fields.
     const { nodePath, cliPath } = data;
     const hasEntries = typeof nodePath === 'string' && ancestorDirs(nodePath) !== null &&

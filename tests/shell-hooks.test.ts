@@ -5665,7 +5665,7 @@ describe('ensure-proxy behavioral tests', () => {
     }
   });
 
-  it.each([false, true])('uses one bounded foreground health read without curl (slow: %s)', async slow => {
+  it.each(['old', 'slow', 'failed'] as const)('uses one bounded foreground health read without curl (%s)', async condition => {
     const healthRead = vi.fn();
     const healthTimedOut = vi.fn();
     const server = net.createServer(socket => {
@@ -5673,8 +5673,9 @@ describe('ensure-proxy behavioral tests', () => {
       socket.on('error', () => socket.destroy());
       socket.once('data', () => {
         healthRead();
-        if (slow) return;
-        const body = '{"name":"subswitch","version":"0.13.0"}';
+        if (condition === 'slow') return;
+        const body = JSON.stringify({ name: 'subswitch', version: condition === 'failed' ? '0.15.0' : '0.13.0',
+          pid: 123, nonce: 'a'.repeat(32) });
         socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
       });
     });
@@ -5703,6 +5704,11 @@ describe('ensure-proxy behavioral tests', () => {
       if (!installed.ok) throw new Error(installed.error);
       writeProxyJson({ enabled: true, port: address.port, binPath: installed.value.binPath, nodePath, cliPath });
       const now = Date.now();
+      if (condition === 'failed') {
+        fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-relay-upgrade.json'), JSON.stringify({
+          pair: { running: '0.15.0', installed: '0.15.0' }, state: 'failed', at: now,
+        }), { mode: 0o600 });
+      }
       fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
         schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
       }), { mode: 0o600 });

@@ -43,7 +43,8 @@ import {
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
 import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
-import { proveOwnedRelay, readPidFile, realResolveListeningPid } from '../../core/relay-ownership.js';
+import { proveOwnedRelay, readPidFile, realResolveListeningPid, relayStartRecord } from '../../core/relay-ownership.js';
+import { runRelayUpgradeLocked } from '../../core/relay-upgrade.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -1052,6 +1053,7 @@ interface ProxyOptions {
   off?: boolean;
   auto?: boolean;
   ifStale?: boolean;
+  backgroundRefresh?: boolean;
   claudeConfigDir?: string;
   port?: string;
 }
@@ -1067,6 +1069,7 @@ export const proxyCommand = new Command('proxy')
   .option('--off', 'Turn the selected provider off')
   .option('--auto', 'Use the default mode for the selected provider')
   .addOption(new Option('--if-stale').hideHelp())
+  .addOption(new Option('--background-refresh').hideHelp())
   .addOption(new Option('--claude-config-dir <dir>').hideHelp())
   .option('--port <n>', 'Port for the local relay (default: remembered or 4141)')
   .action(async (options: ProxyOptions) => {
@@ -1074,7 +1077,7 @@ export const proxyCommand = new Command('proxy')
     if (options.provider !== undefined) {
       const id = options.provider;
       if (!isRoutingProviderId(id) || id === 'together' || modes.length > 1 || options.enable ||
-          options.disable || options.status || options.refreshState || options.ifStale ||
+          options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh ||
           options.claudeConfigDir !== undefined || options.port !== undefined) {
         p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
         process.exitCode = 1;
@@ -1088,7 +1091,7 @@ export const proxyCommand = new Command('proxy')
       process.exitCode = 1;
       return;
     }
-    if ((options.ifStale && !options.refreshState) ||
+    if (((options.ifStale || options.backgroundRefresh) && !options.refreshState) ||
         (options.claudeConfigDir !== undefined && (!options.refreshState || !path.isAbsolute(options.claudeConfigDir))) ||
         (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
       p.log.error('Use --refresh-state on its own or with --if-stale.');
@@ -1099,7 +1102,9 @@ export const proxyCommand = new Command('proxy')
       const result = await refreshProviderState(getDevFlowDirectory(), {
         ifStale: options.ifStale,
         claudeDir: options.claudeConfigDir ?? getClaudeDirectory(),
+        ...(options.backgroundRefresh ? { beforeRefresh: runRelayUpgradeLocked } : {}),
       });
+      if (options.backgroundRefresh) return;
       if (result === 'disabled') p.log.info('External model routing is off.');
       else if (!options.ifStale && result === 'ok') p.log.info('Provider sign-in states are current.');
       else if (!options.ifStale && result === 'pending') p.log.info('Provider check: pending.');
@@ -1373,10 +1378,6 @@ async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId 
 function reportLocalFallback(count: number): void {
   if (count === 0) return;
   p.log.info(`Local fallback: ${count} ${count === 1 ? 'agent' : 'agents'} changed to the default model.`);
-}
-
-function relayStartRecord(pid: number, configPath: string): string {
-  return `${pid}\n${JSON.stringify(configPath)}\n`;
 }
 
 /** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */

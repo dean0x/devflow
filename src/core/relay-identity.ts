@@ -50,18 +50,34 @@ export function classifyLiveRelay(
   return savedBinPath === installedBinPath ? 'absent' : 'unreadable';
 }
 
-/** D-RELAY-SKEW-RESTART: A cold start at the installed path needs no manual restart. */
-export function relayRestartHint(
-  probe: Result<RelayIdentity, RelayIdentityError>, savedBinPath: string | null,
-  installed: Readonly<{ binPath: string; version?: string }> | undefined,
-): string | undefined {
+export type RelayProbe = Result<RelayIdentity, RelayIdentityError>;
+export type InstalledRelay = Readonly<{ binPath: string; version?: string }>;
+
+/** @D-RELAY-SKEW-RESTART Use the published version floor, not an undocumented health field. */
+export function supportsRelayHandover(version: unknown): boolean {
+  const order = compareRelayVersions(version, '0.15.0');
+  return order !== null && order >= 0;
+}
+
+export function relayRestartDecision(
+  probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined,
+  attempt: 'none' | 'done' | 'failed' = 'none',
+): ReturnType<typeof decideRelaySkew> {
   const relay = classifyLiveRelay(probe, savedBinPath, installed?.binPath);
-  if (relay === 'absent') return undefined;
-  if (!probe.ok) return OLD_RELAY_NOTICE;
-  const skew = decideRelaySkew({ runningVersion: probe.value.version, installedVersion: installed?.version,
-    drainCapable: false, hasAttemptRecord: false, matchesInstalledPath: savedBinPath === installed?.binPath });
-  if (skew === 'restart') return undefined;
-  return skew === 'hint' || relay !== 'capable' ? OLD_RELAY_NOTICE : undefined;
+  if (relay === 'absent') return 'none';
+  if (!probe.ok || attempt === 'failed') return 'hint';
+  const { version, pid, nonce, relayClass } = probe.value;
+  const skew = decideRelaySkew({ runningVersion: version, installedVersion: installed?.version,
+    drainCapable: pid !== undefined && nonce !== undefined && supportsRelayHandover(version),
+    hasAttemptRecord: attempt !== 'none', matchesInstalledPath: savedBinPath === installed?.binPath });
+  return skew === 'none' && relayClass !== 'capable' ? 'hint' : skew;
+}
+
+export function relayRestartHint(
+  probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined,
+  attempt?: 'none' | 'done' | 'failed',
+): string | undefined {
+  return relayRestartDecision(probe, savedBinPath, installed, attempt) === 'hint' ? OLD_RELAY_NOTICE : undefined;
 }
 
 type TcpState = 'connected' | 'absent' | 'unreadable';

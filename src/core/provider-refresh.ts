@@ -33,6 +33,7 @@ const alwaysOn: ReadonlySet<RoutingProviderId> = new Set(['codex']);
 const noAdds: readonly OptInProviderId[] = [];
 export interface ProviderRefreshOptions {
   readonly ifStale?: boolean;
+  readonly beforeRefresh?: (handle: ProxyUpdateLock) => Promise<unknown>;
   /** Validated install root for the frontmatter writer, not the routing runtime. */
   readonly claudeDir?: string;
 }
@@ -74,7 +75,10 @@ type Check = (configPath: string) => ReturnType<typeof runDoctorJson>;
 /** @D-REFRESH-RUNNER Check state once without waiting for other writers. */
 export async function refreshProviderState(devflowDir: string, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps = {}): Promise<ProviderRefreshOutcome> {
   if (!(await isProxyEnabled(devflowDir))) return 'disabled';
-  const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle => refreshLocked(handle, opts, deps));
+  const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+    await opts.beforeRefresh?.(handle);
+    return refreshLocked(handle, opts, deps);
+  });
   if (locked.ok) return locked.value;
   if (locked.error === 'busy') return 'busy';
   await (deps.log ?? logProxyDiagnostic)(devflowDir, `[provider refresh] Update lock: ${locked.error}.`);

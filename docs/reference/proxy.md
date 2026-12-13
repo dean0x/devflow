@@ -159,7 +159,9 @@ The HUD shows a `Providers:` segment for providers that the snapshot marks as ac
 
 ### Restart after an upgrade
 
-Devflow does not stop a live relay on its own after an upgrade. When Devflow detects an older relay or cannot read its version, the picker and session start give one restart notice each. At session start, the hook gives its minimum-version notice only if it cannot verify the session-start entry. The two paths do not repeat the notice in one session.
+A background check can hand the port to the installed relay if the live relay supports handover. Open requests can finish on the old relay. A relay at 0.14.0 or earlier needs a manual restart.
+
+If Devflow cannot start or verify a handover, session start or the picker gives one restart notice. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
 
 > Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
 

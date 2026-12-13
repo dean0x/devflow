@@ -51,6 +51,8 @@ import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
+import { writeProviderState } from '../src/core/provider-state-file.js';
+import * as upgrade from '../src/core/relay-upgrade.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
@@ -91,6 +93,37 @@ it.each([true, false])('disable removes the snapshot and preserves only a live d
     else await expect(fsAsync.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
     process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  }
+});
+
+it('runs handover before a stale-only background refresh, never from a manual refresh', async () => {
+  const home = await fsAsync.realpath(await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+  assertTempHome(home);
+  const dir = path.join(home, '.devflow');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  const exitCode = process.exitCode;
+  const handover = vi.spyOn(upgrade, 'runRelayUpgradeLocked').mockResolvedValue('done');
+  const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+  try {
+    await fsAsync.mkdir(dir, { mode: 0o700 });
+    await fsAsync.writeFile(path.join(dir, 'proxy.json'), '{"enabled":true,"port":49123}');
+    await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, {
+      schema: 1, checkStatus: 'ok', resultAt: Date.now(), pendingSince: null, providers: [],
+    }));
+    proxyCommand.setOptionValue('disable', undefined);
+    await proxyCommand.parseAsync(['--refresh-state', '--if-stale'], { from: 'user' });
+    expect(handover).not.toHaveBeenCalled();
+    await proxyCommand.parseAsync(['--refresh-state', '--if-stale', '--background-refresh'], { from: 'user' });
+    expect(handover).toHaveBeenCalledOnce();
+    expect(info).not.toHaveBeenCalled();
+  } finally {
+    for (const flag of ['refreshState', 'ifStale', 'backgroundRefresh']) proxyCommand.setOptionValue(flag, undefined);
+    process.exitCode = exitCode;
+    info.mockRestore();
+    handover.mockRestore();
     vi.unstubAllEnvs();
     await fsAsync.rm(home, { recursive: true, force: true });
   }

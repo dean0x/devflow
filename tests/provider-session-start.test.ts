@@ -49,6 +49,34 @@ it.each([
   expect(files.map(file => readFileSync(join(devflowDir, file)))).toEqual(before);
 });
 
+it.each(['free', 'update-lock', 'spawn-lock', 'failed', 'unsafe', 'new-version'] as const)(
+  'checks handover before the snapshot throttle (%s)', async condition => {
+    const installed = condition === 'new-version' ? '0.17.0' : '0.16.0';
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { version: '0.15.0', relayClass: 'capable', pid: 123, nonce: 'a'.repeat(32) } });
+    vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture', npxWarning: false, version: installed } });
+    await publish(Date.now(), null);
+    if (condition === 'spawn-lock') mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
+    if (condition === 'failed' || condition === 'unsafe' || condition === 'new-version') {
+      writeFileSync(join(devflowDir, 'proxy-relay-upgrade.json'), JSON.stringify({
+        pair: { running: '0.15.0', installed: '0.16.0' }, state: 'failed', at: Date.now(),
+      }), { mode: condition === 'unsafe' ? 0o644 : 0o600 });
+    }
+    const print = vi.fn();
+    const run = () => runSessionStart({ ...deps(), print });
+    if (condition === 'update-lock') await withProxyUpdateLock(devflowDir, { wait: 'none' }, run);
+    else await run();
+
+    if (condition === 'free' || condition === 'new-version') {
+      expect(spawnRefresh).toHaveBeenCalledOnce();
+      expect(print).not.toHaveBeenCalled();
+    } else {
+      expect(spawnRefresh).not.toHaveBeenCalled();
+      expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
+    }
+  });
+
 it('prints no restart line on a cold start, but one for an unproved listener or another path', async () => {
   await publish(Date.now(), null);
   const results: string[][] = [];
@@ -106,7 +134,7 @@ it('detaches the recorded CLI sibling through the current Node and a scrubbed en
   expect(isAbsolute(cli)).toBe(true);
   expect(options.env.NODE_OPTIONS).toBeUndefined();
   expect(options.env.CLAUDE_CONFIG_DIR).toBeUndefined();
-  expect(spawnRefresh).toHaveBeenCalledWith(process.execPath, [expect.stringMatching(/\/cli\.js$/), 'proxy', '--refresh-state', '--if-stale',
+  expect(spawnRefresh).toHaveBeenCalledWith(process.execPath, [expect.stringMatching(/\/cli\.js$/), 'proxy', '--refresh-state', '--background-refresh', '--if-stale',
     '--claude-config-dir', claudeDir], expect.objectContaining({ detached: true, stdio: 'ignore', cwd: devflowDir }));
   expect(unref).toHaveBeenCalledOnce();
 });

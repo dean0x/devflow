@@ -23,7 +23,8 @@
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
-import { relayRestartHint, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
+import { relayRestartDecision, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
+import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from '../../core/relay-upgrade.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
@@ -73,6 +74,7 @@ import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type P
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   isPaidModelName,
+  OLD_RELAY_NOTICE,
   parseQualifiedModel,
   providerSetupLine,
   providerSetupLines,
@@ -1136,8 +1138,11 @@ export const agentsCommand = new Command('agents')
 
     const [catalog, listener, installed] = opened;
     const canPromote = listener?.proof.ok === true && listener.proof.value.relayClass === 'capable';
-    const restartHint = listener === undefined ? undefined
-      : relayRestartHint(listener.proof, listener.binPath, installed?.ok ? installed.value : undefined);
+    const runtime = installed?.ok ? installed.value : undefined;
+    const skew = listener === undefined ? 'none' : relayRestartDecision(
+      listener.proof, listener.binPath, runtime, readRelayUpgradeAttempt(devflowDir, listener.proof, runtime),
+    );
+    const restartHint = skew === 'hint' || (skew === 'restart' && !canLaunchRelayUpgrade(devflowDir)) ? OLD_RELAY_NOTICE : undefined;
     const currentView = { ...view, ...view.at(Date.now()) };
     const pickerView = canPromote ? currentView : { ...currentView, usable: new Set<never>(), authorized: new Set<never>() };
     const tuiState = await buildTuiState(

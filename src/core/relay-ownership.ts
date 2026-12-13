@@ -1,5 +1,5 @@
 import { spawn as cpSpawn } from 'child_process';
-import { promises as fs } from 'fs';
+import { readOwnFileSync } from './read-own-file.js';
 import type { Result } from './proxy-state.js';
 import { verifyRelayIdentity } from './relay-identity.js';
 
@@ -9,7 +9,7 @@ const LISTENER_PID_POLL_DEADLINE_MS = 2_000;
  * @D-EFR-5 Resolve one PID for the TCP listener on a validated port.
  * Return null if the platform or probe cannot prove a single listening PID.
  */
-export async function realResolveListeningPid(port: number): Promise<number | null> {
+export async function realResolveListeningPid(port: number, budgetMs = LISTENER_PID_POLL_DEADLINE_MS): Promise<number | null> {
   if (process.platform !== 'darwin' && process.platform !== 'linux') {
     return null;
   }
@@ -28,7 +28,7 @@ export async function realResolveListeningPid(port: number): Promise<number | nu
       proc.unref();
       proc.removeListener('close', onClose);
       resolve(null);
-    }, LISTENER_PID_POLL_DEADLINE_MS);
+    }, Math.min(budgetMs, LISTENER_PID_POLL_DEADLINE_MS));
     const finish = (pid: number | null): void => {
       clearTimeout(timer);
       resolve(pid);
@@ -45,13 +45,21 @@ export async function realResolveListeningPid(port: number): Promise<number | nu
 
 /** Read the relay PID. Return null if the record has no usable PID. */
 export async function readPidFile(pidPath: string): Promise<number | null> {
-  try {
-    const pidStr = await fs.readFile(pidPath, 'utf-8');
-    const pid = parseInt(pidStr.trim(), 10);
-    return !isNaN(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
+  const file = readOwnFileSync(pidPath, RELAY_PID_POLICY);
+  return file.kind === 'ok' ? parseRelayPid(file.bytes) : null;
+}
+
+export const RELAY_PID_POLICY = { maxBytes: 4096, mode: 'any' } as const;
+
+export function parseRelayPid(bytes: Buffer): number | null {
+  const first = bytes.toString('utf8').split('\n', 1)[0]?.trim() ?? '';
+  if (!/^[1-9][0-9]{0,9}$/.test(first)) return null;
+  const pid = Number(first);
+  return pid <= 0x7fff_ffff ? pid : null;
+}
+
+export function relayStartRecord(pid: number, configPath: string): string {
+  return `${pid}\n${JSON.stringify(configPath)}\n`;
 }
 
 type OwnedRelay =

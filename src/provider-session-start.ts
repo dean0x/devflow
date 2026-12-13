@@ -11,8 +11,10 @@ import {
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled, readProxyState, resolveProxyBin } from './core/proxy-state.js';
-import { relayRestartHint, verifyRelayIdentity } from './core/relay-identity.js';
-import { peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
+import { relayRestartDecision, verifyRelayIdentity } from './core/relay-identity.js';
+import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
+import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from './core/relay-upgrade.js';
+import { OLD_RELAY_NOTICE } from './core/routing-providers.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -97,7 +99,7 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
 /** D-REFRESH-RUNNER: Callers supply the CLI from a validated install. Do not inherit the parent environment. */
 export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir: string | undefined,
   ifStale: boolean, onError: () => void, spawnRefresh: NonNullable<SessionStartDeps['spawnRefresh']> = spawn): void {
-  const args = [cli, 'proxy', '--refresh-state'];
+  const args = [cli, 'proxy', '--refresh-state', '--background-refresh'];
   if (ifStale) args.push('--if-stale');
   if (claudeDir !== undefined && isAbsolute(claudeDir)) args.push('--claude-config-dir', resolve(claudeDir));
   const child = spawnRefresh(process.execPath, args, {
@@ -118,22 +120,38 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     const print = deps.print ?? (text => process.stdout.write(text));
     const { port, binPath } = state.value;
     const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
-    const hint = relayRestartHint(identity, binPath, installed.ok ? installed.value : undefined);
-    if (hint !== undefined) print(hint);
-    const separator = hint === undefined ? '' : '\n';
+    const runtime = installed.ok ? installed.value : undefined;
+    const skew = relayRestartDecision(identity, binPath, runtime, readRelayUpgradeAttempt(devflowDir, identity, runtime));
+    const refreshFree = () => peekProxyUpdateLock(devflowDir) === 'free' && peekDoctorMarker(devflowDir) === 'free';
+    const handoverFree = () => canLaunchRelayUpgrade(devflowDir);
+    const upgrade = skew === 'restart' && handoverFree();
+    let printed = false;
+    const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
+    if (skew === 'hint' || (skew === 'restart' && !upgrade)) printLine(OLD_RELAY_NOTICE);
     const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
     if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
     if (snapshot.kind === 'valid') {
       const { notice } = snapshot.value;
       if (notice != null) {
-        const diagnostic = await showNotice(devflowDir, notice.occurrence, text => print(separator + text));
+        const diagnostic = await showNotice(devflowDir, notice.occurrence, printLine);
         if (diagnostic !== null) await log(diagnostic);
       }
-      if (isRefreshThrottled(snapshot.value)) return 0;
+      if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') return 0;
     }
-    if (peekProxyUpdateLock(devflowDir) !== 'free' || peekDoctorMarker(devflowDir) !== 'free') return 0;
+    if (!refreshFree() || (upgrade && !handoverFree())) {
+      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      return 0;
+    }
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
-    launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void logFailure(); }, deps.spawnRefresh);
+    const reportLaunchFailure = () => {
+      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      return logFailure();
+    };
+    try {
+      launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh);
+    } catch {
+      await reportLaunchFailure();
+    }
   } catch {
     await logFailure();
   }
