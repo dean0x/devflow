@@ -22,6 +22,8 @@ import * as proxyState from '../src/core/proxy-state.js';
 import { getPackageRoot } from '../src/core/paths.js';
 import { claimOwned, readOwned } from '../src/core/routing-owned.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import { parseDoctorJson } from '../src/core/doctor-json.js';
+import { refreshLocked } from '../src/core/provider-refresh.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -259,9 +261,8 @@ describe('hot routing config', () => {
     if (state === 'valid') expect(await fs.readFile(target, 'utf8')).toBe(existing);
   });
 
-  it('replaces only the previous stock hint and writes an empty Cursor block', async () => {
-    const old = 'Run `devflow proxy --provider {id} --on`.';
-    await fs.writeFile(file(), JSON.stringify({ hints: { notEnabled: old } }), { mode: 0o600 });
+  it.each([{}, { notEnabled: 'Run `devflow proxy --provider {id} --on`.' }])('writes the neutral relay hint with stored hints %j', async hints => {
+    await fs.writeFile(file(), JSON.stringify({ hints }), { mode: 0o600 });
     const result = await run(async handle => {
       const base = proxyState.readRoutingBase(tmpDir);
       const staged = await proxyState.writeRoutingConfigHot(handle, { addBlocks: ['cursor'], authFallbacks: {}, hints: { notEnabled: HINT_NOT_ENABLED } }, base);
@@ -270,6 +271,31 @@ describe('hot routing config', () => {
     });
     expect(result).toBe(true);
     expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { cursor: {} }, hints: { notEnabled: HINT_NOT_ENABLED } });
+  });
+
+  it.each(['enable', 'refresh'] as const)('commits an empty Cursor block from signed-in evidence on %s', async phase => {
+    const port = 49_152;
+    const binPath = '/fixture/relay.js';
+    const doctor = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0',
+      providers: [{ id: 'cursor', state: 'signed_in', renewable: false, expiresAt: null }] })), 0);
+    if (!doctor.ok) throw new Error('Invalid doctor fixture');
+    await fs.writeFile(file(), JSON.stringify({ port }));
+    expect((await proxyState.writeProxyState(tmpDir, proxyState.buildProxyState({
+      enabled: true, port, configPath: file(), binPath,
+    }))).ok).toBe(true);
+
+    const result = await run(handle => refreshLocked(handle, phase === 'refresh' ? {} : {
+      context: 'explicit', doctorBase: proxyState.readRoutingBase(tmpDir), doctorResult: doctor.value,
+    }, {
+      resolveBin: async () => ({ ok: true, value: { binPath, npxWarning: false, version: '0.15.0' } }),
+      verifyIdentity: async () => ({ ok: true, value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } }),
+      runDoctor: async () => doctor, readCatalog: () => ({ known: false }), log: async () => {},
+    }));
+
+    expect(result).toBe('ok');
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({
+      port, providers: { cursor: {} }, hints: { notEnabled: HINT_NOT_ENABLED },
+    });
   });
 
   it('preserves a user hint and skips a candidate if no bytes need to change', async () => {

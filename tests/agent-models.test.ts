@@ -44,6 +44,9 @@ import { resolveAgentSource } from './helpers.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
+import { buildModelCycle } from '../src/cli/agents-view/state.js';
+import { readProviderView } from '../src/core/provider-fallback.js';
+import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -683,25 +686,33 @@ describe('reapplyAgentMapping', async () => {
     expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
   });
 
-  it('keeps the installed Codex model line byte-identical without fresh evidence', async () => {
+  it.each(['unknown', 'stale'] as const)('hides Codex families, preserves an installed line, and skips new promotion with %s evidence', async evidence => {
     const model = 'gpt-5.6-sol';
+    const catalog: ExternalModelCatalog = { known: true, source: 'cache', cursorPool: null,
+      models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
+      aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: ['sol'] };
     const original = Buffer.from(codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, 'model:   sol'));
+    const reviewFile = path.join(tmpInstallDir, 'review.md');
+    const review = `---\nname: Review\nmodel: ${reviewShippedDefault}\n---\n`;
     await fs.writeFile(path.join(tmpDevflowDir, 'proxy.json'), '{"enabled":true,"port":49123}');
     await fs.writeFile(path.join(tmpDevflowDir, PROVIDER_STATE_FILE), JSON.stringify({
-      schema: 1, relayCapable: true, resultAt: Date.now() - PROVIDER_STATE_MAX_AGE_MS, checkStatus: 'ok', pendingSince: null,
-      providers: [{ id: 'codex', state: 'signed_in', expiresAt: null, renewable: false, active: true }],
+      schema: 1, relayCapable: true, resultAt: Date.now() - (evidence === 'stale' ? PROVIDER_STATE_MAX_AGE_MS : 0),
+      checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'codex', state: evidence === 'stale' ? 'signed_in' : 'unknown', expiresAt: null, renewable: false, active: true }],
     }), { mode: 0o600 });
     await fs.writeFile(codeFile(), original);
-    expect(await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model } } })).toMatchObject({ ok: true });
+    await fs.writeFile(reviewFile, review);
+    expect(await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model }, review: { model } } })).toMatchObject({ ok: true });
 
+    const view = await readProviderView(tmpDevflowDir);
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
-      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), currentRelayCapable: true, catalog: {
-        known: true, source: 'cache', cursorPool: null, models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
-        aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: ['sol'],
-      } }));
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), currentRelayCapable: true, catalog }));
 
-    expect(result).toMatchObject({ ok: true, value: { failed: [], unchanged: ['code'], updatedModel: [] } });
+    expect(buildModelCycle(catalog, new Set(['codex']))).toContain('sol');
+    expect(buildModelCycle(catalog, view.usable)).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
+    expect(result).toMatchObject({ ok: true, value: { failed: [], updatedModel: [] } });
     expect(await fs.readFile(codeFile())).toEqual(original);
+    expect(await fs.readFile(reviewFile, 'utf8')).toContain(`\nmodel: ${reviewShippedDefault}\n`);
   });
 
   it('keeps the model bytes with a keep gate and changes only effort', async () => {

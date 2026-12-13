@@ -141,6 +141,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       healthVersion?: string;
       signedIn?: readonly string[];
       cursorPaid?: true;
+      cursorOff?: true;
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
     } = {},
   ) {
@@ -239,6 +240,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
     const routingPath = path.join(machineDir, 'proxy-routing.json');
     if (options.cursorPaid) await fs.writeFile(routingPath, '{"providers":{"cursor":{"allowPaidModels":true}}}');
+    if (options.cursorOff) {
+      await fs.writeFile(path.join(machineDir, 'proxy-providers.json'), '{"version":1,"providers":{"cursor":"off"}}', { mode: 0o600 });
+    }
     if (options.namedFallback) {
       await fs.writeFile(routingPath, JSON.stringify({ modelRedirects: namedRules }));
       await fs.mkdir(path.dirname(agentPath), { recursive: true });
@@ -396,6 +400,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
   });
 
+  it('does not provision a signed-in Cursor provider in stored off on enable', async () => {
+    const result = await enableWithRelay('0.15.0', 'success', { signedIn: ['kimi', 'cursor'], cursorOff: true });
+    expect(process.exitCode).not.toBe(1);
+    expect(JSON.parse(result.routingBytes).providers).toEqual({ kimi: {} });
+  });
+
   it('keeps the Cursor paid opt-in on enable', async () => {
     const result = await enableWithRelay('0.15.0', 'success', { signedIn: ['kimi', 'gemini', 'cursor'], cursorPaid: true });
     expect(process.exitCode).not.toBe(1);
@@ -403,11 +413,19 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(readProviderState(result.machineDir)).toMatchObject({ kind: 'valid', value: { relayCapable: true } });
   });
 
-  it.each(['0.13.9', '0.14.0'])('enables without a hot change when the adopted listener is %s', async healthVersion => {
-    const result = await enableWithRelay('0.15.0', 'success', { signedIn: ['cursor'], adopted: true, healthVersion });
+  it.each([
+    ['0.13.9', false], ['0.14.0', false], ['0.14.0', true],
+  ] as const)('enables without a hot change on %s (existing Cursor block: %s)', async (healthVersion, existing) => {
+    const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
+    const result = await enableWithRelay('0.15.0', 'success', {
+      signedIn: ['cursor'], adopted: true, healthVersion, ...(existing ? { cursorPaid: true } : {}),
+    });
     expect(process.exitCode).not.toBe(1);
-    expect(JSON.parse(result.routingBytes)).not.toHaveProperty('providers.cursor');
+    if (existing) expect(JSON.parse(result.routingBytes)).toHaveProperty('providers.cursor', { allowPaidModels: true });
+    else expect(JSON.parse(result.routingBytes)).not.toHaveProperty('providers.cursor');
+    expect(JSON.parse(result.routingBytes)).not.toHaveProperty('authFallbacks');
     expect(readProviderState(result.machineDir)).not.toHaveProperty('value.relayCapable');
+    expect(warn.mock.calls.flat().filter(line => line.includes('Restart external model routing:'))).toHaveLength(1);
   });
 
   it.each(['link', 'directory', 'wrong root', 'malformed lock'])('refuses enable before preflight for %s', async (kind) => {

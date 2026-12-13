@@ -147,16 +147,23 @@ it('throttles from a validated snapshot and ignores the mtime of a malformed sna
   expect(spawnRefresh).toHaveBeenCalledTimes(1);
 });
 
-it('suppresses launch when a lock or doctor may own the machine state', async () => {
-  await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart(deps()));
+it('suppresses launch and keeps the snapshot byte-identical when a lock or doctor owns the state', async () => {
+  await publish(Date.now() - 120_000, null);
+  const file = join(devflowDir, 'proxy-provider-state.json');
+  const before = readFileSync(file);
+  const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart(deps()));
+  expect(locked).toEqual({ ok: true, value: 0 });
+  expect(readFileSync(file)).toEqual(before);
   const lock = join(devflowDir, '.proxy-update.lock');
   mkdirSync(lock);
   writeFileSync(join(lock, 'holder'), 'invalid');
-  await runSessionStart(deps());
+  expect(await runSessionStart(deps())).toBe(0);
+  expect(readFileSync(file)).toEqual(before);
   rmSync(lock, { recursive: true });
   writeFileSync(join(devflowDir, '.proxy-doctor.json'), JSON.stringify({ v: 1, token: 'b'.repeat(32), phase: 'running',
     ownerPid: process.pid, childPid: process.pid, at: Date.now() }), { mode: 0o600 });
-  await runSessionStart(deps());
+  expect(await runSessionStart(deps())).toBe(0);
+  expect(readFileSync(file)).toEqual(before);
   expect(spawnRefresh).not.toHaveBeenCalled();
 });
 

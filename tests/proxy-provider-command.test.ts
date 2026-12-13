@@ -338,6 +338,24 @@ describe('explicit provider effects', () => {
     expect(json(routing)).toHaveProperty('providers.cursor', {});
   });
 
+  it('keeps an existing Cursor block and defers promotion on provider on with a 0.14 listener', async () => {
+    const base = '{"providers":{"cursor":{ "allowPaidModels": true }}}';
+    seed(routing, base);
+    seed(mapping, { version: 1, agents: { explore: { model: 'cursor:fixture' } } });
+    seed(agent, '---\nname: Explore\nmodel: sonnet\n---\n');
+    const installed = bytes(agent);
+    vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+      value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
+
+    await run('cursor', '--on');
+
+    expect(json(override)).toEqual({ version: 1, providers: { cursor: 'on' } });
+    expect(bytes(routing)).toBe(base);
+    expect(bytes(agent)).toBe(installed);
+    expect(output().match(/Restart external model routing:/g)).toHaveLength(1);
+  });
+
   it('applies Gemini on without consent and clears only Gemini on auto', async () => {
     vi.mocked(p.confirm).mockClear().mockRejectedValue(new Error('unexpected question'));
     vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ gemini: 'signed_in' }));

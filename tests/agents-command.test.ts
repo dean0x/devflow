@@ -7,7 +7,7 @@ import * as relayIdentity from '../src/core/relay-identity.js';
  * All tests use injected dir paths (temp dirs) — no real devflow/agent dirs.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { promises as fs } from 'fs';
 import { PassThrough } from 'node:stream';
 import * as path from 'path';
@@ -32,6 +32,11 @@ import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
 import * as sessionStart from '../src/provider-session-start.js';
+import { parseDoctorJson } from '../src/core/doctor-json.js';
+import { refreshProviderState } from '../src/core/provider-refresh.js';
+import { restartOwnedRelay, RELAY_UPGRADE_FILE } from '../src/core/relay-upgrade.js';
+import { readOwnFileSync } from '../src/core/read-own-file.js';
+import { writeFileAtomicExclusive } from '../src/core/fs-atomic.js';
 import {
   EFFORT_LEVELS,
   type AgentMappingFile,
@@ -545,6 +550,46 @@ describe('agents TUI saves and provider view', () => {
     expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
   });
 
+  it('uses one locked listener proof for the same multi-agent authority as refresh', async () => {
+    const seeds = [['code', 'sonnet', 'kimi-test'], ['review', 'opus', 'kimi-test'], ['plan', 'sonnet', 'cursor:fixture']] as const;
+    const shipped = path.join(devflowDir(), 'shipped');
+    await fs.mkdir(shipped);
+    const files = seeds.map(([name]) => path.join(path.dirname(agentFile()), `${name}.md`));
+    const texts = seeds.map(([name, model]) => `---\nname: ${name}\nmodel: ${model}\n---\n`);
+    await Promise.all(seeds.map(([name], i) => fs.writeFile(path.join(shipped, `${name}.md`), texts[i])));
+    const resetAgents = () => Promise.all(files.map((file, i) => fs.writeFile(file, texts[i])));
+    const readModels = () => Promise.all(files.map(async file => /^model: (.+)$/m.exec(await fs.readFile(file, 'utf8'))?.[1]));
+    await resetAgents();
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1,
+      agents: Object.fromEntries(seeds.map(([name, , model]) => [name, { model }])) }));
+    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [
+      { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
+      { id: 'cursor', state: 'unknown', expiresAt: null, renewable: false },
+    ] })), 0);
+    const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    proof.mockResolvedValue({ ok: true, value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+    const runtime = vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
+    const claudeDir = path.join(os.homedir(), '.claude');
+    expect(await refreshProviderState(devflowDir(), { claudeDir }, { agentSourceDirs: [shipped],
+      resolveBin: runtime, verifyIdentity: proof, runDoctor: async () => report, readCatalog: () => catalog })).toBe('ok');
+    const refreshed = await readModels();
+    expect(refreshed).toEqual(['kimi-test', 'kimi-test', 'sonnet']);
+
+    await resetAgents();
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    const lockStates: string[] = [];
+    proof.mockImplementation(async () => {
+      lockStates.push(proxyLock.peekProxyUpdateLock(devflowDir()));
+      return { ok: true, value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } };
+    });
+    const result = await runTui(async state => ({ action: 'save', state }));
+
+    expect(result.exitCode).toBeUndefined();
+    expect(lockStates).toEqual(['free', 'busy']);
+    expect(await readModels()).toEqual(refreshed);
+  });
+
   it('does not propose a new fallback target on save with an identity-only listener', async () => {
     await signIn('signed_in');
     vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true,
@@ -714,6 +759,47 @@ describe('agents TUI saves and provider view', () => {
         if (condition === 'no reservation access') await fs.chmod(devflowDir(), 0o700);
       }
     });
+
+  it.each([true, false])('runs no handover child after a failed reservation (failure record saved: %s)', async saved => {
+    const dir = devflowDir();
+    const record = path.join(dir, RELAY_UPGRADE_FILE);
+    const pidFile = path.join(dir, 'proxy.pid');
+    onTestFinished(async () => {
+      await fs.rm(record, { force: true });
+      await fs.rm(pidFile, { force: true });
+    });
+    const old = { version: '0.15.0', pid: 123, nonce: 'a'.repeat(32) };
+    const target = { version: '0.16.0', binPath: '/fixture', configPath: routingFile(), port: 49123 };
+    const identify = vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { ...old, relayClass: 'capable' } });
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { ...target, npxWarning: false } });
+    await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, ...target }));
+    await fs.writeFile(pidFile, String(old.pid), { mode: 0o600 });
+    const runRestart = vi.fn(async () => ({ code: 0, stdout: '' }));
+    const writeFile = vi.fn(writeFileAtomicExclusive).mockResolvedValueOnce(false);
+    if (!saved) writeFile.mockResolvedValue(false);
+    const outcome = await proxyLock.withProxyUpdateLock(dir, { wait: 'none' }, handle =>
+      proxyLock.withProxySpawnLock(handle, stillHeld => restartOwnedRelay(dir, target, old, stillHeld, {
+        identify, listeningPid: async () => old.pid, readFile: readOwnFileSync, writeFile, runRestart,
+        now: Date.now, sleep: async () => {}, log: async () => {},
+      })));
+    expect(outcome).toEqual({ ok: true, value: { ok: true, value: 'failed' } });
+    expect(runRestart).not.toHaveBeenCalled();
+    if (saved) expect(JSON.parse(await fs.readFile(record, 'utf8'))).toMatchObject({ state: 'failed' });
+    else await expect(fs.stat(record)).rejects.toHaveProperty('code', 'ENOENT');
+
+    await signIn('signed_in');
+    const print = vi.fn();
+    const spawnRefresh = vi.fn(() => ({ once: vi.fn(), unref: vi.fn() }));
+    expect(await sessionStart.runSessionStart({ devflowDir: dir, print, spawnRefresh })).toBe(0);
+    expect(spawnRefresh).toHaveBeenCalledTimes(saved ? 0 : 1);
+    const seen = vi.fn();
+    await runTui(async state => {
+      seen(state.providerHint.filter(line => line.startsWith('Restart external model routing')));
+      return { action: 'cancel', state };
+    });
+    expect(print.mock.calls.flat()).toEqual(saved ? [restartLine] : []);
+    expect(seen).toHaveBeenCalledExactlyOnceWith(saved ? [restartLine] : []);
+  });
 
   it('shows no restart line on a cold start, but one for an unproved listener or another path', async () => {
     const results: string[][] = [];

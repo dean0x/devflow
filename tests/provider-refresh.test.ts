@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DOCTOR_MARKER_NAME, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
 import { cleanupProviderState, refreshLocked, refreshProviderState } from '../src/core/provider-refresh.js';
-import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
+import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState } from '../src/core/provider-state-file.js';
 import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
 import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { assertTempHome } from './setup/home-isolation.js';
@@ -439,6 +439,41 @@ it('publishes evidence but does not write or promote with an identity-only liste
   expect(readProviderState(dir)).not.toHaveProperty('value.relayCapable');
 });
 
+it('keeps an existing Cursor block without a hot change or promotion on a 0.14 listener', async () => {
+  const base = '{"port":60132,"providers":{"cursor":{ "allowPaidModels": true }}}';
+  writeFileSync(config, base);
+  const opts = await agent('cursor:example');
+  const onRestartRequired = vi.fn();
+  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
+  writeFileSync(join(dir, PROVIDER_STATE_FILE), JSON.stringify({ schema: 1, relayCapable: true,
+    resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+    providers: [{ id: 'cursor', state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+  }), { mode: 0o600 });
+
+  expect(await refreshProviderState(dir, { ...opts, onRestartRequired }, { ...hotDeps, verifyIdentity: identity('0.14.0') })).toBe('ok');
+
+  expect(onRestartRequired).toHaveBeenCalledOnce();
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readFileSync(opts.path, 'utf8')).toBe(opts.content);
+  expect(readProviderState(dir)).not.toHaveProperty('value.relayCapable');
+});
+
+it('does not add a signed-in provider in stored off during enable', async () => {
+  const base = JSON.stringify({ port, hints: hint });
+  writeFileSync(config, base);
+  const live = report({ cursor: 'signed_in', kimi: 'signed_in' });
+  if (!live.ok) throw new Error('Invalid enable fixture');
+  deps.runDoctor.mockResolvedValue(live);
+
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    expect((await writeOverride(handle, { cursor: 'off' })).ok).toBe(true);
+    return refreshLocked(handle, { context: 'explicit', doctorBase: readRoutingBase(dir), doctorResult: live.value }, hotDeps);
+  });
+
+  expect(result).toEqual({ ok: true, value: 'ok' });
+  expect(routingData()).toEqual({ port, hints: hint, providers: { kimi: {} } });
+});
+
 it('does not add a provider after a stored off wins the lock', async () => {
   writeFileSync(config, JSON.stringify({ port: 60132, hints: hint }));
   await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
@@ -611,6 +646,25 @@ it.each(['signed_out', 'expired', 'unknown', 'not_checked'] as const)('keeps the
   expect(readFileSync(join(dir, 'agent-models.json'))).toEqual(mapping);
 });
 
+it.each(['stale', 'malformed'] as const)('keeps a promoted line and emits no fell-back notice after %s evidence', async evidence => {
+  const opts = await agent();
+  deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
+  expect(await refreshProviderState(dir, opts, hotDeps)).toBe('ok');
+  const installed = readFileSync(opts.path);
+  expect(installed.toString()).toContain('model: kimi-model\n');
+
+  const stateFile = join(dir, PROVIDER_STATE_FILE);
+  if (evidence === 'malformed') writeFileSync(stateFile, '{');
+  const clock = vi.spyOn(Date, 'now');
+  if (evidence === 'stale') clock.mockReturnValue(Date.now() + PROVIDER_STATE_MAX_AGE_MS + 1);
+  deps.runDoctor.mockResolvedValue({ ok: false, error: 'invalid-json' });
+  try {
+    expect(await refreshProviderState(dir, opts, hotDeps)).toBe('pending');
+    expect(readFileSync(opts.path)).toEqual(installed);
+    expect(currentNotice()?.items ?? []).not.toContainEqual(expect.objectContaining({ kind: 'fell-back' }));
+  } finally { clock.mockRestore(); }
+});
+
 it('keeps the same occurrence when a later pass reports the same effects', async () => {
   const opts = await agent();
   deps.runDoctor.mockResolvedValue(report({ kimi: 'signed_in' }));
@@ -774,6 +828,38 @@ it.each([false, true])('rebuilds at most once when target authority changes twic
   expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value: { providers: expect.arrayContaining([
     expect.objectContaining({ id: 'kimi', state: twice ? 'signed_in' : 'unknown' }),
   ]) } });
+});
+
+it('does not add a rule or promote another provider when authority changes during explicit off', async () => {
+  const { claudeDir, path, content } = await namedAgent();
+  const codePath = join(claudeDir, 'agents', 'devflow', 'code.md');
+  const code = '---\nname: Code\nmodel: sonnet\n---\n';
+  writeFileSync(join(dir, 'shipped', 'code.md'), code);
+  writeFileSync(codePath, code.replace('sonnet', 'gpt-fixture'));
+  expect((await saveAgentMapping(dir, { version: 1, agents: { ...namedMapping, code: { model: 'gpt-fixture' } } })).ok).toBe(true);
+  const base = JSON.stringify({ port, providers: { kimi: {} }, hints: hint });
+  writeFileSync(config, base);
+  const signedIn = report({ kimi: 'signed_in' });
+  const canRoute = vi.fn(identity('0.15.0'));
+  const readCatalog = (): ExternalModelCatalog => ({ ...catalog,
+    models: [...catalog.models, { id: 'gpt-fixture', provider: 'codex', aliases: [] }],
+    aliasToId: new Map([...catalog.aliasToId, ['gpt-fixture', 'gpt-fixture']]), selectableNames: ['kimi-model', 'gpt-fixture'],
+  });
+  deps.runDoctor.mockImplementationOnce(async () => {
+    canRoute.mockImplementation(identity('0.14.0'));
+    return signedIn;
+  });
+
+  const result = await withProxyUpdateLock(dir, { wait: 'none' }, async handle => {
+    expect((await writeOverride(handle, { codex: 'off' })).ok).toBe(true);
+    return refreshLocked(handle, { claudeDir, explicitOff: 'codex' }, { ...namedHarness(), readCatalog, verifyIdentity: canRoute });
+  });
+
+  expect(result).toEqual({ ok: true, value: 'ok' });
+  expect(readFileSync(config, 'utf8')).toBe(base);
+  expect(readFileSync(path, 'utf8')).toBe(content);
+  expect(readFileSync(join(claudeDir, 'agents', 'devflow', 'code.md'), 'utf8')).toContain('model: sonnet\n');
+  expect(readProviderState(dir)).not.toHaveProperty('value.relayCapable');
 });
 
 it('also discards a lost block on the retry without rules', async () => {
