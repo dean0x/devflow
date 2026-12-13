@@ -84,11 +84,11 @@
     },
     {
       "id": "agent-roster-count",
-      "floor": 22,
-      "pattern": "toBe(22)",
+      "floor": 23,
+      "pattern": "toBe(23)",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-source-resolver.test.ts",
-      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Setup agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix and Refactor variants of the Code agent (D-CODE-VARIANTS). A floor may only rise."
+      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Setup agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix and Refactor variants of the Code agent (D-CODE-VARIANTS). A floor may only rise. 22 to 23: Track joins the roster."
     },
     {
       "id": "seam-op-section-map",
@@ -284,11 +284,11 @@
     },
     {
       "id": "spawn-no-model-agent-type-floor",
-      "floor": 17,
-      "pattern": "const SPAWNED_AGENT_TYPE_FLOOR = 17",
+      "floor": 18,
+      "pattern": "const SPAWNED_AGENT_TYPE_FLOOR = 18",
       "occurrences": 1,
       "sourceFile": "tests/guards/spawn-no-hardcoded-model.test.ts",
-      "description": "Distinct agent types the no-hardcoded-model guard (D-SPAWN-NO-MODEL) must read out of Agent( argument lists across src/assets/{commands,agents,skills,mds} and dist/{commands,agents}. Measured 16 when the guard was added; the Fix spawns raised it to 17 (Refactor is spawned only by the orchestrator charter, which the scan does not read). A parser that stops finding spawns, or stops reading their arguments, would pass the model scan vacuously, so the count is its liveness proof. It counts types, not sites: consolidating or dropping a spawn lowers the site count but not the type count, which falls only when no prompt spawns an agent at all. Floors rise, never fall."
+      "description": "Distinct agent types the no-hardcoded-model guard (D-SPAWN-NO-MODEL) must read out of Agent( argument lists across src/assets/{commands,agents,skills,mds} and dist/{commands,agents}. Measured 16 when the guard was added; the Fix spawns raised it to 17 (Refactor is spawned only by the orchestrator charter, which the scan does not read). A parser that stops finding spawns, or stops reading their arguments, would pass the model scan vacuously, so the count is its liveness proof. It counts types, not sites: consolidating or dropping a spawn lowers the site count but not the type count, which falls only when no prompt spawns an agent at all. Floors rise, never fall. 17 to 18: command spawns now name Track."
     },
     {
       "id": "gate-ownership-body-count",
@@ -300,11 +300,11 @@
     },
     {
       "id": "report-cap-roster-count",
-      "floor": 20,
-      "pattern": "roster.length).toBeGreaterThanOrEqual(20)",
+      "floor": 21,
+      "pattern": "roster.length).toBeGreaterThanOrEqual(21)",
       "occurrences": 1,
       "sourceFile": "tests/guards/report-cap.test.ts",
-      "description": "Roster agents that carry a `Report cap:` line (D-REPORT-CAP): the union of the plugin `agents` arrays, less `curate` and `setup` (hook-spawned). The guard derives the roster rather than listing it and requires an exempt-field record for each member; this floor stops the derivation quietly returning fewer agents. The Git agent split (#425) removed the `git` exclusion and raised it from 14 to 15; the Explore override raised it to 16; the Fix and Refactor variants raised it to 18; #733 raised it to 19 with the Architect variant of the Design agent; #756 raised it to 20 with the Plan override. Floors rise, never fall."
+      "description": "Roster agents that carry a `Report cap:` line (D-REPORT-CAP): the union of the plugin `agents` arrays, less `curate` and `setup` (hook-spawned). The guard derives the roster rather than listing it and requires an exempt-field record for each member; this floor stops the derivation quietly returning fewer agents. The Git agent split (#425) removed the `git` exclusion and raised it from 14 to 15; the Explore override raised it to 16; the Fix and Refactor variants raised it to 18; #733 raised it to 19 with the Architect variant of the Design agent; #756 raised it to 20 with the Plan override. Floors rise, never fall. 20 to 21: Track now carries its own cap."
     },
     {
       "id": "retired-commands-count",

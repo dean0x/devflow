@@ -798,6 +798,8 @@ describe('GAP-3: orchestrator charter integrity', () => {
 
   it('routing ends with a roster-only fallback that names no model', () => {
     const charter = readFileSync(CHARTER_PATH, 'utf-8')
+    expect(charter).toContain('Git (git, PRs), Track (issues).')
+    expect(charter).toContain('A deliverable drawn from the conversation needs')
     expect(collectCharterRoutingViolations(charter)).toEqual([])
   })
 
@@ -816,6 +818,10 @@ describe('GAP-3: orchestrator charter integrity', () => {
     const namesModel = charter.replace('- Search and listing: Explore.', '- Search and listing: Explore (haiku).')
     expect(namesModel, 'the seed must land').not.toBe(charter)
     expect(collectCharterRoutingViolations(namesModel)).toEqual(['the routing lines name a model'])
+
+    const trackModel = charter.replace('Track (issues).', 'Track (issues; model=haiku).')
+    expect(trackModel, 'the Track seed must land').not.toBe(charter)
+    expect(collectCharterRoutingViolations(trackModel)).toEqual(['the routing lines name a model'])
   })
 
   it('known-bad probe: a charter without the bounds, without a report figure, or without OPERATION on the Code line is reported', () => {

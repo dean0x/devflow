@@ -72,6 +72,23 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   research: ['Exempt: none'],
   triage: ['whole ledger'],
   synthesize: ['exploration, planning and design'],
+  track: [
+    '`TRACEABILITY: DEGRADED ({reason})`',
+    '`**Status**:`',
+    '`### Status:`',
+    '`### TRACE_MAP`',
+    'issue references',
+    '`<untrusted-issue-body>`',
+    'acceptance criteria',
+    '`- **Issue ID**:`',
+    '`- **PR link line**:`',
+    '`- **Issue type**:`',
+    '`- **Issue slug**:`',
+    '`issueId`',
+    '`prLinkLine`',
+    '`SCRUB:`',
+    '`SECRET-EXPOSED:`',
+  ],
   // The fields the commands parse from Git's per-operation templates, the ones the
   // Git agent split's sweep found beyond the ticket's list included: resolve-review-threads'
   // `### Status:` and `THREAD_MAP`, the validate-branch and ensure-pr-ready returns,
@@ -87,15 +104,9 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
     '`**Publication**:`',
     '`- Test plan:`',
     '`ci-wait.cjs`',
-    '`### TRACE_MAP`',
     '`THREAD_MAP`',
     '`**PR**: #{number}`',
-    '`## Issue {ISSUE_REF}:`',
-    '`<untrusted-issue-body>`',
     '`- **Branch name**:`',
-    '`- **Issue ID**:`',
-    '`- **PR link line**:`',
-    '`- **Branch token**:`',
     '`## PR Evidence`',
     '`branch`',
     '`base_branch`',
@@ -104,8 +115,6 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
     '`pr_number`',
     '`review_count`',
     '`diff_files`',
-    '`issueId`',
-    '`prLinkLine`',
     '`merged`',
     '`mergeSha`',
     '`treeEqual`',
@@ -161,8 +170,8 @@ function collectCapDefects(name: string, content: string): string[] {
 const roster = rosterOf(DEVFLOW_PLUGINS)
 
 describe('D-REPORT-CAP: the report cap on the roster', () => {
-  it('derives a roster of at least 20 agents from DEVFLOW_PLUGINS', () => {
-    expect(roster.length).toBeGreaterThanOrEqual(20)
+  it('derives a roster of at least 21 agents from DEVFLOW_PLUGINS', () => {
+    expect(roster.length).toBeGreaterThanOrEqual(21)
     expect(Object.keys(EXEMPT_MARKERS).sort(), 'every roster agent has an exempt-field record').toEqual([...roster].sort())
   })
 
