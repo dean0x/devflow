@@ -42,7 +42,7 @@ import {
   DEFAULT_PROXY_PORT,
 } from '../../core/proxy-state.js';
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
-import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
+import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps, type RelayProbe } from '../../core/relay-identity.js';
 import { proveOwnedRelay, readPidFile, realResolveListeningPid, relayStartRecord } from '../../core/relay-ownership.js';
 import { retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked } from '../../core/relay-upgrade.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
@@ -929,14 +929,17 @@ export async function terminateRelay(
   return 'killed';
 }
 
-/**
- * Resolve relay process state from the existing TCP and health identity check.
- * Always probes — does not short-circuit when the feature is disabled.
- * This ensures `--status` surfaces the divergence case where the feature is
- * disabled but the relay process is still listening (the relay is not killed on
- * `--disable` for live-session continuity; it may outlive the disable operation).
- */
-function resolveProcessState(identity: Awaited<ReturnType<typeof verifyRelayIdentity>>): ProcessState {
+async function unownedRelayNotice(port: number, recordedPid: number, identity: RelayProbe): Promise<string | null> {
+  if (!identity.ok) return null;
+  const listenerPid = await realResolveListeningPid(port);
+  // Health can show a different relay, but only the socket lookup supplies the PID for display.
+  if ((listenerPid ?? identity.value.pid ?? recordedPid) === recordedPid) return null;
+  const pidLabel = listenerPid === null ? '' : ` (pid ${listenerPid})`;
+  return `A relay still answers on port ${port}${pidLabel}. Devflow did not start it.`;
+}
+
+/** Resolve process state from the TCP and health probe, even when routing is off. */
+function resolveProcessState(identity: RelayProbe): ProcessState {
   if (identity.ok) return 'running-ours';
   if (identity.error === 'absent') return 'down';
   return identity.error === 'foreign' ? 'port-squatted' : 'unreadable';
@@ -1174,29 +1177,25 @@ async function runStatus(): Promise<void> {
   const identity = await verifyRelayIdentity(port);
   const processState = resolveProcessState(identity);
 
-  // Divergence: feature is disabled but the relay is still responding.
-  // This is the expected state immediately after `--disable` — the relay
-  // keeps serving any live Claude Code sessions whose env captured the URL.
-  if (!stateEnabled && processState === 'running-ours') {
-    p.log.warn(
-      `Relay is still running on port ${port} even though external model routing is disabled. ` +
-      `Live Claude Code sessions whose env captured the relay URL continue routing through it. ` +
-      `Run ${color.cyan('devflow proxy --disable')} again to stop the relay, ` +
-      `or restart Claude Code to clear the routed session.`,
-    );
-  }
   const pidFromFile = await readPidFile(pidPath);
-  let pidAlive = false;
-  if (pidFromFile !== null) {
-    try { process.kill(pidFromFile, 0); pidAlive = true; } catch { /* dead */ }
-  }
-  const processLine = formatProcessLine(processState, pidAlive, pidFromFile, port);
-  if (processLine !== null) {
-    if (processLine.level === 'warn') {
-      p.log.warn(processLine.msg);
-    } else {
-      p.log.info(processLine.msg);
+  const unownedNotice = pidFromFile === null ? null : await unownedRelayNotice(port, pidFromFile, identity);
+  if (unownedNotice !== null) {
+    p.log.warn(`Process: ${unownedNotice}`);
+  } else {
+    if (!stateEnabled && processState === 'running-ours') {
+      p.log.warn(
+        `Relay is still running on port ${port} even though external model routing is disabled. ` +
+        `Live Claude Code sessions whose env captured the relay URL continue routing through it. ` +
+        `Run ${color.cyan('devflow proxy --disable')} again to stop the relay, ` +
+        `or restart Claude Code to clear the routed session.`,
+      );
     }
+    let pidAlive = false;
+    if (pidFromFile !== null) {
+      try { process.kill(pidFromFile, 0); pidAlive = true; } catch { /* dead */ }
+    }
+    const processLine = formatProcessLine(processState, pidAlive, pidFromFile, port);
+    if (processLine !== null) p.log[processLine.level](processLine.msg);
   }
 
   // Env state
@@ -1850,10 +1849,28 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
     p.log.success('External model routing disabled');
   }
 
-  // Step 5: Terminate the relay process.
-  // Identity is confirmed via TCP + health before signalling — a recycled PID
-  // must never be killed. All sub-operations are non-fatal.
-  const spawnLockPath = path.join(devflowDir, '.proxy-spawn.lock');
+  // Step 5: Stop only a relay that Devflow can prove it started.
+  await reportRelayStop(pidPath, path.join(devflowDir, '.proxy-spawn.lock'), managedPort);
+
+  // Existing sessions keep the relay URL that they read at start.
+  p.log.warn(
+    'Already-running Claude Code sessions remain routed through the relay until they are restarted. ' +
+    'Restart Claude Code to fully stop routing in those sessions.',
+  );
+}
+
+async function reportRelayStop(pidPath: string, spawnLockPath: string, managedPort: number): Promise<void> {
+  const recordedPid = await readPidFile(pidPath);
+  if (recordedPid !== null) {
+    const identity = await verifyRelayIdentity(managedPort);
+    const unownedNotice = await unownedRelayNotice(managedPort, recordedPid, identity);
+    if (unownedNotice !== null) {
+      // Keep the record for status. Do not signal either process on this path.
+      p.log.warn(`${unownedNotice} Devflow left it running.`);
+      return;
+    }
+  }
+
   const terminateResult = await terminateRelay(pidPath, spawnLockPath, managedPort);
   switch (terminateResult) {
     case 'killed':
@@ -1876,13 +1893,4 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
       );
       break;
   }
-
-  // Always-print warning: already-running Claude Code sessions captured
-  // ANTHROPIC_BASE_URL in their process env before the disable. The env var
-  // is now stripped from settings.json so NEW sessions will not route, but
-  // any session that was open during enable continues routing until restarted.
-  p.log.warn(
-    'Already-running Claude Code sessions remain routed through the relay until they are restarted. ' +
-    'Restart Claude Code to fully stop routing in those sessions.',
-  );
 }
