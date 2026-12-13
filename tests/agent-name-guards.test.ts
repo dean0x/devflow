@@ -292,12 +292,6 @@ interface AllowlistEntry {
 }
 
 const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
-  {
-    path: 'CLAUDE.md',
-    name: 'Tracker agent',
-    reason: 'CONTRACT: the root guide requires separate approval for edits',
-    contexts: ['The Tracker agent claims first, then writes its conventions file once or not at all, scrub-gated.'],
-  },
   // -----------------------------------------------------------------------
   // Coder — URL_LINK
   // -----------------------------------------------------------------------

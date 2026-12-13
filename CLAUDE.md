@@ -38,7 +38,7 @@ Invariants:
 20. Enabled compliance, or a repo `compliance` key (never HEAD), makes `required` the evidence floor. The lens never decides evidence. With compliance off no posting step or reference is installed; under `required` each command prints one local `TRACEABILITY: DEGRADED` line.
 21. Flag `--enable`/`--disable` are boolean-only. Narrow with `isEnvBooleanFlag`. Never display `'unset'`.
 22. Disable and uninstall remove only devflow's exact value. Init adopts a user's own value as off (D-ADOPT-RESPECTS-USER).
-23. `TRACKER_MODEL` and the memory hook fallbacks equal their shipped rows.
+23. The memory hook fallbacks equal their shipped rows; the Setup spawn names no model.
 24. Where compliance is on, PR-comment publication is visibility-gated and fails closed to a stub (D10). `project.json` only caps it. `required` turns `off` into `stub`.
 25. Where compliance is on, the test-plan comment makes no visibility probe: STUB under `auto`, FULL under `full`, none under `off`. With compliance off, `publish` refuses.
 26. Every posted body passes the scrubber (D11). If it fails, post nothing and emit `TRACEABILITY: DEGRADED (redaction unavailable)`.
@@ -57,7 +57,7 @@ Invariants:
 39. Release evidence matches the project key, never a bare number.
 40. A refusal reports `TRACEABILITY: DEGRADED (<reason>)`. On Linear, post the back-link with the dedup warning.
 41. `tracker --set` changes only the machine default.
-42. The Tracker agent claims first, then writes its conventions file once or not at all, scrub-gated.
+42. The Setup agent claims first, then writes its conventions file once or not at all, scrub-gated.
 43. The manifest keeps the curation switch in `curation` and `learning`. Every write sets both. False wins.
 44. When git tracks the curation or memory folder, or does not answer, that feature reads and writes no file there.
 45. The machine switch alone picks the posting variant; a repo key never restores it. One converge, `convergeVariantAxes`, serves init, `curation` and `compliance`. With compliance off it fails closed unless the installed files are proved free of posting.
@@ -107,7 +107,7 @@ The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rathe
 - Reference skills via frontmatter, don't duplicate skill content
 - Use `tools` frontmatter to platform-restrict agent tool access (prefer over prompt-level prohibitions)
 - An agent is either a hand-authored `src/assets/agents/{name}.md` or an MDS generator host `{name}.mds` that declares `output-dir: dist/agents` in a leading steering block and compiles to `dist/agents/{name}.md`; an agent never has both
-- Two agents are **hook-spawned, never workflow roster members** — `curate` (the session-start curation directive) and `tracker` (the session-start tracker-setup directive). No command spawns either.
+- Two agents are **hook-spawned, never workflow roster members** — `curate` (the session-start curation directive) and `setup` (the session-start tracker-setup directive). No command spawns either.
 - An agent with `omitClaudeMd: true` loads neither CLAUDE.md nor `~/.claude/rules/**`, so its body carries a `## Core rules` digest of exactly the lines its `CORE_RULES_DIGEST` row declares (`tests/fixtures/agent-config.ts`); Curate reads CLAUDE.md and the rule files itself
 - `explore` and `plan` ship `name: Explore` and `name: Plan`, which replace the built-ins machine-wide, plan mode included (exact-name match). Install skips one the user already has; uninstall restores the built-in.
 - Code ships as three compiled variants from `src/assets/agents/_partials/_code.mds`: `Code` (implement, issue-fix), `Fix` (validation-fix, alignment-fix, qa-fix, ci-fix) and `Refactor` (edit). A mode lives in exactly one variant, each variant has its own preload and its own `devflow agents` slug, and no variant selects a skill at run time
