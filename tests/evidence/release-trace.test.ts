@@ -922,6 +922,11 @@ describe('usage (exit 1, stdout empty)', () => {
     [['map', '--from=v1.0.0', '--grammar', 'github']],
     [['map', '--from', 'v1.0.0', '--grammar', 'github', '--traced-file']],
     [['map', '--from', 'v1.0.0', '--grammar', 'github', '--bogus', 'x']],
+    [['shipped-check']],
+    [['shipped-check', '--file']],
+    [['shipped-check', '--grammar', 'github']],
+    [['shipped-check', '--file', 'f', '--from', 'v1']],
+    [['shipped-check', '--file', 'f', '--file', 'f']],
     [['--help']],
     [['lasttag']],
   ] as const)('%j', args => {

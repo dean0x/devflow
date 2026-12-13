@@ -251,12 +251,29 @@ describe('the arguments (usage)', () => {
     expect(RB.parseArgs(['local', '--cross'])).toMatchObject({ kind: 'ok', name: '--cross' })
   })
 
+  it('accepts name --name-stdin for a name-only check', () => {
+    expect(RB.parseArgs(['name', '--name-stdin'])).toEqual({ kind: 'name' })
+  })
+
   it('is a usage result for every other shape', () => {
     const bad: string[][] = [
       [], ['local'], ['fork', 'main'], ['LOCAL', 'main'], ['local', 'main', 'extra'], ['local', 'main', '--cross'],
       ['local', 'main', '--cross', 'yes'], ['local', 'main', '--cross', 'true', 'x'], ['local', 'main', '--other', 'true'],
     ]
     for (const args of bad) expect(RB.parseArgs(args), JSON.stringify(args)).toEqual({ kind: 'usage' })
+  })
+
+  it.each([
+    [['name', 'main']],
+    [['name', '--name-stdin', '--cross', 'true']],
+  ])('returns usage for the malformed name-only arguments %j', args => {
+    expect(RB.parseArgs(args)).toEqual({ kind: 'usage' })
+  })
+
+  it('returns NAME=invalid, not a base result, for a malformed name-only check', () => {
+    const { spawn, calls } = refusingGit()
+    expect(RB.main(['node', 'resolve-base.cjs', 'name', 'main'], { spawn })).toEqual({ code: 0, line: 'NAME=invalid' })
+    expect(calls).toEqual([])
   })
 
   it('reads <local|pr> --name-stdin and an optional --cross <true|false> as the standard-input form', () => {
