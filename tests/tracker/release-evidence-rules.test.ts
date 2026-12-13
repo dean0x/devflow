@@ -621,7 +621,7 @@ function findRawShippedPaste(body: string): boolean {
 describe('code-host release notes', () => {
   it('uses only the gated shipped section, never tracker mechanics or inputs', () => {
     const ref = requireRef('pr/create-release.md')
-    expect(ref).not.toMatch(/_contract(?:_offgithub)?\.md|_mcp\.md|tracker\/|\.tracker\.|SHIPPED_ISSUES/)
+    expect(ref).not.toMatch(/_contract\.md|_contract_offgithub|_mcp\.md|tracker\/|\.tracker\.|SHIPPED_ISSUES/)
     expect(ref).toContain('`SHIPPED_SECTION` (optional)')
     expect(ref).toContain('shipped-check --file "$F"')
     expect(ref.indexOf('shipped-check --file')).toBeLessThan(ref.indexOf('gh release create'))

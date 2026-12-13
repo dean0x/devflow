@@ -102,20 +102,6 @@ const REV_LIST_MAX_BUFFER = 65536;
 const LOG_MAX_BUFFER = 64 * 1024 * 1024;
 
 /**
- * @param {Io} io
- * @param {Extract<ParsedArgs, {kind: 'shipped-check'}>} args
- * @returns {Outcome}
- */
-function runShippedCheck(io, args) {
-  const bytes = readBoundedRegularFile(path.resolve(io.cwd, args.file), LIMITS.MAX_SHIPPED_BYTES);
-  if (bytes === null) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, REASONS.BAD_SHIPPED_FILE);
-  const lines = shippedLines(bytes.toString('utf8'));
-  const kept = lines.filter(line => isShippedLine(line, args.grammar));
-  const counts = `SHIPPED kept:${kept.length} refused:${lines.length - kept.length}`;
-  return { code: EXIT_CODES.OK, stdout: [...kept, counts, ''].join('\n') };
-}
-
-/**
  * D-TRACE-LAST-TAG: a release tag. The same fixed `^v?X.Y.Z$` shape create-release
  * validates (D8), so a prerelease (`v1.1.0-rc.1`) or a marker tag
  * (`sdlc-baseline-2026-09-24`) never matches.
@@ -948,6 +934,20 @@ function checkShippedOutput(text, grammar) {
 // ---------------------------------------------------------------------------
 // Subcommands
 // ---------------------------------------------------------------------------
+
+/**
+ * @param {Io} io
+ * @param {Extract<ParsedArgs, {kind: 'shipped-check'}>} args
+ * @returns {Outcome}
+ */
+function runShippedCheck(io, args) {
+  const bytes = readBoundedRegularFile(path.resolve(io.cwd, args.file), LIMITS.MAX_SHIPPED_BYTES);
+  if (bytes === null) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, REASONS.BAD_SHIPPED_FILE);
+  const lines = shippedLines(bytes.toString('utf8'));
+  const kept = lines.filter(line => isShippedLine(line, args.grammar));
+  const counts = `SHIPPED kept:${kept.length} refused:${lines.length - kept.length}`;
+  return { code: EXIT_CODES.OK, stdout: [...kept, counts, ''].join('\n') };
+}
 
 /**
  * @param {Io} io
