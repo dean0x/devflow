@@ -54,12 +54,13 @@ describe.skipIf(process.platform === 'win32')('setup-task Bash fences', { timeou
   })
 
   it.each([
-    { template: 'feat/42_login', description: 'feature/login', branch: /^feat\/42_login$/, resolver: true },
-    { template: '', description: 'feature/login', branch: /^feature\/login$/, resolver: true },
-    { template: 'feat/$(printf harmless)', description: 'feature/login', branch: /^feature\/login$/, resolver: true },
-    { template: '-feat', description: 'feat/bad\nname', branch: /^task-\d{4}-\d{2}-\d{2}_\d{4}$/, resolver: true },
-    { template: '-feat', description: 'origin/other', branch: /^main$/, resolver: false },
-  ])('checks candidates in order and removes both name folders (template: $template, resolver: $resolver)', ({ template, description, branch, resolver }) => {
+    { template: 'feat/42_login', description: 'feature/login', branch: /^feat\/42_login$/, resolver: true, refused: false },
+    { template: '', description: 'feature/login', branch: /^feature\/login$/, resolver: true, refused: false },
+    { template: 'feat/42_login\n', description: 'feature/login', branch: /^feature\/login$/, resolver: true, refused: true },
+    { template: 'feat/$(printf harmless)', description: 'feature/login', branch: /^feature\/login$/, resolver: true, refused: true },
+    { template: '-feat', description: 'feat/bad\nname', branch: /^task-\d{4}-\d{2}-\d{2}_\d{4}$/, resolver: true, refused: true },
+    { template: '-feat', description: 'origin/other', branch: /^main$/, resolver: false, refused: true },
+  ])('reports refused templates and removes both name folders (template: $template, resolver: $resolver)', ({ template, description, branch, resolver, refused }) => {
     inRepo(({ root, home, repo }) => {
       const scripts = join(home, '.devflow', 'scripts')
       mkdirSync(scripts, { recursive: true })
@@ -77,10 +78,11 @@ describe.skipIf(process.platform === 'win32')('setup-task Bash fences', { timeou
       expect(currentBranch).toMatch(branch)
       expect(refs).toHaveLength(resolver ? 2 : 1)
       expect(readdirSync(root).sort()).toEqual(['home', 'repo'])
-      expect(result).toEqual({
-        status: 0,
-        stdout: resolver ? `DEVFLOW_BRANCH=${currentBranch}\n` : 'TRACEABILITY: DEGRADED (branch not created)\n',
-      })
+      const expectedLines = [
+        ...(refused ? ['TRACEABILITY: DEGRADED (branch template refused)'] : []),
+        resolver ? `DEVFLOW_BRANCH=${currentBranch}` : 'TRACEABILITY: DEGRADED (branch not created)',
+      ]
+      expect(result).toEqual({ status: 0, stdout: `${expectedLines.join('\n')}\n` })
     })
   })
 })
