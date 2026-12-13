@@ -141,7 +141,7 @@ describe('validateSetArgs', () => {
     }
   });
 
-  describe('qualified Cursor models', () => {
+  describe('qualified models', () => {
     const catalog: ExternalModelCatalog = {
       known: true,
       cursorPool: ['cursor-free'],
@@ -162,6 +162,10 @@ describe('validateSetArgs', () => {
 
     it('accepts a qualified name when a warm cache has no Cursor pool', () => {
       expect(validateSetArgs({ model: 'cursor:cursor-free' }, { ...catalog, cursorPool: null })).toMatchObject({ ok: true });
+    });
+
+    it.each(['codex:gpt-test', 'kimi:kimi-test', 'gemini:gemini-test'])('accepts the routed name %s without changing it', model => {
+      expect(validateSetArgs({ model }, catalog)).toEqual({ ok: true, value: { model, effort: undefined } });
     });
 
     it('omits the compatibility flag from help', () => {
@@ -185,7 +189,7 @@ describe('validateSetArgs', () => {
 
   it('offers per-agent fallback options but no main-session option', () => {
     const help = agentsCommand.helpInformation();
-    expect(help).toContain('--fallback <models>');
+    expect(help).toMatch(/--fallback <models>\s+Set 1 to 3 bare or routed/);
     expect(help).toContain('--triggers <triggers>');
     expect(help).not.toMatch(/--(?:allow-paid|main-session|redirect|source)|subswitch|restart/i);
   });

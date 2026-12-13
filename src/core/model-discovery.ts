@@ -28,7 +28,7 @@ import { modelCacheDir, writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache
 import { resolveProxyBin, RUNTIME_VERSION_RE } from './proxy-state.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
 import {
-  CURSOR_MODEL_ID_RE,
+  QUALIFIED_MODEL_ID_RE,
   isRoutingProviderId,
   parseQualifiedModel,
   ROUTING_PROVIDERS,
@@ -244,7 +244,7 @@ function parseCursorPool(cursor: unknown): readonly string[] | null {
   if (!Array.isArray(cursor.basePool)) return null;
   const ids = new Set<string>();
   for (const id of cursor.basePool as unknown[]) {
-    if (typeof id === 'string' && CURSOR_MODEL_ID_RE.test(id)) ids.add(id);
+    if (typeof id === 'string' && QUALIFIED_MODEL_ID_RE.test(id)) ids.add(id);
   }
   return [...ids];
 }

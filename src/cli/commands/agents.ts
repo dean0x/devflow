@@ -189,10 +189,8 @@ function validateAgentSetModel(model: string, catalog: ExternalModelCatalog): Re
   if (!qualified.ok) {
     const error = qualified.error;
     switch (error.kind) {
-      case 'bare-only':
-        return Err(`${ROUTING_PROVIDERS[error.provider].label} does not use a qualifier. Use the bare model id "${error.id}".`);
       case 'unknown-provider':
-        return Err(`Unknown model provider. Use a bare model id or the ${ROUTING_PROVIDERS.cursor.qualifier} qualifier.`);
+        return Err('Unknown model provider. Use a bare model id or a supported provider qualifier.');
       case 'invalid-id':
         return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
       case 'unqualified':
@@ -942,7 +940,7 @@ export const agentsCommand = new Command('agents')
   )
   .option('--list', 'List all agents with their current configuration')
   .option('--set <agent>', 'Set options for a specific agent')
-  .option('--fallback <models>', 'Set 1 to 3 bare fallback models, or default to clear (use with --set)')
+  .option('--fallback <models>', 'Set 1 to 3 bare or routed fallback model names, or default to clear (use with --set)')
   .option('--triggers <triggers>', 'Set limit with optional overload and server_error, or default to clear (use with --set)')
   .option('--model <model>', 'Model to assign (use with --set)')
   .addOption(new Option('--allow-paid').hideHelp())

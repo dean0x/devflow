@@ -6,10 +6,10 @@
  * The column excludes Together because its fallback requires metered opt-in.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login', fallback: true },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login', fallback: true },
-  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy', fallback: false },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', paid: 'subscription', signIn: 'codex login', fallback: true },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', paid: 'subscription', signIn: 'kimi login', fallback: true },
+  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', paid: 'subscription', signIn: 'agy', fallback: false },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified' },
   together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null, fallback: false },
 } as const;
 
@@ -110,21 +110,20 @@ export function providerSetupLines(enabled: ReadonlySet<RoutingProviderId>, rows
   });
 }
 
-export const CURSOR_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const QUALIFIED_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 type QualifiedModel = { provider: RoutingProviderId; id: string };
 type QualifiedModelError =
   | { kind: 'unqualified' }
   | { kind: 'unknown-provider' }
-  | { kind: 'invalid-id' }
-  | { kind: 'bare-only'; provider: RoutingProviderId; id: string };
+  | { kind: 'invalid-id' };
 
 type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
 /**
- * D-QUALIFIED-MODEL: Split a model name here only. The exact table id must
- * allow a qualifier. The Cursor id grammar keeps the whole name a plain YAML
- * scalar. A bare-only error carries a scalar-safe id for the CLI hint.
+ * D-QUALIFIED-MODEL: Split a model name here only. Accept the exact qualifier
+ * of an admitted provider. The id grammar keeps the name a plain YAML scalar.
+ * This check does not select the model line to write.
  */
 export function parseQualifiedModel(name: string): Result<QualifiedModel, QualifiedModelError> {
   const separator = name.indexOf(':');
@@ -133,11 +132,12 @@ export function parseQualifiedModel(name: string): Result<QualifiedModel, Qualif
   const provider = name.slice(0, separator);
   if (!isRoutingProviderId(provider)) return { ok: false, error: { kind: 'unknown-provider' } };
   const row = ROUTING_PROVIDERS[provider];
-  if (row.activation === 'never') return { ok: false, error: { kind: 'unknown-provider' } };
+  if (row.activation === 'never' || row.qualifier !== name.slice(0, separator + 1)) {
+    return { ok: false, error: { kind: 'unknown-provider' } };
+  }
 
   const id = name.slice(separator + 1);
-  if (!CURSOR_MODEL_ID_RE.test(id)) return { ok: false, error: { kind: 'invalid-id' } };
-  if (row.qualifier === null) return { ok: false, error: { kind: 'bare-only', provider, id } };
+  if (!QUALIFIED_MODEL_ID_RE.test(id)) return { ok: false, error: { kind: 'invalid-id' } };
   return { ok: true, value: { provider, id } };
 }
 

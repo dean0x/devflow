@@ -36,9 +36,9 @@ updated: 2026-12-13
 - **KB-INV-10** The reapply degrades, never throws: bad entries, missing files, a lost lock and a registry gap become warnings and result buckets.
 - **KB-INV-11** The only post-build edit to a `tools:` line is `stampAgentTools`, kept apart from `rewriteAgentFrontmatter` (KB-AP-7), and it edits whole-server entries (`mcp__<server>`) alone: a tool-level entry (`mcp__<server>__<tool>`) is never stamped, replaced or removed, so `devflow agents` and the proxy reapply a mapping without touching tool policy.
 
-- **KB-AP-13** Never split or test a `cursor:<id>` name outside `parseQualifiedModel` in `routing-providers.ts`: it is the one owner of the grammar. The curate hook's bash copy (`session-start-context`) is the only other spelling, and `tests/shell-hooks.test.ts` pins it to the TypeScript grammar; change both together.
+- **KB-AP-13** Split and validate qualified names only in `parseQualifiedModel` in `routing-providers.ts`. `session-start-context` has the only other copy of the grammar. `tests/shell-hooks.test.ts` checks the two copies against each other. Change both copies together.
 - **KB-AP-14** Do not put provider rules outside `ROUTING_PROVIDERS`. Never refuse or gate a save on the Cursor base pool or on price: the pool only drives an info mark. The hidden `--allow-paid` option is accepted and ignored; never read it.
-- **KB-INV-12** `ROUTING_PROVIDERS` owns the label, activation, catalog kind, qualifier, and pool policy. It admits Codex, Kimi, Gemini, and Cursor. Together stays in the table for parity. Bare IDs name Codex, Kimi, and Gemini models. Only Cursor takes a qualifier.
+- **KB-INV-12** `ROUTING_PROVIDERS` owns the label, activation, catalog kind, qualifier, and pool policy. It admits qualifiers for Codex, Kimi, Gemini, and Cursor. Together stays in the table for parity. Bare IDs name Codex, Kimi, and Gemini models.
 - **KB-INV-13** `readProviderView` is the shared read-only provider view for the picker, `--list`, `--set` warnings, and `proxy --status`. It runs no sign-in check. Authorization needs a provisioned route, an `on` or `auto` mode, fresh signed-in evidence, and `relayCapable: true`. The picker and new promotion also check the live relay. A sign-in change alone leaves the saved and installed routes in place.
 - **KB-INV-14** `--set`, `--reset` and the TUI save run inside `withAgentUpdate`: lock first, then read the mapping, view and cache, then save and apply with `reapplyAgentMappingLocked` on the same inputs.
 - **KB-AP-15** Never call `reapplyAgentMapping` or `revertExternalAgents` (they take the lock) from code that holds the lock. Use `reapplyAgentMappingLocked` with the handle.
@@ -56,9 +56,9 @@ updated: 2026-12-13
 
 `src/core/routing-providers.ts` holds `ROUTING_PROVIDERS`, a closed table that mirrors the runtime's provider ids (except Anthropic passthrough). Each row has a user `label`, an `activation` (`always` for Codex, `block` for Kimi, Gemini and Cursor, `never` for Together), a `catalog` kind (`rows` for providers whose models come as catalog rows, `pool` for Cursor, `none`), an optional `qualifier` and a `paid` policy (`subscription`, `pool`, `unclassified`). Add a provider by adding a row, not by branching elsewhere (KB-AP-14).
 
-- **Grammar.** `parseQualifiedModel(name)` returns the provider and id, or an error kind: `unqualified` (no colon, a bare name), `unknown-provider` (also for a `never` row), `invalid-id` (fails `CURSOR_MODEL_ID_RE`, which keeps the whole name a plain YAML scalar) and `bare-only` (a real provider that takes no qualifier, with a scalar-safe id for the hint). Only `cursor:` is a qualifier. `isValidAgentModelName` is bare-or-qualified; `rewriteAgentFrontmatter` and `readAgentMapping` use it for agents, while workers keep `isValidModelName`.
+- **Grammar.** `parseQualifiedModel(name)` returns the provider and ID. It accepts `codex:`, `kimi:`, `gemini:`, and `cursor:`. It returns `unqualified` for a name with no colon and `unknown-provider` for an unknown or `never` provider. It returns `invalid-id` when the ID fails `QUALIFIED_MODEL_ID_RE`. This rule keeps the name a plain YAML scalar. `rewriteAgentFrontmatter` and `readAgentMapping` use `isValidAgentModelName` for bare and qualified names. Workers use `isValidModelName`.
 - **Cursor pool mark (no paid refusal).** No code path refuses a model for price or pool. `--set` saves any valid `cursor:<id>`. After a good save of an agent (never a worker) it prints `Outside the cached Cursor base pool.` only when the catalog is known, its `source` is `cache` (fresh), `cursorPool` is not null and `isPaidModelName` says the id is outside the pool. A cold, stale, unreadable or pool-less cache gives no mark. The mark never touches the routing config. The hidden `--allow-paid` option is only declared with `hideHelp()`: no code reads it, so a run with it gives the same output, mapping and agent file (`tests/agents-set-e2e.test.ts`).
-- **`--set` flow** (`validateAgentSetModel`): check the name grammar. For a bare name with a warm catalog, check `default`, the Claude aliases, and the selectable names. Accept any valid `cursor:<id>`. `--set`, `--list`, and `--reset` do not start discovery.
+- **`--set` flow** (`validateAgentSetModel`): check the name grammar. For a bare name with a warm catalog, check `default`, the Claude aliases, and the selectable names. Accept a qualified name that passes the grammar. `--set`, `--list`, and `--reset` do not start discovery.
 - **Warnings after a save.** `buildSetWarnings` uses the catalog and provider view. With the proxy off, it reports that the model is inactive or unverified. For a known provider without authorization, it can report unreadable settings, a setup hint, or a missing block. No warning blocks the save. Worker entries get none.
 
 ### Provider view (`provider-fallback.ts`)
@@ -72,7 +72,7 @@ updated: 2026-12-13
 
 `view.usable` and `view.authorized` contain the same IDs. `view.configured` describes provision, not authorization. Codex needs no block. The snapshot must report `relayCapable: true` for a read to authorize new use. The picker and locked saves also check the live listener before they permit new use.
 
-The picker and `--list` can still show a saved model that is not a new choice. They add a sign-in label when they know the provider and it lacks authorization. `--set` can save a valid choice with a warning. Agent mappings accept a bare name or a valid `cursor:<id>`. Worker entries use bare Claude names.
+The picker and `--list` can still show a saved model that is not a new choice. They add a sign-in label when they know the provider and it lacks authorization. `--set` can save a valid choice with a warning. Agent mappings accept bare and qualified names. Worker entries use bare Claude names.
 
 ## Mapping Engine
 
@@ -235,7 +235,7 @@ A pure-reducer, pure-renderer, thin-shell split:
 ## Key Files
 
 - `src/core/external-models.ts` — `CLAUDE_MODEL_ALIASES`, `ClaudeModelAlias`, `isClaudeModelName()`, `isDormantExternalModel()` (leaf module)
-- `src/core/routing-providers.ts` — `ROUTING_PROVIDERS`, `parseQualifiedModel()`, `CURSOR_MODEL_ID_RE`, `isPaidModelName()` (pool mark only), `providerSetupLine(s)`
+- `src/core/routing-providers.ts` — `ROUTING_PROVIDERS`, `parseQualifiedModel()`, `QUALIFIED_MODEL_ID_RE`, `isPaidModelName()` (pool mark only), `providerSetupLine(s)`
 - `src/core/proxy-state.ts` — `readRoutingProviders()` (the provider opt-in reader; the lifecycle parts are in the hub)
 - `src/core/agent-state.ts` — `AgentState`, `AGENT_STATE_LABELS`, `classifyAgentState()`, `formatEffortDisplay()`
 - `src/core/agent-frontmatter.ts` — `rewriteAgentFrontmatter()`, `readFrontmatterModel()`, `readFrontmatterEffort()`, `isValidModelName()` / `isValidAgentModelName()` / `MODEL_NAME_RE`, `stampAgentTools()` / `readStampedTools()` / `carryStampedTools()` / `isWholeServerTool()`

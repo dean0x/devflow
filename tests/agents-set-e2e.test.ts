@@ -198,19 +198,19 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(spawn).not.toHaveBeenCalled();
     });
 
-    it.each(['opus', primary])('stores the typed Claude primary %s with the fallback', async model => {
+    it.each([['opus', 'sol'], [primary, 'codex:sol']])('stores the Claude primary %s with fallback %s', async (model, fallback) => {
       await cache();
-      expect((await run('--set', 'code', '--model', model, '--fallback', 'sol')).exitCode).toBeUndefined();
-      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model, fallback: ['sol'] } } });
+      expect((await run('--set', 'code', '--model', model, '--fallback', fallback)).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model, fallback: [fallback] } } });
     });
 
     it.each([
-      ['empty list', ['--fallback', ''], 'bare model names'],
-      ['empty item', ['--fallback', 'sol,'], 'bare model names'],
+      ['empty list', ['--fallback', ''], 'bare or routed model names'],
+      ['empty item', ['--fallback', 'sol,'], 'bare or routed model names'],
       ['four targets', ['--fallback', 'a,b,c,d'], '1 to 3'],
       ['repeated target', ['--fallback', 'sol,sol'], 'only once'],
       ['alias and ID', ['--fallback', 'sol,gpt-test'], 'only once'],
-      ['qualified target', ['--fallback', 'codex:sol'], 'bare model names'],
+      ['duplicate routed target', ['--fallback', 'sol,codex:sol'], 'only once'],
       ['Cursor', ['--fallback', 'cursor-test'], 'cannot use Cursor as a fallback. Available providers: Codex, Kimi.'],
       ['Gemini', ['--fallback', 'gemini-test'], 'cannot use Gemini as a fallback. Available providers: Codex, Kimi.'],
       ['Together', ['--fallback', 'together-test'], 'is not available.'],
@@ -588,6 +588,9 @@ describe('devflow agents (in process, temp HOME)', () => {
     it.each([
       ['k-test', 'Kimi'],
       ['gemini-test', 'Gemini'],
+      ['codex:gpt-test', 'Codex'],
+      ['kimi:kimi-test', 'Kimi'],
+      ['gemini:gemini-test', 'Gemini'],
       ['cursor:free-test', 'Cursor'],
     ])('saves %s before provider setup and prints the sign-in status', async (model, label) => {
       await seedCatalog();
@@ -602,9 +605,6 @@ describe('devflow agents (in process, temp HOME)', () => {
     });
 
     it.each([
-      ['codex:gpt-test', 'Use the bare model id "gpt-test"'],
-      ['kimi:kimi-test', 'Use the bare model id "kimi-test"'],
-      ['gemini:gemini-test', 'Use the bare model id "gemini-test"'],
       ['together:test', 'Unknown model provider'],
       ['other:test', 'Unknown model provider'],
       ['cursor:two:parts', 'Invalid qualified model id'],

@@ -48,7 +48,20 @@ describe('fallback input', () => {
     expect(parseTriggers('server_error,limit')).toEqual({ ok: true, value: ['limit', 'server_error'] });
   });
 
-  it.each(['', 'sol,', 'sol,k-test,gpt-test,other', 'sol,sol', 'kimi:other', 'sol\nother'])('refuses the target list %j', raw => {
+  it('keeps routed and bare names in the given order', () => {
+    const names = parseFallbackList('kimi:k-test, sol');
+    expect(names).toEqual({ ok: true, value: ['kimi:k-test', 'sol'] });
+    expect(validateFallbackTargets(['kimi:k-test', 'sol'], catalog())).toEqual({
+      ok: true, value: { targets: ['kimi:k-test', 'codex:sol'], warnings: [] },
+    });
+  });
+
+  it('accepts three maximum-length routed names with separators', () => {
+    const names = ['a', 'b', 'c'].map(char => `codex:${char.repeat(128)}`);
+    expect(parseFallbackList(names.join(', '))).toEqual({ ok: true, value: names });
+  });
+
+  it.each(['', 'sol,', 'sol,k-test,gpt-test,other', 'sol,sol', 'kimi:two:parts', 'sol\nother'])('refuses the target list %j', raw => {
     expect(parseFallbackList(raw)).toMatchObject({ ok: false });
   });
 
@@ -56,7 +69,7 @@ describe('fallback input', () => {
     expect(parseTriggers(raw)).toMatchObject({ ok: false });
   });
 
-  it.each(['cursor:composer', 'gemini-test'])('names supported providers when %s cannot be a fallback', name => {
+  it.each(['cursor:composer', 'gemini-test', 'gemini:gemini-test'])('names supported providers when %s cannot be a fallback', name => {
     expect(validateFallbackTargets([name], catalog())).toMatchObject({
       ok: false, error: expect.stringMatching(/cannot use .* as a fallback.*Codex, Kimi/),
     });
@@ -66,9 +79,14 @@ describe('fallback input', () => {
     expect(validateFallbackTargets(['together-test'], catalog())).toMatchObject({ ok: false, error: expect.stringContaining('not available') });
   });
 
-  it('refuses a warm unknown target and canonical duplicates', () => {
-    expect(validateFallbackTargets(['unknown'], catalog())).toMatchObject({ ok: false });
-    expect(validateFallbackTargets(['sol', 'gpt-test'], catalog())).toMatchObject({ ok: false });
+  it.each(['unknown', 'kimi:sol'])('refuses a target without a row for %s', name => {
+    expect(validateFallbackTargets([name], catalog())).toEqual({ ok: false, error: `Fallback model ${name} is not available.` });
+  });
+
+  it.each(['gpt-test', 'codex:gpt-test', 'codex:sol'])('refuses %s if sol already names the same target', name => {
+    expect(validateFallbackTargets(['sol', name], catalog())).toEqual({
+      ok: false, error: 'Use each fallback model only once, also when it has an alias.',
+    });
   });
 
   it('accepts a valid bare target with a cold catalog warning', () => {

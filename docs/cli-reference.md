@@ -658,7 +658,7 @@ Use Claude aliases or full `claude-` IDs for `memory`. Use an effort level, not 
 
 The worker reads `agents.memory` at run time. If a field has an invalid value, the worker uses the shipped default for that field. With Claude Code 2.1.286 or later, the worker sets both model and effort. With an older CLI, it sets only the model.
 
-**External models.** Use bare IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. It saves a valid choice even if the provider is signed out or the sign-in has expired. It can show a sign-in or setup hint.
+**External models.** Use a bare ID or alias for Codex, Kimi, or Gemini. You can also use `codex:`, `kimi:`, or `gemini:` before the name. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. It saves a valid choice even if the provider is signed out or the sign-in has expired. It can show a sign-in or setup hint.
 
 The picker uses the cached sign-in result and a live relay check. New choices need a fresh, valid sign-in result, a route set up for the provider, and a relay at the pinned version or later. New Cursor choices come from the base pool in the catalog. With a fresh cached pool, `--set` marks IDs outside it. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
 
@@ -676,7 +676,7 @@ npx devflow-kit agents --set review --fallback default
 
 | Option | Effect |
 |---|---|
-| `--fallback <models>` | Set one to three distinct, bare model names in order, with commas between them. Only Codex and Kimi can be fallback targets. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
+| `--fallback <models>` | Set one to three distinct bare or routed model names in order, with commas between them. Only Codex and Kimi can be fallback targets. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
 | `--triggers <triggers>` | Use with a saved or new fallback. Include `limit`. Add `overload` or `server_error`, or both, with commas between them. Do not repeat a trigger. Use `default` to clear the override and use `limit` only. |
 | `--fallback default` | Clear both the fallback and its triggers. Do not pass `--triggers` in the same command. `--reset` clears all agent choices, which include fallbacks. |
 

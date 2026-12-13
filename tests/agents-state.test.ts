@@ -345,10 +345,9 @@ describe('AC-F1: cycle order', () => {
   it('labels each bare external choice with its provider and leaves qualified names unlabelled', () => {
     const enabled = new Set(['codex', 'kimi', 'gemini', 'cursor'] as const);
     const labels = buildModelProviderLabels(PROVIDER_CATALOG, enabled);
-    const cycle = buildModelCycle(PROVIDER_CATALOG, enabled);
-
     expect([...labels]).toEqual([['sol', 'Codex'], ['kimi', 'Kimi'], ['gemini-pro', 'Gemini']]);
-    expect(cycle.filter(name => name.startsWith('cursor:')).every(name => !labels.has(name))).toBe(true);
+    expect(labels.has('cursor:auto')).toBe(false);
+    expect(labels.has('cursor:pool-fast')).toBe(false);
   });
 
   it('labels only the choices of enabled providers', () => {

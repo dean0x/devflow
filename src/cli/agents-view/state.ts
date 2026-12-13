@@ -44,6 +44,7 @@ import {
   classifyAgentState,
   type AgentState,
 } from '../../core/agent-state.js';
+import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { type ExternalModel, type ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
@@ -218,7 +219,7 @@ export function buildModelProviderLabels(
   const labels = new Map<string, string>();
   for (const { name, provider } of externalChoices(catalog, enabled)) {
     // The first provider wins, as in providerOfName.
-    if (ROUTING_PROVIDERS[provider].qualifier === null && !labels.has(name)) {
+    if (isValidModelName(name) && !labels.has(name)) {
       labels.set(name, ROUTING_PROVIDERS[provider].label);
     }
   }

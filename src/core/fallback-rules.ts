@@ -26,7 +26,7 @@ const MAX_NAME_LENGTH = 64; // The agent model name limit also applies to genera
 const HASH_LENGTH = 8;
 const MODEL_SEGMENT_LENGTH = MAX_NAME_LENGTH - FALLBACK_SOURCE_PREFIX.length - 1 - HASH_LENGTH;
 const CLAUDE_PREFIX = 'claude-';
-const MAX_LIST_LENGTH = MAX_FALLBACKS * 130; // Includes a qualified ID for a capability error.
+const MAX_LIST_LENGTH = MAX_FALLBACKS * 137; // Up to 128 ID chars, seven prefix chars, and a comma and space.
 const CLAUDE_ALIASES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES);
 const CAPABLE_LABELS = Object.values(ROUTING_PROVIDERS).filter(row => row.fallback).map(row => row.label).join(', ');
 
@@ -68,16 +68,17 @@ function capabilityError(provider: RoutingProviderId): string | undefined {
   return undefined;
 }
 
-/** D-FALLBACK-RULES: Accept one to three distinct bare names in the given order. */
+/** D-FALLBACK-RULES: Accept one to three distinct bare or routed names in the given order. */
 function checkFallbackNames(names: readonly unknown[]): Result<readonly string[]> {
   if (names.length < 1 || names.length > MAX_FALLBACKS) return err(`Set 1 to ${MAX_FALLBACKS} fallback models.`);
   const checked = new Set<string>();
   for (const name of names) {
-    if (typeof name !== 'string') return err('Use bare model names for fallbacks.');
+    if (typeof name !== 'string') return err('Use bare or routed model names for fallbacks.');
     if (!isValidModelName(name)) {
       const qualified = parseQualifiedModel(name);
-      const reason = qualified.ok ? capabilityError(qualified.value.provider) : undefined;
-      return err(reason ?? 'Use bare model names for fallbacks.');
+      if (!qualified.ok) return err('Use bare or routed model names for fallbacks.');
+      const reason = capabilityError(qualified.value.provider);
+      if (reason !== undefined) return err(reason);
     }
     if (checked.has(name)) return err('Use each fallback model only once.');
     checked.add(name);
@@ -123,19 +124,24 @@ function resolveTargets(names: readonly string[], catalog: ExternalModelCatalog)
   const seen = new Set<string>();
   const targets: ResolvedTarget[] = [];
   for (const name of checked.value) {
-    const provider = providerOfName(catalog, name);
+    const qualified = parseQualifiedModel(name);
+    const provider = qualified.ok ? qualified.value.provider : providerOfName(catalog, name);
     if (provider === null) {
       const reason = catalog.cursorPool?.includes(name) === true ? capabilityError('cursor') : undefined;
       return err(reason ?? `Fallback model ${name} is not available.`);
     }
     const reason = capabilityError(provider);
     if (reason !== undefined) return err(reason);
-    const id = catalog.aliasToId.get(name);
+    const lookup = qualified.ok ? qualified.value.id : name;
+    const id = qualified.ok
+      ? catalog.models.find(model => model.provider === provider && (model.id === lookup || model.aliases.includes(lookup)))?.id
+      : catalog.aliasToId.get(lookup);
     if (id === undefined) return err(`Fallback model ${name} is not available.`);
-    const canonical = `${provider}:${id}`;
+    const qualifier = ROUTING_PROVIDERS[provider].qualifier;
+    const canonical = `${qualifier}${id}`;
     if (seen.has(canonical)) return err('Use each fallback model only once, also when it has an alias.');
     seen.add(canonical);
-    targets.push({ provider, target: `${provider}:${name}` });
+    targets.push({ provider, target: qualified.ok ? name : `${qualifier}${name}` });
   }
   return ok(targets);
 }

@@ -15,10 +15,10 @@ import {
 describe('routing provider table', () => {
   it('defines the full row for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login', fallback: true },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login', fallback: true },
-      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy', fallback: false },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', paid: 'subscription', signIn: 'codex login', fallback: true },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', paid: 'subscription', signIn: 'kimi login', fallback: true },
+      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', paid: 'subscription', signIn: 'agy', fallback: false },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified' },
       together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null, fallback: false },
     });
   });
@@ -96,13 +96,12 @@ describe('qualified model names', () => {
     expect(isValidAgentModelName('sonnet')).toBe(true);
   });
 
-  it.each(['codex', 'kimi', 'gemini'])('rejects %s qualification and supplies the bare name', (provider) => {
-    const name = `${provider}:example-model`;
-    expect(parseQualifiedModel(name)).toEqual({
-      ok: false,
-      error: { kind: 'bare-only', provider, id: 'example-model' },
-    });
-    expect(isValidQualifiedModelName(name)).toBe(false);
+  it.each(['codex', 'kimi', 'gemini'])('accepts the %s qualifier without changing the id', (provider) => {
+    const id = `A._-${'b'.repeat(124)}`;
+    const name = `${provider}:${id}`;
+    expect(parseQualifiedModel(name)).toEqual({ ok: true, value: { provider, id } });
+    expect(isValidAgentModelName(name)).toBe(true);
+    expect(isValidModelName(name)).toBe(false);
   });
 
   it.each(['Cursor', 'kimee', 'together', '__proto__'])('rejects the %s prefix as unknown', (prefix) => {
