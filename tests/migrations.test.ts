@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -915,5 +915,71 @@ describe('tracker-conventions-per-provider-v1 migration', () => {
     await runMigrations({ devflowDir: tmpDir }, []);
 
     await expect(fs.readFile(path.join(tmpDir, 'tracker.md.jira.bak'), 'utf-8')).resolves.toBe('kept\n');
+  });
+});
+
+describe('copy-git-override-to-track-v1 migration', () => {
+  const id = 'copy-git-override-to-track-v1';
+  let devflowDir: string;
+  let file: string;
+
+  beforeEach(async () => {
+    devflowDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-track-migrate-'));
+    file = path.join(devflowDir, 'agent-models.json');
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(devflowDir, { recursive: true, force: true });
+  });
+
+  const run = () => runMigrations({ devflowDir }, []);
+  const seed = (agents: Record<string, unknown>) => fs.writeFile(file, JSON.stringify({ version: 1, agents }));
+  const read = async (): Promise<unknown> => JSON.parse(await fs.readFile(file, 'utf-8'));
+
+  it('copies a non-paid Git model and effort once without rewriting on a rerun', async () => {
+    const git = { model: 'opus', effort: 'high', extra: 'keep' };
+    await seed({ git });
+
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: { model: 'opus', effort: 'high' } } });
+    await fs.utimes(file, 1, 1);
+    const before = (await fs.stat(file)).mtimeMs;
+    expect((await run()).newlyApplied).not.toContain(id);
+    expect((await fs.stat(file)).mtimeMs).toBe(before);
+  });
+
+  it('keeps the existing Track effort without filling in its model', async () => {
+    await seed({ git: { model: 'opus', effort: 'high' }, track: { effort: 'low' } });
+    const before = await fs.readFile(file, 'utf-8');
+
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await fs.readFile(file, 'utf-8')).toBe(before);
+  });
+
+  it('copies only effort for a paid Git model and warns exactly once', async () => {
+    const git = { model: 'cursor:example-model', effort: 'high' };
+    await seed({ git });
+
+    expect((await run()).warnings).toEqual([
+      'Did not copy the Git model override `cursor:example-model` to Track because it can incur charges. To set it, run `devflow agents --set track --model cursor:example-model`.',
+    ]);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
+    expect((await run()).warnings).toEqual([]);
+  });
+
+  it('returns a warning and keeps the mapping if the write fails', async () => {
+    await seed({ git: { model: 'opus' } });
+    const before = await fs.readFile(file, 'utf-8');
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to === file) throw new Error('mapping write error');
+      await rename(from, to);
+    });
+
+    const result = await run();
+
+    expect(result.failures).toEqual([]);
+    expect(result.warnings).toEqual([expect.stringContaining('mapping write error')]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(before);
   });
 });

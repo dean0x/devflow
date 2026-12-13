@@ -14,8 +14,11 @@ import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { pooled } from './pool.js';
 import { getMemoryDir } from './project-paths.js';
-import { LEGACY_AGENT_KEYS, canonicaliseAgentKeys, parseAgentMappingEnvelope } from './agent-models.js';
-import { migrateLegacyTrackerConventions } from './tracker.js';
+import { EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, parseAgentMappingEnvelope } from './agent-models.js';
+import { isEffortLevel, isValidAgentModelName } from './agent-frontmatter.js';
+import { proxyUpdateLockMessage, withProxyUpdateLock } from './proxy-update-lock.js';
+import { isPaidModelName } from './routing-providers.js';
+import { TRACK_AGENT_NAME, migrateLegacyTrackerConventions } from './tracker.js';
 
 export type MigrationScope = 'global' | 'per-project';
 
@@ -134,6 +137,45 @@ function canonicaliseAgentKeysRun(migrationId: string): (ctx: GlobalMigrationCon
   }
 }
 
+const COPY_GIT_OVERRIDE = 'copy-git-override-to-track-v1';
+
+/** D-PAID: A model that can incur charges needs an explicit choice for Track. */
+async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): Promise<MigrationRunResult> {
+  const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async lock => {
+    const infos: string[] = [];
+    const warnings: string[] = [];
+    const filePath = path.join(devflowDir, 'agent-models.json');
+    const parsed = await parseAgentMappingEnvelope(filePath);
+    if (parsed.kind === 'warn') warnings.push(`${COPY_GIT_OVERRIDE}: ${parsed.message}`);
+    if (parsed.kind !== 'ok' || Object.hasOwn(parsed.rawAgents, TRACK_AGENT_NAME)) return { infos, warnings };
+
+    const git = parsed.rawAgents.git;
+    if (typeof git !== 'object' || git === null || Array.isArray(git)) return { infos, warnings };
+    const { model, effort } = git as Record<string, unknown>;
+    const track: { model?: string; effort?: string } = {};
+    if (typeof model === 'string' && isValidAgentModelName(model)) {
+      if (isPaidModelName(model, null)) {
+        warnings.push(`Did not copy the Git model override \`${model}\` to Track because it can incur charges. ` +
+          `To set it, run \`devflow agents --set track --model ${model}\`.`);
+      } else {
+        track.model = model;
+      }
+    }
+    if (typeof effort === 'string' && (isEffortLevel(effort) || effort === EFFORT_INHERIT)) track.effort = effort;
+    if (track.model === undefined && track.effort === undefined) return { infos, warnings };
+
+    const updated = { ...parsed.envelope, agents: { ...parsed.rawAgents, [TRACK_AGENT_NAME]: track } };
+    try {
+      const wrote = await writeFileAtomicExclusive(filePath, JSON.stringify(updated, null, 2) + '\n', undefined, lock.stillHeld);
+      if (!wrote) warnings.push(`${COPY_GIT_OVERRIDE}: Devflow no longer holds the update lock.`);
+    } catch (err) {
+      warnings.push(`${COPY_GIT_OVERRIDE}: could not write ${filePath} — ${String(err)}`);
+    }
+    return { infos, warnings };
+  });
+  return result.ok ? result.value : { infos: [], warnings: [`${COPY_GIT_OVERRIDE}: ${proxyUpdateLockMessage(result.error)}`] };
+}
+
 /**
  * D31: Registry pattern over scattered `if (!applied.includes(...))` conditionals.
  *
@@ -223,6 +265,12 @@ export const MIGRATIONS: readonly AnyMigration[] = [
         }
       }
     },
+  },
+  {
+    id: COPY_GIT_OVERRIDE,
+    description: 'Copy Git model and effort overrides to Track without copying paid models',
+    scope: 'global',
+    run: copyGitOverrideToTrack,
   },
 ];
 
