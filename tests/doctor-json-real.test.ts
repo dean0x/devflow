@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runPostSpawnVerification } from '../src/cli/commands/proxy.js';
 import { isCanonicalUtc, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
 import { refreshLocked } from '../src/core/provider-refresh.js';
-import { buildProxyState, readRoutingBase, writeProxyState, writeRoutingConfigHot } from '../src/core/proxy-state.js';
+import { buildProxyState, readRoutingBase, writeProxyState, writeRoutingConfig, writeRoutingConfigHot } from '../src/core/proxy-state.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
@@ -57,7 +57,7 @@ async function onceOrDeadline(exit: Promise<unknown>): Promise<void> {
   }
 }
 
-async function installFakeCursor(home: string, calls: string): Promise<void> {
+async function installFakeCursor(home: string, calls: string, status: 'Logged in' | 'Not logged in' = 'Logged in'): Promise<void> {
   const sample = '00000000-0000-4000-8000-000000000001';
   await writeFile(join(home, 'agent'), `#!${process.execPath}
 const { appendFileSync } = require('node:fs');
@@ -65,7 +65,7 @@ const [form, action] = process.argv.slice(2);
 const target = form === '-p' ? process.argv[process.argv.indexOf('--model') + 1] : form;
 appendFileSync(${JSON.stringify(calls)}, target + '\\n');
 if (form === 'mcp' && ['list', 'enable'].includes(action)) process.exit(0);
-if (form === 'status') { console.log('Logged in'); process.exit(0); }
+if (form === 'status') { console.log(${JSON.stringify(status)}); process.exit(0); }
 if (form !== '-p') process.exit(2);
 process.stdin.resume();
 for (const event of ${JSON.stringify([
@@ -182,6 +182,26 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(writeDisabledProxyState).not.toHaveBeenCalled();
     const response = await fetch(`http://${HOST}:${port}/__subswitch/health`, { signal: AbortSignal.timeout(2000) });
     expect(await response.json()).toMatchObject({ name: 'subswitch', version: VERSION, pid: relay?.pid });
+  }, 15000);
+
+  it('starts the pinned relay after the writer removes all legacy keys (TP-46)', async () => {
+    const port = await freeLoopbackPort();
+    await writeFile(configPath, JSON.stringify({
+      port,
+      codex: { models: ['old-model'] },
+      reasoningCache: {},
+      anthropic: { streamIdleTimeoutMs: 60_000, connectTimeoutMs: 30_000 },
+      limits: {
+        connectTimeoutMs: 5_000, maxConcurrentRequests: 8, maxBodyBytes: 10_485_760,
+        maxUpstreamSockets: 128, streamIdleTimeoutMs: 30_000, requestTimeoutMs: 60_000,
+        maxSseEventBytes: 65_536, maxBufferedBodyBytes: 10_485_760,
+      },
+    }));
+    await expect(run('doctor', '--json')).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('config schema') });
+
+    const written = await withProxyUpdateLock(home, { wait: 'none' }, handle => writeRoutingConfig(handle, home, port));
+    expect(written).toEqual({ ok: true, value: { ok: true, value: { configPath, changed: true } } });
+    await startRelay(port);
   }, 15000);
 
   it('lists the Cursor base pool in the default schema-1 catalog with paid models off (TP-204)', async () => {
@@ -303,6 +323,42 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await writeFile(configPath, enabled);
     await expectCursorRoute(200, true);
   }, 30000);
+
+  it('names Cursor and its sign-in command without a switch (TP-25)', async () => {
+    const upstreamRequest = vi.fn();
+    const upstream = createHttpServer((_req, res) => { upstreamRequest(); res.writeHead(502).end(); });
+    upstream.listen(0, HOST);
+    try {
+      await once(upstream, 'listening');
+      const address = upstream.address();
+      assert(address !== null && typeof address !== 'string');
+      const port = await freeLoopbackPort();
+      const calls = join(home, 'cursor-calls');
+      const model = 'composer-2.5';
+      await installFakeCursor(home, calls, 'Not logged in');
+      await writeFile(configPath, JSON.stringify({
+        port,
+        providers: { cursor: {} },
+        anthropic: { baseUrl: `http://${HOST}:${address.port}` },
+        authFallbacks: { [`cursor:${model}`]: { claudeModel: 'sonnet' } },
+      }));
+      await startRelay(port);
+
+      const answer = await requestCursor(port, model);
+      expect(answer.status, answer.body).toBe(401);
+      const body: unknown = JSON.parse(answer.body);
+      expect(body).toMatchObject({ type: 'error', error: {
+        type: 'authentication_error', message: expect.stringMatching(/Cursor.*`agent login`/),
+      } });
+      const cursorCalls = (await readFile(calls, 'utf8')).split('\n');
+      expect(cursorCalls).toContain('status');
+      expect(cursorCalls).not.toContain(model);
+      expect(upstreamRequest).not.toHaveBeenCalled();
+    } finally {
+      upstream.closeAllConnections();
+      await once(upstream.close(), 'close');
+    }
+  }, 15000);
 
   const paidModel = 'claude-opus-5-5-high'; // A verified, paid-only ID in the pinned relay.
   const paidRefusal = 'set providers.cursor.allowPaidModels to true';

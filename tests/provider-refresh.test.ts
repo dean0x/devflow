@@ -354,6 +354,23 @@ it.each(['0.13.9', '0.14', null])('writes no hot key with doctor version %s', as
   expect(deps.runDoctor).toHaveBeenCalledTimes(1);
 });
 
+it('adds an empty Cursor block on refresh (TP-51)', async () => {
+  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
+
+  expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
+  expect(routingData()).toEqual({ port, providers: { kimi: {}, cursor: {} }, hints: hint });
+});
+
+it('keeps the Cursor paid opt-in when refresh adds another provider (TP-50)', async () => {
+  const cursor = '{ "allowPaidModels": true }';
+  writeFileSync(config, `{"port":${port},"providers":{"cursor":${cursor}}}`);
+  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_out', kimi: 'signed_in' }));
+
+  expect(await refreshProviderState(dir, {}, hotDeps)).toBe('ok');
+  expect(routingData()).toEqual({ port, providers: { cursor: { allowPaidModels: true }, kimi: {} }, hints: hint });
+  expect(readFileSync(config, 'utf8')).toContain(`"cursor":${cursor}`);
+});
+
 it.each(['signed_out', 'expired', 'unknown', 'not_checked'] as const)('keeps existing blocks with %s evidence', async state => {
   const base = '{"port":60132,"providers":{"kimi":{ "userKey": true }, "cursor": { "allowPaidModels": false }}}';
   writeFileSync(config, base);

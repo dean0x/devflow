@@ -55,6 +55,7 @@
 
 import { describe, it, expect, assert, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fsAsync } from 'fs';
+import * as nodeFs from 'node:fs';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -75,6 +76,8 @@ import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { scrubChildEnv } from '../src/core/proxy-log.js';
 import { modelCacheDir, parseRawEnvelope, writeCache } from '../src/core/cache.js';
 import { COLD_EXEC_WARM_BOUND_MS, COLD_EXEC_WARM_HOOK_MS } from './helpers/warm-fake-executable.js';
+
+vi.mock('node:fs', { spy: true });
 
 // ---------------------------------------------------------------------------
 // Constants mirroring model-discovery.ts internals
@@ -837,7 +840,7 @@ describe('Claude model discovery', () => {
   ];
 
   describe.each(catalogs)('$name catalog folders', ({ discover, cached, prefix, raw }) => {
-    it.each(['models', 'cache'])('does not read or spawn through a linked %s folder', async name => {
+    it.each(['models', 'cache'])('does not read or spawn through a linked %s folder (TP-43)', async name => {
       const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
       await writeCache(cacheDir, `${prefix}${version}`, raw, CACHE_TTL_MS);
       expect(cached(cacheDir, version)).toMatchObject({ known: true, source: 'cache' });
@@ -855,21 +858,41 @@ describe('Claude model discovery', () => {
       expect(spawnAndCollect).not.toHaveBeenCalled();
     });
 
-    it.each([
-      { name: 'models', mode: 0o750 },
-      { name: 'cache', mode: 0o707 },
-    ])('does not read or spawn through a non-private $name folder', async ({ name, mode }) => {
-      const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
-      await writeCache(cacheDir, `${prefix}${version}`, raw, CACHE_TTL_MS);
-      expect(cached(cacheDir)).toMatchObject({ known: true, source: 'cache' });
-      await fsAsync.chmod(dir, mode);
-      const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
+    describe.each(['models', 'cache'])('%s folder (TP-43)', name => {
+      afterEach(() => { vi.mocked(nodeFs.lstatSync).mockReset(); });
 
-      expect(cached(cacheDir)).toEqual({ known: false });
-      expect(cached(cacheDir, version)).toEqual({ known: false });
-      expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect })).toEqual({ known: false });
-      expect(spawnAndCollect).not.toHaveBeenCalled();
-      expect((await fsAsync.stat(dir)).mode & 0o777).toBe(mode);
+      it.each([
+        { reason: 'group access', mode: 0o750 },
+        { reason: 'other access', mode: 0o707 },
+        { reason: 'a different owner', mode: null },
+      ])('does not read a warm entry or spawn with $reason', async ({ mode }) => {
+        const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
+        await writeCache(cacheDir, `${prefix}${version}`, raw, CACHE_TTL_MS);
+        const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
+        const deps = { resolveProxyBin, spawnAndCollect };
+        expect(await discover(cacheDir, logPath, deps)).toMatchObject({ known: true, source: 'cache' });
+
+        if (mode === null) {
+          const { lstatSync } = await vi.importActual<typeof nodeFs>('node:fs');
+          vi.mocked(nodeFs.lstatSync).mockImplementation((target, options) => {
+            const entry = lstatSync(target, options);
+            if (target === dir && entry !== undefined) {
+              if (typeof entry.uid === 'bigint') entry.uid += 1n;
+              else entry.uid += 1;
+            }
+            return entry;
+          });
+        } else {
+          await fsAsync.chmod(dir, mode);
+        }
+
+        expect(cached(cacheDir)).toEqual({ known: false });
+        expect(cached(cacheDir, version)).toEqual({ known: false });
+        expect(await discover(cacheDir, logPath, deps)).toEqual({ known: false });
+        expect(await discover(cacheDir, logPath, { ...deps, requiredVersion: version })).toEqual({ known: false });
+        expect(spawnAndCollect).not.toHaveBeenCalled();
+        if (mode !== null) expect((await fsAsync.stat(dir)).mode & 0o777).toBe(mode);
+      });
     });
 
     it('does not serve a stale entry if the parent changes during the catalog command', async () => {
