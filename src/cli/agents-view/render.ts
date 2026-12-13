@@ -31,7 +31,7 @@ import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, ROUTING_PROVIDERS } from '../.
 // ---------------------------------------------------------------------------
 
 /** Non-viewport fixed lines in a rendered frame (see layout comment above). */
-export const FIXED_ROWS = 10;
+export const FIXED_ROWS = 11;
 const MIN_VIEWPORT = 1;
 
 // ---------------------------------------------------------------------------
@@ -131,13 +131,16 @@ function modelValue(row: AgentRow, view: AgentsViewState, width: number): string
   return truncateVisible(name, width - mark.length) + dim(mark);
 }
 
-function selectedHint(row: AgentRow | undefined, view: AgentsViewState): string {
-  if (row === undefined) return '';
+function selectedHint(row: AgentRow | undefined, view: AgentsViewState): readonly [string, string] {
+  if (row === undefined) return ['', ''];
   const model = persistedModelFor(row);
   const choice = choiceFor(row, view.picker);
   const signIn = signInFor(row, view);
   const line = model === 'default' ? `default (${sanitizeCell(row.shippedDefault)})` : sanitizeCell(model);
-  return `  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`;
+  return [
+    `  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`,
+    choice?.billing === 'paid-only' ? '  The relay refuses it until you set allowPaidModels: true in the Cursor block.' : '',
+  ];
 }
 
 function signInFor(row: AgentRow, view: AgentsViewState) {
@@ -336,7 +339,7 @@ export function renderFrame(
     downIndicator,
     '',
     unsavedLine,
-    dim(truncateVisible(selectedHint(rows[cursor], state), dims.cols)),
+    ...selectedHint(rows[cursor], state).map(line => dim(truncateVisible(line, dims.cols))),
     keybindingsLine,
     proxyHintLine,
     ...providerHintLines,

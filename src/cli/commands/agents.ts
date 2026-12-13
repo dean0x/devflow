@@ -75,6 +75,7 @@ import { providerSignInLabel, readProviderView, type PickerProviderView, type Pr
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CLAUDE_PROVIDER_LABEL,
+  isOptInProviderId,
   isPaidModelName,
   isRoutingProviderId,
   OLD_RELAY_NOTICE,
@@ -661,11 +662,9 @@ async function buildTuiState(
 ): Promise<AgentsViewState> {
   const proxyEnabled = view.phase !== 'disabled';
   const picker = buildPickerAxes(catalog, view.offered);
-  const hasPaidChoices = [...picker.choices.values()].some(choice => view.offered.has(choice.provider) && choice.billing === 'paid-only');
   const providerHint = [
     ...(restartHint === undefined ? [] : [restartHint]),
     ...providerSetupLines(view.configured, view.providers),
-    ...(hasPaidChoices ? ['(paid) The relay refuses these models by default.', PAID_MODEL_HINT] : []),
   ];
 
   // Foundation B: one readdir for install state of all agents.
@@ -956,12 +955,14 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
     ? Err('Devflow could not apply the saved mapping.') : Ok(result);
   // Recover only if the save rewrote a model that had an installed candidate but no current proof.
   const demoted = result.updatedModel.some(name => proof?.installedCandidates.has(name) === true && !namedSources?.has(name));
-  const externalEdit = agentNames.some(name => {
+  const missingProviderBlock = agentNames.some(name => {
     const next = mapping.agents[name];
     const prior = update.mapping.agents[name];
-    return isDormantExternalModel(next?.model, false) && (next?.model !== prior?.model || next?.provider !== prior?.provider);
+    if (next === undefined || (next.model === prior?.model && next.provider === prior?.provider)) return false;
+    const pair = providerOfEntry(catalog, next, relayVersion);
+    return 'provider' in pair && pair.provider !== null && isOptInProviderId(pair.provider) && !view.configured.has(pair.provider);
   });
-  return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted || externalEdit) });
+  return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted || missingProviderBlock) });
 }
 
 function reportUpdate(result: AgentUpdateResult<ReapplyResult>, reset = false): void {

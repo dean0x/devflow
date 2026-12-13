@@ -413,6 +413,21 @@ describe('provider hint and labels', () => {
     expect(frame.join('\n')).toContain('Model line: cursor:opus · ID: claude-opus-test');
   });
 
+  it('shows the relay price gate only in the selected paid row hint', () => {
+    const model = 'cursor:opus';
+    const catalog = modelCatalog([modelRow('cursor', 'opus', { bareName: null, modelLine: model,
+      resolvedId: 'claude-opus-test', billing: 'paid-only' })]);
+    const paid = makeRow({ configuredModel: model, originalModel: model, configuredProvider: 'cursor', originalProvider: 'cursor' });
+    const state = makeState({ rows: [paid, makeRow({ name: 'debug' })], cursor: 0,
+      picker: buildPickerAxes(catalog, new Set(['cursor'])) });
+    const notice = 'The relay refuses it until you set allowPaidModels: true in the Cursor block.';
+    const frame = renderStripped(state);
+    const hint = frame.findIndex(line => line.includes('Model line: cursor:opus · ID: claude-opus-test'));
+    expect(frame[hint + 1]?.trim()).toBe(notice);
+    expect(frame.filter(line => line.includes('allowPaidModels'))).toHaveLength(1);
+    expect(renderStripped({ ...state, cursor: 1 }).join('\n')).not.toContain('allowPaidModels');
+  });
+
   it.each(['signed out', 'sign-in unknown', 'sign-in stale'] as const)('shows %s for a saved provider', stateLabel => {
     const lines = renderStripped(makeState({
       cursor: 0, rows: [makeRow({ configuredModel: 'k3', originalModel: 'k3', configuredProvider: 'kimi', originalProvider: 'kimi' })],
@@ -615,7 +630,7 @@ describe('AC-P3-WIDTH: no line exceeds terminal width', () => {
 
 describe('viewportHeight ownership', () => {
   it('renders exactly state.viewportHeight data rows regardless of dims.rows', () => {
-    // dims.rows=24 would give 24-FIXED_ROWS(9)=15 rows, but state says 2.
+    // The state limits the viewport to two rows, even if the terminal has more space.
     // After the ARCH-M5 fix, renderFrame reads state.viewportHeight directly.
     const rows = [
       makeRow({ name: 'code', shippedDefault: 'sonnet' }),

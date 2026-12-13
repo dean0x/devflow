@@ -819,14 +819,7 @@ describe('agents TUI saves and provider view', () => {
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath: '/fixture/cli.js' });
     const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [cursor] })), 0);
-    // Run the requested refresh in this process, after the save, instead of starting a child.
-    const refreshes: (() => ReturnType<typeof refreshProviderState>)[] = [];
-    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((_cli, cwd, claudeDir, ifStale) => {
-      refreshes.push(() => refreshProviderState(cwd, { claudeDir, ifStale }, {
-        resolveBin: async () => runtime, verifyIdentity: async () => listener,
-        runDoctor: async () => report, readCatalog: () => catalog,
-      }));
-    });
+    const launch = vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation(() => {});
 
     const hints: string[] = [];
     const result = await runTui(async state => {
@@ -840,8 +833,12 @@ describe('agents TUI saves and provider view', () => {
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe(model);
     const savedRouting = await fs.readFile(routingFile(), 'utf8');
     const savedAgent = await fs.readFile(agentFile(), 'utf8');
-    expect(refreshes).toHaveLength(1);
-    expect(await Promise.all(refreshes.map(run => run()))).toEqual(['ok']);
+    expect(launch).toHaveBeenCalledTimes(block === 'absent' ? 1 : 0);
+    // Run the refresh in this process, including the later session check for an existing block.
+    expect(await refreshProviderState(dir, { claudeDir: path.join(os.homedir(), '.claude') }, {
+      resolveBin: async () => runtime, verifyIdentity: async () => listener,
+      runDoctor: async () => report, readCatalog: () => catalog,
+    })).toBe('ok');
     expect.soft([savedRouting, await fs.readFile(routingFile(), 'utf8')], 'routing bytes').toEqual([base, base]);
     expect.soft([savedAgent, await fs.readFile(agentFile(), 'utf8')], 'agent bytes').toEqual([installed, installed]);
     expect.soft([...hints, ...result.out.split('\n')].filter(line => line.includes('Restart external model routing:')))
