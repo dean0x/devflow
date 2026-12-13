@@ -45,7 +45,7 @@ import { resolveAgentSource } from './helpers.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
-import { buildModelCycle } from '../src/cli/agents-view/state.js';
+import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { readProviderView } from '../src/core/provider-fallback.js';
 
 // ---------------------------------------------------------------------------
@@ -708,8 +708,8 @@ describe('reapplyAgentMapping', async () => {
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), currentRelayCapable: true, catalog }));
 
-    expect(buildModelCycle(catalog, new Set(['codex']))).toContain('sol');
-    expect(buildModelCycle(catalog, view.usable)).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
+    expect(buildPickerAxes(catalog, new Set(['codex'])).models.get('codex')).toContain('sol');
+    expect(buildPickerAxes(catalog, view.usable).providers).toEqual(['claude']);
     expect(result).toMatchObject({ ok: true, value: { failed: [], updatedModel: [] } });
     expect(await fs.readFile(codeFile())).toEqual(original);
     expect(await fs.readFile(reviewFile, 'utf8')).toContain(`\nmodel: ${reviewShippedDefault}\n`);

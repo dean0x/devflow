@@ -7,8 +7,7 @@ import { expect, it, vi } from 'vitest';
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
 import { OVERRIDE_FILE, readOverride } from '../src/core/proxy-providers-override.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
-import { buildModelCycle } from '../src/cli/agents-view/state.js';
-import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
+import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { deriveFallbackRules } from '../src/core/fallback-rules.js';
 import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
 import { parseDoctorJson } from '../src/core/doctor-json.js';
@@ -292,13 +291,13 @@ it.each(['auto', 'on'] as const)('hides families, prevents promotion, and reject
     expect(readFileSync(file, 'utf8')).toBe(installedReview);
     expect(attempt).toMatchObject({ ok: true, value: { unchanged: ['review'], failed: [] } });
     expect(denied.providers.kimi).toMatchObject({ mode, active: true, evidence: { kind: 'unknown', validRow: true }, gate: 'keep' });
-    expect(buildModelCycle(kimiCatalog, denied.usable)).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
+    expect(buildPickerAxes(kimiCatalog, denied.usable).providers).toEqual(['claude']);
     expect(rules(denied.authorized)).toEqual(expect.objectContaining({ rules: {}, agentSources: new Map() }));
 
     const allowed = view('signed_in');
     expect(await apply(allowed)).toMatchObject({ ok: true, value: { updatedModel: ['review'], failed: [] } });
     expect(readFileSync(file, 'utf8')).toBe(installedReview.replace('model: sonnet', 'model: kimi-test'));
-    expect(buildModelCycle(kimiCatalog, allowed.usable)).toContain('kimi-test');
+    expect(buildPickerAxes(kimiCatalog, allowed.usable).models.get('kimi')).toContain('kimi-test');
     const planned = rules(allowed.authorized);
     expect(planned.rules[planned.agentSources.get('review') ?? '']?.fallbacks).toEqual([{ target: 'kimi:kimi-test' }]);
   } finally { rmSync(dir, { recursive: true, force: true }); }

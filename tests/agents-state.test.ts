@@ -1,38 +1,11 @@
-/**
- * Tests for src/cli/agents-view/state.ts — pure keypress reducer.
- *
- * TDD: tests written BEFORE implementation.
- * Protocol: RED → GREEN → REFACTOR.
- *
- * Coverage:
- *  - Cursor clamping at edges
- *  - Model/effort cycle in both directions (wrap-around)
- *  - Tab toggling model↔effort
- *  - Dirty flag semantics (current !== original)
- *  - Touch-then-revert → not dirty
- *  - Save/cancel intents
- *  - Proxy-off option list excludes external models
- *  - `d` resets field to 'default'
- *  - Dormant row preservation (dormantModel stays in state)
- *  - Off-cycle pin recovery (offCyclePin reachable after full cycle)
- *  - buildRow handles dormancy and off-cycle pins correctly
- *  - Viewport scrolling (cursor moves viewport)
- *  - unsavedCount
- *  - T8: alias round-trip (no dirty marker on 'sol' → save byte-identical)
- *  - AC-F1: cycle order with full catalog
- *  - AC-F2: alias renders "sol (gpt-5.6-sol)", canonical renders bare
- *  - AC-F4: retired pin stays selected, survives full forward+backward cycle
- *  - AC-F5: proxy off + known catalog → external models ARE present (dormant-mapping design)
- *  - AC-P6: model cycle reference is stable across keypresses
- */
-
+/** Behavior of the agents picker reducer. */
 import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect } from 'vitest';
 import {
   reduce,
   buildRow,
-  buildModelCycle,
-  buildModelProviderLabels,
+  buildPickerAxes,
+  persistedModelFor,
   EFFORT_CYCLE,
   cycleNext,
   cyclePrev,
@@ -44,44 +17,19 @@ import {
   type AgentsViewState,
 } from '../src/cli/agents-view/state.js';
 import { EFFORT_LEVELS } from '../src/core/agent-models.js';
-import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
-import { providerOfName, type ExternalModelCatalog } from '../src/core/model-discovery.js';
+import { providerOfName } from '../src/core/model-discovery.js';
 import { buildProviderView } from '../src/core/provider-fallback.js';
+import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
 
-// ---------------------------------------------------------------------------
-// Mock catalog — represents a realistic discovered catalog for tests.
-// Cycle order (proxy ON, Fix 1 — alias-only picker):
-//   default → haiku → sonnet → opus → fable →
-//   sol → terra → luna → gpt-5.5
-// (9 stops total; canonical ids gpt-5.6-* are NOT in the cycle since each has
-//  an alias; gpt-5.5 keeps its stop because its aliases[] is empty)
-//
-// ---------------------------------------------------------------------------
-
-const MOCK_CATALOG_KNOWN = modelCatalog([
-  modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' }),
-  modelRow('codex', 'terra', { resolvedId: 'gpt-5.6-terra' }),
-  modelRow('codex', 'luna', { resolvedId: 'gpt-5.6-luna' }),
-  modelRow('codex', 'gpt-5.5'),
-]);
-
-const MOCK_CATALOG_UNKNOWN: ExternalModelCatalog = { known: false };
 const CODEX_ONLY = new Set(['codex'] as const);
 
 const PROVIDER_CATALOG = modelCatalog([
   modelRow('gemini', 'gemini-pro'), modelRow('codex', 'sol', { resolvedId: 'gpt-sol' }),
   modelRow('kimi', 'kimi', { resolvedId: 'kimi-latest' }),
   modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' }),
-  modelRow('cursor', 'pool-fast', { bareName: null, modelLine: 'cursor:pool-fast' }),
+  modelRow('cursor', 'composer', { bareName: null, modelLine: 'cursor:composer' }),
 ]);
 
-// Full cycle when proxy is on with MOCK_CATALOG_KNOWN (Fix 1: alias-only picker).
-// 9 elements: default + 4 claude aliases + 4 picker names (sol/terra/luna/gpt-5.5).
-const FULL_CYCLE = [
-  'default',
-  ...CLAUDE_MODEL_ALIASES,
-  'sol', 'terra', 'luna', 'gpt-5.5',
-] as readonly string[];
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -97,7 +45,6 @@ function makeRow(overrides: Partial<AgentRow> = {}): AgentRow {
     originalEffort: 'default',
     shippedEffort: undefined,
     dormantModel: null,
-    offCyclePin: null,
     installed: true,
     inRegistry: true,
     worker: false,
@@ -107,14 +54,6 @@ function makeRow(overrides: Partial<AgentRow> = {}): AgentRow {
 
 function makeState(overrides: Partial<AgentsViewState> = {}): AgentsViewState {
   const proxyEnabled = 'proxyEnabled' in overrides ? (overrides.proxyEnabled ?? true) : true;
-  const catalog: ExternalModelCatalog =
-    'catalog' in overrides
-      ? (overrides.catalog as ExternalModelCatalog)
-      : (proxyEnabled ? MOCK_CATALOG_KNOWN : MOCK_CATALOG_UNKNOWN);
-  const modelCycle: readonly string[] =
-    'modelCycle' in overrides
-      ? (overrides.modelCycle as readonly string[])
-      : buildModelCycle(catalog, CODEX_ONLY);
   const rows = overrides.rows ?? [
     makeRow({ name: 'debug', shippedDefault: 'opus' }),
     makeRow({ name: 'code', shippedDefault: 'sonnet' }),
@@ -127,8 +66,7 @@ function makeState(overrides: Partial<AgentsViewState> = {}): AgentsViewState {
     viewportHeight: overrides.viewportHeight ?? 10,
     rows,
     proxyEnabled,
-    modelCycle,
-    modelProviders: overrides.modelProviders ?? new Map(),
+    picker: overrides.picker ?? buildPickerAxes(PROVIDER_CATALOG, proxyEnabled ? CODEX_ONLY : new Set()),
     providerHint: overrides.providerHint ?? [],
   };
 }
@@ -149,7 +87,6 @@ describe('buildRow', () => {
     expect(row.configuredModel).toBe('default');
     expect(row.originalModel).toBe('default');
     expect(row.dormantModel).toBeNull();
-    expect(row.offCyclePin).toBeNull();
   });
 
   it('builds a row with a claude model mapping — applied directly', () => {
@@ -164,7 +101,6 @@ describe('buildRow', () => {
     expect(row.configuredModel).toBe('opus');
     expect(row.originalModel).toBe('opus');
     expect(row.dormantModel).toBeNull();
-    expect(row.offCyclePin).toBeNull();
   });
 
   it('builds a dormant row — external model + proxy off → configuredModel is default', () => {
@@ -177,26 +113,23 @@ describe('buildRow', () => {
       inRegistry: true,
     });
     expect(row.configuredModel).toBe('default');
-    expect(row.originalModel).toBe('default');
+    expect(row.originalModel).toBe('gpt-5.5');
     expect(row.dormantModel).toBe('gpt-5.5');
-    expect(row.offCyclePin).toBeNull();
   });
 
   it('builds a non-dormant row — external model + proxy ON → configuredModel is the model', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const row = buildRow({
       name: 'code',
       shippedDefault: 'sonnet',
       savedModel: 'gpt-5.5',
       proxyEnabled: true,
-      modelCycle: cycle,
+
       installed: true,
       inRegistry: true,
     });
     expect(row.configuredModel).toBe('gpt-5.5');
     expect(row.originalModel).toBe('gpt-5.5');
     expect(row.dormantModel).toBeNull();
-    expect(row.offCyclePin).toBeNull();
   });
 
   it('builds a row with saved effort', () => {
@@ -212,295 +145,58 @@ describe('buildRow', () => {
     expect(row.originalEffort).toBe('high');
   });
 
-  it('detects off-cycle pin when proxy is on and model absent from cycle', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    // 'gpt-4.2-legacy' is not in the catalog
-    const row = buildRow({
-      name: 'code',
-      shippedDefault: 'sonnet',
-      savedModel: 'gpt-4.2-legacy',
-      proxyEnabled: true,
-      modelCycle: cycle,
-      installed: true,
-      inRegistry: true,
-    });
-    // configuredModel stays as the saved model (proxy is on, not dormant)
-    expect(row.configuredModel).toBe('gpt-4.2-legacy');
-    expect(row.offCyclePin).toBe('gpt-4.2-legacy');
-    expect(row.dormantModel).toBeNull();
-  });
-
-  it('no off-cycle pin when modelCycle is not provided', () => {
-    const row = buildRow({
-      name: 'code',
-      shippedDefault: 'sonnet',
-      savedModel: 'gpt-4.2-legacy',
-      proxyEnabled: true,
-      // no modelCycle provided
-      installed: true,
-      inRegistry: true,
-    });
-    expect(row.offCyclePin).toBeNull();
-  });
-
-  it('alias model in cycle is not an off-cycle pin', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    const row = buildRow({
-      name: 'code',
-      shippedDefault: 'sonnet',
-      savedModel: 'sol',
-      proxyEnabled: true,
-      modelCycle: cycle,
-      installed: true,
-      inRegistry: true,
-    });
-    expect(row.configuredModel).toBe('sol');
-    expect(row.offCyclePin).toBeNull();  // 'sol' IS in the cycle
+  it('keeps the exact stored model and provider on an effort edit', () => {
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', proxyEnabled: true, installed: true, inRegistry: true,
+      savedModel: 'cursor:cursor-grok-4.6-high', savedProvider: 'cursor', savedPair: { kind: 'agreed', provider: 'cursor' } });
+    const state = makeState({ rows: [row], cursor: 0, activeField: 'effort' });
+    const after = reduce(state, 'right').state.rows[0];
+    expect(persistedModelFor(after)).toBe('cursor:cursor-grok-4.6-high');
+    expect(isDirtyModel(after)).toBe(false);
+    expect(after.configuredEffort).toBe('low');
   });
 });
 
-// ---------------------------------------------------------------------------
-// T8: alias round-trip — no dirty marker when configuredModel is an alias
-// ---------------------------------------------------------------------------
-
-describe('T8: alias round-trip', () => {
-  it('a mapping of {coder:{model:"sol"}} shows no dirty marker on load', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    const row = buildRow({
-      name: 'code',
-      shippedDefault: 'sonnet',
-      savedModel: 'sol',
-      proxyEnabled: true,
-      modelCycle: cycle,
-      installed: true,
-      inRegistry: true,
-    });
-    // 'sol' IS in the cycle, so configuredModel = 'sol', originalModel = 'sol'
-    expect(row.configuredModel).toBe('sol');
-    expect(row.originalModel).toBe('sol');
-    expect(isDirtyModel(row)).toBe(false);
-  });
-
-  it('saving without edits leaves the alias unchanged (byte-identical preservation)', () => {
-    // Simulate the TUI save path: only dirty rows modify the mapping.
-    // If isDirtyModel(row) is false, the original mapping entry is untouched.
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    const row = buildRow({
-      name: 'code',
-      shippedDefault: 'sonnet',
-      savedModel: 'sol',
-      proxyEnabled: true,
-      modelCycle: cycle,
-      installed: true,
-      inRegistry: true,
-    });
-    // Dirty check: same as applyTuiSave's logic — only dirty rows get written
-    const modelDirty = isDirtyModel(row);
-    const effortDirty = isDirtyEffort(row);
-    // Neither is dirty — the original 'sol' mapping entry is preserved byte-identical
-    expect(modelDirty).toBe(false);
-    expect(effortDirty).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// AC-F1: cycle order with full mock catalog (proxy ON)
-// ---------------------------------------------------------------------------
-
-describe('AC-F1: cycle order', () => {
-  it('groups enabled providers in order and only offers Cursor pool ids', () => {
-    const cycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
-
-    expect(cycle).toEqual([
-      'default', ...CLAUDE_MODEL_ALIASES, 'sol', 'kimi', 'gemini-pro', 'cursor:auto', 'cursor:pool-fast',
+describe('picker axes', () => {
+  it('groups selectable families in provider order and skips an empty provider', () => {
+    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'cursor', 'together']));
+    expect([...picker.models]).toEqual([
+      ['claude', ['default', 'haiku', 'sonnet', 'opus', 'fable']],
+      ['codex', ['sol']], ['kimi', ['kimi']], ['cursor', ['cursor:auto', 'cursor:composer']],
     ]);
+    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'cursor']);
   });
 
-  it('labels each bare external choice with its provider and leaves qualified names unlabelled', () => {
-    const enabled = new Set(['codex', 'kimi', 'gemini', 'cursor'] as const);
-    const labels = buildModelProviderLabels(PROVIDER_CATALOG, enabled);
-    expect([...labels]).toEqual([['sol', 'Codex'], ['kimi', 'Kimi'], ['gemini-pro', 'Gemini']]);
-    expect(labels.has('cursor:auto')).toBe(false);
-    expect(labels.has('cursor:pool-fast')).toBe(false);
+  it('keeps the original non-family line as a stop on its own row', () => {
+    const row = makeRow({ configuredModel: 'gpt-6.2-astra', originalModel: 'gpt-6.2-astra', configuredProvider: 'codex', originalProvider: 'codex' });
+    const state = makeState({ rows: [row], cursor: 0 });
+    const moved = reduce(state, 'right').state;
+    expect(moved.rows[0].configuredModel).toBe('sol');
+    const restored = reduce(moved, 'right').state.rows[0];
+    expect(restored.configuredModel).toBe('gpt-6.2-astra');
+    expect(isDirtyModel(restored)).toBe(false);
   });
 
-  it('labels only the choices of enabled providers', () => {
-    expect([...buildModelProviderLabels(PROVIDER_CATALOG, new Set(['codex']))]).toEqual([['sol', 'Codex']]);
-    expect(buildModelProviderLabels({ known: false }, new Set(['codex', 'kimi'])).size).toBe(0);
+  it('offers only Claude with an empty catalog', () => {
+    expect(buildPickerAxes({ known: false }, CODEX_ONLY).providers).toEqual(['claude']);
   });
 
-  it('omits provider choices when their blocks are absent', () => {
-    const cycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex']));
-
-    expect(cycle).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'sol']);
+  it('uses the effort levels of the chosen family and reuses the axes', () => {
+    const catalog = modelCatalog([modelRow('kimi', 'k', { efforts: [] }), modelRow('kimi', 'k2', { efforts: ['high', 'low'] })]);
+    const picker = buildPickerAxes(catalog, new Set(['kimi']));
+    const state = makeState({ picker, cursor: 0, activeField: 'effort', rows: [makeRow({
+      configuredModel: 'k', originalModel: 'k', configuredProvider: 'kimi', originalProvider: 'kimi',
+    })] });
+    const moved = reduce(state, 'right').state;
+    expect(moved.picker).toBe(picker);
+    expect(moved.rows[0].configuredEffort).toBe('inherit');
+    expect(picker.efforts.get('k2')).toEqual(['default', 'low', 'high', 'inherit']);
   });
 
-  it('omits Cursor rows that the relay does not mark as picker candidates', () => {
-    const catalog = modelCatalog([modelRow('codex', 'sol'), modelRow('cursor', 'grok', { picker: false })]);
-    const cycle = buildModelCycle(catalog, new Set(['codex', 'cursor']));
-
-    expect(cycle).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'sol']);
-  });
-
-  it('with proxy enabled and known catalog, cycle matches expected order (alias-only, Fix 1)', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    const expected = [
-      'default',
-      'haiku', 'sonnet', 'opus', 'fable', // CLAUDE_MODEL_ALIASES
-      'sol', 'terra', 'luna',              // aliases (registry order, one per model)
-      'gpt-5.5',                           // no aliases → canonical id
-    ];
-    expect([...cycle]).toEqual(expected);
-    expect(cycle.length).toBe(9);
+  it('moves focus to Model when Provider is active on entry to the worker row', () => {
+    const state = makeState({ cursor: 0, activeField: 'provider', rows: [makeRow(), makeRow({ worker: true })] });
+    expect(reduce(state, 'down').state.activeField).toBe('model');
   });
 });
-
-// ---------------------------------------------------------------------------
-// AC-F4: retired pin stays selected and is reachable after full cycle
-// ---------------------------------------------------------------------------
-
-describe('AC-F4: off-cycle pin recovery', () => {
-  it('off-cycle pin survives a full forward cycle and is still reachable', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    const pinRow = makeRow({
-      configuredModel: 'gpt-4.2-legacy',
-      originalModel: 'gpt-4.2-legacy',
-      offCyclePin: 'gpt-4.2-legacy',
-    });
-    const state = makeState({ rows: [pinRow], cursor: 0, proxyEnabled: true });
-
-    // Forward from pin → 'default' (pin is appended at end of effective cycle [...mainCycle, pin])
-    const { state: s1 } = reduce(state, 'right');
-    expect(s1.rows[0].configuredModel).toBe('default');
-
-    // The effective cycle for this row is [...mainCycle, pin], 10 elements (Fix 1: 9+1).
-    // From 'default' (index 0), pressing right cycle.length (9) times reaches the pin
-    // (index 9 = last element of effective cycle). One more press wraps to 'default'.
-    //
-    // Trace from 'default': press 1→haiku, 2→sonnet, 3→opus, 4→fable,
-    //   5→sol, 6→terra, 7→luna, 8→gpt-5.5, 9→gpt-4.2-legacy (pin!), 10→default
-    const mainLen = cycle.length; // 9 (Fix 1)
-    let s = s1;
-    for (let i = 0; i < mainLen; i++) {
-      const { state: next } = reduce(s, 'right');
-      s = next;
-    }
-    // After 9 presses from 'default', effective cycle puts us at pin (index 9)
-    expect(s.rows[0].configuredModel).toBe('gpt-4.2-legacy');
-
-    // One more press wraps back to 'default' — confirming full cycle completes
-    const { state: sDefault } = reduce(s, 'right');
-    expect(sDefault.rows[0].configuredModel).toBe('default');
-  });
-
-  it('pin is reachable by pressing backward from default', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    const pinRow = makeRow({
-      configuredModel: 'gpt-4.2-legacy',
-      originalModel: 'gpt-4.2-legacy',
-      offCyclePin: 'gpt-4.2-legacy',
-    });
-    const state = makeState({ rows: [pinRow], cursor: 0, proxyEnabled: true });
-
-    // Forward: pin → default
-    const { state: s1 } = reduce(state, 'right');
-    expect(s1.rows[0].configuredModel).toBe('default');
-
-    // Now press backward from 'default' — since offCyclePin is 'gpt-4.2-legacy',
-    // the effective cycle is [...mainCycle, pin]. The last item is the pin.
-    // cyclePrev from 'default' (index 0) → index N (pin).
-    const { state: s2 } = reduce(s1, 'left');
-    expect(s2.rows[0].configuredModel).toBe('gpt-4.2-legacy');
-  });
-
-  it('pin renders as off-cycle (model not in main cycle)', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    expect(cycle.includes('gpt-4.2-legacy')).toBe(false);
-    // This confirms the pin is NOT in the main cycle — render.ts shows (unavailable)
-  });
-
-  it('pin does not affect dirty flag when it equals original', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    const pinRow = makeRow({
-      configuredModel: 'gpt-4.2-legacy',
-      originalModel: 'gpt-4.2-legacy',
-      offCyclePin: 'gpt-4.2-legacy',
-    });
-    expect(isDirtyModel(pinRow)).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// AC-F5: catalog drives cycle — proxy state does not suppress external models
-// ---------------------------------------------------------------------------
-
-describe('AC-F5: known catalog drives model cycle regardless of proxy state', () => {
-  it('with proxy off and known catalog, external picker names are present in the cycle', () => {
-    // Dormant-mapping design: the TUI must show GPT models even when proxy is off
-    // so users can inspect and adjust dormant mappings before enabling the proxy.
-    const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
-    expect([...cycle]).toEqual([
-      'default', ...CLAUDE_MODEL_ALIASES,
-      'sol', 'terra', 'luna', 'gpt-5.5',
-    ]);
-  });
-
-  it('with unknown catalog, cycle is claude-only (catalog-known gate holds)', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_UNKNOWN, CODEX_ONLY);
-    expect([...cycle]).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
-  });
-
-  it('with unknown catalog and proxy on, cycle is claude-only', () => {
-    const cycle = buildModelCycle(MOCK_CATALOG_UNKNOWN, CODEX_ONLY);
-    expect([...cycle]).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
-  });
-});
-
-it('offers a new family without its version or user alias', () => {
-  const catalog = modelCatalog([
-    modelRow('codex', 'foo', { resolvedId: 'foo-turbo', aliases: [{ name: 'user-alias', source: 'config' }] }),
-    modelRow('codex', 'foo-mini', { family: null, picker: false }),
-  ]);
-  expect(buildModelCycle(catalog, CODEX_ONLY)).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'foo']);
-});
-
-// ---------------------------------------------------------------------------
-// AC-P6: no cycle allocation per keypress
-// ---------------------------------------------------------------------------
-
-describe('AC-P6: modelCycle not reallocated per keypress', () => {
-  it('reuses the provider cycle and lets the row return to its saved Cursor pin', () => {
-    const modelCycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
-    const savedModel = 'cursor:paid';
-    const row = buildRow({
-      name: 'code', shippedDefault: 'sonnet', savedModel, modelCycle,
-      proxyEnabled: true, installed: true, inRegistry: true,
-    });
-    let state = makeState({ modelCycle, rows: [row], cursor: 0 });
-
-    for (const model of [...modelCycle, savedModel]) {
-      state = reduce(state, 'right').state;
-      expect(state.modelCycle).toBe(modelCycle);
-      expect(state.rows[0].configuredModel).toBe(model);
-    }
-    expect(isDirtyModel(state.rows[0])).toBe(false);
-  });
-
-  it('modelCycle reference unchanged on up/down/tab/save/cancel', () => {
-    const modelCycle = buildModelCycle(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
-    const state = makeState({ modelCycle });
-    for (const key of ['up', 'down', 'tab', 'enter', 'escape', 'd', 'j', 'k'] as const) {
-      const { state: next } = reduce(state, key);
-      if (next !== state) {
-        expect(Object.is(next.modelCycle, state.modelCycle)).toBe(true);
-      }
-    }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Dirty flags
-// ---------------------------------------------------------------------------
 
 describe('isDirtyModel / isDirtyEffort / unsavedCount', () => {
   it('not dirty when current equals original', () => {
@@ -635,10 +331,8 @@ describe('tab toggling', () => {
     expect(intent).toBe('none');
   });
 
-  it('toggles from effort back to model', () => {
-    const state = makeState({ activeField: 'effort' });
-    const { state: next } = reduce(state, 'tab');
-    expect(next.activeField).toBe('model');
+  it('tabs from provider to model', () => {
+    expect(reduce(makeState({ activeField: 'provider' }), 'tab').state.activeField).toBe('model');
   });
 });
 
@@ -659,7 +353,7 @@ describe('model cycle', () => {
 
   it('cycles model forward through all values and wraps back to default (proxy on)', () => {
     const state = makeState({ proxyEnabled: true });
-    const allModels = [...state.modelCycle]; // Use state's prebuilt cycle
+    const allModels = ['default', 'haiku', 'sonnet', 'opus', 'fable'];
     let s = state;
     for (let i = 0; i < allModels.length; i++) {
       expect(s.rows[1].configuredModel).toBe(allModels[i]);
@@ -670,12 +364,10 @@ describe('model cycle', () => {
   });
 
   it('cycles model backward (left arrow) — default → last in cycle', () => {
-    // With MOCK_CATALOG_KNOWN, last in cycle is 'gpt-5.5'
     const state = makeState({ proxyEnabled: true });
     const { state: next } = reduce(state, 'left');
-    const lastModel = state.modelCycle[state.modelCycle.length - 1];
+    const lastModel = 'fable';
     expect(next.rows[1].configuredModel).toBe(lastModel);
-    expect(lastModel).toBe('gpt-5.5'); // confirms mock catalog order
   });
 
   it('proxy off — model cycle excludes external models', () => {
@@ -763,6 +455,14 @@ describe('effort cycle', () => {
 // ---------------------------------------------------------------------------
 
 describe('d — reset to default', () => {
+  it('clears a dormant selection only when the user requests default', () => {
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'cursor:opus', savedProvider: 'cursor',
+      proxyEnabled: false, installed: true, inRegistry: true });
+    const state = makeState({ rows: [row], cursor: 0, activeField: 'provider', proxyEnabled: false });
+    expect(persistedModelFor(row)).toBe('cursor:opus');
+    expect(persistedModelFor(reduce(state, 'd').state.rows[0])).toBe('default');
+  });
+
   it('resets model to default when activeField is model', () => {
     const state = makeState({
       activeField: 'model',
@@ -921,7 +621,7 @@ describe('T6: rowState', () => {
       } } }, now);
     const row = makeRow({ configuredModel: 'cursor:composer' });
     const providerUsable = (model: string) => {
-      const id = providerOfName(MOCK_CATALOG_KNOWN, model);
+      const id = providerOfName(PROVIDER_CATALOG, model);
       return id === null || view.usable.has(id);
     };
     expect(rowState(row, { proxyEnabled: true, providerUsable })).toBe('saved-inactive');
@@ -1080,7 +780,7 @@ describe('buildRow — shipped effort and the worker row', () => {
     expect(row.configuredEffort).toBe('default');
   });
 
-  it('a worker row is never dormant, and a full claude- identifier stays selectable as an off-cycle pin', () => {
+  it('a worker row is never dormant, and keeps a full claude- identifier as saved', () => {
     const row = buildRow({
       name: 'memory',
       shippedDefault: 'haiku',
@@ -1092,7 +792,6 @@ describe('buildRow — shipped effort and the worker row', () => {
     });
     expect(row.dormantModel).toBeNull();
     expect(row.configuredModel).toBe('claude-sonnet-4-6');
-    expect(row.offCyclePin).toBe('claude-sonnet-4-6');
   });
 });
 
@@ -1101,7 +800,7 @@ describe('reduce — a worker row cycles only what a worker accepts', () => {
     makeRow({ name: 'memory', worker: true, shippedDefault: 'claude-sonnet-5-5', shippedEffort: 'high', installed: false, inRegistry: false, ...overrides });
 
   it('the model cycle is default and the Claude aliases, even with an external catalog loaded', () => {
-    let s = makeState({ rows: [workerRow()], cursor: 0, proxyEnabled: true }); // MOCK_CATALOG_KNOWN cycle
+    let s = makeState({ rows: [workerRow()], cursor: 0, proxyEnabled: true });
     const seen: string[] = [s.rows[0].configuredModel];
     for (let i = 0; i < 12; i++) {
       s = reduce(s, 'right').state;
@@ -1148,4 +847,12 @@ describe('immutability', () => {
     const { state: next } = reduce(state, 'right');
     expect(next.rows[0]).toBe(originalRow0); // same reference
   });
+});
+
+it('tabs from effort to provider, then selects the first family of the next provider', () => {
+  const state = makeState({ activeField: 'effort' });
+  const focused = reduce(state, 'tab').state;
+  expect(focused.activeField).toBe('provider');
+  expect(isDirtyModel(focused.rows[focused.cursor])).toBe(false);
+  expect(reduce(focused, 'right').state.rows[focused.cursor].configuredModel).toBe('sol');
 });

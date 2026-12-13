@@ -23,9 +23,10 @@
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
-import { relayRestartDecision, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
+import { classifyLiveRelay, classifyRelayVersion, relayRestartDecision, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
 import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from '../../core/relay-upgrade.js';
 import { wrapProviderHints } from '../agents-view/render.js';
+import { readDoctorView } from '../../core/doctor-json.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -70,7 +71,7 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
-import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
+import { providerSignInLabel, readProviderView, type PickerProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CLAUDE_PROVIDER_LABEL,
@@ -91,13 +92,12 @@ import {
 } from '../../targets/claude-code/claude-paths.js';
 import {
   buildRow,
-  buildModelCycle,
-  buildModelProviderLabels,
-  buildPickerNameMap,
+  buildPickerAxes,
   computeViewportHeight,
   isDirtyModel,
   isDirtyEffort,
   persistedModelFor,
+  persistedProviderFor,
   persistedEffortFor,
   type AgentsViewState,
   type AgentRow,
@@ -343,14 +343,6 @@ function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (
   return (model, savedProvider) => {
     const provider = savedProvider ?? providerOfName(catalog, model);
     return provider === null || view.usable.has(provider);
-  };
-}
-
-function externalSignIn(view: ProviderView, catalog: ExternalModelCatalog): (model: string, provider?: RoutingProviderId) => ProviderSignInLabel | undefined {
-  return (model, savedProvider) => {
-    if (!isDormantExternalModel(model, false)) return undefined;
-    const provider = providerOfName(catalog, model);
-    return provider !== null && !view.authorized.has(provider) ? providerSignInLabel(view.providers[provider].evidence) : undefined;
   };
 }
 
@@ -653,36 +645,25 @@ export function selectCatalog(view: Pick<ProviderView, 'phase'>, cacheDir: strin
 // TUI state builder
 // ---------------------------------------------------------------------------
 
-/**
- * Build the initial AgentsViewState for the interactive TUI.
- *
- * Builds modelCycle ONCE from the catalog and stores it in state.
- * The pure reducer reads state.modelCycle directly — never reallocates per
- * keypress (AC-P6).
- */
+/** Build picker axes once before the pure keypress loop. */
 async function buildTuiState(
   agentNames: string[],
   mapping: AgentMappingFile,
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>,
-  view: ReaderView,
+  view: PickerProviderView,
   catalog: ExternalModelCatalog,
   installDir: string,
   restartHint: string | undefined,
   relayVersion?: string | null,
 ): Promise<AgentsViewState> {
-  // Build the cycle, its labels and the picker-name map once — shared across all rows and all keypresses.
   const proxyEnabled = view.phase !== 'disabled';
-  const modelCycle = buildModelCycle(catalog, view.usable);
-  const modelProviders = buildModelProviderLabels(catalog, view.usable);
-  const paidModels = new Set(buildModelChoices(catalog)
-    .filter(choice => view.usable.has(choice.provider) && choice.billing === 'paid-only')
-    .map(choice => choice.modelLine));
+  const picker = buildPickerAxes(catalog, view.offered);
+  const hasPaidChoices = [...picker.choices.values()].some(choice => view.offered.has(choice.provider) && choice.billing === 'paid-only');
   const providerHint = [
     ...(restartHint === undefined ? [] : [restartHint]),
     ...providerSetupLines(view.configured, view.providers),
-    ...(paidModels.size === 0 ? [] : ['(paid) The relay refuses these models by default.', PAID_MODEL_HINT]),
+    ...(hasPaidChoices ? ['(paid) The relay refuses these models by default.', PAID_MODEL_HINT] : []),
   ];
-  const pickerNameMap = buildPickerNameMap(catalog);
 
   // Foundation B: one readdir for install state of all agents.
   const installedNames = await readInstalledAgentNames(installDir);
@@ -697,10 +678,9 @@ async function buildTuiState(
       shippedEffort: shippedDefaults[name]?.effort,
       savedModel: entry?.model,
       savedPair: providerOfEntry(catalog, entry ?? {}, relayVersion),
+      savedProvider: typeof entry?.provider === 'string' && isRoutingProviderId(entry.provider) ? entry.provider : undefined,
       savedEffort: entry?.effort,
       proxyEnabled,
-      modelCycle,
-      pickerNameMap,
       installed: installedNames.has(name),
       inRegistry: true,
     });
@@ -736,10 +716,9 @@ async function buildTuiState(
       shippedDefault: 'unknown',
       savedModel: entry?.model,
       savedPair: providerOfEntry(catalog, entry ?? {}, relayVersion),
+      savedProvider: typeof entry?.provider === 'string' && isRoutingProviderId(entry.provider) ? entry.provider : undefined,
       savedEffort: entry?.effort,
       proxyEnabled,
-      modelCycle,
-      pickerNameMap,
       installed: installedNames.has(orphanKey),
       inRegistry: false,
     }));
@@ -748,15 +727,13 @@ async function buildTuiState(
   return {
     rows,
     cursor: 0,
-    activeField: 'model',
+    activeField: 'provider',
     viewportOffset: 0,
     viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, wrapProviderHints(providerHint, process.stdout.columns ?? 80).length),
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
-    providerSignIn: externalSignIn(view, catalog),
-    modelCycle,
-    modelProviders,
-    paidModels,
+    providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+    picker,
     providerHint,
   };
 }
@@ -797,6 +774,8 @@ export function mergeTuiRowsIntoMapping(
         delete entry.model;
       } else {
         entry.model = persistedModel;
+        const provider = persistedProviderFor(row);
+        if (provider !== undefined) entry.provider = provider;
       }
       /** D-FALLBACK-TUI: Only an edited external primary clears the fallback fields. */
       if (entry.fallback !== undefined && isDormantExternalModel(entry.model, false)) {
@@ -975,8 +954,9 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   // Recover only if the save rewrote a model that had an installed candidate but no current proof.
   const demoted = result.updatedModel.some(name => proof?.installedCandidates.has(name) === true && !namedSources?.has(name));
   const externalEdit = agentNames.some(name => {
-    const model = mapping.agents[name]?.model;
-    return model !== undefined && model !== update.mapping.agents[name]?.model && isDormantExternalModel(model, false);
+    const next = mapping.agents[name];
+    const prior = update.mapping.agents[name];
+    return isDormantExternalModel(next?.model, false) && (next?.model !== prior?.model || next?.provider !== prior?.provider);
   });
   return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted || externalEdit) });
 }
@@ -1202,14 +1182,12 @@ export const agentsCommand = new Command('agents')
 
     // Interactive TUI
     //
-    // Start discovery without awaiting — overlaps with TUI initialization work.
-    // Only in the interactive path: --list, --set, --reset never discover (AC-P4).
-    // Proxy-off: cache-only via selectCatalog (0 spawns, same source as --set).
-    // Proxy-on: live async discovery via discoverExternalModels.
+    // D-MODEL-CHOICES: Read the catalog, listener and sign-in in parallel.
+    // Only the interactive picker does live discovery. Proxy off reads the cache only.
     const installedRelay = proxyEnabled ? resolveProxyBin() : undefined;
     const pickerRead = Promise.all([
       installedRelay !== undefined
-        ? discoverExternalModels(cacheDir, logPath, { resolveProxyBin: () => installedRelay })
+        ? discoverExternalModels(cacheDir, logPath, { resolveProxyBin: () => installedRelay, bypassCache: true })
         : selectCatalog(view, cacheDir),
       proxyEnabled ? readProxyState(devflowDir).then(async proxy => {
         if (!proxy.ok || !proxy.value.enabled) return undefined;
@@ -1217,12 +1195,15 @@ export const agentsCommand = new Command('agents')
         return { binPath, proof: await verifyRelayIdentity(port, undefined, 2_000) };
       }) : undefined,
       installedRelay,
+      installedRelay?.then(runtime => {
+        if (!runtime.ok || !inspectRoutingBase(readRoutingBase(devflowDir)).ok) return undefined;
+        return readDoctorView({ binPath: runtime.value.binPath, configPath: path.join(devflowDir, 'proxy-routing.json'), devflowDir });
+      }),
     ]);
 
     p.intro(color.bgCyan(color.black(' Devflow Agents ')));
 
-    // Await the catalog. Show a spinner only if discovery exceeds 250 ms so the
-    // TUI never sits silently. On fast cache hits (typical) no spinner appears.
+    // Show a spinner only if the reads take more than 250 ms.
     const DISCOVERY_SPINNER_DELAY_MS = 250;
     let opened: Awaited<typeof pickerRead>;
     type RaceResult =
@@ -1254,15 +1235,17 @@ export const agentsCommand = new Command('agents')
       }
     }
 
-    const [catalog, listener, installed] = opened;
-    const canPromote = listener?.proof.ok === true && listener.proof.value.relayClass === 'capable';
+    const [discovered, listener, installed, doctor] = opened;
     const runtime = installed?.ok ? installed.value : undefined;
     const skew = listener === undefined ? 'none' : relayRestartDecision(
       listener.proof, listener.binPath, runtime, readRelayUpgradeAttempt(devflowDir, listener.proof, runtime),
     );
     const restartHint = skew === 'hint' || (skew === 'restart' && !canLaunchRelayUpgrade(devflowDir)) ? OLD_RELAY_NOTICE : undefined;
-    const currentView = { ...view, ...view.at(Date.now()) };
-    const pickerView = canPromote ? currentView : { ...currentView, usable: new Set<never>(), authorized: new Set<never>() };
+    const relay = listener === undefined ? 'unreadable' : classifyLiveRelay(listener.proof, listener.binPath, runtime?.binPath);
+    const coldCapable = relay === 'absent' && classifyRelayVersion(runtime?.version ?? null, true) === 'capable';
+    const relayVersion = listener?.proof.ok === true ? listener.proof.value.version : coldCapable ? runtime?.version : undefined;
+    const catalog = discovered.known || !proxyEnabled ? discovered : getExternalModelsCached(cacheDir, relayVersion ?? undefined, { displayFallback: true });
+    const pickerView = view.forPicker(Date.now(), relay === 'capable' || coldCapable, doctor?.ok ? doctor.value : undefined);
     const tuiState = await buildTuiState(
       agentNames,
       mapping,
@@ -1271,7 +1254,7 @@ export const agentsCommand = new Command('agents')
       catalog,
       installDir,
       restartHint,
-      listener?.proof.ok === true ? listener.proof.value.version : undefined,
+      relayVersion,
     );
 
     // Lazy-import terminal to avoid loading readline/tty in non-TTY paths

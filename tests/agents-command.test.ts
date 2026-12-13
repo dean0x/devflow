@@ -26,14 +26,15 @@ import {
   mergeTuiRowsIntoMapping,
   type ListRow,
 } from '../src/cli/commands/agents.js';
-import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
-import { rowState } from '../src/cli/agents-view/state.js';
+import { buildPickerAxes, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
+import { reduce, rowState } from '../src/cli/agents-view/state.js';
 import * as fallbackRules from '../src/core/fallback-rules.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState, writeProviderState } from '../src/core/provider-state-file.js';
 import * as sessionStart from '../src/provider-session-start.js';
 import { parseDoctorJson } from '../src/core/doctor-json.js';
+import * as doctor from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { restartOwnedRelay, RELAY_UPGRADE_FILE } from '../src/core/relay-upgrade.js';
 import { readOwnFileSync } from '../src/core/read-own-file.js';
@@ -490,6 +491,7 @@ describe('agents TUI saves and provider view', () => {
     const tty = streams.map(stream => stream.isTTY);
     const chunks: string[] = [];
     const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
+    if (!vi.isMockFunction(doctor.readDoctorView)) vi.spyOn(doctor, 'readDoctorView').mockResolvedValue({ ok: false, error: 'spawn-failed' });
     vi.spyOn(terminal, 'runAgentsTui').mockImplementation(edit);
     vi.spyOn(modelDiscovery, 'discoverExternalModels').mockImplementation(discover);
     try {
@@ -511,6 +513,7 @@ describe('agents TUI saves and provider view', () => {
     await fs.writeFile(proxyFile(), '{"enabled":true,"port":49123}\n');
     await fs.writeFile(routingFile(), routing);
     await writeMapping('sonnet', 'opus');
+    vi.spyOn(doctor, 'readDoctorView').mockResolvedValue({ ok: false, error: 'spawn-failed' });
     vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
   });
 
@@ -572,7 +575,7 @@ describe('agents TUI saves and provider view', () => {
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     const offered = vi.fn();
     await runTui(async state => {
-      offered(state.modelCycle.includes('kimi-test'));
+      offered(state.picker.providers.includes('kimi'));
       if (stage === 'open') return { action: 'cancel', state };
       return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
     });
@@ -595,7 +598,7 @@ describe('agents TUI saves and provider view', () => {
       expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value });
       vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
       await runTui(async state => {
-        cycles.push(state.modelCycle.filter(name => !CLAUDE_MODEL_ALIASES.some(alias => alias === name) && name !== 'default'));
+        cycles.push(state.picker.models.get('kimi') ?? []);
         return { action: 'cancel', state };
       });
     }
@@ -612,7 +615,7 @@ describe('agents TUI saves and provider view', () => {
     });
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     await runTui(async state => {
-      expect(state.modelCycle).not.toContain('kimi-test');
+      expect(state.picker.providers).not.toContain('kimi');
       return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
     });
     expect(lockStates).toEqual(['free', 'busy']);
@@ -692,7 +695,7 @@ describe('agents TUI saves and provider view', () => {
   it('uses the disabled proxy flag on save even when the picker could offer an external model', async () => {
     await signIn('signed_in');
     const result = await runTui(async state => {
-      expect(state.modelCycle).toContain('kimi-test');
+      expect(state.picker.providers).toContain('kimi');
       await fs.writeFile(proxyFile(), '{"enabled":false}\n');
       return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
     });
@@ -971,6 +974,36 @@ describe('agents TUI saves and provider view', () => {
     expect(seen.mock.calls.flat().flat()).not.toContain(restartLine);
   });
 
+  it('shows a new sign-in without writing state and saves a new provider before one refresh', async () => {
+    await signIn('unknown');
+    const base = '{"port":49123}\n';
+    await fs.writeFile(routingFile(), base, { mode: 0o600 });
+    const snapshotPath = path.join(devflowDir(), PROVIDER_STATE_FILE);
+    const before = await fs.readFile(snapshotPath, 'utf8');
+    const result = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [
+      { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
+    ] })), 0);
+    const viewRead = vi.mocked(doctor.readDoctorView).mockResolvedValue(result);
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath: '/fixture/cli.js' });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    const launch = vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation(() => {});
+    await runTui(async state => {
+      expect(viewRead).toHaveBeenCalledExactlyOnceWith({ binPath: '/fixture', configPath: routingFile(), devflowDir: devflowDir() });
+      expect(vi.mocked(modelDiscovery.discoverExternalModels).mock.calls[0]?.[2]).toMatchObject({ bypassCache: true });
+      expect(state.picker.models.get('kimi')).toEqual(['kimi-test']);
+      expect(await fs.readFile(snapshotPath, 'utf8')).toBe(before);
+      expect(await fs.readFile(routingFile(), 'utf8')).toBe(base);
+      const cursor = state.rows.findIndex(row => row.name === 'code');
+      return { action: 'save', state: reduce({ ...state, cursor, activeField: 'provider' }, 'right').state };
+    });
+    expect(launch).toHaveBeenCalledExactlyOnceWith('/fixture/cli.js', devflowDir(), path.join(os.homedir(), '.claude'), false, expect.any(Function));
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code).toEqual({ model: 'kimi-test', provider: 'kimi' });
+    expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
+    expect(await fs.readFile(routingFile(), 'utf8')).toBe(base);
+  });
+
   it('shows sign-in state beside the configured model in --list without changing files', async () => {
     await signIn('unknown');
     await writeMapping('kimi-test', 'opus');
@@ -1005,9 +1038,9 @@ describe('agents TUI saves and provider view', () => {
 
     expect(result.exitCode).toBeUndefined();
     expect({
-      modelCycle: save.mock.lastCall?.[0].modelCycle,
+      providers: save.mock.lastCall?.[0].picker.providers,
       installedModelLine: /^model:.*$/m.exec(await fs.readFile(agentFile(), 'utf8'))?.[0],
-    }).toEqual({ modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], installedModelLine: 'model: sonnet' });
+    }).toEqual({ providers: ['claude'], installedModelLine: 'model: sonnet' });
   });
 
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {
@@ -1016,11 +1049,11 @@ describe('agents TUI saves and provider view', () => {
     const seen = vi.fn();
     await runTui(async state => {
       const row = state.rows.find(row => row.name === 'code');
-      seen(state.modelCycle, row && rowState(row, state), row && state.providerSignIn?.(row.configuredModel));
+      seen(state.picker.providers, row && rowState(row, state), state.providerSignIn?.('kimi'));
       return { action: 'cancel', state };
     });
 
-    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES], 'saved-inactive', 'signed out');
+    expect(seen).toHaveBeenCalledWith(['claude'], 'saved-inactive', 'signed out');
   });
 });
 
@@ -1055,15 +1088,12 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     expect(catalog.rows.map(row => row.modelLine)).not.toContain('gpt-test-1');
   });
 
-  it('proxy off + populated cache → buildModelCycle includes the alias (not canonical id) — Fix 1', () => {
+  it('proxy off + populated cache → buildPickerAxes includes the alias (not canonical id) — Fix 1', () => {
     const catalog = selectCatalog({ phase: 'disabled' }, cacheDir);
-    const cycle = buildModelCycle(catalog, new Set(['codex']));
+    const cycle = buildPickerAxes(catalog, new Set(['codex'])).models.get('codex');
     expect(cycle).toContain('test1');
     expect(cycle).not.toContain('gpt-test-1');
-    // Claude aliases still present
-    for (const alias of CLAUDE_MODEL_ALIASES) {
-      expect(cycle).toContain(alias);
-    }
+    expect(buildPickerAxes(catalog, new Set()).providers).toEqual(['claude']);
   });
 
   it('proxy on → selectCatalog returns {known:false} (async discovery is the on-path)', () => {
@@ -1255,7 +1285,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       originalEffort: (overrides.originalEffort ?? 'default') as 'default',
       shippedEffort: undefined,
       dormantModel: null,
-      offCyclePin: null,
       installed: true,
       inRegistry: true,
       worker: false,
@@ -1281,7 +1310,7 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
     const mapping: AgentMappingFile = { version: 1, agents: { code: { model: savedModel, effort: 'high' } } };
     const row = buildRow({
       name: 'code', shippedDefault: 'sonnet', savedModel, savedEffort: 'high',
-      modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], proxyEnabled, installed: true, inRegistry: true,
+      proxyEnabled, installed: true, inRegistry: true,
     });
 
     expect(JSON.stringify(mergeEditedRows([row], mapping))).toBe(JSON.stringify(mapping));
@@ -1345,7 +1374,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       originalEffort: 'default',
       shippedEffort: undefined,
       dormantModel: 'gpt-5.5',     // the saved GPT model
-      offCyclePin: null,
       installed: true,
       inRegistry: true,
       worker: false,
@@ -1785,7 +1813,6 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
     configuredEffort: 'default',
     originalEffort: 'default',
     dormantModel: null,
-    offCyclePin: null,
     installed: true,
     inRegistry: true,
     worker: false,

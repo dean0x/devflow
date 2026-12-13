@@ -247,12 +247,14 @@ async function writeDoctorLog(devflowDir: string, text: string): Promise<void> {
  * @D-DOCTOR-POLL-DEADLINE Devflow never kills or wraps a command with a fixed timeout (maintainer rule).
  * A poll deadline that devflow owns is not a command timeout.
  */
+type DoctorPaths = { readonly binPath: string; readonly configPath: string; readonly devflowDir: string };
+
 export async function runDoctorJson(
   handle: ProxyUpdateLock,
-  paths: { readonly binPath: string; readonly configPath: string; readonly devflowDir: string },
+  paths: DoctorPaths,
   deps: DoctorDeps = {},
 ): Promise<Result<DoctorResult, DoctorError>> {
-  const { binPath, configPath, devflowDir } = paths;
+  const { configPath, devflowDir } = paths;
   if (handle.devflowDir !== resolve(devflowDir) || !handle.stillHeld()) return { ok: false, error: 'lock-lost' };
   if (dirname(configPath) !== handle.devflowDir) return { ok: false, error: 'marker-io' };
   const markerPath = join(devflowDir, DOCTOR_MARKER_NAME);
@@ -260,6 +262,24 @@ export async function runDoctorJson(
   if (!reservation.ok) return reservation;
   const { token } = reservation.value;
 
+  return collectDoctor(paths, deps, {
+    started: pid => publishMarker(markerPath, { ...reservation.value, phase: 'running', childPid: pid },
+      () => ownsMarker(handle, markerPath, token)),
+    closed: () => removeMarker(handle, markerPath, token),
+    log: deps.writeLog ?? (line => writeDoctorLog(devflowDir, line)),
+  });
+}
+
+/** D-PROVIDER-AUTHORITY: Picker evidence is transient. Only a writer claims a marker or logs doctor output. */
+export function readDoctorView(paths: DoctorPaths): Promise<Result<DoctorResult, DoctorError>> {
+  return collectDoctor(paths, {});
+}
+
+async function collectDoctor(
+  { binPath, configPath, devflowDir }: DoctorPaths,
+  deps: DoctorDeps,
+  writer?: { started: (pid: number) => boolean; closed: () => boolean; log: (text: string) => void | Promise<void> },
+): Promise<Result<DoctorResult, DoctorError>> {
   const now = deps.now ?? (() => performance.now());
   const deadline = now() + DOCTOR_POLL_DEADLINE_MS;
   const pollInterval = deps.pollInterval ?? realPollInterval;
@@ -269,18 +289,15 @@ export async function runDoctorJson(
       env: { ...scrubChildEnv(), SUBSWITCH_CONFIG: configPath }, cwd: devflowDir, stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch {
-    removeMarker(handle, markerPath, token);
+    writer?.closed();
     return { ok: false, error: 'spawn-failed' };
   }
 
-  // No async yield between the reservation and this PID handoff.
+  // No async yield between spawn and the writer's PID handoff.
   const pid = child.pid;
-  let recorded = false;
-  if (isPid(pid)) {
-    try {
-      recorded = publishMarker(markerPath, { ...reservation.value, phase: 'running', childPid: pid },
-        () => ownsMarker(handle, markerPath, token));
-    } catch { /* Keep the reservation if the handoff fails. */ }
+  let recorded = writer === undefined;
+  if (writer !== undefined && isPid(pid)) {
+    try { recorded = writer.started(pid); } catch { /* Keep the reservation if the handoff fails. */ }
   }
 
   const stdout = Buffer.alloc(STDOUT_CAP);
@@ -323,14 +340,14 @@ export async function runDoctorJson(
     child.stderr?.destroy();
     child.unref();
     child.removeListener('close', onClose);
-  } else if (!removeMarker(handle, markerPath, token)) {
+  } else if (writer !== undefined && !writer.closed()) {
     return { ok: false, error: 'marker-io' };
   }
 
   // Stderr is only a local diagnostic. Do not return it to callers.
   const text = stderr.subarray(0, errLength).toString('utf8').replace(/\p{Cc}|�/gu, '');
-  if (text.length > 0) {
-    try { await (deps.writeLog ?? (line => writeDoctorLog(devflowDir, line)))(text); } catch { /* Log unavailable. */ }
+  if (writer !== undefined && text.length > 0) {
+    try { await writer.log(text); } catch { /* Log unavailable. */ }
   }
   if (didNotClose) return { ok: false, error: 'deadline' };
   if (spawnFailed || pid === undefined) return { ok: false, error: 'spawn-failed' };

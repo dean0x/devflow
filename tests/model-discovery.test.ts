@@ -854,6 +854,17 @@ it('writes one discovery log line with control characters replaced by spaces', a
 });
 
 describe('discoverExternalModels — injectable deps (no real binary)', () => {
+  it.each([true, false])('bypasses a warm catalog at picker open and keeps it if the read fails (%s)', async live => {
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.2.0`, VALID_PAYLOAD, CACHE_TTL_MS);
+    const spawnAndCollect = vi.fn(async () => ({ exitCode: live ? 0 : 1, stdout: VALID_PAYLOAD, timedOut: false }));
+    const deps: ModelDiscoveryDeps = {
+      resolveProxyBin: async () => ({ ok: true, value: { binPath: '/fake/bin', npxWarning: false, version: '0.2.0' } }),
+      spawnAndCollect,
+    };
+    const result = await discoverExternalModels(cacheDir, logPath, { ...deps, bypassCache: true });
+    expect(spawnAndCollect).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ known: true, source: live ? 'live' : 'cache' });
+  });
   it('returns known:false when resolveProxyBin returns an error (no binary)', async () => {
     const deps: ModelDiscoveryDeps = {
       resolveProxyBin: async () => ({ ok: false, error: 'routing runtime missing (MODULE_NOT_FOUND)' }),

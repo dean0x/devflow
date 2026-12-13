@@ -1,41 +1,4 @@
-/**
- * Pure TUI frame renderer for the devflow agents view.
- *
- * CLI-layer view module; zero fs/tty imports.
- * Pure function, no process.exit(), no I/O.
- *
- * Layout (fixed lines = 9 + H, viewport = dims.rows - 9 - H):
- *   1  Title "  Devflow Agents" + right "proxy: enabled|disabled"
- *   2  (blank)
- *   3  Column header "    AGENT  MODEL  EFFORT  STATE"
- *   4  Scroll-up indicator "  ↑ N more" (blank if none)
- *   5+ Viewport rows
- *      Scroll-down indicator "  ↓ N more" (blank if none)
- *      (blank)
- *      Unsaved count "  N unsaved changes" (blank if 0)
- *      Keybinding footer
- *      Proxy hint (blank while the proxy is on)
- *      H provider hint lines (state.providerHint, none when every provider is on)
- *
- * Columns (chars) — total 80 ≤ 80:
- *   PREFIX  :  2  (cursor mark "❯ " or "  ")
- *   AGENT   : 12
- *   MODEL   : 30
- *   EFFORT  : 22
- *   STATE   : 14
- *
- * EFFORT is 22 wide so the longest unconfigured cell, "default (medium)" (16),
- * fits whole inside the cursor's "‹ … ›" wrapper with the dirty marker
- * ("‹ default (medium) ● ›", 22) — the shipped effort (D-SHIPPED-EFFORT) and the
- * unsaved mark are never clipped on the cursor row. The agent names the registry
- * holds are at most 10 characters ("Synthesize"); longer orphan keys are
- * truncated by truncateVisible.
- *
- * MODEL has no such slack for a worker row, whose shipped default is a full
- * model identifier: the focused cell narrows its own wrapper to fit
- * (D-FOCUSED-CELL-FITS, renderFocusedCell) rather than taking a column from
- * the 80-column budget.
- */
+/** Pure renderer for the agents picker. Each row fits an 80-column terminal. */
 
 import {
   bold,
@@ -52,21 +15,23 @@ import {
   isDirtyModel,
   isDirtyEffort,
   unsavedCount,
-  isOffCycle,
+  choiceFor,
+  effortCycleFor,
+  persistedModelFor,
+  persistedProviderFor,
   rowState,
   type AgentRow,
   type AgentsViewState,
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
-import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
-import { OLD_RELAY_NOTICE, parseQualifiedModel } from '../../core/routing-providers.js';
+import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Layout constants
 // ---------------------------------------------------------------------------
 
 /** Non-viewport fixed lines in a rendered frame (see layout comment above). */
-export const FIXED_ROWS = 9;
+export const FIXED_ROWS = 10;
 const MIN_VIEWPORT = 1;
 
 // ---------------------------------------------------------------------------
@@ -88,7 +53,8 @@ export function computeViewportHeight(termRows: number, hintRows: number): numbe
 }
 
 const COL_AGENT = 12;
-const COL_MODEL = 30;
+const COL_PROVIDER = 9;
+const COL_MODEL = 21;
 const COL_EFFORT = 22;
 const COL_STATE = 14;
 
@@ -123,13 +89,7 @@ export function formatAgentName(name: string): string {
  * after the value when the field is dirty.
  *
  * D-FOCUSED-CELL-FITS: the arrows and the unsaved mark are never clipped. A
- * column is sized for the common value, but a worker row ships a full model
- * identifier ("default (claude-sonnet-5-5)" is 27 characters), so the spaced
- * wrapper "‹ default (claude-sonnet-5-5) ● ›" is 33 in a 30-wide MODEL cell and
- * the closing arrow and the mark would fall off the end. The layout already
- * spends all 80 columns and no other column has slack (EFFORT needs 22 for
- * "‹ default (medium) ● ›", STATE needs 14 for "saved-inactive"), so the cell
- * narrows itself instead. The widest form that fits wins:
+ * column is sized for common values. The cell narrows its wrapper first. The widest form that fits wins:
  *   spaced   "‹ value ● ›"
  *   tight    "‹value●›"           — the padding spaces go, the value stays whole
  *   clipped  "‹valu…●›"           — only a value wider than the column; the
@@ -153,134 +113,36 @@ function renderFocusedCell(value: string, dirty: boolean, maxWidth: number): str
   return cyan(`‹${truncate(stripAnsi(value), tightBudget)}${mark}›`);
 }
 
-/** Options for renderModelCell — named to prevent silent argument transposition. */
-interface RenderModelCellOptions {
-  readonly row: AgentRow;
-  readonly isCursor: boolean;
-  /** Whether the model field is the currently active field on the cursor row. */
-  readonly isActive: boolean;
-  readonly maxWidth: number;
-  readonly modelCycle: readonly string[];
-  readonly modelProviders: ReadonlyMap<string, string>;
-  readonly signIn: ProviderSignInLabel | undefined;
-  readonly paid: boolean;
+function renderCell(value: string, dirty: boolean, cursor: boolean, focused: boolean, width: number): string {
+  if (cursor && focused) return renderFocusedCell(value, dirty, width);
+  return truncateVisible(cursor && dirty ? `● ${value}` : value, width);
 }
 
-/**
- * D-PICKER-PROVIDER-LABEL: Add the provider label after a bare external name,
- * but only when the whole label fits in `room`. A clipped label would mislead,
- * so a long name shows without one.
- */
-function withProviderLabel(value: string, label: string | undefined, room: number): string {
-  if (label === undefined) return value;
-  const labelled = `${value} ${dim(`(${label})`)}`;
-  return stripAnsi(labelled).length <= room ? labelled : value;
+function modelValue(row: AgentRow, view: AgentsViewState, width: number): string {
+  const model = persistedModelFor(row);
+  if (model === 'default') return `default ${dim(`(${sanitizeCell(row.shippedDefault)})`)}`;
+  const choice = choiceFor(row, view.picker);
+  const name = sanitizeCell(choice?.name ?? model);
+  let mark = '';
+  if (!isDirtyModel(row) && row.savedPair?.kind === 'mismatch') mark = ' (mismatch)';
+  else if (choice?.billing === 'paid-only') mark = ' (paid)';
+  if (mark.length >= width) return name;
+  return truncateVisible(name, width - mark.length) + dim(mark);
 }
 
-/**
- * Render the model cell for a given row, considering cursor/active/dirty state.
- *
- * Three branches:
- *   1. configuredModel === 'default' → "default (shippedDefault)" [+ dormant hint]
- *   2. off-cycle bare agent name → "model (unavailable)"
- *   3. in-cycle name, qualified name or worker model → name, with the
- *      provider label for a bare external name (D-PICKER-PROVIDER-LABEL)
- *
- * Dormant model: proxy off, saved external model → "default (hint) model saved".
- */
-function renderModelCell({
-  row,
-  isCursor,
-  isActive,
-  maxWidth,
-  modelCycle,
-  modelProviders,
-  signIn,
-  paid,
-}: RenderModelCellOptions): string {
-  const dirty = isDirtyModel(row);
-
-  // Model names come from user-controlled config and the third-party external
-  // model catalog. Strip ANSI escapes at the display boundary so hostile
-  // sequences cannot reach the terminal. Original values are used for cycle
-  // checks; safe copies for display strings only.
-  const safeConfiguredModel = stripAnsi(row.configuredModel);
-  const safeShippedDefault = stripAnsi(row.shippedDefault);
-  const safeDormantModel = row.dormantModel !== null ? stripAnsi(row.dormantModel) : null;
-
-  // Reserve space for the whole sign-in mark before shortening the model.
-  let wrapperWidth = 0;
-  if (isCursor && isActive) wrapperWidth = dirty ? 3 : 2;
-  else if (isCursor && dirty) wrapperWidth = 2;
-  const room = maxWidth - wrapperWidth;
-  let valueStr: string;
-
-  const pair = dirty ? undefined : row.savedPair;
-  if (pair?.kind === 'mismatch') {
-    const mark = ' (mismatch)';
-    valueStr = truncateVisible(safeConfiguredModel, room - mark.length) + dim(mark);
-  } else if (pair?.kind === 'unproven') {
-    valueStr = safeConfiguredModel;
-  } else if (row.configuredModel === 'default') {
-    const hint = dim(`(${safeShippedDefault})`);
-    valueStr = `default ${hint}`;
-    if (safeDormantModel !== null) {
-      // Dormant: show saved model name as dim annotation
-      valueStr += ` ${dim(`${safeDormantModel} saved`)}`;
-    }
-  } else if (
-    signIn === undefined && !row.worker && isOffCycle(modelCycle, row.configuredModel) && !parseQualifiedModel(row.configuredModel).ok
-  ) {
-    valueStr = `${safeConfiguredModel} (unavailable)`;
-  } else {
-    valueStr = withProviderLabel(safeConfiguredModel, modelProviders.get(row.configuredModel), room);
-  }
-
-  const paidMark = paid ? ' (paid)' : '';
-  const signInMark = signIn === undefined ? '' : ` (${signIn})`;
-  const marks = paidMark.length + signInMark.length < room ? paidMark + signInMark : paidMark;
-  if (marks.length > 0 && marks.length < room) {
-    valueStr = truncateVisible(valueStr, room - marks.length) + dim(marks);
-  }
-
-  let cell: string;
-  if (isCursor && isActive) {
-    // Active field on cursor row: wrap in ‹ ›, put ● after value if dirty
-    cell = renderFocusedCell(valueStr, dirty, maxWidth);
-  } else if (isCursor && dirty) {
-    cell = `● ${valueStr}`;
-  } else {
-    cell = valueStr;
-  }
-
-  return truncateVisible(cell, maxWidth);
+function selectedHint(row: AgentRow | undefined, view: AgentsViewState): string {
+  if (row === undefined) return '';
+  const model = persistedModelFor(row);
+  const choice = choiceFor(row, view.picker);
+  const signIn = signInFor(row, view);
+  const line = model === 'default' ? `default (${sanitizeCell(row.shippedDefault)})` : sanitizeCell(model);
+  return `  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`;
 }
 
-/**
- * Render the effort cell for a given row, considering cursor/active/dirty state.
- *
- * D-SHIPPED-EFFORT: an unconfigured row shows `default (<shipped effort>)` when
- * the shipped source carries an effort, through the formatter --list shares.
- */
-function renderEffortCell(
-  row: AgentRow,
-  isCursor: boolean,
-  isActive: boolean,
-  maxWidth: number,
-): string {
-  const dirty = isDirtyEffort(row);
-  const value = formatEffortDisplay(row.configuredEffort, row.shippedEffort);
-
-  let cell: string;
-  if (isCursor && isActive) {
-    cell = renderFocusedCell(value, dirty, maxWidth);
-  } else if (isCursor && dirty) {
-    cell = `● ${value}`;
-  } else {
-    cell = value;
-  }
-
-  return truncateVisible(cell, maxWidth);
+function signInFor(row: AgentRow, view: AgentsViewState) {
+  if (row.worker || (!isDirtyModel(row) && row.savedPair?.kind === 'mismatch')) return undefined;
+  const provider = persistedProviderFor(row);
+  return provider === undefined ? undefined : view.providerSignIn?.(provider);
 }
 
 /**
@@ -289,6 +151,8 @@ function renderEffortCell(
  */
 function renderStateCell(row: AgentRow, view: AgentsViewState, maxWidth: number): string {
   const state = rowState(row, view);
+  const signIn = signInFor(row, view);
+  if (state === 'saved-inactive' && signIn !== undefined) return truncateVisible(yellow(signIn), maxWidth);
   let cell: string;
   switch (state) {
     case 'active':
@@ -338,8 +202,6 @@ export function renderFrame(
     activeField,
     viewportOffset,
     proxyEnabled,
-    modelCycle,
-    modelProviders,
     providerHint,
   } = state;
 
@@ -348,9 +210,10 @@ export function renderFrame(
   const viewportHeight = Math.max(MIN_VIEWPORT, state.viewportHeight);
 
   // Column widths — shrink gracefully at narrow terminals.
-  const totalContent = 2 + COL_AGENT + COL_MODEL + COL_EFFORT + COL_STATE; // prefix + 4 cols
+  const totalContent = 2 + COL_AGENT + COL_PROVIDER + COL_MODEL + COL_EFFORT + COL_STATE;
   const scale = Math.min(1, dims.cols / Math.max(totalContent, 1));
   const agentW = Math.max(6, Math.floor(COL_AGENT * scale));
+  const providerW = Math.max(4, Math.floor(COL_PROVIDER * scale));
   const modelW = Math.max(8, Math.floor(COL_MODEL * scale));
   const effortW = Math.max(7, Math.floor(COL_EFFORT * scale));
   const stateW = Math.max(5, Math.floor(COL_STATE * scale));
@@ -373,8 +236,9 @@ export function renderFrame(
   // ---------------------------------------------------------------------------
 
   const colHeader =
-    `    ` +
+    '  ' +
     padToVisible(gray('AGENT'), agentW) +
+    padToVisible(gray('PROVIDER'), providerW) +
     padToVisible(gray('MODEL'), modelW) +
     padToVisible(gray('EFFORT'), effortW) +
     gray('STATE');
@@ -408,34 +272,21 @@ export function renderFrame(
       isCursor ? bold(truncateVisible(safeName, agentW)) : truncateVisible(safeName, agentW),
       agentW,
     );
-    const pair = isDirtyModel(row) ? undefined : row.savedPair;
-    const signIn = pair?.kind === 'mismatch' || pair?.kind === 'unproven' ? undefined
-      : state.providerSignIn?.(row.dormantModel ?? row.configuredModel, pair?.kind === 'agreed' ? pair.provider : undefined);
-    const modelCell = padToVisible(
-      renderModelCell({
-        row,
-        isCursor,
-        isActive: isCursor && activeField === 'model',
-        maxWidth: modelW,
-        modelCycle,
-        modelProviders,
-        signIn,
-        paid: !row.worker && pair?.kind !== 'mismatch' && pair?.kind !== 'unproven' && state.paidModels?.has(row.configuredModel) === true,
-      }),
-      modelW,
-    );
-    const effortCell = padToVisible(
-      renderEffortCell(
-        row,
-        isCursor,
-        isCursor && activeField === 'effort',
-        effortW,
-      ),
-      effortW,
-    );
+    const dirty = isDirtyModel(row);
+    const provider = persistedProviderFor(row);
+    const providerLabel = provider === undefined ? CLAUDE_PROVIDER_LABEL : ROUTING_PROVIDERS[provider].label;
+    const dimProvider = provider === undefined && row.configuredModel === 'default';
+    const providerCell = padToVisible(renderCell(dimProvider ? dim(providerLabel) : providerLabel, dirty, isCursor,
+      activeField === 'provider', providerW), providerW);
+    const modelFocus = activeField === 'model';
+    const reserved = !isCursor ? 0 : modelFocus ? (dirty ? 3 : 2) : (dirty ? 2 : 0);
+    const modelCell = padToVisible(renderCell(modelValue(row, state, modelW - reserved), dirty, isCursor, modelFocus, modelW), modelW);
+    const effort = formatEffortDisplay(row.configuredEffort, row.shippedEffort);
+    const effortMark = effortCycleFor(row, state.picker).includes(row.configuredEffort) ? '' : ' *';
+    const effortCell = padToVisible(renderCell(effort + effortMark, isDirtyEffort(row), isCursor, activeField === 'effort', effortW), effortW);
     const stateCell = renderStateCell(row, state, stateW);
 
-    return `${prefix}${nameCell}${modelCell}${effortCell}${stateCell}`;
+    return `${prefix}${nameCell}${providerCell}${modelCell}${effortCell}${stateCell}`;
   });
 
   // ---------------------------------------------------------------------------
@@ -484,6 +335,7 @@ export function renderFrame(
     downIndicator,
     '',
     unsavedLine,
+    dim(truncateVisible(selectedHint(rows[cursor], state), dims.cols)),
     keybindingsLine,
     proxyHintLine,
     ...providerHintLines,

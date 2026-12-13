@@ -227,6 +227,8 @@ export interface ModelDiscoveryDeps {
 
   /** D-CLAUDE-CATALOG: A named fallback must use the validator's catalog version. */
   readonly requiredVersion?: string;
+  /** D-MODEL-CHOICES: Picker open rechecks even a warm catalog. */
+  readonly bypassCache?: boolean;
 
   /**
    * Spawn the routing runtime and collect stdout.
@@ -653,7 +655,7 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
     if (!folders.ok) return reportCacheFolderError(logPath, folders.error);
     const key = cacheKey(spec, version);
     const current = key !== undefined ? readDiscoveryEntry(cacheDir, `${key}.json`) : null;
-    if (current !== null && isFresh(current)) {
+    if (deps?.bypassCache !== true && current !== null && isFresh(current)) {
       const parsed = spec.parse(current.data);
       if (parsed.ok) return { known: true, ...parsed.value, source: 'cache' };
     }
@@ -683,6 +685,10 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
 
     const beforeFallback = prepareModelCacheFolder(cacheDir);
     if (!beforeFallback.ok) return reportCacheFolderError(logPath, beforeFallback.error);
+    if (deps?.bypassCache === true && current !== null && isFresh(current)) {
+      const parsed = spec.parse(current.data);
+      if (parsed.ok) return { known: true, ...parsed.value, source: 'cache' };
+    }
     const stale = spec.allowOtherVersions && deps?.requiredVersion === undefined ? newestEntry(cacheDir, spec) : current;
     if (stale !== null) {
       const parsed = spec.parse(stale.data);
