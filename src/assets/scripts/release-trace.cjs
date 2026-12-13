@@ -12,7 +12,10 @@
 //   node release-trace.cjs map --from <ref> --grammar github|jira|linear
 //        [--key <KEY>] [--traced-file <file>]
 //
-// Both run git in the process's working directory (the repository to trace).
+//   node release-trace.cjs shipped-check --file <file> [--grammar github|jira|linear]
+//
+// last-tag and map run git in the repository to trace. shipped-check reads only
+// its input file and returns admitted lines followed by SHIPPED kept:<n> refused:<n>.
 //
 // stdout (D-TRACE-STDOUT) is empty on every non-zero exit, otherwise:
 //   last-tag  exactly `LAST_TAG <tag>` or `LAST_TAG none`
@@ -76,12 +79,14 @@ const EXIT_CODES = Object.freeze({
  *                     more, and seeing it is `bound:hit`
  *   LIST_CAP          listed lines per class; the rest is `- …and <n> more`
  *   MAX_TRACED_BYTES  the --traced-file size (1,598 SHA lines fit)
+ *   MAX_SHIPPED_BYTES the --file size for shipped-check
  *   AUTHOR_MAX        code points of an author name printed as-is
  */
 const LIMITS = Object.freeze({
   SCAN_BOUND: 500,
   LIST_CAP: 100,
   MAX_TRACED_BYTES: 65536,
+  MAX_SHIPPED_BYTES: 16384,
   AUTHOR_MAX: 64,
 });
 
@@ -95,6 +100,20 @@ const TAGS_MAX_BUFFER = 4 * 1024 * 1024;
 const REV_LIST_MAX_BUFFER = 65536;
 /** 500 messages or path lists; an overflow is ENOBUFS ⇒ exit 4 (coverage unknown). */
 const LOG_MAX_BUFFER = 64 * 1024 * 1024;
+
+/**
+ * @param {Io} io
+ * @param {Extract<ParsedArgs, {kind: 'shipped-check'}>} args
+ * @returns {Outcome}
+ */
+function runShippedCheck(io, args) {
+  const bytes = readBoundedRegularFile(path.resolve(io.cwd, args.file), LIMITS.MAX_SHIPPED_BYTES);
+  if (bytes === null) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, REASONS.BAD_SHIPPED_FILE);
+  const lines = shippedLines(bytes.toString('utf8'));
+  const kept = lines.filter(line => isShippedLine(line, args.grammar));
+  const counts = `SHIPPED kept:${kept.length} refused:${lines.length - kept.length}`;
+  return { code: EXIT_CODES.OK, stdout: [...kept, counts, ''].join('\n') };
+}
 
 /**
  * D-TRACE-LAST-TAG: a release tag. The same fixed `^v?X.Y.Z$` shape create-release
@@ -240,6 +259,7 @@ const REASONS = Object.freeze({
   BAD_KEY: '--key does not match ^[A-Z][A-Z0-9_]{1,9}$ after ASCII-upper normalisation',
   BAD_TRACED_FILE: '--traced-file is not a regular file of lowercase 40-hex lines',
   NO_HEAD: 'git could not resolve HEAD (not a repository, no commit yet, or git unavailable)',
+  BAD_SHIPPED_FILE: '--file is not a bounded regular file',
   GIT_FAILED: 'a git call failed, timed out, or answered in an unrecognised shape',
   GATE_REFUSED: 'the output gate refused the composed output',
   INTERNAL: 'internal error',
@@ -248,6 +268,7 @@ const REASONS = Object.freeze({
 const USAGE = [
   'Usage: node release-trace.cjs last-tag',
   '       node release-trace.cjs map --from <ref> --grammar github|jira|linear [--key <KEY>] [--traced-file <file>]',
+  '       node release-trace.cjs shipped-check --file <file> [--grammar github|jira|linear]',
 ].join('\n');
 
 // ---------------------------------------------------------------------------
@@ -280,6 +301,7 @@ const USAGE = [
  *
  * @typedef {{ kind: 'usage' }
  *   | { kind: 'last-tag' }
+ *   | { kind: 'shipped-check', file: string, grammar: Grammar | null }
  *   | { kind: 'map', from: string, grammar: Grammar, key: string | null, tracedFile: string | null }} ParsedArgs
  *
  * @typedef {{ exec?: ExecFn, cwd?: string, stderr?: (text: string) => void, render?: (s: TraceSummary) => unknown }} MainDeps
@@ -723,19 +745,28 @@ const MAP_FLAGS = Object.freeze(['--from', '--grammar', '--key', '--traced-file'
 function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
   if (rest.length === 1 && rest[0] === 'last-tag') return { kind: 'last-tag' };
-  if (rest[0] !== 'map') return { kind: 'usage' };
+  const shipped = rest[0] === 'shipped-check';
+  if (!shipped && rest[0] !== 'map') return { kind: 'usage' };
+  const allowed = shipped ? ['--file', '--grammar'] : MAP_FLAGS;
+  if (rest.length > 1 + 2 * allowed.length) return { kind: 'usage' };
 
   /** @type {Map<string, string>} */
   const flags = new Map();
   for (let i = 1; i < rest.length; i += 2) {
     const name = rest[i];
     const value = rest[i + 1];
-    if (!MAP_FLAGS.includes(name) || typeof value !== 'string' || flags.has(name)) return { kind: 'usage' };
+    if (!allowed.includes(name) || typeof value !== 'string' || flags.has(name)) return { kind: 'usage' };
     flags.set(name, value);
   }
   const from = flags.get('--from');
   const grammar = /** @type {Grammar | undefined} */ (flags.get('--grammar'));
-  if (from === undefined || grammar === undefined || !GRAMMAR_NAMES.includes(grammar)) return { kind: 'usage' };
+  if (grammar !== undefined && !GRAMMAR_NAMES.includes(grammar)) return { kind: 'usage' };
+  if (shipped) {
+    const file = flags.get('--file');
+    if (!file) return { kind: 'usage' };
+    return { kind: 'shipped-check', file, grammar: grammar ?? null };
+  }
+  if (from === undefined || grammar === undefined) return { kind: 'usage' };
   const key = flags.get('--key');
   if (GRAMMAR_RULES[grammar].keyed !== (key !== undefined)) return { kind: 'usage' };
   const tracedFile = flags.get('--traced-file');
@@ -877,6 +908,41 @@ function readBoundedRegularFile(filePath, maxBytes) {
   } finally {
     try { fs.closeSync(fd); } catch (_) { /* the read already decided */ }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Shipped section line grammar. Internal IDs do not enter the history grammar.
+// ---------------------------------------------------------------------------
+
+const LINEAR_INTERNAL_ID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
+const SHIPPED_BULLET_RE = /^- [A-Za-z0-9 #/_.-]{1,60}$/;
+const SHIPPED_MORE_RE = /^…and [1-9][0-9]{0,8} more issues$/;
+const SHIPPED_COUNTS_RE = /^SHIPPED kept:(0|[1-9][0-9]{0,4}) refused:(0|[1-9][0-9]{0,4})$/;
+
+/** @param {string} line @param {Grammar | null} grammar */
+function isShippedLine(line, grammar) {
+  if (line === '' || line === '## Shipped Issues' || SHIPPED_MORE_RE.test(line)) return true;
+  if (!SHIPPED_BULLET_RE.test(line)) return false;
+  const rows = grammar === null ? GRAMMAR_NAMES : [grammar];
+  const matches = line.slice(2).split(' ').filter(token => rows.some(provider => {
+    const value = GRAMMAR_RULES[provider].upcase ? asciiUpper(token) : token;
+    return GRAMMARS[provider].test(value) || (provider === 'linear' && LINEAR_INTERNAL_ID_RE.test(value));
+  }));
+  return matches.length === 1;
+}
+
+/** @param {string} text */
+function shippedLines(text) {
+  return text === '' ? [] : (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n');
+}
+
+/** @param {string} text @param {Grammar | null} grammar */
+function checkShippedOutput(text, grammar) {
+  if (!text.endsWith('\n') || Buffer.byteLength(text) > LIMITS.MAX_SHIPPED_BYTES + 64) return false;
+  const lines = shippedLines(text);
+  const counts = SHIPPED_COUNTS_RE.exec(lines.pop() ?? '');
+  return counts !== null && Number(counts[1]) === lines.length &&
+    lines.every(line => isShippedLine(line, grammar));
 }
 
 // ---------------------------------------------------------------------------
@@ -1055,6 +1121,11 @@ function errorLabel(err) {
  * @returns {Outcome}
  */
 function main(argv, deps) {
+  return run(parseArgs(argv), deps);
+}
+
+/** @param {ParsedArgs} args @param {MainDeps} [deps] @returns {Outcome} */
+function run(args, deps) {
   const d = deps || {};
   /** @type {Io} */
   const io = {
@@ -1063,15 +1134,17 @@ function main(argv, deps) {
     cwd: typeof d.cwd === 'string' ? d.cwd : process.cwd(),
     stderr: typeof d.stderr === 'function' ? d.stderr : (text => { process.stderr.write(text); }),
   };
-  const args = parseArgs(argv);
   if (args.kind === 'usage') {
     io.stderr(USAGE + '\n');
     return { code: EXIT_CODES.USAGE, stdout: '' };
   }
   try {
-    return args.kind === 'last-tag' ? runLastTag(io) : runMap(io, args, d);
+    if (args.kind === 'last-tag') return runLastTag(io);
+    if (args.kind === 'shipped-check') return runShippedCheck(io, args);
+    return runMap(io, args, d);
   } catch (err) {
     // An injected exec that throws, or a broken invariant: no trace.
+    if (args.kind === 'shipped-check') return refuse(io, EXIT_CODES.GIT_FAILURE, REASONS.INTERNAL);
     return refuse(io, EXIT_CODES.GIT_FAILURE, REASONS.INTERNAL + ' (' + errorLabel(err) + ')');
   }
 }
@@ -1079,18 +1152,24 @@ function main(argv, deps) {
 /**
  * D-TRACE-STDOUT: settle whatever main() returned into what the boundary may
  * print. A non-zero code prints nothing; code 0 prints only a LAST_TAG line or a
- * `map` output that passes the gate. Anything else prints nothing and exits 4
+ * `map` or `shipped-check` output that passes its gate. Anything else prints nothing and exits 4
  * (malformed outcome) or 5 (a success whose text fails its gate).
  *
  * @param {unknown} outcome
+ * @param {Grammar | null} [shippedGrammar]  undefined outside shipped-check
  * @returns {Outcome}
  */
-function settleOutcome(outcome) {
+function settleOutcome(outcome, shippedGrammar) {
   const o = /** @type {any} */ (outcome);
   const failed = { code: EXIT_CODES.GIT_FAILURE, stdout: '' };
   if (o === null || typeof o !== 'object' || typeof o.stdout !== 'string') return failed;
   if (!Object.values(EXIT_CODES).includes(o.code)) return failed;
   if (o.code !== EXIT_CODES.OK) return { code: o.code, stdout: '' };
+  if (shippedGrammar !== undefined) {
+    return checkShippedOutput(o.stdout, shippedGrammar)
+      ? { code: o.code, stdout: o.stdout }
+      : { code: EXIT_CODES.OUTPUT_GATE_REFUSED, stdout: '' };
+  }
   const lastTag = o.stdout.endsWith('\n') && LAST_TAG_LINE_RE.test(o.stdout.slice(0, -1));
   if (lastTag || checkTraceOutput(o.stdout)) return { code: o.code, stdout: o.stdout };
   return { code: EXIT_CODES.OUTPUT_GATE_REFUSED, stdout: '' };
@@ -1106,13 +1185,16 @@ function settleOutcome(outcome) {
 
 if (require.main === module) {
   let outcome;
+  let shippedGrammar;
   try {
-    outcome = main(process.argv);
+    const args = parseArgs(process.argv);
+    if (args.kind === 'shipped-check') shippedGrammar = args.grammar;
+    outcome = run(args);
   } catch (err) {
     process.stderr.write('release-trace: ' + REASONS.INTERNAL + ' (' + errorLabel(err) + ')\n');
     outcome = { code: EXIT_CODES.GIT_FAILURE, stdout: '' };
   }
-  const settled = settleOutcome(outcome);
+  const settled = settleOutcome(outcome, shippedGrammar);
   process.exitCode = settled.code;
   if (settled.stdout !== '') {
     const writeFailed = () => { process.exitCode = EXIT_CODES.WRITE_FAILED; };
@@ -1138,6 +1220,7 @@ module.exports = Object.freeze({
   TRAILING_CLASS,
   GRAMMARS,
   GRAMMAR_RULES,
+  LINEAR_INTERNAL_ID_RE,
   EXEMPT,
   CLASSES,
   AUTHOR_RE,
