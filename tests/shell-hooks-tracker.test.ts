@@ -243,7 +243,21 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(fs.existsSync(counter) ? fs.readFileSync(counter, 'utf-8') : undefined).toBe(attempts);
   });
 
-  it.each(['agents', 'agents/devflow', 'agents/devflow/setup.md'])(
+  it('emits Setup and spends an attempt through a linked agents folder', () => {
+    const agents = path.join(homeDir, '.claude', 'agents');
+    const outside = path.join(homeDir, 'outside');
+    fs.renameSync(agents, outside);
+    fs.symlinkSync(outside, agents);
+    seedTracker(homeDir, { provider: 'jira', attempts: '2\n' });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect(emittedNothing(stdout)).toBe(false);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('3\n');
+  });
+
+  it.each(['agents/devflow', 'agents/devflow/setup.md'])(
     'does not spend an attempt when %s is a link', entry => {
       const file = path.join(homeDir, '.claude', entry);
       const outside = path.join(homeDir, 'outside');

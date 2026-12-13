@@ -57,7 +57,7 @@ export interface ConvergeTrackerArtifactsResult {
   agent: TrackerAgentState;
   /** `setup.md`, if it was a link, now a real file. What it pointed to was left as it was. */
   replacedLinks: readonly string[];
-  /** `agents` or `agents/devflow` when it is a link or not a folder. */
+  /** `agents/devflow` when it is a link or not a folder. */
   refusedFolders: readonly string[];
 }
 
@@ -140,8 +140,7 @@ export async function convergeTrackerArtifacts(
 
   const target = agentTarget(claudeDir);
   const agentsTarget = path.dirname(target);
-  // Prove both folders before the guard can remove a file or convergence can write one.
-  if (await refuseUnrealFolder(links, path.dirname(agentsTarget))) return finish(false, 'unchanged');
+  // Check the Devflow folder before the guard can remove a file or convergence can write one.
   if (await refuseUnrealFolder(links, agentsTarget)) return finish(false, 'unchanged');
   if (await skipsForUserOwnedType(SETUP_AGENT_NAME, claudeDir, agentsTarget, warn)) return finish(false, 'unchanged');
 

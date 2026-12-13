@@ -106,8 +106,7 @@ export async function restampTrackerAgents(opts: RestampTrackerAgentsOptions): P
   }
 
   // A link at the folder sends every write below it into another place, so the folder is proven first.
-  const agentsRoot = path.join(claudeDir, 'agents');
-  if (await refuseUnrealFolder(links, agentsRoot) || await refuseUnrealFolder(links, path.join(agentsRoot, 'devflow'))) {
+  if (await refuseUnrealFolder(links, path.join(claudeDir, 'agents', 'devflow'))) {
     failed.push(...TRACKER_STAMPED_AGENTS);
     return finish();
   }

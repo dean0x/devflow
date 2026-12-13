@@ -731,8 +731,7 @@ export async function convergePromptVariants(opts: ConvergePromptVariantsOptions
 
   for (const kind of KINDS) {
     // A link at the folder sends every write below it into another place, so the folder is proven first.
-    const folderRefused = (kind === 'agents' && await refuseUnrealFolder(links, path.join(claudeDir, kind))) ||
-      await refuseUnrealFolder(links, path.join(claudeDir, kind, 'devflow'));
+    const folderRefused = await refuseUnrealFolder(links, path.join(claudeDir, kind, 'devflow'));
     if (folderRefused) failed = true;
     const roster = await readRoster(kind, root, manifestHosts, warn);
     // A roster read in part is a failed converge. Past the bound, a host left out may carry a

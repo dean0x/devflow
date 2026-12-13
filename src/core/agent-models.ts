@@ -1040,7 +1040,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
 
   // A link at the folder sends every write below it into another place, so the folder is proven first.
   const folderLinks = newLinkReport();
-  if (await refuseUnrealFolder(folderLinks, path.dirname(opts.installDir)) || await refuseUnrealFolder(folderLinks, opts.installDir)) {
+  if (await refuseUnrealFolder(folderLinks, opts.installDir)) {
     warnLinkReport(folderLinks, warn);
     return { ...emptyReapply(warnings), refusedFolders: folderLinks.refusedFolders };
   }

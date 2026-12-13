@@ -95,21 +95,22 @@ describe('install with a user-owned Setup agent', () => {
     expect(await fs.readFile(outside, 'utf-8')).toBe('Keep this file.\n');
   });
 
-  it.each([false, true])('leaves a linked agents folder alone on install (partial: %s)', async partial => {
+  it.each([false, true])('installs Setup through a linked agents folder (partial: %s)', async partial => {
     const outside = path.join(home, 'outside');
     const target = path.join(outside, 'devflow');
+    const agentsRoot = path.join(claudeDir, 'agents');
     await fs.mkdir(target, { recursive: true });
-    await fs.writeFile(path.join(target, 'tracker.md'), 'User content.\n');
     await fs.mkdir(claudeDir);
-    await fs.symlink(outside, path.join(claudeDir, 'agents'));
+    await fs.symlink(outside, agentsRoot);
 
     await install(partial);
 
-    expect(await fs.readdir(target)).toEqual(['tracker.md']);
-    expect(await fs.readFile(path.join(target, 'tracker.md'), 'utf-8')).toBe('User content.\n');
+    expect(await fs.readdir(target)).toEqual(expect.arrayContaining(['curate.md', 'setup.md']));
+    expect(await fs.readFile(shipped, 'utf-8')).toMatch(/^name: Setup$/m);
+    expect(await fs.readlink(agentsRoot)).toBe(outside);
   });
 
-  it('does not remove a copy through a linked agents folder', async () => {
+  it('removes only the devflow copy when the user owns Setup in a linked agents folder', async () => {
     const outside = path.join(home, 'outside');
     await fs.mkdir(path.join(outside, 'devflow'), { recursive: true });
     const outsideCopy = path.join(outside, 'devflow', 'setup.md');
@@ -121,7 +122,9 @@ describe('install with a user-owned Setup agent', () => {
 
     const result = await convergeTrackerArtifacts({ claudeDir, warn() {} });
 
-    expect(result.refusedFolders).toEqual([agentsRoot]);
-    expect(await fs.readFile(outsideCopy, 'utf-8')).toBe('Keep this file.\n');
+    expect(result.refusedFolders).toEqual([]);
+    expect(await fs.readdir(path.dirname(outsideCopy))).not.toContain('setup.md');
+    expect(await fs.readFile(path.join(outside, 'my-agent.md'), 'utf-8')).toBe(ownSetup);
+    expect(await fs.readlink(agentsRoot)).toBe(outside);
   });
 });

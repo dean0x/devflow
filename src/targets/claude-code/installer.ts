@@ -2614,8 +2614,6 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   const registrySkills = new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]);
   const overlayOwned = overlayOwnedSkillPaths(refsManifest);
   const setupAgentFile = mdFileName(SETUP_AGENT_NAME);
-  // The copy and the retired-file sweep must respect the same parent as Setup.
-  const agentsRootRefused = await refuseUnrealFolder(report, path.dirname(agentsTarget));
 
   // Every root this run would change is checked first, with the same link checks the install uses
   // for its writes, and before the first move or removal. A refused root (a link that stays, or a
@@ -2655,7 +2653,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     //
     // A link at that file is left standing: the converge replaces it with a real file and reports it
     // once it has written, so the install does not claim a replacement the converge may not make.
-    if (!agentsRootRefused && await mayChangeBelow(agentsTarget, report, true)) {
+    if (await mayChangeBelow(agentsTarget, report, true)) {
       prepassTargets.push({ folder: agentsTarget, include: relative => relative !== setupAgentFile });
       wipedFolders.push(agentsTarget);
     }
@@ -2684,7 +2682,6 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     // Only what the registry-diff sweeps below would remove: the unknown .md files of the commands
     // and agents folders. Files of other kinds stay, as they always did on a partial install.
     for (const dir of [commandsTarget, agentsTarget]) {
-      if (dir === agentsTarget && agentsRootRefused) continue;
       if (await mayChangeBelow(dir, report, false)) {
         prepassTargets.push({ folder: dir, include: relative => mdEntryName(relative) !== null });
       }
@@ -2711,7 +2708,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   // folder is skipped by all of them and reported in `refusedFolders`. The rules folder is written
   // only when the selection has a rule, so only then is it proved.
   const commandsRefused = await refuseUnrealFolder(report, commandsTarget);
-  const agentsRefused = agentsRootRefused || await refuseUnrealFolder(report, agentsTarget);
+  const agentsRefused = await refuseUnrealFolder(report, agentsTarget);
   const rulesRefused = rulesMap.size > 0 && await refuseUnrealFolder(report, rulesTarget);
 
   // Sweep stale devflow:* skill dirs — ungated: runs on every install shape,

@@ -247,17 +247,6 @@ describe('a converge refuses a Devflow folder that is a link', () => {
     expect(await fs.readFile(outside, 'utf-8')).toBe(AGENT_WITH_TOOLS('Setup'));
   });
 
-  it.each([promptConverge, reapply, restamp, trackerConverge])('refuses a linked agents parent: %s', async run => {
-    const root = path.dirname(installedAgents());
-    await linkFolder(root, { 'devflow/setup.md': AGENT_WITH_TOOLS('Setup'), 'devflow/code.md': CODE_AGENT });
-    const before = await snapshot(outside);
-
-    const report = await run();
-
-    expect(report.refusedFolders).toContain(root);
-    expect(await snapshot(outside)).toEqual(before);
-  });
-
   it.each(FOLDER_ROWS)('$name: writes nothing through the link and says so', async row => {
     const folder = row.folder();
     await linkFolder(folder, row.seed);
@@ -284,6 +273,21 @@ describe('a converge refuses a Devflow folder that is a link', () => {
     expect(report.refusedFolders).toEqual([]);
     expect(report.replacedLinks).toEqual([]);
     expect(await fs.readFile(path.join(folder, 'stray.txt'), 'utf-8')).toBe(STRAY);
+  });
+});
+
+describe('a converge follows the user\'s linked agents folder', () => {
+  it.each(FOLDER_ROWS.filter(row => row.folder === installedAgents))('$name', async row => {
+    const folder = row.folder();
+    const root = path.dirname(folder);
+    await linkFolder(root, {});
+    await seedFolder(folder, row.seed);
+
+    const report = await row.run();
+
+    expect(report.refusedFolders).toEqual([]);
+    await row.worked(path.join(outside, 'devflow'));
+    expect(await fs.readlink(root)).toBe(outside);
   });
 });
 

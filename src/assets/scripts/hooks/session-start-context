@@ -815,7 +815,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
     # Do not request Setup or spend an attempt if devflow's copy is absent.
     _SC_TRK_CLAUDE="$HOME/.claude"
     case "${CLAUDE_CONFIG_DIR:-}" in /*) _SC_TRK_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
-    if [ -L "$_SC_TRK_CLAUDE/agents" ] || [ -L "$_SC_TRK_CLAUDE/agents/devflow" ] ||
+    if [ -L "$_SC_TRK_CLAUDE/agents/devflow" ] ||
        [ -L "$_SC_TRK_CLAUDE/agents/devflow/setup.md" ] || [ ! -f "$_SC_TRK_CLAUDE/agents/devflow/setup.md" ]; then
       dbg "tracker directive suppressed: devflow Setup agent is absent or linked"
       return 1
