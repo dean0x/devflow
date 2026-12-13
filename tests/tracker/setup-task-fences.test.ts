@@ -38,7 +38,8 @@ function runFence(repo: string, home: string, script: string) {
   return { status: result.status, stdout: result.stdout }
 }
 
-describe.skipIf(process.platform === 'win32')('setup-task Bash fences', () => {
+// The remote-ref case (84 ms alone) has the most timed calls: seven to Git and one to Bash.
+describe.skipIf(process.platform === 'win32')('setup-task Bash fences', { timeout: 8 * SUBPROCESS_TIMEOUT_MS }, () => {
   it('reports only raw prefix and separator counts from remote refs', () => {
     inRepo(({ home, repo }) => {
       for (const ref of ['feat/42_login', 'feat/43_docs', 'feat/TEAM-44_wide', 'fix/2-typo']) {
@@ -54,10 +55,11 @@ describe.skipIf(process.platform === 'win32')('setup-task Bash fences', () => {
 
   it.each([
     { template: 'feat/42_login', description: 'feature/login', branch: /^feat\/42_login$/, resolver: true },
+    { template: '', description: 'feature/login', branch: /^feature\/login$/, resolver: true },
     { template: 'feat/$(printf harmless)', description: 'feature/login', branch: /^feature\/login$/, resolver: true },
     { template: '-feat', description: 'feat/bad\nname', branch: /^task-\d{4}-\d{2}-\d{2}_\d{4}$/, resolver: true },
     { template: '-feat', description: 'origin/other', branch: /^main$/, resolver: false },
-  ])('checks candidates in order and removes both name folders ($branch)', ({ template, description, branch, resolver }) => {
+  ])('checks candidates in order and removes both name folders (template: $template, resolver: $resolver)', ({ template, description, branch, resolver }) => {
     inRepo(({ root, home, repo }) => {
       const scripts = join(home, '.devflow', 'scripts')
       mkdirSync(scripts, { recursive: true })
@@ -71,10 +73,14 @@ describe.skipIf(process.platform === 'win32')('setup-task Bash fences', () => {
         .replaceAll('{description file}', nameFile(description))
       const result = runFence(repo, home, text)
       const refs = realGit(repo, home, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).trim().split('\n')
-      expect(realGit(repo, home, ['branch', '--show-current']).trim()).toMatch(branch)
+      const currentBranch = realGit(repo, home, ['branch', '--show-current']).trim()
+      expect(currentBranch).toMatch(branch)
       expect(refs).toHaveLength(resolver ? 2 : 1)
       expect(readdirSync(root).sort()).toEqual(['home', 'repo'])
-      if (!resolver) expect(result.stdout).toContain('TRACEABILITY: DEGRADED')
+      expect(result).toEqual({
+        status: 0,
+        stdout: resolver ? `DEVFLOW_BRANCH=${currentBranch}\n` : 'TRACEABILITY: DEGRADED (branch not created)\n',
+      })
     })
   })
 })

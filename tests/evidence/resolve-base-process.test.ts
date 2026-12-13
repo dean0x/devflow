@@ -947,7 +947,7 @@ describe.skipIf(!POSIX)('the name on standard input, through the real script', S
     expect(git(w.work, w.home, 'rev-parse', 'refs/remotes/origin/main')).toBe(before)
   })
 
-  it.each(['-feat', 'origin/feat', 'feat/a..b', 'feat/$(printf harmless)', 'feat/x\nextra', 'feat/x\n', 'feat/x.lock'])
+  it.each(['', '-feat', 'origin/feat', 'feat/a..b', 'feat/$(printf harmless)', 'feat/x\nextra', 'feat/x\n', 'feat/x.lock'])
     ('name refuses %j without echoing it', input => {
       expect(runWithFile(shared, ['name', '--name-stdin'], input))
         .toEqual({ stdout: 'NAME=invalid\n', stderr: '', status: 0 })
