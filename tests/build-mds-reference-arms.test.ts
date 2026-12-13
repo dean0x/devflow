@@ -25,6 +25,7 @@ import * as path from 'path';
 import { runMdsBuild, walkFiles } from './helpers.js';
 import {
   COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR,
+  CODE_HOST_OPS,
   GIT_CROSS_CUTTING_DOCS,
   POSTING_OPS,
   PR_HOST_OPS,
@@ -37,6 +38,7 @@ import { containsVariantMarker } from '../src/core/curation-variants.js';
 vi.setConfig({ testTimeout: 120_000 });
 
 const PR_MODULE = 'src/assets/mds/git/_pr.mds';
+const PR_MODULE_OPS = [...PR_HOST_OPS, ...CODE_HOST_OPS];
 const DOCS_MODULE = 'src/assets/mds/git/_references.mds';
 
 const CON = '<!-- compliance:on -->';
@@ -81,7 +83,7 @@ function plain(op: string): string {
 
 /** The sections of the PR module: every registered op, with the named ones overridden. */
 function prSections(overrides: Readonly<Record<string, string>> = {}): ReadonlyArray<readonly [string, string]> {
-  return PR_HOST_OPS.map((op): readonly [string, string] => [op, overrides[op] ?? plain(op)]);
+  return PR_MODULE_OPS.map((op): readonly [string, string] => [op, overrides[op] ?? plain(op)]);
 }
 
 /** The sections of the cross-cutting module: every registered document, with the named ones overridden. */
@@ -162,7 +164,7 @@ describe('a reference module with compliance arms (TP-54)', () => {
     const { fakeRoot, status, combined } = await buildFixture();
     expect(status, combined).toBe(0);
 
-    for (const op of POSTING_OPS.filter(name => (PR_HOST_OPS as readonly string[]).includes(name))) {
+    for (const op of POSTING_OPS.filter(name => (PR_MODULE_OPS as readonly string[]).includes(name))) {
       expect(await readIfPresent(fakeRoot, `${SKILL_REFS_OUTPUT_DIR}/pr/${op}.md`), `pr/${op}.md on`).not.toBeNull();
       expect(await readIfPresent(fakeRoot, `${COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR}/pr/${op}.md`), `pr/${op}.md off`).toBeNull();
     }
@@ -194,7 +196,7 @@ describe('a reference module with compliance arms (TP-54)', () => {
   it('prints the compliance-on file count for a module, not the count with its copies', async () => {
     const { status, combined } = await buildFixture();
     expect(status, combined).toBe(0);
-    expect(combined).toContain(`${PR_MODULE} → ${SKILL_REFS_OUTPUT_DIR}/ (${PR_HOST_OPS.length} file(s))`);
+    expect(combined).toContain(`${PR_MODULE} → ${SKILL_REFS_OUTPUT_DIR}/ (${PR_MODULE_OPS.length} file(s))`);
   });
 
   it('keeps the references it writes on a rebuild and removes a compliance-off file it no longer writes', async () => {

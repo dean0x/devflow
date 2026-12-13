@@ -263,7 +263,7 @@ Load when the resolved tracker provider is `linear` and the operation is `gather
 {{steps.release_evidence_gate_step()}}
 {{steps.release_shipped_section("linear", "Use the team-key form for a confirmed issue. If the confirmed issue has no team key, use its internal-id form only when it matches the anchored internal-id row above.")}}
 <!-- compliance:on -->
-   - In step 5a, apply `## Reference Rendering` through the gate below for team keys. Substitute only the admitted reference, never the title. For an issue without a team key, use its admitted internal id as written.
+   - For team keys, apply the `## Reference Rendering` gate below. Substitute only the admitted key. For an absent or discarded token, render the reference on its own line with the default below. Record the discard under `### Substitutions`, outside `SHIPPED_SECTION`.
 
 {{mcp.reference_rendering_gate()}}
 

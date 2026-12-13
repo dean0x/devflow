@@ -49,9 +49,8 @@ import {
 import { LEGACY_NAMES } from '../../src/core/project-paths.js';
 import {
   COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR,
-  MCP_CONTRACT_MODULE,
   SKILL_REFS_OUTPUT_DIR,
-  VARIANT_MODULES,
+  resolveVariantModules,
   installedReferenceManifest,
 } from '../../src/core/mds-variants.js';
 import { OFF_OUTPUT_DIRS, VARIANT_MANIFEST_REL_PATH } from '../../src/core/curation-variants.js';
@@ -1129,7 +1128,7 @@ const trackedTestSources = (): ScannedFile[] =>
 //                  (variant: the off axes joined in the order curation, compliance, tdd, such as
 //                  curation-off, tdd-off or curation-compliance-tdd-off)
 //   manifest       scripts/build-mds.ts                -> dist/variant-axes.json
-//   references     the module of VARIANT_MODULES / MCP_CONTRACT_MODULE -> dist/skills/git/references/**
+//   references     the active reference module -> dist/skills/git/references/**
 //                  and, as a second output of the same module, dist/compliance-off/skills/git/references/**
 // ---------------------------------------------------------------------------
 
@@ -1167,11 +1166,9 @@ function distSourceOf(distRel: string): string | null {
   const prefix = REFERENCES_PREFIXES.find(candidate => distRel.startsWith(candidate));
   if (prefix !== undefined && distRel.endsWith('.md')) {
     const rel = distRel.slice(prefix.length);
-    for (const module of [...VARIANT_MODULES, MCP_CONTRACT_MODULE]) {
+    for (const module of resolveVariantModules()) {
       const dir = module.subdir === '' ? '' : `${module.subdir}/`;
-      const covers = module.kind === 'fanout'
-        ? rel.startsWith(dir) && !rel.slice(dir.length).includes('/')
-        : (module.ops as readonly string[]).some(op => rel === `${dir}${op}.md`);
+      const covers = module.ops.some(op => rel === `${dir}${op}.md`);
       if (covers) return module.source;
     }
   }
@@ -1412,7 +1409,7 @@ describe('feature-word guard — dist mapping and probes (the same collector as 
     expect(distSourceOf('dist/curation-compliance-tdd-off/commands/implement.md')).toBe('src/assets/commands/implement.mds');
     expect(distSourceOf('dist/variant-axes.json')).toBe('scripts/build-mds.ts');
     expect(distSourceOf('dist/skills/git/references/decision-markers.md')).toBe('src/assets/mds/git/_references.mds');
-    expect(distSourceOf('dist/skills/git/references/pr/create.md')).toBe('src/assets/mds/git/_pr.mds');
+    expect(distSourceOf('dist/skills/git/references/pr/create-release.md')).toBe('src/assets/mds/git/_pr.mds');
     expect(distSourceOf('dist/skills/git/references/tracker/_mcp.md')).toBe('src/assets/mds/tracker/_mcp.mds');
     expect(distSourceOf('dist/core/not-a-real-module.js')).toBeNull();
     expect(distSourceOf('dist/stray.txt')).toBeNull();
@@ -1429,6 +1426,8 @@ describe('feature-word guard — dist mapping and probes (the same collector as 
     expect(distSourceOf(`${OFF_REFERENCES_PREFIX}pr/check-ci-status.md`)).toBe('src/assets/mds/git/_pr.mds');
     expect(distSourceOf(`${OFF_REFERENCES_PREFIX}decision-markers.md`)).toBe('src/assets/mds/git/_references.mds');
     expect(distSourceOf(`${OFF_REFERENCES_PREFIX}tracker/_mcp.md`)).toBe('src/assets/mds/tracker/_mcp.mds');
+    expect(distSourceOf(`${OFF_REFERENCES_PREFIX}tracker/_contract_offgithub.md`)).toBe('src/assets/mds/tracker/_contract_offgithub.mds');
+    expect(distSourceOf(`${OFF_REFERENCES_PREFIX}pr/not-a-real-op.md`)).toBeNull();
   });
 
   it('known-bad probes: a file outside every module, or outside the two reference trees, has no source', () => {

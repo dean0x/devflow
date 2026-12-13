@@ -226,7 +226,7 @@ Load when the resolved tracker provider is `jira` and the operation is `gather-r
 {{steps.release_evidence_gate_step()}}
 {{steps.release_shipped_section("jira", "Use the admitted key.")}}
 <!-- compliance:on -->
-   - In step 5a, apply `## Reference Rendering` through the gate below. Substitute only the admitted key, never the title.
+   - Apply the `## Reference Rendering` gate below. Substitute only the admitted key. For an absent or discarded token, render the key on its own line with the default below. Record the discard under `### Substitutions`, outside `SHIPPED_SECTION`.
 
 {{mcp.reference_rendering_gate()}}
 
