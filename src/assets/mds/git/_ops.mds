@@ -268,17 +268,15 @@ Update tech debt backlog from `{REVIEW_DIR}/resolution-summary.md`:
 @end
 
 @define create_release_contract():
-Create a GitHub release with version tag.
+Create a tagged GitHub release.
 
 <!-- compliance:on -->
 **Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional), `SHIPPED_SECTION` (optional), `SHIPPED_GRAMMAR` (optional), `TRACEABILITY_EXCEPTIONS` (optional)
-
-**Degradation carve-out:** D4's "never abort" does NOT cover steps 1–6's primary effects — a failed tag push or release create is a hard failure: report it and stop. Only the `COMMIT_LIST`/`SHIPPED_SECTION` enrichment degrades per D4 (`TRACEABILITY: DEGRADED ({reason})`, warn, continue).
 <!-- compliance:off -->
 **Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional)
-
-**Degradation carve-out:** D4's "never abort" does NOT cover steps 1–6's primary effects — a failed tag push or release create is a hard failure: report it and stop. Only the `COMMIT_LIST` enrichment degrades per D4 (`TRACEABILITY: DEGRADED ({reason})`, warn, continue).
 <!-- compliance:end -->
+
+**D4:** Warn and continue only for tag convention refusal or notes enrichment failure.
 
 **Output:**
 ```markdown

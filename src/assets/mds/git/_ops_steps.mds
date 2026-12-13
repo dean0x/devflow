@@ -50,7 +50,7 @@ it, so the merged step list is one list in one file:
 @end
 
 @define create_release_steps():
-1a. Validate version format (semver: X.Y.Z) — fail loudly on mismatch
+1a. Stop unless `VERSION` is semver `X.Y.Z`. Before step 3, admit a rendered tag only if it whole-matches `^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`. Then require `git check-ref-format "refs/tags/{tag}"` to pass. If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`. Quote the chosen tag in all calls.
 1b. Conventions: if `.devflow/conventions.md` exists, read the `## Version Names` and `## Version PR Titles` sections. Use the detected tag format when creating the annotated tag in step 3 and when composing the release title in step 5 (defaults when file is absent: tag `v{VERSION}`, title `v{VERSION}`).
 2. Verify clean working directory — fail loudly if dirty
 3. Create annotated tag with changelog content (using the tag format from step 1b) — fail loudly on error
@@ -59,13 +59,11 @@ it, so the merged step list is one list in one file:
    - Start with `CHANGELOG_CONTENT`
    - If `COMMIT_LIST` provided: append a `## Commits` section with the commit list — **first ≤100 entries**; if truncated, add a final `…and {n} more commits` line (D4 degrade if enrichment fails)
 <!-- compliance:on -->
-   - If `SHIPPED_SECTION` is present and not `(none)`, Write it to a new file in a `mktemp -d` folder (`{shipped file}`). Never write it with a shell command. In the D11 shell run `F="{shipped file}"; node "$HOME/.devflow/scripts/release-trace.cjs" shipped-check --file "$F"; SHIP_RC=$?; rm -- "$F"; rmdir -- "${F%/*}"; printf 'exit=%s\n' "$SHIP_RC"`. Add `--grammar github`, `--grammar jira` or `--grammar linear` to the node call only for the matching `SHIPPED_GRAMMAR` literal. When that value is absent, omit the flag. For any other value or a failed Write, omit the section, clean up the file and folder, and report `TRACEABILITY: DEGRADED (shipped issue section unavailable)`. Do not change the D11 trap. Paste only admitted stdout lines, before the final `SHIPPED kept:<n> refused:<n>` line, and only when the script exits 0. Do not paste the status line. If refused is greater than zero, report `TRACEABILITY: DEGRADED (shipped issue line refused)`. On a non-zero exit or missing status, paste nothing and report `TRACEABILITY: DEGRADED (shipped issue section unavailable)`.
-<!-- compliance:end -->
-<!-- compliance:on -->
+   - If `SHIPPED_SECTION` is present and not `(none)`, require `SHIPPED_GRAMMAR` exactly `github`, `jira` or `linear`. If admitted, Write the section to a new file (`{shipped file}`) in a `mktemp -d` folder, never via Bash. Run in a separate Bash call before step 6: `F="{shipped file}"; node "$HOME/.devflow/scripts/release-trace.cjs" shipped-check --file "$F" --grammar {admitted grammar}; SHIP_RC=$?; rm -- "$F"; rmdir -- "${F%/*}"; printf 'exit=%s\n' "$SHIP_RC"`. If Write fails, remove its file and folder. On absent or unlisted grammar, failed Write, non-zero exit or missing status, omit the section and report `TRACEABILITY: DEGRADED (shipped issue section unavailable)`. Otherwise paste only admitted stdout lines before `SHIPPED kept:<n> refused:<n>`, never the status line. If refused is greater than zero, report `TRACEABILITY: DEGRADED (shipped issue line refused)`.
    - If `TRACEABILITY_EXCEPTIONS` provided: append it verbatim, last; the cap below never drops it
 <!-- compliance:end -->
-   - Cap the composed body at 60000 characters; over it, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`; still over ⇒ cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`
-6. Write composed release notes to `$DEVFLOW_NOTES_RAW`; apply the Comment-sink scrub (D11) (using `$DEVFLOW_NOTES_RAW`/`$DEVFLOW_NOTES` in place of the body files) — non-zero exit → fail loudly: release notes with unredacted secrets must not be published. Re-apply step 5's cap, then create GitHub release via `gh release create {tag} --notes-file "$DEVFLOW_NOTES"` — fail loudly on error.
+   - Cap the composed body at 60000 characters. If over, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`. If still over, cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`.
+6. Write notes to `$DEVFLOW_NOTES_RAW`. Apply the Comment-sink scrub (D11) with `$DEVFLOW_NOTES_RAW` and `$DEVFLOW_NOTES`. Stop on scrub failure. Re-apply step 5's cap. Run `gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"`. Stop on error.
 @end
 
 @define shipped_issues_step_0():

@@ -111,14 +111,12 @@ describe('release-trace shipped-check process', { timeout: 2 * SUBPROCESS_TIMEOU
   });
 
   it.skipIf(process.platform === 'win32').each([
-    { label: 'mixed', data: '- #1\nnot a reference\n', output: '- #1\nSHIPPED kept:1 refused:1\nexit=0\n' },
+    { label: 'mixed grammars', data: '- #1\n- DEV-2\n', output: '- #1\nSHIPPED kept:1 refused:1\nexit=0\n' },
     { label: 'over the file limit', data: 'a'.repeat(16_385), output: 'exit=2\n' },
-  ])('the built D11 shell preserves the gate verdict and cleans both sets of files: $label', ({ data, output }) => {
-    const agent = readFileSync(join(ROOT, 'dist/agents/git.md'), 'utf8');
+  ])('the separate shipped-check call preserves its verdict and only cleans its own files: $label', ({ data, output }) => {
     const reference = readFileSync(join(ROOT, 'dist/skills/git/references/pr/create-release.md'), 'utf8');
-    const trap = agent.match(/`(trap '[^`]*' EXIT INT TERM)`/)?.[1];
-    const chain = reference.match(/In the D11 shell run `([^`]+)`/)?.[1];
-    if (!trap || !chain) throw new Error('Missing D11 trap or shipped section command');
+    const chain = reference.match(/Run in a separate Bash call before step 6: `([^`]+)`/)?.[1] ?? '';
+    expect(chain, 'step 5 must run shipped-check outside the D11 call').toContain('shipped-check');
     const scripts = join(dir, '.devflow', 'scripts');
     mkdirSync(scripts, { recursive: true });
     copyFileSync(script, join(scripts, 'release-trace.cjs'));
@@ -130,11 +128,11 @@ describe('release-trace shipped-check process', { timeout: 2 * SUBPROCESS_TIMEOU
     const result = spawnSync('/bin/bash', ['-s'], {
       cwd: dir, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS,
       env: { HOME: dir, PATH: `${join(process.execPath, '..')}:/usr/bin:/bin`, SECTION: section, DEVFLOW_NOTES_RAW: raw },
-      input: `${trap}\n${chain.replace('{shipped file}', '$SECTION')}\n`,
+      input: `${chain.replace('{shipped file}', '$SECTION').replace('{admitted grammar}', 'github')}\n`,
     });
     expect([result.status, result.stdout]).toEqual([0, output]);
     expect(existsSync(folder)).toBe(false);
-    expect(existsSync(raw)).toBe(false);
+    expect(existsSync(raw)).toBe(true);
   });
 
   it('refuses an unreadable file without echoing its path', () => {

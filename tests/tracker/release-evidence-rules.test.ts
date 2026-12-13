@@ -612,8 +612,20 @@ describe('#364/#365: `--limit` on every `gh pr list` in the agent, the reference
   })
 })
 
-function findRawShippedPaste(body: string): boolean {
-  return /(?:append|paste) `SHIPPED_SECTION`/i.test(body)
+const SHIPPED_WRITE_PREFIX = '   - If `SHIPPED_SECTION` is present and not `(none)`, ' +
+  'require `SHIPPED_GRAMMAR` exactly `github`, `jira` or `linear`. If admitted, Write the section'
+
+/** Allow the input declaration and the gated Write for shipped-check, not another use of the raw field. */
+function hasUnapprovedShippedSectionUse(body: string): boolean {
+  return body.split('\n').some(line => {
+    let rest = line
+    if (line.startsWith('**Input:** ')) {
+      rest = line.replace(', `SHIPPED_SECTION` (optional), ', ', ')
+    } else if (line.startsWith(SHIPPED_WRITE_PREFIX)) {
+      rest = line.slice(SHIPPED_WRITE_PREFIX.length)
+    }
+    return /\bSHIPPED_SECTION\b/i.test(rest)
+  })
 }
 
 // TP-20 excludes tracker conventions; the release's repo version naming read stays.
@@ -624,15 +636,39 @@ describe('code-host release notes', () => {
     expect(ref).toContain('`SHIPPED_SECTION` (optional)')
     expect(ref).toContain('shipped-check --file "$F"')
     expect(ref.indexOf('shipped-check --file')).toBeLessThan(ref.indexOf('gh release create'))
-    expect(ref).toContain('Paste only admitted stdout lines')
-    expect(ref).toContain('only when the script exits 0')
-    expect(ref).toContain('On a non-zero exit or missing status, paste nothing')
+    expect(ref).toContain('paste only admitted stdout lines before `SHIPPED kept:<n> refused:<n>`, never the status line')
     expect(ref).toContain('If refused is greater than zero, report `TRACEABILITY: DEGRADED (shipped issue line refused)`')
-    expect(ref).toContain('When that value is absent, omit the flag')
-    expect(ref).toContain('For any other value or a failed Write, omit the section')
-    for (const provider of PROVIDERS) expect(ref).toContain(`\`--grammar ${provider}\``)
-    expect(findRawShippedPaste(ref)).toBe(false)
-    expect(findRawShippedPaste(ref + '\nPaste `SHIPPED_SECTION` verbatim.')).toBe(true)
+    expect(hasUnapprovedShippedSectionUse(ref)).toBe(false)
+  })
+
+  it('requires one named grammar and omits shipped notes if no grammar is admitted', () => {
+    const ref = requireRef('pr/create-release.md')
+    const step = ref.split('\n').find(line => line.startsWith('   - If `SHIPPED_SECTION`')) ?? ''
+    expect(step.startsWith(SHIPPED_WRITE_PREFIX)).toBe(true)
+    expect(step).toContain('shipped-check --file "$F" --grammar {admitted grammar}')
+    expect(step).toContain('On absent or unlisted grammar, failed Write, non-zero exit or missing status, omit the section')
+    expect(step).toContain('`TRACEABILITY: DEGRADED (shipped issue section unavailable)`')
+  })
+
+  it('checks the rendered convention tag before use and reports a refused tag without its value', () => {
+    const ref = requireRef('pr/create-release.md')
+    const gate = ref.split('\n').find(line => line.startsWith('1a. ')) ?? ''
+    expect(gate).toContain('Before step 3, admit a rendered tag only if it whole-matches')
+    expect(gate).toContain('`^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`')
+    expect(gate).toContain('Then require `git check-ref-format "refs/tags/{tag}"` to pass')
+    expect(gate).toContain('If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`')
+    expect(gate).toContain('Quote the chosen tag in all calls.')
+    expect(ref).toContain('gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"')
+  })
+
+  it('flags a raw field use regardless of the verb, but allows the gated reference', () => {
+    const ref = requireRef('pr/create-release.md')
+    expect(hasUnapprovedShippedSectionUse(ref)).toBe(false)
+    expect(hasUnapprovedShippedSectionUse(`${ref}\nPaste \`SHIPPED_SECTION\` verbatim.`)).toBe(true)
+    expect(hasUnapprovedShippedSectionUse(`${ref}\nInclude \`SHIPPED_SECTION\` in the notes.`)).toBe(true)
+    expect(hasUnapprovedShippedSectionUse(ref.replace(
+      SHIPPED_WRITE_PREFIX, `${SHIPPED_WRITE_PREFIX} (include SHIPPED_SECTION in the notes)`,
+    ))).toBe(true)
   })
 
   it('passes the section and grammar to release creation, and the raw list only to tracker operations', () => {
