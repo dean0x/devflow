@@ -2408,11 +2408,9 @@ export function splitFrontmatter(text: string): FrontmatterSplit | null {
 //   use is worse than an honest gap, and it is the single most plausible thing an
 //   author reaches for when a capability probe comes back empty.
 //
-//   AC-3.11 — the branch shape `{type}/{KEY}-{slug}` with the type EXACT-matched
-//   against `## Issue Types`. The always-loaded agent deliberately does not
-//   restate this (the byte budget refuses a second copy, and GAP-37 forbids one),
-//   so each provider's own prepare-task-issue mechanics is the only statement of it and
-//   the only place it can be pinned.
+//   AC-3.11 — the shared `setup-task.md` reference holds the branch template
+//   `{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}`. Each tool-call provider maps the type
+//   by exact match in `## Issue Types` in its `prepare-task-issue` reference.
 //
 //   §14.3 — a discarded `## Reference Rendering` token degrades to the documented
 //   default AND records the discard under `### Substitutions`. Both halves or
