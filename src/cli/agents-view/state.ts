@@ -44,9 +44,10 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
+import { buildModelChoices } from '../../core/model-choices.js';
 import type { ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
-import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -130,10 +131,8 @@ export interface ReduceResult {
 export function buildPickerNameMap(catalog: ExternalModelCatalog): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   if (!catalog.known) return names;
-  for (const rows of catalog.families.values()) {
-    for (const row of rows.values()) {
-      if (!catalog.bareLines.has(row.resolvedId)) names.set(row.resolvedId, row.modelLine);
-    }
+  for (const { targetId, modelLine } of buildModelChoices(catalog)) {
+    if (!catalog.bareLines.has(targetId)) names.set(targetId, modelLine);
   }
   return names;
 }
@@ -174,16 +173,9 @@ function externalChoices(
   catalog: ExternalModelCatalog,
   enabled: ReadonlySet<RoutingProviderId>,
 ): readonly { name: string; provider: RoutingProviderId }[] {
-  if (!catalog.known) return [];
-
-  const choices: { name: string; provider: RoutingProviderId }[] = [];
-  for (const provider of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
-    if (!enabled.has(provider)) continue;
-    for (const row of catalog.families.get(provider)?.values() ?? []) {
-      choices.push({ name: row.modelLine, provider });
-    }
-  }
-  return choices;
+  return buildModelChoices(catalog)
+    .filter(choice => enabled.has(choice.provider))
+    .map(({ provider, modelLine }) => ({ name: modelLine, provider }));
 }
 
 /**

@@ -114,8 +114,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     return runWithConfig(configPath, ...args);
   }
 
-  async function startRelay(port: number): Promise<void> {
-    relay = spawn(process.execPath, [BIN, 'serve'], { cwd: home, env: environment(), stdio: ['ignore', 'ignore', 'ignore'] });
+  async function startRelay(port: number, onLog?: (chunk: Buffer) => void): Promise<void> {
+    relay = spawn(process.execPath, [BIN, 'serve'], {
+      cwd: home, env: environment(), stdio: ['ignore', 'ignore', onLog === undefined ? 'ignore' : 'pipe'],
+    });
+    if (onLog !== undefined) relay.stderr?.on('data', onLog);
     relay.on('error', () => { /* The health check below must still fail. */ });
     await vi.waitFor(async () => {
       expect(relay?.exitCode).toBeNull();
@@ -359,6 +362,41 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await once(upstream.close(), 'close');
     }
   }, 15000);
+
+  it('delivers bare grok to Cursor, refuses the paid family alias, and leaves bare opus on Claude', async () => {
+    const calls = join(home, 'cursor-calls');
+    await installFakeCursor(home, calls);
+    const upstream = createHttpServer((_req, res) => { res.end('fake Claude reply'); });
+    upstream.listen(0, HOST);
+    try {
+      await once(upstream, 'listening');
+      const address = upstream.address();
+      assert(address !== null && typeof address !== 'string');
+      const port = await freeLoopbackPort();
+      await writeFile(configPath, JSON.stringify({
+        port, providers: { cursor: { allowPaidModels: true } }, anthropic: { baseUrl: `http://${HOST}:${address.port}` },
+      }));
+      let log = '';
+      await startRelay(port, chunk => { log = (log + chunk.toString('utf8')).slice(-8192); });
+      for (const [model, status, reply] of [
+        ['grok', 200, 'fake reply'], ['cursor:opus', 400, 'select a specific version or CLI ID'], ['opus', 200, 'fake Claude reply'],
+      ] as const) {
+        const response = await fetch(`http://${HOST}:${port}/v1/messages`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(4000),
+          body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'test' }], output_config: { effort: 'max' } }),
+        });
+        const body = await response.text();
+        expect(response.status, `${model}: ${body}`).toBe(status);
+        expect(body).toContain(reply);
+      }
+      const cliModels = (await readFile(calls, 'utf8')).split('\n').filter(call => call && call !== 'mcp' && call !== 'status');
+      expect(cliModels).toEqual(['grok-4.7-high']);
+      expect(log).toMatch(/unsupported_effort_dropped.*provider=cursor.*effort=max/);
+    } finally {
+      upstream.closeAllConnections();
+      await once(upstream.close(), 'close');
+    }
+  }, 20000);
 
   const paidModel = 'claude-opus-5-5-high'; // A verified, paid-only ID in the pinned relay.
   const paidRefusal = 'set providers.cursor.allowPaidModels to true';

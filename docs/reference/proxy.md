@@ -52,7 +52,9 @@ Each route sends data to its vendor:
 Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
 If a fresh catalog marks the exact Cursor model line as paid-only, `--set` shows a note. Missing billing counts as paid-only.
 The picker uses the family rows that the relay marks as selectable. A saved model can stay on its row.
-Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, the relay refuses paid-only models. Set `allowPaidModels: true` in the Cursor block to allow them. Devflow keeps your value.
+The pinned relay lists `composer` and `grok` as selectable Cursor families. It does not list `cursor:opus` as selectable.
+Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, the relay refuses paid-only models.
+To use a paid model, set `allowPaidModels: true` and select a specific version or CLI ID. Devflow keeps your setting.
 
 ### State and checks
 

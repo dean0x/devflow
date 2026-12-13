@@ -13,6 +13,8 @@ export const ROUTING_PROVIDERS = {
   together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
 } as const;
 
+export const CLAUDE_PROVIDER_LABEL = 'Claude';
+
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 
 export type LimitProviderId = Extract<RoutingProviderId, 'gemini' | 'kimi' | 'cursor'>;

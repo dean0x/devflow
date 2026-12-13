@@ -1,11 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import { buildRoutingTable, MODEL_REGISTRY, resolveModel } from 'subswitch/dist/models.js';
 import { decideRoute } from 'subswitch/dist/router.js';
+import { loadConfig } from 'subswitch/dist/config.js';
+import { buildPickerCatalog } from 'subswitch/dist/models-catalog.js';
 import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
+import { buildModelChoices } from '../src/core/model-choices.js';
+import { parseModelsJson } from '../src/core/model-discovery.js';
 
 const { table } = buildRoutingTable(MODEL_REGISTRY, { codex: {}, kimi: {}, gemini: {}, cursor: {}, together: {} }, { cursorFamilies: true });
 
 describe('pinned relay model routing', () => {
+  it('routes every selectable catalog line to its declared provider', () => {
+    const config = loadConfig({ env: {}, readFile: () => '{}' });
+    if (!config.ok) throw new Error('Cannot load the relay fixture.');
+    const parsed = parseModelsJson(JSON.stringify(buildPickerCatalog(config.value.config)));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const choices = buildModelChoices({ known: true, source: 'live', ...parsed.value });
+    expect(choices.filter(({ provider }) => provider === 'cursor').map(({ modelLine }) => modelLine))
+      .toEqual(['composer', 'grok']);
+    expect(choices).toHaveLength(11);
+    for (const { provider, modelLine } of choices) {
+      expect(decideRoute('POST', '/v1/messages', resolveModel(table, modelLine)))
+        .toMatchObject({ kind: 'provider', provider });
+    }
+  });
+
   it.each([
     ['sol', 'codex'],
     ['codex:sol', 'codex'],
