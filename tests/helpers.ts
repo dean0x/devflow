@@ -1712,7 +1712,7 @@ export const STATUS_LINE_REFERENCE_FILES = [
   'tracker/github/fetch-issues-batch.md',
   'tracker/github/gather-release-evidence.md',
   'tracker/github/manage-debt.md',
-  'tracker/github/setup-task.md',
+  'setup-task.md',
 ] as const
 
 /** A path `STATUS_LINE_REFERENCE_FILES` declares — derived, never re-spelled. */
@@ -2411,7 +2411,7 @@ export function splitFrontmatter(text: string): FrontmatterSplit | null {
 //   AC-3.11 — the branch shape `{type}/{KEY}-{slug}` with the type EXACT-matched
 //   against `## Issue Types`. The always-loaded agent deliberately does not
 //   restate this (the byte budget refuses a second copy, and GAP-37 forbids one),
-//   so each provider's own setup-task mechanics is the only statement of it and
+//   so each provider's own prepare-task-issue mechanics is the only statement of it and
 //   the only place it can be pinned.
 //
 //   §14.3 — a discarded `## Reference Rendering` token degrades to the documented
@@ -2479,7 +2479,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: '`Tracked (pending)` carries the reason when the capability is missing',
     criterion: 'AC-3.3',
-    ops: ['setup-task', 'ensure-traceable-issue'],
+    ops: ['prepare-task-issue', 'ensure-traceable-issue'],
     pattern: () => /`Tracked \(pending\)`/,
     why:
       'the traceability field has to say SOMETHING, and "pending with a reason" is the only ' +
@@ -2487,10 +2487,10 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
       'an issue that exists. Both operations reach this state, so both must name the value',
   },
   {
-    label: 'the branch is still cut and the PR is still opened',
+    label: 'the caller proceeds with the pending status and reason',
     criterion: 'AC-3.3',
-    ops: ['setup-task'],
-    pattern: () => /\*\*The branch is still cut and the PR is still opened\*\*/,
+    ops: ['prepare-task-issue'],
+    pattern: () => /The caller proceeds with `Tracked \(pending\)` and the reason/,
     why:
       'D4\'s whole promise is that a traceability gap never aborts the caller\'s workflow. Without ' +
       'this clause an author reading "the capability is absent ⇒ DEGRADED" has no instruction to ' +
@@ -2499,7 +2499,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'never a GitHub issue as a fallback',
     criterion: 'AC-3.3',
-    ops: ['setup-task'],
+    ops: ['prepare-task-issue'],
     pattern: () => /\*\*NEVER create a GitHub issue as a fallback\*\*/,
     why:
       'the single most plausible improvisation when a tracker capability comes back empty, and the ' +
@@ -2516,19 +2516,10 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
       'operation that actually creates issues never reads',
   },
   {
-    label: 'the branch shape is `{type}/{TOKEN}-{slug}`',
-    criterion: 'AC-3.11',
-    ops: ['setup-task'],
-    pattern: v => new RegExp(`\\{type\\}/\\{${v.refToken}\\}-\\{slug\\}`),
-    why:
-      'the requester\'s own journey. The always-loaded agent does not restate the shape — the byte ' +
-      'budget refuses a second copy and GAP-37 forbids one — so this file is its only statement',
-  },
-  {
     label: 'the type comes from `## Issue Types` by exact match',
     criterion: 'AC-3.11',
-    ops: ['setup-task'],
-    pattern: () => /`## Issue Types` by \*\*exact match\*\*/,
+    ops: ['prepare-task-issue'],
+    pattern: () => /Map the exact match in `## Issue Types` to Issue type, only from the types enumerated/,
     why:
       'an inferred type is a value the tracker never enumerated, so the create call fails at the ' +
       'far end or, worse, succeeds against a type that means something else in that project',
@@ -2590,7 +2581,7 @@ export interface ProviderCorpus {
 /**
  * Named collector: what is wrong with a tool-call provider's site rung (AC-42).
  *
- * The rung is the `- **Site.**` line of a setup-task reference. A team that
+ * The rung is the `- **Site.**` line of a prepare-task-issue reference. A team that
  * commits `tracker.site` in `.devflow/project.json` must get that site ahead of
  * the one the conventions file's `## Project` recorded, so the rung names the
  * settings line's `SITE` FIRST and the conventions section as its fallback.

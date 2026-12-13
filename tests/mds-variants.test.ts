@@ -792,7 +792,7 @@ describe('splitVariantSections', () => {
   });
 
   it('known-bad probe: a repeated marker and a body with no markers are both refused', () => {
-    const duplicated = `${body(TRACKER_GITHUB_OPS)}\n<!-- op: setup-task -->\nsecond copy`;
+    const duplicated = `${body(TRACKER_GITHUB_OPS)}\n<!-- op: prepare-task-issue -->\nsecond copy`;
     expect(errorOf(splitVariantSections(duplicated, entries(TRACKER_GITHUB_OPS))).kind).toBe('duplicate-section');
     expect(errorOf(splitVariantSections('no markers here', entries(TRACKER_GITHUB_OPS))).kind).toBe('no-sections');
   });

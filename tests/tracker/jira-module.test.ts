@@ -1335,8 +1335,8 @@ describe('jira module: the clauses AC-3.3, AC-3.11 and §14.3 fix here', () => {
 });
 
 describe('jira module: the settings SITE outranks the conventions file (AC-42, TP-47)', () => {
-  it('the compiled setup-task rung names the settings line\'s SITE first, then `## Project`', () => {
-    expect(collectSiteRungProblems(readGenerated(jiraRel('setup-task')))).toEqual([]);
+  it('the compiled prepare-task-issue rung names the settings line\'s SITE first, then `## Project`', () => {
+    expect(collectSiteRungProblems(readGenerated(jiraRel('prepare-task-issue')))).toEqual([]);
   });
 
   it('and so does the module source it compiles from', () => {

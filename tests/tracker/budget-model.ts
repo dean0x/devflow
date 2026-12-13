@@ -386,7 +386,7 @@ export const MODEL_CROSS_CUTTING_ASSERTED: readonly string[] = [CONTRACT_REL, OF
  * `learn-conventions.md` is attributed to BOTH `setup-task` and the
  * `learn-conventions` op itself, because both can load it inside one spawn:
  * setup-task step 1b invokes `learn-conventions` when `.devflow/conventions.md`
- * is absent. setup-task is the row that gates — it is a tracker op, so its
+ * is absent. setup-task calls a tracker op, so its
  * one-spawn load (own mechanics + learn-conventions.md) is the [DR-12] worst case
  * §5 anticipated.
  */
@@ -399,7 +399,7 @@ const MODEL_CROSS_CUTTING_REFS: Readonly<Record<string, readonly string[]>> = {
   // github-posting.md. The row is what keeps the two directions honest about the
   // references the op names.
   'resolve-review-threads': ['github-api.md', 'github-posting.md'],
-  'setup-task': ['learn-conventions.md'],
+  'setup-task': ['setup-task.md', 'learn-conventions.md'],
   'learn-conventions': ['learn-conventions.md'],
   'post-review-summary': ['publication-gate.md'],
   'post-resolution-summary': ['publication-gate.md'],
@@ -474,7 +474,7 @@ export type TransitiveRefs = Readonly<Record<string, Readonly<Record<string, rea
  * Only hops whose load no reference literal already prices live here: setup-task's
  * `learn-conventions` and check-merge-readiness's `check-ci-status` are hops too, and
  * both are priced by MODEL_CROSS_CUTTING_REFS because a `references/…` literal — in
- * the agent's setup-task section, in check-merge-readiness's pr/ body — also names
+ * the setup-task reference, in check-merge-readiness's pr/ body — also names
  * the file. A mention is PRICED when the files it would load are inside
  * summedForProvider(provider, op), whichever table put them there.
  *
@@ -484,17 +484,20 @@ export type TransitiveRefs = Readonly<Record<string, Readonly<Record<string, rea
  */
 export const MODEL_TRANSITIVE_REFS: TransitiveRefs = {
   github: {
-    'setup-task': ['ensure-traceable-issue'],
+    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
+    'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
   jira: {
-    'setup-task': ['ensure-traceable-issue'],
+    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
+    'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
   linear: {
-    'setup-task': ['ensure-traceable-issue'],
+    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
+    'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
@@ -573,7 +576,7 @@ export function worstCaseReferenceLoad(): OpMax {
 
 /** The same maximum over the ops the budget does NOT gate on — recorded, never asserted. */
 export function worstCaseNonTrackerLoad(): OpMax {
-  const nonTracker = ALL_OPS.filter(op => !isTrackerOp(op));
+  const nonTracker = ALL_OPS.filter(op => !isTrackerOp(op) && op !== 'setup-task');
   return maxOver(nonTracker, op => loadChars(summedForProvider('github', op)));
 }
 
@@ -709,7 +712,7 @@ export function largestProviderReference(provider: string): OpMax {
 }
 
 export function worstCaseProviderLoad(provider: string): OpMax {
-  return maxOver(TRACKER_OPS, op => loadChars(summedForProvider(provider, op)));
+  return maxOver([...TRACKER_OPS, 'setup-task'], op => loadChars(summedForProvider(provider, op)));
 }
 
 /**
@@ -736,7 +739,7 @@ export function contractTerm(provider: string): number {
  *
  *   the always-preloaded set
  *   + the per-spawn contract term (common, plus both off-GitHub references)
- *   + max over TRACKER ops of chars(summedForProvider(provider, op))
+ *   + max over tracker ops and setup-task of chars(summedForProvider(provider, op))
  *
  * The rows used to add a fourth term, `max_op chars(tracker/{provider}/{op}.md)`, and
  * it double-counted: the largest mechanics file is itself inside some op's one-spawn
@@ -904,9 +907,9 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
       'and the strip it drives are both stated inline, so the pre-flight runs without that file.',
   },
   {
-    file: 'tracker/linear/setup-task.md',
+    file: 'tracker/linear/prepare-task-issue.md',
     target: 'ensure-pr-ready',
-    anchor: '`ensure-pr-ready` renders the PR link line explicitly',
+    anchor: '`ensure-pr-ready` writes the link explicitly',
     why: 'Explains why the server\'s branch auto-link is not relied on: a later operation writes ' +
       'the PR link line in its own spawn, and setup-task runs none of its steps.',
   },

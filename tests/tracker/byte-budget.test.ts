@@ -1670,7 +1670,7 @@ describe('byte budget: body-hop closure (D-BODY-HOP-CLOSURE)', () => {
       const ceiling = provider === 'github' ? BUDGET_LOADED_SET : PRICED_PROVIDERS[provider];
       expect(ceiling, `provider "${provider}" has no loaded-set ceiling`).toBeDefined();
       for (const [op, targets] of Object.entries(MODEL_TRANSITIVE_REFS[provider])) {
-        expect(TRACKER_OPS as readonly string[], `${provider}: ${op} is not a tracker op`).toContain(op);
+        expect([...TRACKER_OPS, 'setup-task'] as readonly string[], `${provider}: ${op} is not a tracker entry`).toContain(op);
         for (const target of targets) {
           expect(ALL_OPS, `${provider}/${op}: hop target ${target} is not an op`).toContain(target);
         }
@@ -1757,21 +1757,20 @@ describe('byte budget: body-hop closure (D-BODY-HOP-CLOSURE)', () => {
     // count, so a chain that loses or gains a file goes red naming it.
     expect(EVIDENCE_RESOLVER.MECHANISM_INPUTS.required.ISSUE_REQUIRED).toBe(true);
     for (const provider of TRACKER_PROVIDER_IDS) {
-      const setupRel = `tracker/${provider}/setup-task.md`;
+      const setupRel = 'setup-task.md';
+      const prepareRel = `tracker/${provider}/prepare-task-issue.md`;
       const closure = LIVE.find(c => c.provider === provider && c.op === 'setup-task')!.closure;
-      // setup-task names ensure-traceable-issue in its contract (the PLAN_ARTIFACT_PATH input) as well
-      // as in step 1c; both are priced by the same transitive row, and the chain under test is the
-      // step's.
-      const hops = closure.hops.filter(m => m.file === setupRel && m.target === 'ensure-traceable-issue');
+      expect(closure.hops.some(m => m.file === setupRel && m.target === 'prepare-task-issue')).toBe(true);
+      const hops = closure.hops.filter(m => m.file === prepareRel && m.target === 'ensure-traceable-issue');
       expect(hops.length, `${provider}: setup-task no longer hops to ensure-traceable-issue`).toBeGreaterThan(0);
-      const setupBody = readReferenceFromDisk(setupRel) ?? '';
+      const setupBody = readReferenceFromDisk(prepareRel) ?? '';
       expect(
         hops.map(hop => stepHeaderOf(setupBody, hop.line) ?? '').filter(header => header.includes('`ISSUE_REQUIRED` is `true`')),
         `${provider}: the hop must sit in the ISSUE_REQUIRED-gated step, or the chain is not the ` +
         'one the required policy drives',
       ).not.toEqual([]);
       expect([...summedForProvider(provider, 'setup-task')].sort()).toEqual(
-        ['learn-conventions.md', `tracker/${provider}/ensure-traceable-issue.md`, setupRel].sort(),
+        ['learn-conventions.md', `tracker/${provider}/ensure-traceable-issue.md`, setupRel, prepareRel].sort(),
       );
     }
   });
@@ -1944,7 +1943,7 @@ describe('byte budget: body-hop closure — seeded-reader probes (in memory, nev
 
   it('P7 — a priced hop whose pointer is gone is reported dead in both halves of direction B', () => {
     const readReference = seededReader({
-      'tracker/jira/setup-task.md': body => body.replaceAll('`ensure-traceable-issue`', 'the issue-creation operation'),
+      'tracker/jira/prepare-task-issue.md': body => body.replaceAll('`ensure-traceable-issue`', 'the issue-creation operation'),
     });
     const closure = nameableFromProvider('jira', 'setup-task', { readReference });
     expect(collectDeadTransitiveRows('jira', 'setup-task', closure)).toEqual(['jira/setup-task → ensure-traceable-issue']);
@@ -1963,7 +1962,7 @@ describe('byte budget: body-hop closure — seeded-reader probes (in memory, nev
     ]);
     const closure = nameableFromProvider('github', 'ensure-pr-ready', { readReference });
     expect(collectUnpricedHops('github', 'ensure-pr-ready', closure))
-      .toContain('github/ensure-pr-ready → tracker/github/setup-task.md');
+      .toContain('github/ensure-pr-ready → setup-task.md');
   });
 
   it('P9 — a project-key pointer in the off-GitHub contract is an unpriced hop', () => {

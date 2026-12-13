@@ -185,6 +185,7 @@ d .claude/skills/devflow:git/references/pr/
 - .claude/skills/devflow:git/references/pr/update-pr-evidence.md
 - .claude/skills/devflow:git/references/pr/validate-branch.md
 - .claude/skills/devflow:git/references/publication-gate.md
+- .claude/skills/devflow:git/references/setup-task.md
 - .claude/skills/devflow:git/references/sources.md
 d .claude/skills/devflow:git/references/tracker/
 - .claude/skills/devflow:git/references/tracker/_contract.md
@@ -198,7 +199,7 @@ d .claude/skills/devflow:git/references/tracker/github/
 - .claude/skills/devflow:git/references/tracker/github/fetch-issues-batch.md
 - .claude/skills/devflow:git/references/tracker/github/gather-release-evidence.md
 - .claude/skills/devflow:git/references/tracker/github/manage-debt.md
-- .claude/skills/devflow:git/references/tracker/github/setup-task.md
+- .claude/skills/devflow:git/references/tracker/github/prepare-task-issue.md
 d .claude/skills/devflow:git/references/tracker/jira/
 - .claude/skills/devflow:git/references/tracker/jira/associate-release.md
 - .claude/skills/devflow:git/references/tracker/jira/backlink-shipped-issues.md
@@ -207,7 +208,7 @@ d .claude/skills/devflow:git/references/tracker/jira/
 - .claude/skills/devflow:git/references/tracker/jira/fetch-issues-batch.md
 - .claude/skills/devflow:git/references/tracker/jira/gather-release-evidence.md
 - .claude/skills/devflow:git/references/tracker/jira/manage-debt.md
-- .claude/skills/devflow:git/references/tracker/jira/setup-task.md
+- .claude/skills/devflow:git/references/tracker/jira/prepare-task-issue.md
 d .claude/skills/devflow:git/references/tracker/linear/
 - .claude/skills/devflow:git/references/tracker/linear/associate-release.md
 - .claude/skills/devflow:git/references/tracker/linear/backlink-shipped-issues.md
@@ -216,7 +217,7 @@ d .claude/skills/devflow:git/references/tracker/linear/
 - .claude/skills/devflow:git/references/tracker/linear/fetch-issues-batch.md
 - .claude/skills/devflow:git/references/tracker/linear/gather-release-evidence.md
 - .claude/skills/devflow:git/references/tracker/linear/manage-debt.md
-- .claude/skills/devflow:git/references/tracker/linear/setup-task.md
+- .claude/skills/devflow:git/references/tracker/linear/prepare-task-issue.md
 - .claude/skills/devflow:git/references/trust-rule.md
 - .claude/skills/devflow:git/references/violations.md
 d .claude/skills/devflow:patterns/

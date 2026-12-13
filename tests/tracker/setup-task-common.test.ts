@@ -1,28 +1,4 @@
-/**
- * setup-task's provider-independent steps, the gates each step states for itself,
- * and the acceptance-criteria recipe (#359).
- *
- * PARITY. Jira and Linear setup-task said "unchanged from this operation's
- * provider-independent steps", but those steps existed only in the GitHub module —
- * so off the GitHub path conventions were never learned, the metacharacter guard
- * never ran, and the conventions-driven PR retitle silently no-opped. The two steps
- * are now `_common.mds` defines expanded into all three references, and this file
- * holds them byte-identical in the BUILT output.
- *
- * GATES IN THE STEP TEXT (#362). Step 1b's conventions read and step 1c's
- * issue-first creation each state their own gate on the step's first line —
- * `APPLY_CONVENTIONS` and `ISSUE_REQUIRED` — in every provider's reference. This
- * reverses the doctrine this file used to enforce, that the agent's
- * `1b/1c are compliance-gated.` sentence was the one authority: that sentence sat in
- * a different file from the steps, and an agent reading the step alone learned and
- * committed `.devflow/conventions.md` with the gate off. The explicit-`ISSUE_INPUT`
- * pre-flight stays an ungated step 1, so a ticket a caller names is still linked
- * whatever the gate says.
- *
- * AC RECIPE. The GitHub fetch-issue recipe was case-sensitive, matched checkboxes
- * only and piped an `echo`. The shipped line is extracted from the built reference
- * and EXECUTED over the shapes an issue body actually takes.
- */
+/** The shared setup contract, per-provider issue facts and the shipped criteria recipe. */
 
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
@@ -31,6 +7,7 @@ import * as path from 'path'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
 import { resolveAgentSource } from '../helpers.js'
+import { operationReferenceRel, TRACKER_OPS } from '../../src/core/mds-variants.js'
 
 const REFS_DIR = compiledSkillRefsDir()
 const ROOT = path.resolve(import.meta.dirname, '../..')
@@ -44,64 +21,6 @@ function requireRef(rel: string): string {
     throw new Error(`${rel} is absent — run \`npm run build\` first (this guard reads built artifacts)`)
   }
 }
-
-/**
- * Named collector: the shared setup-task steps in one built reference — step 1b with
- * its indented bullets, and step 2's line. Null for a step that is absent.
- */
-export function collectCommonSetupSteps(text: string): { conventions: string | null; detection: string | null } {
-  const lines = text.split('\n')
-  const at = lines.findIndex(l => l.startsWith('1b. **Branch convention:**'))
-  let conventions: string | null = null
-  if (at !== -1) {
-    let end = at + 1
-    while (end < lines.length && /^ {3}- /.test(lines[end])) end++
-    conventions = lines.slice(at, end).join('\n')
-  }
-  const detection = lines.find(l => l.startsWith('2. **Detect the convention**')) ?? null
-  return { conventions, detection }
-}
-
-describe('setup-task: the provider-independent steps are one text in every provider', () => {
-  const steps = PROVIDERS.map(p => ({ provider: p, ...collectCommonSetupSteps(requireRef(`tracker/${p}/setup-task.md`)) }))
-
-  it('every provider reference carries both steps', () => {
-    for (const s of steps) {
-      expect(s.conventions, `${s.provider}: step 1b (conventions + metacharacter guard) is missing`).not.toBeNull()
-      expect(s.detection, `${s.provider}: step 2 (branch convention detection) is missing`).not.toBeNull()
-    }
-  })
-
-  it('byte-identically', () => {
-    expect(new Set(steps.map(s => s.conventions)).size, 'step 1b must be one author\'s bytes').toBe(1)
-    expect(new Set(steps.map(s => s.detection)).size, 'step 2 must be one author\'s bytes').toBe(1)
-  })
-
-  it('the guarded step learns conventions, guards `#`, and binds the checkout variable', () => {
-    const conventions = steps[0].conventions!
-    expect(conventions).toContain('`learn-conventions`')
-    expect(conventions).toContain('**Metacharacter guard:**')
-    expect(conventions, '`#` opens a shell comment and must be in the guarded set').toContain('< > # ``')
-    expect(conventions).toContain('`DEVFLOW_BRANCH="..."`')
-  })
-
-  it('the provider sources expand the shared defines instead of spelling them', () => {
-    for (const p of PROVIDERS) {
-      const source = readFileSync(path.join(ROOT, 'src', 'assets', 'mds', 'tracker', `_${p}.mds`), 'utf-8')
-      expect(source, `_${p}.mds must expand the shared step`).toContain('{common.conventions_step()}')
-      expect(source, `_${p}.mds must expand the shared step`).toContain('{common.branch_detection_step()}')
-      expect(source, `_${p}.mds spells the guard itself — a second author`).not.toContain('**Metacharacter guard:**')
-    }
-  })
-
-  it('known-bad probe: a diverged copy and a missing step are both reported', () => {
-    const real = requireRef('tracker/jira/setup-task.md')
-    const diverged = collectCommonSetupSteps(real.replace('< > # ``', '< > ``'))
-    expect(diverged.conventions, 'the seed must still be found').not.toBeNull()
-    expect(diverged.conventions).not.toBe(steps[0].conventions)
-    expect(collectCommonSetupSteps('### Process\n3. Derive.\n')).toEqual({ conventions: null, detection: null })
-  })
-})
 
 /** The canonical gate phrase for each mechanism input — one spelling, so guards can collect it. */
 const APPLY_CONVENTIONS_GATE = 'only when `APPLY_CONVENTIONS` is `true`'
@@ -181,19 +100,42 @@ const UNGATED_825077E = {
     "(and `PLAN_ARTIFACT_PATH` if provided) and capture the returned key for step 3's `{type}/{KEY}-{slug}`.",
 } as const
 
-describe('setup-task: each gated step states its own gate, in every provider (#362)', () => {
+describe('setup-task loads provider facts in the same spawn', () => {
+  it('runs prepare-task-issue from the shared reference', () => {
+    expect(TRACKER_OPS).toContain('prepare-task-issue')
+    expect(operationReferenceRel('setup-task', 'jira')).toBe('setup-task.md')
+    const setup = requireRef('setup-task.md')
+    expect(setup).toMatch(/run `prepare-task-issue` in this spawn/i)
+    expect(setup).toContain('proceed without issue facts')
+    expect(setup).toContain('{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}')
+  })
+
+  it.each(PROVIDERS)('%s returns the facts and no branch token', provider => {
+    const ref = requireRef(`tracker/${provider}/prepare-task-issue.md`)
+    const output = ref.match(/\*\*Output:\*\*\n```markdown\n([\s\S]+?)\n```/)?.[1] ?? ''
+    for (const field of ['Issue ID', 'PR link line', 'Issue type', 'Issue slug']) {
+      expect(output).toContain(`- **${field}**:`)
+    }
+    expect(output).toContain('<untrusted-issue-body>')
+    expect(output).not.toMatch(/branch (?:name|token)/i)
+    expect(ref).not.toContain('.devflow/conventions.md')
+  })
+})
+
+describe('each setup step states its own gate (#362)', () => {
   const refs: SetupRef[] = PROVIDERS.map(p => ({
-    name: `tracker/${p}/setup-task.md`,
-    content: requireRef(`tracker/${p}/setup-task.md`),
+    name: `tracker/${p}/prepare-task-issue.md`,
+    content: requireRef(`tracker/${p}/prepare-task-issue.md`),
   }))
 
   it('the corpus is the three built setup-task references', () => {
-    expect(refs.map(r => r.name)).toEqual(PROVIDERS.map(p => `tracker/${p}/setup-task.md`))
+    expect(refs.map(r => r.name)).toEqual(PROVIDERS.map(p => `tracker/${p}/prepare-task-issue.md`))
     for (const r of refs) expect(r.content.length, `${r.name} is empty`).toBeGreaterThan(500)
   })
 
   it('step 1b states the APPLY_CONVENTIONS gate before it reads or learns conventions', () => {
-    expect(collectUngatedConventionsSteps(refs)).toEqual([])
+    const name = 'setup-task.md'
+    expect(collectUngatedConventionsSteps([{ name, content: requireRef(name) }])).toEqual([])
   })
 
   it('step 1c states the ISSUE_REQUIRED gate before it reaches ensure-traceable-issue', () => {
@@ -208,7 +150,7 @@ describe('setup-task: each gated step states its own gate, in every provider (#3
 
   it('the explicit ISSUE_INPUT pre-flight is an ungated step 1 on every provider', () => {
     for (const p of PROVIDERS) {
-      expect(requireRef(`tracker/${p}/setup-task.md`), `${p}: the pre-flight must not sit inside gated 1c`)
+      expect(requireRef(`tracker/${p}/prepare-task-issue.md`), `${p}: the pre-flight must not sit inside gated 1c`)
         .toMatch(/^1\. \*\*`ISSUE_INPUT` pre-flight\*\*/m)
     }
   })

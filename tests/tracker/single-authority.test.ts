@@ -192,6 +192,11 @@ interface SharedLiteral {
 
 export const SHARED_LITERAL_REGISTRY: readonly SharedLiteral[] = [
   {
+    owner: 'setup-task.md',
+    sentence: 'With the gate off, do not read, learn or commit the file.',
+    justification: 'The one branch setup reference owns the conventions gate for all providers.',
+  },
+  {
     owner: 'publication-gate.md',
     sentence:
       'Applies to **`post-review-summary` and `post-resolution-summary` only.** No other op probes repo visibility.',
@@ -1118,15 +1123,6 @@ interface NeutralStep {
 }
 
 export const NEUTRAL_STEPS: readonly NeutralStep[] = [
-  { define: 'base_branch_step', op: 'setup-task', conditions: [] },
-  {
-    define: 'branch_create_steps',
-    op: 'setup-task',
-    conditions: [
-      'only when step 1b invoked `learn-conventions` AND it reported `**Status**: WRITTEN`',
-      'skip committing and report `CONVENTIONS_COMMIT: skipped (no branch)`',
-    ],
-  },
   { define: 'fetch_issue_neutralise', op: 'fetch-issue', conditions: [] },
   { define: 'batch_extract_steps', op: 'fetch-issues-batch', conditions: [] },
   { define: 'release_evidence_tag_step', op: 'gather-release-evidence', conditions: ['If no tags exist, use the initial commit'] },
@@ -1250,11 +1246,11 @@ describe('D-NEUTRAL-STEP-MOVE: moved step text is authored once and identical in
   });
 
   it('known-bad probe: stripping a condition from one provider\'s copy is reported', () => {
-    const step = NEUTRAL_STEPS.find(s => s.define === 'branch_create_steps')!;
+    const step = NEUTRAL_STEPS.find(s => s.define === 'release_evidence_gate_step')!;
     const refs = referencesFor(step.op);
     const stripped = new Map(refs).set(
       'linear',
-      refs.get('linear')!.replace('only when step 1b invoked `learn-conventions` AND it reported `**Status**: WRITTEN`', 'always'),
+      refs.get('linear')!.replace(step.conditions[0], 'always'),
     );
     expect(stripped.get('linear')).not.toBe(refs.get('linear'));
     expect(collectDroppedConditions(step, stripped)).toEqual([

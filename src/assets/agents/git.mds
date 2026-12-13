@@ -52,6 +52,7 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 | `ensure-pr-ready` | `references/pr/ensure-pr-ready.md` |
 | `create-release` | `references/pr/create-release.md` |
 | `learn-conventions` | `references/learn-conventions.md` |
+| `setup-task` | `references/setup-task.md` |
 | every other operation in `## Operations` | the tracker reference, per **Tracker mechanics** |
 
 - **Tracker mechanics:** read `references/tracker/_contract.md` once and run its settings line. Follow its stop rules before provider selection. For a resolved non-`github` provider, read `references/tracker/_contract_offgithub.md` and `references/tracker/_mcp.md` once each. Follow their stop rules before any tracker call. Then read `references/tracker/{provider}/{op}.md` from the selected row.
@@ -65,6 +66,7 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 | `ensure-pr-ready` | Commit, push, open the PR |
 | `validate-branch` | Check branch state for /resolve |
 | `setup-task` | Create the branch; optionally fetch or create the issue |
+| `prepare-task-issue` | Return issue facts for branch setup |
 | `fetch-issue` | Fetch one tracker issue |
 | `fetch-issues-batch` | Fetch several tracker issues |
 <!-- compliance:on -->

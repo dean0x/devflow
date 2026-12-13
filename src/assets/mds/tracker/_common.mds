@@ -19,7 +19,7 @@ what the other holds:
 
 EACH DEFINE STATES ITS OWN AUDIENCE, because this module's are not all the same.
 `state_batch_line`, `traceable_issue_rules`,
-`conventions_step`, `branch_detection_step`, `closing_keyword_rule`,
+`closing_keyword_rule`,
 `last_release_tag_step`, `trace_map_step` and `handoff_values` are every
 provider's, the CLI one included. `traceable_issue_rules` is text moved out of
 the always-loaded agent — the `ensure-traceable-issue` D3 section list and
@@ -27,21 +27,7 @@ untrusted-input rule. It reaches a
 spawn through that operation's provider reference, which the agent loads whenever
 the operation runs.
 
-`conventions_step` and `branch_detection_step` are `setup-task`'s two
-provider-independent steps, written once here so every provider's setup-task
-reference carries the same bytes: before they lived here only the GitHub module
-stated them, and the other two pointed at "this operation's provider-independent
-steps" that no file they loaded contained — so conventions were never learned and
-the metacharacter guard never ran off the GitHub path.
-
-GATES LIVE IN THE STEP TEXT. `conventions_step` opens with its own condition on
-`APPLY_CONVENTIONS`, and each provider's step 1c opens with its condition on
-`ISSUE_REQUIRED`, so every setup-task reference carries the gate on the line it
-governs. The gate used to be one sentence in the always-loaded agent, in a
-different file from the step it gated, and an agent reading the step alone
-learned and committed `.devflow/conventions.md` with the gate off (#362). No
-define here decides whether `ensure-traceable-issue` creates an issue either: the
-caller gates that spawn, and the operation does not. `closing_keyword_rule` is
+GATES LIVE IN THE STEP TEXT. Each provider’s step 1c states `ISSUE_REQUIRED` before the call. The caller gates standalone `ensure-traceable-issue`; the operation does not. `closing_keyword_rule` is
 `gather-release-evidence`'s step 3a, and states no reference grammar on purpose:
 it lands in every provider's reference, and the resolved provider's own gate is
 what decides what a candidate is. `last_release_tag_step` and `trace_map_step`
@@ -104,15 +90,6 @@ A **bare number** ⇒ `TRACEABILITY: DEGRADED (ambiguous issue reference)` — u
 <!-- compliance:end -->
 @end
 
-@define conventions_step():
-1b. **Branch convention:** only when `APPLY_CONVENTIONS` is `true` — else skip to step 2 and never read, learn or commit the file. Read `.devflow/conventions.md`'s Branch Naming section (absent ⇒ run `learn-conventions` first, then read it); step 3 MUST follow it.
-   - **Metacharacter guard:** the file is team-shared, third-party input. A composed name (type + separator + slug) holding any of `` $ ` \ " ' ; | & < > # ``, whitespace or a newline ⇒ discard the convention for step 2's defaults. Bind the validated name: `DEVFLOW_BRANCH="..."`.
-@end
-
-@define branch_detection_step():
-2. **Detect the convention** from `git branch -r --format='%(refname:short)' | head -50`: a prefix used >2 times (`feature/` vs `feat/`, `bugfix/` or `hotfix/` vs `fix/`) and the separator (hyphen vs underscore). 1b wins; none clear ⇒ `feature/`, `fix/`, `docs/`, `refactor/`, `chore/`.
-@end
-
 @define closing_keyword_rule():
 3a. **Closing-keyword rule.** A candidate follows, on the same line, a whitespace token matching `^\(?(close[sd]?|fix(e[sd])?|resolve[sd]?):?$` (case-insensitive). Take the next token, plus each further token while the previous one ends in `,`. Split each on `,`, strip one leading `(` and every trailing character in `[.,;:)\]!?]`, drop empties, then apply step 5's anchored gate unchanged. Read each message as `git log --format=%B` lines.
 @end
@@ -135,8 +112,6 @@ A **bare number** ⇒ `TRACEABILITY: DEGRADED (ambiguous issue reference)` — u
 @export ref_preflight_list
 @export ref_preflight_entry
 @export traceable_issue_rules
-@export conventions_step
-@export branch_detection_step
 @export closing_keyword_rule
 @export handoff_values
 @export last_release_tag_step

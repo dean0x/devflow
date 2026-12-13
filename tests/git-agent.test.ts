@@ -872,7 +872,7 @@ function rateLimitSleepCorpus(): CorpusEntry[] {
 }
 
 /** A provider's generated setup-task reference, wherever the build root is. */
-const PROVIDER_SETUP_TASK_PATH = /[\\/]tracker[\\/][a-z]+[\\/]setup-task\.md$/;
+const SETUP_TASK_PATH = /[\/]references[\/]setup-task\.md$/;
 
 /**
  * Collect conventions-commit placement violations from a corpus.
@@ -945,15 +945,15 @@ function collectConventionsCommitPlacementViolations(
   // The steps themselves moved into each provider's setup-task reference. Mode 'union' over the
   // sink corpus, one provider reference at a time: the sections are read through the same
   // extractor, but each is checked alone so a provider that lost the step is named.
-  const providerSetupRefs = sinkCorpus.filter(entry => PROVIDER_SETUP_TASK_PATH.test(entry.path));
+  const providerSetupRefs = sinkCorpus.filter(entry => SETUP_TASK_PATH.test(entry.path));
   if (providerSetupRefs.length === 0) {
     violations.push(
-      'setup-task: no provider reference declares the operation in the corpus — the conventions commit ' +
+      'setup-task: no shared reference declares the operation in the corpus — the conventions commit ' +
       'steps moved out of git.md and cannot be verified from git.md alone',
     );
   }
   for (const ref of providerSetupRefs) {
-    const label = `setup-task (${path.basename(path.dirname(ref.path))})`;
+    const label = 'setup-task.md';
     const section = getSection([ref], 'setup-task', 'union');
     if (section === null) continue;
     if (!section.includes('commit --only -m "docs(devflow): record project conventions" -- .devflow/conventions.md')) {
@@ -2968,7 +2968,7 @@ describe('git agent — static content guards', () => {
     // Predicate: <untrusted-issue-body> ONLY.
     // Named set: ensures an unrelated op cannot satisfy the floor by accident.
     // Non-vacuity: on main's git.md, 0 ops have <untrusted-issue-body> → the floor-3 assertion below FAILS.
-    const EXPECTED_ISSUE_BODY_OPS = ['setup-task', 'fetch-issue', 'fetch-issues-batch'];
+    const EXPECTED_ISSUE_BODY_OPS = ['setup-task', 'prepare-task-issue', 'fetch-issue', 'fetch-issues-batch'];
     const opsWithUntrustedIssueBody = opNames.filter(
       op => opSection(op).includes('<untrusted-issue-body>'),
     );
@@ -3181,17 +3181,14 @@ describe('git agent — static content guards', () => {
     ).toEqual([]);
   });
 
-  it('conventions-commit placement: the steps are in every provider reference and not in git.md (union is load-bearing)', () => {
-    const providerRefs = cachedSinkCorpus().filter(entry => PROVIDER_SETUP_TASK_PATH.test(entry.path));
-    expect(
-      providerRefs.map(entry => path.basename(path.dirname(entry.path))).sort(),
-      'one setup-task reference per registered tracker provider',
-    ).toEqual(['github', 'jira', 'linear']);
+  it('conventions-commit placement: the steps are in the shared reference and not in git.md (union is load-bearing)', () => {
+    const providerRefs = cachedSinkCorpus().filter(entry => SETUP_TASK_PATH.test(entry.path));
+    expect(providerRefs.map(entry => path.basename(entry.path))).toEqual(['setup-task.md']);
     // Known-bad: with the provider references taken out of the corpus the same collector reports
     // the steps as unverifiable — if this ever passes, the 4b steps came back to the agent body.
     expect(content, 'git.md holds no step 4b').not.toMatch(/^\s*4b\./m);
     const withoutProviderSetupRefs = cachedSinkCorpus().filter(
-      entry => !PROVIDER_SETUP_TASK_PATH.test(entry.path),
+      entry => !SETUP_TASK_PATH.test(entry.path),
     );
     expect(
       collectConventionsCommitPlacementViolations(soleCorpus, withoutProviderSetupRefs)
@@ -3226,7 +3223,7 @@ describe('git agent — static content guards', () => {
       const step4bStart = entryContent.indexOf('\n4b. ');
       const step5Start = entryContent.indexOf('\n5. Return setup summary', step4bStart);
       if (step4bStart === -1 || step5Start === -1) {
-        throw new Error('probe: could not locate 4b./5. boundaries in the github setup-task reference for mutation');
+        throw new Error('probe: could not locate 4b./5. boundaries in the shared setup-task reference for mutation');
       }
       return entryContent.slice(0, step4bStart) + entryContent.slice(step5Start);
     };
@@ -3234,7 +3231,7 @@ describe('git agent — static content guards', () => {
       if (path.basename(entry.path) === 'learn-conventions.md') {
         return { path: entry.path, content: mutateLearnConventions(entry.content) };
       }
-      if (PROVIDER_SETUP_TASK_PATH.test(entry.path) && path.basename(path.dirname(entry.path)) === 'github') {
+      if (SETUP_TASK_PATH.test(entry.path)) {
         return { path: entry.path, content: deleteStep4b(entry.content) };
       }
       return entry;
@@ -3248,13 +3245,9 @@ describe('git agent — static content guards', () => {
       `probe must detect >= 2 violations on the known-bad corpus; got: ${JSON.stringify(violations)}`,
     ).toBeGreaterThan(1);
     expect(
-      violations.filter(v => v.startsWith('setup-task (github):')).length,
-      `probe must name the mutated provider's setup-task reference; got: ${JSON.stringify(violations)}`,
+      violations.filter(v => v.startsWith('setup-task.md:')).length,
+      `probe must name the shared setup-task reference; got: ${JSON.stringify(violations)}`,
     ).toBeGreaterThan(0);
-    expect(
-      violations.some(v => v.startsWith('setup-task (jira):') || v.startsWith('setup-task (linear):')),
-      `the unmutated providers must stay silent; got: ${JSON.stringify(violations)}`,
-    ).toBe(false);
     expect(
       violations.some(v => v.startsWith('learn-conventions:')),
       `probe must name 'learn-conventions' in at least one violation; got: ${JSON.stringify(violations)}`,
@@ -3280,6 +3273,7 @@ export const GIT_OPERATION_ROSTER: readonly string[] = [
   'ensure-pr-ready',
   'validate-branch',
   'setup-task',
+  'prepare-task-issue',
   'fetch-issue',
   'fetch-issues-batch',
   'post-review-summary',
@@ -3336,7 +3330,8 @@ describe('git agent: the operation roster is unchanged (registry Guard 6)', () =
   });
 
   it('the roster check is non-vacuous, and the collector sees a seeded change', () => {
-    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(19);
+    // Moves from 19 to 20: setup-task delegates issue facts to prepare-task-issue.
+    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(20);
     const seeded = '## Operations\n\n| Operation | Purpose |\n|---|---|\n| `setup-task` | a |\n| `renamed-op` | b |\n\n## Output\n\n| `later-op` | c |\n';
     expect(collectOperationNames(seeded)).toEqual(['setup-task', 'renamed-op']);
   });
@@ -3517,6 +3512,7 @@ const COMPLIANCE_OFF_ABSENT_LITERALS: ReadonlyArray<{ readonly op: string; reado
   },
   { op: 'create-release', literals: ['TRACEABILITY_EXCEPTIONS', 'SHIPPED_SECTION', 'SHIPPED_GRAMMAR', 'shipped-check'] },
   { op: 'setup-task', literals: ['PLAN_ARTIFACT_PATH'] },
+  { op: 'prepare-task-issue', literals: ['PLAN_ARTIFACT_PATH'] },
   { op: 'ensure-traceable-issue', literals: ['PLAN_ARTIFACT_PATH', '## Implementation Plan', 'artifact', 'collapsed'] },
 ];
 
@@ -4462,9 +4458,9 @@ describe('git agent: PR ops use a fresh base for branch diffs (#495)', () => {
     expect(subStep(numberedStep(ensureSection(), '5'), '5a')).toContain('--json isCrossRepository --jq .isCrossRepository');
   });
 
-  it('the remote-I/O sweep counts the resolver: both ops that run it name its script', () => {
+  it('the resolver sweep counts both base operations and the name-only check', () => {
     const naming = GIT_OPERATION_ROSTER.filter(op => extractOpSection(operationReferencesCorpus(), op, 'sole').includes('resolve-base.cjs'));
-    expect(naming).toEqual(['ensure-pr-ready', 'validate-branch']);
+    expect(naming).toEqual(['ensure-pr-ready', 'validate-branch', 'setup-task']);
   });
 
   it.each(ENSURE_FILE_PARTS)('known-bad probe: dropping the text of step %s that says "%s" from ensure-pr-ready is reported', (label, what, text) => {

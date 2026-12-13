@@ -420,7 +420,7 @@ export function resolveOutputDir(
  * expandVariants refuses a pair list below MIN_VARIANT_PAIRS.
  */
 export const TRACKER_OPS = [
-  'setup-task',
+  'prepare-task-issue',
   'fetch-issue',
   'fetch-issues-batch',
   'manage-debt',
@@ -618,6 +618,7 @@ export interface VariantModule {
 export const GIT_CROSS_CUTTING_DOCS = [
   'decision-markers',
   'learn-conventions',
+  'setup-task',
   'publication-gate',
   'trust-rule',
 ] as const;
@@ -635,12 +636,10 @@ export const COMPLIANCE_OFF_OMITTED_DOCS =
  * The Git operations whose one operation reference is a cross-cutting document
  * rather than a per-op file in `pr/` or `tracker/{provider}/` (D-OP-ONE-REF).
  *
- * `learn-conventions` is the only one: it has no PR-host half and no provider half,
- * so its reference is the named document {@link GIT_CROSS_CUTTING_DOCS} already emits
- * at the references root. Its contract is compiled into that document like every
- * other operation's (D-OP-CONTRACT-ONCE).
+ * These operations start from a named document at the references root.
+ * setup-task delegates its tracker work to prepare-task-issue in the same spawn.
  */
-export const DOC_BACKED_OPS = ['learn-conventions'] as const satisfies readonly (typeof GIT_CROSS_CUTTING_DOCS)[number][];
+export const DOC_BACKED_OPS = ['learn-conventions', 'setup-task'] as const satisfies readonly (typeof GIT_CROSS_CUTTING_DOCS)[number][];
 
 /**
  * Every operation the Git agent routes, derived from the rosters that emit its

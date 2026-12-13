@@ -686,7 +686,7 @@ describe('generated references: every reference is reachable from the agent (AC-
 
   it('known-bad probe: an emitted file outside the registry is reported as unreachable', () => {
     const reachable = new Set(reachablePaths(LOAD_INSTRUCTION_TEMPLATE, 'github', TRACKER_GITHUB_OPS));
-    const emitted = ['tracker/github/setup-task.md', 'tracker/github/smuggled.md'];
+    const emitted = ['tracker/github/prepare-task-issue.md', 'tracker/github/smuggled.md'];
     expect(emitted.filter(rel => !reachable.has(rel))).toEqual(['tracker/github/smuggled.md']);
   });
 
