@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
-import { unlink } from 'node:fs/promises';
+import { accessSync, constants, lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { compareRelayVersions, peekDoctorMarker } from './doctor-json.js';
@@ -14,8 +13,10 @@ import { parseRelayPid, proveOwnedRelay, realResolveListeningPid, RELAY_PID_POLI
 
 export const RELAY_UPGRADE_FILE = 'proxy-relay-upgrade.json';
 export const RELAY_UPGRADE_DEADLINE_MS = 4_000;
-/** @D-RELAY-SKEW-RESTART A reservation covers the relay's documented 35 s wait plus Devflow's verification deadline. */
-export const RELAY_UPGRADE_RESERVATION_AGE_MS = 35_000 + RELAY_UPGRADE_DEADLINE_MS;
+// Allow for a cold Node start and the relay's two identify checks before its wait.
+const RESTART_START_MARGIN_MS = 12_000;
+/** @D-RELAY-SKEW-RESTART Cover CLI startup, the documented 35 s wait and Devflow's verification. */
+export const RELAY_UPGRADE_RESERVATION_AGE_MS = RESTART_START_MARGIN_MS + 35_000 + RELAY_UPGRADE_DEADLINE_MS;
 const POLL_MS = 100;
 const OUTPUT_CAP = 1024;
 const RECORD_POLICY = { maxBytes: 512, mode: 'exact-0600' } as const;
@@ -99,7 +100,61 @@ export function canLaunchRelayUpgrade(dir: string): boolean {
 
 async function removeRecord(path: string, stillHeld: () => boolean): Promise<boolean> {
   if (!stillHeld()) return false;
-  try { await unlink(path); return true; } catch { return false; }
+  try { unlinkSync(path); return true; } catch { return false; }
+}
+
+function ownRecordStat(path: string) {
+  try {
+    const stat = lstatSync(path);
+    return stat.uid === process.getuid?.() && (stat.isFile() || stat.isSymbolicLink()) ? stat : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readGuardedRecord(path: string, readFile: RelayUpgradeDeps['readFile']) {
+  // A mode or size rejection has no reader identity. Inspect the entry itself without following links.
+  const stat = ownRecordStat(path);
+  const entry = readFile(path, RECORD_POLICY);
+  const unchanged = () => {
+    if (entry.kind !== 'rejected') return sameRoutingEntry(entry, readFile(path, RECORD_POLICY));
+    const live = ownRecordStat(path);
+    return stat !== undefined && live !== undefined && live.dev === stat.dev && live.ino === stat.ino &&
+      live.mode === stat.mode && live.size === stat.size && live.ctimeMs === stat.ctimeMs && live.mtimeMs === stat.mtimeMs;
+  };
+  return { record: parseRecord(entry), unchanged };
+}
+
+async function retireRecoveredRecord(
+  dir: string, port: number, version: string, matches: (owner: BoundRelay) => boolean,
+  stillCurrent: () => boolean, deps: Pick<RelayUpgradeDeps, 'readFile' | 'proveOwner' | 'removeRecord'>,
+): Promise<boolean> {
+  if (!stillCurrent()) return false;
+  const pidPath = join(dir, 'proxy.pid');
+  const pidRecord = deps.readFile(pidPath, RELAY_PID_POLICY);
+  if (pidRecord.kind !== 'ok') return false;
+  const owner = await deps.proveOwner(pidPath, port);
+  if (!owner.ok || owner.value.kind !== 'bound' || owner.value.version !== version ||
+      owner.value.pid !== parseRelayPid(pidRecord.bytes) || !matches(owner.value)) return false;
+  return deps.removeRecord(join(dir, RELAY_UPGRADE_FILE), () =>
+    stillCurrent() && sameRoutingEntry(pidRecord, deps.readFile(pidPath, RELAY_PID_POLICY)));
+}
+
+/** The enable path can retire a failed attempt, but cannot start a handover. */
+export async function retireRelayUpgradeAfterEnableLocked(
+  handle: ProxyUpdateLock, port: number, installedVersion: string | undefined, spawnedPid: number,
+  deps: Pick<RelayUpgradeDeps, 'readFile' | 'proveOwner' | 'removeRecord'> = realDeps,
+): Promise<void> {
+  if (!handle.stillHeld()) return;
+  const { devflowDir } = handle;
+  const recordPath = join(devflowDir, RELAY_UPGRADE_FILE);
+  const { record, unchanged } = readGuardedRecord(recordPath, deps.readFile);
+  const stillCurrent = () => handle.stillHeld() && unchanged();
+  if (record === 'invalid') {
+    await deps.removeRecord(recordPath, stillCurrent);
+  } else if (installedVersion !== undefined && attemptFor(record, installedVersion, installedVersion) === 'failed') {
+    await retireRecoveredRecord(devflowDir, port, installedVersion, owner => owner.pid === spawnedPid, stillCurrent, deps);
+  }
 }
 
 /** Reuse the pinned loader on the bounded Devflow config. Do not start a doctor or a relay. */
@@ -118,9 +173,10 @@ async function validConfig(target: Target, bytes: Buffer): Promise<boolean> {
   }
 }
 
-function realRunRestart(target: Target): Promise<RestartOutput> {
+function realRunRestart(dir: string, target: Target): Promise<RestartOutput> {
   return new Promise(resolve => {
     const child = spawn(process.execPath, [target.binPath, 'restart', '--port', String(target.port), '--by', 'devflow'], {
+      cwd: dir,
       env: { ...scrubChildEnv(), SUBSWITCH_CONFIG: target.configPath },
       stdio: ['ignore', 'pipe', 'ignore'],
     });
@@ -213,7 +269,8 @@ export async function restartOwnedRelay(dir: string, target: Target, old: BoundR
   if (!stillHeld() || !sameRoutingEntry(pidRecord, deps.readFile(pidPath, RELAY_PID_POLICY))) {
     return finish('failed', 'The PID record changed before handover.');
   }
-  const result = await (deps.runRestart ?? realRunRestart)(target).catch((): RestartOutput => ({ code: null, stdout: '' }));
+  const result = await (deps.runRestart?.(target) ?? realRunRestart(dir, target))
+    .catch((): RestartOutput => ({ code: null, stdout: '' }));
   if (result.code !== 0) return finish('failed', result.code === 3 ? 'The relay does not support handover.' : 'Handover did not complete.');
   const reply = parseRestartOutput(result.stdout, old, target.version);
   if (reply === null || !await verifyReplacementReadOnly(target, reply.pid, old, deps)) {
@@ -238,33 +295,37 @@ export async function runRelayUpgradeLocked(handle: ProxyUpdateLock, deps: Relay
   const { port, binPath, configPath } = state.value;
   const [probe, installed] = await Promise.all([deps.identify(port), deps.resolveBin()]);
   const recordPath = join(dir, RELAY_UPGRADE_FILE);
-  const entry = deps.readFile(recordPath, RECORD_POLICY);
-  const record = parseRecord(entry);
+  const { record, unchanged } = readGuardedRecord(recordPath, deps.readFile);
   const runtime = installed.ok ? installed.value : undefined;
-  const attempt = attemptFor(record, probe.ok ? probe.value.version : undefined, runtime?.version);
+  const attempt = attemptFor(record === 'invalid' ? 'absent' : record, probe.ok ? probe.value.version : undefined, runtime?.version);
   const decision = relayRestartDecision(probe, binPath, runtime, attempt);
-  const retire = typeof record === 'object' && runtime?.version !== undefined && record.pair.installed !== runtime.version &&
-    compareRelayVersions(runtime.version, runtime.version) === 0;
-  if (decision !== 'restart' && !retire && !deps.abandonedSpawnLock(dir)) {
+  const recovery = attempt === 'failed' && probe.ok && probe.value.version === runtime?.version ? probe.value : undefined;
+  const retire = record === 'invalid' || (typeof record === 'object' && runtime?.version !== undefined &&
+    record.pair.installed !== runtime.version && compareRelayVersions(runtime.version, runtime.version) === 0);
+  if (decision !== 'restart' && recovery === undefined && !retire && !deps.abandonedSpawnLock(dir)) {
     await deps.log(dir, decision === 'hint' ? '[relay upgrade] Manual restart required.' : '[relay upgrade] No handover needed.');
     return decision;
   }
   const base = decision === 'restart' ? deps.readConfig(dir) : undefined;
   const locked = await deps.takeSpawnLock(handle, async stillHeld => {
-    const sameRecord = () => stillHeld() && sameRoutingEntry(entry, deps.readFile(recordPath, RECORD_POLICY));
-    const retireRecord = () => retire ? deps.removeRecord(recordPath, sameRecord) : true;
+    const sameRecord = () => stillHeld() && unchanged();
     const [current, bin] = await Promise.all([deps.readState(dir, true), deps.resolveBin()]);
     if (!sameRecord() || !deps.doctorFree(dir) || !current.ok || !current.value.enabled || current.value.port !== port ||
         current.value.binPath !== binPath || current.value.configPath !== configPath || !bin.ok || runtime === undefined ||
         bin.value.binPath !== runtime.binPath || bin.value.version !== runtime.version) return 'hint';
-    if (decision !== 'restart') return await retireRecord() ? decision : 'hint';
+    if (recovery !== undefined && runtime.version !== undefined) {
+      const recovered = await retireRecoveredRecord(dir, port, runtime.version,
+        owner => owner.pid === recovery.pid && owner.nonce === recovery.nonce, sameRecord, deps);
+      return recovered && relayRestartDecision(probe, binPath, runtime) === 'none' ? 'none' : 'hint';
+    }
+    if (retire && !await deps.removeRecord(recordPath, sameRecord)) return 'hint';
+    if (decision !== 'restart') return decision;
     if (binPath === null || runtime.version === undefined || configPath !== join(dir, 'proxy-routing.json') || !probe.ok) return 'hint';
     const target = { port, binPath, configPath, version: runtime.version };
     if (base?.kind !== 'ok' || !sameRoutingEntry(base, deps.readConfig(dir)) || !await deps.validConfig(target, base.bytes)) return 'hint';
     const owner = await deps.proveOwner(join(dir, 'proxy.pid'), port);
     if (!owner.ok || owner.value.kind !== 'bound' || owner.value.pid !== probe.value.pid || owner.value.nonce !== probe.value.nonce ||
         owner.value.version !== probe.value.version || !stillHeld() || !sameRoutingEntry(base, deps.readConfig(dir))) return 'hint';
-    if (!await retireRecord()) return 'hint';
     return restartOwnedRelay(dir, target, owner.value, stillHeld, deps);
   });
   if (!locked.ok || locked.value === 'hint') await deps.log(dir, '[relay upgrade] Cannot start handover.');

@@ -44,7 +44,7 @@ import {
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
 import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps } from '../../core/relay-identity.js';
 import { proveOwnedRelay, readPidFile, realResolveListeningPid, relayStartRecord } from '../../core/relay-ownership.js';
-import { runRelayUpgradeLocked } from '../../core/relay-upgrade.js';
+import { retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked } from '../../core/relay-upgrade.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -1516,7 +1516,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     process.exitCode = 1;
     return;
   }
-  const { binPath, npxWarning, adopted } = preflightResult.value;
+  const { binPath, npxWarning, adopted, version: installedVersion } = preflightResult.value;
 
   const override = readOverride(devflowDir);
   const removed: OptInProviderId[] = [];
@@ -1690,10 +1690,9 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
 
   // A detached launch can report an existing listener. Only a direct child proves its launch config.
-  if (spawnedPid !== undefined && handle.stillHeld()) {
+  const savedPid = spawnedPid !== undefined && handle.stillHeld() &&
     await writeFileAtomicExclusive(pidPath, relayStartRecord(spawnedPid, configPath), { exactMode: 0o600 }, handle.stillHeld)
       .catch(() => false);
-  }
 
   s.message('Updating settings...');
 
@@ -1705,6 +1704,10 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     s.stop(color.red('Cannot update settings'));
     reportEnableFailure(withRollbackFailure(settingsResult.error, rollback), spawnedPid === undefined);
     return;
+  }
+
+  if (savedPid && spawnedPid !== undefined) {
+    await retireRelayUpgradeAfterEnableLocked(handle, port, installedVersion, spawnedPid);
   }
 
   // Step 8: Sync manifest

@@ -1,6 +1,6 @@
 import * as childProcess from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import * as proxy from '../src/cli/commands/proxy.js';
 import { relayRestartDecision } from '../src/core/relay-identity.js';
 import {
   RELAY_UPGRADE_DEADLINE_MS, RELAY_UPGRADE_FILE, RELAY_UPGRADE_RESERVATION_AGE_MS,
-  readRelayUpgradeAttempt, runRelayUpgradeLocked, type RelayUpgradeDeps,
+  readRelayUpgradeAttempt, retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked, type RelayUpgradeDeps,
 } from '../src/core/relay-upgrade.js';
 import { buildProxyState, readProxyState, readRoutingBase } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock, type ProxyUpdateLock } from '../src/core/proxy-update-lock.js';
@@ -118,7 +118,7 @@ describe('relay handover', () => {
     expect(await run()).toBe(success ? outcome : 'failed');
     expect(record()).toMatchObject({ state: success ? 'done' : 'failed' });
     expect(spawn).toHaveBeenCalledExactlyOnceWith(process.execPath, [binPath, 'restart', '--port', String(port), '--by', 'devflow'],
-      expect.objectContaining({ env: expect.objectContaining({ SUBSWITCH_CONFIG: configPath }) }));
+      expect.objectContaining({ cwd: root, env: expect.objectContaining({ SUBSWITCH_CONFIG: configPath }) }));
     const options = spawn.mock.calls[0]?.[2];
     expect(options).not.toHaveProperty('timeout');
     expect(options).not.toHaveProperty('killSignal');
@@ -144,14 +144,82 @@ describe('relay handover', () => {
     expect(childProcess.spawn).not.toHaveBeenCalled();
   });
 
-  it.each(['unreadable', 'expired reservation', 'current reservation'] as const)('classifies an %s without a child or write', async kind => {
+  it.each(['expired reservation', 'current reservation'] as const)('classifies an %s without a child or write', async kind => {
     const { deps, run, recordPath } = fixture();
     const age = kind === 'expired reservation' ? RELAY_UPGRADE_RESERVATION_AGE_MS + 1 : 0;
-    writeFileSync(recordPath, recordText('reserved', Date.now() - age), { mode: kind === 'unreadable' ? 0o644 : 0o600 });
+    writeFileSync(recordPath, recordText('reserved', Date.now() - age), { mode: 0o600 });
     expect(readRelayUpgradeAttempt(root, proof(old), installed(next.version).value)).toBe(kind === 'current reservation' ? 'reserved' : 'failed');
     expect(await run()).toBe(kind === 'current reservation' ? 'none' : 'hint');
     expect(deps.writeFile).not.toHaveBeenCalled();
     expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the reservation active through CLI startup, identify checks, wait and verification', () => {
+    const { recordPath } = fixture();
+    // Allow 7 s for Node startup and 2 s for relay health checks, in addition to the 39 s budget.
+    writeFileSync(recordPath, recordText('reserved', Date.now() - 48_000), { mode: 0o600 });
+    expect(readRelayUpgradeAttempt(root, proof(old), installed(next.version).value)).toBe('reserved');
+  });
+
+  it.each(['bad mode', 'bad JSON'] as const)('retires a record with %s so a later upgrade can start', async kind => {
+    const { deps, run, record, recordPath } = fixture();
+    const later = { ...next, version: '0.17.0' };
+    deps.resolveBin.mockResolvedValue(installed(later.version));
+    deps.identify.mockResolvedValue(proof(later));
+    const restart = fakeRestart(response(later));
+    vi.mocked(childProcess.spawn).mockImplementation(() => { queueMicrotask(restart.close); return restart.child; });
+    writeFileSync(recordPath, kind === 'bad JSON' ? 'invalid' : recordText('failed'), { mode: kind === 'bad mode' ? 0o644 : 0o600 });
+    expect(await run()).toBe('done');
+    expect(record()).toMatchObject({ state: 'done', pair: { installed: later.version } });
+  });
+
+  it('does not retire a different rejected file at the same path', async () => {
+    const { deps, run, recordPath } = fixture();
+    const replacement = join(root, 'replacement');
+    writeFileSync(recordPath, 'original', { mode: 0o644 });
+    writeFileSync(replacement, 'replacement', { mode: 0o644 });
+    deps.takeSpawnLock.mockImplementation((handle, work) => {
+      renameSync(replacement, recordPath);
+      return withProxySpawnLock(handle, work);
+    });
+    expect(await run()).toBe('hint');
+    expect(readFileSync(recordPath, 'utf8')).toBe('replacement');
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each(['verified', 'wrong nonce', 'wrong PID record', 'PID record changes'] as const)(
+    'clears a failed notice only after owned recovery (%s)', async recovery => {
+      const { deps, run, record, recordPath, pidPath } = fixture();
+      deps.identify.mockReset().mockResolvedValue(proof(next));
+      deps.proveOwner.mockResolvedValue({ ok: true, value: { kind: 'bound', ...next,
+        nonce: recovery === 'wrong nonce' ? old.nonce : next.nonce } });
+      writeFileSync(pidPath, String(recovery === 'wrong PID record' ? old.pid : next.pid));
+      writeFileSync(recordPath, recordText('failed'), { mode: 0o600 });
+      if (recovery === 'PID record changes') {
+        deps.proveOwner.mockImplementation(async () => {
+          writeFileSync(pidPath, String(old.pid));
+          return { ok: true, value: { kind: 'bound', ...next } };
+        });
+      }
+      const runtime = installed(next.version).value;
+      const notice = () => relayRestartDecision(proof(next), binPath, runtime, readRelayUpgradeAttempt(root, proof(next), runtime));
+      expect(notice()).toBe('hint');
+      expect(await run()).toBe(recovery === 'verified' ? 'none' : 'hint');
+      expect(notice()).toBe(recovery === 'verified' ? 'none' : 'hint');
+      expect(record()).toEqual(recovery === 'verified' ? undefined : expect.objectContaining({ state: 'failed' }));
+      expect(childProcess.spawn).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retires the failed record after enable proves the PID of its own launch', async () => {
+    const { deps, record, recordPath, pidPath } = fixture();
+    writeFileSync(pidPath, String(next.pid));
+    writeFileSync(recordPath, recordText('failed'), { mode: 0o600 });
+    deps.proveOwner.mockResolvedValue({ ok: true, value: { kind: 'bound', ...next } });
+    const result = await withProxyUpdateLock(root, { wait: 'none' }, handle =>
+      retireRelayUpgradeAfterEnableLocked(handle, port, next.version, next.pid, deps));
+    expect(result.ok).toBe(true);
+    expect(record()).toBeUndefined();
   });
 
   it.each(['update', 'spawn'] as const)('does not reserve when the %s lock is busy', async lock => {
