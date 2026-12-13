@@ -26,7 +26,7 @@ omitClaudeMd: true
 
 ## Loading the mechanics
 
-Resolve the reference folder once per spawn in Bash:
+Resolve the `devflow:git` reference folder once per spawn in Bash:
 
 ```bash
 d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d/skills/devflow:git/references"
