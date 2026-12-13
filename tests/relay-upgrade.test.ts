@@ -1,6 +1,7 @@
+import { strict as assert } from 'node:assert';
 import * as childProcess from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ import {
   readRelayUpgradeAttempt, retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked, type RelayUpgradeDeps,
 } from '../src/core/relay-upgrade.js';
 import { buildProxyState, readProxyState, readRoutingBase } from '../src/core/proxy-state.js';
-import { withProxySpawnLock, withProxyUpdateLock, type ProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { PROXY_SPAWN_LOCK_NAME, peekProxySpawnLock, withProxySpawnLock, withProxyUpdateLock, type ProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { writeFileAtomicExclusive } from '../src/core/fs-atomic.js';
 import { readOwnFileSync } from '../src/core/read-own-file.js';
 
@@ -25,10 +26,11 @@ const binPath = '/package/dist/cli.js';
 const port = 49123;
 const proof = (relay: typeof old) => ({ ok: true, value: { ...relay, relayClass: 'capable' } } as const);
 const installed = (version: string) => ({ ok: true, value: { binPath, npxWarning: false, version } } as const);
-const response = (relay = next, result = 'done') => ({ code: 0, stdout: JSON.stringify({ result, pid: relay.pid,
-  version: relay.version, previousPid: old.pid, previousVersion: result === 'done' ? old.version : relay.version }) + '\n' });
-const recordText = (state: 'reserved' | 'failed', at = Date.now()) => JSON.stringify({
-  pair: { running: old.version, installed: next.version }, state, at,
+const reply = (relay = next, result = 'done') => ({ result, pid: relay.pid, version: relay.version,
+  previousPid: old.pid, previousVersion: result === 'done' ? old.version : relay.version });
+const response = (relay = next, result = 'done') => ({ code: 0, stdout: JSON.stringify(reply(relay, result)) + '\n' });
+const recordText = (state: 'reserved' | 'failed' | 'unknown', at = Date.now(), installedVersion = next.version) => JSON.stringify({
+  pair: { running: old.version, installed: installedVersion }, state, at,
 });
 
 function fakeRestart({ code, stdout }: ReturnType<typeof response>) {
@@ -82,9 +84,10 @@ describe('relay handover', () => {
     const child = fakeRestart(response());
     vi.mocked(childProcess.spawn).mockImplementation(() => { queueMicrotask(child.close); return child.child; });
     const record = (): unknown => existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, 'utf8')) : undefined;
-    const runLocked = (handle: ProxyUpdateLock) => runRelayUpgradeLocked(handle, deps);
-    const run = async () => {
-      const result = await withProxyUpdateLock(root, { wait: 'none' }, runLocked);
+    const runLocked = (handle: ProxyUpdateLock, runRestart?: RelayUpgradeDeps['runRestart']) =>
+      runRelayUpgradeLocked(handle, { ...deps, runRestart });
+    const run = async (runRestart?: RelayUpgradeDeps['runRestart']) => {
+      const result = await withProxyUpdateLock(root, { wait: 'none' }, handle => runLocked(handle, runRestart));
       return result.ok ? result.value : result.error;
     };
     return { deps, record, run, runLocked, state, statePath, configPath, pidPath, recordPath };
@@ -137,6 +140,67 @@ describe('relay handover', () => {
     }
   });
 
+  const doneLine = response().stdout;
+  it.each([
+    ['wrong previous PID', JSON.stringify({ ...reply(), previousPid: old.pid + 1 }), next.pid],
+    ['wrong version', JSON.stringify({ ...reply(), version: old.version }), next.pid],
+    ['wrong previous version', JSON.stringify({ ...reply(), previousVersion: next.version }), next.pid],
+    ['done with old PID', JSON.stringify(reply({ ...next, pid: old.pid })), old.pid],
+    ['already current with new PID', JSON.stringify(reply(next, 'already_current')), next.pid],
+    ['two JSON lines', doneLine + doneLine, next.pid],
+    ['one JSON object across multiple lines', JSON.stringify(reply(), null, 2), next.pid],
+    ['1025 bytes', doneLine.trimEnd().padEnd(1024) + '\n', next.pid],
+    ['PID zero', JSON.stringify(reply({ ...next, pid: 0 })), 0],
+  ] as const)('rejects a restart reply with %s', async (_case, stdout, reportedPid) => {
+    const { deps, record, run, pidPath } = fixture();
+    // Match the reported PID if verification runs. Later checks must not hide parser failures.
+    deps.identify.mockResolvedValue(proof({ ...next, pid: reportedPid, nonce: reportedPid === old.pid ? old.nonce : next.nonce }));
+    deps.listeningPid.mockResolvedValue(reportedPid);
+    const runRestart = vi.fn(async () => ({ code: 0, stdout }));
+
+    expect(await run(runRestart)).toBe('failed');
+    expect(runRestart).toHaveBeenCalledOnce();
+    expect(record()).toMatchObject({ state: 'failed' });
+    expect(readFileSync(pidPath, 'utf8')).toBe(String(old.pid));
+    expect(deps.listeningPid).not.toHaveBeenCalled();
+  });
+
+  it('accepts the done reply from the pinned relay package', async () => {
+    const { run, record, pidPath, configPath } = fixture();
+    const restartModule = 'subswitch/dist/relay-restart.js';
+    const recordModule = 'subswitch/dist/relay-record.js';
+    const restart: unknown = await import(restartModule);
+    const records: unknown = await import(recordModule);
+    assert(restart && typeof restart === 'object' && 'restartRelay' in restart && typeof restart.restartRelay === 'function');
+    assert(records && typeof records === 'object' && 'publishRelayRecord' in records && typeof records.publishRelayRecord === 'function');
+    const { restartRelay } = restart;
+    const { publishRelayRecord } = records;
+    const publish = async (relay: typeof old) => {
+      const saved: unknown = await publishRelayRecord(port, root, { ...relay, managedBy: 'none', startedAt: new Date().toISOString() });
+      expect(saved).toMatchObject({ ok: true });
+    };
+    await publish(old);
+    let live = old;
+    const out = vi.fn<(line: string) => void>();
+    const errOut = vi.fn<(line: string) => void>();
+    const code: unknown = await restartRelay({
+      home: root, port: String(port), label: 'devflow', pid: 789, version: next.version,
+      execPath: process.execPath, entry: process.argv[1], out, errOut,
+      clock: { now: Date.now, monotonic: () => 0 }, kill: () => true,
+      loadConfig: () => assert.fail('Expected an explicit port'),
+      sleep: async () => { await publish(next); live = next; },
+      requestHealth: async () => new Response(JSON.stringify({ name: 'subswitch', ...live, handover: 1 })),
+    });
+    expect(errOut).not.toHaveBeenCalled();
+    assert.equal(code, 0);
+    expect(out).toHaveBeenCalledOnce();
+    const line = out.mock.calls[0]?.[0];
+    assert(line !== undefined, 'Expected a restart reply');
+    expect(await run(async () => ({ code, stdout: line + '\n' }))).toBe('done');
+    expect(record()).toMatchObject({ state: 'done' });
+    expect(readFileSync(pidPath, 'utf8')).toBe(`${next.pid}\n${JSON.stringify(configPath)}\n`);
+  });
+
   it('does not run the child if it cannot reserve the pair', async () => {
     const { deps, run } = fixture();
     deps.writeFile.mockResolvedValue(false);
@@ -152,6 +216,19 @@ describe('relay handover', () => {
     expect(await run()).toBe(kind === 'current reservation' ? 'none' : 'hint');
     expect(deps.writeFile).not.toHaveBeenCalled();
     expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a future timestamp', () => recordText('reserved', Date.now() + 60_000)],
+    ['malformed JSON', () => '{'],
+    ['an unknown state', () => recordText('unknown')],
+  ] as const)('gives the restart hint for a record with %s', (_case, text) => {
+    const { recordPath } = fixture();
+    writeFileSync(recordPath, text(), { mode: 0o600 });
+    const runtime = installed(next.version).value;
+    const attempt = readRelayUpgradeAttempt(root, proof(old), runtime);
+    expect(attempt).toBe('failed');
+    expect(relayRestartDecision(proof(old), binPath, runtime, attempt)).toBe('hint');
   });
 
   it('keeps the reservation active through CLI startup, identify checks, wait and verification', () => {
@@ -255,6 +332,80 @@ describe('relay handover', () => {
       expect(childProcess.spawn).not.toHaveBeenCalled();
       expect(deps.writeFile).not.toHaveBeenCalled();
     });
+
+  it('does not reserve or restart while a routing check holds its marker', async () => {
+    const { deps, run, record } = fixture();
+    deps.doctorFree.mockReturnValue(false);
+    expect(await run()).toBe('hint');
+    expect(record()).toBeUndefined();
+    expect(deps.writeFile).not.toHaveBeenCalled();
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it('leaves a record that appears before the locked recheck alone', async () => {
+    const { deps, run, recordPath } = fixture();
+    const replacement = recordText('failed', Date.now(), '0.17.0');
+    deps.takeSpawnLock.mockImplementation((handle, work) => {
+      writeFileSync(recordPath, replacement, { mode: 0o600 });
+      return withProxySpawnLock(handle, work);
+    });
+    expect(await run()).toBe('hint');
+    expect(readFileSync(recordPath, 'utf8')).toBe(replacement);
+    expect(deps.writeFile).not.toHaveBeenCalled();
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it('clears an abandoned spawn lock when no restart is due', async () => {
+    const { deps, run, record } = fixture();
+    const lock = join(root, PROXY_SPAWN_LOCK_NAME);
+    mkdirSync(lock, { mode: 0o700 });
+    writeFileSync(join(lock, 'holder'), `${old.pid} ${old.nonce}`, { mode: 0o600 });
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      assert(pid === old.pid && signal === 0, 'Expected a liveness check only');
+      throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+    });
+    deps.abandonedSpawnLock.mockImplementation(dir => peekProxySpawnLock(dir) === 'abandoned');
+    deps.identify.mockReset().mockResolvedValue(proof(next));
+
+    expect(await run()).toBe('none');
+    expect(existsSync(lock)).toBe(false);
+    expect(record()).toBeUndefined();
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it('does not reserve a handover if the PID record changes during proof', async () => {
+    const { deps, run, record, pidPath } = fixture();
+    deps.proveOwner.mockImplementation(async () => {
+      writeFileSync(pidPath, String(next.pid));
+      return { ok: true, value: { kind: 'bound', ...old } };
+    });
+    expect(await run()).toBe('hint');
+    expect(record()).toBeUndefined();
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it('fails without a restart if the PID record changes after reservation', async () => {
+    const { deps, run, record, pidPath } = fixture();
+    deps.writeFile.mockImplementationOnce(async (path, text, mode, guard) => {
+      const saved = await writeFileAtomicExclusive(path, text, mode, guard);
+      writeFileSync(pidPath, String(next.pid));
+      return saved;
+    });
+    expect(await run()).toBe('failed');
+    expect(record()).toMatchObject({ state: 'failed' });
+    expect(readFileSync(pidPath, 'utf8')).toBe(String(next.pid));
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it('fails without a restart if it reads back a different reservation', async () => {
+    const { deps, run, recordPath } = fixture();
+    const replacement = recordText('reserved', 0);
+    deps.writeFile.mockImplementationOnce((path, _text, mode, guard) =>
+      writeFileAtomicExclusive(path, replacement, mode, guard));
+    expect(await run()).toBe('failed');
+    expect(readFileSync(recordPath, 'utf8')).toBe(replacement);
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
 
   it.each(['before locked recheck', 'during ownership proof'] as const)('stops before restart if the routing file changes %s', async when => {
     const { deps, run, configPath } = fixture();

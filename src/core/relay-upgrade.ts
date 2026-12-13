@@ -192,7 +192,7 @@ function realRunRestart(dir: string, target: Target): Promise<RestartOutput> {
   });
 }
 
-const realDeps: RelayUpgradeDeps = {
+export const realDeps: RelayUpgradeDeps = {
   readState: readProxyState, resolveBin: resolveProxyBin,
   identify: (port, budgetMs) => verifyRelayIdentity(port, undefined, budgetMs ?? 2_000),
   proveOwner: (pidPath, port) => proveOwnedRelay(pidPath, port, realResolveListeningPid, 'listener-only'),
