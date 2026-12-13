@@ -272,6 +272,16 @@ describe('released names that the registries no longer ship are retired', () => 
     const missing = released.filter(name => !retired.includes(name) && !shipped.has(name));
     expect(missing, `released ${kind} that are neither retired nor shipped today`).toEqual([]);
   });
+
+  it('recognizes tracker as released and retired, and reports it when removed from the retired set', () => {
+    const retired = RETIRED_SHIPPED.agents;
+    const released = RELEASED_SHIPPED_NAMES.agents;
+    expect(retired).toContain('tracker');
+    expect(released).toContain('tracker');
+    expect(legacyFileProblems('agent', ['tracker'], released, retired, today.agents)).toEqual([]);
+    expect(legacyFileProblems('agent', ['tracker'], released, retired.filter(name => name !== 'tracker'), today.agents))
+      .toEqual([expect.stringContaining('agent "tracker" was released but is neither in RETIRED_SHIPPED nor shipped today')]);
+  });
 });
 
 /**

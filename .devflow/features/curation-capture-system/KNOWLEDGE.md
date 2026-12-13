@@ -8,7 +8,7 @@ directories:
   - src/assets/scripts/hooks/lib/curation-move.cjs
   - src/assets/scripts/hooks/lib/tracked-areas.cjs
   - src/assets/agents/curate.md
-  - src/assets/agents/tracker.md
+  - src/assets/agents/setup.md
   - src/assets/agents/skim.mds
   - src/assets/commands/_partials/_decisions.mds
   - src/assets/skills/apply-decisions/SKILL.md
@@ -173,7 +173,7 @@ The op's rules (new folder wins or not, the journal, the merge cap, the locks) a
 
 - **git**: `ls-files` (scope matching, the cited-number scan), `rev-parse` (roots, verify ref), `cat-file blob` (the Encoded quote); the store makes its calls through its `git()` wrapper, whose body prepends the fsmonitor override; the agent reads files at the ref with `git show`; the tracked check makes its one `ls-files` call with the override in its own argv.
 - **Install**: the store, the move module, the tracked check, renderer, formatter, `mkdir-lock`, `safe-path` and `json-helper` install under `~/.devflow/scripts/hooks/` (the install goldens list each), and `core/observations.js` rides with the HUD. A prompt that names an op needs that op in the installed copy. The curation-off variants ride in the package under `dist/curation-off/` and are what a curation-off machine installs in place of the on files; the `devflow:apply-decisions` skill installs on a curation-on machine only.
-- **Claude Code**: SessionStart `additionalContext` carries Sections 1 to 5 (Section 6 is a top-level `systemMessage`); the Curate and Tracker agents are spawned from directives, never from commands; hooks of one event run in parallel.
+- **Claude Code**: SessionStart `additionalContext` carries Sections 1 to 5 (Section 6 is a top-level `systemMessage`); the Curate and Setup agents are spawned from directives, never from commands; hooks of one event run in parallel.
 
 ## Constraints
 
@@ -253,7 +253,7 @@ Every loop and read has a bound, each a named constant: in the store those its K
 - The five focused KBs of this area: the table in the Overview.
 - `.devflow/features/feature-knowledge-system/KNOWLEDGE.md`: the Knowledge agent write-back; its gate takes `KNOWLEDGE=` from the settings line that folds the same switch.
 - `.devflow/features/ambient-orchestrator/KNOWLEDGE.md`: the charter hand-off, `session-start-orchestrator` and the `git-marker` basics (`df_has_git_marker`, `df_is_project_root`); the link helpers beside them are recorded in the links KB, and the decisions pass rule in the delivery KB.
-- `.devflow/features/tracker-feature/KNOWLEDGE.md`: provider selection, the Tracker agent's schema and the Git agent's reader side for the tracker-setup section.
+- `.devflow/features/tracker-feature/KNOWLEDGE.md`: provider selection, the Setup agent's schema and the Git agent's reader side for the tracker-setup section.
 - `.devflow/features/installer-shadowing/KNOWLEDGE.md`: managed config writes, queue drains at init, the install goldens that list the store, and the carve-out block and its TS twin.
 - `.devflow/features/test-harness/KNOWLEDGE.md`: guards on this area (`no-ledger-citations`, `no-fsmonitor-index-read`, `retired-wording`), the install snapshots and the write-set fence.
 - `.devflow/features/external-model-routing/KNOWLEDGE.md`: the `agents.memory` entry's shape and worker domain, the `devflow agents` writer, and the per-agent frontmatter rewrite that the Curate mapping rides on.

@@ -186,7 +186,7 @@ export const MIGRATIONS: readonly AnyMigration[] = [
   },
   {
     id: 'canonicalise-agent-keys-v3',
-    description: 'Rename the tracker agent key to setup in ~/.devflow/agent-models.json',
+    description: 'Move the legacy tracker model key to setup in ~/.devflow/agent-models.json',
     scope: 'global',
     run: canonicaliseAgentKeysRun('canonicalise-agent-keys-v3'),
   },

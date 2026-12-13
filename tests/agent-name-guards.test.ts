@@ -199,6 +199,26 @@ const RETIRED_AGENT_FORM_B: readonly RetiredForm[] = [
     patterns: [/\bAGENT_CONFIG\.learning\b/],
     bad: ['AGENT_CONFIG.learning.model'],
   },
+  {
+    name: 'Tracker agent',
+    patterns: [/\bTracker agents?\b/i],
+    bad: ['the Tracker agent learns conventions'],
+  },
+  {
+    name: 'Tracker agent identity',
+    patterns: [
+      /^name:[ \t]*Tracker[ \t]*$/m,
+      /(?:subagent_type|agentType)\s*[=:]\s*["']tracker["']/i,
+      /agents\/(?:devflow\/)?tracker(?![\w-])/i,
+      /\bTRACKER_AGENT_NAME\b/,
+    ],
+    bad: [
+      '---\nname: Tracker\n---',
+      'Agent(subagent_type="Tracker")',
+      'agents/devflow/tracker.md',
+      'TRACKER_AGENT_NAME',
+    ],
+  },
 ]
 
 /**
@@ -272,6 +292,12 @@ interface AllowlistEntry {
 }
 
 const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
+  {
+    path: 'CLAUDE.md',
+    name: 'Tracker agent',
+    reason: 'CONTRACT: the root guide requires separate approval for edits',
+    contexts: ['The Tracker agent claims first, then writes its conventions file once or not at all, scrub-gated.'],
+  },
   // -----------------------------------------------------------------------
   // Coder — URL_LINK
   // -----------------------------------------------------------------------
@@ -1126,6 +1152,7 @@ const EXPECTED_LEGACY_AGENT_KEYS: Readonly<Record<string, string>> = Object.free
   'simplify': 'polish',
   'diagnose': 'debug',
   'learning': 'curate',
+  'tracker': 'setup',
 })
 
 describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
@@ -1135,7 +1162,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
     expect(Object.keys(LEGACY_AGENT_KEYS).length).toBeGreaterThan(0)
   })
 
-  it('pins the exact 19 old→new pairs', () => {
+  it('pins the exact 20 old→new pairs', () => {
     // Sorted plain-object comparison: catches additions, removals, and retargets.
     const actual = Object.fromEntries(
       Object.keys(LEGACY_AGENT_KEYS).sort().map(k => [k, LEGACY_AGENT_KEYS[k]]),
@@ -1144,7 +1171,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       Object.keys(EXPECTED_LEGACY_AGENT_KEYS).sort().map(k => [k, EXPECTED_LEGACY_AGENT_KEYS[k]]),
     )
     expect(actual).toEqual(expected)
-    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(19)
+    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(20)
   })
 
   it('no legacy key collides with a live registry agent', () => {
@@ -1185,7 +1212,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
 
   it('applies the real shipped map end-to-end (non-synthetic)', () => {
     // The only test in the suite that runs canonicaliseAgentKeys against the
-    // genuine 19 mappings rather than an injected 'old-coder' → 'coder' stub.
+    // real legacy mappings rather than an injected 'old-coder' → 'coder' stub.
     const input = Object.fromEntries(
       Object.keys(EXPECTED_LEGACY_AGENT_KEYS).map(k => [k, { model: 'opus' }]),
     )
@@ -1196,9 +1223,9 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       expect(Object.hasOwn(agents, newKey), `'${newKey}' should exist after migration`).toBe(true)
       expect(agents[newKey]).toEqual({ model: 'opus' })
     }
-    // 19 old keys land on 16 slugs: scrutinizer/scrutinize, simplifier/simplify and
+    // 20 old keys land on 17 slugs: scrutinizer/scrutinize, simplifier/simplify and
     // bug-analyzer/diagnose each meet at one.
-    expect(Object.keys(agents)).toHaveLength(16)
+    expect(Object.keys(agents)).toHaveLength(17)
   })
 })
 
