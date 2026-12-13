@@ -55,7 +55,7 @@ import {
   mcpContractIsGenerated,
   resolveVariantModules,
 } from '../../src/core/mds-variants.js';
-import { resolveAgentSource, splitFrontmatter, walkFiles, ROOT, type CorpusEntry } from '../helpers.js';
+import { resolveAgentSource, splitFrontmatter, walkFiles, ROOT, SAFETY_AGENTS, type CorpusEntry } from '../helpers.js';
 import { SETTINGS_BLOCK_HOSTS, SETTINGS_BLOCK_HOSTS_CURATION_OFF } from '../fixtures/mds-manifest.js';
 import { CURATION_OFF_OUTPUT_DIR } from '../../src/core/curation-variants.js';
 
@@ -78,7 +78,8 @@ interface ScanRoot {
 
 /** Label of the hand-authored agent tree. Composed, never spelled with its slash. */
 const SRC_AGENTS_LABEL = 'src/assets/agents';
-const GIT_HOST = `${SRC_AGENTS_LABEL}/git.mds`;
+const SAFETY_HOSTS = SAFETY_AGENTS.map(agent => `${SRC_AGENTS_LABEL}/${agent}.mds`);
+const SHARED_SAFETY_SOURCE = `${SRC_AGENTS_LABEL}/_partials/_safety.mds`;
 /** The source of the tracker contract: the provider resolution, moved out of the Git agent. */
 const CONTRACT_HOST = 'src/assets/mds/tracker/_contract.mds';
 
@@ -642,17 +643,16 @@ const VENDOR_TOKENS: readonly VendorToken[] = [
  * scenario table — that is a platform capability of a different agent, not tracker
  * transport, and a guard that reported it would be asking the QA agent to stop
  * naming the tools it is allowed to call. The whole-directory root is therefore
- * replaced here by the Git agent alone.
+ * replaced here by the safety agent hosts and their shared partial.
  */
 const VENDOR_SCAN_ROOTS: readonly ScanRoot[] = PROVIDER_SCAN_ROOTS.filter(
   r => r.label !== SRC_AGENTS_LABEL,
 );
 
-function vendorCorpus(): CorpusEntry[] {
-  const corpus = scanCorpus().filter(e => VENDOR_SCAN_ROOTS.some(r => e.path.startsWith(`${r.label}/`)));
-  const gitSource = path.join(agentsDir(ROOT), 'git.mds');
-  corpus.push({ path: GIT_HOST, content: readFileSync(gitSource, 'utf-8') });
-  return corpus;
+function vendorCorpus(source = scanCorpus()): CorpusEntry[] {
+  const safetyPaths = new Set([...SAFETY_HOSTS, SHARED_SAFETY_SOURCE]);
+  return source.filter(e => safetyPaths.has(e.path)
+    || VENDOR_SCAN_ROOTS.some(r => e.path.startsWith(`${r.label}/`)));
 }
 
 /**
@@ -693,7 +693,7 @@ export function collectVendorTokens(corpus: CorpusEntry[]): string[] {
 }
 
 describe('provider-scope: no vendor tool literal in loadable text (§14.5)', () => {
-  it('the Git spawn surface names no MCP tool and no transport', () => {
+  it('the safety agent spawn surface names no MCP tool and no transport', () => {
     const corpus = vendorCorpus();
     expect(corpus.length, 'empty corpus').toBeGreaterThan(0);
     for (const root of VENDOR_SCAN_ROOTS) {
@@ -702,12 +702,23 @@ describe('provider-scope: no vendor tool literal in loadable text (§14.5)', () 
         `vendor scan root "${root.label}" contributed no files`,
       ).toBe(true);
     }
-    expect(
-      corpus.map(e => e.path),
-      'the Git generator host must be scanned — it is the source the compiled agent comes from',
-    ).toContain(GIT_HOST);
+    const scannedPaths = new Set(corpus.map(e => e.path));
+    const scannedHosts = new Set(SAFETY_HOSTS.filter(host => scannedPaths.has(host)));
+    expect(scannedHosts.size, `missing safety hosts: ${SAFETY_HOSTS.filter(host => !scannedHosts.has(host)).join(', ')}`)
+      .toBe(SAFETY_AGENTS.length);
+    expect(scannedPaths).toContain(SHARED_SAFETY_SOURCE);
     const violations = collectVendorTokens(corpus);
     expect(violations, `vendor/transport literals:\n  ${violations.join('\n  ')}`).toEqual([]);
+  });
+
+  it.each([...SAFETY_HOSTS, SHARED_SAFETY_SOURCE])('reports a vendor token in %s', file => {
+    const source = scanCorpus();
+    expect(source.some(entry => entry.path === file), file).toBe(true);
+    const seeded = source.map(entry => entry.path === file
+      ? { ...entry, content: `${entry.content}\nRequires MCP.\n` }
+      : entry);
+    expect(collectVendorTokens(vendorCorpus(seeded)).map(hit => hit.split(' — ')[0]))
+      .toContain(`${file}: user-facing "MCP"`);
   });
 
   it('every allowlisted vendor line is still needed: each file really carries it', () => {
@@ -1289,8 +1300,9 @@ const PR_HOST_ALLOWLIST: readonly RegExp[] = [
 
 /** The provider-neutral documents, by corpus label. */
 const NEUTRAL_BODY_PATHS: readonly string[] = [
-  GIT_HOST,
-  'dist/agents/git.md',
+  ...SAFETY_HOSTS,
+  SHARED_SAFETY_SOURCE,
+  ...SAFETY_AGENTS.map(agent => `dist/agents/${agent}.md`),
   'src/assets/mds/tracker/_mcp.mds',
   'dist/skills/git/references/tracker/_mcp.md',
 ];

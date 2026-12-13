@@ -567,6 +567,14 @@ export function compiledBuilds(kind: VariantKind, name: string, root: string = R
   })
 }
 
+/** Agents that carry the shared safety rules. */
+export const SAFETY_AGENTS: readonly string[] = ['git']
+
+/** Every installed variant of each agent that carries the shared safety rules. */
+export function safetyAgentBuilds(agents = SAFETY_AGENTS): (Build & { readonly agent: string })[] {
+  return agents.flatMap(agent => compiledBuilds('agents', agent).map(build => ({ ...build, agent })))
+}
+
 /**
  * Resolve all agents declared in DEVFLOW_PLUGINS.
  * Returns a Map keyed by agent name. Every consumer must assert:
@@ -1133,33 +1141,16 @@ export function walkFiles(
   return result.sort()
 }
 
-// ── Git agent sink corpus ────────────────────────────────────────────────────
-//
-// git.md ∪ dist/skills/git/references/** (ENOENT-tolerant on the dist side).
-// Used by the D11 forward/reverse/bypass guards so the floor stays ≥ 8
-// when posting-op mechanics move into compiled reference files (Phase 2+).
-
 /**
- * Build the D11 sink-class corpus: git.md (via the dist-preferred resolver)
- * plus all compiled skill references under dist/skills/git/references/**
- * (ENOENT-tolerant for Phase 0, before dist/skills/ is built).
- *
- * The references/ tree is walked recursively because Phase 2 nests operation
- * files at references/tracker/github/{op}.md — a flat readdirSync would miss
- * that depth.
- *
- * @param root - Repository root to resolve paths against (default: ROOT).
- *   Pass a temp-dir root in tests to keep corpus construction hermetic.
+ * Each safety agent body plus the compiled Git skill references, including nested provider files.
+ * The resolver prefers compiled agent bodies. The generated reference tree can be absent in fixtures.
  */
-export function gitAgentSinkCorpus(root = ROOT): CorpusEntry[] {
-  const corpus: CorpusEntry[] = []
+export function gitAgentSinkCorpus(root = ROOT, agents = SAFETY_AGENTS): CorpusEntry[] {
+  const corpus: CorpusEntry[] = agents.map(name => {
+    const { path, content } = resolveAgentSource(name, root)
+    return { path, content }
+  })
 
-  // Primary: git.md (via dist-preferred resolver)
-  const git = resolveAgentSource('git', root)
-  corpus.push({ path: git.path, content: git.content })
-
-  // Secondary: compiled skill references — walked recursively so Phase 2's
-  // references/tracker/github/{op}.md depth is covered (ENOENT-tolerant)
   const refsDir = path.join(root, 'dist', 'skills', 'git', 'references')
   const refFiles = walkFiles(refsDir, f => f.endsWith('.md'))
   for (const filePath of refFiles) {

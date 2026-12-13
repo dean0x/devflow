@@ -39,9 +39,31 @@ import {
   VARIANT_MODULES,
   operationReferenceRel,
 } from '../src/core/mds-variants.js';
-import { ROOT, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, collectSafetySections, compiledBuilds, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
+import { ROOT, SAFETY_AGENTS, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, collectSafetySections, compiledBuilds, safetyAgentBuilds, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
 import { RESOLVE_BASE_SCRIPT } from './evidence/seam.js';
 import { COMPLIANCE_ARMED_REFERENCES, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
+
+const safetyBuilds = safetyAgentBuilds(SAFETY_AGENTS);
+const ALWAYS_LOADED_INVARIANTS = {
+  degradation: ['STOP the current fan-out operation immediately', 'THROTTLED ({n} not processed)'],
+  scrub: [
+    '## Comment-sink scrub (D11)',
+    'DO NOT POST',
+    'TRACEABILITY: DEGRADED (redaction unavailable)',
+    'never pipelines',
+    '**Always post `$DEVFLOW_BODY` (scrubbed), never `$DEVFLOW_BODY_RAW`.**',
+    'DEVFLOW_BODY_RAW="$(mktemp)"',
+    'redact-secrets.cjs',
+    '$HOME/.devflow/scripts/',
+  ],
+  principle_8: ['**Marker neutralisation**', '**Never reproduced in a posted body**'],
+} as const;
+
+function missingSafetyInvariants(text: string): string[] {
+  const sections = collectSafetySections(text);
+  return Object.entries(ALWAYS_LOADED_INVARIANTS).flatMap(([section, needles]) =>
+    needles.filter(needle => !sections[section]?.includes(needle)));
+}
 
 /**
  * How many corpus files declare a `## Operation:` section for a TRACKER op: one
@@ -1583,21 +1605,19 @@ describe('git agent — static content guards', () => {
     ).toContain(TOKEN);
   });
 
-  it('P2-S4: the D4 and D11 INVARIANTS stay in the always-loaded agent', () => {
-    // The other half of the split: nothing that decides whether to stop, or whether a
-    // body may be posted, may become a file the spawn might not have.
-    for (const invariant of [
-      'STOP the current fan-out operation immediately',
-      'THROTTLED ({n} not processed)',
-      'DO NOT POST',
-      'TRACEABILITY: DEGRADED (redaction unavailable)',
-      'never pipelines',
-      '**Always post `$DEVFLOW_BODY` (scrubbed), never `$DEVFLOW_BODY_RAW`.**',
-      'DEVFLOW_BODY_RAW="$(mktemp)"',
-      'redact-secrets.cjs',
-    ]) {
-      expect(content, `P2-S4: the invariant ${JSON.stringify(invariant)} must stay in git.md`)
-        .toContain(invariant);
+  it.each(safetyBuilds)('$label keeps D4, D11 and containment rules in its always-loaded body', ({ text, label }) => {
+    expect(missingSafetyInvariants(text), `${label}: missing always-loaded safety rules`).toEqual([]);
+  });
+
+  it.each(safetyBuilds)('$label reports a rule removed from each safety block', ({ text, label }) => {
+    const sections = collectSafetySections(text);
+    for (const [section, needles] of Object.entries(ALWAYS_LOADED_INVARIANTS)) {
+      const block = sections[section];
+      for (const needle of needles) {
+        expect(block, label).toContain(needle);
+        const changed = text.replace(block, block.replaceAll(needle, ''));
+        expect(missingSafetyInvariants(changed), label).toContain(needle);
+      }
     }
   });
 
@@ -2272,37 +2292,6 @@ describe('git agent — static content guards', () => {
   });
 
   // ── Guard 7: D11 comment-sink scrub ─────────────────────────────────────
-
-  it('D11: ## Comment-sink scrub (D11) section exists', () => {
-    expect(
-      content,
-      'git.md is missing "## Comment-sink scrub (D11)" section — silent removal disables unconditional secret redaction',
-    ).toContain('## Comment-sink scrub (D11)');
-  });
-
-  it('D11: redact-secrets.cjs script path with the machine-root prefix is present', () => {
-    expect(content, 'D11: redact-secrets.cjs not referenced').toContain('redact-secrets.cjs');
-    expect(
-      content,
-      'D11: $HOME/.devflow/scripts/ prefix not present — changing the install path silently breaks the scrubber invocation',
-    ).toContain('$HOME/.devflow/scripts/');
-  });
-
-  it('D11: DO NOT POST and TRACEABILITY: DEGRADED (redaction unavailable) are present', () => {
-    expect(content, 'D11: "DO NOT POST" directive missing').toContain('DO NOT POST');
-    expect(
-      content,
-      'D11: "TRACEABILITY: DEGRADED (redaction unavailable)" missing — callers need this exact string to detect scrubber failure',
-    ).toContain('TRACEABILITY: DEGRADED (redaction unavailable)');
-  });
-
-  it('D11: no-pipeline clause is present (&&-chain discipline, never pipelines)', () => {
-    // A pipeline swallows scrubber crashes (fail-open); the &&-chain is the fail-closed mechanism
-    expect(
-      content,
-      'D11: "never pipelines" discipline clause missing — without it, pipeline exits mask scrubber failures',
-    ).toContain('never pipelines');
-  });
 
   /**
    * Does this op section post a body to GitHub? The D11 posting predicate.

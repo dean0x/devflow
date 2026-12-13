@@ -71,8 +71,10 @@ import {
 import {
   FLAGGED_RM,
   ROOT,
+  SAFETY_AGENTS,
+  collectSafetySections,
   gitAgentSinkCorpus,
-  resolveAgentSource,
+  safetyAgentBuilds,
   walkFiles,
   type CorpusEntry,
 } from '../helpers.js';
@@ -693,13 +695,13 @@ const D11_STAGING_FILES: readonly string[] = [
  * control. Throwing rather than returning undefined keeps every claim below from
  * reporting "missing" about a line the search simply failed to locate.
  */
-export function d11RemovalLine(agent: string): string {
-  const line = agent
-    .split('\n')
+export function d11RemovalLine(agent: string, label: string): string {
+  const line = collectSafetySections(agent).scrub
+    ?.split('\n')
     .find(l => l.includes('trap ') && l.includes('rm -- '));
   if (line === undefined) {
     throw new Error(
-      'the always-loaded D11 block states no removal for the staging files it creates. ' +
+      `${label}: the always-loaded D11 block states no removal for the staging files it creates. ` +
       '$DEVFLOW_BODY_RAW holds exactly the bytes the scrub exists to delete, so an abandoned ' +
       'one is a second sink with no gate over it.',
     );
@@ -795,21 +797,21 @@ function d11SinkClass(): CorpusEntry[] {
 }
 
 describe('residue: the D11 staging files are removed, in a shape that runs', () => {
-  it('the always-loaded block owns the removal, with every property that makes it work', () => {
-    const line = d11RemovalLine(resolveAgentSource('git').content);
-    const violations = collectMissingRemovalClaims(line);
+  const builds = safetyAgentBuilds(SAFETY_AGENTS);
+  it.each(builds)('$label owns the D11 removal and states every required property', ({ text, label }) => {
+    const violations = collectMissingRemovalClaims(d11RemovalLine(text, label));
     expect(
       violations,
-      `the D11 removal is stated but incomplete:\n  ${violations.join('\n  ')}`,
+      `${label}: the D11 removal is incomplete:\n  ${violations.join('\n  ')}`,
     ).toEqual([]);
   });
 
-  it('known-bad probe: each property, broken in turn, is reported by the same collector', () => {
+  it.each(builds)('$label reports each missing property', ({ text, label }) => {
     // Mechanic (b): every bad shape is built from the shipped line inside this
     // `it`, per PROPERTY — a claim whose predicate has drifted off the shipped
     // wording would otherwise sit here matching nothing while the arm above passes
     // on the other three.
-    const pristine = d11RemovalLine(resolveAgentSource('git').content);
+    const pristine = d11RemovalLine(text, label);
     expect(
       collectMissingRemovalClaims(pristine),
       'the collector must be silent on the shipped line, or the probe below proves nothing',
@@ -833,23 +835,18 @@ describe('residue: the D11 staging files are removed, in a shape that runs', () 
         line: pristine.replace('GATE=$?; rm -- ', 'rm -- ').replace('; exit "$GATE"', '; GATE=$?'),
       },
     ];
-    for (const { label, line } of wounds) {
-      expect(line, `the wound for "${label}" changed nothing — the probe is inert`)
-        .not.toBe(pristine);
-      expect(
-        collectMissingRemovalClaims(line).map(v => v.split(' — ')[0]),
-        `breaking "${label}" must be reported by the same collector`,
-      ).toContain(`missing: ${label}`);
+    for (const { label: claim, line } of wounds) {
+      expect(line, `${label}: the probe for "${claim}" must change the removal line`).not.toBe(pristine);
+      expect(collectMissingRemovalClaims(line).map(v => v.split(' — ')[0]), label)
+        .toContain(`missing: ${claim}`);
     }
     expect(REMOVAL_CLAIMS.length, 'the claim table is empty').toBeGreaterThanOrEqual(4);
 
     // …and the case the claims cannot express, because there is no line to test:
     // the ORIGINAL defect, an agent that creates the staging files and removes
     // none of them. The finder is what reports it, so the finder is driven too.
-    expect(
-      () => d11RemovalLine('## Comment-sink scrub (D11)\n`DEVFLOW_BODY_RAW="$(mktemp)"` per call.\n'),
-      'an agent with no removal at all must be reported by the finder, not read as a pass',
-    ).toThrow(/states no removal/);
+    const misplaced = `${text.replace(pristine, '')}\n## Output\n${pristine}\n`;
+    expect(() => d11RemovalLine(misplaced, label)).toThrow(`${label}: the always-loaded D11 block states no removal`);
   });
 
   it('no file in the sink class removes a staging file with a flagged `rm`', () => {
