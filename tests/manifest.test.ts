@@ -36,6 +36,23 @@ describe('readManifest', () => {
     expect(result).toBeNull();
   });
 
+  it.each([
+    { label: 'null', versionField: { version: null }, defaultVersion: null },
+    { label: 'empty', versionField: { version: '' }, defaultVersion: null },
+    { label: 'absent', versionField: {}, defaultVersion: null },
+    { label: 'numeric', versionField: { version: 3 }, defaultVersion: 3 },
+  ])('keeps plugins with allowUnknownVersion for a $label version', async ({ versionField, defaultVersion }) => {
+    const plugins = ['devflow-implement', 'devflow-code-review'];
+    const { version: _version, features, ...data } = makeManifest({ plugins });
+    const onDisk = { ...data, features: { ...features, learning: features.curation }, ...versionField };
+    await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(onDisk), 'utf-8');
+
+    expect(await readManifest(tmpDir, { allowUnknownVersion: true })).toMatchObject({ version: 'unknown', plugins });
+    expect(await readManifest(tmpDir)).toEqual(defaultVersion === null
+      ? null
+      : expect.objectContaining({ version: defaultVersion, plugins }));
+  });
+
   it('returns null when features object is missing', async () => {
     const partial = {
       version: '1.4.0',
