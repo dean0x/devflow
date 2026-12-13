@@ -64,6 +64,7 @@ import {
   MDS_COMMAND_HOSTS,
   MDS_GENERATOR_HOSTS,
   POSTING_OPERATIONS,
+  POSTING_OPERATIONS_BY_AGENT,
 } from '../fixtures/mds-manifest.js'
 
 /**
@@ -299,11 +300,12 @@ describe('posting absence: the scan is not empty by design (AC-13)', () => {
     expect(silent.map(pattern => pattern.id), 'a pattern that matches no on prompt proves nothing about an off one').toEqual([])
   })
 
-  it('the Git agent names all eight posting operations, so the agent scan is held by the same names', () => {
-    const git = on.agents.find(file => file.path === 'dist/agents/git.md')
-    expect(git, 'dist/agents/git.md is read').toBeDefined()
-    const named = POSTING_OPERATIONS.filter(op => new RegExp(`\\b${op}\\b`).test(git?.text ?? ''))
-    expect(named).toEqual([...POSTING_OPERATIONS])
+  it.each(Object.entries(POSTING_OPERATIONS_BY_AGENT))('%s names all its posting operations on', (agent, ops) => {
+    const file = `dist/agents/${agent}.md`
+    const sources = on.agents.filter(entry => entry.path === file)
+    expect(sources, `${file} is read`).toHaveLength(1)
+    expect(ops.length, `${agent} has posting routes`).toBeGreaterThan(0)
+    expect(collectPostingHits(sources, OP_NAME_PATTERNS, [])).toEqual(ops.map(op => `${file}: op ${op}`))
   })
 
   it('no compliance-on prompt prints the compliance-off notice (AC-18)', () => {

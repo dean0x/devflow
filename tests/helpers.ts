@@ -593,7 +593,7 @@ export function compiledBuilds(kind: VariantKind, name: string, root: string = R
 }
 
 /** Agents that carry the shared safety rules. */
-export const SAFETY_AGENTS: readonly string[] = ['git']
+export const SAFETY_AGENTS: readonly string[] = ['git', 'track']
 
 /** Every installed variant of each agent that carries the shared safety rules. */
 export function safetyAgentBuilds(agents = SAFETY_AGENTS): (Build & { readonly agent: string })[] {

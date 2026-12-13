@@ -251,12 +251,12 @@
       "description": "New floor: 3. The on and off set checks count distinct tracker provider folders with a reference file: GitHub, Jira and Linear."
     },
     {
-      "id": "git-agent-remote-io-ops",
-      "floor": 16,
-      "pattern": "toBeGreaterThanOrEqual(16); // floor: git-agent-remote-io-ops",
+      "id": "agent-remote-io-agents",
+      "floor": 2,
+      "pattern": "toBeGreaterThanOrEqual(2); // floor: agent-remote-io-agents",
       "occurrences": 1,
       "sourceFile": "tests/git-agent.test.ts",
-      "description": "AC-0.6b: REQUIRED_OPS detected as doing remote I/O, read from each operation's single reference for the GitHub provider — the file a spawn is told to read, holding the operation's Input, degradation notes, Output and steps. Replaces a bare `> 0` non-vacuity check, which one detected op satisfies and which therefore cannot tell a corpus narrowing from a real removal. Zero headroom at 16 (14 + #363's update-pr-evidence + #364's associate-release). The D4 evidence half of the same guard reads the same references, so both halves share one corpus: an operation's degradation notes sit in the reference a spawn loads to run it, and a read narrowed to git.md alone would drop every op whose remote-I/O indicators live in its reference."
+      "description": "The old 16-op floor becomes exact set equality across both rosters. New floor: 2 distinct agents contribute remote I/O to that set."
     },
     {
       "id": "write-fence-row-count",

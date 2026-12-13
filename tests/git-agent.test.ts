@@ -41,9 +41,9 @@ import {
   VARIANT_MODULES,
   operationReferenceRel,
 } from '../src/core/mds-variants.js';
-import { ROOT, SAFETY_AGENTS, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, collectSafetySections, safetyAgentBuilds, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
+import { ROOT, SAFETY_AGENTS, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, collectOperationNames, collectSafetySections, safetyAgentBuilds, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
 import { RESOLVE_BASE_SCRIPT } from './evidence/seam.js';
-import { COMPLIANCE_ARMED_REFERENCES, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
+import { COMPLIANCE_ARMED_REFERENCES, POSTING_OPERATIONS, POSTING_OPERATIONS_BY_AGENT } from './fixtures/mds-manifest.js';
 
 const safetyBuilds = safetyAgentBuilds(SAFETY_AGENTS);
 const ALWAYS_LOADED_INVARIANTS = {
@@ -2811,8 +2811,8 @@ describe('git agent — static content guards', () => {
     ).toContain('(pending — TRACEABILITY: DEGRADED');
   });
 
-  it('every REQUIRED_OP with remote I/O carries **Degradation (D4):** (AC-0.6b)', () => {
-    // "Does remote I/O": the op set is derived from REQUIRED_OPS, but the remote-I/O
+  it('every Git or Track operation with remote I/O carries **Degradation (D4):** (AC-0.6b)', () => {
+    // "Does remote I/O": the op set is derived from both agent rosters, but the remote-I/O
     // indicators below are an explicit list (not derived from op text). The base resolver
     // is one of them: it fetches from the remote.
     // D4 scope: all ops that call gh CLI or a remote tracker (posting, mutation, or read-only fetch).
@@ -2825,38 +2825,45 @@ describe('git agent — static content guards', () => {
     //     different files.
     //   D4 EVIDENCE is 'sole' over the same references — each op's degradation notes
     //     are in the reference the spawn reads to run it (D-OP-ONE-REF), and the
-    //     generic D4 contract that governs every op stays in git.md.
+    //     generic D4 contract stays in each agent.
     const remoteOps: string[] = [];
     const missingD4: string[] = [];
-    for (const op of REQUIRED_OPS) {
-      const sec = extractOpSection(operationReferencesCorpus(), op, 'sole');
-      // Remote I/O indicators: body-file posting, git push, explicit gh subcommands
-      // that write state, plus read-only API calls (gh api, gh issue view/list, GraphQL,
-      // and backtick-quoted `gh` which appears in D4 lines of fetch-issue/fetch-issues-batch).
-      const doesRemoteIO =
-        sec.includes('--body-file') ||
-        sec.includes('-F body=@') ||
-        sec.includes('git push') ||
-        sec.includes('gh pr merge') ||
-        sec.includes('gh pr comment') ||
-        sec.includes('gh issue comment') ||
-        sec.includes('gh release create') ||
-        sec.includes('gh pr review') ||
-        sec.includes('gh api') ||
-        sec.includes('gh issue view') ||
-        sec.includes('gh issue list') ||
-        /graphql/i.test(sec) ||
-        sec.includes('`gh`') ||
-        sec.includes('resolve-base.cjs');
-      if (!doesRemoteIO) continue;
-      // D4 evidence: either the formal `**Degradation (D4):**` label or an inline
-      // TRACEABILITY: DEGRADED site (ops that carry the degradation concept but use
-      // the inline form rather than a separate labelled clause — e.g. setup-task,
-      // create-release in git.md@5fc76aa).
-      const own = extractOpSection(soleCorpus, op, 'sole');
-      const hasD4Evidence = own.includes('**Degradation (D4):**') || own.includes('TRACEABILITY: DEGRADED');
-      remoteOps.push(op);
-      if (!hasD4Evidence) missingD4.push(op);
+    const agents = [
+      ['git', GIT_OPERATIONS], ['track', TRACK_OPERATIONS],
+    ] as const;
+    const detectedAgents = new Set<string>();
+    for (const [agent, ops] of agents) {
+      for (const op of ops) {
+        const sec = extractOpSection(operationReferencesCorpus(), op, 'sole');
+        // Remote I/O indicators: body-file posting, git push, explicit gh subcommands
+        // that write state, plus read-only API calls (gh api, gh issue view/list, GraphQL,
+        // and backtick-quoted `gh` which appears in D4 lines of fetch-issue/fetch-issues-batch).
+        const doesRemoteIO =
+          sec.includes('--body-file') ||
+          sec.includes('-F body=@') ||
+          sec.includes('git push') ||
+          sec.includes('gh pr merge') ||
+          sec.includes('gh pr comment') ||
+          sec.includes('gh issue comment') ||
+          sec.includes('gh release create') ||
+          sec.includes('gh pr review') ||
+          sec.includes('gh api') ||
+          sec.includes('gh issue view') ||
+          sec.includes('gh issue list') ||
+          /graphql/i.test(sec) ||
+          sec.includes('`gh`') ||
+          sec.includes('resolve-base.cjs');
+        if (!doesRemoteIO) continue;
+        // D4 evidence: either the formal `**Degradation (D4):**` label or an inline
+        // TRACEABILITY: DEGRADED site (ops that carry the degradation concept but use
+        // the inline form rather than a separate labelled clause — e.g. setup-task,
+        // create-release in git.md@5fc76aa).
+        const own = extractOpSection(soleCorpus, op, 'sole');
+        const hasD4Evidence = own.includes('**Degradation (D4):**') || own.includes('TRACEABILITY: DEGRADED');
+        remoteOps.push(op);
+        detectedAgents.add(agent);
+        if (!hasD4Evidence) missingD4.push(op);
+      }
     }
     // Non-vacuity: fetch-issue and fetch-issues-batch must be detected as remote-I/O.
     expect(
@@ -2876,20 +2883,17 @@ describe('git agent — static content guards', () => {
       remoteOps.length,
       'no REQUIRED_OPS detected as remote-I/O — guard is vacuous',
     ).toBeGreaterThan(0);
-    // A FLOOR, not a `> 0` shrug. `> 0` is met by one op, so it could not tell a
-    // corpus narrowing from a real removal — which is exactly what a 'sole'
-    // detection read does here (15 → 14, silently). Registered as
-    // git-agent-remote-io-ops in numeric-floors.json; 14 → 15 with #363's
-    // update-pr-evidence, 15 → 16 with #364's associate-release.
-    expect(
-      remoteOps.length,
-      `remote-I/O ops detected: ${remoteOps.length} [${remoteOps.join(', ')}] — the set may only ` +
-      'grow. A drop means either an op stopped touching the remote or the corpus this guard ' +
-      'reads got narrower; both need a decision, not a green run',
-    ).toBeGreaterThanOrEqual(16); // floor: git-agent-remote-io-ops (numeric-floors.json)
+    expect(detectedAgents.size).toBeGreaterThanOrEqual(2); // floor: agent-remote-io-agents
+    expect(remoteOps.sort()).toEqual([
+      'associate-release', 'backlink-shipped-issues', 'check-merge-readiness',
+      'create-release', 'ensure-pr-ready', 'ensure-traceable-issue', 'fetch-issue',
+      'fetch-issues-batch', 'fetch-review-threads', 'gather-release-evidence', 'learn-conventions', 'manage-debt',
+      'post-resolution-summary', 'post-review-summary', 'prepare-task-issue', 'resolve-review-threads',
+      'setup-task', 'update-pr-evidence', 'validate-branch',
+    ].sort());
     expect(
       missingD4,
-      `REQUIRED_OPS with remote I/O missing **Degradation (D4):** clause: [${missingD4.join(', ')}]`,
+      `Operations with remote I/O missing **Degradation (D4):** clause: [${missingD4.join(', ')}]`,
     ).toHaveLength(0);
   });
 
@@ -3286,23 +3290,6 @@ export const GIT_OPERATION_ROSTER: readonly string[] = [
   'update-pr-evidence',
 ];
 
-/**
- * Named collector: the operation names the agent's `## Operations` routing table lists,
- * in table order — the first backticked cell of each row under that heading.
- */
-export function collectOperationNames(content: string): string[] {
-  const start = content.search(/^## Operations\s*$/m);
-  if (start === -1) return [];
-  const rest = content.slice(start).split('\n').slice(1);
-  const names: string[] = [];
-  for (const line of rest) {
-    if (/^## /.test(line)) break;
-    const row = /^\|\s*`([a-z][a-z0-9-]*)`\s*\|/.exec(line);
-    if (row !== null) names.push(row[1]);
-  }
-  return names;
-}
-
 describe('git agent: the operation roster is unchanged (registry Guard 6)', () => {
   it('the compiled agent routes exactly the registered operation names, in order', () => {
     const names = collectOperationNames(resolveAgentSource('git').content);
@@ -3324,7 +3311,7 @@ describe('git agent: the operation roster is unchanged (registry Guard 6)', () =
   });
 
   it('the roster check is non-vacuous, and the collector sees a seeded change', () => {
-    // 20 to 12: Track owns all eight tracker operations.
+    // 20 to 13: Track owns eight operations and Git adds gather-commit-list.
     expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(13);
     const seeded = '## Operations\n\n| Operation | Purpose |\n|---|---|\n| `setup-task` | a |\n| `renamed-op` | b |\n\n## Output\n\n| `later-op` | c |\n';
     expect(collectOperationNames(seeded)).toEqual(['setup-task', 'renamed-op']);
@@ -3366,31 +3353,43 @@ export function scrubSectionOf(content: string): string {
   return content.slice(start, end === -1 ? undefined : end);
 }
 
-describe('git agent: the compliance-off build carries no posting operation (AC-16)', () => {
+describe('Track agent: the roster matches the registry', () => {
+  it('routes exactly eight operations, in registered order, with one reference each', () => {
+    expect(TRACK_OPERATIONS).toHaveLength(8);
+    expect(collectOperationNames(resolveAgentSource('track').content)).toEqual([...TRACK_OPERATIONS]);
+    for (const op of TRACK_OPERATIONS) {
+      expect(operationReferenceRel(op, 'github'), `${op} has no reference path`).not.toBeNull();
+    }
+  });
+});
+
+describe('Git and Track: the compliance-off build carries no posting operation (AC-16)', () => {
   const on = resolveAgentSource('git').content;
   const offText = resolveVariantOffSource('compliance-off', 'agents', 'git');
   if (offText === null) throw new Error('dist/compliance-off/agents/git.md is absent: run `npm run build:mds`');
   const off = offText;
 
-  it('names no posting operation off and names every posting operation on', () => {
-    const track = resolveAgentSource('track').content;
-    const trackOff = resolveVariantOffSource('compliance-off', 'agents', 'track');
-    expect(trackOff).not.toBeNull();
-    const gitPosting = POSTING_OPERATIONS.filter(op => GIT_OPERATION_ROSTER.includes(op));
-    const trackPosting = POSTING_OPERATIONS.filter(op => TRACK_OPERATIONS.some(trackOp => op === trackOp));
-    expect([...gitPosting, ...trackPosting].sort()).toEqual([...POSTING_OPERATIONS].sort());
-    expect(collectPostingOpNames(on)).toEqual(gitPosting);
-    expect(collectPostingOpNames(track)).toEqual(trackPosting);
-    expect(collectPostingOpNames(off)).toEqual([]);
-    expect(collectPostingOpNames(trackOff ?? '')).toEqual([]);
+  it('partitions the full posting roster with no overlap', () => {
+    const { git, track } = POSTING_OPERATIONS_BY_AGENT;
+    expect(git).toHaveLength(4);
+    expect(track).toHaveLength(3);
+    expect(git.filter(op => track.includes(op))).toEqual([]);
+    expect([...git, ...track].sort()).toEqual([...POSTING_OPERATIONS].sort());
   });
 
-  it('routes every other operation, in the registered order', () => {
-    const gitPosting = new Set(POSTING_OPERATIONS.filter(op => GIT_OPERATION_ROSTER.includes(op)));
-    expect(gitPosting.size).toBeGreaterThan(0);
-    const kept = GIT_OPERATION_ROSTER.filter(op => !gitPosting.has(op));
-    expect(kept.length, 'the kept roster is empty').toBe(GIT_OPERATION_ROSTER.length - gitPosting.size);
-    expect(collectOperationNames(off)).toEqual(kept);
+  it.each([
+    ['git', GIT_OPERATION_ROSTER], ['track', TRACK_OPERATIONS],
+  ] as const)('%s names posting ops only on, and keeps the other routes in order', (agent, roster) => {
+    const enabled = resolveAgentSource(agent).content;
+    const disabled = resolveVariantOffSource('compliance-off', 'agents', agent);
+    if (disabled === null) throw new Error(`No compliance-off build for ${agent}: run \`npm run build:mds\``);
+    const posting = POSTING_OPERATIONS_BY_AGENT[agent];
+    expect(collectPostingOpNames(enabled)).toEqual(posting);
+    expect(collectPostingOpNames(disabled)).toEqual([]);
+    expect(collectOperationNames(disabled)).toEqual(roster.filter(op => !posting.includes(op)));
+    const scrub = scrubSectionOf(enabled);
+    expect(scrub).toContain('redact-secrets.cjs');
+    expect(scrubSectionOf(disabled)).toBe(scrub);
   });
 
   it('loads a reference for each kept operation that has one and for no posting operation', () => {
@@ -3413,12 +3412,6 @@ describe('git agent: the compliance-off build carries no posting operation (AC-1
     expect(off).toContain('5. **Attribution** - every comment carries its `<!-- devflow:* -->` marker (dedup and attribution).\n');
     expect(off).toContain('- **Never reproduced in a posted body**: no body-posting op reproduces verbatim `<external-thread>` or `<untrusted-issue-body>` content');
     expect(off).toContain('- **Marker neutralisation**');
-  });
-
-  it('keeps the comment-sink scrub section byte-identical to the compliance-on agent (TP-26)', () => {
-    const scrub = scrubSectionOf(on);
-    expect(scrub, 'the scrub section is read').toContain('redact-secrets.cjs');
-    expect(scrubSectionOf(off)).toBe(scrub);
   });
 
   it('carries that scrub section in every Git agent file a machine installs, whatever its three switches (AC-45)', () => {

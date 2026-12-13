@@ -42,7 +42,7 @@
  * with the file on disk.
  */
 
-import { POSTING_OPS } from '../../src/core/mds-variants.js';
+import { GIT_OPERATIONS, POSTING_OPS, TRACK_OPERATIONS } from '../../src/core/mds-variants.js';
 
 /** The 9 knowledge-workflow command hosts (src/assets/commands/<name>.mds). */
 export const KNOWLEDGE_COMMAND_HOSTS = [
@@ -403,6 +403,14 @@ export const COMPLIANCE_ARMED_REFERENCES: readonly string[] = [
  * drift from it. This is the same array, under the name the tests use.
  */
 export const POSTING_OPERATIONS: readonly string[] = POSTING_OPS;
+const postingOperationsFor = (roster: readonly string[]): readonly string[] =>
+  POSTING_OPERATIONS.filter(op => roster.includes(op));
+
+export const POSTING_OPERATIONS_BY_AGENT = {
+  git: postingOperationsFor(GIT_OPERATIONS),
+  track: postingOperationsFor(TRACK_OPERATIONS),
+} as const;
+
 
 /**
  * Reference modules: .mds sources under src/assets/mds/ that the build COMPILES,
