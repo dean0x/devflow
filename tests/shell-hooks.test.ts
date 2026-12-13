@@ -5647,11 +5647,12 @@ describe('ensure-proxy behavioral tests', () => {
         fs.writeFileSync(cliPath, '');
         const nodePath = path.join(trusted, 'node');
         fs.writeFileSync(nodePath, '#!/bin/bash\nexec /bin/bash "$@"\n', { mode: 0o700 });
-        fs.writeFileSync(path.join(dist, 'provider-session-start.js'), `printf '%s' '${restart}'`);
+        const providerNotice = 'Provider notice ready';
+        fs.writeFileSync(path.join(dist, 'provider-session-start.js'), `printf '%s' '${providerNotice}'`);
         writeProxyJson({ enabled: true, port, nodePath, cliPath });
         const run = runHook(PROXY_HOOK, SESSION_INPUT, homeDir);
         expect(run.exitCode).toBe(0);
-        expect(JSON.parse(run.stdout)).toEqual({ systemMessage: restart });
+        expect(JSON.parse(run.stdout)).toEqual({ systemMessage: providerNotice });
       } finally {
         fs.rmSync(trusted, { recursive: true, force: true });
       }
@@ -5667,6 +5668,10 @@ describe('ensure-proxy behavioral tests', () => {
   });
 
   it.each(['old', 'slow', 'failed'] as const)('uses one bounded foreground health read without curl (%s)', async condition => {
+    const installed = await resolveProxyBin();
+    if (!installed.ok) throw new Error(installed.error);
+    const installedVersion = installed.value.version;
+    if (installedVersion === undefined) throw new Error('Missing installed relay version');
     const healthRead = vi.fn();
     const healthTimedOut = vi.fn();
     const server = net.createServer(socket => {
@@ -5675,7 +5680,7 @@ describe('ensure-proxy behavioral tests', () => {
       socket.once('data', () => {
         healthRead();
         if (condition === 'slow') return;
-        const body = JSON.stringify({ name: 'subswitch', version: condition === 'failed' ? '0.15.0' : '0.13.0',
+        const body = JSON.stringify({ name: 'subswitch', version: condition === 'failed' ? installedVersion : '0.13.0',
           pid: 123, nonce: 'a'.repeat(32) });
         socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
       });
@@ -5701,13 +5706,11 @@ describe('ensure-proxy behavioral tests', () => {
         if (executable === undefined) throw new Error(`Missing system tool: ${tool}`);
         fs.symlinkSync(executable, path.join(bin, tool));
       }
-      const installed = await resolveProxyBin();
-      if (!installed.ok) throw new Error(installed.error);
       writeProxyJson({ enabled: true, port: address.port, binPath: installed.value.binPath, nodePath, cliPath });
       const now = Date.now();
       if (condition === 'failed') {
         fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-relay-upgrade.json'), JSON.stringify({
-          pair: { running: '0.15.0', installed: '0.15.0' }, state: 'failed', at: now,
+          pair: { running: installedVersion, installed: installedVersion }, state: 'failed', at: now,
         }), { mode: 0o600 });
       }
       fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
