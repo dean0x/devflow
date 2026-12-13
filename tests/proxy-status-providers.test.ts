@@ -171,6 +171,49 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(text).not.toContain('--on');
   });
 
+  it('prints the fallback warning after provider setup lines', async () => {
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, resultAt: Date.now(),
+      checkStatus: 'ok', pendingSince: null, ruleChangesSkipped: true,
+      providers: [{ id: 'cursor', state: 'not_checked', active: false, expiresAt: null, renewable: false }] }));
+    const info = vi.mocked(p.log.info).mockImplementation(() => {});
+    const warn = vi.mocked(p.log.warn).mockImplementation(() => {});
+
+    await statusInfo(null);
+
+    const setup = info.mock.calls.findIndex(([line]) => String(line).includes('Cursor: sign-in status unavailable.'));
+    const warning = warn.mock.calls.findIndex(([line]) => String(line) ===
+      'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.');
+    expect(setup).toBeGreaterThanOrEqual(0);
+    expect(warning).toBeGreaterThanOrEqual(0);
+    expect(info.mock.invocationCallOrder[setup]).toBeLessThan(warn.mock.invocationCallOrder[warning] ?? -1);
+  });
+
+  it('excludes a signed-out catalog model and fallback despite a different provider label', async () => {
+    const models = await import('../src/core/model-discovery.js');
+    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue({
+      known: true, source: 'cache', cursorPool: null,
+      models: [{ id: 'kimi-model', provider: 'kimi', aliases: [] }, { id: 'gemini-model', provider: 'gemini', aliases: [] }],
+      aliasToId: new Map([['kimi-model', 'kimi-model'], ['gemini-model', 'gemini-model']]),
+      selectableNames: ['kimi-model', 'gemini-model'],
+    });
+    seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
+      explore: { model: 'kimi-model' }, review: { provider: 'kimi', model: 'gemini-model', fallback: ['gemini-model'] },
+    } }));
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true,
+      resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, providers: [
+        { id: 'kimi', state: 'signed_in', active: true, expiresAt: null, renewable: false },
+        { id: 'gemini', state: 'signed_out', active: true, expiresAt: null, renewable: false },
+      ] }));
+
+    try {
+      const output = (await statusInfo({ kimi: {}, gemini: {} })).join('\n');
+      expect(output).toContain('External-mapped agents: 1');
+      expect(output).toContain('Kimi: routing on, mode auto (default), provisioned yes, authorized yes, signed in');
+      expect(output).toContain('Gemini: routing off, mode auto (default), provisioned yes, authorized no, signed out');
+      expect(output).not.toContain('Fallbacks:');
+    } finally { catalog.mockRestore(); }
+  });
+
   it('prints no provider hint when every opt-in provider is on', async () => {
     const info = await statusInfo({ codex: {}, kimi: {}, gemini: {}, cursor: {} });
 

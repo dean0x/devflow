@@ -1237,7 +1237,6 @@ async function runStatus(): Promise<void> {
     .filter(entry => entry.fallback !== undefined && entry.fallback.every(modelAuthorized)).length : 0;
   const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
   reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health, view.authorized), view.ruleRepairRejected);
-  if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
   if (view.checkPending) p.log.info('Provider check: pending.');
   for (const id of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
@@ -1251,6 +1250,7 @@ async function runStatus(): Promise<void> {
   }
   const setupLines = providerSetupLines(view.configured, view.providers);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
+  if (view.fallbackRuleWarning !== undefined) p.log.warn(view.fallbackRuleWarning);
 
   // Log path
   p.log.info(`Proxy log: ${color.dim(logPath)}`);
