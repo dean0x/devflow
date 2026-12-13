@@ -36,6 +36,7 @@ d .claude/agents/devflow/
 - .claude/agents/devflow/skim.md
 - .claude/agents/devflow/synthesize.md
 - .claude/agents/devflow/test.md
+- .claude/agents/devflow/track.md
 - .claude/agents/devflow/triage.md
 - .claude/agents/devflow/validate.md
 d .claude/commands/
@@ -176,6 +177,7 @@ d .claude/skills/devflow:git/references/pr/
 - .claude/skills/devflow:git/references/pr/create-release.md
 - .claude/skills/devflow:git/references/pr/ensure-pr-ready.md
 - .claude/skills/devflow:git/references/pr/fetch-review-threads.md
+- .claude/skills/devflow:git/references/pr/gather-commit-list.md
 - .claude/skills/devflow:git/references/pr/validate-branch.md
 - .claude/skills/devflow:git/references/setup-task.md
 - .claude/skills/devflow:git/references/sources.md
