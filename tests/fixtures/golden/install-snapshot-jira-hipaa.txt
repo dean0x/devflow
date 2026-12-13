@@ -176,6 +176,8 @@ d .claude/skills/devflow:git/references/
 d .claude/skills/devflow:git/references/pr/
 - .claude/skills/devflow:git/references/pr/check-ci-status.md
 - .claude/skills/devflow:git/references/pr/check-merge-readiness.md
+- .claude/skills/devflow:git/references/pr/create-release.md
+- .claude/skills/devflow:git/references/pr/ensure-pr-ready.md
 - .claude/skills/devflow:git/references/pr/fetch-review-threads.md
 - .claude/skills/devflow:git/references/pr/post-resolution-summary.md
 - .claude/skills/devflow:git/references/pr/post-review-summary.md
@@ -190,8 +192,6 @@ d .claude/skills/devflow:git/references/tracker/
 d .claude/skills/devflow:git/references/tracker/github/
 - .claude/skills/devflow:git/references/tracker/github/associate-release.md
 - .claude/skills/devflow:git/references/tracker/github/backlink-shipped-issues.md
-- .claude/skills/devflow:git/references/tracker/github/create-release.md
-- .claude/skills/devflow:git/references/tracker/github/ensure-pr-ready.md
 - .claude/skills/devflow:git/references/tracker/github/ensure-traceable-issue.md
 - .claude/skills/devflow:git/references/tracker/github/fetch-issue.md
 - .claude/skills/devflow:git/references/tracker/github/fetch-issues-batch.md
@@ -201,8 +201,6 @@ d .claude/skills/devflow:git/references/tracker/github/
 d .claude/skills/devflow:git/references/tracker/jira/
 - .claude/skills/devflow:git/references/tracker/jira/associate-release.md
 - .claude/skills/devflow:git/references/tracker/jira/backlink-shipped-issues.md
-- .claude/skills/devflow:git/references/tracker/jira/create-release.md
-- .claude/skills/devflow:git/references/tracker/jira/ensure-pr-ready.md
 - .claude/skills/devflow:git/references/tracker/jira/ensure-traceable-issue.md
 - .claude/skills/devflow:git/references/tracker/jira/fetch-issue.md
 - .claude/skills/devflow:git/references/tracker/jira/fetch-issues-batch.md
@@ -212,8 +210,6 @@ d .claude/skills/devflow:git/references/tracker/jira/
 d .claude/skills/devflow:git/references/tracker/linear/
 - .claude/skills/devflow:git/references/tracker/linear/associate-release.md
 - .claude/skills/devflow:git/references/tracker/linear/backlink-shipped-issues.md
-- .claude/skills/devflow:git/references/tracker/linear/create-release.md
-- .claude/skills/devflow:git/references/tracker/linear/ensure-pr-ready.md
 - .claude/skills/devflow:git/references/tracker/linear/ensure-traceable-issue.md
 - .claude/skills/devflow:git/references/tracker/linear/fetch-issue.md
 - .claude/skills/devflow:git/references/tracker/linear/fetch-issues-batch.md

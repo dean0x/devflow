@@ -24,7 +24,8 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'fs'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import * as path from 'path'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
@@ -571,7 +572,7 @@ describe('#364/#365: `--limit` on every `gh pr list` in the agent, the reference
       'commands/release.md',
       'skills/git/references/learn-conventions.md',
       'skills/git/references/tracker/github/gather-release-evidence.md',
-      'skills/git/references/tracker/github/ensure-pr-ready.md',
+      'skills/git/references/pr/ensure-pr-ready.md',
       'src/assets/skills/git/SKILL.md',
       'src/assets/skills/git/references/patterns.md',
     ]) {
@@ -605,23 +606,46 @@ describe('#364/#365: `--limit` on every `gh pr list` in the agent, the reference
   })
 
   it('known-bad probe: the pre-#365 open-PR lookup in the ensure-pr-ready reference is reported', () => {
-    const prReady = corpus.find(c => c.file === 'skills/git/references/tracker/github/ensure-pr-ready.md')!.content
+    const prReady = corpus.find(c => c.file === 'skills/git/references/pr/ensure-pr-ready.md')!.content
     const seeded = prReady.replace('--state open --limit 1', '--state open')
     expect(seeded, 'the seed must land on the shipped lookup').not.toBe(prReady)
     expect(collectUnboundedInvocations(seeded)).toEqual(['gh pr list --head {branch} --state open'])
   })
 })
 
-// ---------------------------------------------------------------------------
-// create-release — the shipped-issues heading
-// ---------------------------------------------------------------------------
+function findRawShippedPaste(body: string): boolean {
+  return /(?:append|paste) `SHIPPED_SECTION`/i.test(body)
+}
 
-describe('create-release names the shipped-issues section the releases carry', () => {
-  it.each(PROVIDERS)('%s appends a `## Shipped Issues` section, and names no closed-issues step', provider => {
-    const ref = requireRef(`tracker/${provider}/create-release.md`)
-    const steps = ref.split('\n').filter(line => line.includes('If `SHIPPED_ISSUES`'))
-    expect(steps, 'the reference holds exactly one SHIPPED_ISSUES step').toHaveLength(1)
-    expect(steps[0]).toContain('append a `## Shipped Issues` section')
-    expect(ref).not.toMatch(/closed[- ]issues/i)
+// TP-20 excludes tracker conventions; the release's repo version naming read stays.
+describe('code-host release notes', () => {
+  it('uses only the gated shipped section, never tracker mechanics or inputs', () => {
+    const ref = requireRef('pr/create-release.md')
+    expect(ref).not.toMatch(/_contract(?:_offgithub)?\.md|_mcp\.md|tracker\/|\.tracker\.|SHIPPED_ISSUES/)
+    expect(ref).toContain('`SHIPPED_SECTION` (optional)')
+    expect(ref).toContain('shipped-check --file "$F"')
+    expect(ref.indexOf('shipped-check --file')).toBeLessThan(ref.indexOf('gh release create'))
+    expect(ref).toContain('Paste only admitted stdout lines')
+    expect(findRawShippedPaste(ref)).toBe(false)
+    expect(findRawShippedPaste(ref + '\nPaste `SHIPPED_SECTION` verbatim.')).toBe(true)
+  })
+
+  it('pins the Linear internal-id row to the gather reference', () => {
+    const script = path.join(ROOT, 'src/assets/scripts/release-trace.cjs')
+    const { LINEAR_INTERNAL_ID_RE } = createRequire(import.meta.url)(script) as { LINEAR_INTERNAL_ID_RE: RegExp }
+    const gather = requireRef('tracker/linear/gather-release-evidence.md')
+    expect(gather).toContain(`internal-id form \`${LINEAR_INTERNAL_ID_RE.source}\``)
+    expect(gather).toContain('If the confirmed issue has no team key')
+  })
+
+  it.each(PROVIDERS)('%s gathers only references for the shipped section', provider => {
+    const ref = requireRef(`tracker/${provider}/gather-release-evidence.md`)
+    expect(ref).toContain(`SHIPPED_GRAMMAR: ${provider}`)
+    expect(ref).toContain('one `- {rendered ref}` per line')
+    expect(ref).toContain('Never include an issue title')
+    expect(ref).toContain('its KEY must equal the resolved project key')
+    expect(ref).toContain('first ≤50')
+    expect(ref).toContain('…and {n} more issues')
+    expect(ref).not.toContain('D4 degrade if enrichment fails')
   })
 })

@@ -62,6 +62,7 @@ import {
   GATED_REFERENCE_MODULE_SOURCES,
   POSTING_OPS,
   PR_HOST_OPS,
+  operationReferenceRel,
   TRACKER_OPS,
   COMPLIANCE_OFF_OMITTED_DOCS,
   COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR,
@@ -617,6 +618,20 @@ describe('expandVariants', () => {
     ).toEqual(resolved.flatMap(m => [...m.ops]));
   });
 
+  it('emits each code-host op once and keeps the combined host fanout above the floor', () => {
+    const ops = ['ensure-pr-ready', 'create-release'];
+    const pairs = valueOf(expandVariants());
+    expect(pairs.filter(pair => pair.relPath.startsWith('pr/'))).toHaveLength(10);
+    for (const op of ops) {
+      expect(pairs.filter(pair => pair.op === op).map(pair => pair.relPath)).toEqual([`pr/${op}.md`]);
+      for (const provider of ['github', 'jira', 'linear']) {
+        expect(operationReferenceRel(op, provider)).toBe(`pr/${op}.md`);
+      }
+    }
+    expect(TRACKER_OPS).toHaveLength(MIN_VARIANT_PAIRS);
+    const host = VARIANT_MODULES.find(mod => mod.subdir === 'pr')!;
+    expect(errorOf(expandVariants([{ ...host, ops }])).kind).toBe('too-few-pairs');
+  });
   it('every FAN-OUT module clears the minimum — a short roster makes parity vacuous', () => {
     // GAP-42 / AC-1.2: a one- or two-element roster is structurally identical to a
     // single-arm conditional, and every "every op has a file" assertion over it
@@ -763,7 +778,7 @@ describe('splitVariantSections', () => {
     const err = errorOf(splitVariantSections(short, entries(TRACKER_GITHUB_OPS)));
     expect(err.kind).toBe('missing-section');
     if (err.kind !== 'missing-section') throw new Error('unexpected kind');
-    expect(err.ops).toEqual(['ensure-pr-ready']);
+    expect(err.ops).toEqual(['ensure-traceable-issue']);
   });
 
   it('known-bad probe: a marked section with an empty body is refused (GAP-44)', () => {
@@ -1705,15 +1720,15 @@ describe('the build id (D-BUILD-ID)', () => {
  * LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
  * post-wave-report references left the manifest, so the counted code is removed and no coverage is lost.
  */
-const INSTALLED_REFS = 44;
+const INSTALLED_REFS = 40;
 
 /**
  * Files a compliance-OFF install carries: the compliance-on manifest less the thirteen
- * posting operation files and the publication-gate document (44 - 14). Registered in
+ * posting operation files and the publication-gate document (40 - 14). Registered in
  * tests/fixtures/numeric-floors.json as installed-reference-count-compliance-off.
- * A floor, not an equality: a new kept reference raises it, and it never lowers.
+ * The code-host move takes it from 30 to 26; two sets of three references become two files.
  */
-const INSTALLED_REFS_COMPLIANCE_OFF = 30;
+const INSTALLED_REFS_COMPLIANCE_OFF = 26;
 
 describe('installedReferenceManifest — every provider, whatever the machine selected', () => {
   const generated = generatedReferenceManifest();
@@ -1836,13 +1851,12 @@ describe('POSTING_OPS and the compliance-off reference manifest (TP-56)', () => 
   });
 
   it('keeps check-merge-readiness and every other document the posting steps do not own', () => {
-    expect(off).toContain('pr/check-merge-readiness.md');
+    expect(off).toEqual(expect.arrayContaining(['pr/check-merge-readiness.md', 'pr/ensure-pr-ready.md', 'pr/create-release.md']));
     for (const keep of ['trust-rule.md', 'decision-markers.md', 'learn-conventions.md', 'tracker/_mcp.md']) {
       expect(off, `${keep} is not a posting reference`).toContain(keep);
     }
     expect(off).not.toContain('publication-gate.md');
     for (const provider of ['github', 'jira', 'linear']) {
-      expect(off).toContain(`tracker/${provider}/ensure-pr-ready.md`);
       expect(off).not.toContain(`tracker/${provider}/manage-debt.md`);
     }
   });

@@ -257,30 +257,6 @@ This issue reached the size limit.
 ```
 @end
 
-@define create_release():
-## Operation: create-release
-
-{{ops.create_release_contract()}}
-
-Load when the resolved tracker provider is `github` and the operation is `create-release`.
-
-<!-- compliance:on -->
-**Mechanics held here:** the release-host steps 1a–6 — version check, annotated tag, tag push, notes composition, the D11 scrub and the release itself — which are the same under every provider, and this provider's shipped-issues step inside step 5.
-<!-- compliance:off -->
-**Mechanics held here:** the release-host steps 1a–6 — version check, annotated tag, tag push, notes composition, the D11 scrub and the release itself — which are the same under every provider.
-<!-- compliance:end -->
-
-### Process
-
-{{opsteps.create_release_steps()}}
-<!-- compliance:on -->
-
-Inside step 5 (compose release notes):
-
-   - If `SHIPPED_ISSUES` provided: append a `## Shipped Issues` section with issue references — **first ≤50 issues** (the same bound `backlink-shipped-issues` applies); if truncated, add a final `…and {n} more issues` line (D4 degrade if enrichment fails)
-<!-- compliance:end -->
-@end
-
 @define gather_release_evidence():
 ## Operation: gather-release-evidence
 
@@ -309,6 +285,7 @@ Load when the resolved tracker provider is `github` and the operation is `gather
    - On any 4xx → DEGRADED for that item, continue. On 5xx → 1 retry; still 5xx → DEGRADED for that item, continue. On the secondary rate limit — a 403 or 429 response with a rate-limit body, or an `X-RateLimit-Remaining` header < 10 — stop GitHub enrichment immediately, report remaining as `THROTTLED`.
 <!-- compliance:end -->
 {{steps.release_evidence_gate_step()}}
+{{steps.release_shipped_section("github", "Keep the admitted issue reference as written.")}}
 {{common.trace_map_step("--grammar github --traced-file \"$T\"", "In one shell: `trap 'rm -- \"$T\"' EXIT; T=\"$(mktemp)\"`, then one 40-hex SHA per line into `$T` — each range commit step 4 tied to a PR with ≥1 kept reference (its `mergeCommit.oid`, or a subject naming it). ")}}
 @end
 
@@ -479,25 +456,6 @@ When creating or enriching a GitHub issue via the `ensure-traceable-issue` opera
 <!-- compliance:end -->
 @end
 
-@define ensure_pr_ready():
-## Operation: ensure-pr-ready
-
-{{ops.ensure_pr_ready_contract()}}
-
-Load when the resolved tracker provider is `github` and the operation is `ensure-pr-ready`.
-
-**Mechanics held here:** the whole operation. Steps 1–4a, the PR-host half of step 4b and steps 4c–6 are PR-host mechanics, the same under every provider (written once in `_ops.mds`); step 4b takes its link line and refuses it the same way under every provider; the line itself, `Closes #{n}` or `Refs #{n}`, is this provider's.
-
-### Process
-
-{{opsteps.ensure_pr_ready_steps_to_4a()}}
-
-4b. (ALWAYS-ON) Ensure the PR body contains a `## Related Issues` section with the `Closes #{n}` or `Refs #{n}` line of this branch's issue. {{common.pr_link_resolution()}}
-{{opsteps.ensure_pr_ready_steps_from_4c()}}
-
-{{opsteps.ensure_pr_ready_pr_edit()}}
-@end
-
 <!-- op: setup-task -->
 {{setup_task()}}
 
@@ -510,9 +468,6 @@ Load when the resolved tracker provider is `github` and the operation is `ensure
 <!-- op: manage-debt -->
 {{manage_debt()}}
 
-<!-- op: create-release -->
-{{create_release()}}
-
 <!-- op: gather-release-evidence -->
 {{gather_release_evidence()}}
 
@@ -524,6 +479,3 @@ Load when the resolved tracker provider is `github` and the operation is `ensure
 
 <!-- op: ensure-traceable-issue -->
 {{ensure_traceable_issue()}}
-
-<!-- op: ensure-pr-ready -->
-{{ensure_pr_ready()}}

@@ -1228,13 +1228,9 @@ export function gitOperationReferenceCorpus(provider = 'github', root = ROOT): C
 }
 
 /**
- * The compiled `ensure-pr-ready` reference under one provider: the operation that opens the PR
- * (D-PR-BY-GIT), holding the paste gates.
+ * The shared `ensure-pr-ready` reference that opens the PR and holds the paste gates.
  *
- * The PR skeleton is one write expanded into three provider files, so the GitHub copy stands
- * for it in the single-valued guards. Fail-loud on an absent file.
- *
- * @param provider - Tracker provider whose copy to read.
+ * @param provider - Tracker provider passed to the reference resolver.
  * @param root - Repository root to resolve paths against (default: ROOT).
  */
 export function ensurePrReadyReference(provider = 'github', root = ROOT): string {
@@ -1246,53 +1242,6 @@ export function ensurePrReadyReference(provider = 'github', root = ROOT): string
   } catch {
     throw new Error(`ensurePrReadyReference: ${abs} is absent\n  Run \`npm run build\` first — the references are generated artifacts`)
   }
-}
-
-// ── Host steps inside a tracker operation's reference ─────────────────────────
-//
-// Two tracker operations are also GitHub-host operations: `create-release` cuts a GitHub
-// release and `ensure-pr-ready` opens a GitHub pull request, whatever issue tracker the
-// repository uses. Their host steps are written once in `_ops_steps.mds` and expanded into
-// every provider's reference for the operation (D-OP-ONE-REF), so the Jira and Linear
-// references carry `gh release` and `gh pr` text — a host fact, not tracker transport.
-//
-// The provider guards that police the tracker half of a reference (no CLI transport, no
-// foreign cap literal) therefore read it WITHOUT those steps. The exemption is by exact
-// line, read from the same source the build expands, so it covers the host steps and nothing
-// else: a tracker step that smuggles `gh issue` in is still a line the exemption does not name.
-
-/** The `_ops_steps.mds` defines that carry GitHub-host text, not tracker text. */
-export const HOST_STEP_DEFINES = [
-  'create_release_steps',
-  'ensure_pr_ready_steps_to_4a',
-  'ensure_pr_ready_steps_from_4c',
-  'ensure_pr_ready_pr_edit',
-] as const
-
-/** The non-blank lines of the host-step defines, exactly as the build emits them. */
-export function hostStepLines(): string[] {
-  const source = readFileSync(path.join(ROOT, 'src', 'assets', 'mds', 'git', '_ops_steps.mds'), 'utf-8')
-  const lines: string[] = []
-  for (const name of HOST_STEP_DEFINES) {
-    const open = `@define ${name}():\n`
-    const start = source.indexOf(open)
-    const end = source.indexOf('\n@end', start)
-    if (start === -1 || end === -1) throw new Error(`_ops_steps.mds: no \`@define ${name}()\` block`)
-    lines.push(...source.slice(start + open.length, end).split('\n').filter(line => line.trim() !== ''))
-  }
-  return lines
-}
-
-/**
- * A generated reference with the host steps removed, line for line.
- *
- * It does not know which operation it was handed: it removes whichever host lines are present
- * and leaves every other line, blank lines included. A reference with no host step comes back
- * unchanged.
- */
-export function withoutHostSteps(generated: string): string {
-  const host = new Set(hostStepLines())
-  return generated.split('\n').filter(line => !host.has(line)).join('\n')
 }
 
 // ── Tracker reference-naming collector ───────────────────────────────────────
@@ -1756,8 +1705,8 @@ export const STATUS_LINE_REFERENCE_FILES = [
   'pr/resolve-review-threads.md',
   'pr/validate-branch.md',
   'tracker/github/backlink-shipped-issues.md',
-  'tracker/github/create-release.md',
-  'tracker/github/ensure-pr-ready.md',
+  'pr/create-release.md',
+  'pr/ensure-pr-ready.md',
   'tracker/github/ensure-traceable-issue.md',
   'tracker/github/fetch-issue.md',
   'tracker/github/fetch-issues-batch.md',
@@ -2591,7 +2540,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'the fallback renders the reference itself',
     criterion: '§14.3',
-    ops: ['create-release'],
+    ops: ['gather-release-evidence'],
     pattern: v => new RegExp(`[Rr]ender the ${v.refNoun}\\b`),
     why:
       'the DEFAULT half. Without it a discarded token leaves the operation with no instruction for ' +
@@ -2600,7 +2549,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'the fallback reference goes on its own line',
     criterion: '§14.3',
-    ops: ['create-release'],
+    ops: ['gather-release-evidence'],
     pattern: () => /on its own line/,
     why:
       'the documented shape of that default. A reference folded into surrounding prose is a ' +
@@ -2610,7 +2559,7 @@ export const TOOL_CALL_MECHANICS_CLAIMS: readonly ProviderMechanicsClaim[] = [
   {
     label: 'the discard is recorded under `### Substitutions`',
     criterion: '§14.3',
-    ops: ['create-release'],
+    ops: ['gather-release-evidence'],
     pattern: () => /[Rr]ecord the discard under `### Substitutions`/,
     why:
       'the RECORD half — both halves or neither. A default with no record is a silent substitution: ' +

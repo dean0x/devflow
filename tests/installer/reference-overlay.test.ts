@@ -214,10 +214,10 @@ describe('generated reference manifest (bidirectional registry doctrine)', () =>
       // LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
       // post-wave-report references left the manifest (numeric-floors.json: generated-reference-manifest-size).
       'a manifest short enough to enumerate by hand makes every convergence assertion vacuous',
-    ).toBeGreaterThanOrEqual(44);
+    ).toBeGreaterThanOrEqual(40);
     expect(manifest).toContain('tracker/github/setup-task.md');
     expect(manifest).toContain('decision-markers.md');
-    expect(manifest.filter(p => p.startsWith('tracker/github/')).length).toBeGreaterThanOrEqual(10);
+    expect(manifest.filter(p => p.startsWith('tracker/github/')).length).toBeGreaterThanOrEqual(8);
     // The THIRD shape, and the one whose mis-bucketing was a release blocker: a file
     // landing directly in `tracker/`, beside the provider directories rather than
     // inside one. It is a flat set in a subdirectory, not a provider
@@ -643,7 +643,7 @@ describe('converge-not-merge staged swap (GAP-24)', () => {
     const files = (await walkTree(target)).filter(p => !p.endsWith('/'));
     // LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
     // post-wave-report references left the manifest (the same count as generated-reference-manifest-size).
-    expect(files.length, 'no files installed — the mode assertion would be vacuous').toBeGreaterThanOrEqual(44);
+    expect(files.length, 'no files installed — the mode assertion would be vacuous').toBeGreaterThanOrEqual(40);
     for (const rel of files) {
       const stat = await fs.stat(abs(target, rel));
       expect(stat.mode & 0o777, `${rel} must be normalised to 0644`).toBe(0o644);
@@ -2002,7 +2002,7 @@ describe('compliance-off reference install (AC-41, AC-50)', () => {
     const report = await install({ compliance: false });
 
     const offManifest = installedReferenceManifest({ compliance: false });
-    expect(offManifest).toHaveLength(30);
+    expect(offManifest).toHaveLength(26);
     for (const rel of offManifest) {
       const installed = await fs.readFile(abs(installedRefs(), rel));
       expect(installed.equals(await fs.readFile(abs(REAL_OFF_REFS, rel))), `${rel} must equal the compliance-off tree`).toBe(true);

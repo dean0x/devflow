@@ -65,8 +65,6 @@ import {
   collectMissingMechanicsClaims,
   collectSiteRungProblems,
   collectPerItemFetchVerbs,
-  hostStepLines,
-  withoutHostSteps,
   type ProviderCorpus,
   type ProviderRefVocabulary,
 } from '../helpers.js';
@@ -762,7 +760,7 @@ describe('linear module: tool calls only — no HTTP, no CLI, no credential read
   it('no generated Linear reference constructs a request or names a credential', () => {
     const offenders: string[] = [];
     for (const op of TRACKER_OPS) {
-      for (const site of collectForbiddenTransports(withoutHostSteps(readGenerated(linearRel(op))))) {
+      for (const site of collectForbiddenTransports(readGenerated(linearRel(op)))) {
         offenders.push(`${linearRel(op)}:${site}`);
       }
     }
@@ -797,30 +795,16 @@ describe('linear module: tool calls only — no HTTP, no CLI, no credential read
     expect(FORBIDDEN_TRANSPORTS.length, 'the transport table is empty').toBeGreaterThan(0);
   });
 
-  it('AC-507: the release-host steps carry `gh release create`, the guard exempts exactly their lines, and the Linear half stays clean', () => {
-    // `create-release` cuts a GitHub release under every tracker, so its host steps 1a-6 are written
-    // once in `_ops_steps.mds` and expanded into every provider's reference. They carry
-    // `gh release create`, which this guard bans in a tracker's own mechanics, so the guard reads
-    // the reference WITHOUT those lines (`withoutHostSteps`): the exemption is by exact line from
-    // the same source the build expands, never by operation name or by pattern.
-    const reference = readGenerated(linearRel('create-release'));
+  it('keeps `gh release create` out of the provider reference tree', () => {
+    const host = readGenerated('pr/create-release.md');
     for (const label of ['1a', '1b', '2', '3', '4', '5', '6']) {
-      expect(reference, `create-release step ${label} must be in the Linear reference`).toMatch(new RegExp(`^${label}\\. `, 'm'));
+      expect(host).toMatch(new RegExp(`^${label}\\. `, 'm'));
     }
-    const step6 = hostStepLines().find(l => /^6\. /.test(l)) ?? '';
-    expect(step6, 'step 6 creates the release').toContain('gh release create');
-    expect(reference, 'step 6 is expanded into this provider\'s reference').toContain(step6);
-    expect(
-      collectForbiddenTransports(reference).length,
-      'unexempted, the host step is a forbidden transport — the exemption is what makes the guard pass',
-    ).toBeGreaterThan(0);
-    expect(collectForbiddenTransports(withoutHostSteps(reference)), 'the Linear half is clean').toEqual([]);
-    // The exemption names lines, not operations: a CLI transport smuggled into the tracker half of the
-    // SAME reference is a line the host set does not contain, and is still reported.
-    expect(
-      collectForbiddenTransports(withoutHostSteps(`${reference}\n   - gh issue comment 12 --body-file "$DEVFLOW_BODY"`)),
-      'a tracker-side CLI call in a host-composed reference must still be reported',
-    ).toHaveLength(1);
+    const releaseWrite = host.split('\n').find(line => line.startsWith('6. ')) ?? '';
+    expect(releaseWrite).toContain('gh release create');
+    const tracker = readGenerated(linearRel('gather-release-evidence'));
+    expect(collectForbiddenTransports(tracker)).toEqual([]);
+    expect(collectForbiddenTransports(`${tracker}\n${releaseWrite}`)).toHaveLength(1);
   });
 });
 

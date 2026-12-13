@@ -38,6 +38,7 @@ import * as path from 'path';
 import { scriptsDir } from '../../src/core/assets.js';
 import {
   MIN_VARIANT_PAIRS,
+  CODE_HOST_OPS,
   PR_HOST_OPS,
   TRACKER_GITHUB_OPS,
   TRACKER_OPS,
@@ -82,6 +83,7 @@ import {
   ownLoadForProvider,
   opLoadRows,
   providerLoadedSet,
+  prHostOpLoad,
   readReferenceFromDisk,
   referenceChars,
   resolveReference,
@@ -424,6 +426,12 @@ const BUDGET_LOADED_SET_LINEAR = 51_087;
  * tests/fixtures/numeric-floors.json.
  */
 const BUDGET_LOADED_SET_PR_HOST = 23_245;
+const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_597;
+const BUDGET_LOADED_SET_CREATE_RELEASE = 20_844;
+const CODE_HOST_CEILINGS = {
+  'ensure-pr-ready': BUDGET_LOADED_SET_ENSURE_PR_READY,
+  'create-release': BUDGET_LOADED_SET_CREATE_RELEASE,
+} as const satisfies Record<(typeof CODE_HOST_OPS)[number], number>;
 
 /**
  * THE PER-OPERATION LOAD CAP (D-OP-LOAD-CAP) — no single Git operation may load more
@@ -645,7 +653,7 @@ describe('byte budget: four-shape table (recorded)', () => {
         // The PR-host path — the shape the three tracker rows deliberately do not
         // describe, since references/pr/ is installed under every provider and costs
         // the same bytes on each. Gated by BUDGET_LOADED_SET_PR_HOST.
-        shape: '2c. PR-host spawn (the eight pr/ ops — same cost under every tracker)',
+        shape: '2c. PR-host spawn (the eight PR_HOST_OPS — same cost under every tracker)',
         chars: PRELOADED + worstCasePrHostLoad().value,
       },
       {
@@ -929,6 +937,15 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
     ).toBeLessThanOrEqual(BUDGET_LOADED_SET);
   });
 
+  it.each(CODE_HOST_OPS)('%s has a code-host load with no tracker contract', op => {
+    const refs = summedFor(op);
+    expect([...refs]).toEqual([prHostRel(op)]);
+    const load = prHostOpLoad(op);
+    const total = PRELOADED + load;
+    expect(load).toBeGreaterThan(0);
+    console.info(`code-host ${op}: ${total} ch (preload ${PRELOADED} + operation ${load})`);
+    expect(total, `${op}: preloaded set plus its own reference`).toBeLessThanOrEqual(CODE_HOST_CEILINGS[op]);
+  });
   it('the worst-case PR-host spawn <= BUDGET_LOADED_SET_PR_HOST', () => {
     // worst = preloaded set
     //       + max over PR_HOST_OPS of ( chars(pr/{op}.md) + every reference that op's
@@ -1937,15 +1954,17 @@ describe('byte budget: body-hop closure — seeded-reader probes (in memory, nev
   });
 
   it('P8 — a reworded informational line loses its exemption: its row goes stale and the mention becomes a hop', () => {
+    const anchor = 'that `setup-task` or `fetch-issue` returned for this branch';
     const readReference = seededReader({
-      'tracker/github/create-release.md': body =>
-        body.replace('the same bound `backlink-shipped-issues` applies', 'follow `backlink-shipped-issues` for the bound'),
+      'pr/ensure-pr-ready.md': body => body.replace(anchor, 'that `setup-task` returned'),
     });
-    expect(collectStaleRows(INFORMATIONAL_OP_MENTIONS, ALWAYS_FOR_PROBES, readReference))
-      .toEqual(['tracker/github/create-release.md → backlink-shipped-issues: anchor "the same bound `backlink-shipped-issues` applies" is gone']);
-    const closure = nameableFromProvider('github', 'create-release', { readReference });
-    expect(collectUnpricedHops('github', 'create-release', closure))
-      .toEqual(['github/create-release → tracker/github/backlink-shipped-issues.md']);
+    expect(collectStaleRows(INFORMATIONAL_OP_MENTIONS, ALWAYS_FOR_PROBES, readReference)).toEqual([
+      `pr/ensure-pr-ready.md → setup-task: anchor "${anchor}" is gone`,
+      `pr/ensure-pr-ready.md → fetch-issue: anchor "${anchor}" is gone`,
+    ]);
+    const closure = nameableFromProvider('github', 'ensure-pr-ready', { readReference });
+    expect(collectUnpricedHops('github', 'ensure-pr-ready', closure))
+      .toContain('github/ensure-pr-ready → tracker/github/setup-task.md');
   });
 
   it('P9 — the pre-#376 project-key pointer, seeded back into the always-loaded contract, is an always-loaded hop', () => {
@@ -1962,17 +1981,17 @@ describe('byte budget: body-hop closure — seeded-reader probes (in memory, nev
   });
 
   it('known-bad: the table checks each report a row that breaks their rule', () => {
-    const create = INFORMATIONAL_OP_MENTIONS.find(row => row.file === 'tracker/github/create-release.md')!;
+    const link = INFORMATIONAL_OP_MENTIONS.find(row => row.file === 'pr/ensure-pr-ready.md')!;
     // stale — an anchor that is present but names a different op.
-    expect(collectStaleRows([{ ...create, target: 'manage-debt' }]))
-      .toEqual([`tracker/github/create-release.md → manage-debt: anchor "${create.anchor}" does not name manage-debt`]);
+    expect(collectStaleRows([{ ...link, target: 'manage-debt' }]))
+      .toEqual([`pr/ensure-pr-ready.md → manage-debt: anchor "${link.anchor}" does not name manage-debt`]);
     // directive-wording — the anchor survives, but its clause now says "load".
     const worded = seededReader({
-      'tracker/github/create-release.md': body => body.replace(`(${create.anchor})`, `(load ${create.anchor})`),
+      'pr/ensure-pr-ready.md': body => body.replace(link.anchor, `load ${link.anchor}`),
     });
-    expect(collectDirectiveWorded([create], ALWAYS_FOR_PROBES, worded)).toHaveLength(1);
+    expect(collectDirectiveWorded([link], ALWAYS_FOR_PROBES, worded)).toHaveLength(1);
     // why-length — one character under the floor.
-    expect(collectShortWhys([{ ...create, why: 'x'.repeat(INFORMATIONAL_WHY_MIN_CHARS - 1) }], INFORMATIONAL_WHY_MIN_CHARS))
+    expect(collectShortWhys([{ ...link, why: 'x'.repeat(INFORMATIONAL_WHY_MIN_CHARS - 1) }], INFORMATIONAL_WHY_MIN_CHARS))
       .toHaveLength(1);
     // consulted — a textually valid row for a file no spawn loads (the on-demand glossary).
     const glossary: InformationalOpMention = {

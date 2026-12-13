@@ -50,7 +50,6 @@ import {
   ROOT,
   collectPerItemFetchVerbs,
   resolveAgentSource,
-  withoutHostSteps,
 } from './helpers.js';
 
 // ---------------------------------------------------------------------------
@@ -121,10 +120,7 @@ function readGithubApiReference(): string {
 
 /** The whole generated tree of one provider, concatenated. */
 function providerTree(provider: Provider): string {
-  // Without the host steps: `create-release` states GitHub's 60000-character release-notes cap, and
-  // `ensure-pr-ready` states GitHub pull-request mechanics, under every tracker because the release
-  // and the pull request are GitHub's whatever the tracker is (see `withoutHostSteps`).
-  return TRACKER_OPS.map(op => withoutHostSteps(readGenerated(`${provider.subdir}/${op}.md`))).join('\n');
+  return TRACKER_OPS.map(op => readGenerated(`${provider.subdir}/${op}.md`)).join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -1166,7 +1162,7 @@ describe('the comment-body cap renders one value at every emitted site', () => {
     for (const { provider, declared } of owners) {
       const corpus = TRACKER_OPS.map(op => ({
         label: `${provider.subdir}/${op}.md`,
-        text: withoutHostSteps(readGenerated(`${provider.subdir}/${op}.md`)),
+        text: readGenerated(`${provider.subdir}/${op}.md`),
       }));
       const sites = collectCapSites(corpus);
       // Count-aware: the claim is about every site, so a tree with one site would

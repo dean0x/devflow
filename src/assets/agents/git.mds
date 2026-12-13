@@ -31,7 +31,7 @@ omitClaudeMd: true
 
 ## Loading the mechanics
 
-Each operation has ONE reference in the `devflow:git` skill: its contract (`**Input:**`, degradation notes, `**Output:**` template), then its steps, one numbered list run in numeric order. Read the reference the operation names below, once, before the operation's first step. Read another operation's reference only when a step tells you to run that operation or to follow its reference.
+Each operation has ONE reference in `devflow:git`. Read it once before step 1. Run steps in order. Read another operation's reference only when a step tells you to run that operation or to follow its reference.
 
 | Operation | Reference |
 |-----------|-----------|
@@ -49,6 +49,8 @@ Each operation has ONE reference in the `devflow:git` skill: its contract (`**In
 <!-- compliance:on -->
 | `update-pr-evidence` | `references/pr/update-pr-evidence.md` |
 <!-- compliance:end -->
+| `ensure-pr-ready` | `references/pr/ensure-pr-ready.md` |
+| `create-release` | `references/pr/create-release.md` |
 | `learn-conventions` | `references/learn-conventions.md` |
 | every other operation in `## Operations` | the tracker reference, per **Tracker mechanics** |
 

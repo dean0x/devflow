@@ -172,8 +172,7 @@ const PASTE_GATE_JUSTIFICATION =
   'line was rendered by an earlier spawn, so this one does not re-derive the provider from it. ' +
   'So the closed set is enumerated once, inside the gate, and a value is pasted when it matches ' +
   'any one row — the gate never resolves a provider, which is what keeps this a sink check and ' +
-  'not a second convergence point. The PR skeleton is one write expanded into three provider ' +
-  'files, so each copy carries the block.';
+  'not a second convergence point. The shared reference carries this block.';
 
 const ALLOWLISTED_PROVIDER_REGIONS: readonly AllowlistedRegion[] = [
   {
@@ -193,26 +192,17 @@ const ALLOWLISTED_PROVIDER_REGIONS: readonly AllowlistedRegion[] = [
   },
   {
     label: "ensure-pr-ready's PR-link paste gate",
-    files: ['src/assets/mds/git/_ops_steps.mds', 'dist/skills/git/references/tracker/github/ensure-pr-ready.md'],
+    files: ['src/assets/mds/git/_ops_steps.mds', 'dist/skills/git/references/pr/ensure-pr-ready.md'],
     from: PASTE_GATE_FROM,
     to: PASTE_GATE_TO,
     justification: PASTE_GATE_JUSTIFICATION,
   },
   {
-    label: "ensure-pr-ready's PR-link paste gate (the Jira copy)",
-    files: ['dist/skills/git/references/tracker/jira/ensure-pr-ready.md'],
-    from: PASTE_GATE_FROM,
-    to: PASTE_GATE_TO,
-    justification: PASTE_GATE_JUSTIFICATION,
-    confines: ['linear'],
-  },
-  {
-    label: "ensure-pr-ready's PR-link paste gate (the Linear copy)",
-    files: ['dist/skills/git/references/tracker/linear/ensure-pr-ready.md'],
-    from: PASTE_GATE_FROM,
-    to: PASTE_GATE_TO,
-    justification: PASTE_GATE_JUSTIFICATION,
-    confines: ['jira'],
+    label: 'the shipped section paste gate',
+    files: ['src/assets/mds/git/_ops_steps.mds', 'dist/skills/git/references/pr/create-release.md'],
+    from: 'Add `--grammar github`',
+    to: ' When that value is absent',
+    justification: 'These fixed arguments select a validator row, never a tracker or reference path. Unlisted values never reach the command.',
   },
   {
     label: "the settings partial's accepted-line shape",
@@ -436,6 +426,11 @@ describe('provider-scope: no Jira or Linear literal outside the provider map (§
       for (const file of region.files) {
         const entry = requireCorpusEntry(corpus, file);
         const whole = entry.content;
+        const start = whole.indexOf(region.from);
+        const end = whole.indexOf(region.to, start);
+        expect(start, `${file}: ${region.label} start`).toBeGreaterThanOrEqual(0);
+        expect(end, `${file}: ${region.label} end`).toBeGreaterThan(start);
+        const block = whole.slice(start, end);
         const stripped = stripAllowlistedRegion(entry);
         expect(
           stripped.length,
@@ -443,7 +438,7 @@ describe('provider-scope: no Jira or Linear literal outside the provider map (§
         ).toBeLessThan(whole.length);
         for (const token of FOREIGN_PROVIDER_TOKENS.filter(t => region.confines?.includes(t.name) ?? true)) {
           expect(
-            token.pattern.test(whole) && !token.pattern.test(stripped),
+            token.pattern.test(block) && !token.pattern.test(stripped),
             `${file}: "${token.name}" is no longer confined to ${region.label} — either it moved ` +
             `(a second convergence point) or the region dropped it and the row is stale`,
           ).toBe(true);

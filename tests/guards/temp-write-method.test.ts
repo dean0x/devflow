@@ -88,9 +88,9 @@ describe('temp-write-method', () => {
     const texts = files.map(file => [file, readFileSync(file, 'utf8')] as const)
     const defects = texts.flatMap(([file, text]) => folderRemovalDefects(text).map(line => `${path.relative(ROOT, file)}: ${line.slice(0, 160)}`))
     expect(defects).toEqual([])
-    // Non-vacuity: the three sites (the PR create in 4a, the retitle in 4c, the fresh base of /implement).
+    // Non-vacuity: the PR create, the retitle, the fresh base of /implement, and the shipped section.
     const sites = texts.flatMap(([, text]) => folderRemovalSites(text))
-    expect(sites.length, 'the corpus holds no folder removal, so this guard proves nothing').toBeGreaterThanOrEqual(3)
+    expect(sites.length, 'the corpus holds no folder removal, so this guard proves nothing').toBeGreaterThanOrEqual(4)
   })
 
   it('flags a removal that leaves the folder or deletes it recursively, and admits the joined form', () => {

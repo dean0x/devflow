@@ -66,6 +66,9 @@ it, so the merged step list is one list in one file:
    - Start with `CHANGELOG_CONTENT`
    - If `COMMIT_LIST` provided: append a `## Commits` section with the commit list — **first ≤100 entries**; if truncated, add a final `…and {n} more commits` line (D4 degrade if enrichment fails)
 <!-- compliance:on -->
+   - If `SHIPPED_SECTION` is present and not `(none)`, Write it to a new file in a `mktemp -d` folder (`{shipped file}`). Never write it with a shell command. In the D11 shell run `F="{shipped file}"; node "$HOME/.devflow/scripts/release-trace.cjs" shipped-check --file "$F"; SHIP_RC=$?; rm -- "$F"; rmdir -- "${F%/*}"; printf 'exit=%s\n' "$SHIP_RC"`. Add `--grammar github`, `--grammar jira` or `--grammar linear` to the node call only for the matching `SHIPPED_GRAMMAR` literal. When that value is absent, omit the flag. For any other value or a failed Write, omit the section, clean up the file and folder, and report `TRACEABILITY: DEGRADED (shipped issue section unavailable)`. Do not change the D11 trap. Paste only admitted stdout lines, before the final `SHIPPED kept:<n> refused:<n>` line, and only when the script exits 0. Do not paste the status line. If refused is greater than zero, report `TRACEABILITY: DEGRADED (shipped issue line refused)`. On a non-zero exit or missing status, paste nothing and report `TRACEABILITY: DEGRADED (shipped issue section unavailable)`.
+<!-- compliance:end -->
+<!-- compliance:on -->
    - If `TRACEABILITY_EXCEPTIONS` provided: append it verbatim, last; the cap below never drops it
 <!-- compliance:end -->
    - Cap the composed body at 60000 characters; over it, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`; still over ⇒ cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`

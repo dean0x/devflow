@@ -49,7 +49,7 @@ import {
   GIT_OPERATIONS,
   MIN_VARIANT_PAIRS,
   PR_HOST_DESTINATION_ROOT,
-  PR_HOST_OPS,
+  PR_REFERENCE_OPS,
   VARIANT_MODULES,
   expandVariants,
   generatedReferenceManifest,
@@ -728,7 +728,7 @@ describe('generated references: every reference is reachable from the agent (AC-
 
   // ── The PR-host tree: parity, and its own reachability direction (#326) ────
 
-  it('PR-host parity: every PR_HOST_OPS entry has a non-trivial file, and every pr/ file has an op', () => {
+  it('PR-host parity: every PR_REFERENCE_OPS entry has a non-trivial file, and every pr/ file has an op', () => {
     // The same claim the provider trees carry, for the tree that belongs to no
     // provider. Both directions, because the forward one alone lets a stray file
     // ship unreferenced and the reverse one alone lets a listed op emit nothing —
@@ -740,14 +740,14 @@ describe('generated references: every reference is reachable from the agent (AC-
       .sort();
     expect(
       emitted,
-      'the pr/ tree and PR_HOST_OPS must be the same set in both directions',
-    ).toEqual([...PR_HOST_OPS].map(prHostRel).sort());
+      'the pr/ tree and PR_REFERENCE_OPS must be the same set in both directions',
+    ).toEqual([...PR_REFERENCE_OPS].map(prHostRel).sort());
     expect(
-      PR_HOST_OPS.length,
+      PR_REFERENCE_OPS.length,
       'the PR-host roster is below the fan-out floor — every parity assertion over it is vacuous',
     ).toBeGreaterThanOrEqual(MIN_VARIANT_PAIRS);
 
-    for (const op of PR_HOST_OPS) {
+    for (const op of PR_REFERENCE_OPS) {
       const body = requireFile('PR-host reference', path.join(REFS_DIR, PR_HOST_DESTINATION_ROOT, `${op}.md`));
       expect(
         body.length,
@@ -768,7 +768,7 @@ describe('generated references: every reference is reachable from the agent (AC-
     // function the live arm calls — over two seeded bodies instead, both
     // directions, so the probe fails on a predicate that has been weakened to
     // accept a displaced anchor AND on one that has gone constant-false.
-    const op = PR_HOST_OPS[0];
+    const op = PR_REFERENCE_OPS[0];
     const displaced = `Load this first.\n\n## Operation: ${op}\n\nSteps.\n`;
     expect(
       anchorsOnLineOne(displaced, op),
@@ -786,10 +786,10 @@ describe('generated references: every reference is reachable from the agent (AC-
   it('pr/ reachability: the agent names exactly the PR-host roster, both directions', () => {
     expect(
       collectPrHostNames(agent.content),
-      'the pr/ paths the agent spells out and the PR_HOST_OPS roster must be the same set — a ' +
+      'the pr/ paths the agent spells out and the PR_REFERENCE_OPS roster must be the same set — a ' +
       'pointer with no file degrades every spawn of that op, and a file with no pointer is ' +
       'installed on every machine and read by nothing',
-    ).toEqual([...PR_HOST_OPS].map(prHostRel).sort());
+    ).toEqual([...PR_REFERENCE_OPS].map(prHostRel).sort());
   });
 
   it('pr/ reachability known-bad probe: deleting one pointer line makes its file unreachable', () => {
@@ -826,7 +826,7 @@ describe('generated references: every reference is reachable from the agent (AC-
 
 /** Every emitted `pr/…` reference, keyed by op. */
 function prHostFiles(): Map<string, string> {
-  return new Map(PR_HOST_OPS.map(op => [
+  return new Map(PR_REFERENCE_OPS.map(op => [
     op,
     requireFile('PR-host reference', path.join(REFS_DIR, PR_HOST_DESTINATION_ROOT, `${op}.md`)),
   ]));
@@ -846,7 +846,7 @@ function collectUnloadedDeferrals(body: string): string[] {
   const named = collectLiteralReferenceNames(body);
   return [...body.matchAll(/same logic as `([a-z-]+)`/g)]
     .map(m => m[1])
-    .filter(op => !((PR_HOST_OPS as readonly string[]).includes(op) && named.has(prHostRel(op))));
+    .filter(op => !((PR_REFERENCE_OPS as readonly string[]).includes(op) && named.has(prHostRel(op))));
 }
 
 const PROVIDER_SUBDIRS = VARIANT_MODULES
@@ -914,12 +914,6 @@ describe('PR-host references: the merged step list is executable from what one s
   });
 
   it('AC-102: each operation reference declares its own operation once and no other', () => {
-    // ensure-pr-ready is the case that had two references (a PR half and a provider half): it is now one
-    // file per provider, so neither a pr/ copy nor a second anchor may exist.
-    expect(
-      (PR_HOST_OPS as readonly string[]).includes('ensure-pr-ready'),
-      'ensure-pr-ready is a tracker operation; a PR-host entry for it would be a second reference',
-    ).toBe(false);
     const offenders: string[] = [];
     for (const op of GIT_OPERATIONS) {
       for (const subdir of PROVIDER_SUBDIRS) {

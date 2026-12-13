@@ -1044,13 +1044,9 @@ const SHIPPED_ISSUES_LEGACY_REASONS: readonly string[] = [
 /** The references that carry the shared shipped-issues step 0, under every tracker provider. */
 const SHIPPED_ISSUES_REFERENCE_PATH = /[\\/]tracker[\\/][a-z]+[\\/](?:backlink-shipped-issues|associate-release)\.md$/;
 
-/**
- * LIVE PR-host reasons that `ensure-pr-ready` states in its PR skeleton, which every provider's
- * reference for the operation carries beside its own step 4b (D-OP-ONE-REF). The skeleton is
- * written once in `_ops_steps.mds`; the reasons belong to the PR host (no tracker is involved),
- * so they are excused in `tracker/{provider}/ensure-pr-ready.md` and reported in every other
- * provider reference.
- */
+/** Reasons scoped to the shared ensure-pr-ready reference. */
+const SHIPPED_PASTE_REASONS = ['shipped issue line refused', 'shipped issue section unavailable'] as const;
+
 const HOST_COMPOSED_REASONS: readonly string[] = [
   'cannot push to fork',
   'test-plan block does not match its grammar',
@@ -1065,8 +1061,8 @@ const HOST_COMPOSED_REASONS: readonly string[] = [
   'base name unreadable; fix: re-run',
 ];
 
-/** The one provider reference that composes the PR skeleton, under every tracker provider. */
-const HOST_COMPOSED_REFERENCE_PATH = /[\\/]tracker[\\/][a-z]+[\\/]ensure-pr-ready\.md$/;
+/** The shared code-host reference. */
+const HOST_COMPOSED_REFERENCE_PATH = /[\/]pr[\/]ensure-pr-ready\.md$/;
 
 /**
  * LIVE DEGRADED reasons whose only emitters are the PR-host references — the
@@ -1227,6 +1223,7 @@ export function collectUnregisteredReasons(corpus: readonly CorpusEntry[]): stri
       if (entry.path === GIT_AGENT.path && GIT_AGENT_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_REASONS.includes(reason)) continue;
+      if (isPrHostEntryPath(entry.path, 'create-release') && SHIPPED_PASTE_REASONS.some(value => value === reason)) continue;
       if (SHIPPED_ISSUES_REFERENCE_PATH.test(entry.path) && SHIPPED_ISSUES_LEGACY_REASONS.includes(reason)) continue;
       if (HOST_COMPOSED_REFERENCE_PATH.test(entry.path) && HOST_COMPOSED_REASONS.includes(reason)) continue;
       unregistered.push(`${entry.path}: "${reason}"`);
@@ -1554,16 +1551,16 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
     // The third and fourth scoped registries, asserted the way the first two are: nothing parked,
     // nothing excused outside the reference that emits it.
     const corpus = gitAgentSinkCorpus();
-    for (const [label, scope, reasons] of [
-      ['shipped-issues', SHIPPED_ISSUES_REFERENCE_PATH, SHIPPED_ISSUES_LEGACY_REASONS],
-      ['host-composed', HOST_COMPOSED_REFERENCE_PATH, HOST_COMPOSED_REASONS],
+    for (const [label, scope, reasons, dirs] of [
+      ['shipped-issues', SHIPPED_ISSUES_REFERENCE_PATH, SHIPPED_ISSUES_LEGACY_REASONS, TRACKER_PROVIDERS.map(provider => provider.id)],
+      ['host-composed', HOST_COMPOSED_REFERENCE_PATH, HOST_COMPOSED_REASONS, ['pr']],
     ] as const) {
       const carriers = corpus.filter(entry => scope.test(entry.path));
       expect(carriers.length, `${label}: no scoped reference is in the corpus — run \`npm run build\``).toBeGreaterThan(0);
       expect(
         new Set(carriers.map(entry => path.basename(path.dirname(entry.path)))),
-        `${label}: the scoped references must cover every registered tracker provider`,
-      ).toEqual(new Set(TRACKER_PROVIDERS.map(provider => provider.id)));
+        `${label}: the scoped references must cover their registered directories`,
+      ).toEqual(new Set(dirs));
       for (const carrier of carriers) {
         const emitted = new Set(collectDegradedReasons(carrier.content));
         expect(
@@ -1903,7 +1900,7 @@ describe('the read site carries the `## Reference Rendering` gate it names (secu
     // `ensure-pr-ready` is not a render site: its step 4b publishes the Handoff Values
     // line as given and renders nothing, so it carries neither the gate nor a discard record.
     const expected = (MCP_BACKED_PROVIDER_SUBDIRS as readonly string[])
-      .map(subdir => `${subdir}/create-release.md`)
+      .map(subdir => `${subdir}/gather-release-evidence.md`)
       .map(rel => rel.split('/').join(path.sep))
       .sort();
     expect(expected.length, 'no tool-call provider is registered').toBeGreaterThan(0);

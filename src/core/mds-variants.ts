@@ -404,7 +404,7 @@ export function resolveOutputDir(
 // ---------------------------------------------------------------------------
 
 /**
- * The 10 tracker operations whose provider mechanics are generated as separate
+ * The tracker operations whose provider mechanics are generated as separate
  * skill reference files.
  *
  * Bidirectional parity, the COMPLIANCE_SKILL_TOKENS model
@@ -424,12 +424,10 @@ export const TRACKER_OPS = [
   'fetch-issue',
   'fetch-issues-batch',
   'manage-debt',
-  'create-release',
   'gather-release-evidence',
   'backlink-shipped-issues',
   'associate-release',
   'ensure-traceable-issue',
-  'ensure-pr-ready',
 ] as const;
 
 /**
@@ -473,15 +471,6 @@ export const TRACKER_GITHUB_OPS = TRACKER_OPS;
  * `src/assets/mds/git/_ops.mds`) and then its steps. The operation loads this one
  * file and no other operation reference.
  *
- * `ensure-pr-ready` is deliberately NOT a member. It is a tracker operation: step
- * 4b, the issue-number lookup and the link line it renders, is a tracker fact and
- * differs per provider, so the operation is one file per provider under
- * `tracker/{provider}/ensure-pr-ready.md`. That file carries the PR skeleton
- * (branch/commit/push, create, retitle, and step 4b's open-PR lookup and body edit)
- * as well, written once in `_ops.mds` and expanded into all three, so the PR-host
- * half is the same bytes under every provider and the operation still loads one
- * file.
- *
  * 8 entries, exactly {@link MIN_VARIANT_PAIRS}, which is a floor and not a
  * target: a shorter roster makes every parity assertion over it vacuous (GAP-42)
  * and `expandVariants` refuses the build, so the roster can grow but never drop
@@ -512,6 +501,12 @@ export const PR_HOST_OPS = [
  * GitHub.
  */
 export const PR_HOST_DESTINATION_ROOT = 'pr';
+
+/** Code-host operations with separate load budgets. */
+export const CODE_HOST_OPS = ['ensure-pr-ready', 'create-release'] as const;
+
+/** All operations emitted in the provider-independent pr/ tree. */
+export const PR_REFERENCE_OPS = [...PR_HOST_OPS, ...CODE_HOST_OPS] as const;
 
 /**
  * The seven Git operations that post to GitHub or to a tracker: the one roster of
@@ -648,28 +643,27 @@ export const COMPLIANCE_OFF_OMITTED_DOCS =
 export const DOC_BACKED_OPS = ['learn-conventions'] as const satisfies readonly (typeof GIT_CROSS_CUTTING_DOCS)[number][];
 
 /**
- * Every operation the Git agent routes, derived from the three rosters that emit its
+ * Every operation the Git agent routes, derived from the rosters that emit its
  * reference — never retyped. Each one loads exactly one operation reference
  * ({@link operationReferenceRel}).
  */
-export const GIT_OPERATIONS = [...PR_HOST_OPS, ...TRACKER_OPS, ...DOC_BACKED_OPS] as const;
+export const GIT_OPERATIONS = [...PR_REFERENCE_OPS, ...TRACKER_OPS, ...DOC_BACKED_OPS] as const;
 
 /**
  * The skill-relative path (under `references/`) of the one reference an operation
  * loads, or `null` for a name that is not a Git operation.
  *
- * D-OP-ONE-REF. A PR-host operation is `pr/{op}.md`, the same file under every
+ * D-OP-ONE-REF. A PR-host or code-host op is `pr/{op}.md`, the same file under every
  * provider; a tracker operation is `tracker/{provider}/{op}.md` for the resolved
  * provider; a doc-backed operation is its named document. The Git agent's
  * `## Loading the mechanics` table states these paths in prose, and
  * `tests/tracker/reference-reachability.test.ts` holds the table to this function.
  *
- * Total and pure: an unknown operation is `null`, never a throw. `ensure-pr-ready` is
- * a tracker operation, so it resolves per provider even though its PR half is shared.
+ * Total and pure: an unknown operation is `null`, never a throw.
  */
 export function operationReferenceRel(op: string, provider: string): string | null {
   if ((TRACKER_OPS as readonly string[]).includes(op)) return `${TRACKER_DESTINATION_ROOT}/${provider}/${op}.md`;
-  if ((PR_HOST_OPS as readonly string[]).includes(op)) return `${PR_HOST_DESTINATION_ROOT}/${op}.md`;
+  if ((PR_REFERENCE_OPS as readonly string[]).includes(op)) return `${PR_HOST_DESTINATION_ROOT}/${op}.md`;
   if ((DOC_BACKED_OPS as readonly string[]).includes(op)) return `${op}.md`;
   return null;
 }
@@ -736,7 +730,7 @@ export const VARIANT_MODULES = [
     source: 'src/assets/mds/git/_pr.mds',
     subdir: PR_HOST_DESTINATION_ROOT,
     kind: 'fanout',
-    ops: PR_HOST_OPS,
+    ops: PR_REFERENCE_OPS,
   },
   {
     source: 'src/assets/mds/git/_references.mds',

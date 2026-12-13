@@ -247,9 +247,9 @@ Update tech debt backlog from `{REVIEW_DIR}/resolution-summary.md`:
 Create a GitHub release with version tag.
 
 <!-- compliance:on -->
-**Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional), `SHIPPED_ISSUES` (optional), `TRACEABILITY_EXCEPTIONS` (optional)
+**Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional), `SHIPPED_SECTION` (optional), `SHIPPED_GRAMMAR` (optional), `TRACEABILITY_EXCEPTIONS` (optional)
 
-**Degradation carve-out:** D4's "never abort" does NOT cover steps 1–6's primary effects — a failed tag push or release create is a hard failure: report it and stop. Only the `COMMIT_LIST`/`SHIPPED_ISSUES` enrichment degrades per D4 (`TRACEABILITY: DEGRADED ({reason})`, warn, continue).
+**Degradation carve-out:** D4's "never abort" does NOT cover steps 1–6's primary effects — a failed tag push or release create is a hard failure: report it and stop. Only the `COMMIT_LIST`/`SHIPPED_SECTION` enrichment degrades per D4 (`TRACEABILITY: DEGRADED ({reason})`, warn, continue).
 <!-- compliance:off -->
 **Input:** `VERSION` (semver), `CHANGELOG_CONTENT`, `RELEASE_TITLE` (optional), `COMMIT_LIST` (optional)
 
@@ -269,7 +269,7 @@ Create a GitHub release with version tag.
 @end
 
 @define gather_release_evidence_contract():
-Collect release evidence since the last release tag — commit list, shipped issues and a per-commit trace map. Called before `create-release` to supply `COMMIT_LIST` and `SHIPPED_ISSUES`.
+Collect release evidence since the last release tag — commit list, shipped issues and a per-commit trace map. Called before `create-release` to supply `COMMIT_LIST`.
 
 **Input:** `WORKTREE_PATH` (optional)
 
@@ -287,6 +287,15 @@ Collect release evidence since the last release tag — commit list, shipped iss
 
 ### SHIPPED_ISSUES
 {space-separated issue references, ≤50}
+<!-- compliance:on -->
+
+SHIPPED_GRAMMAR: {grammar from step 5a}
+
+### SHIPPED_SECTION
+## Shipped Issues
+- {rendered ref}
+{repeat the bullet for each admitted reference; add the truncation line when needed}
+<!-- compliance:end -->
 
 ### TRACE_MAP
 {the trace script's lines, verbatim}

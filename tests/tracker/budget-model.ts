@@ -28,6 +28,7 @@ import {
   GIT_OPERATIONS,
   MCP_BACKED_PROVIDER_SUBDIRS,
   PR_HOST_OPS,
+  PR_REFERENCE_OPS,
   TRACKER_GITHUB_OPS,
   TRACKER_OPS,
   VARIANT_MODULES,
@@ -431,7 +432,7 @@ export function ownLoadForProvider(provider: string, op: string): Set<string> {
   if (isTrackerOp(op)) own.add(providerRefRel(provider, op));
   // The PR-host tree is provider-independent and installed under every provider,
   // so it is the same addend on every path — not a GitHub-only cost.
-  if (isPrHostOp(op)) own.add(prHostRel(op));
+  if ((PR_REFERENCE_OPS as readonly string[]).includes(op)) own.add(prHostRel(op));
   return own;
 }
 
@@ -866,39 +867,15 @@ export interface InformationalOpMention {
  * sibling provider's.
  */
 export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
-  // create-release cites the bound it shares with backlink-shipped-issues.
-  ...TRACKER_PROVIDERS.map(({ id }) => ({
-    file: `tracker/${id}/create-release.md`,
-    target: 'backlink-shipped-issues',
-    anchor: 'the same bound `backlink-shipped-issues` applies',
-    why: 'Cites where the ≤50 bound comes from; the bound itself is written on the same line, so ' +
-      'nothing in backlink-shipped-issues\' mechanics is needed to apply it.',
-  })),
-  // ensure-pr-ready step 4b takes the link line an EARLIER op returned in its Handoff Values block.
-  ...TRACKER_PROVIDERS.flatMap(({ id }) => ['setup-task', 'fetch-issue'].map(target => ({
-    file: `tracker/${id}/ensure-pr-ready.md`,
+  ...[
+    'that `setup-task` or `fetch-issue` returned for this branch',
+    'The `setup-task` and `fetch-issue` Output blocks end with a `### Handoff Values` block',
+  ].flatMap(anchor => ['setup-task', 'fetch-issue'].map(target => ({
+    file: 'pr/ensure-pr-ready.md',
     target,
-    anchor: 'that `setup-task` or `fetch-issue` returned for this branch',
-    why: 'Names which earlier operations produce the PR link line step 4b takes from the Handoff ' +
-      'Values block; it uses that Output value as given and runs none of the producing ' +
-      'operation\'s steps.',
+    anchor,
+    why: 'Names which earlier operations produce the PR link line. This operation takes the Output value and shape-checks it; it runs none of the steps of either producer.',
   }))),
-  // ensure-pr-ready's handoff paste gate (D-PR-BY-GIT) names the two producers.
-  ...TRACKER_PROVIDERS.flatMap(({ id }) => ['setup-task', 'fetch-issue'].map(target => ({
-    file: `tracker/${id}/ensure-pr-ready.md`,
-    target,
-    anchor: 'The `setup-task` and `fetch-issue` Output blocks end with a `### Handoff Values` block',
-    why: 'Says which operations produce the Handoff Values block the pasted ISSUE_PR_LINK came from; ' +
-      'this operation receives that value as an input and shape-checks it, and runs none of the ' +
-      'producing operation\'s steps.',
-  }))),
-  ...['jira', 'linear'].map(id => ({
-    file: `tracker/${id}/ensure-pr-ready.md`,
-    target: 'gather-release-evidence',
-    anchor: '`gather-release-evidence` reports the absence',
-    why: 'Says what a DIFFERENT operation reports later, in its own spawn, so this one can decline ' +
-      'to claim an effect; ensure-pr-ready never runs the release-evidence steps.',
-  })),
   // ensure-traceable-issue's title rule names where it came from.
   {
     file: 'tracker/github/ensure-traceable-issue.md',

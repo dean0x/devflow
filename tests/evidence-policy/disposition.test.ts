@@ -93,7 +93,7 @@ interface DispositionRow {
 
 const PROVIDERS = ['github', 'jira', 'linear'] as const
 const setupTask = (p: string): string => `skills/git/references/tracker/${p}/setup-task.md`
-const ensurePrReady = (p: string): string => `skills/git/references/tracker/${p}/ensure-pr-ready.md`
+const ENSURE_PR_READY = 'skills/git/references/pr/ensure-pr-ready.md'
 /** A PR-host operation's one reference. The Git agent body carries no operation (D-OP-ONE-REF). */
 const prHostRef = (op: string): string => `skills/git/references/pr/${op}.md`
 
@@ -120,11 +120,9 @@ const DISPOSITION: readonly DispositionRow[] = [
     inputs: ['APPLY_CONVENTIONS'],
     on: 'retitle to the recorded convention',
     off: 'no retitle',
-    // ensure-pr-ready is a tracker operation: one reference per provider, each holding the PR
-    // skeleton (written once) and its contract, so every provider's copy is a site.
     sites: [
-      ...PROVIDERS.map(p => ({ file: ensurePrReady(p), anchor: '4c. ', phrase: gate('APPLY_CONVENTIONS') })),
-      ...PROVIDERS.map(p => ({ file: ensurePrReady(p), after: '## Operation: ensure-pr-ready', anchor: '**Input:**', phrase: declared('APPLY_CONVENTIONS') })),
+      { file: ENSURE_PR_READY, anchor: '4c. ', phrase: gate('APPLY_CONVENTIONS') },
+      { file: ENSURE_PR_READY, after: '## Operation: ensure-pr-ready', anchor: '**Input:**', phrase: declared('APPLY_CONVENTIONS') },
     ],
   },
   {

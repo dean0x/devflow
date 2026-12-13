@@ -35,7 +35,9 @@ import {
   GIT_CROSS_CUTTING_DOCS,
   GIT_OPERATIONS,
   PR_HOST_DESTINATION_ROOT,
+  CODE_HOST_OPS,
   PR_HOST_OPS,
+  PR_REFERENCE_OPS,
   VARIANT_MODULES,
   operationReferenceRel,
 } from '../src/core/mds-variants.js';
@@ -2369,37 +2371,24 @@ describe('git agent — static content guards', () => {
     ).toHaveLength(0);
   });
 
-  it('D11 known-bad probe: dropping the PR-host tree narrows the posting set from 7 to 4 (SG-8 non-vacuity)', () => {
-    // SG-8's proof obligation, and the one thing the floor of 7 above cannot show
-    // on its own: the forward guard is green whichever file carries a posting
-    // op's sink, so green alone never establishes that the union corpus is what
-    // carries three of those seven. This drives the SAME predicate over the
-    // narrowed corpus and pins the number that only the widening supplies.
-    //
-    // Three of the seven vanish entirely — post-review-summary,
-    // post-resolution-summary and resolve-review-threads post only from `pr/`. The four tracker-side posters stay: backlink-shipped-issues,
-    // ensure-traceable-issue and manage-debt post from
-    // `tracker/{provider}/`, and so does ensure-pr-ready — a tracker operation whose
-    // per-provider reference carries the PR skeleton too, so both of its PR-body
-    // writes (step 4a's create and step 4b's scrub-then-edit) sit beside its
-    // tracker half.
+  it('D11 known-bad probe: dropping pr/ leaves only tracker posting operations (SG-8 non-vacuity)', () => {
+    // The remaining posting sinks live under tracker/.
     const EXPECTED_WITHOUT_PR_HOST = [
       'manage-debt',
       'backlink-shipped-issues',
       'ensure-traceable-issue',
-      'ensure-pr-ready',
     ];
     const narrowed = sinkCorpusWithoutPrHost();
     const opNames: readonly string[] = GIT_OPERATIONS;
     const postingOps = opNames.filter(op =>
       isPostingSection(extractOpSectionOrEmpty(narrowed, op)),
     );
-    // A NAMED set, not a count: a count of 4 is equally satisfied by losing
+    // A NAMED set, not a count: a count alone is equally satisfied by losing
     // `ensure-pr-ready` and gaining an unrelated op, which would be a real
     // regression reported as agreement (the `scanned > 0` anti-pattern, one level up).
     expect(
       [...postingOps].sort(),
-      `without references/${PR_HOST_DESTINATION_ROOT}/ the posting set must fall from 7 to exactly these 4 ` +
+      `without references/${PR_HOST_DESTINATION_ROOT}/ the posting set must fall from 7 to exactly these 3 ` +
       'ops — a set that does not move proves the union corpus was never load-bearing',
     ).toEqual([...EXPECTED_WITHOUT_PR_HOST].sort());
   });
@@ -2650,20 +2639,11 @@ describe('git agent — static content guards', () => {
     ).toContain('Comment-sink scrub (D11)');
   });
 
-  it('D11: ensure-pr-ready known-bad probe — the create sink is in the tracker trees', () => {
-    // Non-vacuity for the widening above. The probe asks for the CREATE call
-    // specifically: each ensure-pr-ready reference holds two scrubbed writes (4a's
-    // create and 4b's edit), and asking for "Comment-sink scrub (D11)" would not say
-    // which one the narrowed corpus lost. ensure-pr-ready is a tracker operation, so
-    // dropping the PR-host tree must NOT lose it, and dropping the tracker trees must.
-    expect(
-      extractOpSection(sinkCorpusWithoutPrHost(), 'ensure-pr-ready', 'union'),
-      'ensure-pr-ready is a tracker operation: the PR-host tree is not where its create sink lives',
-    ).toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
-    expect(
-      extractOpSectionOrEmpty(sinkCorpusWithout('tracker/'), 'ensure-pr-ready'),
-      'step 4a\'s `gh pr create` sink must live in the per-provider ensure-pr-ready references only',
-    ).not.toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
+  it('D11: the PR create sink is in the shared pr/ reference only', () => {
+    expect(extractOpSection(sinkCorpusWithout('tracker/'), 'ensure-pr-ready', 'union'))
+      .toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
+    expect(extractOpSectionOrEmpty(sinkCorpusWithoutPrHost(), 'ensure-pr-ready'))
+      .not.toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
   });
 
   it('D11: erasure guidance — rotation (/rotat/i) and edit-history retention are documented', () => {
@@ -3535,7 +3515,7 @@ const COMPLIANCE_OFF_ABSENT_LITERALS: ReadonlyArray<{ readonly op: string; reado
     op: 'ensure-pr-ready',
     literals: ['PR_TEST_PLAN_BLOCK', 'PR_EXCEPTIONS', '`check block`', '## Evidence Exceptions', 'Reviewer Focus Areas'],
   },
-  { op: 'create-release', literals: ['TRACEABILITY_EXCEPTIONS', 'SHIPPED_ISSUES', '## Shipped Issues'] },
+  { op: 'create-release', literals: ['TRACEABILITY_EXCEPTIONS', 'SHIPPED_SECTION', 'SHIPPED_GRAMMAR', 'shipped-check'] },
   { op: 'setup-task', literals: ['PLAN_ARTIFACT_PATH'] },
   { op: 'ensure-traceable-issue', literals: ['PLAN_ARTIFACT_PATH', '## Implementation Plan', 'artifact', 'collapsed'] },
 ];
@@ -3921,7 +3901,7 @@ export function collectDifferingReferences(
 }
 
 describe('git references: the scrub and the writes it gates are unchanged by the compliance arms (AC-45)', () => {
-  const keptOps = TRACKER_GITHUB_OPS.filter(op => !POSTING_OPERATIONS.includes(op));
+  const keptOps = [...TRACKER_GITHUB_OPS, ...CODE_HOST_OPS].filter(op => !POSTING_OPERATIONS.includes(op));
   const readOn = (rel: string): string => readBuiltReference(SKILL_REFS_OUTPUT_DIR, rel);
   const readOff = (rel: string): string => readBuiltReference(COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR, rel);
   const refOf = (op: string, provider: string): string => {
@@ -4156,7 +4136,7 @@ function contractSourceFor(op: string): string {
 
 /** The trees (relative to the references root) that must each carry an operation's reference. */
 function treesFor(op: string): readonly string[] {
-  if ((PR_HOST_OPS as readonly string[]).includes(op)) return PR_HOST_TREE;
+  if ((PR_REFERENCE_OPS as readonly string[]).includes(op)) return PR_HOST_TREE;
   if ((TRACKER_GITHUB_OPS as readonly string[]).includes(op)) return TRACKER_PROVIDER_TREES;
   return [''];
 }

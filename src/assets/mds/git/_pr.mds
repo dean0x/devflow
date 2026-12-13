@@ -2,12 +2,14 @@
 output-dir: dist/skills/git/references
 ---
 @import "./_ops_pr.mds" as props
+@import "./_ops.mds" as ops
+@import "./_ops_steps.mds" as opsteps
 
 PR-host mechanics for the `devflow:git` skill.
 
-One section per PR/review operation. The build emits each section as its own file
+One section per PR/review or code-host operation. The build emits each section as its own file
 under `pr/` inside the skill's `references/` directory; the op roster and the
-sub-directory come from `PR_HOST_OPS` / `PR_HOST_DESTINATION_ROOT` in
+sub-directory come from `PR_REFERENCE_OPS` / `PR_HOST_DESTINATION_ROOT` in
 `src/core/mds-variants.ts`, and the two must agree in both directions or the
 build fails. Everything above the first section marker is module-level prose and
 is emitted nowhere.
@@ -37,10 +39,6 @@ one file, so they are readable from the operation's section alone:
 
 The two summary operations carry no `PR mechanics held here` line. The review
 operation's cap line holds the 422 reason for both operations.
-
-`ensure-pr-ready` is not here. It is a tracker operation as well, so its one
-reference per provider holds the PR skeleton (`_ops_steps.mds`) and the provider's step 4b
-together; see `tracker/_github.mds`, `_jira.mds` and `_linear.mds`.
 
 Headings below each section's own anchor are `###` by grammar, not by taste: a
 column-0 `## ` line outside a fence terminates the section for every guard that
@@ -304,7 +302,41 @@ Load for `update-pr-evidence` under every tracker provider.
 Run nothing else: the script makes the one PR read, the compare-and-swap body edit, its read-back and the evidence comment itself, edited in place when the viewer's own is the newest evidence comment, and posts nothing it could not scrub.
 @end
 
+@define ensure_pr_ready():
+## Operation: ensure-pr-ready
+
+{{ops.ensure_pr_ready_contract()}}
+
+Load for `ensure-pr-ready` under every tracker provider.
+
+**Mechanics held here:** branch, commit, and push; PR create, link, and retitle; base and branch-slug resolution.
+
+### Process
+
+{{opsteps.ensure_pr_ready_steps_to_4a()}}
+
+4b. (ALWAYS-ON) Ensure the PR body contains a `## Related Issues` section when an admitted link line is available. Keep `Closes #{n}` or `Refs #{n}` as given. When `ISSUE_PR_LINK` is absent, use only the `PR link line` of the `### Handoff Values` block that `setup-task` or `fetch-issue` returned for this branch. Apply step 4a's same whole-line gate. Do not infer a line from the issue number or branch name. Skip if no line exists. If the PR has no `## Related Issues` section, publish the admitted line through step 4b's PR-host half. On a failed body update, emit `TRACEABILITY: DEGRADED ({reason})` and continue.
+{{opsteps.ensure_pr_ready_steps_from_4c()}}
+
+{{opsteps.ensure_pr_ready_pr_edit()}}
+@end
+
+@define create_release():
+## Operation: create-release
+
+{{ops.create_release_contract()}}
+
+Load for `create-release` under every tracker provider.
+
+**Mechanics held here:** version check, annotated tag, tag push, notes composition, the D11 scrub and the release itself.
+
+### Process
+
+{{opsteps.create_release_steps()}}
+@end
+
 <!-- op: validate-branch -->
+
 {{validate_branch()}}
 
 <!-- op: post-review-summary -->
@@ -327,3 +359,9 @@ Run nothing else: the script makes the one PR read, the compare-and-swap body ed
 
 <!-- op: update-pr-evidence -->
 {{update_pr_evidence()}}
+
+<!-- op: ensure-pr-ready -->
+{{ensure_pr_ready()}}
+
+<!-- op: create-release -->
+{{create_release()}}
