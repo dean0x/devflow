@@ -372,13 +372,15 @@ describe('retiredPathSet', () => {
   });
 
   it('maps the listed files of a skill folder that exists today', () => {
-    expect(retired.files.has('skills/devflow:git/references/pr/ensure-pr-ready.md')).toBe(true);
+    expect(retired.files.has('skills/devflow:git/references/pr/ensure-pr-ready.md')).toBe(false);
     expect(retired.files.has('skills/devflow:agent-references/references/learning/maintain.md')).toBe(true);
     for (const provider of ['github', 'jira', 'linear']) {
-      const file = `skills/devflow:git/references/tracker/${provider}/post-wave-report.md`;
-      expect(retired.files.has(file), `${file} is a retired skill file`).toBe(true);
+      for (const op of ['create-release', 'ensure-pr-ready', 'post-wave-report', 'setup-task']) {
+        const file = `skills/devflow:git/references/tracker/${provider}/${op}.md`;
+        expect(retired.files.has(file), `${file} is a retired skill file`).toBe(true);
+      }
     }
-    expect(retired.holds('skills/devflow:git/references/pr')).toBe(true);
+    expect(retired.holds('skills/devflow:git/references/tracker')).toBe(true);
   });
 
   it('holds no file of a shipped skill and no retired skill folder', () => {
