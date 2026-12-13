@@ -7,6 +7,7 @@
  */
 
 import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
+import { buildModelChoices } from '../src/core/model-choices.js';
 import { describe, it, expect } from 'vitest';
 import {
   renderFrame,
@@ -889,6 +890,28 @@ describe('STATE column (Fix 3)', () => {
 // ---------------------------------------------------------------------------
 // (unavailable) — off-cycle pin (AC-F4)
 // ---------------------------------------------------------------------------
+
+describe('billing mark', () => {
+  it.each([
+    ['included', 'cursor:opus'],
+    ['included-quota', 'cursor:opus'],
+    ['subscription', 'cursor:opus'],
+    ['paid-only', 'cursor:opus (paid)'],
+    [undefined, 'cursor:opus (paid)'],
+  ])('shows the correct mark for Cursor Opus with billing %s', (billing, label) => {
+    const model = 'cursor:opus';
+    const catalog = modelCatalog([modelRow('cursor', 'opus', {
+      bareName: null, modelLine: model, resolvedId: 'claude-opus-test', billing, verified: false,
+    })]);
+    const enabled = new Set(['cursor'] as const);
+    const frame = renderStripped(makeState({
+      rows: [makeRow({ configuredModel: model, originalModel: model })], cursor: 0, activeField: 'effort',
+      modelCycle: buildModelCycle(catalog, enabled),
+      paidModels: new Set(buildModelChoices(catalog).filter(choice => choice.billing === 'paid-only').map(choice => choice.modelLine)),
+    }));
+    expect(frame.find(line => line.includes('Code'))?.slice(14, 44).trim()).toBe(label);
+  });
+});
 
 describe('(unavailable) off-cycle pin', () => {
   it('renders a saved Cursor name bare when there is no catalog', () => {

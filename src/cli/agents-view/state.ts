@@ -114,6 +114,7 @@ export interface AgentsViewState {
   readonly modelCycle: readonly string[];
   /** Provider label of each bare external name in modelCycle. Built once with it. */
   readonly modelProviders: ReadonlyMap<string, string>;
+  readonly paidModels?: ReadonlySet<string>;
   /** Footer lines that name each opt-in provider that is off (D-PROVIDER-SETUP-HINT). */
   readonly providerHint: readonly string[];
 }

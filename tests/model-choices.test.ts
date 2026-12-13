@@ -23,13 +23,17 @@ describe('buildModelChoices', () => {
 
   it('keeps all billed choices and treats missing billing as paid-only', () => {
     const catalog = modelCatalog([
-      modelRow('codex', 'sol'), routedCursor('opus', 'claude-opus-test', 'included'),
+      modelRow('codex', 'sol', { billing: 'paid-only' }), modelRow('kimi', 'k3', { billing: undefined }),
+      modelRow('gemini', 'carbon', { billing: 'included' }), routedCursor('opus', 'claude-opus-test', 'included'),
       routedCursor('sonnet', 'claude-sonnet-test', 'included-quota'),
       routedCursor('haiku', 'claude-haiku-test', 'paid-only'), routedCursor('fable', 'claude-fable-test', undefined),
+      modelRow('cursor', 'composer', { billing: 'unknown' }), modelRow('cursor', 'grok', { billing: 'subscription' }),
     ]);
     expect(buildModelChoices(catalog).map(({ name, modelLine, billing }) => [name, modelLine, billing])).toEqual([
-      ['sol', 'sol', 'subscription'], ['opus', 'cursor:opus', 'included'], ['sonnet', 'cursor:sonnet', 'included-quota'],
+      ['sol', 'sol', 'subscription'], ['k3', 'k3', 'subscription'], ['carbon', 'carbon', 'subscription'],
+      ['opus', 'cursor:opus', 'included'], ['sonnet', 'cursor:sonnet', 'included-quota'],
       ['haiku', 'cursor:haiku', 'paid-only'], ['fable', 'cursor:fable', 'paid-only'],
+      ['composer', 'composer', 'paid-only'], ['grok', 'grok', 'subscription'],
     ]);
   });
 

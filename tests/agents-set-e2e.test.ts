@@ -311,12 +311,13 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(spawn).not.toHaveBeenCalled();
     });
 
-    it('lists file and cache states without a health request', async () => {
+    it('lists file and cache states and checks relay identity only with the proxy on', async () => {
       await cache();
       const noFallback = (await run('--list')).out;
       expect(noFallback).not.toContain('Fallbacks');
       await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', fallback: ['sol'] } } }));
       expect((await run('--list')).out).toContain('sol — proxy off');
+      expect(identify).not.toHaveBeenCalled();
       await enable();
       expect((await run('--list')).out).toContain('sol — saved');
       await fs.writeFile(routingFile(), JSON.stringify({ modelRedirects: { [source]: rule } }), { mode: 0o600 });
@@ -325,7 +326,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect((await run('--list')).out).toContain('sol — retired');
       await fs.writeFile(mappingFile, JSON.stringify({ ...saved, agents: { code: { fallback: ['gemini-test'], triggers: ['limit', 'overload'] } } }));
       expect((await run('--list')).out).toContain('gemini-test (triggers: limit,overload) — dropped:');
-      expect(identify).not.toHaveBeenCalled();
+      expect(identify).toHaveBeenCalledTimes(4);
       expect(spawn).not.toHaveBeenCalled();
     });
 
@@ -398,7 +399,8 @@ describe('devflow agents (in process, temp HOME)', () => {
         expect(await readMapping()).toEqual({ version: 1, agents: { code: { ...mapping.agents.code, effort: 'high' } } });
         expect(await fs.readFile(agentFile, 'utf8')).toContain(`model: ${kept ? source : 'sonnet'}\n`);
         expect(await fs.readFile(routingFile(), 'utf8')).toBe(health === 'routing changed' ? '{}' : routing);
-        expect(lockPresent).toEqual(health === 'no matching live rule' || health === 'routing changed' ? [false] : []);
+        // Only a committed rule without a matching live rule needs a refresh here.
+        expect(lockPresent).toEqual(health === 'no matching live rule' ? [false] : []);
       },
     );
 
@@ -480,7 +482,8 @@ describe('devflow agents (in process, temp HOME)', () => {
 
       expect(result.exitCode).toBeUndefined();
       expect(result.out.split('This Cursor model can incur charges.')).toHaveLength(marked ? 2 : 1);
-      expect(result.out).not.toMatch(/allowPaidModels|--allow-paid|subswitch/i);
+      expect(result.out.split('allowPaidModels: true')).toHaveLength(marked ? 2 : 1);
+      expect(result.out).not.toMatch(/--allow-paid|subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });

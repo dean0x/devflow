@@ -73,7 +73,9 @@ import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
+  isPaidModelName,
   OLD_RELAY_NOTICE,
+  PAID_MODEL_HINT,
   parseQualifiedModel,
   providerSetupLine,
   providerSetupLines,
@@ -109,6 +111,7 @@ import {
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
 import { modelCacheDir } from '../../core/cache.js';
+import { buildModelChoices } from '../../core/model-choices.js';
 
 // ---------------------------------------------------------------------------
 // Result type (local pattern)
@@ -605,8 +608,14 @@ async function buildTuiState(
   const proxyEnabled = view.phase !== 'disabled';
   const modelCycle = buildModelCycle(catalog, view.usable);
   const modelProviders = buildModelProviderLabels(catalog, view.usable);
-  const setupHints = providerSetupLines(view.configured, view.providers);
-  const providerHint = restartHint === undefined ? setupHints : [restartHint, ...setupHints];
+  const paidModels = new Set(buildModelChoices(catalog)
+    .filter(choice => view.usable.has(choice.provider) && choice.billing === 'paid-only')
+    .map(choice => choice.modelLine));
+  const providerHint = [
+    ...(restartHint === undefined ? [] : [restartHint]),
+    ...providerSetupLines(view.configured, view.providers),
+    ...(paidModels.size === 0 ? [] : ['(paid) The relay refuses these models by default.', PAID_MODEL_HINT]),
+  ];
   const pickerNameMap = buildPickerNameMap(catalog);
 
   // Foundation B: one readdir for install state of all agents.
@@ -681,6 +690,7 @@ async function buildTuiState(
     providerSignIn: externalSignIn(view, catalog),
     modelCycle,
     modelProviders,
+    paidModels,
     providerHint,
   };
 }
@@ -1044,10 +1054,9 @@ export const agentsCommand = new Command('agents')
         for (const warning of warnings ?? []) p.log.warn(warning);
         if (model !== undefined && !isWorkerAgent(agentName)) {
           for (const warning of buildSetWarnings(model, catalog, view)) p.log.warn(warning);
-          /** D-MODEL-LINE: Billing is advisory and applies only to an exact catalog line. */
-          if (catalog.known && catalog.source === 'cache' && catalog.rows.some(row =>
-            row.modelLine === model && row.provider === 'cursor' && row.billing === 'paid-only')) {
-            p.log.info('This Cursor model can incur charges.');
+          /** D-BILLING-MARK: Do not use a stale price or block a save. */
+          if (catalog.known && catalog.source === 'cache' && isPaidModelName(buildModelChoices(catalog), model)) {
+            p.log.info(`This Cursor model can incur charges. The relay refuses it by default. ${PAID_MODEL_HINT}`);
           }
         }
         /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */

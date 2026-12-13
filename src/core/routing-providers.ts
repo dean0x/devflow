@@ -1,4 +1,5 @@
 import { isDormantExternalModel } from './external-models.js';
+import type { ModelChoice } from './model-choices.js';
 
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
@@ -8,14 +9,21 @@ import { isDormantExternalModel } from './external-models.js';
  * The column excludes Together because its fallback requires metered opt-in.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true },
-  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', signIn: 'agy', fallback: false },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified' },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
+  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', signIn: 'agy', fallback: false, billing: 'subscription' },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
   together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
 } as const;
 
 export const CLAUDE_PROVIDER_LABEL = 'Claude';
+
+/** D-BILLING-MARK: Price is advisory. The relay owns the request gate. */
+export const PAID_MODEL_HINT = 'Set allowPaidModels: true in the Cursor block to use paid models.';
+
+export function isPaidModelName(choices: readonly ModelChoice[], modelLine: string): boolean {
+  return choices.some(choice => choice.modelLine === modelLine && choice.billing === 'paid-only');
+}
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 

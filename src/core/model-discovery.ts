@@ -298,7 +298,7 @@ function parseExternalRow(raw: unknown): ExternalModel | null {
   const efforts: readonly unknown[] = Array.isArray(raw.efforts) ? raw.efforts : [];
   return {
     provider, family, resolvedId, modelLine, routedName, picker, routable, retired,
-    billing: BILLING.find(value => value === billing) ?? 'paid-only',
+    billing: policy.billing === 'catalog' ? BILLING.find(value => value === billing) ?? 'paid-only' : policy.billing,
     contextWindow: typeof contextWindow === 'number' && Number.isSafeInteger(contextWindow) && contextWindow > 0 ? contextWindow : null,
     efforts: EFFORT_LEVELS.filter(effort => efforts.includes(effort)),
   };

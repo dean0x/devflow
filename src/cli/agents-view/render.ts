@@ -163,6 +163,7 @@ interface RenderModelCellOptions {
   readonly modelCycle: readonly string[];
   readonly modelProviders: ReadonlyMap<string, string>;
   readonly signIn: ProviderSignInLabel | undefined;
+  readonly paid: boolean;
 }
 
 /**
@@ -195,6 +196,7 @@ function renderModelCell({
   modelCycle,
   modelProviders,
   signIn,
+  paid,
 }: RenderModelCellOptions): string {
   const dirty = isDirtyModel(row);
 
@@ -234,9 +236,11 @@ function renderModelCell({
     valueStr = withProviderLabel(safeConfiguredModel, modelProviders.get(row.configuredModel), room);
   }
 
-  if (signIn !== undefined) {
-    const mark = ` (${signIn})`;
-    if (mark.length < room) valueStr = truncateVisible(valueStr, room - mark.length) + dim(mark);
+  const paidMark = paid ? ' (paid)' : '';
+  const signInMark = signIn === undefined ? '' : ` (${signIn})`;
+  const marks = paidMark.length + signInMark.length < room ? paidMark + signInMark : paidMark;
+  if (marks.length > 0 && marks.length < room) {
+    valueStr = truncateVisible(valueStr, room - marks.length) + dim(marks);
   }
 
   let cell: string;
@@ -416,6 +420,7 @@ export function renderFrame(
         modelCycle,
         modelProviders,
         signIn,
+        paid: !row.worker && pair?.kind !== 'mismatch' && pair?.kind !== 'unproven' && state.paidModels?.has(row.configuredModel) === true,
       }),
       modelW,
     );
