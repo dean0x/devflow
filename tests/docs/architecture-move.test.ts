@@ -49,12 +49,12 @@ const MOVED_PARAGRAPHS: readonly MovedParagraph[] = [
   { lead: 'Selection-scoped Skill Installation', bytes: 532, sha256: '6fb4e7f9edd3e3fadfa766384dfcedffaddb178beff86543823dfe0aa8aec9fb' },
   { lead: 'Compliance', bytes: 1678, sha256: 'a018b44dc934f6b7fad19152a393247ba6197799fc476f369b5408e517106284' },
   { lead: 'Claude Code Flags', bytes: 782, sha256: '7843e9825d330ea42971a6b3d61ceec28477d788ec60c792d42557005e8b38b7' },
-  { lead: 'Model Strategy', bytes: 648, sha256: '1fb14555419880ae686c7ef37fcb6e8d97b08825cb6939aa138c014e167f523c' },
+  { lead: 'Model Strategy', bytes: 639, sha256: 'f29f51ca87748d2bc9e161dfcfa20786b5c471508073656a1beedbe0309faedf' },
   { lead: 'Review publication', bytes: 1420, sha256: '494c9c9fbbc36dd1d93610630d34f58aa474922a189540432a959801d84fe775' },
   { lead: 'Evidence policy', bytes: 1419, sha256: 'e8f0f7b9d8cb829e070e2f2d8c83c88e1a8009c85f4687a342372f7117c63052' },
-  { lead: 'Tracker', bytes: 895, sha256: 'c73951d8312ee66465ce3f329b74c5b3a6dcd8bc85f205b8b4d02c24d4e02ce2' },
+  { lead: 'Tracker', bytes: 938, sha256: '75e5680b4d6171d324f9690d6ee06a92c099f25a959411b5ce427894914571a7' },
   { lead: 'Tracker operations', bytes: 1557, sha256: 'f93baf91cb6fa4eb54c3b0514475dc6607627d1910f1c8dd27f112ce549fed01' },
-  { lead: 'Tracker lifecycle', bytes: 966, sha256: '97b2b188242776a49c89f4cbca03523dfe6830ae93cd06f51e077adeaaf867e3' },
+  { lead: 'Tracker lifecycle', bytes: 917, sha256: '239e7ce8a33e3200b446987dce1d3254edee4977cfc20b462742db874e25d151' },
 ];
 
 /** Characters of a paragraph's opening that must not survive in CLAUDE.md. */
