@@ -435,7 +435,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(spawn).toHaveBeenCalledTimes(1);
       const [exe, args, opts] = spawn.mock.calls[0] ?? [];
       expect(exe).toBe(process.execPath);
-      expect(args).toEqual([cli, 'proxy', '--refresh-state', '--claude-config-dir', path.join(home, '.claude')]);
+      expect(args).toEqual([cli, 'proxy', '--refresh-state', '--background-refresh', '--claude-config-dir', path.join(home, '.claude')]);
       expect(opts).toMatchObject({ cwd: devflowDir, stdio: 'ignore', detached: true, env: { HOME: home } });
       expect(opts.env).not.toHaveProperty('NODE_OPTIONS');
       child.emit('error', new Error('inert test child'));
