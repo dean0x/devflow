@@ -99,7 +99,7 @@ describe('a selective uninstall in a legacy local install writes no command thro
     expect(await fs.readFile(path.join(commandsDir(), 'bug-analysis.md'), 'utf-8'), 'a plain command of a plugin that stays').toBe(OLD_COMMAND_TEXT);
     const agentsLeft = await fs.readdir(agentsDir());
     for (const plugin of [pluginNamed('devflow-implement'), pluginNamed('devflow-bug-analysis')]) {
-      for (const agent of plugin.agents.filter(name => name !== 'tracker')) {
+      for (const agent of plugin.agents.filter(name => name !== 'setup')) {
         expect(agentsLeft, `${agent} of ${plugin.name}`).not.toContain(`${agent}.md`);
       }
     }

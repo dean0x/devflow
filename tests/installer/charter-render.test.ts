@@ -373,7 +373,7 @@ describe('charterInventory', () => {
     expect([...inventory.commands].sort()).toEqual(['bug-analysis', 'implement']);
     expect(inventory.agents.has('fix')).toBe(true);
     expect(inventory.agents.has('debug')).toBe(true);
-    expect(inventory.agents.has('tracker')).toBe(false);
+    expect(inventory.agents.has('setup')).toBe(false);
   });
 
   it('maps a legacy plugin name and ignores names outside DEVFLOW_PLUGINS', () => {
