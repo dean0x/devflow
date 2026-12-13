@@ -79,6 +79,7 @@ import {
   isRoutingProviderId,
   OLD_RELAY_NOTICE,
   PAID_MODEL_HINT,
+  QUALIFIED_MODEL_ID_RE,
   parseQualifiedModel,
   providerSetupLine,
   providerSetupLines,
@@ -226,7 +227,9 @@ function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
     if (qualified.error.kind === 'invalid-id') {
       return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
     }
-    if (!isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
+    const scoped = provider !== undefined && provider !== 'claude' && !worker;
+    if (scoped && !QUALIFIED_MODEL_ID_RE.test(model)) return Err('Invalid provider model name. Use a valid ID of up to 128 characters.');
+    if (!scoped && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
   }
 
   if (worker) {
@@ -1127,7 +1130,7 @@ export const agentsCommand = new Command('agents')
         if (model !== undefined && !isWorkerAgent(agentName)) {
           for (const warning of buildSetWarnings(validation.value, catalog, view, relayVersion)) p.log.warn(warning);
           /** D-BILLING-MARK: Do not use a stale price or block a save. */
-          if (catalog.known && catalog.source === 'cache' && isPaidModelName(buildModelChoices(catalog), model)) {
+          if (catalog.known && catalog.source === 'cache' && isPaidModelName(buildModelChoices(catalog, 'routable'), model)) {
             p.log.info(`This Cursor model can incur charges. The relay refuses it by default. ${PAID_MODEL_HINT}`);
           }
         }

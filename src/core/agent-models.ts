@@ -7,7 +7,7 @@ import { verifyRelayIdentity } from './relay-identity.js';
  * All fallible operations return Result, no process.exit().
  *
  * Mapping file: ~/.devflow/agent-models.json
- *   { version: 1, agents: { [name]: { model?, effort? } } }
+ *   { version: 1, agents: { [name]: { model?, provider?, effort?, fallback?, triggers? } } }
  *   Deviations-only: omit an agent to inherit its shipped default (model AND effort).
  *   Unknown agent names are tolerated and preserved on save (plugin may not be installed).
  *   Invalid effort values are dropped with a warning.
@@ -17,7 +17,7 @@ import { verifyRelayIdentity } from './relay-identity.js';
  *   isDormantExternalModel — the complement of isClaudeModelName) materializes
  *   into frontmatter ONLY when proxyEnabled=true. When the proxy is disabled,
  *   the entry stays saved but the SHIPPED DEFAULT model is applied instead.
- *   Effort is orthogonal — it ALWAYS applies regardless of proxy state.
+ *   Valid rows keep their effort independently of proxy state. A rejected pair supplies neither field.
  *
  * Dependency direction:
  *   core/proxy-state ← core/agent-models ← cli commands
@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
 import { getExternalModelsCached, providerOfEntry, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
-import { checkModelLinePair, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { isProxyEnabled, readProxyState } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
@@ -464,6 +464,14 @@ export function hasAgentMappingEntries(mapping: AgentMappingFile): boolean {
 // readAgentMapping
 // ---------------------------------------------------------------------------
 
+/** D-WORKER-AGENTS: Reject the whole worker row for a provider or a qualified input, even a malformed one. */
+function hasWorkerRoute(entry: { model?: unknown; provider?: unknown }): boolean {
+  if (entry.provider !== undefined) return true;
+  if (typeof entry.model !== 'string') return false;
+  const qualified = parseQualifiedModel(entry.model);
+  return qualified.ok || qualified.error.kind !== 'unqualified';
+}
+
 // Keep the original value of untouched rows, including fields the runtime does not use.
 const rawMappingRows = new WeakMap<AgentMapping, { readonly value: unknown }>();
 const unknownCatalog = { known: false } as const;
@@ -535,7 +543,7 @@ export async function readAgentMapping(
     // D-WORKER-AGENTS: a worker key is held to the worker value domain on read,
     // by the same function the CLI write boundary uses.
     const worker = isWorkerAgent(name);
-    if (worker && (Object.hasOwn(raw, 'provider') || (typeof raw.model === 'string' && raw.model.includes(':')))) {
+    if (worker && hasWorkerRoute(raw)) {
       warn(`agent-models: invalid model or provider for worker ${JSON.stringify(name)}. Use the shipped defaults.`);
       const rejected = {};
       rawMappingRows.set(rejected, { value: raw });
@@ -692,14 +700,14 @@ export async function saveAgentMapping(
     if (Object.keys(mapping.agents).length > MAX_MAPPING_ROWS) return Err('Too many agent mapping rows.');
     const rows = Object.entries(mapping.agents);
     const rejected = rows.filter(([name, entry]) => !rawMappingRows.has(entry) &&
-      (isWorkerAgent(name) ? entry.provider !== undefined || entry.model?.includes(':') === true
+      (isWorkerAgent(name) ? hasWorkerRoute(entry)
         : entry.provider !== undefined && checkModelLinePair(entry).kind === 'mismatch'));
     if (rejected.length !== 0) {
       const prior = await parseAgentMappingEnvelope(filePath);
       if (prior.kind !== 'ok' || rejected.some(([name, entry]) => {
         const raw = Object.hasOwn(prior.rawAgents, name) ? prior.rawAgents[name] : undefined;
-        return raw === null || typeof raw !== 'object' || !('model' in raw) || !('provider' in raw) ||
-          !isDeepStrictEqual(raw.model, entry.model) || !isDeepStrictEqual(raw.provider, entry.provider);
+        return raw === null || typeof raw !== 'object' || !('provider' in raw) ||
+          !isDeepStrictEqual('model' in raw ? raw.model : undefined, entry.model) || !isDeepStrictEqual(raw.provider, entry.provider);
       })) return Err('Cannot save a new model and provider mismatch.');
     }
     const agents = Object.fromEntries(rows.map(([name, entry]) => {
@@ -747,8 +755,8 @@ export interface EffectiveConfig {
  *      shipped effort;
  *   3. an absent mapping effort falls back to the shipped effort, which is
  *      undefined when the agent ships none.
- *   Effort is ALWAYS applied regardless of proxy state, a dormant external
- *   model included.
+ *   This rule applies to valid rows, even when the external model is dormant.
+ *   A mismatch or an unproven pair supplies no override.
  *
  * Pure function — no I/O.
  *
@@ -770,11 +778,11 @@ export function resolveEffective(
   const entry = mapping.agents[agentName] ?? {};
   const shipped = shippedDefaults[agentName];
   const pair = providerOfEntry(catalog, entry, relayVersion);
-  const mismatch = pair.kind === 'mismatch';
-  const mapped = mismatch ? undefined : entry.effort;
-  const effort = mapped === EFFORT_INHERIT ? undefined : (mapped ?? shipped?.effort);
+  // D-MODEL-PROVIDER-PAIR: A rejected row supplies neither a model nor an effort on revert.
+  if (pair.kind === 'mismatch' || pair.kind === 'unproven') return { model: shipped?.model, effort: shipped?.effort };
+  const effort = entry.effort === EFFORT_INHERIT ? undefined : (entry.effort ?? shipped?.effort);
   if (proxyEnabled && namedSource !== undefined && pair.kind === 'claude') return { model: namedSource, effort };
-  if (mismatch || pair.kind === 'unproven' || entry.model === 'default' || isDormantExternalModel(entry.model, proxyEnabled)) {
+  if (entry.model === 'default' || isDormantExternalModel(entry.model, proxyEnabled)) {
     return { model: shipped?.model, effort };
   }
   // Legacy rows keep their single-line form until the user selects a new pair.

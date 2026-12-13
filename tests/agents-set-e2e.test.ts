@@ -488,6 +488,17 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
+    it('shows the paid note for an exact routable Cursor line outside the picker', async () => {
+      const dir = modelCacheDir(devflowDir);
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      const data = JSON.stringify(modelPayload([modelRow('cursor', 'custom', { picker: false, billing: undefined })]));
+      await fs.writeFile(path.join(dir, 'external-models-v2-0.15.0.json'), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
+      const result = await run('--set', 'code', '--model', 'custom');
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(result.out).toContain('allowPaidModels: true');
+      expect(await readMapping()).toMatchObject({ agents: { code: { model: 'custom', provider: 'cursor' } } });
+    });
+
     it.each(['linked entry', 'excess entries'])('refuses an external selection from a cache with %s', async scenario => {
       await seedCatalog(['outside']);
       const cache = modelCacheDir(devflowDir);
@@ -646,14 +657,15 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'k-test', provider: 'kimi', effort: 'high' } } });
     });
 
-    it('keeps a mismatched pair on an effort edit and clears it on a reset to default', async () => {
-      const row = { model: 'cursor:opus', provider: 'codex' };
-      await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { code: row } }));
-      expect((await run('--set', 'code', '--effort', 'low')).exitCode).toBeUndefined();
-      expect(await readMapping()).toEqual({ version: 1, agents: { code: { ...row, effort: 'low' } } });
-      expect((await run('--set', 'code', '--model', 'default')).exitCode).toBeUndefined();
-      expect(await readMapping()).toEqual({ version: 1, agents: { code: { effort: 'low' } } });
-    });
+    it.each([{ model: 'cursor:opus', provider: 'codex' }, { provider: 'cursor' }])(
+      'keeps a mismatch %j on an effort edit and clears it on a reset to default', async row => {
+        await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { code: row } }));
+        expect((await run('--set', 'code', '--effort', 'low')).exitCode).toBeUndefined();
+        expect(await readMapping()).toEqual({ version: 1, agents: { code: { ...row, effort: 'low' } } });
+        expect((await run('--set', 'code', '--model', 'default')).exitCode).toBeUndefined();
+        expect(await readMapping()).toEqual({ version: 1, agents: { code: { effort: 'low' } } });
+      },
+    );
 
     it('checks the normalized Cursor Opus line before the fallback primary', async () => {
       await seedCatalog(['opus']);

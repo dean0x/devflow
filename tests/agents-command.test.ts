@@ -156,6 +156,15 @@ describe('validateSetArgs', () => {
       expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
     });
 
+    it('uses the qualified ID limit for a provider-local family, not the bare line limit', () => {
+      const model = 'x'.repeat(128);
+      const scoped = modelCatalog([modelRow('cursor', model, { bareName: null, modelLine: `cursor:${model}` })]);
+      const result = validateSetArgs({ provider: 'cursor', model }, scoped);
+      expect(result).toMatchObject({ ok: true, value: { provider: 'cursor', model: `cursor:${model}` } });
+      expect(validateSetArgs({ model }, scoped).ok).toBe(false);
+      expect(validateSetArgs({ provider: 'cursor', model: `${model}x` }, scoped).ok).toBe(false);
+    });
+
     it('refuses a bare catalog pair from a different relay version', () => {
       expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.16.0' }))
         .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
@@ -584,10 +593,11 @@ describe('agents TUI saves and provider view', () => {
     expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
   });
 
-  it('offers provider models only from fresh sign-in on a relay-capable snapshot', async () => {
+  it.each([true, false])('requires a capable snapshot after a failed picker check (block present: %s)', async active => {
+    if (!active) await fs.writeFile(routingFile(), '{}');
     const snapshot = {
       schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
-      providers: [{ id: 'kimi', state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+      providers: [{ id: 'kimi', state: 'signed_in', active, expiresAt: null, renewable: false }],
     } as const;
     const cycles: string[][] = [];
     for (const capability of [{ relayCapable: true }, {}] as const) {
@@ -1024,7 +1034,8 @@ describe('agents TUI saves and provider view', () => {
 
   it.each(['unknown', 'stale'] as const)('omits Codex families and does not promote a saved Codex model with %s evidence', async evidence => {
     const model = 'gpt-5.6-sol';
-    const codexCatalog: ExternalModelCatalog = modelCatalog([modelRow('codex', model, { family: null, picker: false })]);
+    const codexCatalog: ExternalModelCatalog = modelCatalog([modelRow('codex', model)]);
+    expect(buildPickerAxes(codexCatalog, new Set(['codex'])).models.get('codex')).toEqual([model]);
     await writeMapping(model, 'opus');
     await fs.writeFile(path.join(devflowDir(), PROVIDER_STATE_FILE), JSON.stringify({
       schema: 1, relayCapable: true, checkStatus: 'ok', pendingSince: null,

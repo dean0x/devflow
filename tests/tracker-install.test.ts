@@ -152,6 +152,16 @@ describe('convergeTrackerArtifacts: the Setup agent file', () => {
     expect(warnings.length, 'the failure must be reported, not swallowed').toBeGreaterThan(0);
   });
 
+  it('refuses an oversized Setup source and preserves the installed file', async () => {
+    await convergeTrackerArtifacts({ claudeDir, warn });
+    const installed = await fs.readFile(agentFile(), 'utf8');
+    await fs.writeFile(path.join(tempHome, 'setup.md'), installed + 'x'.repeat(1024 * 1024));
+    const result = await convergeTrackerArtifacts({ claudeDir, warn, agentSourceDirs: [tempHome] });
+    expect(result.converged).toBe(false);
+    expect(warnings.join('\n')).toContain('cannot read the Setup agent source');
+    expect(await fs.readFile(agentFile(), 'utf8')).toBe(installed);
+  });
+
   it('reports converged=false and names the build step when no source exists', async () => {
     const result = await convergeTrackerArtifacts({
       claudeDir,

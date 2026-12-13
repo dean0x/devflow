@@ -16,6 +16,7 @@ import { stampAgentTools } from '../../core/agent-frontmatter.js';
 import { carryAgentOverrides, MAX_AGENT_FILE_BYTES, readAgentCarryCatalog } from '../../core/agent-models.js';
 import { agentSourceDirs, type AgentSourceDirs } from '../../core/assets.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
+import { readFileBytes } from '../../core/read-file-bytes.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
 import { skipsForUserOwnedType } from './agent-type-owner.js';
@@ -156,21 +157,17 @@ export async function convergeTrackerArtifacts(
     return finish(false, 'unchanged');
   }
 
-  let wanted: string;
-  try {
-    const stamped = stampAgentTools(
-      await fs.readFile(source, 'utf-8'),
-      trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT),
-    );
-    if (!stamped.ok) {
-      warn(`tracker: the Setup agent source could not take the tracker servers (${stamped.error}) — not installed`);
-      return finish(false, 'unchanged');
-    }
-    wanted = stamped.value.content;
-  } catch (err) {
-    warn(`tracker: cannot read the Setup agent source (${source}) — ${String(err)}`);
+  const bytes = await readFileBytes(source, MAX_AGENT_FILE_BYTES);
+  if (!Buffer.isBuffer(bytes)) {
+    warn(`tracker: cannot read the Setup agent source (${source}) — ${bytes}`);
     return finish(false, 'unchanged');
   }
+  const stamped = stampAgentTools(bytes.toString('utf-8'), trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT));
+  if (!stamped.ok) {
+    warn(`tracker: the Setup agent source could not take the tracker servers (${stamped.error}) — not installed`);
+    return finish(false, 'unchanged');
+  }
+  let wanted = stamped.value.content;
 
   // Carry only from a regular installed file, never from the target of a link.
   const installed = readOwnFileSync(target, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });

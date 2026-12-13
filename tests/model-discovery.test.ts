@@ -29,7 +29,7 @@
  *     source:'live' through the production spawn, with no spawnAndCollect injection.
  *     A direct assertion also pins SPAWN_TIMEOUT_MS at 6 s or more.
  *
- *  T6: spawnAndCollect is ALWAYS called with argv = ['models', '--json'].
+ *  T6: External discovery uses ['models', '--json', '--schema-version', '4'].
  *     Injectable dep captures the actual argv and asserts it is exactly right.
  *     Guards against conditional argv that might degenerate to [] (triggering
  *     the routing runtime's default "serve" dispatch).
@@ -62,6 +62,7 @@ import * as os from 'os';
 import { spawn } from 'child_process';
 import {
   parseModelsJson,
+  providerOfEntry,
   providerOfName,
   discoverExternalModels,
   getExternalModelsCached,
@@ -537,6 +538,19 @@ describe('getExternalModelsCached', () => {
     const ids = result.rows.map(row => row.resolvedId);
     expect(ids).toContain('gpt-5.6-sol');
     expect(ids).not.toContain('gpt-older');
+  });
+
+  it('proves bare ownership only for the current relay, even if another fresh cache entry is newer', async () => {
+    const pair = { model: 'carbon', provider: 'gemini' };
+    const current = modelPayload([modelRow('gemini', 'carbon')]);
+    const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.16.0' };
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.15.0`, JSON.stringify(current), CACHE_TTL_MS, Date.now() - 1000);
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.16.0`, JSON.stringify(newer), CACHE_TTL_MS);
+    const exact = getExternalModelsCached(cacheDir, '0.15.0', { displayFallback: true });
+    const display = getExternalModelsCached(cacheDir, '0.17.0', { displayFallback: true });
+    expect(providerOfEntry(exact, pair, '0.15.0')).toEqual({ kind: 'agreed', provider: 'gemini' });
+    expect(providerOfEntry(display, pair, '0.16.0')).toEqual({ kind: 'mismatch' });
+    expect(providerOfEntry(display, pair, '0.17.0')).toEqual({ kind: 'unproven' });
   });
 
   it('returns known:false when the only entry has a corrupt payload', async () => {

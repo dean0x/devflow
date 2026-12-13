@@ -336,9 +336,9 @@ async function readIfPresent(file: string): Promise<Buffer | 'absent' | 'unreada
 /** First of `candidates` that exists, or undefined. Bounded by the candidate list. */
 async function firstReadable(candidates: readonly string[]): Promise<{ file: string; bytes: Buffer } | undefined> {
   for (const file of candidates) {
-    try {
-      return { file, bytes: await fs.readFile(file) };
-    } catch { /* not here — next directory in preference order */ }
+    const bytes = await readIfPresent(file);
+    if (Buffer.isBuffer(bytes)) return { file, bytes };
+    if (bytes === 'unreadable') return undefined;
   }
   return undefined;
 }

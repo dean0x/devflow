@@ -120,11 +120,12 @@ function renderCell(value: string, dirty: boolean, cursor: boolean, focused: boo
 
 function modelValue(row: AgentRow, view: AgentsViewState, width: number): string {
   const model = persistedModelFor(row);
-  if (model === 'default') return `default ${dim(`(${sanitizeCell(row.shippedDefault)})`)}`;
+  const mismatch = !isDirtyModel(row) && row.savedPair?.kind === 'mismatch';
+  if (model === 'default' && !mismatch) return `default ${dim(`(${sanitizeCell(row.shippedDefault)})`)}`;
   const choice = choiceFor(row, view.picker);
   const name = sanitizeCell(choice?.name ?? model);
   let mark = '';
-  if (!isDirtyModel(row) && row.savedPair?.kind === 'mismatch') mark = ' (mismatch)';
+  if (mismatch) mark = ' (mismatch)';
   else if (choice?.billing === 'paid-only') mark = ' (paid)';
   if (mark.length >= width) return name;
   return truncateVisible(name, width - mark.length) + dim(mark);
@@ -140,7 +141,7 @@ function selectedHint(row: AgentRow | undefined, view: AgentsViewState): string 
 }
 
 function signInFor(row: AgentRow, view: AgentsViewState) {
-  if (row.worker || (!isDirtyModel(row) && row.savedPair?.kind === 'mismatch')) return undefined;
+  if (row.worker || (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven'))) return undefined;
   const provider = persistedProviderFor(row);
   return provider === undefined ? undefined : view.providerSignIn?.(provider);
 }

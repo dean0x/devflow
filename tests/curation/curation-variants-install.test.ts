@@ -568,6 +568,15 @@ describe('convergeVariantAxes on the curation axis: failures only warn (AC-146)'
     expect(await exists(installedSkill())).toBe(false);
   });
 
+  it('refuses an oversized source before it carries the installed pair', async () => {
+    const installed = '---\nmodel: cursor:grok\nprovider: cursor\n---\n';
+    await write(installedAgent('code'), installed);
+    await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'x'.repeat(1024 * 1024 + 1));
+    expect((await converge(true)).converged).toBe(false);
+    expect(await read(installedAgent('code'))).toBe(installed);
+    expect(warnings.join('\n')).toContain('no source for agents/code.md');
+  });
+
   it('a roster file with no readable source warns and is left as it is', async () => {
     await write(installedAgent('code'), 'code OFF\n');
     await fs.rm(path.join(pkg, 'dist', 'agents', 'code.md'));

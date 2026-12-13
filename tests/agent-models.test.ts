@@ -373,7 +373,12 @@ describe('resolveEffective', () => {
     expect(result.model).toBeUndefined();
   });
 
-  // Effort is orthogonal to proxy state — always applies
+  it('restores both shipped values when a disabled proxy cannot prove a bare pair', () => {
+    const mapping = makeMapping({ code: { model: 'grok', provider: 'cursor', effort: 'low' } });
+    const shipped = { model: 'sonnet', effort: 'high' } as const;
+    expect(resolveEffective('code', mapping, { code: shipped }, false)).toEqual(shipped);
+  });
+
   it('effort from mapping is returned regardless of proxy state (OFF)', () => {
     const mapping = makeMapping({ code: { model: 'sonnet', effort: 'high' } });
     const result = resolveEffective('code', mapping, defaults, false);

@@ -18,8 +18,13 @@
 import { checkModelLinePair, parseQualifiedModel } from './routing-providers.js';
 
 const MODEL_RE = /^model:[ \t]*(.*?)[ \t]*$/m;
-const PROVIDER_RE = /(?:^|(?<=\n))provider:[ \t]*([^\r\n]*?)[ \t]*(?=\r?(?:\n|$))/;
+const PROVIDER_RE = /(?:^|(?<=\n))provider:([^\r\n]*)(?=\r?(?:\n|$))/;
 const EFFORT_RE = /^effort:[ \t]*(.*?)[ \t]*$/m;
+
+/** Trim only YAML inline spaces. Leave all other characters for the pair check. */
+function providerValue(raw: string): string {
+  return /^[\t -~]*$/.test(raw) ? raw.trim() : raw;
+}
 
 // ---------------------------------------------------------------------------
 // Result type (local; matches codebase per-module pattern)
@@ -179,7 +184,7 @@ export function readFrontmatterProvider(content: string): Result<string | undefi
   const provider = PROVIDER_RE.exec(fmBody);
   if (provider === null) return Ok(undefined);
   const duplicate = PROVIDER_RE.test(fmBody.slice(provider.index + provider[0].length));
-  return Ok(duplicate ? '' : provider[1]);
+  return Ok(duplicate ? '' : providerValue(provider[1]));
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +247,23 @@ function removeFrontmatterLine(body: string, match: RegExpExecArray | RegExpMatc
   return body.slice(0, start - (body[start - 2] === '\r' ? 2 : 1));
 }
 
+/** D-MODEL-PROVIDER-PAIR: Remove duplicate lines in one pass, not one copy of the file per line. */
+function pairProviderLine(body: string, provider: string | undefined, eol: string): string {
+  const first = PROVIDER_RE.exec(body);
+  if (first === null && provider === undefined) return body;
+  if (first !== null && providerValue(first[1]) === provider) {
+    const model = MODEL_RE.exec(body);
+    if (model !== null && first.index === model.index + model[0].length + eol.length &&
+        !PROVIDER_RE.test(body.slice(first.index + first[0].length))) return body;
+  }
+  // Only a last provider line needs its preceding EOL instead of its following EOL.
+  const rest = body.replace(/(?:^|(?<=\n))provider:[^\r\n]*\r?\n/g, '');
+  const last = PROVIDER_RE.exec(rest);
+  const clean = last === null ? rest : removeFrontmatterLine(rest, last);
+  if (provider === undefined) return clean;
+  return clean.replace(MODEL_RE, match => `${match}${eol}provider: ${provider}`);
+}
+
 /**
  * Rewrite the `model:`, `provider:` and `effort:` lines in the first
  * frontmatter block of `content`.
@@ -289,18 +311,7 @@ export function rewriteAgentFrontmatter(
     if (modelMatch === null) newBody = `model: ${opts.model}${eol}${newBody}`;
     else if (modelMatch[1] !== opts.model) newBody = newBody.replace(MODEL_RE, () => `model: ${opts.model}`);
 
-    const providerMatch = PROVIDER_RE.exec(newBody);
-    const modelLine = MODEL_RE.exec(newBody);
-    const afterModel = modelLine === null ? -1 : modelLine.index + modelLine[0].length + eol.length;
-    const alreadyPaired = opts.provider !== undefined && providerMatch?.[1] === opts.provider && providerMatch.index === afterModel
-      && !PROVIDER_RE.test(newBody.slice(providerMatch.index + providerMatch[0].length));
-    if (!alreadyPaired) {
-      // Remove every top-level provider line, including a duplicate in a hand-edited file.
-      const matches = [...newBody.matchAll(/(?:^|(?<=\n))provider:[^\r\n]*/g)];
-      // Work from the end so earlier match offsets stay valid.
-      for (const match of matches.reverse()) newBody = removeFrontmatterLine(newBody, match);
-      if (opts.provider !== undefined) newBody = newBody.replace(MODEL_RE, match => `${match}${eol}provider: ${opts.provider}`);
-    }
+    newBody = pairProviderLine(newBody, opts.provider, eol);
   }
 
   const effortMatch = EFFORT_RE.exec(newBody);

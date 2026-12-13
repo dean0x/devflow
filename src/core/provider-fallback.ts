@@ -139,6 +139,12 @@ function isActive(id: RoutingProviderId, blocks: ReadonlySet<RoutingProviderId>)
   return activation === 'always' || (activation === 'block' && blocks.has(id));
 }
 
+/** D-PROVIDER-AUTHORITY: Apply the same proof to existing and prospective picker blocks. */
+function pickerCapable(context: Extract<ProviderContext, { kind: 'picker' }>): boolean {
+  const { relayCapable, result, snapshot } = context;
+  return relayCapable && (result?.versionOk === true || (snapshot.kind === 'valid' && snapshot.value.relayCapable === true));
+}
+
 /** @D-PROVIDER-DECISION-ORDER P1/P2, M, R, X, D, O. A reader never proposes a routing change. */
 export function buildProviderView(
   proxyEnabled: boolean, override: OverrideRead, committedBlocks: ReadonlySet<RoutingProviderId>, context: ProviderContext, now: number,
@@ -153,10 +159,9 @@ export function buildProviderView(
   const delivery = phase === 'ready' && writer && context.result?.versionOk === true
     ? decideDelivery(context.relay, adds) : { kind: 'none' } as const;
   /** D-PROVIDER-AUTHORITY: Only fresh sign-in and a capable relay permit new use. */
-  const snapshotCapable = 'snapshot' in context && context.snapshot.kind === 'valid' && context.snapshot.value.relayCapable === true;
   let relayCapable = delivery.kind === 'propose';
-  if (context.kind === 'reader') relayCapable = snapshotCapable;
-  if (context.kind === 'picker') relayCapable = context.relayCapable && (context.result?.versionOk === true || snapshotCapable);
+  if (context.kind === 'reader') relayCapable = context.snapshot.kind === 'valid' && context.snapshot.value.relayCapable === true;
+  if (context.kind === 'picker') relayCapable = pickerCapable(context);
   const authorized = new Set<RoutingProviderId>();
   const providers = Object.fromEntries(inputs.map(({ id, mode, evidence }): [RoutingProviderId, ProviderViewRow] => {
     const active = proxyEnabled && isActive(id, committedBlocks);
@@ -188,10 +193,11 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
   const override = readOverride(devflowDir);
   const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot }, time);
   const forPicker = (time: number, relayCapable: boolean, result?: DoctorResult): PickerProviderView => {
-    const view = buildProviderView(proxyEnabled, override, configured, { kind: 'picker', snapshot, relayCapable, result }, time);
+    const context = { kind: 'picker', snapshot, relayCapable, result } as const;
+    const view = buildProviderView(proxyEnabled, override, configured, context, time);
     const offered = new Set(view.authorized);
     /** D-PROVIDER-AUTHORITY: Eligible adds give picker choices, not promotion or delivery authority. */
-    if (proxyEnabled && relayCapable) {
+    if (proxyEnabled && pickerCapable(context)) {
       for (const id of providerIds) {
         const { mode, evidence } = view.providers[id];
         if (decideAdd(id, configured.has(id), mode, evidence) !== null) offered.add(id);

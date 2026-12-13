@@ -287,7 +287,10 @@ describe('readAgentMapping — inherit and worker entries', () => {
     expect(warnings.some(w => w.includes('default'))).toBe(true);
   });
 
-  it.each([{ model: 'sonnet', provider: 'cursor' }, { model: 'cursor:opus' }])('uses both worker defaults for %j and keeps the row', async pair => {
+  it.each([
+    { model: 'sonnet', provider: 'cursor' }, { model: 'cursor:opus' }, { model: 'codex:sol' },
+    { model: 'kimi:' }, { model: 'other:opus' },
+  ])('uses both worker defaults for %j and keeps the row', async pair => {
     const memory = { ...pair, effort: 'low', fallback: ['sol'] };
     await writeRaw({ memory });
     const warnings: string[] = [];

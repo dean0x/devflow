@@ -83,10 +83,13 @@ describe('renderFrame — structure', () => {
   it('shows the mismatch, but does not add a mark to an unproven line', () => {
     const rows = [
       makeRow({ configuredModel: 'opus', originalModel: 'opus', savedPair: { kind: 'mismatch' } }),
-      makeRow({ configuredModel: 'custom', originalModel: 'custom', savedPair: { kind: 'unproven' } }),
+      makeRow({ configuredModel: 'custom', originalModel: 'custom', savedPair: { kind: 'unproven' },
+        configuredProvider: 'cursor', originalProvider: 'cursor' }),
+      makeRow({ savedPair: { kind: 'mismatch' }, configuredProvider: 'kimi', originalProvider: 'kimi' }),
     ];
     const text = renderStripped(makeState({ rows, providerSignIn: () => 'signed in' })).join('\n');
     expect(text).toContain('opus (mismatch)');
+    expect(text).toContain('default (mismatch)');
     expect(text).toContain('custom');
     expect(text).not.toMatch(/unavailable|signed in/);
   });
