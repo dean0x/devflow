@@ -534,11 +534,11 @@
     },
     {
       "id": "claude-md-max-chars",
-      "ceiling": 13015,
-      "pattern": "const CLAUDE_MD_MAX_CHARS = 13015;",
+      "ceiling": 12957,
+      "pattern": "const CLAUDE_MD_MAX_CHARS = 12957;",
       "occurrences": 1,
       "sourceFile": "tests/docs/claude-md-tracker-section.test.ts",
-      "description": "Max characters of CLAUDE.md. CLAUDE.md is loaded into every session in this repository, so its length is a recurring per-session cost. The Architecture Overview keeps only its binding invariant lines there; the descriptions live in docs/reference/architecture.md. Moves from 13,071 to 13,015: invariant 37 names the off-GitHub contract part (+37) and the build:cli note loses its explanation clause (-93). Measured 13,015 at the pin, headroom 0. May be LOWERED after a pass that cuts the text, never raised: a cap raised to fit whatever the file grew into is not a cap."
+      "description": "Max characters of CLAUDE.md. Each session in this repository loads it. The Architecture Overview holds binding rules; docs/reference/architecture.md explains them. Moves from 13,015 to 12,957: the shorter Agents bullet states the roles of Git, Track and the hook-only agents, and pays for the invariant edits. The measurement leaves no headroom. Lower this ceiling after cuts. Never raise it."
     },
     {
       "id": "write-fence-allowlist-size",
