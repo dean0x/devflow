@@ -126,22 +126,19 @@ function resolveTargets(names: readonly string[], catalog: ExternalModelCatalog)
   for (const name of checked.value) {
     const qualified = parseQualifiedModel(name);
     const provider = qualified.ok ? qualified.value.provider : providerOfName(catalog, name);
-    if (provider === null) {
-      const reason = catalog.cursorPool?.includes(name) === true ? capabilityError('cursor') : undefined;
-      return err(reason ?? `Fallback model ${name} is not available.`);
-    }
+    if (provider === null) return err(`Fallback model ${name} is not available.`);
     const reason = capabilityError(provider);
     if (reason !== undefined) return err(reason);
     const lookup = qualified.ok ? qualified.value.id : name;
-    const id = qualified.ok
-      ? catalog.models.find(model => model.provider === provider && (model.id === lookup || model.aliases.includes(lookup)))?.id
-      : catalog.aliasToId.get(lookup);
-    if (id === undefined) return err(`Fallback model ${name} is not available.`);
-    const qualifier = ROUTING_PROVIDERS[provider].qualifier;
-    const canonical = `${qualifier}${id}`;
+    const row = qualified.ok
+      ? catalog.rows.find(row => row.provider === provider && row.routable && !row.retired
+        && (row.routedName === name || row.family === lookup || row.resolvedId === lookup))
+      : catalog.bareLines.get(name);
+    if (row === undefined || !row.routable || row.retired) return err(`Fallback model ${name} is not available.`);
+    const canonical = `${provider}:${row.resolvedId}`;
     if (seen.has(canonical)) return err('Use each fallback model only once, also when it has an alias.');
     seen.add(canonical);
-    targets.push({ provider, target: qualified.ok ? name : `${qualifier}${name}` });
+    targets.push({ provider, target: qualified.ok ? name : row.routedName });
   }
   return ok(targets);
 }
@@ -280,7 +277,7 @@ function nameRule(body: RuleBody, canonical: string): string {
 function hasRouteCollision(input: DeriveFallbackRulesInput, source: string): boolean {
   const { externalCatalog, claudeCatalog, providerAliases, codexIngressAliases, routes } = input;
   return providerAliases?.has(source) === true || codexIngressAliases?.has(source) === true || routes?.has(source) === true
-    || (externalCatalog.known && externalCatalog.aliasToId.has(source))
+    || (externalCatalog.known && externalCatalog.bareLines.has(source))
     || (claudeCatalog.known && (claudeCatalog.ids.has(source) || claudeCatalog.aliasToId.has(source)));
 }
 

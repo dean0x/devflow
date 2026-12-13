@@ -660,7 +660,7 @@ The worker reads `agents.memory` at run time. If a field has an invalid value, t
 
 **External models.** Use a bare ID or alias for Codex, Kimi, or Gemini. You can also use `codex:`, `kimi:`, or `gemini:` before the name. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. It saves a valid choice even if the provider is signed out or the sign-in has expired. It can show a sign-in or setup hint.
 
-The picker uses the cached sign-in result and a live relay check. New choices need a fresh, valid sign-in result, a route set up for the provider, and a relay at the pinned version or later. New Cursor choices come from the base pool in the catalog. With a fresh cached pool, `--set` marks IDs outside it. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
+The picker uses the cached sign-in result and a live relay check. New choices need a fresh, valid sign-in result, a route set up for the provider, and a relay at the pinned version or later. Cursor choices come from the relay's selectable family rows. With a fresh catalog, `--set` shows a note for an exact Cursor line with paid-only billing. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
 
 **Saved routes.** If the proxy or provider is off, Devflow keeps external assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A sign-in change alone leaves both the saved choice and the installed route in place. The picker keeps saved choices outside the model cycle. For a known provider without authorization, the picker and `--list` show a sign-in label on the saved row.
 

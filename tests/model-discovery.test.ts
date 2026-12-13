@@ -70,6 +70,7 @@ import {
   type ExternalModelCatalog,
   type ModelDiscoveryDeps,
 } from '../src/core/model-discovery.js';
+import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as discovery from '../src/core/model-discovery.js';
 import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
@@ -83,7 +84,7 @@ vi.mock('node:fs', { spy: true });
 // Constants mirroring model-discovery.ts internals
 // ---------------------------------------------------------------------------
 
-const CACHE_KEY_PREFIX = 'external-models-v1-';
+const CACHE_KEY_PREFIX = 'external-models-v2-';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 // SPAWN_TIMEOUT_MS and SIGKILL_GRACE_MS are imported from model-discovery.ts (C2-CPLX-8)
 
@@ -91,27 +92,10 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 // Minimal valid payload for parser tests
 // ---------------------------------------------------------------------------
 
-const VALID_RESPONSE = {
-  schemaVersion: 1,
-  kind: 'models',
-  providers: [{ id: 'codex', routing: 'direct' }],
-  models: [
-    {
-      id: 'gpt-5.6-sol',
-      provider: 'codex',
-      routable: true,
-      retired: false,
-      aliases: [{ name: 'sol' }, { name: 'v5sol' }],
-    },
-    {
-      id: 'gpt-5.4-terra',
-      provider: 'codex',
-      routable: true,
-      retired: false,
-      aliases: [{ name: 'terra' }],
-    },
-  ],
-};
+const VALID_RESPONSE = modelPayload([
+  modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol', aliases: [{ name: 'v5sol', source: 'config' }] }),
+  modelRow('codex', 'terra', { resolvedId: 'gpt-5.4-terra' }),
+]);
 const VALID_PAYLOAD = JSON.stringify(VALID_RESPONSE);
 
 // ---------------------------------------------------------------------------
@@ -367,335 +351,115 @@ afterEach(async () => {
 // parseModelsJson — pure function tests (no I/O)
 // ---------------------------------------------------------------------------
 
-describe('parseModelsJson — happy path', () => {
-  it('parses the minimal valid payload and returns ok', () => {
-    const result = parseModelsJson(VALID_PAYLOAD);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.models.length).toBe(2);
-    expect(result.value.models[0].id).toBe('gpt-5.6-sol');
-    expect(result.value.models[0].aliases).toContain('sol');
-    expect(result.value.models[0].aliases).toContain('v5sol');
-    expect(result.value.models[1].id).toBe('gpt-5.4-terra');
-  });
-
-  it('builds aliasToId map covering both aliases and canonical ids', () => {
-    const result = parseModelsJson(VALID_PAYLOAD);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const map = result.value.aliasToId;
-    expect(map.get('sol')).toBe('gpt-5.6-sol');
-    expect(map.get('v5sol')).toBe('gpt-5.6-sol');
-    expect(map.get('gpt-5.6-sol')).toBe('gpt-5.6-sol');
-    expect(map.get('terra')).toBe('gpt-5.4-terra');
-    expect(map.get('gpt-5.4-terra')).toBe('gpt-5.4-terra');
-  });
-
-  it('selectableNames: aliases first (registry order), then canonical ids', () => {
-    const result = parseModelsJson(VALID_PAYLOAD);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const names = result.value.selectableNames;
-    // Aliases: sol, v5sol (model 0), terra (model 1)
-    expect(names[0]).toBe('sol');
-    expect(names[1]).toBe('v5sol');
-    expect(names[2]).toBe('terra');
-    // Canonical ids: gpt-5.6-sol, gpt-5.4-terra
-    expect(names[3]).toBe('gpt-5.6-sol');
-    expect(names[4]).toBe('gpt-5.4-terra');
-    // Total: 5 (2 + 1 + 2)
-    expect(names.length).toBe(5);
-  });
-
-  it('selectableNames contains no duplicates', () => {
-    const result = parseModelsJson(VALID_PAYLOAD);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const names = result.value.selectableNames;
-    expect(new Set(names).size).toBe(names.length);
-  });
+it('keeps the native bare line and the other provider’s routed line for a shared family', () => {
+  const result = parseModelsJson(JSON.stringify({
+    kind: 'models', schemaVersion: 4, client: 'claude-code', subswitchVersion: '0.15.0',
+    families: [
+      { provider: 'codex', family: 'astra', bareName: 'astra', routedName: 'codex:astra', modelLine: 'astra',
+        resolvedId: 'gpt-astra', routable: true, retired: false, picker: true },
+      { provider: 'cursor', family: 'astra', bareName: null, routedName: 'cursor:astra', modelLine: 'cursor:astra',
+        resolvedId: 'gpt-astra', routable: true, retired: false, picker: true },
+    ],
+  }));
+  expect(result).toMatchObject({ ok: true, value: { selectableNames: ['astra', 'cursor:astra'] } });
 });
 
-describe('parseModelsJson — hard gates', () => {
-  it('rejects non-JSON', () => {
-    const result = parseModelsJson('not json{{{');
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toContain('JSON');
-  });
-
-  it('rejects non-object root', () => {
-    expect(parseModelsJson('"string"').ok).toBe(false);
-    expect(parseModelsJson('42').ok).toBe(false);
-    expect(parseModelsJson('[]').ok).toBe(false);
-    expect(parseModelsJson('null').ok).toBe(false);
-  });
-
-  it('rejects schemaVersion !== 1 (strict — string "1" also fails)', () => {
-    const badVersion = JSON.stringify({ schemaVersion: '1', kind: 'models', models: [] });
-    expect(parseModelsJson(badVersion).ok).toBe(false);
-    const badVersion2 = JSON.stringify({ schemaVersion: 2, kind: 'models', models: [] });
-    expect(parseModelsJson(badVersion2).ok).toBe(false);
-    const missingVersion = JSON.stringify({ kind: 'models', models: [] });
-    expect(parseModelsJson(missingVersion).ok).toBe(false);
-  });
-
-  it('rejects kind !== "models"', () => {
-    const bad = JSON.stringify({ schemaVersion: 1, kind: 'agents', models: [] });
-    expect(parseModelsJson(bad).ok).toBe(false);
-  });
-
-  it.each(['schemaVersion', 'kind'])('rejects a non-scalar %s without coercion', (key) => {
-    const raw = JSON.stringify({ schemaVersion: 1, kind: 'models', models: [], [key]: { toString: null } });
-    expect(parseModelsJson(raw)).toMatchObject({ ok: false, error: `unexpected ${key}` });
-  });
-
-  it('rejects models that is not an array', () => {
-    const bad = JSON.stringify({ schemaVersion: 1, kind: 'models', models: {} });
-    expect(parseModelsJson(bad).ok).toBe(false);
-  });
-
-  it('rejects payload where zero rows survive row-level filtering', () => {
-    const allRetired = JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        { id: 'gpt-5.6-sol', provider: 'codex', routable: true, retired: true, aliases: [] },
-      ],
-    });
-    const result = parseModelsJson(allRetired);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toContain('zero rows');
-  });
-});
-
-describe('parseModelsJson — row-level tolerance', () => {
-  it('keeps supported rows with their provider, not payload labels or redirects', () => {
-    const models = ['anthropic', 'codex', 'kimi', 'gemini', 'cursor', 'together', 'unknown'].map(
-      (provider) => ({ id: `${provider}-id`, provider, routable: true, retired: false, name: 'payload label' }),
-    );
-    const result = parseModelsJson(JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      configPath: '/payload/path',
-      providers: [{ id: 'codex', displayName: 'payload provider label' }],
-      modelRedirects: [{ source: 'codex-id', targets: [{ provider: 'gemini', id: 'gemini-id' }] }],
-      models: [null, { id: 'malformed', provider: 'kimi', routable: 'true' }, ...models],
-    }));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.models).toEqual(['codex', 'kimi', 'gemini'].map(
-      (provider) => ({ id: `${provider}-id`, provider, aliases: [] }),
-    ));
-    expect(result.value).not.toHaveProperty('configPath');
-    expect(result.value).not.toHaveProperty('providers');
-    expect(result.value).not.toHaveProperty('modelRedirects');
-  });
-
-  it('skips rows where routable !== true or retired !== false', () => {
-    const payload = JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        { id: 'gpt-old', provider: 'codex', routable: false, retired: false, aliases: [] },
-        { id: 'gpt-retd', provider: 'codex', routable: true, retired: true, aliases: [] },
-        { id: 'gpt-5.6-sol', provider: 'codex', routable: true, retired: false, aliases: [] },
-      ],
-    });
-    const result = parseModelsJson(payload);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.models.length).toBe(1);
-    expect(result.value.models[0].id).toBe('gpt-5.6-sol');
-  });
-
-  it('drops aliases that match MODEL_NAME_RE failure (too long, bad chars)', () => {
-    const longName = 'a'.repeat(65);
-    const payload = JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        {
-          id: 'gpt-5.6-sol',
-          provider: 'codex',
-          routable: true,
-          retired: false,
-          aliases: [
-            { name: longName },           // too long — dropped
-            { name: 'valid-alias' },       // kept
-          ],
-        },
-      ],
-    });
-    const result = parseModelsJson(payload);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.models[0].aliases).not.toContain(longName);
-    expect(result.value.models[0].aliases).toContain('valid-alias');
-  });
-
-  it('drops alias whose name equals a canonical id in the payload (two-pass check)', () => {
-    // 'gpt-5.4-terra' is both an alias on model 0 and the canonical id of model 1.
-    // The two-pass algorithm collects all canonical ids first, so the alias is dropped.
-    const payload = JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        {
-          id: 'gpt-5.6-sol',
-          provider: 'codex',
-          routable: true,
-          retired: false,
-          aliases: [{ name: 'gpt-5.4-terra' }, { name: 'sol' }],
-        },
-        {
-          id: 'gpt-5.4-terra',
-          provider: 'codex',
-          routable: true,
-          retired: false,
-          aliases: [{ name: 'terra' }],
-        },
-      ],
-    });
-    const result = parseModelsJson(payload);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const solModel = result.value.models.find((m) => m.id === 'gpt-5.6-sol');
-    // 'gpt-5.4-terra' must be dropped from model 0's aliases
-    expect(solModel?.aliases).not.toContain('gpt-5.4-terra');
-    expect(solModel?.aliases).toContain('sol');
-  });
-
-  it('drops aliases in CLAUDE_MODEL_ALIASES (haiku, sonnet, opus, fable)', () => {
-    const payload = JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        {
-          id: 'gpt-5.6-sol',
-          provider: 'codex',
-          routable: true,
-          retired: false,
-          aliases: [
-            { name: 'haiku' },   // CLAUDE alias — must be dropped
-            { name: 'opus' },    // CLAUDE alias — must be dropped
-            { name: 'sol' },     // safe alias — kept
-          ],
-        },
-      ],
-    });
-    const result = parseModelsJson(payload);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const m = result.value.models[0];
-    expect(m.aliases).not.toContain('haiku');
-    expect(m.aliases).not.toContain('opus');
-    expect(m.aliases).toContain('sol');
-  });
-
-  it('drops rows where id fails MODEL_NAME_RE (starts with non-alphanumeric, too long)', () => {
-    const badId = '-bad-start';
-    const longId = 'a'.repeat(65);
-    const payload = JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        { id: badId, provider: 'codex', routable: true, retired: false, aliases: [] },
-        { id: longId, provider: 'codex', routable: true, retired: false, aliases: [] },
-        { id: 'gpt-5.6-sol', provider: 'codex', routable: true, retired: false, aliases: [] },
-      ],
-    });
-    const result = parseModelsJson(payload);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.models.length).toBe(1);
-    expect(result.value.models[0].id).toBe('gpt-5.6-sol');
-  });
-
-  it('skips only the rows from a provider marked as passthrough', () => {
-    const result = parseModelsJson(JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      providers: [{ id: 'codex', routing: 'passthrough' }],
-      models: [
-        { id: 'gpt-5.6-sol', provider: 'codex', routable: true, retired: false },
-        { id: 'k3', provider: 'kimi', routable: true, retired: false },
-      ],
-    }));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.models).toEqual([{ id: 'k3', provider: 'kimi', aliases: [] }]);
-  });
-
-  it('keeps the first alias across providers and gives canonical ids priority', () => {
-    const result = parseModelsJson(JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        { id: 'gpt', provider: 'codex', routable: true, retired: false, aliases: [{ name: 'shared' }, { name: 'k3' }] },
-        { id: 'k3', provider: 'kimi', routable: true, retired: false, aliases: [{ name: 'shared' }] },
-      ],
-    }));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.models.map(({ aliases }) => aliases)).toEqual([['shared'], []]);
-    expect(result.value.selectableNames).toEqual(['shared', 'gpt', 'k3']);
-    expect(result.value.aliasToId.get('shared')).toBe('gpt');
-    const catalog: ExternalModelCatalog = { known: true, ...result.value, source: 'live' };
-    expect(providerOfName(catalog, 'shared')).toBe('codex');
-    expect(providerOfName(catalog, 'k3')).toBe('kimi');
-  });
-});
-
-describe('parseModelsJson — Cursor pool', () => {
-  it('keeps only distinct Cursor ids that pass the qualified-name grammar', () => {
-    const limitId = `A._-${'b'.repeat(124)}`;
-    const result = parseModelsJson(JSON.stringify({
-      ...VALID_RESPONSE,
-      cursor: {
-        qualifier: 'cursor:',
-        basePool: ['composer-2.5', null, '', '-bad', 'bad:extra', 'bad\n', `${limitId}b`, limitId, 'composer-2.5'],
-      },
-    }));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.cursorPool).toEqual(['composer-2.5', limitId]);
-  });
-
-  it.each([null, { qualifier: 'Cursor:', basePool: ['composer-2.5'] }, { qualifier: 'cursor:', basePool: 'composer-2.5' }])(
-    'keeps the pool unknown for invalid policy %j', (cursor) => {
-      const result = parseModelsJson(JSON.stringify({ ...VALID_RESPONSE, cursor }));
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.cursorPool).toBeNull();
+describe('schema 4 catalog', () => {
+  it.each([{ schemaVersion: 1 }, { schemaVersion: '4' }, { kind: 'doctor' }, { client: 'codex' }, { families: {} }])(
+    'rejects a mismatched envelope: %j', patch => {
+      expect(parseModelsJson(JSON.stringify({ ...VALID_RESPONSE, ...patch })).ok).toBe(false);
     },
   );
 
-  it('distinguishes an empty known pool from a missing policy', () => {
-    const result = parseModelsJson(JSON.stringify({
-      ...VALID_RESPONSE, cursor: { qualifier: 'cursor:', basePool: [] },
-    }));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.cursorPool).toEqual([]);
-  });
-});
-
-describe('providerOfName', () => {
-  it('uses the qualifier or the known canonical id or alias; otherwise returns null', () => {
+  it('does not index a user alias or treat a version ID as a model line', () => {
     const result = parseModelsJson(VALID_PAYLOAD);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const known: ExternalModelCatalog = { known: true, ...result.value, source: 'cache' };
-    const unknown: ExternalModelCatalog = { known: false };
-    expect(providerOfName(known, 'sol')).toBe('codex');
-    expect(providerOfName(known, 'gpt-5.4-terra')).toBe('codex');
-    expect(providerOfName(unknown, 'cursor:custom-model')).toBe('cursor');
-    expect(providerOfName(known, 'kimi:k3')).toBeNull();
-    expect(providerOfName(known, 'cursor:')).toBeNull();
-    expect(providerOfName(known, 'unlisted')).toBeNull();
-    expect(providerOfName(unknown, 'sol')).toBeNull();
+    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['sol', 'terra'], droppedRows: 0 } });
+  });
+
+  it('drops all rows with the same bare line, with no winner', () => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('codex', 'astra'), modelRow('cursor', 'astra'), modelRow('kimi', 'astra'), modelRow('gemini', 'carbon'),
+    ])));
+    expect(result).toMatchObject({ ok: true, value: {
+      bareLines: new Map([['carbon', expect.objectContaining({ provider: 'gemini' })]]), droppedRows: 3,
+    } });
+  });
+
+  it('drops a bare claim that collides with another provider’s resolved ID', () => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('cursor', 'custom-id'),
+      modelRow('codex', 'sol', { resolvedId: 'custom-id' }),
+    ])));
+    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['sol'], droppedRows: 1 } });
+  });
+
+  it('drops conflicting provider-local family choices instead of picking a winner', () => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('codex', 'sol'), modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
+      modelRow('cursor', 'grok'),
+    ])));
+    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['grok'], droppedRows: 2 } });
+  });
+
+  it.each([
+    { modelLine: undefined }, { modelLine: null }, { modelLine: 'cursor:sol' }, { modelLine: 'codex:wrong' },
+    { bareName: 'other' }, { bareName: 'x'.repeat(65) }, { resolvedId: 'bad\u001b[2J' },
+    { provider: 'together' }, { modelLine: 'sol\n' }, { picker: 'true' },
+  ])('drops and counts a malformed row: %j', patch => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([modelRow('codex', 'sol', patch), modelRow('cursor', 'grok')])));
+    expect(result).toMatchObject({ ok: true, value: { selectableNames: ['grok'], droppedRows: 1 } });
+  });
+
+  it.each(['inherit', 'default', 'best', 'claude-opus-test'])('drops reserved routed name %s', name => {
+    const row = modelRow('cursor', name, { bareName: null, modelLine: `cursor:${name}` });
+    expect(parseModelsJson(JSON.stringify(modelPayload([row]))).ok).toBe(false);
+  });
+
+  it.each(['haiku', 'sonnet', 'opus', 'fable'])('admits routed Cursor %s but rejects its bare and other provider forms', name => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('cursor', name, { bareName: null, modelLine: `cursor:${name}` }), modelRow('cursor', name),
+      modelRow('codex', name, { bareName: null, modelLine: `codex:${name}` }),
+    ])));
+    expect(result).toMatchObject({ ok: true, value: { selectableNames: [`cursor:${name}`], droppedRows: 2 } });
+  });
+
+  it('keeps non-picker bare ownership, but excludes non-picker and inactive rows from families', () => {
+    const result = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('kimi', 'k3', { family: null, picker: false }),
+      modelRow('kimi', 'retired', { retired: true }), modelRow('kimi', 'blocked', { routable: false }),
+      modelRow('kimi', 'kimi', { billing: 'unknown', efforts: ['low', 'bogus', 'max'], contextWindow: -1 }),
+    ])));
+    if (!result.ok) assert.fail(result.error);
+    expect([...result.value.families.get('kimi') ?? []]).toEqual([['kimi', expect.objectContaining({
+      modelLine: 'kimi', contextWindow: null, billing: 'paid-only', efforts: ['low', 'max'],
+    })]]);
+    expect(result.value.bareLines.get('k3')).toMatchObject({ family: null, resolvedId: 'k3' });
+  });
+
+  it('ignores payload qualifiers, enablement, aliases, pins and verification', () => {
+    const result = parseModelsJson(JSON.stringify({ ...modelPayload([modelRow('cursor', 'grok', {
+      billing: 'included-quota', verified: false, aliases: [{ name: 'user-alias' }], contextWindow: 100,
+    })]), providers: [{ id: 'cursor', qualifier: 'fake:', enabled: false, allowPaidModels: true }], pins: { grok: 'other' } }));
+    if (!result.ok) assert.fail(result.error);
+    expect(result.value.bareLines.get('grok')).toMatchObject({ modelLine: 'grok', billing: 'included-quota', contextWindow: 100 });
+    expect(result.value.selectableNames).toEqual(['grok']);
+  });
+
+  it('caps the row count and byte count before parsing rows', () => {
+    expect(parseModelsJson(JSON.stringify(modelPayload(Array(1025).fill(null)))).ok).toBe(false);
+    expect(parseModelsJson(`${VALID_PAYLOAD}${' '.repeat(262144)}`).ok).toBe(false);
+  });
+
+  it('resolves a qualifier first, then a bare line, then a unique provider-local name', () => {
+    const parsed = parseModelsJson(JSON.stringify(modelPayload([
+      modelRow('codex', 'astra', { resolvedId: 'gpt-astra' }),
+      modelRow('cursor', 'astra', { resolvedId: 'gpt-astra', bareName: null, modelLine: 'cursor:astra' }),
+      modelRow('kimi', 'local', { bareName: null, modelLine: 'kimi:local' }),
+    ])));
+    if (!parsed.ok) assert.fail(parsed.error);
+    const catalog = { known: true, source: 'cache', ...parsed.value } as const;
+    expect(['cursor:astra', 'astra', 'local', 'opus', 'other:astra'].map(name => providerOfName(catalog, name)))
+      .toEqual(['cursor', 'codex', 'kimi', null, null]);
   });
 });
 
@@ -730,11 +494,23 @@ describe('getExternalModelsCached', () => {
     const result = getExternalModelsCached(cacheDir);
     expect(result.known).toBe(true);
     if (!result.known) return;
-    expect(result.models.length).toBe(2);
+    expect(result.rows.length).toBe(2);
     expect(result.cursorPool).toBeNull();
     // Fresh entry with full 24h TTL must yield 'cache', not 'stale-cache'.
     // Deleting the cache read path would make this fail.
     expect(result.source).toBe('cache');
+  });
+
+  it('accepts a valid catalog with an encoded envelope larger than 64 KiB', async () => {
+    const raw = JSON.stringify({ ...VALID_RESPONSE, danglingAliases: '"'.repeat(129_000) });
+    const key = `${CACHE_KEY_PREFIX}0.15.0`;
+    await writeCache(cacheDir, key, raw, CACHE_TTL_MS);
+    expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, selectableNames: ['sol', 'terra'] });
+  });
+
+  it('does not discover a catalog from the v1 cache prefix', async () => {
+    await writeCache(cacheDir, 'external-models-v1-0.15.0', VALID_PAYLOAD, CACHE_TTL_MS);
+    expect(getExternalModelsCached(cacheDir)).toEqual({ known: false });
   });
 
   it('returns source:stale-cache for an expired entry', async () => {
@@ -749,13 +525,7 @@ describe('getExternalModelsCached', () => {
 
   it('picks the newest entry by embedded timestamp across multiple versions', async () => {
     // Write two entries; the one for version 0.2.0 has the higher timestamp
-    const olderPayload = JSON.stringify({
-      schemaVersion: 1,
-      kind: 'models',
-      models: [
-        { id: 'gpt-older', provider: 'codex', routable: true, retired: false, aliases: [] },
-      ],
-    });
+    const olderPayload = JSON.stringify(modelPayload([modelRow('codex', 'gpt-older')]));
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.1.0`, olderPayload, CACHE_TTL_MS);
     await new Promise((r) => setTimeout(r, 5)); // ensure different timestamps
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.2.0`, VALID_PAYLOAD, CACHE_TTL_MS);
@@ -764,7 +534,7 @@ describe('getExternalModelsCached', () => {
     expect(result.known).toBe(true);
     if (!result.known) return;
     // Should return the newer entry's models (gpt-5.6-sol, gpt-5.4-terra)
-    const ids = result.models.map((m) => m.id);
+    const ids = result.rows.map(row => row.resolvedId);
     expect(ids).toContain('gpt-5.6-sol');
     expect(ids).not.toContain('gpt-older');
   });
@@ -791,7 +561,7 @@ describe('getExternalModelsCached', () => {
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.2.0`, '{', 1, timestamp + 1);
 
     const result = getExternalModelsCached(cacheDir);
-    expect(result.known && [result.source, result.models.map(model => model.id)]).toEqual([
+    expect(result.known && [result.source, result.rows.map(row => row.resolvedId)]).toEqual([
       'stale-cache', ['gpt-5.6-sol', 'gpt-5.4-terra'],
     ]);
   });
@@ -1175,7 +945,7 @@ describe('discoverExternalModels — injectable deps (no real binary)', () => {
     expect(result.known).toBe(true);
     if (!result.known) return;
     expect(result.source).toBe('live');
-    expect(result.models.length).toBe(2);
+    expect(result.rows.length).toBe(2);
   });
 
   it('never throws (AC-C8) — even when deps throw internally', async () => {
@@ -1195,8 +965,8 @@ describe('discoverExternalModels — injectable deps (no real binary)', () => {
 // T6: argv assertion — ALWAYS ['models', '--json']
 // ---------------------------------------------------------------------------
 
-describe('T6: spawnAndCollect is always called with argv = ["models", "--json"]', () => {
-  it('passes exact argv ["models", "--json"] to spawnAndCollect', async () => {
+describe('T6: spawnAndCollect is always called with argv = ["models", "--json", "--schema-version", "4"]', () => {
+  it('passes exact argv ["models", "--json", "--schema-version", "4"] to spawnAndCollect', async () => {
     let capturedArgv: readonly string[] | undefined;
 
     const deps: ModelDiscoveryDeps = {
@@ -1213,7 +983,7 @@ describe('T6: spawnAndCollect is always called with argv = ["models", "--json"]'
     await discoverExternalModels(cacheDir, logPath, deps);
     expect(capturedArgv).toBeDefined();
     expect(Array.isArray(capturedArgv)).toBe(true);
-    expect(capturedArgv).toEqual(['models', '--json']);
+    expect(capturedArgv).toEqual(['models', '--json', '--schema-version', '4']);
   });
 
   it('passes execPath = process.execPath to spawnAndCollect', async () => {
@@ -1309,7 +1079,7 @@ describe('T6: spawnAndCollect is always called with argv = ["models", "--json"]'
 // ---------------------------------------------------------------------------
 
 describe('T12: pruneOldEntries after live write', () => {
-  it('keeps at most 3 external-models-v1-* entries, removing oldest by timestamp', async () => {
+  it('keeps at most 3 external-models-v2-* entries, removing oldest by timestamp', async () => {
     // Write 5 stale entries with distinct timestamps
     for (let i = 0; i < 5; i++) {
       const version = `0.${i}.0`;
@@ -1401,48 +1171,14 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    // Routable, non-retired rows from the installed 0.15.0 `models --json` registry.
-    expect(result.models.map(({ provider, id, aliases }) => [provider, id, aliases])).toEqual([
-      ['codex', 'gpt-6.3-astra', ['astra']],
-      ['codex', 'gpt-6.2-sol', ['sol']],
-      ['codex', 'gpt-6.2-astra', []],
-      ['codex', 'gpt-6.1-terra', ['terra']],
-      ['codex', 'gpt-6.1-sol', []],
-      ['codex', 'gpt-6-astra', []],
-      ['codex', 'gpt-6-sol', []],
-      ['codex', 'gpt-6-luna', ['luna']],
-      ['codex', 'gpt-5.6-luna', []],
-      ['kimi', 'k3.1-pro', ['kimi']],
-      ['kimi', 'k3.1-pro-highspeed', ['kimi-highspeed']],
-      ['kimi', 'kimi-for-coding', []],
-      ['kimi', 'kimi-for-coding-highspeed', []],
-      ['gemini', 'gemini-4-hydrogen-low', []],
-      ['gemini', 'gemini-4-hydrogen-medium', []],
-      ['gemini', 'gemini-4-hydrogen-high', []],
-      ['gemini', 'gemini-4-hydrogen-xhigh', []],
-      ['gemini', 'gemini-4-neon-high', []],
-      ['gemini', 'gemini-4-neon-xhigh', []],
-      ['gemini', 'gemini-4-carbon-low', []],
-      ['gemini', 'gemini-4-carbon-medium', []],
-      ['gemini', 'gemini-4-carbon-high', []],
-      ['gemini', 'gemini-4-hydrogen', ['hydrogen']],
-      ['gemini', 'gemini-4-neon', ['neon']],
-      ['gemini', 'gemini-4-carbon', ['carbon']],
+    expect(result.subswitchVersion).toBe('0.15.0');
+    expect([...result.families].map(([provider, names]) => [provider, [...names.keys()]])).toEqual([
+      ['codex', ['astra', 'sol', 'terra', 'luna']], ['kimi', ['kimi', 'kimi-highspeed']],
+      ['gemini', ['hydrogen', 'neon', 'carbon']], ['cursor', ['composer', 'grok']],
     ]);
-    expect(result.cursorPool).toEqual([
-      'composer-2.5', 'composer-2.5-fast',
-      'grok-4.7-high', 'grok-4.7-low', 'grok-4.7-medium', 'grok-4.7-xhigh',
-      'grok-4.7-low-fast', 'grok-4.7-medium-fast', 'grok-4.7-high-fast', 'grok-4.7-xhigh-fast',
-      'cursor-grok-4.6-high', 'cursor-grok-4.6-low', 'cursor-grok-4.6-medium', 'cursor-grok-4.6-xhigh',
-      'cursor-grok-4.6-low-fast', 'cursor-grok-4.6-medium-fast', 'cursor-grok-4.6-high-fast', 'cursor-grok-4.6-xhigh-fast',
-      'cursor-grok-4.5-high', 'cursor-grok-4.5-low', 'cursor-grok-4.5-medium',
-      'cursor-grok-4.5-low-fast', 'cursor-grok-4.5-medium-fast', 'cursor-grok-4.5-high-fast',
-    ]);
-    expect(new Set(result.selectableNames).size).toBe(result.selectableNames.length);
-    for (const name of result.selectableNames) {
-      expect(result.aliasToId.has(name)).toBe(true);
-    }
-    // The registry retains gpt-5.5 for exact-ID routes only, not selection.
+    expect(result.rows.find(row => row.modelLine === 'cursor:opus')).toMatchObject({
+      provider: 'cursor', family: 'opus', resolvedId: 'claude-opus-5-5', picker: false, routable: false, billing: 'paid-only',
+    });
     expect(result.selectableNames).not.toContain('gpt-5.5');
 
     const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.15.0.json`);
@@ -1450,6 +1186,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));
     assert(envelope !== null && typeof envelope.data === 'string');
+    expect(Buffer.byteLength(envelope.data)).toBeLessThan(16 * 1024);
     const payload: unknown = JSON.parse(envelope.data);
     assert(payload !== null && typeof payload === 'object' && 'providers' in payload && Array.isArray(payload.providers));
     const ids = payload.providers.map((provider: unknown) => {
@@ -1481,7 +1218,7 @@ describe('T3: Catalog commands use the model cache folder', () => {
       const before = await discover(cacheDir, logPath, liveRuntimeDeps);
       assert(before.known, discoveryLog());
       expect(before.source).toBe('live');
-      expect(before.aliasToId.size).toBeGreaterThan(0);
+      expect(('families' in before ? before.families : before.aliasToId).size).toBeGreaterThan(0);
 
       await fsAsync.writeFile(path.join(scratchTemp, 'subswitch.config.json'), JSON.stringify({
         providers: { codex: { aliases: { 'temp-only-alias': 'gpt-6.1-terra' } } },
@@ -1789,7 +1526,7 @@ describe('T14: Production spawn — exit-0 stdout becomes a live catalog (no spa
     expect(result.known, discoveryLog()).toBe(true);
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
-    expect(result.models.map((m) => m.id)).toEqual(['gpt-5.6-sol', 'gpt-5.4-terra']);
+    expect(result.rows.map(row => row.resolvedId)).toEqual(['gpt-5.6-sol', 'gpt-5.4-terra']);
     // The raw stdout was cached under the stub's version key.
     expect(fs.readdirSync(cacheDir)).toContain(`${CACHE_KEY_PREFIX}0.2.0.json`);
   }
@@ -1855,7 +1592,7 @@ describe('T4: Real-binary stub — stale-cache fallback on spawn failure', () =>
     if (process.platform === 'win32') return;
 
     const badPayload = JSON.stringify({
-      schemaVersion: 2,  // parseModelsJson hard-gates on schemaVersion !== 1
+      schemaVersion: 2,  // schema 2 is not the external catalog
       kind: 'models',
       providers: [],
       models: [],

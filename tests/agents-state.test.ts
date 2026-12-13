@@ -26,6 +26,7 @@
  *  - AC-P6: model cycle reference is stable across keypresses
  */
 
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect } from 'vitest';
 import {
   reduce,
@@ -35,7 +36,6 @@ import {
   EFFORT_CYCLE,
   cycleNext,
   cyclePrev,
-  pickerNames,
   isDirtyModel,
   isDirtyEffort,
   unsavedCount,
@@ -60,53 +60,29 @@ import { buildProviderView } from '../src/core/provider-fallback.js';
 // --set validation allowlist and includes both aliases and canonical ids.
 // ---------------------------------------------------------------------------
 
-const MOCK_CATALOG_KNOWN: ExternalModelCatalog = {
-  known: true,
-  cursorPool: null,
-  models: [
-    { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] },
-    { id: 'gpt-5.6-terra', provider: 'codex', aliases: ['terra'] },
-    { id: 'gpt-5.6-luna', provider: 'codex', aliases: ['luna'] },
-    { id: 'gpt-5.5', provider: 'codex', aliases: [] },
-  ],
-  aliasToId: new Map([
-    ['sol',          'gpt-5.6-sol'],
-    ['terra',        'gpt-5.6-terra'],
-    ['luna',         'gpt-5.6-luna'],
-    ['gpt-5.6-sol',  'gpt-5.6-sol'],
-    ['gpt-5.6-terra','gpt-5.6-terra'],
-    ['gpt-5.6-luna', 'gpt-5.6-luna'],
-    ['gpt-5.5',      'gpt-5.5'],
-  ]),
-  selectableNames: ['sol', 'terra', 'luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'],
-  source: 'cache',
-};
+const MOCK_CATALOG_KNOWN = modelCatalog([
+  modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' }),
+  modelRow('codex', 'terra', { resolvedId: 'gpt-5.6-terra' }),
+  modelRow('codex', 'luna', { resolvedId: 'gpt-5.6-luna' }),
+  modelRow('codex', 'gpt-5.5'),
+]);
 
 const MOCK_CATALOG_UNKNOWN: ExternalModelCatalog = { known: false };
 const CODEX_ONLY = new Set(['codex'] as const);
 
-const PROVIDER_CATALOG: ExternalModelCatalog = {
-  known: true,
-  source: 'cache',
-  models: [
-    { id: 'gemini-pro', provider: 'gemini', aliases: [] },
-    { id: 'gpt-sol', provider: 'codex', aliases: ['sol'] },
-    { id: 'kimi-latest', provider: 'kimi', aliases: ['kimi'] },
-  ],
-  selectableNames: ['sol', 'kimi', 'gemini-pro', 'gpt-sol', 'kimi-latest'],
-  aliasToId: new Map([
-    ['sol', 'gpt-sol'], ['kimi', 'kimi-latest'], ['gemini-pro', 'gemini-pro'],
-    ['gpt-sol', 'gpt-sol'], ['kimi-latest', 'kimi-latest'],
-  ]),
-  cursorPool: ['auto', 'pool-fast'],
-};
+const PROVIDER_CATALOG = modelCatalog([
+  modelRow('gemini', 'gemini-pro'), modelRow('codex', 'sol', { resolvedId: 'gpt-sol' }),
+  modelRow('kimi', 'kimi', { resolvedId: 'kimi-latest' }),
+  modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' }),
+  modelRow('cursor', 'pool-fast', { bareName: null, modelLine: 'cursor:pool-fast' }),
+]);
 
 // Full cycle when proxy is on with MOCK_CATALOG_KNOWN (Fix 1: alias-only picker).
 // 9 elements: default + 4 claude aliases + 4 picker names (sol/terra/luna/gpt-5.5).
 const FULL_CYCLE = [
   'default',
   ...CLAUDE_MODEL_ALIASES,
-  'sol', 'terra', 'luna', 'gpt-5.5', // pickerNames(MOCK_CATALOG_KNOWN.models)
+  'sol', 'terra', 'luna', 'gpt-5.5',
 ] as readonly string[];
 
 // ---------------------------------------------------------------------------
@@ -361,16 +337,14 @@ describe('AC-F1: cycle order', () => {
     expect(cycle).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'sol']);
   });
 
-  it('omits Cursor choices when the block is on but the pool is unknown', () => {
-    const cycle = buildModelCycle({ ...PROVIDER_CATALOG, cursorPool: null }, new Set(['codex', 'cursor']));
+  it('omits Cursor rows that the relay does not mark as picker candidates', () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol'), modelRow('cursor', 'grok', { picker: false })]);
+    const cycle = buildModelCycle(catalog, new Set(['codex', 'cursor']));
 
     expect(cycle).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'sol']);
   });
 
   it('with proxy enabled and known catalog, cycle matches expected order (alias-only, Fix 1)', () => {
-    // Fix 1: cycle uses pickerNames(catalog.models), NOT catalog.selectableNames.
-    // Result: aliases only; canonical ID only when a model has no aliases.
-    // gpt-5.5 has no aliases → contributes itself. gpt-5.6-* have aliases → alias only.
     const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     const expected = [
       'default',
@@ -466,11 +440,10 @@ describe('AC-F5: known catalog drives model cycle regardless of proxy state', ()
   it('with proxy off and known catalog, external picker names are present in the cycle', () => {
     // Dormant-mapping design: the TUI must show GPT models even when proxy is off
     // so users can inspect and adjust dormant mappings before enabling the proxy.
-    // Fix 1: cycle uses pickerNames(catalog.models), not catalog.selectableNames.
     const cycle = buildModelCycle(MOCK_CATALOG_KNOWN, CODEX_ONLY);
     expect([...cycle]).toEqual([
       'default', ...CLAUDE_MODEL_ALIASES,
-      ...pickerNames(MOCK_CATALOG_KNOWN.models), // ['sol','terra','luna','gpt-5.5']
+      'sol', 'terra', 'luna', 'gpt-5.5',
     ]);
   });
 
@@ -485,53 +458,12 @@ describe('AC-F5: known catalog drives model cycle regardless of proxy state', ()
   });
 });
 
-// ---------------------------------------------------------------------------
-// T1-T3: pickerNames unit tests (Fix 1 — alias-only picker)
-// ---------------------------------------------------------------------------
-
-describe('pickerNames (Fix 1)', () => {
-  it('T1: returns all aliases per model — live-cache-style fixture matches expected picker names', () => {
-    // Using MOCK_CATALOG_KNOWN which mirrors the real 4-model warm cache.
-    // gpt-5.6-sol → ['sol'], gpt-5.6-terra → ['terra'], gpt-5.6-luna → ['luna'],
-    // gpt-5.5 → [] (no aliases → contributes canonical id).
-    const result = pickerNames(MOCK_CATALOG_KNOWN.models);
-    expect(result).toEqual(['sol', 'terra', 'luna', 'gpt-5.5']);
-  });
-
-  it('T2: model with TWO aliases contributes BOTH to the picker (not just first)', () => {
-    // Regression guard: a naive first-alias-only implementation would return ['sol']
-    // but a model with 2 aliases must return all of them so the user can pick either.
-    const result = pickerNames([
-      { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol', 'sol-preview'] },
-    ]);
-    expect(result).toEqual(['sol', 'sol-preview']);
-    expect(result).toHaveLength(2);
-  });
-
-  it('T3: zero-maintenance — completely custom catalog requires no code changes', () => {
-    // If a new model family "foo" is added to the catalog, buildModelCycle just works.
-    // No hardcoded model names anywhere — the cycle is catalog-driven.
-    const customCatalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [
-        { id: 'foo-turbo', provider: 'codex', aliases: ['foo'] },
-        { id: 'foo-mini', provider: 'codex', aliases: [] },     // no alias → contributes canonical id
-      ],
-      selectableNames: ['foo', 'foo-turbo', 'foo-mini'],
-      aliasToId: new Map([
-        ['foo',       'foo-turbo'],
-        ['foo-turbo', 'foo-turbo'],
-        ['foo-mini',  'foo-mini'],
-      ]),
-      source: 'live',
-    };
-    const cycle = buildModelCycle(customCatalog, CODEX_ONLY);
-    // Cycle: default + claude aliases + foo + foo-mini (derived from catalog alone)
-    expect([...cycle]).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'foo', 'foo-mini']);
-    // Importantly: no 'foo-turbo' in the cycle (it has an alias 'foo' that takes its slot)
-    expect([...cycle]).not.toContain('foo-turbo');
-  });
+it('offers a new family without its version or user alias', () => {
+  const catalog = modelCatalog([
+    modelRow('codex', 'foo', { resolvedId: 'foo-turbo', aliases: [{ name: 'user-alias', source: 'config' }] }),
+    modelRow('codex', 'foo-mini', { family: null, picker: false }),
+  ]);
+  expect(buildModelCycle(catalog, CODEX_ONLY)).toEqual(['default', ...CLAUDE_MODEL_ALIASES, 'foo']);
 });
 
 // ---------------------------------------------------------------------------

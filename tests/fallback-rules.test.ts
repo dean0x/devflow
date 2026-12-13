@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { describe, expect, it } from 'vitest';
 import { MODEL_NAME_RE } from '../src/core/agent-frontmatter.js';
 import {
@@ -6,7 +7,7 @@ import {
   removeRulesForProvider, RESERVED_SOURCE_RE, validateFallbackPrimary, validateFallbackTargets,
   type DeriveFallbackRulesInput,
 } from '../src/core/fallback-rules.js';
-import type { ExternalModel, ExternalModelCatalog } from '../src/core/model-discovery.js';
+import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 
 const primary = 'claude-sonnet-4-5';
 const alternate = 'claude-opus-4-5';
@@ -16,16 +17,13 @@ const claudeCatalog = {
   aliasToId: new Map([['sonnet', primary], ['opus', alternate]]),
 } as const;
 
-function catalog(...extra: ExternalModel[]): ExternalModelCatalog {
-  const models: readonly ExternalModel[] = [
-    { id: 'gpt-test', provider: 'codex', aliases: ['sol'] },
-    { id: 'kimi-test', provider: 'kimi', aliases: ['k-test'] },
-    { id: 'gemini-test', provider: 'gemini', aliases: [] },
-    { id: 'together-test', provider: 'together', aliases: [] },
-    ...extra,
-  ];
-  const aliasToId = new Map(models.flatMap(({ id, aliases }) => [id, ...aliases].map(name => [name, id] as const)));
-  return { known: true, source: 'cache', models, aliasToId, selectableNames: [...aliasToId.keys()], cursorPool: null };
+function catalog(...extra: unknown[]): ExternalModelCatalog {
+  return modelCatalog([
+    modelRow('codex', 'sol', { resolvedId: 'gpt-test' }),
+    modelRow('codex', 'gpt-test', { family: null, picker: false }),
+    modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }),
+    modelRow('gemini', 'gemini-test'), modelRow('together', 'together-test'), ...extra,
+  ]);
 }
 
 function inputs(changes: Partial<DeriveFallbackRulesInput> = {}): DeriveFallbackRulesInput {
@@ -223,8 +221,8 @@ describe('deriveFallbackRules', () => {
   });
 
   it.each([
-    { externalCatalog: catalog({ id: source, provider: 'codex', aliases: [] }) },
-    { externalCatalog: catalog({ id: 'other', provider: 'codex', aliases: [source] }) },
+    { externalCatalog: catalog(modelRow('codex', source, { family: null, picker: false })) },
+    { externalCatalog: catalog(modelRow('codex', source, { resolvedId: 'other' })) },
     { providerAliases: new Set([source]) }, { codexIngressAliases: new Set([source]) }, { routes: new Set([source]) },
   ])('drops a source that collides with an existing route: %j', changes => {
     const result = deriveFallbackRules(inputs(changes));
@@ -232,8 +230,8 @@ describe('deriveFallbackRules', () => {
     expect(result.dropped.get('code')).toMatch(/collides/);
   });
 
-  it('does not treat Cursor pool membership as a route', () => {
-    const externalCatalog = { ...catalog(), cursorPool: [source] };
+  it('does not treat a catalog user alias as a route', () => {
+    const externalCatalog = catalog(modelRow('cursor', 'grok', { aliases: [{ name: source, source: 'config' }] }));
     expect(deriveFallbackRules(inputs({ externalCatalog })).rules).toEqual({ [source]: rule });
   });
 
@@ -247,7 +245,7 @@ describe('deriveFallbackRules', () => {
   it('keeps the first agent when two different bodies have the same name', () => {
     const early = 'fixture-73571';
     const late = 'fixture-149961';
-    const externalCatalog = catalog(...[early, late].map(id => ({ id, provider: 'codex' as const, aliases: [] })));
+    const externalCatalog = catalog(...[early, late].map(id => modelRow('codex', id)));
     const result = deriveFallbackRules(inputs({
       agentNames: ['z', 'a'], externalCatalog, mapping: { z: { model: primary, fallback: [late] }, a: { model: primary, fallback: [early] } },
     }));

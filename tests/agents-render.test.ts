@@ -6,6 +6,7 @@
  * row / minimal edge cases.
  */
 
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect } from 'vitest';
 import {
   renderFrame,
@@ -686,16 +687,8 @@ describe('alias rendering', () => {
   //        New assertion `not.toContain('(gpt-5.6-sol)')` → FAIL (exit code 1).
   //   GREEN after code fix: annotation branch deleted; row renders bare "sol" → PASS.
   it('T14/T4: alias renders bare — no canonical-id annotation (sol not "sol (gpt-5.6-sol)")', () => {
-    // Populated catalog — models array is non-empty so pickerNames returns ['sol'].
     // buildModelCycle puts 'sol' in the cycle; renderModelCell renders it bare.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      source: 'live',
-      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
-      selectableNames: ['sol', 'gpt-5.6-sol'],
-      aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
-    };
+    const catalog = { ...modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]), source: 'live' } as const;
     const state = makeState({
       proxyEnabled: true,
       catalog,
@@ -756,14 +749,7 @@ describe('alias rendering', () => {
   it('in-cycle canonical id (no alias) renders bare', () => {
     // A canonical id that IS in the picker cycle (because it has no aliases)
     // renders bare. 'gpt-5.5' has no aliases → it IS the picker name.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      source: 'live',
-      models: [{ id: 'gpt-5.5', provider: 'codex', aliases: [] }],
-      selectableNames: ['gpt-5.5'],
-      aliasToId: new Map([['gpt-5.5', 'gpt-5.5']]),
-    };
+    const catalog = { ...modelCatalog([modelRow('codex', 'gpt-5.5')]), source: 'live' } as const;
     const state = makeState({
       proxyEnabled: true,
       catalog,

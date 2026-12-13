@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import * as identity from '../src/core/relay-identity.js';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,6 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { buildModelCycle } from '../src/cli/agents-view/state.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
 import { deriveFallbackRules } from '../src/core/fallback-rules.js';
-import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
 import { parseDoctorJson } from '../src/core/doctor-json.js';
 import {
@@ -230,10 +230,7 @@ it('grants no authority from a malformed state file', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-const kimiCatalog: ExternalModelCatalog = {
-  known: true, source: 'cache', cursorPool: null, models: [{ id: 'kimi-test', provider: 'kimi', aliases: [] }],
-  aliasToId: new Map([['kimi-test', 'kimi-test']]), selectableNames: ['kimi-test'],
-};
+const kimiCatalog = modelCatalog([modelRow('kimi', 'kimi-test')]);
 
 const port = 49152;
 const installedReview = '---\nname: Review\nmodel: sonnet\n---\nReview.\n';
@@ -347,8 +344,7 @@ it('reads the committed blocks and stored choices without a write', async () => 
 });
 
 it('uses the exact saved name and the highest shipped default for all agents on it', () => {
-  const catalog = { known: true, source: 'cache', models: [{ id: 'kimi-id', provider: 'kimi', aliases: ['saved-kimi'] }],
-    aliasToId: new Map([['saved-kimi', 'kimi-id']]), selectableNames: ['saved-kimi'], cursorPool: null } as const;
+  const catalog = modelCatalog([modelRow('kimi', 'saved-kimi', { resolvedId: 'kimi-id' })]);
   const rows = [{ model: 'saved-kimi', shippedDefault: 'sonnet' }, { model: 'saved-kimi', shippedDefault: 'opus' },
     { model: 'cursor:example', shippedDefault: 'haiku' }, { model: 'cursor:unranked', shippedDefault: 'fable' },
     { model: 'uncached', shippedDefault: 'opus' }] as const;

@@ -7,6 +7,7 @@
  * so every branch is exercised without real TCP/HTTP/spawn.
  */
 
+import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { once } from 'node:events';
 import { promises as fsAsync } from 'fs';
@@ -41,7 +42,6 @@ import {
   type AgentMappingFile,
 } from '../src/core/agent-models.js';
 import { writeCache } from '../src/core/cache.js';
-import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
@@ -192,10 +192,7 @@ describe('proxy status fallback rules', () => {
       schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
       providers: ['codex', 'kimi'].map(id => ({ id, state: id === 'codex' ? 'signed_in' : 'signed_out', active: true, expiresAt: null, renewable: false })),
     }), { mode: 0o600 });
-    vi.spyOn(discovery, 'getExternalModelsCached').mockReturnValue({ known: true, source: 'cache',
-      models: [{ provider: 'codex', id: 'sol', aliases: [] }, { provider: 'kimi', id: 'k-test', aliases: [] }],
-      aliasToId: new Map([['sol', 'sol'], ['k-test', 'k-test']]), selectableNames: ['sol', 'k-test'], cursorPool: [],
-    });
+    vi.spyOn(discovery, 'getExternalModelsCached').mockReturnValue(modelCatalog([modelRow('codex', 'sol'), modelRow('kimi', 'k-test')]));
     await routing({ providers: { kimi: {} }, modelRedirects: { [source]: managed,
       'devflow-retired': { ...managed, enabled: false },
       opus: { target: 'codex:sol' }, 'user-plan': managed, 'user-kimi': { ...managed, fallbacks: [{ target: 'kimi:k-test' }] } } });
@@ -1281,12 +1278,8 @@ describe('T7 / AC-F8: disable full post-state — whole-end-state assertion', ()
       name: 'cache-hit',
       setupCache: async (cacheDir) => {
         await fsAsync.mkdir(cacheDir, { recursive: true, mode: 0o700 });
-        const stub = JSON.stringify({
-          schemaVersion: 1, kind: 'models',
-          providers: [{ id: 'codex', routing: 'direct' }],
-          models: [{ id: 'gpt-5.6-sol', provider: 'codex', routable: true, retired: false, aliases: [] }],
-        });
-        await writeCache(cacheDir, 'external-models-v1-0.2.0', stub, 24 * 60 * 60 * 1_000);
+        const stub = JSON.stringify(modelPayload([modelRow('codex', 'gpt-5.6-sol')]));
+        await writeCache(cacheDir, 'external-models-v2-0.2.0', stub, 24 * 60 * 60 * 1_000);
       },
     },
     {
@@ -1345,55 +1338,30 @@ describe('formatExternalModelsLine (AC-F6)', () => {
     expect(stripped).toContain(LOG_PATH);
   });
 
-  const mixedCatalog: ExternalModelCatalog = {
-    known: true,
-    cursorPool: ['composer-2.5'],
-    source: 'cache',
-    models: [
-      { id: 'gpt-5.6', provider: 'codex', aliases: ['sol', 'terra'] },
-      { id: 'kimi-k2', provider: 'kimi', aliases: ['kimi'] },
-      { id: 'gemini-3', provider: 'gemini', aliases: ['gemini'] },
-      { id: 'gpt-5.5', provider: 'codex', aliases: [] },
-    ],
-    selectableNames: ['sol', 'terra', 'kimi', 'gemini', 'gpt-5.6', 'kimi-k2', 'gemini-3', 'gpt-5.5'],
-    aliasToId: new Map([
-      ['sol', 'gpt-5.6'], ['terra', 'gpt-5.6'], ['kimi', 'kimi-k2'], ['gemini', 'gemini-3'],
-      ['gpt-5.6', 'gpt-5.6'], ['kimi-k2', 'kimi-k2'], ['gemini-3', 'gemini-3'], ['gpt-5.5', 'gpt-5.5'],
-    ]),
-  };
+  const mixedCatalog = modelCatalog([
+    modelRow('codex', 'sol'), modelRow('codex', 'terra'), modelRow('kimi', 'kimi'), modelRow('gemini', 'gemini'),
+    modelRow('cursor', 'composer', { resolvedId: 'composer-2.5' }),
+  ]);
 
-  it('keeps the default Codex-only line byte-identical with a mixed catalog', () => {
+  it('shows only Codex lines if Codex alone is enabled', () => {
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, codexOnly))
-      .toBe(`External models: ${color.cyan('sol, terra, gpt-5.6, gpt-5.5')}`);
+      .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
-  it('lists Gemini names and qualified Cursor pool ids without names from Kimi when it is off', () => {
+  it('lists Gemini and Cursor lines but no Kimi lines when Kimi is off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'gemini', 'cursor']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, gemini, gpt-5.6, gemini-3, gpt-5.5, cursor:composer-2.5')}`);
+      .toBe(`External models: ${color.cyan('sol, terra, gemini, composer')}`);
   });
 
   it('lists Kimi names but no Gemini or Cursor names when those providers are off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'kimi']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, kimi, gpt-5.6, kimi-k2, gpt-5.5')}`);
+      .toBe(`External models: ${color.cyan('sol, terra, kimi')}`);
   });
 
-  it('adds no Cursor names when its block is on but the pool is unknown', () => {
-    const enabled = new Set<RoutingProviderId>(['codex', 'cursor']);
-    expect(formatExternalModelsLine({ ...mixedCatalog, cursorPool: null }, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, gpt-5.6, gpt-5.5')}`);
-  });
-
-  it('known catalog with empty model list → no names shown, no log path', () => {
-    const catalog = {
-      known: true as const,
-      cursorPool: null,
-      source: 'live' as const,
-      models: [],
-      selectableNames: [] as string[],
-      aliasToId: new Map<string, string>(),
-    };
+  it('known catalog with no lines for the enabled provider → no names shown, no log path', () => {
+    const catalog = modelCatalog([modelRow('gemini', 'gemini')]);
     const result = formatExternalModelsLine(catalog, LOG_PATH, codexOnly);
     const stripped = result.replace(/\x1b\[[0-9;]*m/g, '');
     expect(stripped).toContain('External models:');

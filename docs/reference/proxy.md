@@ -50,8 +50,8 @@ Each route sends data to its vendor:
 ### Cursor models and charges
 
 Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
-If the cache has a fresh base pool, `--set` marks a model outside that pool. The mark does not predict a charge.
-The picker offers new Cursor choices only from the base pool in the catalog. A saved model can stay on its row.
+If a fresh catalog marks the exact Cursor model line as paid-only, `--set` shows a note. Missing billing counts as paid-only.
+The picker uses the family rows that the relay marks as selectable. A saved model can stay on its row.
 Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, the relay refuses paid-only models. Set `allowPaidModels: true` in the Cursor block to allow them. Devflow keeps your value.
 
 ### State and checks
@@ -169,6 +169,8 @@ A relay at 0.14 needs one manual restart after the upgrade. If Devflow cannot st
 After a move of Node.js, run `devflow proxy --enable` or `devflow init` once to restore the background check.
 
 ### Model catalog cache
+
+The external catalog uses schema 4. Devflow keeps the relay's model line and ignores user alias fields.
 
 Catalog commands run from Devflow's private cache folder, `~/.devflow/cache/models`. Before a catalog cache read, Devflow checks that folder and its parent. It refuses symbolic links, other file types, and folders that another user owns.
 For a folder you own that is not a link, Devflow corrects a wider mode to `0700` and checks the folder again. If a check fails, Devflow skips the cache. If discovery finds the error, it writes one line to the proxy log.

@@ -16,6 +16,7 @@
  * every reapply path triggers a file write, making 'updated' assertions stable.
  */
 
+import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
@@ -380,9 +381,7 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     await saveAgentMapping(devflowDir, mapping);
     await writeProxyState(devflowDir, buildProxyState({ enabled: true, port, configPath: null,
       binPath: null, nodePath: null, cliPath: null, devflowVersion: null }));
-    await writeCache(modelCacheDir(devflowDir), 'external-models-v1-init-fixture', JSON.stringify({
-      schemaVersion: 1, kind: 'models', models: [{ id: A_GPT_MODEL, provider: 'codex', routable: true, retired: false }],
-    }), 60_000);
+    await writeCache(modelCacheDir(devflowDir), 'external-models-v2-init-fixture', JSON.stringify(modelPayload([modelRow('codex', A_GPT_MODEL)])), 60_000);
     await fs.writeFile(path.join(devflowDir, PROVIDER_STATE_FILE), JSON.stringify({
       schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, relayCapable: true,
       providers: [{ id: 'codex', state: 'signed_in', expiresAt: null, renewable: false, active: true }],

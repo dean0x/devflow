@@ -73,7 +73,6 @@ import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
-  isPaidModelName,
   OLD_RELAY_NOTICE,
   parseQualifiedModel,
   providerSetupLine,
@@ -1028,9 +1027,10 @@ export const agentsCommand = new Command('agents')
         for (const warning of warnings ?? []) p.log.warn(warning);
         if (model !== undefined && !isWorkerAgent(agentName)) {
           for (const warning of buildSetWarnings(model, catalog, view)) p.log.warn(warning);
-          /** @D-CURSOR-POOL-MARK A fresh known pool reports membership. It cannot block a save. */
-          if (catalog.known && catalog.source === 'cache' && catalog.cursorPool !== null && isPaidModelName(model, catalog.cursorPool)) {
-            p.log.info('Outside the cached Cursor base pool.');
+          /** D-MODEL-LINE: Billing is advisory and applies only to an exact catalog line. */
+          if (catalog.known && catalog.source === 'cache' && catalog.rows.some(row =>
+            row.modelLine === model && row.provider === 'cursor' && row.billing === 'paid-only')) {
+            p.log.info('This Cursor model can incur charges.');
           }
         }
         /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */

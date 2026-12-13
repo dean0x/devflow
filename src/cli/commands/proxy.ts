@@ -1016,9 +1016,6 @@ export function formatExternalModelsLine(
     const provider = providerOfName(catalog, name);
     return provider !== null && enabled.has(provider);
   });
-  if (enabled.has('cursor') && catalog.cursorPool !== null) {
-    for (const id of catalog.cursorPool) names.push(`${ROUTING_PROVIDERS.cursor.qualifier}${id}`);
-  }
   return `External models: ${color.cyan(names.join(', '))}`;
 }
 

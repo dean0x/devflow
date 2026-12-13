@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { readProviderState } from '../src/core/provider-state-file.js';
 /**
  * Tests for runEnable spawn paths — the TDD anchor for the ARCH-1/REL-1/REL-2/CPLX-2 batch.
@@ -175,9 +176,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       model: 'sonnet', fallback: ['sol'],
     };
     const claudeCatalog = { known: true, source: 'cache', ids: new Set([primary]), aliasToId: new Map([['sonnet', primary]]) } as const;
-    const externalCatalog = { known: true, source: 'cache', cursorPool: null,
-      models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([['sol', 'codex-model']]), selectableNames: ['sol'] } as const;
+    const externalCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'codex-model' })]);
     const { rules: namedRules, agentSources } = deriveFallbackRules({ agentNames: ['explore'], mapping: { explore: named },
       shippedDefaults: {}, externalCatalog, claudeCatalog, proposedBlocks: new Set(), authorized: new Set(['codex']), providerModes: { codex: 'on' }, installedSources: new Set(),
     });

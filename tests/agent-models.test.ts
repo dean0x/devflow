@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/core/agent-models.ts
@@ -46,7 +47,6 @@ import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/prov
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
 import { buildModelCycle } from '../src/cli/agents-view/state.js';
 import { readProviderView } from '../src/core/provider-fallback.js';
-import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -156,7 +156,7 @@ describe('readAgentMapping', () => {
 
   it.each([
     [{ fallback: ['sol', 'sol'], triggers: ['limit'] }, {}],
-    [{ fallback: ['codex:sol'] }, {}],
+    [{ fallback: ['gemini:neon'] }, {}],
     [{ fallback: Array(4).fill('sol') }, {}],
     [{ fallback: ['sol,other'] }, {}],
     [{ fallback: [' sol'] }, {}],
@@ -688,9 +688,7 @@ describe('reapplyAgentMapping', async () => {
 
   it.each(['unknown', 'stale'] as const)('hides Codex families, preserves an installed line, and skips new promotion with %s evidence', async evidence => {
     const model = 'gpt-5.6-sol';
-    const catalog: ExternalModelCatalog = { known: true, source: 'cache', cursorPool: null,
-      models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: ['sol'] };
+    const catalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: model })]);
     const original = Buffer.from(codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, 'model:   sol'));
     const reviewFile = path.join(tmpInstallDir, 'review.md');
     const review = `---\nname: Review\nmodel: ${reviewShippedDefault}\n---\n`;

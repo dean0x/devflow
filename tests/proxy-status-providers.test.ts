@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'net';
@@ -191,12 +192,9 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
 
   it('excludes a signed-out catalog model and fallback despite a different provider label', async () => {
     const models = await import('../src/core/model-discovery.js');
-    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue({
-      known: true, source: 'cache', cursorPool: null,
-      models: [{ id: 'kimi-model', provider: 'kimi', aliases: [] }, { id: 'gemini-model', provider: 'gemini', aliases: [] }],
-      aliasToId: new Map([['kimi-model', 'kimi-model'], ['gemini-model', 'gemini-model']]),
-      selectableNames: ['kimi-model', 'gemini-model'],
-    });
+    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue(
+      modelCatalog([modelRow('kimi', 'kimi-model'), modelRow('gemini', 'gemini-model')]),
+    );
     seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
       explore: { model: 'kimi-model' }, review: { provider: 'kimi', model: 'gemini-model', fallback: ['gemini-model'] },
     } }));

@@ -20,10 +20,10 @@ import * as fs from 'node:fs';
 import { promises as fsAsync } from 'node:fs';
 import * as path from 'node:path';
 import { spawn as cpSpawn } from 'node:child_process';
-import { MODEL_NAME_RE } from './agent-frontmatter.js';
+import { EFFORT_LEVELS, MODEL_NAME_RE, type EffortLevel } from './agent-frontmatter.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { MISSING_FOLDER, preparePrivateFolder } from './private-folder.js';
-import { CLAUDE_MODEL_ALIASES } from './external-models.js';
+import { CLAUDE_MODEL_ALIASES, isClaudeModelName } from './external-models.js';
 import { modelCacheDir, writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
 import { resolveProxyBin, RUNTIME_VERSION_RE } from './proxy-state.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
@@ -67,13 +67,9 @@ const CACHE_PRUNE_KEEP = 3;
 // A normal catalog has three entries. Do not hold the update lock for an unlimited directory walk.
 const MAX_CACHE_SCAN_ENTRIES = 128;
 
-/**
- * Maximum bytes buffered from the discovery command's stdout.
- * The live payload is ~1 KB; 256× headroom caps a malformed or hostile
- * response without allowing unbounded allocation. Exceeding this cap causes
- * the result to be treated as a spawn failure.
- */
+/** The pinned schema 4 catalog is 11,856 bytes with no user config. */
 const STDOUT_CAP = 262_144;
+const MAX_CATALOG_ROWS = 1_024;
 
 /**
  * Discovery spawn timeout (ms). A child that does not close its stdout pipe
@@ -105,21 +101,11 @@ export const SIGKILL_GRACE_MS = 2_000;
  */
 const LOG_WRITE_CAP = 2_048;
 
-/**
- * Maximum bytes for a single cache-entry read in the discovery scanner.
- * The live payload is ~1 KB; 64 KB is 64× headroom. Entries exceeding this
- * cap are treated as corrupt and skipped. Enforced via parseDiscoveryFileContent,
- * the shared helper used by all three enumeration sites.
- */
-const MAX_ENTRY_BYTES = 65_536;
+/** A JSON string can double the byte count of raw JSON. Leave room for the envelope. */
+const MAX_ENTRY_BYTES = 2 * STDOUT_CAP + 1_024;
 
-/** The exact argv passed to the routing runtime for model discovery.
- *  Must be ['models', '--json'], always, unconditionally.
- *
- *  SAFETY: the routing runtime's CLI dispatch is `positionals[0] ?? "serve"`,
- *  so an empty positional list would default to starting a relay. The argv
- *  constant pins this and T6 asserts it via injectable deps. */
-const DISCOVERY_ARGV: readonly ['models', '--json'] = ['models', '--json'];
+/** Keep the `models` positional: the relay defaults to `serve` with no positional. */
+const DISCOVERY_ARGV = ['models', '--json', '--schema-version', '4'] as const;
 
 /** D-CLAUDE-CATALOG: Use the registered Claude rows from the Codex catalog. */
 const CLAUDE_DISCOVERY_ARGV = ['models', '--json', '--client', 'codex'] as const;
@@ -129,17 +115,21 @@ const CLAUDE_MODEL_FAMILIES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES)
 // Public types
 // ---------------------------------------------------------------------------
 
-/**
- * A single routable external model with its aliases.
- * Aliases are already deduplicated and validated (MODEL_NAME_RE, no CLAUDE_MODEL_ALIASES
- * collision, no alias-equals-canonical-id).
- */
+const BILLING = ['subscription', 'included', 'included-quota', 'paid-only'] as const;
+export type ModelBilling = typeof BILLING[number];
+
 export interface ExternalModel {
-  /** Canonical routing-runtime model ID, e.g. 'gpt-6.2-sol'. */
-  readonly id: string;
   readonly provider: RoutingProviderId;
-  /** Short-form aliases in registry order, e.g. ['sol']. May be empty. */
-  readonly aliases: readonly string[];
+  readonly family: string | null;
+  readonly resolvedId: string;
+  readonly modelLine: string;
+  readonly routedName: string;
+  readonly billing: ModelBilling;
+  readonly efforts: readonly EffortLevel[];
+  readonly contextWindow: number | null;
+  readonly picker: boolean;
+  readonly routable: boolean;
+  readonly retired: boolean;
 }
 
 /**
@@ -166,12 +156,20 @@ export function isClaudeCatalogId(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith('claude-') && value.length > 'claude-'.length && MODEL_NAME_RE.test(value);
 }
 
-/** Resolve a valid qualifier or a bare name in the catalog. */
+/** Resolve a qualifier, then an exact bare owner, then an unambiguous local family. */
 export function providerOfName(catalog: ExternalModelCatalog, name: string): RoutingProviderId | null {
   const qualified = parseQualifiedModel(name);
   if (qualified.ok) return qualified.value.provider;
-  if (qualified.error.kind !== 'unqualified' || !catalog.known || !catalog.aliasToId.has(name)) return null;
-  return catalog.models.find(({ id, aliases }) => id === name || aliases.includes(name))?.provider ?? null;
+  if (qualified.error.kind !== 'unqualified' || !catalog.known || isClaudeModelName(name)) return null;
+  const bare = catalog.bareLines.get(name);
+  if (bare !== undefined) return bare.provider;
+  let match: RoutingProviderId | null = null;
+  for (const [provider, rows] of catalog.families) {
+    if (!rows.has(name)) continue;
+    if (match !== null) return null;
+    match = provider;
+  }
+  return match;
 }
 
 // ---------------------------------------------------------------------------
@@ -210,7 +208,7 @@ export interface ModelDiscoveryDeps {
    *  - Routes stderr to proxy.log (via openProxyLog fd, not bare appendFile).
    *  - Never throws — all OS errors resolve to exitCode: -1.
    *
-   * argv is always DISCOVERY_ARGV (['models', '--json']). T6 asserts this.
+   * argv uses the discovery spec for the requested catalog.
    */
   spawnAndCollect?(opts: {
     execPath: string;
@@ -226,120 +224,110 @@ export interface ModelDiscoveryDeps {
 // ---------------------------------------------------------------------------
 
 export interface ParsedCatalog {
-  readonly models: readonly ExternalModel[];
-  /** Map each selectable alias or canonical id to its canonical id. */
-  readonly aliasToId: ReadonlyMap<string, string>;
-  /** Unique names: aliases in registry order, then canonical ids. */
+  readonly rows: readonly ExternalModel[];
+  readonly bareLines: ReadonlyMap<string, ExternalModel>;
+  readonly families: ReadonlyMap<RoutingProviderId, ReadonlyMap<string, ExternalModel>>;
+  readonly subswitchVersion: string | null;
+  readonly droppedRows: number;
   readonly selectableNames: readonly string[];
-  /** Unqualified Cursor ids in the base pool, or null when the policy is unknown. */
-  readonly cursorPool: readonly string[] | null;
+  readonly cursorPool: null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseCursorPool(cursor: unknown): readonly string[] | null {
-  if (!isRecord(cursor) || cursor.qualifier !== ROUTING_PROVIDERS.cursor.qualifier) return null;
-  if (!Array.isArray(cursor.basePool)) return null;
-  const ids = new Set<string>();
-  for (const id of cursor.basePool as unknown[]) {
-    if (typeof id === 'string' && QUALIFIED_MODEL_ID_RE.test(id)) ids.add(id);
-  }
-  return [...ids];
+function isReserved(name: string): boolean {
+  return name === 'default' || name === 'best' || name === 'inherit' || name.startsWith('claude-');
 }
 
-// ---------------------------------------------------------------------------
-// parseModelsJson — pure, tolerant, never throws
-// ---------------------------------------------------------------------------
+/** D-MODEL-LINE: Validate the relay's exact model line. Never build one from its parts. */
+function parseExternalRow(raw: unknown): ExternalModel | null {
+  if (!isRecord(raw)) return null;
+  const { provider, family, resolvedId, bareName, routedName, modelLine, picker, routable, retired } = raw;
+  if (typeof provider !== 'string' || !isRoutingProviderId(provider)) return null;
+  const policy = ROUTING_PROVIDERS[provider];
+  if (policy.catalog !== 'rows' || typeof resolvedId !== 'string' || !QUALIFIED_MODEL_ID_RE.test(resolvedId)
+      || (family !== null && (typeof family !== 'string' || !QUALIFIED_MODEL_ID_RE.test(family)))
+      || typeof modelLine !== 'string' || typeof routedName !== 'string'
+      || typeof picker !== 'boolean' || typeof routable !== 'boolean' || typeof retired !== 'boolean') return null;
 
-/**
- * Parse and validate a raw `models --json` payload.
- *
- * Hard-gates (return Err immediately):
- *  - Non-JSON or non-object root
- *  - schemaVersion !== 1 (integer 1; the string "1" also fails)
- *  - kind !== 'models'
- *  - models is not an array
- *  - Zero rows survive row-level filtering
- *
- * Tolerant (drop the offending row, not the payload):
- *  - Missing or wrong-typed required fields on a row
- *  - Provider does not supply rows or declares passthrough routing
- *  - routable !== true or retired !== false
- *  - id fails MODEL_NAME_RE
- *
- * Drop invalid, reserved or duplicate aliases. Read the Cursor pool separately.
- * Pure function: no I/O, no state, never throws.
- */
-export function parseModelsJson(raw: string): Result<ParsedCatalog, string> {
-  // --- Parse JSON ---
+  const name = family ?? resolvedId;
+  if (isReserved(name)) return null;
+  const routed = parseQualifiedModel(routedName);
+  if (!routed.ok || routed.value.provider !== provider || isReserved(routed.value.id)
+      || (routed.value.id !== name && routed.value.id !== resolvedId)) return null;
+  if (bareName === null) {
+    if (modelLine !== routedName || routed.value.id !== name) return null;
+  } else if (typeof bareName !== 'string' || !MODEL_NAME_RE.test(bareName)
+      || isClaudeModelName(bareName) || isReserved(bareName) || modelLine !== bareName) {
+    return null;
+  }
+  if (isClaudeModelName(name) && !(family !== null && CLAUDE_MODEL_FAMILIES.has(family)
+      && 'claudeFamilies' in policy && policy.claudeFamilies === 'qualified' && bareName === null)) return null;
+
+  const { billing, contextWindow } = raw;
+  const efforts: readonly unknown[] = Array.isArray(raw.efforts) ? raw.efforts : [];
+  return {
+    provider, family, resolvedId, modelLine, routedName, picker, routable, retired,
+    billing: BILLING.find(value => value === billing) ?? 'paid-only',
+    contextWindow: typeof contextWindow === 'number' && Number.isSafeInteger(contextWindow) && contextWindow > 0 ? contextWindow : null,
+    efforts: EFFORT_LEVELS.filter(effort => efforts.includes(effort)),
+  };
+}
+
+/** D-CATALOG-INDEX: Exact bare ownership and provider-local picker names are separate. */
+export function parseModelsJson(raw: string): Result<ParsedCatalog> {
+  if (Buffer.byteLength(raw) > STDOUT_CAP) return Err('catalog is too large');
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return Err('invalid JSON');
   }
+  if (!isRecord(parsed) || parsed.schemaVersion !== 4 || parsed.kind !== 'models' || parsed.client !== 'claude-code'
+      || !Array.isArray(parsed.families) || parsed.families.length > MAX_CATALOG_ROWS) return Err('unexpected model catalog');
 
-  if (!isRecord(parsed)) return Err('root is not an object');
-  if (parsed.schemaVersion !== 1) return Err('unexpected schemaVersion');
-  if (parsed.kind !== 'models') return Err('unexpected kind');
-  if (!Array.isArray(parsed.models)) return Err('models is not an array');
-
-  const passthroughProviders = new Set<string>();
-  if (Array.isArray(parsed.providers)) {
-    for (const provider of parsed.providers as unknown[]) {
-      if (isRecord(provider) && typeof provider.id === 'string' && provider.routing === 'passthrough') {
-        passthroughProviders.add(provider.id);
-      }
+  const valid: ExternalModel[] = [];
+  const claims = new Map<string, number>();
+  const localClaims = new Map<string, number>();
+  const idOwners = new Map<string, RoutingProviderId | null>();
+  for (const candidate of parsed.families as readonly unknown[]) {
+    const row = parseExternalRow(candidate);
+    if (row === null) continue;
+    valid.push(row);
+    claims.set(row.modelLine, (claims.get(row.modelLine) ?? 0) + 1);
+    const owner = idOwners.get(row.resolvedId);
+    idOwners.set(row.resolvedId, owner === undefined || owner === row.provider ? row.provider : null);
+    if (row.picker && row.routable && !row.retired) {
+      const key = `${row.provider}:${row.family ?? row.resolvedId}`;
+      localClaims.set(key, (localClaims.get(key) ?? 0) + 1);
     }
   }
 
-  // --- First pass: collect canonical ids of qualifying rows ---
-  // Pre-collecting canonical ids allows the alias-dedup check ("drop alias
-  // that equals a canonical id") to cover ALL models in the payload, not just
-  // models processed before the current one.
-  const canonicalIds = new Set<string>();
-  const qualifyingRows: { id: string; provider: RoutingProviderId; rawAliases: readonly unknown[] }[] = [];
-
-  for (const row of parsed.models as unknown[]) {
-    if (!isRecord(row)) continue;
-    const { id, provider, routable, retired, aliases } = row;
-    if (typeof id !== 'string' || !MODEL_NAME_RE.test(id)) continue;
-    if (typeof provider !== 'string' || !isRoutingProviderId(provider)) continue;
-    if (ROUTING_PROVIDERS[provider].catalog !== 'rows' || passthroughProviders.has(provider)) continue;
-    if (routable !== true || retired !== false) continue;
-    canonicalIds.add(id);
-    qualifyingRows.push({ id, provider, rawAliases: Array.isArray(aliases) ? aliases : [] });
+  const rows = valid.filter(row => {
+    if (claims.get(row.modelLine) !== 1) return false;
+    if ((localClaims.get(`${row.provider}:${row.family ?? row.resolvedId}`) ?? 0) > 1) return false;
+    const owner = idOwners.get(row.modelLine);
+    return owner === undefined || owner === row.provider;
+  });
+  if (rows.length === 0) return Err('zero rows survived filtering');
+  const bareLines = new Map<string, ExternalModel>();
+  const families = new Map<RoutingProviderId, Map<string, ExternalModel>>();
+  const selectableNames: string[] = [];
+  for (const row of rows) {
+    if (MODEL_NAME_RE.test(row.modelLine)) bareLines.set(row.modelLine, row);
+    if (!row.routable || row.retired) continue;
+    selectableNames.push(row.modelLine);
+    if (!row.picker) continue;
+    const names = families.get(row.provider) ?? new Map<string, ExternalModel>();
+    names.set(row.family ?? row.resolvedId, row);
+    families.set(row.provider, names);
   }
-  if (qualifyingRows.length === 0) return Err('zero rows survived filtering');
-
-  // Claim each alias once, in registry order across all providers.
-  const claudeAliases = new Set<string>(CLAUDE_MODEL_ALIASES);
-  const aliasToId = new Map<string, string>();
-  const models: ExternalModel[] = [];
-  for (const { id, provider, rawAliases } of qualifyingRows) {
-    const aliases: string[] = [];
-    for (const alias of rawAliases) {
-      if (!isRecord(alias) || typeof alias.name !== 'string') continue;
-      const { name } = alias;
-      if (!MODEL_NAME_RE.test(name) || canonicalIds.has(name) || claudeAliases.has(name) || aliasToId.has(name)) continue;
-      aliases.push(name);
-      aliasToId.set(name, id);
-    }
-    models.push({ id, provider, aliases });
-  }
-
-  // Place canonical ids after aliases. Set order preserves registry order.
-  for (const id of canonicalIds) {
-    if (!claudeAliases.has(id)) aliasToId.set(id, id);
-  }
-
+  const { subswitchVersion } = parsed;
   return Ok({
-    models,
-    aliasToId,
-    selectableNames: [...aliasToId.keys()],
-    cursorPool: parseCursorPool(parsed.cursor),
+    rows, bareLines, families, selectableNames, cursorPool: null, droppedRows: parsed.families.length - rows.length,
+    subswitchVersion: typeof subswitchVersion === 'string' && RUNTIME_VERSION_RE.test(subswitchVersion) ? subswitchVersion : null,
   });
 }
 
@@ -376,7 +364,7 @@ type DiscoverySpec<T> = Readonly<{
 }>;
 
 const EXTERNAL_SPEC = {
-  prefix: 'external-models-v1-', argv: DISCOVERY_ARGV, parse: parseModelsJson, allowOtherVersions: true,
+  prefix: 'external-models-v2-', argv: DISCOVERY_ARGV, parse: parseModelsJson, allowOtherVersions: true,
 } satisfies DiscoverySpec<ParsedCatalog>;
 /** D-CLAUDE-CATALOG: Another relay version cannot prove a Claude id is still registered. */
 const CLAUDE_SPEC = {
@@ -566,19 +554,22 @@ function buildRealSpawnAndCollect(logPath: string): (...args: Parameters<SpawnAn
           );
 
           let resolved = false;
-          let stdout = '';
+          const chunks: Buffer[] = [];
+          let bytes = 0;
           let overflowed = false;
 
           proc.stdout?.on('data', (chunk: Buffer) => {
             if (overflowed || resolved) return;
-            stdout += chunk.toString('utf-8');
-            if (stdout.length > STDOUT_CAP) {
+            bytes += chunk.length;
+            if (bytes > STDOUT_CAP) {
               overflowed = true;
-              stdout = '';
+              chunks.length = 0;
               // Trigger SIGTERM; the timeout handler fires after SPAWN_TIMEOUT_MS
               // and will schedule SIGKILL. This avoids duplicating the escalation
               // logic here.
               try { proc.kill(); } catch { /* already dead */ }
+            } else {
+              chunks.push(chunk);
             }
           });
 
@@ -603,7 +594,7 @@ function buildRealSpawnAndCollect(logPath: string): (...args: Parameters<SpawnAn
               if (overflowed) {
                 resolve({ exitCode: 1, stdout: '', timedOut: false });
               } else {
-                resolve({ exitCode: code ?? 1, stdout, timedOut: false });
+                resolve({ exitCode: code ?? 1, stdout: Buffer.concat(chunks, bytes).toString('utf-8'), timedOut: false });
               }
             }
           });

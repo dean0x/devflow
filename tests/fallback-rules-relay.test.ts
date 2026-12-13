@@ -7,7 +7,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import * as relayConfig from 'subswitch/dist/config.js';
 import { claudeModelRows } from 'subswitch/dist/claude-models.js';
 import { buildRedirectTable, redirectSummary } from 'subswitch/dist/model-redirect.js';
-import { buildModelRows, isReservedAnthropicName, MODEL_REGISTRY } from 'subswitch/dist/models.js';
+import { isReservedAnthropicName } from 'subswitch/dist/models.js';
+import { buildPickerCatalog } from 'subswitch/dist/models-catalog.js';
 import { deriveFallbackRules, FALLBACK_SOURCE_RE, FALLBACK_TRIGGERS, MAX_FALLBACKS,
   MAX_ROUTING_RULES, parseLiveRedirectSources, RESERVED_SOURCE_RE, retireOwnedRedirects } from '../src/core/fallback-rules.js';
 import { DOCTOR_JSON_ARGV, parseDoctorJson } from '../src/core/doctor-json.js';
@@ -31,11 +32,10 @@ const load = (config: Readonly<Record<string, unknown>>) => relayConfig.loadConf
 function chooseFallback() {
   const options = load(base);
   expect(options.ok).toBe(true);
-  const rows = buildModelRows(MODEL_REGISTRY, relayConfig.aliasesByProvider(options.value.config));
-  const external = parseModelsJson(JSON.stringify({ schemaVersion: 1, kind: 'models', models: rows }));
+  const external = parseModelsJson(JSON.stringify(buildPickerCatalog(options.value.config)));
   const claude = parseClaudeModelsJson(JSON.stringify({ schemaVersion: 2, kind: 'models', client: 'codex', models: claudeModelRows({}) }));
   if (!external.ok || !claude.ok) throw new Error('Cannot load the model fixture.');
-  const kimiModel = external.value.models.find(row => row.provider === 'kimi')?.id ?? '';
+  const kimiModel = external.value.families.get('kimi')?.get('kimi')?.resolvedId ?? '';
   expect(kimiModel).not.toBe('');
   const catalog = { known: true as const, source: 'cache' as const, ...external.value };
   const derived = deriveFallbackRules({
@@ -175,9 +175,9 @@ describe('real relay binary', () => {
   }
 
   function signInFallbacks() {
-    const { kimiModel, catalog, redirects } = chooseFallback();
-    const authFallbacks = buildAuthFallbacks(new Set(['codex', 'kimi']), [{ model: kimiModel, shippedDefault: 'sonnet' }], catalog, { kind: 'absent' });
-    expect(authFallbacks).toEqual({ [kimiModel]: { claudeModel: 'sonnet' } });
+    const { catalog, redirects } = chooseFallback();
+    const authFallbacks = buildAuthFallbacks(new Set(['codex', 'kimi']), [{ model: 'kimi', shippedDefault: 'sonnet' }], catalog, { kind: 'absent' });
+    expect(authFallbacks).toEqual({ kimi: { claudeModel: 'sonnet' } });
     return { authFallbacks, redirects };
   }
 

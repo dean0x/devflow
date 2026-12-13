@@ -6,11 +6,11 @@
  * The column excludes Together because its fallback requires metered opt-in.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', paid: 'subscription', signIn: 'codex login', fallback: true },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', paid: 'subscription', signIn: 'kimi login', fallback: true },
-  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', paid: 'subscription', signIn: 'agy', fallback: false },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified' },
-  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null, fallback: false },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true },
+  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', signIn: 'agy', fallback: false },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified' },
+  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
 } as const;
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
@@ -139,19 +139,4 @@ export function parseQualifiedModel(name: string): Result<QualifiedModel, Qualif
   const id = name.slice(separator + 1);
   if (!QUALIFIED_MODEL_ID_RE.test(id)) return { ok: false, error: { kind: 'invalid-id' } };
   return { ok: true, value: { provider, id } };
-}
-
-/**
- * D-MODEL-STRING-PROVIDER: The model string carries the provider. Bare names
- * keep their existing policy. A qualified name counts as paid unless its
- * provider policy and, for Cursor, the known pool prove otherwise.
- */
-export function isPaidModelName(model: string, pool: readonly string[] | null): boolean {
-  const parsed = parseQualifiedModel(model);
-  if (!parsed.ok) return parsed.error.kind !== 'unqualified';
-
-  const { provider, id } = parsed.value;
-  const { paid } = ROUTING_PROVIDERS[provider];
-  if (paid === 'subscription') return false;
-  return paid !== 'pool' || pool?.includes(id) !== true;
 }

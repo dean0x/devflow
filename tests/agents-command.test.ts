@@ -1,3 +1,4 @@
+import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/cli/commands/agents.ts
@@ -82,21 +83,7 @@ describe('validateSetArgs', () => {
 
   it('accepts GPT model IDs when catalog is known', () => {
     // When the catalog is known, validateSetArgs validates against selectableNames.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [
-        { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] },
-        { id: 'gpt-5.5', provider: 'codex', aliases: [] },
-      ],
-      aliasToId: new Map([
-        ['sol', 'gpt-5.6-sol'],
-        ['gpt-5.6-sol', 'gpt-5.6-sol'],
-        ['gpt-5.5', 'gpt-5.5'],
-      ]),
-      selectableNames: ['sol', 'gpt-5.6-sol', 'gpt-5.5'],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' }), modelRow('codex', 'gpt-5.5', { family: null, picker: false })]);
     for (const name of catalog.selectableNames) {
       const result = validateSetArgs({ model: name }, catalog);
       expect(result.ok).toBe(true);
@@ -105,14 +92,7 @@ describe('validateSetArgs', () => {
 
   it('rejects unknown model when catalog is known', () => {
     // When catalog is known, models not in 'default' | CLAUDE_MODEL_ALIASES | selectableNames are rejected.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
-      selectableNames: ['sol', 'gpt-5.6-sol'],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]);
     const result = validateSetArgs({ model: 'turbo-3000' }, catalog);
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -142,14 +122,7 @@ describe('validateSetArgs', () => {
   });
 
   describe('qualified models', () => {
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: ['cursor-free'],
-      models: [{ id: 'gpt-test', provider: 'codex', aliases: ['cursor-paid'] }],
-      aliasToId: new Map([['gpt-test', 'gpt-test'], ['cursor-paid', 'gpt-test']]),
-      selectableNames: ['gpt-test', 'cursor-paid'],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'cursor-paid', { resolvedId: 'gpt-test' }), modelRow('cursor', 'cursor-free', { bareName: null, modelLine: 'cursor:cursor-free', billing: 'included' })]);
 
     it('accepts a free Cursor id outside the row catalog', () => {
       expect(validateSetArgs({ model: 'cursor:cursor-free' }, catalog)).toMatchObject({ ok: true });
@@ -160,8 +133,8 @@ describe('validateSetArgs', () => {
       expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({ ok: true });
     });
 
-    it('accepts a qualified name when a warm cache has no Cursor pool', () => {
-      expect(validateSetArgs({ model: 'cursor:cursor-free' }, { ...catalog, cursorPool: null })).toMatchObject({ ok: true });
+    it('accepts a qualified Cursor name on a cache miss', () => {
+      expect(validateSetArgs({ model: 'cursor:cursor-free' }, { known: false })).toMatchObject({ ok: true });
     });
 
     it.each(['codex:gpt-test', 'kimi:kimi-test', 'gemini:gemini-test'])('accepts the routed name %s without changing it', model => {
@@ -423,11 +396,7 @@ describe('agents TUI saves and provider view', () => {
   const routingFile = () => path.join(devflowDir(), 'proxy-routing.json');
   const proxyFile = () => path.join(devflowDir(), 'proxy.json');
   const routing = '{"providers":{"kimi":{},"gemini":{},"cursor":{}},"authFallbacks":{"kimi-test":"sonnet"}}\n';
-  const catalog: ExternalModelCatalog = {
-    known: true, source: 'cache', cursorPool: ['auto'],
-    models: [{ id: 'kimi-test', provider: 'kimi', aliases: [] }],
-    aliasToId: new Map([['kimi-test', 'kimi-test']]), selectableNames: ['kimi-test'],
-  };
+  const catalog: ExternalModelCatalog = modelCatalog([modelRow('kimi', 'kimi-test'), modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' })]);
   const writeMapping = (code: string, review: string) => fs.writeFile(mappingFile(), JSON.stringify({
     version: 1, agents: { code: { model: code }, review: { model: review } },
   }));
@@ -954,10 +923,7 @@ describe('agents TUI saves and provider view', () => {
 
   it.each(['unknown', 'stale'] as const)('omits Codex families and does not promote a saved Codex model with %s evidence', async evidence => {
     const model = 'gpt-5.6-sol';
-    const codexCatalog: ExternalModelCatalog = {
-      known: true, source: 'cache', cursorPool: null, models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: [model, 'sol'],
-    };
+    const codexCatalog: ExternalModelCatalog = modelCatalog([modelRow('codex', model, { family: null, picker: false })]);
     await writeMapping(model, 'opus');
     await fs.writeFile(path.join(devflowDir(), PROVIDER_STATE_FILE), JSON.stringify({
       schema: 1, relayCapable: true, checkStatus: 'ok', pendingSince: null,
@@ -991,22 +957,7 @@ describe('agents TUI saves and provider view', () => {
 });
 
 describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:false}', () => {
-  // Raw JSON that parseModelsJson accepts: schemaVersion=1, kind="models",
-  // one routable non-retired codex model with a short alias.
-  const STUB_MODELS_JSON = JSON.stringify({
-    schemaVersion: 1,
-    kind: 'models',
-    models: [
-      {
-        id: 'gpt-test-1',
-        provider: 'codex',
-        aliases: [{ name: 'test1' }],
-        routable: true,
-        retired: false,
-      },
-    ],
-    providers: [{ id: 'codex', routing: 'direct' }],
-  });
+  const STUB_MODELS_JSON = JSON.stringify(modelPayload([modelRow('codex', 'test1', { resolvedId: 'gpt-test-1' })]));
 
   let cacheDir: string;
 
@@ -1015,13 +966,13 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     cacheDir = path.join(tmpBase, 'models');
     await fs.mkdir(cacheDir, { mode: 0o700 });
 
-    // Write a valid cache entry — key must start with "external-models-v1-"
+    // Write a valid cache entry — key must start with "external-models-v2-"
     const envelope = JSON.stringify({
       data: STUB_MODELS_JSON,
       timestamp: Date.now(),
       ttl: MAX_TTL_MS,
     });
-    await fs.writeFile(path.join(cacheDir, 'external-models-v1-test.json'), envelope, 'utf-8');
+    await fs.writeFile(path.join(cacheDir, 'external-models-v2-test.json'), envelope, 'utf-8');
   });
 
   afterEach(async () => {
@@ -1033,16 +984,13 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     expect(catalog.known).toBe(true);
     if (!catalog.known) return; // never reached — type narrowing
     expect(catalog.selectableNames).toContain('test1');
-    expect(catalog.selectableNames).toContain('gpt-test-1');
+    expect(catalog.selectableNames).not.toContain('gpt-test-1');
   });
 
   it('proxy off + populated cache → buildModelCycle includes the alias (not canonical id) — Fix 1', () => {
-    // Fix 1: cycle uses pickerNames(catalog.models) — aliases only.
-    // 'gpt-test-1' has alias 'test1', so 'test1' appears; 'gpt-test-1' does NOT.
     const catalog = selectCatalog({ phase: 'disabled' }, cacheDir);
     const cycle = buildModelCycle(catalog, new Set(['codex']));
     expect(cycle).toContain('test1');
-    // gpt-test-1 is NOT in the cycle — it has an alias 'test1' that takes its slot
     expect(cycle).not.toContain('gpt-test-1');
     // Claude aliases still present
     for (const alias of CLAUDE_MODEL_ALIASES) {
@@ -1471,14 +1419,7 @@ describe('validateSetArgs — effort inherit', () => {
   it('does not make inherit a valid MODEL (model-side inherit is a separate decision)', () => {
     // Cache miss: the charset gate admits it, as it always has; with a known catalog
     // it is rejected because CLAUDE_MODEL_ALIASES does not list it. Neither is changed here.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [],
-      aliasToId: new Map(),
-      selectableNames: [],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol')]);
     expect(validateSetArgs({ model: 'inherit' }, catalog, 'code').ok).toBe(false);
   });
 });
@@ -1532,14 +1473,7 @@ describe('validateSetArgs — worker agents (memory)', () => {
   });
 
   it('rejects an external model even when the catalog lists it (no catalog lookup)', () => {
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
-      selectableNames: ['sol', 'gpt-5.6-sol'],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]);
     expect(validateSetArgs({ model: 'sol' }, catalog, MEMORY).ok).toBe(false);
     expect(validateSetArgs({ model: 'gpt-5.6-sol' }, catalog, MEMORY).ok).toBe(false);
   });

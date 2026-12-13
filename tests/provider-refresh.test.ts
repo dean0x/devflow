@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { spawn } from 'node:child_process';
 import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { saveAgentMapping } from '../src/core/agent-models.js';
@@ -293,8 +294,7 @@ function identity(version: string | null = null) {
   });
 }
 
-const catalog: ExternalModelCatalog = { known: true, source: 'cache', models: [{ id: 'kimi-model', provider: 'kimi', aliases: [] }],
-  aliasToId: new Map([['kimi-model', 'kimi-model']]), selectableNames: ['kimi-model'], cursorPool: null };
+const catalog = modelCatalog([modelRow('kimi', 'kimi-model')]);
 const hotDeps = { ...deps, readCatalog: () => catalog,
   get agentSourceDirs(): readonly [string] { return [join(dir, 'shipped')]; } };
 const kimiFallback = { claudeModel: 'sonnet' };
@@ -841,10 +841,7 @@ it('does not add a rule or promote another provider when authority changes durin
   writeFileSync(config, base);
   const signedIn = report({ kimi: 'signed_in' });
   const canRoute = vi.fn(identity('0.15.0'));
-  const readCatalog = (): ExternalModelCatalog => ({ ...catalog,
-    models: [...catalog.models, { id: 'gpt-fixture', provider: 'codex', aliases: [] }],
-    aliasToId: new Map([...catalog.aliasToId, ['gpt-fixture', 'gpt-fixture']]), selectableNames: ['kimi-model', 'gpt-fixture'],
-  });
+  const readCatalog = (): ExternalModelCatalog => modelCatalog([modelRow('kimi', 'kimi-model'), modelRow('codex', 'gpt-fixture')]);
   deps.runDoctor.mockImplementationOnce(async () => {
     canRoute.mockImplementation(identity('0.14.0'));
     return signedIn;
@@ -1046,8 +1043,7 @@ it('keeps an installed Codex model but does not add a second use without fresh e
   const codePath = join(claudeDir, 'agents', 'devflow', 'code.md');
   writeFileSync(join(dir, 'shipped', 'code.md'), code);
   writeFileSync(codePath, code);
-  const external: ExternalModelCatalog = { ...catalog, models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
-    aliasToId: new Map([['codex-model', 'codex-model'], ['sol', 'codex-model']]) };
+  const external: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'codex-model' })]);
   const harness = { ...hotDeps, readCatalog: () => external };
   expect((await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'sol' }, code: { model: 'sol' } } })).ok).toBe(true);
   deps.runDoctor.mockResolvedValue(report({ codex: 'unknown' }));
@@ -1063,8 +1059,7 @@ it('keeps an installed Codex model but does not add a second use without fresh e
 it('retires a Codex rule under off and reenables the same source under auto', async () => {
   deps.runDoctor.mockResolvedValue(report({ codex: 'signed_in' }));
   const { claudeDir, path } = await agent('sonnet');
-  const external: ExternalModelCatalog = { ...catalog, models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
-    aliasToId: new Map([['codex-model', 'codex-model'], ['sol', 'codex-model']]) };
+  const external: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'codex-model' })]);
   const mapping = { review: { fallback: ['sol'] } };
   await saveAgentMapping(dir, { version: 1, agents: mapping });
   const { rules, agentSources } = deriveFallbackRules({ mapping, agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },

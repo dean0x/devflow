@@ -6,8 +6,7 @@
  *
  * Model cycle: default → Claude aliases → enabled provider choices → default.
  * Each bare external choice has a provider label in modelProviders.
- * Catalog rows offer aliases, or the canonical id if there are no aliases.
- * Cursor offers only qualified ids from the catalog's base pool.
+ * The catalog supplies each selectable family and its exact model line.
  * Effort cycle:            default → low → medium → high → xhigh → max → inherit → default
  * Worker rows (D-WORKER-AGENTS) cycle only what a worker accepts: the model
  * cycle is default and the Claude aliases, the effort cycle has no inherit.
@@ -45,7 +44,7 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
-import { type ExternalModel, type ExternalModelCatalog } from '../../core/model-discovery.js';
+import type { ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
@@ -127,72 +126,16 @@ export interface ReduceResult {
 // Cycle builders (pure)
 // ---------------------------------------------------------------------------
 
-/**
- * The picker names for a single model: all aliases when the model has any,
- * or the canonical id when it has none. This is the single alias-selection
- * site — both `pickerNames` (cycle builder) and `buildPickerNameMap` (id→alias
- * normaliser) call it so the two can never drift.
- *
- * Module-private: callers consume the public wrappers below.
- * Pure function, no I/O.
- */
-function pickerNamesFor(model: ExternalModel): readonly string[] {
-  return model.aliases.length > 0 ? model.aliases : [model.id];
-}
-
-/**
- * Extract the picker name list from a model list.
- *
- * Zero-maintenance rule (Fix 1):
- *   - For each model IN REGISTRY ORDER: contribute ALL of its aliases.
- *   - Contribute the canonical ID if and only if the model has NO aliases.
- *
- * This means:
- *   gpt-6.2-sol   [aliases: ['sol']]   → 'sol'
- *   gpt-6.1-terra [aliases: []]        → 'gpt-6.1-terra'
- *   gpt-x         [aliases: ['a','b']] → 'a', 'b'
- *
- * If a model gains an alias, the picker uses that alias with no code change.
- *
- * NOTE: catalog.selectableNames is NOT used here — it doubles as the --set
- * validation allowlist (includes both aliases and canonical ids). Narrowing
- * it would reject `devflow agents --set code --model gpt-6.2-sol`.
- *
- * Pure function, no I/O.
- */
-export function pickerNames(models: readonly ExternalModel[]): readonly string[] {
-  return models.flatMap(pickerNamesFor);
-}
-
-/**
- * Build a map from every stored identifier (alias or canonical id) to the
- * picker name that represents it in the TUI cycle.
- *
- * Used by buildRow to normalize a stored canonical id to its alias on read,
- * e.g. 'gpt-6.2-sol' → 'sol', so the value stays in-cycle and does not
- * appear as an off-cycle pin. NEVER rewrites the value on disk — only for
- * display.
- *
- * Returns an empty map when the catalog is unknown.
- *
- * Pure function, no I/O.
- */
-export function buildPickerNameMap(
-  catalog: ExternalModelCatalog,
-): ReadonlyMap<string, string> {
-  if (!catalog.known) return new Map<string, string>();
-  const map = new Map<string, string>();
-  for (const model of catalog.models) {
-    const names = pickerNamesFor(model);
-    const [representative] = names;
-    // Canonical id → first picker name (first alias if any, else canonical id)
-    map.set(model.id, representative);
-    // Each picker name → itself (identity, already a picker name)
-    for (const name of names) {
-      map.set(name, name);
+/** Map stored version IDs to picker lines for display only. */
+export function buildPickerNameMap(catalog: ExternalModelCatalog): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  if (!catalog.known) return names;
+  for (const rows of catalog.families.values()) {
+    for (const row of rows.values()) {
+      if (!catalog.bareLines.has(row.resolvedId)) names.set(row.resolvedId, row.modelLine);
     }
   }
-  return map;
+  return names;
 }
 
 /**
@@ -218,7 +161,7 @@ export function buildModelProviderLabels(
 ): ReadonlyMap<string, string> {
   const labels = new Map<string, string>();
   for (const { name, provider } of externalChoices(catalog, enabled)) {
-    // The first provider wins, as in providerOfName.
+    // The catalog proves exact bare-line ownership.
     if (isValidModelName(name) && !labels.has(name)) {
       labels.set(name, ROUTING_PROVIDERS[provider].label);
     }
@@ -236,13 +179,8 @@ function externalChoices(
   const choices: { name: string; provider: RoutingProviderId }[] = [];
   for (const provider of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
     if (!enabled.has(provider)) continue;
-    const policy = ROUTING_PROVIDERS[provider];
-    if (policy.catalog === 'rows') {
-      for (const name of pickerNames(catalog.models.filter(model => model.provider === provider))) {
-        choices.push({ name, provider });
-      }
-    } else if (policy.catalog === 'pool' && catalog.cursorPool !== null) {
-      for (const id of catalog.cursorPool) choices.push({ name: `${policy.qualifier}${id}`, provider });
+    for (const row of catalog.families.get(provider)?.values() ?? []) {
+      choices.push({ name: row.modelLine, provider });
     }
   }
   return choices;

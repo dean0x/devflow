@@ -12,6 +12,7 @@
  * every run imports a fresh module.
  */
 
+import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
@@ -169,11 +170,11 @@ describe('devflow agents (in process, temp HOME)', () => {
       const put = (name: string, data: unknown) => fs.writeFile(path.join(dir, `${name}-test.json`), JSON.stringify({
         data: JSON.stringify(data), timestamp: Date.now(), ttl: MAX_TTL_MS,
       }));
-      await put('external-models-v1', { schemaVersion: 1, kind: 'models', models: [
-        { id: 'gpt-test', provider: 'codex', aliases: [{ name: 'sol' }], routable: true, retired: false },
-        { id: 'kimi-test', provider: 'kimi', aliases: [{ name: 'k-test' }], routable: true, retired: false },
-        { id: 'gemini-test', provider: 'gemini', routable: true, retired: false },
-      ], cursor: { qualifier: 'cursor:', basePool: ['cursor-test'] } });
+            await put('external-models-v2', modelPayload([
+        modelRow('codex', 'sol', { resolvedId: 'gpt-test' }), modelRow('codex', 'gpt-test', { family: null, picker: false }),
+        modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }), modelRow('gemini', 'gemini-test'),
+        modelRow('cursor', 'cursor-test'),
+      ]));
       await put('claude-models-v1', { schemaVersion: 2, kind: 'models', client: 'codex', models: [
         { id: primary, provider: 'claude', registered: true, aliases: ['sonnet'] },
         { id: 'claude-opus-test', provider: 'claude', registered: true, aliases: ['opus'] },
@@ -453,48 +454,42 @@ describe('devflow agents (in process, temp HOME)', () => {
     const savedMapping = '{"version":1,"agents":{"code":{"model":"sonnet"}}}\n';
     const routingFile = (): string => path.join(devflowDir, 'proxy-routing.json');
 
-    async function seedCatalog(pool: string[] | null = ['free-test'], age = 0): Promise<void> {
+    async function seedCatalog(cursor: readonly string[] = ['paid-test', 'free-test'], age = 0): Promise<void> {
       const cacheDir = modelCacheDir(devflowDir);
       await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
-      const data = JSON.stringify({
-        schemaVersion: 1,
-        kind: 'models',
-        models: [
-          { id: 'gpt-test', provider: 'codex', routable: true, retired: false },
-          { id: 'kimi-test', provider: 'kimi', aliases: [{ name: 'k-test' }], routable: true, retired: false },
-          { id: 'gemini-test', provider: 'gemini', routable: true, retired: false },
-        ],
-        ...(pool === null ? {} : { cursor: { qualifier: 'cursor:', basePool: pool } }),
-      });
-      await fs.writeFile(path.join(cacheDir, 'external-models-v1-test.json'), JSON.stringify({
+      const data = JSON.stringify(modelPayload([
+        modelRow('codex', 'gpt-test'), modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }), modelRow('gemini', 'gemini-test'),
+        ...cursor.map(id => modelRow('cursor', id, { bareName: null, modelLine: `cursor:${id}`, billing: id === 'free-test' ? 'included' : 'paid-only' })),
+      ]));
+      await fs.writeFile(path.join(cacheDir, 'external-models-v2-test.json'), JSON.stringify({
         data, timestamp: Date.now() - age, ttl: MAX_TTL_MS,
       }));
     }
 
     it.each([
-      ['outside a fresh pool', ['free-test'], 0, 'paid-test', true],
-      ['inside a fresh pool', ['free-test'], 0, 'free-test', false],
-      ['without a pool', null, 0, 'paid-test', false],
-      ['outside a stale pool', ['free-test'], MAX_TTL_MS + 1, 'paid-test', false],
-    ] as const)('saves a Cursor selection %s with the correct pool mark', async (_label, pool, age, id, marked) => {
-      await seedCatalog(pool === null ? null : [...pool], age);
+      ['with fresh paid billing', ['paid-test'], 0, 'paid-test', true],
+      ['with fresh included billing', ['free-test'], 0, 'free-test', false],
+      ['without a catalog row', [], 0, 'paid-test', false],
+      ['with stale paid billing', ['paid-test'], MAX_TTL_MS + 1, 'paid-test', false],
+    ] as const)('saves a Cursor selection %s with the correct billing mark', async (_label, rows, age, id, marked) => {
+      await seedCatalog(rows, age);
       const routing = '{"providers":{"cursor":{"allowPaidModels":false}}}\n';
       await fs.writeFile(routingFile(), routing);
       const model = `cursor:${id}`;
       const result = await run('--set', 'code', '--model', model);
 
       expect(result.exitCode).toBeUndefined();
-      expect(result.out.split('Outside the cached Cursor base pool.')).toHaveLength(marked ? 2 : 1);
+      expect(result.out.split('This Cursor model can incur charges.')).toHaveLength(marked ? 2 : 1);
       expect(result.out).not.toMatch(/allowPaidModels|--allow-paid|subswitch/i);
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { model } } });
       expect(await fs.readFile(routingFile(), 'utf-8')).toBe(routing);
     });
 
-    it.each(['linked entry', 'excess entries'])('uses no pool mark for a cache with %s', async scenario => {
-      await seedCatalog(['free-test']);
+    it.each(['linked entry', 'excess entries'])('uses no billing mark for a cache with %s', async scenario => {
+      await seedCatalog(['outside']);
       const cache = modelCacheDir(devflowDir);
       if (scenario === 'linked entry') {
-        const entry = path.join(cache, 'external-models-v1-test.json');
+        const entry = path.join(cache, 'external-models-v2-test.json');
         const target = path.join(home, 'saved-catalog.json');
         await fs.rename(entry, target);
         await fs.symlink(target, entry);
@@ -503,7 +498,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       }
       const result = await run('--set', 'code', '--model', 'cursor:outside');
       expect(result.exitCode).toBeUndefined();
-      expect(result.out).not.toContain('Outside the cached Cursor base pool.');
+      expect(result.out).not.toContain('This Cursor model can incur charges.');
     });
 
     it('gives the same dormant save with and without the hidden flag', async () => {
