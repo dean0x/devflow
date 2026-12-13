@@ -86,7 +86,8 @@ devflow/
 │       │   ├── tracker/_contract_offgithub.mds # Conventions contract, read once by Jira and Linear spawns
 │       │   ├── tracker/_common.mds     # Partial: lines the tracker modules share (no output-dir:, never compiled directly)
 │       │   ├── tracker/_steps.mds      # Partial: provider-neutral step text of the tracker operations (no output-dir:, never compiled directly)
-│       │   ├── git/_references.mds     # Cross-cutting documents the Git agent names
+│       │   ├── git/_references.mds     # Documents at the references root
+│       │   ├── git/_setup_task.mds     # Partial: branch setup and its issue-facts call
 │       │   ├── git/_pr.mds             # One file per PR-host operation (provider-independent)
 │       │   ├── git/_ops.mds            # Partial: the contracts of the tracker operations and learn-conventions, written once (no output-dir:, never compiled directly)
 │       │   ├── git/_ops_pr.mds         # Partial: the contracts of the PR-host operations (no output-dir:, never compiled directly)
