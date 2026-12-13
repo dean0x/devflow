@@ -36,9 +36,8 @@ import { loadGolden, resolveAgentSource, resolveVariantOffSource } from '../help
  * never on its own to clear a red assertion: a baseline edited to match what the
  * artifact happens to be today pins nothing.
  */
-// Moves from 10,070 to 9,992: Git routes shared host and setup references directly.
-// The off-GitHub contract adds one load to the remaining tracker routes.
-const GIT_AGENT_BYTES = 8_572
+// Moves from 8,572 to 8,554: the Git description names only Git's work.
+const GIT_AGENT_BYTES = 8_554
 
 describe('golden: git agent source equality', () => {
   it('the resolved git agent is byte-equal to the golden fixture (AC-0.2)', () => {
@@ -106,8 +105,8 @@ describe('golden: git agent source equality', () => {
  * re-derives it from that fixture. It moves only in the fixture-only commit that
  * regenerates the golden. The on and off byte counts are independent.
  */
-// Moves from 8,589 to 8,511: the off agent has the same route and contract changes.
-const GIT_AGENT_COMPLIANCE_OFF_BYTES = 7_426
+// Moves from 7,426 to 7,419 after the compliance-off description cut.
+const GIT_AGENT_COMPLIANCE_OFF_BYTES = 7_419
 
 describe('golden: compliance-off git agent source equality (AC-16)', () => {
   const offText = resolveVariantOffSource('compliance-off', 'agents', 'git')

@@ -1,6 +1,6 @@
 ---
 name: Git
-description: All git/GitHub operations - issues, releases
+description: Manage git branches, PRs and releases
 model: haiku
 effort: medium
 skills:
