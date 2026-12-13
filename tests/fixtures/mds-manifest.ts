@@ -247,6 +247,7 @@ export const MDS_GENERATOR_HOSTS = [
   'research',
   'review',
   'skim',
+  'track',
   'triage',
 ] as const;
 
@@ -301,6 +302,7 @@ export const CURATION_OFF_FILES: readonly string[] = CURATION_VARIANT_HOSTS.map(
  */
 export const COMPLIANCE_VARIANT_HOSTS: readonly string[] = [
   'agents/git',
+  'agents/track',
   'agents/triage',
   'commands/implement',
   'commands/resolve',

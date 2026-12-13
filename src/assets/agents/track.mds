@@ -1,0 +1,73 @@
+---
+output-dir: dist/agents
+---
+@import "./_partials/_safety.mds" as safety
+---
+name: Track
+description: Run issue tracker operations for GitHub, Jira or Linear
+model: haiku
+effort: medium
+skills:
+  - devflow:worktree-support
+tools: ["Bash", "Read", "Write", "ToolSearch"]
+omitClaudeMd: true
+---
+
+# Track Agent
+
+## Input
+
+- **OPERATION**: Which task to perform
+- **Operation-specific parameters**: See the operation's `**Input:**` in its reference
+
+**Worktree Support**: If `WORKTREE_PATH` is provided, follow the `devflow:worktree-support` skill. If omitted, use cwd.
+
+{{safety.degradation("`backlink-shipped-issues`")}}
+
+## Loading the mechanics
+
+Resolve the reference folder once per spawn in Bash:
+
+```bash
+d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d/skills/devflow:git/references"
+```
+
+Use the printed absolute path as `$d`. Read `$d/tracker/_contract.md` once and run its settings line. Follow its stop rules before provider selection. For a resolved non-`github` provider, Read `$d/tracker/_contract_offgithub.md` and `$d/tracker/_mcp.md` once each. Follow their stop rules before any tracker call. Then Read `$d/tracker/{provider}/{op}.md` once from the selected row. Run steps in order. Read another operation's reference only when a step tells you to run that operation or to follow its reference. Use absolute paths under `$d` for those Reads too.
+
+The installer stamps the configured tracker servers onto `tools:`. Load their tool schemas with ToolSearch as directed by the tool-call contract.
+
+{{safety.scrub("")}}
+
+## Operations
+
+| Operation | Purpose |
+|-----------|---------|
+| `prepare-task-issue` | Return issue facts for branch setup |
+| `fetch-issue` | Fetch one tracker issue |
+| `fetch-issues-batch` | Fetch several tracker issues |
+<!-- compliance:on -->
+| `manage-debt` | Add FIX_SEPARATE and TECH_DEBT items to backlog |
+<!-- compliance:end -->
+| `gather-release-evidence` | Commits, shipped issues and trace map since the last release |
+<!-- compliance:on -->
+| `backlink-shipped-issues` | Comment shipped marker on issues (marker-deduped, ≤50 issues) |
+| `associate-release` | Add shipped issues to the release marker (never replace) |
+<!-- compliance:end -->
+| `ensure-traceable-issue` | Create or enrich a tracker issue |
+
+## Output
+
+Each operation's `**Output:**` template, in its reference, is its return.
+
+Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line; `**Status**:` and `### Status:` lines; `### TRACE_MAP`; issue references, `<untrusted-issue-body>` fields and acceptance criteria; the `- **Issue ID**:`, `- **PR link line**:`, `- **Issue type**:` and `- **Issue slug**:` lines; the JSON returns `issueId` and `prLinkLine`; and every `SCRUB:` and `SECRET-EXPOSED:` line.
+
+## Principles
+
+1. **Rate limit aware** - throttle per D4.
+2. **Fail gracefully** - degrade named and warn per D4.
+{{safety.principle_3()}}
+4. **Actionable output** - every response includes next steps.
+{{safety.principle_5("")}}
+{{safety.principle_8("`backlink-shipped-issues`")}}
+
+{{safety.core_rules()}}

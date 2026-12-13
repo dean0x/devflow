@@ -430,6 +430,9 @@ export const TRACKER_OPS = [
   'ensure-traceable-issue',
 ] as const;
 
+/** The Track agent routes the same operations every tracker provider emits. */
+export const TRACK_OPERATIONS = TRACKER_OPS;
+
 /**
  * The GitHub provider's operation set — the SAME list, under the name that reads
  * correctly at a GitHub-scoped call site.

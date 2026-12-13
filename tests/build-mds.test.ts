@@ -2072,7 +2072,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       requiredPhrase: 'no producer-side grammar check',
       // The Note opens on its condition ("under `github`,"). A trailing
       // parenthesis could attach to "decides" instead, so the condition leads.
-      notePhrase: 'Note: under `github`, only the Git agent decides if a bare digit run is a reference',
+      notePhrase: 'Note: under `github`, only the Track agent decides if a bare digit run is a reference',
       minBytes: 600,
       holdsNote: body => body.includes('\nNote:'),
       noteForm: 'a "Note:" paragraph of its own',
@@ -2090,10 +2090,10 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
     {
       name: 'issue_capture_note',
       // The containment half of the capture contract: the issue body stays data,
-      // and the two pasted values are shape-checked again at the paste site. The
+      // and the PR link line is shape-checked again at the paste site. The
       // contract calls this define, and a host that lists its own capture values
       // calls it directly, so the rule has one source for both forms.
-      requiredPhrase: 'shape-checked again by whoever pastes them',
+      requiredPhrase: 'shape-checked again by whoever pastes it',
       minBytes: 300,
       holdsNote: body => body.startsWith('Note:'),
       noteForm: 'the "Note:" paragraph as its whole body',
@@ -2263,9 +2263,9 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       'a producer literal renamed in the shared contract table must reach the host guard, so the host and the seam test fail together',
     ).toEqual([`implement.md: capture list missing — "${captureBulletPhrases(renamedRows).issueId}" not found`]);
     expect(
-      collectTrackerAdoptionViolations('implement', without(implement, 'shape-checked again by whoever pastes them', 'x')),
+      collectTrackerAdoptionViolations('implement', without(implement, 'shape-checked again by whoever pastes it', 'x')),
       'a note-only host that loses the note must be reported',
-    ).toEqual(['implement.md: issue_capture_note() body missing — "shape-checked again by whoever pastes them" not found']);
+    ).toEqual(['implement.md: issue_capture_note() body missing — "shape-checked again by whoever pastes it" not found']);
     expect(
       collectTrackerAdoptionViolations('implement', `${implement}\n${CONTRACT_ONLY_PHRASE}`),
       'a note-only host that grows the full contract back must be reported, so the roster stays true',
@@ -2274,7 +2274,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
     // The github condition leads the grammar Note. The superseded wording trailed it
     // as a parenthesis, which could attach to "decides" instead.
     const grammarNote = TRACKER_DEFINES.find(d => d.name === 'issue_ref_grammar')!.notePhrase!;
-    const trailingCondition = 'Note: only the Git agent decides if a bare digit run is a reference (only under `github`)';
+    const trailingCondition = 'Note: only the Track agent decides if a bare digit run is a reference (only under `github`)';
     const reportedNote = `plan.md: issue_ref_grammar() note missing — "${grammarNote}" not found`;
     expect(plan, 'the seed deletes the real Note sentence').toContain(grammarNote);
     expect(
@@ -2282,7 +2282,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       'a Note whose github condition trails as a parenthesis must be reported',
     ).toEqual([reportedNote]);
     expect(
-      collectTrackerAdoptionViolations('plan', without(plan, grammarNote, 'Note: only the Git agent decides if a bare digit run is a reference')),
+      collectTrackerAdoptionViolations('plan', without(plan, grammarNote, 'Note: only the Track agent decides if a bare digit run is a reference')),
       'a Note that lost its github condition must be reported',
     ).toEqual([reportedNote]);
   });

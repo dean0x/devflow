@@ -108,11 +108,11 @@
     },
     {
       "id": "issue-capture-contract-size",
-      "floor": 6,
-      "pattern": "toBe(6)",
+      "floor": 5,
+      "pattern": "toBe(5)",
       "occurrences": 1,
       "sourceFile": "tests/seams/command-agent-input.test.ts",
-      "description": "KEYS in issue_capture_contract() checked by the seam test's producer direction. Six: the three original keys plus ISSUE_ID, ISSUE_PR_LINK and ISSUE_BRANCH_TOKEN, whose producers are the `### Handoff Values` block setup-task and fetch-issue emit. ISSUE_URL has no producer in git.md and is deliberately out. The direction is checked PER PRODUCER OP rather than over a concatenation, so it ranges over more (key, op) pairs than there are keys; the key count is what this floor pins."
+      "description": "6 to 5: Track no longer returns a branch token. The seam checks exact key-set parity and checks each key against each operation that emits it."
     },
     {
       "id": "manage-debt-archive-cap",

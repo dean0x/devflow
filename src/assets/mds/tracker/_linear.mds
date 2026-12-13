@@ -7,7 +7,7 @@ output-dir: dist/skills/git/references
 @import "../git/_ops.mds" as ops
 @import "../git/_ops_steps.mds" as opsteps
 
-Linear tracker mechanics for the `devflow:git` skill.
+Linear tracker mechanics for Track.
 
 One section per tracker operation. The build emits each section as its own file
 under `tracker/linear/` inside the skill's `references/` directory; the op roster

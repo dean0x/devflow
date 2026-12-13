@@ -6,7 +6,7 @@ output-dir: dist/skills/git/references
 @import "../git/_ops.mds" as ops
 @import "../git/_ops_steps.mds" as opsteps
 
-GitHub tracker mechanics for the `devflow:git` skill.
+GitHub tracker mechanics for Track.
 
 One section per tracker operation. The build emits each section as its own file
 under `tracker/github/` inside the skill's `references/` directory; the op roster
@@ -152,7 +152,7 @@ Load when the resolved tracker provider is `github` and the operation is `manage
 ### Process
 
 1. Find or create "Tech Debt Backlog" issue with `tech-debt` label
-2. Check issue body size; archive if > 60000 chars (per devflow:git)
+2. Check issue body size; archive if > 60000 chars, as in the fence below.
 {{opsteps.manage_debt_step_3()}}
 4. Deduplicate against existing items using semantic matching
 5. Remove items that have been fixed (verify in codebase)

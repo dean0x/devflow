@@ -748,14 +748,14 @@ describe('third direction: every issue_capture_contract() value has a producer i
     // The other half of the scoping decision: asserting that fetch-issues-batch
     // omits the block is what stops someone "fixing" the per-op check by pasting
     // a single-issue Handoff block into a many-issue Output template, where no
-    // one PR link line or branch token has a well-defined value.
+    // one PR link line or issue ID has a well-defined value.
     const gitContent = contractText()
     const start = gitContent.indexOf('## Operation: fetch-issues-batch')
     expect(start, 'fetch-issues-batch section must exist').toBeGreaterThan(-1)
     const next = gitContent.indexOf('\n## Operation: ', start + 1)
     const batch = next === -1 ? gitContent.slice(start) : gitContent.slice(start, next)
 
-    const HANDOFF_KEYS = ['ISSUE_ID', 'ISSUE_PR_LINK', 'ISSUE_BRANCH_TOKEN']
+    const HANDOFF_KEYS = ['ISSUE_ID', 'ISSUE_PR_LINK']
     for (const { label, producerPattern, producerOps } of ISSUE_CAPTURE_CONTRACT) {
       if (!HANDOFF_KEYS.includes(label)) continue
       expect(
@@ -769,23 +769,23 @@ describe('third direction: every issue_capture_contract() value has a producer i
     }
 
     // …and the command layer states the same scope, so a batch flow knows the
-    // three are `(none)` rather than silently capturing nothing.
+    // two are `(none)` rather than silently capturing nothing.
     const planCmd = readFileSync(path.join(DIST_COMMANDS_DIR, 'plan.md'), 'utf-8')
     expect(
       planCmd,
       'issue_capture_contract() must scope the Handoff Values to the single-issue operations',
-    ).toContain('is emitted by the **single-issue** operations only, `setup-task` and `fetch-issue`')
+    ).toContain('is emitted by the **single-issue** operations only, `prepare-task-issue` and `fetch-issue`')
   })
 
-  it('known-bad probe: a git.md with no `### Handoff Values` block reports all six pairs', () => {
+  it('known-bad probe: a git.md with no `### Handoff Values` block reports all four pairs', () => {
     // The shape this direction exists to catch: a contract key whose producer line
-    // nobody emits. Seeded by stripping the three Handoff Values lines out of a COPY
+    // nobody emits. Seeded by stripping the two Handoff Values lines out of a COPY
     // of the live body and driving the REAL collector over it, so a collector that
     // stopped reporting takes this red too — and so the probe tracks the
     // live text rather than a snapshot that can only go stale.
     const gitContent = contractText()
     expect(gitContent.length, 'the operation-reference corpus must be non-empty (non-vacuity)').toBeGreaterThan(1000)
-    const handoffPatterns = ['- **Issue ID**:', '- **PR link line**:', '- **Branch token**:']
+    const handoffPatterns = ['- **Issue ID**:', '- **PR link line**:']
     const stripped = gitContent
       .split('\n')
       .filter(line => !handoffPatterns.some(pattern => line.includes(pattern)))
@@ -793,28 +793,26 @@ describe('third direction: every issue_capture_contract() value has a producer i
     expect(stripped, 'the strip must actually remove something').not.toBe(gitContent)
 
     const missing = collectMissingProducers(stripped)
-    // Per-op now, so the three appear once per named producer op — six pairs, not
+    // Per-op now, so the two appear once per named producer op — four pairs, not
     // three labels. The pair spelling is the point: it names WHICH operation was
     // missing the block, which the concatenated form could not say.
     expect(
       missing.sort(),
-      'exactly the three Handoff Values, in each of the two single-issue ops, must be reported ' +
+      'exactly the two Handoff Values, in each of the two single-issue ops, must be reported ' +
       'once their lines are gone — the other three contract entries have producers elsewhere in ' +
       'the section, so a probe that reported every pair would prove nothing',
     ).toEqual([
-      'ISSUE_BRANCH_TOKEN → fetch-issue: pattern "- **Branch token**:" not found in the fetch-issue reference Output',
-      'ISSUE_BRANCH_TOKEN → setup-task: pattern "- **Branch token**:" not found in the setup-task reference Output',
       'ISSUE_ID → fetch-issue: pattern "- **Issue ID**:" not found in the fetch-issue reference Output',
-      'ISSUE_ID → setup-task: pattern "- **Issue ID**:" not found in the setup-task reference Output',
+      'ISSUE_ID → prepare-task-issue: pattern "- **Issue ID**:" not found in the prepare-task-issue reference Output',
       'ISSUE_PR_LINK → fetch-issue: pattern "- **PR link line**:" not found in the fetch-issue reference Output',
-      'ISSUE_PR_LINK → setup-task: pattern "- **PR link line**:" not found in the setup-task reference Output',
+      'ISSUE_PR_LINK → prepare-task-issue: pattern "- **PR link line**:" not found in the prepare-task-issue reference Output',
     ])
   })
 
   it('known-bad probe: removing ONE op\'s producer line is reported for that op alone', () => {
     // The defect the concatenated form could not see. Strip the PR-link line from
     // fetch-issue only, in a COPY of the live corpus, and the collector must name
-    // that op — while setup-task, which still emits it, stays silent. Under the
+    // that op — while prepare-task-issue, which still emits it, stays silent. Under the
     // old join this seed was invisible: setup-task's copy satisfied the search.
     const gitContent = contractText()
     const start = gitContent.indexOf('## Operation: fetch-issue\n')
@@ -835,8 +833,8 @@ describe('third direction: every issue_capture_contract() value has a producer i
     ])
   })
 
-  it('issue_capture_contract has 6 values (non-vacuous floor)', () => {
-    expect(ISSUE_CAPTURE_CONTRACT.length).toBe(6)
+  it('issue_capture_contract has 5 values (non-vacuous floor)', () => {
+    expect(ISSUE_CAPTURE_CONTRACT.length).toBe(5)
     // The per-op form multiplies the checks; the floor above counts KEYS, so this
     // records that the pair count it now ranges over is larger, never smaller.
     const pairs = ISSUE_CAPTURE_CONTRACT.reduce((n, e) => n + e.producerOps.length, 0)
@@ -850,19 +848,19 @@ describe('third direction: every issue_capture_contract() value has a producer i
     }
   })
 
-  it('the compiled _tracker.mds define names exactly these six keys', () => {
+  it('the compiled _tracker.mds define names the same key set', () => {
     // Two-sided: this file's table is the checker's view of the contract; the
     // compiled define is what the commands actually instruct. A key added to one
     // and not the other is the drift the seam exists to catch.
     const planCmd = readFileSync(path.join(DIST_COMMANDS_DIR, 'plan.md'), 'utf-8')
-    const start = planCmd.indexOf("**Capture from the Git agent's Output block, as written:**")
+    const start = planCmd.indexOf("**Capture from the Track agent's Output block, as written:**")
     expect(start, 'the compiled issue_capture_contract() body must be present in plan.md').toBeGreaterThan(-1)
     const body = planCmd.slice(start, planCmd.indexOf('\n\n', start))
 
     for (const label of ISSUE_CAPTURE_LABELS) {
       expect(body, `issue_capture_contract() must name ${label}`).toContain(`\`${label}\``)
     }
-    // Reverse direction: no seventh backticked ISSUE_*/ACCEPTANCE_* identifier in
+    // Reverse direction: no additional backticked ISSUE_*/ACCEPTANCE_* identifier in
     // the define that this table does not know about.
     const named = [...body.matchAll(/`((?:ISSUE|ACCEPTANCE)_[A-Z_]+)`/g)].map(m => m[1])
     expect(
