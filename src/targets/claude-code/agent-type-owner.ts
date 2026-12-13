@@ -1,5 +1,5 @@
 /**
- * Who else defines an agent type: the install check for Explore, Plan and Setup.
+ * Who else defines an agent type: the install check for Explore, Plan, Setup and Track.
  *
  * `parseAgentType` reads the name. `findForeignAgentOwner` scans for the name.
  * The install guard skips a copy when the user owns the type. Nothing here throws.
@@ -34,6 +34,7 @@
 import { promises as fs, constants as fsConstants, type Dirent } from 'fs';
 import type { FileHandle } from 'fs/promises';
 import * as path from 'path';
+import { TRACK_AGENT_NAME } from '../../core/tracker.js';
 
 /**
  * Registry agents that deliberately take over a built-in agent type, mapped to the
@@ -45,7 +46,10 @@ export const BUILTIN_OVERRIDE_AGENTS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Registry agents with a user-owned-name guard that do not replace a built-in type. */
-const USER_NAME_GUARDED_AGENTS: ReadonlyMap<string, string> = new Map([['setup', 'Setup']]);
+const USER_NAME_GUARDED_AGENTS: ReadonlyMap<string, string> = new Map([
+  ['setup', 'Setup'],
+  [TRACK_AGENT_NAME, 'Track'],
+]);
 
 /**
  * Skip the devflow copy if a user agent declares the same type. The caller checks
@@ -76,6 +80,10 @@ export async function skipsForUserOwnedType(
     await fs.rm(path.join(agentsTarget, `${agentName}.md`), { force: true });
   } catch (err) {
     warn(`Could not remove devflow's earlier ${agentType} agent — ${String(err)}`);
+  }
+  if (agentName === TRACK_AGENT_NAME) {
+    warn(`Skipped devflow's Track agent: ${scan.value} already defines Track. Commands still spawn Track by name, so your agent receives the tracker operations.`);
+    return true;
   }
   warn(
     `Skipped devflow's ${agentType} agent: ${scan.value} already defines ${agentType}, and Claude Code keys agents by name. ` +
