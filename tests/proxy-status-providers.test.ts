@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createConnection, createServer } from 'net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { providerSetupLines, type RoutingProviderId } from '../src/core/routing-providers.js';
 import { makeManifest } from './helpers.js';
 
 vi.mock('net', async (importOriginal) => {
@@ -63,10 +63,6 @@ async function statusInfo(providers: Record<string, unknown> | null): Promise<st
   return vi.mocked(p.log.info).mock.calls.map(([message]) => String(message));
 }
 
-function hint(enabled: readonly RoutingProviderId[]): string {
-  return providerSetupLines(new Set(enabled)).join('\n');
-}
-
 it('warns when the listener accepts a connection but sends no health reply', async () => {
   const net = await vi.importActual<typeof import('node:net')>('net');
   const healthRead = vi.fn();
@@ -103,10 +99,10 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     seedFile('.devflow/proxy.json', JSON.stringify({ enabled: true, port: 49200 }));
     seedFile('.devflow/proxy-providers.json', JSON.stringify({ version: 1, providers: { kimi: 'off', gemini: 'on' } }));
     const output = (await statusInfo({ kimi: {}, cursor: {} })).join('\n');
-    expect(output).toContain('Kimi: routing off, mode off (stored)');
-    expect(output).toContain('Gemini: routing off, mode on (stored)');
-    expect(output).toContain('Cursor: routing on, mode auto (default)');
-    expect(output).toContain('Codex: routing on, mode auto (default)');
+    expect(output).toContain('Kimi: routing off, mode off (stored), provisioned yes, authorized no');
+    expect(output).toContain('Gemini: routing off, mode on (stored), provisioned no, authorized no');
+    expect(output).toContain('Cursor: routing off, mode auto (default), provisioned yes, authorized no');
+    expect(output).toContain('Codex: routing off, mode auto (default), provisioned not required, authorized no');
     expect(output).toContain('devflow proxy --provider kimi --on');
   });
 
@@ -151,33 +147,72 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     seedFile('.devflow/proxy-provider-state.json', state);
     const file = join(home, '.devflow', 'proxy-provider-state.json');
     const output = (await statusInfo(null)).join('\n');
-    expect(output).toMatch(/Codex: routing on, mode auto \(default\), signed out .*stale/);
-    expect(output).toContain('Gemini: routing off, mode auto (default), sign-in status unavailable');
+    expect(output).toMatch(/Codex: routing off, mode auto \(default\), provisioned not required, authorized no, signed out \(\d+s ago\)/);
+    expect(output).toContain('Gemini: routing off, mode auto (default), provisioned no, authorized no, sign-in status unavailable');
     expect(output).toContain('Provider check: pending');
     expect(readFileSync(file, 'utf8')).toBe(state);
   });
 
-  it('names every opt-in provider and the steps when only Codex is on', async () => {
-    const info = await statusInfo({ codex: {} });
-
-    expect(info).toContain(hint(['codex']));
-    expect(info.join('\n')).not.toMatch(/proxy-routing\.json|proxy --disable, then|allowPaidModels/);
-    expect(process.exitCode).toBe(0);
+  it.each([{ codex: {} }, null])('does not suggest provider on without stored off', async blocks => {
+    const text = (await statusInfo(blocks)).join('\n');
+    expect(text).toContain('Gemini: sign-in status unavailable.');
+    expect(text).toContain('Cursor: sign-in status unavailable.');
+    expect(text).not.toContain('--on');
   });
 
-  it('names the same providers when the routing config does not exist', async () => {
-    const info = await statusInfo(null);
-
-    expect(info).toContain(hint(['codex']));
+  it('shows the sign-in command with unknown or signed-out rows', async () => {
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+      providers: [
+        { id: 'kimi', state: 'unknown', expiresAt: null, renewable: false, active: true },
+        { id: 'cursor', state: 'signed_out', expiresAt: null, renewable: false, active: false },
+      ] }));
+    const text = (await statusInfo({ kimi: {} })).join('\n');
+    expect(text).toContain('Kimi: sign-in status unknown. Devflow shows Kimi models after a check confirms sign-in: kimi login.');
+    expect(text).toContain('Cursor: To sign in, run agent login.');
+    expect(text).not.toContain('--on');
   });
 
-  it('names only the providers that are still off', async () => {
-    const info = await statusInfo({ codex: {}, kimi: {} });
+  it('prints the fallback warning after provider setup lines', async () => {
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, resultAt: Date.now(),
+      checkStatus: 'ok', pendingSince: null, ruleChangesSkipped: true,
+      providers: [{ id: 'cursor', state: 'not_checked', active: false, expiresAt: null, renewable: false }] }));
+    const info = vi.mocked(p.log.info).mockImplementation(() => {});
+    const warn = vi.mocked(p.log.warn).mockImplementation(() => {});
 
-    expect(info).toContain(hint(['codex', 'kimi']));
-    expect(info.join('\n')).toContain('Gemini turns on at the next routing check');
-    expect(info.join('\n')).toContain('Cursor turns on at the next routing check');
-    expect(info.join('\n')).not.toContain('Kimi turns on at the next routing check');
+    await statusInfo(null);
+
+    const setup = info.mock.calls.findIndex(([line]) => String(line).includes('Cursor: sign-in status unavailable.'));
+    const warning = warn.mock.calls.findIndex(([line]) => String(line) ===
+      'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.');
+    expect(setup).toBeGreaterThanOrEqual(0);
+    expect(warning).toBeGreaterThanOrEqual(0);
+    expect(info.mock.invocationCallOrder[setup]).toBeLessThan(warn.mock.invocationCallOrder[warning] ?? -1);
+  });
+
+  it('excludes a signed-out catalog model and fallback despite a different provider label', async () => {
+    const models = await import('../src/core/model-discovery.js');
+    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue({
+      known: true, source: 'cache', cursorPool: null,
+      models: [{ id: 'kimi-model', provider: 'kimi', aliases: [] }, { id: 'gemini-model', provider: 'gemini', aliases: [] }],
+      aliasToId: new Map([['kimi-model', 'kimi-model'], ['gemini-model', 'gemini-model']]),
+      selectableNames: ['kimi-model', 'gemini-model'],
+    });
+    seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
+      explore: { model: 'kimi-model' }, review: { provider: 'kimi', model: 'gemini-model', fallback: ['gemini-model'] },
+    } }));
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true,
+      resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, providers: [
+        { id: 'kimi', state: 'signed_in', active: true, expiresAt: null, renewable: false },
+        { id: 'gemini', state: 'signed_out', active: true, expiresAt: null, renewable: false },
+      ] }));
+
+    try {
+      const output = stripVTControlCharacters((await statusInfo({ kimi: {}, gemini: {} })).join('\n'));
+      expect(output).toContain('External-mapped agents: 1');
+      expect(output).toContain('Kimi: routing on, mode auto (default), provisioned yes, authorized yes, signed in');
+      expect(output).toContain('Gemini: routing off, mode auto (default), provisioned yes, authorized no, signed out');
+      expect(output).not.toContain('Fallbacks:');
+    } finally { catalog.mockRestore(); }
   });
 
   it('prints no provider hint when every opt-in provider is on', async () => {

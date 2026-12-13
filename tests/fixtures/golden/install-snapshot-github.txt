@@ -320,6 +320,7 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/model-discovery.js
 - .devflow/scripts/core/observations.js
 - .devflow/scripts/core/paths.js
+- .devflow/scripts/core/private-folder.js
 - .devflow/scripts/core/project-paths.js
 - .devflow/scripts/core/provider-sign-in.js
 - .devflow/scripts/core/provider-state-file.js

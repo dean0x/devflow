@@ -1,11 +1,20 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import * as identity from '../src/core/relay-identity.js';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
+import { OVERRIDE_FILE, readOverride } from '../src/core/proxy-providers-override.js';
+import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { buildModelCycle } from '../src/cli/agents-view/state.js';
+import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
+import { deriveFallbackRules } from '../src/core/fallback-rules.js';
+import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
+import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
 import { parseDoctorJson } from '../src/core/doctor-json.js';
 import {
   buildAuthFallbacks, buildNoticeItems, buildProviderView, decideAdd, decideDelivery, decideMode, decideOutputs,
-  normalizeEvidence, readProviderView, renderNotice, type Evidence, type ProviderContext,
+  normalizeEvidence, readProviderView, renderNotice, type Evidence, type ProviderContext, type ProviderView,
 } from '../src/core/provider-fallback.js';
 import { PROVIDER_STATE_MAX_AGE_MS, type ProviderStateRead } from '../src/core/provider-state-file.js';
 import { FALLBACK_RANK, type RoutingProviderId } from '../src/core/routing-providers.js';
@@ -64,9 +73,10 @@ it.each([
   ['X3', 'kimi', false, 'unknown', ok, null],
   ['X4', 'kimi', false, 'on', { kind: 'norun' }, null],
   ['X5', 'kimi', false, 'on', { kind: 'unknown', validRow: false }, null],
-  ['X6', 'gemini', false, 'on', { kind: 'not_checked', validRow: true }, 'gemini'],
-  ['X6', 'kimi', false, 'on', unknown, 'kimi'],
-  ['X7', 'cursor', false, 'auto', ok, 'cursor'],
+  ['X6', 'gemini', false, 'on', { kind: 'not_checked', validRow: true }, null],
+  ['X6', 'kimi', false, 'on', unknown, null],
+  ['X7 fresh auto', 'cursor', false, 'auto', ok, 'cursor'],
+  ['X7 fresh on', 'cursor', false, 'on', ok, 'cursor'],
   ['X8', 'cursor', false, 'auto', problem, null],
   ['X9', 'kimi', false, 'on', { kind: 'nodata' }, null],
 ] as const)('applies add rule %s', (_row, id, block, mode, evidence, expected) => {
@@ -85,28 +95,28 @@ it.each([
   ['O2', 'never', false, ok, false, 'n/a', 'hidden'],
   ['O3', 'unknown', false, ok, false, 'default', 'hidden'],
   ['O4', 'unknown', true, problem, false, 'keep', 'unknown'],
-  ['O5', 'on', true, problem, false, 'default', 'problem'],
+  ['O5', 'on', true, problem, false, 'keep', 'problem'],
   ['O6', 'auto', true, ok, true, 'external', 'name'],
-  ['O7', 'auto', true, unknown, true, 'keep', 'unknown'],
-  ['O8', 'auto', true, { kind: 'nodata', segment: 'stale' }, true, 'n/a', 'stale'],
-  ['O8', 'auto', true, { kind: 'nodata', segment: 'checking' }, true, 'n/a', 'checking'],
-  ['O8', 'auto', true, { kind: 'nodata', segment: 'hidden' }, true, 'n/a', 'hidden'],
+  ['O7', 'auto', true, unknown, false, 'keep', 'unknown'],
+  ['O8', 'auto', true, { kind: 'nodata', segment: 'stale' }, false, 'keep', 'stale'],
+  ['O8', 'auto', true, { kind: 'nodata', segment: 'checking' }, false, 'keep', 'checking'],
+  ['O8', 'auto', true, { kind: 'nodata', segment: 'hidden' }, false, 'keep', 'hidden'],
 ] as const)('applies output rule %s', (_row, mode, active, evidence, usable, gate, segment) => {
-  expect(decideOutputs(mode, active, evidence)).toMatchObject({ usable, gate, segment });
+  expect(decideOutputs(mode, active, evidence, true)).toMatchObject({ usable, gate, segment });
 });
 
 it.each([
   ['off and unknown', 'kimi', { kind: 'valid', map: { kimi: 'off' } }, unknown, false, 'default', null],
-  ['Codex and unknown', 'codex', absent, unknown, true, 'keep', null],
+  ['Codex and unknown', 'codex', absent, unknown, false, 'keep', null],
   ['unreadable and problem', 'kimi', { kind: 'unreadable', reason: 'mode' }, problem, false, 'keep', null],
-  ['auto and unknown', 'kimi', absent, unknown, true, 'keep', null],
-  ['Gemini and not_checked', 'gemini', { kind: 'valid', map: { gemini: 'on' } }, { kind: 'not_checked', validRow: true }, false, 'default', 'gemini'],
+  ['auto and unknown', 'kimi', absent, unknown, false, 'keep', null],
+  ['Gemini and not_checked', 'gemini', { kind: 'valid', map: { gemini: 'on' } }, { kind: 'not_checked', validRow: true }, false, 'default', null],
   ['on and missing', 'kimi', { kind: 'valid', map: { kimi: 'on' } }, { kind: 'unknown', validRow: false }, false, 'default', null],
 ] as const)('resolves %s in order', (_case, id, override, evidence, usable, gate, add) => {
   const block = id === 'kimi' && _case !== 'on and missing';
   const mode = decideMode(id, override).mode;
   expect(decideAdd(id, block, mode, evidence)).toBe(add);
-  expect(decideOutputs(mode, block || id === 'codex', evidence)).toMatchObject({ usable, gate });
+  expect(decideOutputs(mode, block || id === 'codex', evidence, true)).toMatchObject({ usable, gate });
 });
 
 it.each([
@@ -137,7 +147,7 @@ it('stops when disabled and marks an invalid refresh pending before any agent ef
     phase: 'disabled', delivery: { kind: 'none' }, providers: { kimi: { usable: false, gate: 'default' } },
   });
   expect(buildProviderView(true, override, empty, context, now)).toMatchObject({
-    phase: 'pending', delivery: { kind: 'none' }, providers: { kimi: { gate: 'n/a' } },
+    phase: 'pending', delivery: { kind: 'none' }, providers: { kimi: { gate: 'default' } },
   });
   expect(buildProviderView(true, override, empty, reader(cached(0)), now).providers.kimi).toMatchObject({ usable: false, gate: 'default' });
   expect(buildProviderView(true, { kind: 'valid', map: { kimi: 'off' } }, committed, { ...context, kind: 'explicit' }, now))
@@ -146,18 +156,178 @@ it('stops when disabled and marks an invalid refresh pending before any agent ef
 
 it('keeps picker usability separate from restoration after sign-out', () => {
   const view = (snapshot: ProviderStateRead) => buildProviderView(true, absent, committed, reader(snapshot), now).providers.kimi;
-  expect(view(cached(now, signedOut))).toMatchObject({ usable: false, restoreExternal: false });
-  expect(view(cached(0, signedOut))).toMatchObject({ usable: true, restoreExternal: false });
-  expect(view(absent)).toMatchObject({ usable: true, restoreExternal: false });
-  expect(view(cached(now, notChecked))).toMatchObject({ usable: true, restoreExternal: false });
-  expect(view(cached())).toMatchObject({ usable: true, restoreExternal: true });
+  expect(view(cached(now, signedOut))).toMatchObject({ usable: false, gate: 'keep' });
+  expect(view(cached(0, signedOut))).toMatchObject({ usable: false, gate: 'keep' });
+  expect(view(absent)).toMatchObject({ usable: false, gate: 'keep' });
+  expect(view(cached(now, notChecked))).toMatchObject({ usable: false, gate: 'keep' });
+  expect(view(cached())).toMatchObject({ usable: false, gate: 'keep' });
+});
+
+it.each([
+  ['0.14.0', true, 'identity'], ['0.15.0', true, 'capable'], ['0.16.0', true, 'capable'],
+  ['0.15.0', false, 'unreadable'], ['0.13.9', true, 'old'],
+] as const)('classifies %s with proof %s against a fixture pin', (version, proven, verdict) => {
+  expect(identity.classifyRelayVersion(version, proven, '0.15.0')).toBe(verdict);
+});
+
+it.each(['ok', 'pending'] as const)('classifies expiry in a fresh %s snapshot', checkStatus => {
+  const fresh = { ...cached().value, relayCapable: true } as const;
+  const snapshot = (expiresAt: string | null): ProviderStateRead => ({ kind: 'valid', value: {
+    ...fresh, ...(checkStatus === 'ok' ? { checkStatus, pendingSince: null } as const : { checkStatus, pendingSince: now } as const),
+    providers: [{ id: 'kimi', active: true, ...signedIn, expiresAt }],
+  } });
+  const view = (expiresAt: string | null) => buildProviderView(true, absent, committed, reader(snapshot(expiresAt)), now);
+  expect(view(null).authorized).toEqual(new Set(['kimi']));
+  const expired = view(new Date(now).toISOString());
+  expect(expired.authorized.size).toBe(0);
+  expect(expired.providers.kimi).toMatchObject({ gate: 'keep', evidence: { kind: 'problem', state: 'expired' } });
+});
+
+it('shows checking and grants no authority for a pending snapshot with no rows', () => {
+  const context = reader({ kind: 'valid', value: {
+    ...cached().value, checkStatus: 'pending', pendingSince: now, providers: [], relayCapable: true,
+  } });
+  const view = buildProviderView(true, absent, committed, context, now);
+  expect(view.providers.kimi).toMatchObject({
+    active: true, evidence: { kind: 'nodata', segment: 'checking' }, segment: 'checking', gate: 'keep', usable: false,
+  });
+  expect(view.authorized).toEqual(new Set());
+});
+
+it.each(['auto', 'on'] as const)('gives active Kimi no authority with not_checked evidence in %s mode', mode => {
+  const override = mode === 'auto' ? absent : { kind: 'valid', map: { kimi: mode } } as const;
+  const context = reader({ kind: 'valid', value: { ...cached(now, notChecked).value, relayCapable: true } });
+
+  const view = buildProviderView(true, override, committed, context, now);
+
+  expect(view.providers.kimi).toMatchObject({
+    active: true, mode, evidence: { kind: 'not_checked', validRow: true }, gate: 'keep', usable: false,
+  });
+  expect(view.usable.has('kimi')).toBe(false);
+  expect(view.authorized.has('kimi')).toBe(false);
+});
+
+it('withdraws authority when pending rows age past the limit', () => {
+  const resultAt = now - PROVIDER_STATE_MAX_AGE_MS - 1;
+  const snapshot = reader({ kind: 'valid', value: {
+    ...cached(resultAt).value, checkStatus: 'pending', pendingSince: now, relayCapable: true,
+  } });
+  const view = (at: number) => buildProviderView(true, absent, committed, snapshot, at);
+  expect(view(resultAt + 1).authorized).toEqual(committed);
+  expect(view(now).authorized.size).toBe(0);
+  expect(view(now).providers.kimi).toMatchObject({ evidence: { kind: 'nodata', segment: 'stale' }, gate: 'keep' });
+});
+
+it('grants no authority from a malformed state file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'provider-invalid-state-'));
+  try {
+    writeFileSync(join(dir, 'proxy-provider-state.json'), '{"relayCapable":true,', { mode: 0o600 });
+    const snapshot = readProviderState(dir, now);
+    expect(snapshot.kind).toBe('invalid');
+    const view = buildProviderView(true, absent, committed, reader(snapshot), now);
+    expect(view.authorized.size).toBe(0);
+    expect(view.providers.kimi).toMatchObject({ evidence: { kind: 'nodata', segment: 'hidden' }, gate: 'keep' });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const kimiCatalog: ExternalModelCatalog = {
+  known: true, source: 'cache', cursorPool: null, models: [{ id: 'kimi-test', provider: 'kimi', aliases: [] }],
+  aliasToId: new Map([['kimi-test', 'kimi-test']]), selectableNames: ['kimi-test'],
+};
+
+const port = 49152;
+const installedReview = '---\nname: Review\nmodel: sonnet\n---\nReview.\n';
+
+function probeRelay(tcp: 'connected' | 'absent') {
+  return identity.verifyRelayIdentity(port, {
+    probeTcp: async () => tcp,
+    httpGet: async () => ({ ok: true, value: JSON.stringify({
+      name: 'subswitch', version: '0.15.0', pid: 42, nonce: 'a'.repeat(32),
+    }) }),
+  });
+}
+
+function seedKimiAgent(dir: string) {
+  const file = join(dir, 'review.md');
+  writeFileSync(file, installedReview);
+  writeFileSync(join(dir, 'proxy.json'), JSON.stringify({ version: 1, enabled: true, port }));
+  writeFileSync(join(dir, 'proxy-routing.json'), '{"providers":{"kimi":{}}}');
+  writeFileSync(join(dir, 'agent-models.json'), '{"version":1,"agents":{"review":{"model":"kimi-test"}}}');
+  const apply = (view?: ProviderView) => withProxyUpdateLock(dir, { wait: 'none' }, handle => reapplyAgentMappingLocked(handle, {
+    devflowDir: dir, installDir: dir, proxyEnabled: true, catalog: kimiCatalog, view,
+    includeAgent: name => name === 'review', shippedDefaults: { review: { model: 'sonnet' } },
+  }));
+  return { file, apply };
+}
+
+it.each(['auto', 'on'] as const)('hides families, prevents promotion, and rejects a new fallback with unknown evidence in %s mode', async mode => {
+  const proof = await probeRelay('connected');
+  vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue(proof);
+  const relay = identity.classifyLiveRelay(proof, '/installed', '/installed');
+  const rules = (authorized: ReadonlySet<RoutingProviderId>) => deriveFallbackRules({
+    authorized, proposedBlocks: committed, providerModes: { kimi: mode }, externalCatalog: kimiCatalog,
+    claudeCatalog: { known: true, ids: new Set(['claude-sonnet-test']), aliasToId: new Map([['sonnet', 'claude-sonnet-test']]) },
+    agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },
+    mapping: { review: { fallback: ['kimi-test'] } }, installedSources: new Set(),
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'provider-unknown-'));
+  try {
+    const { file, apply } = seedKimiAgent(dir);
+    if (mode === 'on') writeFileSync(join(dir, OVERRIDE_FILE), '{"version":1,"providers":{"kimi":"on"}}', { mode: 0o600 });
+    const override = readOverride(dir);
+    const view = (state: 'unknown' | 'signed_in') => buildProviderView(true, override, committed,
+      { ...run([{ id: 'kimi', ...signedIn, state }]), relay }, now);
+
+    const denied = view('unknown');
+    const attempt = await apply(denied);
+    expect(readFileSync(file, 'utf8')).toBe(installedReview);
+    expect(attempt).toMatchObject({ ok: true, value: { unchanged: ['review'], failed: [] } });
+    expect(denied.providers.kimi).toMatchObject({ mode, active: true, evidence: { kind: 'unknown', validRow: true }, gate: 'keep' });
+    expect(buildModelCycle(kimiCatalog, denied.usable)).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
+    expect(rules(denied.authorized)).toEqual(expect.objectContaining({ rules: {}, agentSources: new Map() }));
+
+    const allowed = view('signed_in');
+    expect(await apply(allowed)).toMatchObject({ ok: true, value: { updatedModel: ['review'], failed: [] } });
+    expect(readFileSync(file, 'utf8')).toBe(installedReview.replace('model: sonnet', 'model: kimi-test'));
+    expect(buildModelCycle(kimiCatalog, allowed.usable)).toContain('kimi-test');
+    const planned = rules(allowed.authorized);
+    expect(planned.rules[planned.agentSources.get('review') ?? '']?.fallbacks).toEqual([{ target: 'kimi:kimi-test' }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('permits no new routing with an absent relay on a different start path', () => {
+  const relay = identity.classifyLiveRelay({ ok: false, error: 'absent' }, '/other', '/installed');
+  const view = buildProviderView(true, absent, committed, { ...run([{ id: 'kimi', ...signedIn }]), kind: 'refresh', relay }, now);
+  expect(view.delivery).toEqual({ kind: 'none' });
+  expect(view.authorized.size).toBe(0);
+  expect(view.providers.kimi.gate).toBe('keep');
+});
+
+it('does not promote from a fresh capable snapshot without current listener proof', async () => {
+  const unavailable = await probeRelay('absent');
+  const available = await probeRelay('connected');
+  vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValueOnce(unavailable).mockResolvedValueOnce(available);
+  const dir = mkdtempSync(join(tmpdir(), 'provider-capable-state-'));
+  try {
+    const { file, apply } = seedKimiAgent(dir);
+    const snapshot = { ...cached(Date.now()).value, relayCapable: true };
+    writeFileSync(join(dir, PROVIDER_STATE_FILE), JSON.stringify(snapshot), { mode: 0o600 });
+    expect((await readProviderView(dir)).authorized).toEqual(committed);
+
+    const denied = await apply();
+    expect(readFileSync(file, 'utf8')).toBe(installedReview);
+    expect(denied).toMatchObject({ ok: true, value: { unchanged: ['review'], failed: [] } });
+
+    expect(await apply()).toMatchObject({ ok: true, value: { updatedModel: ['review'], failed: [] } });
+    expect(readFileSync(file, 'utf8')).toBe(installedReview.replace('model: sonnet', 'model: kimi-test'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 it('ignores the doctor enabled field and keeps valid Gemini not_checked evidence', () => {
   const override = { kind: 'valid', map: { gemini: 'on' } } as const;
   const view = (enabled: boolean) => buildProviderView(true, override, empty, run([{ id: 'gemini', ...notChecked, enabled }]), now);
   expect(view(true)).toEqual(view(false));
-  expect(view(false).delivery).toEqual({ kind: 'propose', addBlocks: ['gemini'] });
+  expect(view(false).delivery).toEqual({ kind: 'propose', addBlocks: [] });
 });
 
 it('reads the committed blocks and stored choices without a write', async () => {
@@ -170,8 +340,8 @@ it('reads the committed blocks and stored choices without a write', async () => 
     const before = readdirSync(dir);
     const view = await readProviderView(dir, now);
     expect(view.providers).toMatchObject({ codex: { mode: 'on', source: 'stored' }, gemini: { mode: 'off', source: 'stored' },
-      kimi: { mode: 'auto', source: 'default', restoreExternal: true }, cursor: { mode: 'auto', source: 'default', usable: false } });
-    expect(view.usable).toEqual(new Set(['codex', 'kimi']));
+      kimi: { mode: 'auto', source: 'default', gate: 'keep' }, cursor: { mode: 'auto', source: 'default', usable: false } });
+    expect(view.usable).toEqual(new Set());
     expect(readdirSync(dir)).toEqual(before);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -195,16 +365,16 @@ it('ranks every shipped default, but not fable', () => {
   for (const { model } of Object.values(AGENT_CONFIG)) expect(FALLBACK_RANK).toContain(model);
 });
 
-it('uses only committed adds, model changes, and new problems for bounded notices', () => {
-  const items = buildNoticeItems({ committedAdds: new Set(['kimi']), writtenBack: { kimi: 2 }, onDefault: { cursor: 4, gemini: 8 },
-    previousProblems: new Set(['gemini']), currentProblems: new Set(['cursor', 'gemini']) });
+it('uses only authorized adds, model changes, and explicit off for bounded notices', () => {
+  const items = buildNoticeItems({ committedAdds: new Set(['kimi', 'gemini']), authorized: new Set(['kimi']), writtenBack: { kimi: 2 }, onDefault: { cursor: 4, gemini: 8 },
+    turnedOff: new Set(['cursor']) });
   expect(items).toEqual([{ provider: 'kimi', kind: 'turned-on', agents: 0 }, { provider: 'kimi', kind: 'written-back', agents: 2 },
     { provider: 'cursor', kind: 'fell-back', agents: 4 }]);
   const text = renderNotice(items);
   expect(text.split('\n')).toEqual([
     'Kimi is on. To turn it off, run devflow proxy --provider kimi --off.',
     'Kimi: The saved model is active for 2 agents. To turn it off, run devflow proxy --provider kimi --off.',
-    'Cursor: 4 agents use their default model. To sign in, run agent login.',
+    'Cursor: 4 agents use their default model. Cursor is turned off.',
   ]);
   expect(text).not.toMatch(/restart|terms|allowPaidModels|proxy-routing\.json/);
 });

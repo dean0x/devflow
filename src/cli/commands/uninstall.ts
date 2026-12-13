@@ -23,6 +23,7 @@ import { applyProxyTeardownToSettings } from './proxy.js';
 import { readProxyState, proxyJsonExists, ROUTING_CANDIDATE_PREFIX, routingCandidatePid } from '../../core/proxy-state.js';
 import { DOCTOR_MARKER_NAME, DOCTOR_UNKNOWN_MESSAGE, peekDoctorMarker } from '../../core/doctor-json.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
+import { RELAY_UPGRADE_FILE } from '../../core/relay-upgrade.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../../core/provider-state-file.js';
 import { OVERRIDE_FILE } from '../../core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../../core/routing-owned.js';
@@ -1043,6 +1044,7 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
     { relPath: 'proxy-routing.json' },
     { relPath: ROUTING_CANDIDATE_PREFIX, isPrefix: true, realFileOnly: true, shape: isRoutingCandidateName },
     { relPath: 'proxy.pid' },
+    { relPath: RELAY_UPGRADE_FILE },
     { relPath: '.proxy-spawn.lock', isDir: true },
     { relPath: PROVIDER_STATE_FILE },
     { relPath: OVERRIDE_FILE },
@@ -1757,7 +1759,7 @@ export async function runFullPhaseForScope(opts: {
 
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   const writerPaths = new Set([
-    'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', 'proxy.pid',
+    'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', 'proxy.pid', RELAY_UPGRADE_FILE,
     '.proxy-spawn.lock', PROVIDER_STATE_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs',
   ].map(name => path.join(devflowDir, name)).concat(devflowScriptsDir, hudCacheDir(devflowDir)));
 

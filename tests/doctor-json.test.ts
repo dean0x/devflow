@@ -18,6 +18,23 @@ function parse(input: unknown, exit: number | null = 0) {
   return doctor.parseDoctorJson(Buffer.from(JSON.stringify(input)), exit);
 }
 
+describe('relay version comparison', () => {
+  it.each([
+    ['0.14.9', '0.15.0', -1],
+    ['0.100.0', '0.15.9', 1],
+    ['1.0.0', '0.9999.9999', 1],
+    ['0.14.0', '0.14.0', 0],
+  ] as const)('orders %s and %s by numeric component', (left, right, expected) => {
+    const order = doctor.compareRelayVersions(left, right);
+    expect(order === null ? null : Math.sign(order)).toBe(expected);
+  });
+
+  it.each(['0.14.0-rc.1', '0.014.0', '0.14.0\n', '10000.0.0', null])('refuses %s on either side', invalid => {
+    expect(doctor.compareRelayVersions(invalid, '0.14.0')).toBeNull();
+    expect(doctor.compareRelayVersions('0.14.0', invalid)).toBeNull();
+  });
+});
+
 describe('doctor response', () => {
   it.each([
     [{ ...good, schema: '1' }, 0], [{ ...good, schema: 2 }, 0], [[], 0],

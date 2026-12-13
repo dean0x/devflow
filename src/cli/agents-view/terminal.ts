@@ -20,7 +20,7 @@ import { fallbackRuleWarning } from '../../core/provider-fallback.js';
 import { readProviderState } from '../../core/provider-state-file.js';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { reduce } from './state.js';
-import { renderFrame, computeViewportHeight } from './render.js';
+import { renderFrame, computeViewportHeight, wrapProviderHints } from './render.js';
 import type { AgentsViewState } from './state.js';
 import { runTui, type TuiIO } from '../tui/terminal.js';
 export { MAX_KEYPRESSES } from '../tui/terminal.js';
@@ -64,7 +64,7 @@ export async function runAgentsTui(
     renderFrame,
     onResize: (state, dims) => ({
       ...state,
-      viewportHeight: computeViewportHeight(dims.rows, state.providerHint.length),
+      viewportHeight: computeViewportHeight(dims.rows, wrapProviderHints(state.providerHint, dims.cols).length),
     }),
     signalAction: 'cancel',
     continueIntent: 'none',

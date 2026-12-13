@@ -19,7 +19,7 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -30,6 +30,7 @@ import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { DOCTOR_POLL_DEADLINE_MS } from '../src/core/doctor-json.js';
 import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { PROXY_LOCK_POLL_MS, PROXY_LOCK_WAIT_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-update-lock.js';
+import * as relayIdentity from '../src/core/relay-identity.js';
 import {
   readProxyState,
   writeProxyState,
@@ -345,6 +346,7 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
   let tmpDir: string;
   let devflowDir: string;
   let installDir: string;
+  const port = DEFAULT_PROXY_PORT;
   const agentName = 'code'; // registered agent — reapply will find + update it
 
   beforeEach(async () => {
@@ -356,7 +358,12 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const stubRelayProof = () => vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({
+    ok: true, value: { relayClass: 'capable', version: '0.14.0', pid: process.pid, nonce: 'a'.repeat(32) },
   });
 
   /** Write the agent file and mapping used by every test. */
@@ -371,13 +378,13 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
       agents: { [agentName]: { model: A_GPT_MODEL } },
     };
     await saveAgentMapping(devflowDir, mapping);
-    await writeProxyState(devflowDir, buildProxyState({ enabled: true, port: DEFAULT_PROXY_PORT, configPath: null,
+    await writeProxyState(devflowDir, buildProxyState({ enabled: true, port, configPath: null,
       binPath: null, nodePath: null, cliPath: null, devflowVersion: null }));
     await writeCache(modelCacheDir(devflowDir), 'external-models-v1-init-fixture', JSON.stringify({
       schemaVersion: 1, kind: 'models', models: [{ id: A_GPT_MODEL, provider: 'codex', routable: true, retired: false }],
     }), 60_000);
     await fs.writeFile(path.join(devflowDir, PROVIDER_STATE_FILE), JSON.stringify({
-      schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+      schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, relayCapable: true,
       providers: [{ id: 'codex', state: 'signed_in', expiresAt: null, renewable: false, active: true }],
     }), { mode: 0o600 });
   }
@@ -389,10 +396,7 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
 
     // Step 1 — preflight (simulates init's preflight block with failing deps).
     const preflightResult = await runProxyPreflight(
-      4141,
-
-
-
+      port,
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
 
@@ -402,6 +406,7 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     }
 
     // Step 3 — reapply AFTER preflight resolves the final value.
+    const proof = stubRelayProof();
     const reapplyResult = await reapplyAgentMapping({
       proxyEnabled, // now false — dormancy applies
       installDir,
@@ -419,23 +424,19 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     // Preflight failed → proxyEnabled was forced to false.
     expect(preflightResult.ok).toBe(false);
     expect(proxyEnabled).toBe(false);
+    expect(proof).not.toHaveBeenCalled();
   });
 
-  it('CORRECT ORDER: successful preflight → proxyEnabled=true → reapply materializes GPT model', async () => {
+  it('CORRECT ORDER: successful preflight and live proof → reapply materializes GPT model', async () => {
     await seedAgentAndMapping();
 
     let proxyEnabled = true;
 
-    const preflightResult = await runProxyPreflight(
-      4141,
-
-
-
-      makePreflightDeps(),
-    );
+    const preflightResult = await runProxyPreflight(port, makePreflightDeps());
 
     if (!preflightResult.ok) proxyEnabled = false;
 
+    const proof = stubRelayProof();
     const reapplyResult = await reapplyAgentMapping({
       proxyEnabled, // true — GPT model materializes
       installDir,
@@ -450,6 +451,7 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
 
     expect(preflightResult.ok).toBe(true);
     expect(proxyEnabled).toBe(true);
+    expect(proof).toHaveBeenCalledExactlyOnceWith(port, undefined, 2_000);
     expect(reapplyResult.updated).toContain(agentName);
   });
 
@@ -459,7 +461,9 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
     await seedAgentAndMapping();
 
     // WRONG: reapply is called BEFORE preflight — proxyEnabled is still true.
+    const proof = stubRelayProof();
     await reapplyAgentMapping({ proxyEnabled: true, installDir, devflowDir });
+    proof.mockRestore();
 
     const agentContentAfterEarlyReapply = await fs.readFile(
       path.join(installDir, `${agentName}.md`),
@@ -470,10 +474,7 @@ describe('init proxy apply-pass ordering (TEST-5)', () => {
 
     // Now preflight fails — too late to prevent the violation.
     const preflightResult = await runProxyPreflight(
-      4141,
-
-
-
+      port,
       makePreflightDeps({ resolveProxyBin: () => Promise.resolve({ ok: false, error: 'routing runtime missing — reinstall devflow-kit' }) }),
     );
     expect(preflightResult.ok).toBe(false);

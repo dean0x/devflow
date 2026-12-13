@@ -22,6 +22,8 @@ import * as proxyState from '../src/core/proxy-state.js';
 import { getPackageRoot } from '../src/core/paths.js';
 import { claimOwned, readOwned } from '../src/core/routing-owned.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import { parseDoctorJson } from '../src/core/doctor-json.js';
+import { refreshLocked } from '../src/core/provider-refresh.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -257,6 +259,43 @@ describe('hot routing config', () => {
       .toEqual({ ok: false, error: 'linked-config' });
     expect(await fs.readlink(file())).toBe(target);
     if (state === 'valid') expect(await fs.readFile(target, 'utf8')).toBe(existing);
+  });
+
+  it.each([{}, { notEnabled: 'Run `devflow proxy --provider {id} --on`.' }])('writes the neutral relay hint with stored hints %j', async hints => {
+    await fs.writeFile(file(), JSON.stringify({ hints }), { mode: 0o600 });
+    const result = await run(async handle => {
+      const base = proxyState.readRoutingBase(tmpDir);
+      const staged = await proxyState.writeRoutingConfigHot(handle, { addBlocks: ['cursor'], authFallbacks: {}, hints: { notEnabled: HINT_NOT_ENABLED } }, base);
+      if (!staged.ok || staged.value.kind === 'unchanged') return false;
+      return (await proxyState.commitCandidate(handle, staged.value, base, () => true)).ok;
+    });
+    expect(result).toBe(true);
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ providers: { cursor: {} }, hints: { notEnabled: HINT_NOT_ENABLED } });
+  });
+
+  it.each(['enable', 'refresh'] as const)('commits an empty Cursor block from signed-in evidence on %s', async phase => {
+    const port = 49_152;
+    const binPath = '/fixture/relay.js';
+    const doctor = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0',
+      providers: [{ id: 'cursor', state: 'signed_in', renewable: false, expiresAt: null }] })), 0);
+    if (!doctor.ok) throw new Error('Invalid doctor fixture');
+    await fs.writeFile(file(), JSON.stringify({ port }));
+    expect((await proxyState.writeProxyState(tmpDir, proxyState.buildProxyState({
+      enabled: true, port, configPath: file(), binPath,
+    }))).ok).toBe(true);
+
+    const result = await run(handle => refreshLocked(handle, phase === 'refresh' ? {} : {
+      context: 'explicit', doctorBase: proxyState.readRoutingBase(tmpDir), doctorResult: doctor.value,
+    }, {
+      resolveBin: async () => ({ ok: true, value: { binPath, npxWarning: false, version: '0.15.0' } }),
+      verifyIdentity: async () => ({ ok: true, value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } }),
+      runDoctor: async () => doctor, readCatalog: () => ({ known: false }), log: async () => {},
+    }));
+
+    expect(result).toBe('ok');
+    expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({
+      port, providers: { cursor: {} }, hints: { notEnabled: HINT_NOT_ENABLED },
+    });
   });
 
   it('preserves a user hint and skips a candidate if no bytes need to change', async () => {
@@ -763,12 +802,36 @@ describe('buildRoutingConfigJson — existing config preservation', () => {
     expect(limits.maxConcurrent).toBe(10);
   });
 
-  it('strips legacy limits.connectTimeoutMs to prevent hard startup error (D-EFR-4)', () => {
-    const existing = JSON.stringify({ port: 4141, limits: { connectTimeoutMs: 5_000, maxConcurrent: 10 } });
-    const obj = JSON.parse(buildRoutingConfigJson(4141, existing)) as Record<string, unknown>;
-    const limits = obj.limits as Record<string, unknown>;
-    expect(Object.prototype.hasOwnProperty.call(limits, 'connectTimeoutMs')).toBe(false);
-    expect(limits.maxConcurrent).toBe(10);
+  it('strips exactly the pinned relay legacy keys from carried blocks (D-EFR-4)', () => {
+    // All 11 paths from the pinned relay table. The top-level filter drops
+    // codex and reasoningCache, so codex.models needs no separate strip rule.
+    const legacy = {
+      codex: { models: ['old-model'] },
+      reasoningCache: {},
+      anthropic: { streamIdleTimeoutMs: 60_000 },
+      limits: {
+        connectTimeoutMs: 5_000,
+        maxConcurrentRequests: 8,
+        maxBodyBytes: 10_485_760,
+        maxUpstreamSockets: 128,
+        streamIdleTimeoutMs: 30_000,
+        requestTimeoutMs: 60_000,
+        maxSseEventBytes: 65_536,
+      },
+    };
+    const accepted = {
+      port: 4141,
+      anthropic: { connectTimeoutMs: 30_000, maxUpstreamSockets: 64 },
+      limits: { maxBufferedBodyBytes: 10_485_760 },
+      providers: { cursor: {} },
+    };
+    const existing = JSON.stringify({
+      ...legacy,
+      ...accepted,
+      anthropic: { ...legacy.anthropic, ...accepted.anthropic },
+      limits: { ...legacy.limits, ...accepted.limits },
+    });
+    expect(JSON.parse(buildRoutingConfigJson(4141, existing))).toEqual(accepted);
   });
 
   // Keys that were valid under a previously pinned runtime and are registered legacy

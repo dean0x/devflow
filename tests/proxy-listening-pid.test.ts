@@ -83,6 +83,24 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   });
 
+  it.each(['killed', 'kill-failed'] as const)('returns %s after SIGTERM does not stop the proved relay', async expected => {
+    const { child, started } = stallProbe();
+    let stopped = false;
+    const signal = vi.spyOn(process, 'kill').mockImplementation((_pid, kind) => {
+      if (kind === 'SIGKILL' && expected === 'killed') stopped = true;
+      else if (kind === 0 && stopped) throw new Error('process is not alive');
+      return true;
+    });
+
+    const run = terminateRelay(pidPath, join(devflowDir, '.proxy-spawn.lock'), port);
+    expect(await Promise.race([started.then(() => 'probing'), run.then(() => 'done')])).toBe('probing');
+    child.emit('close', 0);
+    await vi.advanceTimersByTimeAsync(4_001);
+
+    await expect(run).resolves.toBe(expected);
+    expect(signal.mock.calls.filter(([, kind]) => kind !== 0)).toEqual([[pid, 'SIGTERM'], [pid, 'SIGKILL']]);
+  });
+
   it('does not stop the relay when the probe reports a matching PID but never completes', async () => {
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
     const { child, started } = stallProbe();

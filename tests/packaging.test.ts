@@ -78,7 +78,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
  * Expected exact-pinned version of the routing runtime.
  * Hoisted so the next bump is a one-line change.
  */
-const SUBSWITCH_VERSION = '0.14.0';
+const SUBSWITCH_VERSION = '0.15.0';
 
 /**
  * Expected exact-pinned version of the MDS compiler.
@@ -109,6 +109,11 @@ describe('Guard 3 (dependency pin): routing runtime pinned to exact version', ()
     dependencies = pkgJson.dependencies ?? {};
     return dependencies;
   }
+
+  it('keeps the provider authority version equal to the package.json pin', async () => {
+    const { PINNED_RELAY_VERSION } = await import('../src/core/doctor-json.js');
+    expect(PINNED_RELAY_VERSION).toBe((await loadDependencies()).subswitch);
+  });
 
   it('subswitch is declared as an exact-pinned dependency (no ^ or ~ range prefix)', async () => {
     const deps = await loadDependencies();

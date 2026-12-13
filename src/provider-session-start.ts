@@ -1,16 +1,20 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { lstatSync, mkdirSync, opendirSync, rmdirSync } from 'node:fs';
+import { mkdirSync, opendirSync, rmdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { peekDoctorMarker } from './core/doctor-json.js';
+import { ensurePrivateFolder } from './core/private-folder.js';
 import { renderNotice } from './core/provider-fallback.js';
 import {
   PROVIDER_NOTICE_CLAIM_DIR, isRefreshThrottled, parseNoticeOccurrenceTime, readProviderState,
   type ProviderStateRead,
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
-import { isProxyEnabled } from './core/proxy-state.js';
-import { peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
+import { isProxyEnabled, readProxyState, resolveProxyBin } from './core/proxy-state.js';
+import { relayRestartDecision, verifyRelayIdentity } from './core/relay-identity.js';
+import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
+import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from './core/relay-upgrade.js';
+import { OLD_RELAY_NOTICE } from './core/routing-providers.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -79,9 +83,7 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
     const at = parseNoticeOccurrenceTime(occurrence);
     if (at === null || !handle.stillHeld()) return CLAIM_FAILED;
     const folder = join(handle.devflowDir, PROVIDER_NOTICE_CLAIM_DIR);
-    if (makePrivateFolder(folder) === 'failed') return CLAIM_FAILED;
-    const info = lstatSync(folder);
-    if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== PRIVATE_DIR_MODE) return CLAIM_FAILED;
+    if (!ensurePrivateFolder(folder)) return CLAIM_FAILED;
     if (!handle.stillHeld()) return CLAIM_FAILED;
     const claim = makePrivateFolder(join(folder, occurrence));
     if (claim !== 'created') return claim === 'exists' ? null : CLAIM_FAILED;
@@ -97,7 +99,7 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
 /** D-REFRESH-RUNNER: Callers supply the CLI from a validated install. Do not inherit the parent environment. */
 export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir: string | undefined,
   ifStale: boolean, onError: () => void, spawnRefresh: NonNullable<SessionStartDeps['spawnRefresh']> = spawn): void {
-  const args = [cli, 'proxy', '--refresh-state'];
+  const args = [cli, 'proxy', '--refresh-state', '--background-refresh'];
   if (ifStale) args.push('--if-stale');
   if (claudeDir !== undefined && isAbsolute(claudeDir)) args.push('--claude-config-dir', resolve(claudeDir));
   const child = spawnRefresh(process.execPath, args, {
@@ -113,20 +115,43 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
   const log = (message: string) => (deps.log ?? logProxyDiagnostic)(devflowDir, message);
   const logFailure = () => log('[provider session start] Cannot launch provider refresh.');
   try {
-    if (!(await isProxyEnabled(devflowDir))) return 0;
+    const state = await readProxyState(devflowDir);
+    if (!state.ok || !state.value.enabled) return 0;
+    const print = deps.print ?? (text => process.stdout.write(text));
+    const { port, binPath } = state.value;
+    const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
+    const runtime = installed.ok ? installed.value : undefined;
+    const skew = relayRestartDecision(identity, binPath, runtime, readRelayUpgradeAttempt(devflowDir, identity, runtime));
+    const refreshFree = () => peekProxyUpdateLock(devflowDir) === 'free' && peekDoctorMarker(devflowDir) === 'free';
+    const handoverFree = () => canLaunchRelayUpgrade(devflowDir);
+    const upgrade = skew === 'restart' && handoverFree();
+    let printed = false;
+    const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
+    if (skew === 'hint' || (skew === 'restart' && !upgrade)) printLine(OLD_RELAY_NOTICE);
     const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
     if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
     if (snapshot.kind === 'valid') {
       const { notice } = snapshot.value;
       if (notice != null) {
-        const diagnostic = await showNotice(devflowDir, notice.occurrence, deps.print ?? (text => process.stdout.write(text)));
+        const diagnostic = await showNotice(devflowDir, notice.occurrence, printLine);
         if (diagnostic !== null) await log(diagnostic);
       }
-      if (isRefreshThrottled(snapshot.value)) return 0;
+      if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') return 0;
     }
-    if (peekProxyUpdateLock(devflowDir) !== 'free' || peekDoctorMarker(devflowDir) !== 'free') return 0;
+    if (!refreshFree() || (upgrade && !handoverFree())) {
+      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      return 0;
+    }
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
-    launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void logFailure(); }, deps.spawnRefresh);
+    const reportLaunchFailure = () => {
+      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      return logFailure();
+    };
+    try {
+      launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh);
+    } catch {
+      await reportLaunchFailure();
+    }
   } catch {
     await logFailure();
   }

@@ -17,8 +17,7 @@
  *     strips SUBSWITCH_CONFIG; this test verifies that no caller re-injects it).
  *     Implemented via injectable spawnAndCollect to avoid env leakage.
  *
- *  T3 (real-binary skip): cwd is os.tmpdir(), not devflow's own directory —
- *     a subswitch.config.json in the devflow CWD is not picked up.
+ *  T3: Both catalog commands run from the private model cache folder.
  *
  *  T4 (real binary skip): stub binary with exitCode != 0 falls back to stale
  *     cache when available, not live result. Validates the degradation path.
@@ -54,8 +53,9 @@
  *   would never execute, leaving the exit-code paths covered only by mocks.
  */
 
-import { describe, it, expect, assert, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, assert, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fsAsync } from 'fs';
+import * as nodeFs from 'node:fs';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -74,8 +74,10 @@ import * as discovery from '../src/core/model-discovery.js';
 import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { scrubChildEnv } from '../src/core/proxy-log.js';
-import { parseRawEnvelope, writeCache } from '../src/core/cache.js';
+import { modelCacheDir, parseRawEnvelope, writeCache } from '../src/core/cache.js';
 import { COLD_EXEC_WARM_BOUND_MS, COLD_EXEC_WARM_HOOK_MS } from './helpers/warm-fake-executable.js';
+
+vi.mock('node:fs', { spy: true });
 
 // ---------------------------------------------------------------------------
 // Constants mirroring model-discovery.ts internals
@@ -259,7 +261,7 @@ async function warmNodeExec(binPath: string, what: string): Promise<void> {
         binPath,
         argv: ['models', '--json'],
         env: { ...scrubChildEnv(), NO_COLOR: '1', XDG_CONFIG_HOME: warmDir },
-        cwd: os.tmpdir(),
+        cwd: warmDir,
       },
       COLD_EXEC_WARM_BOUND_MS,
       warmLog,
@@ -352,7 +354,7 @@ function useSigtermIgnoringStub(): () => { stub: string; pidFile: string } {
 
 beforeEach(async () => {
   tmpDir = await fsAsync.mkdtemp(path.join(os.tmpdir(), 'devflow-model-discovery-'));
-  cacheDir = path.join(tmpDir, 'cache');
+  cacheDir = modelCacheDir(tmpDir);
   logPath = path.join(tmpDir, 'proxy.log');
   await fsAsync.mkdir(cacheDir, { recursive: true, mode: 0o700 });
 });
@@ -830,6 +832,179 @@ describe('Claude model discovery', () => {
     expect(discovery.parseClaudeModelsJson(raw)).toMatchObject({ ok: false });
   });
 
+  function mockFolderOwner(dir: string, lstat: typeof nodeFs.lstatSync) {
+    return vi.mocked(nodeFs.lstatSync).mockImplementation((target, options) => {
+      const entry = lstat(target, options);
+      if (target === dir && entry !== undefined) {
+        return Object.assign(entry, { uid: typeof entry.uid === 'bigint' ? entry.uid + 1n : entry.uid + 1 });
+      }
+      return entry;
+    });
+  }
+
+  const catalogs = [
+    { name: 'Claude', discover: discovery.discoverClaudeModels, cached: discovery.getClaudeModelsCached,
+      prefix: 'claude-models-v1-', raw: payload },
+    { name: 'external', discover: discoverExternalModels, cached: getExternalModelsCached,
+      prefix: CACHE_KEY_PREFIX, raw: VALID_PAYLOAD },
+  ];
+
+  describe.each(catalogs)('$name catalog folders', ({ discover, cached, prefix, raw }) => {
+    it.each(['models', 'cache'])('does not read or spawn through a linked %s folder (TP-43)', async name => {
+      const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
+      await writeCache(cacheDir, `${prefix}${version}`, raw, CACHE_TTL_MS);
+      expect(cached(cacheDir, version)).toMatchObject({ known: true, source: 'cache' });
+      const moved = path.join(tmpDir, 'moved');
+      await fsAsync.rename(dir, moved);
+      await fsAsync.chmod(moved, 0o755);
+      await fsAsync.symlink(moved, dir, 'dir');
+      const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
+
+      expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect })).toEqual({ known: false });
+      expect(spawnAndCollect).not.toHaveBeenCalled();
+      expect((await fsAsync.stat(moved)).mode & 0o7777).toBe(0o755);
+      const expected = `[model-discovery] Cannot use ${name} folder: it is a symbolic link.\n`;
+      expect(discoveryLog()).toBe(expected);
+      expect(cached(cacheDir, version)).toEqual({ known: false });
+      const statusLog = path.join(tmpDir, 'logs', 'proxy.log');
+      await vi.waitFor(() => expect(discoveryLog(statusLog)).toBe(expected));
+    });
+
+    describe.each(['models', 'cache'])('%s folder (TP-43)', name => {
+      afterEach(() => { vi.mocked(nodeFs.lstatSync).mockReset(); });
+
+      it.each(['link', 'different owner'])('does not prune a warm catalog if the folder changes to a %s after the live write (TP-43)', async change => {
+        const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
+        const moved = path.join(tmpDir, 'moved');
+        const savedDir = change === 'link' ? path.join(moved, path.relative(dir, cacheDir)) : cacheDir;
+        const older = ['0.1.0', '0.2.0', '0.3.0'];
+        for (const cachedVersion of older) await writeCache(cacheDir, `${prefix}${cachedVersion}`, raw, CACHE_TTL_MS);
+        expect(cached(cacheDir, older[0])).toMatchObject({ known: true, source: 'cache' });
+        const { lstatSync } = await vi.importActual<typeof nodeFs>('node:fs');
+        const rename = fsAsync.rename;
+        const write = vi.spyOn(fsAsync, 'rename').mockImplementationOnce(async (from, to) => {
+          await rename(from, to);
+          if (change === 'link') {
+            await rename(dir, moved);
+            await fsAsync.symlink(moved, dir, 'dir');
+          } else mockFolderOwner(dir, lstatSync);
+        });
+        const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
+        const discoverNow = () => discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect });
+        try {
+          expect(await discoverNow()).toMatchObject({ known: true, source: 'live' });
+          const reason = change === 'link' ? 'it is a symbolic link' : 'it belongs to a different user';
+          expect(discoveryLog()).toBe(`[model-discovery] Cannot use ${name} folder: ${reason}.\n`);
+          expect((await fsAsync.readdir(savedDir)).sort()).toEqual([...older, version].map(key => `${prefix}${key}.json`).sort());
+          expect(await discoverNow()).toEqual({ known: false });
+          expect(cached(cacheDir)).toEqual({ known: false });
+          expect(spawnAndCollect).toHaveBeenCalledOnce();
+        } finally {
+          write.mockRestore();
+        }
+      });
+
+      it.each([0o755, 0o2700])('repairs mode %i before live discovery', async mode => {
+        const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
+        await fsAsync.chmod(dir, mode);
+        expect((await fsAsync.stat(dir)).mode & 0o7777).toBe(mode);
+        const modeAtSpawn = vi.fn(() => fs.statSync(dir).mode & 0o7777);
+        const spawnAndCollect = async () => {
+          modeAtSpawn();
+          return { exitCode: 0, stdout: raw, timedOut: false };
+        };
+
+        expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect }))
+          .toMatchObject({ known: true, source: 'live' });
+        expect(modeAtSpawn.mock.results).toEqual([{ type: 'return', value: 0o700 }]);
+      });
+
+      it('repairs mode 0755 before reading a cached catalog', async () => {
+        const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
+        await writeCache(cacheDir, `${prefix}${version}`, raw, CACHE_TTL_MS);
+        await fsAsync.chmod(dir, 0o755);
+
+        expect(cached(cacheDir, version)).toMatchObject({ known: true, source: 'cache' });
+        expect((await fsAsync.stat(dir)).mode & 0o7777).toBe(0o700);
+      });
+
+      it('refuses a folder with a different owner and logs the reason', async () => {
+        const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
+        await writeCache(cacheDir, `${prefix}${version}`, raw, CACHE_TTL_MS);
+        const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
+        expect(cached(cacheDir, version)).toMatchObject({ known: true, source: 'cache' });
+        const { lstatSync } = await vi.importActual<typeof nodeFs>('node:fs');
+        mockFolderOwner(dir, lstatSync);
+
+        expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect })).toEqual({ known: false });
+        expect(spawnAndCollect).not.toHaveBeenCalled();
+        const expected = `[model-discovery] Cannot use ${name} folder: it belongs to a different user.\n`;
+        expect(discoveryLog()).toBe(expected);
+        expect(cached(cacheDir, version)).toEqual({ known: false });
+        const statusLog = path.join(tmpDir, 'logs', 'proxy.log');
+        await vi.waitFor(() => expect(discoveryLog(statusLog)).toBe(expected));
+      });
+    });
+
+    it('refuses a folder if its mode remains wider after repair', async () => {
+      await fsAsync.chmod(cacheDir, 0o755);
+      const repair = vi.mocked(nodeFs.fchmodSync).mockImplementationOnce(() => undefined);
+      const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
+      try {
+        expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect })).toEqual({ known: false });
+        expect(spawnAndCollect).not.toHaveBeenCalled();
+        expect(discoveryLog()).toBe('[model-discovery] Cannot use models folder: its mode must be 0700.\n');
+      } finally {
+        repair.mockReset();
+      }
+    });
+
+    it('repairs the parent after the catalog command before it serves a stale entry', async () => {
+      const dir = path.dirname(cacheDir);
+      await writeCache(cacheDir, `${prefix}${version}`, raw, CACHE_TTL_MS, Date.now() - CACHE_TTL_MS);
+      expect(cached(cacheDir)).toMatchObject({ known: true, source: 'stale-cache' });
+      const spawnAndCollect = vi.fn(async () => {
+        await fsAsync.chmod(dir, 0o755);
+        return { exitCode: 1, stdout: '', timedOut: false };
+      });
+
+      expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect }))
+        .toMatchObject({ known: true, source: 'stale-cache' });
+      expect(spawnAndCollect).toHaveBeenCalledOnce();
+      expect((await fsAsync.stat(dir)).mode & 0o7777).toBe(0o700);
+    });
+
+    it('rejects a live result if the models folder became a link during the catalog command', async () => {
+      const moved = path.join(tmpDir, 'moved');
+      const spawnAndCollect = async () => {
+        await fsAsync.rename(cacheDir, moved);
+        await fsAsync.symlink(moved, cacheDir, 'dir');
+        return { exitCode: 0, stdout: raw, timedOut: false };
+      };
+
+      expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect })).toEqual({ known: false });
+      expect(await fsAsync.readdir(moved)).toEqual([]);
+      expect(discoveryLog()).toBe('[model-discovery] Cannot use models folder: it is a symbolic link.\n');
+    });
+
+    it('creates missing folders only for live discovery', async () => {
+      const root = await fsAsync.mkdtemp(path.join(tmpDir, 'fresh-'));
+      const absent = modelCacheDir(root);
+      expect(cached(absent)).toEqual({ known: false });
+      expect(await fsAsync.readdir(root)).toEqual([]);
+      const modeAtSpawn = vi.fn(async (dir: string) => (await fsAsync.stat(dir)).mode & 0o777);
+      const spawnAndCollect: NonNullable<ModelDiscoveryDeps['spawnAndCollect']> = async ({ cwd }) => {
+        await modeAtSpawn(cwd);
+        return { exitCode: 0, stdout: raw, timedOut: false };
+      };
+
+      expect(await discover(absent, logPath, { resolveProxyBin, spawnAndCollect })).toMatchObject({ known: true, source: 'live' });
+      expect(modeAtSpawn).toHaveBeenCalledExactlyOnceWith(absent);
+      expect(await modeAtSpawn.mock.results[0]?.value).toBe(0o700);
+      expect((await fsAsync.stat(path.dirname(absent))).mode & 0o777).toBe(0o700);
+    });
+  });
+
   it('uses isolated Codex catalog discovery and caches by relay version', async () => {
     const calls: Parameters<NonNullable<ModelDiscoveryDeps['spawnAndCollect']>>[0][] = [];
     const deps: ModelDiscoveryDeps = {
@@ -842,7 +1017,7 @@ describe('Claude model discovery', () => {
     expect(discovery.getClaudeModelsCached(cacheDir)).toEqual({ known: false });
     expect(await discovery.discoverClaudeModels(cacheDir, logPath, deps)).toMatchObject({ known: true });
     expect(await discovery.discoverClaudeModels(cacheDir, logPath, deps)).toMatchObject({ known: true });
-    expect(calls).toEqual([expect.objectContaining({ argv: ['models', '--json', '--client', 'codex'], cwd: os.tmpdir() })]);
+    expect(calls).toEqual([expect.objectContaining({ argv: ['models', '--json', '--client', 'codex'], cwd: cacheDir })]);
     expect(calls[0]?.env).toMatchObject({ XDG_CONFIG_HOME: cacheDir });
     expect(calls[0]?.env).not.toHaveProperty('SUBSWITCH_CONFIG');
     expect(await fsAsync.readdir(cacheDir)).toEqual([`claude-models-v1-${version}.json`]);
@@ -880,15 +1055,25 @@ describe('Claude model discovery', () => {
       ...otherFiles, ...versions.map(cachedVersion => `${prefix}${cachedVersion}.json`),
     ].sort());
 
-    const result = await discover(cacheDir, logPath, {
-      resolveProxyBin,
-      spawnAndCollect: async () => ({ exitCode: 0, stdout: live, timedOut: false }),
+    const rename = fsAsync.rename;
+    const write = vi.spyOn(fsAsync, 'rename').mockImplementationOnce(async (from, to) => {
+      await rename(from, to);
+      await fsAsync.chmod(cacheDir, 0o755);
     });
+    try {
+      const result = await discover(cacheDir, logPath, {
+        resolveProxyBin,
+        spawnAndCollect: async () => ({ exitCode: 0, stdout: live, timedOut: false }),
+      });
 
-    expect(result).toMatchObject({ known: true, source: 'live' });
-    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([
-      ...otherFiles, `${prefix}0.1.0.json`, `${prefix}0.2.0.json`, `${prefix}${version}.json`,
-    ].sort());
+      expect(result).toMatchObject({ known: true, source: 'live' });
+      expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([
+        ...otherFiles, `${prefix}0.1.0.json`, `${prefix}0.2.0.json`, `${prefix}${version}.json`,
+      ].sort());
+      expect((await fsAsync.stat(cacheDir)).mode & 0o7777).toBe(0o700);
+    } finally {
+      write.mockRestore();
+    }
   });
 });
 
@@ -1049,7 +1234,7 @@ describe('T6: spawnAndCollect is always called with argv = ["models", "--json"]'
     expect(capturedExecPath).toBe(process.execPath);
   });
 
-  it('passes cwd = os.tmpdir() to spawnAndCollect', async () => {
+  it('passes the model cache folder to spawnAndCollect', async () => {
     let capturedCwd: string | undefined;
 
     const deps: ModelDiscoveryDeps = {
@@ -1064,7 +1249,7 @@ describe('T6: spawnAndCollect is always called with argv = ["models", "--json"]'
     };
 
     await discoverExternalModels(cacheDir, logPath, deps);
-    expect(capturedCwd).toBe(os.tmpdir());
+    expect(capturedCwd).toBe(cacheDir);
   });
 
   it('env does not contain ANTHROPIC_API_KEY (SEC-2 / scrubChildEnv)', async () => {
@@ -1216,10 +1401,11 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    // Routable, non-retired rows from the installed 0.14.0 `models --json` registry.
+    // Routable, non-retired rows from the installed 0.15.0 `models --json` registry.
     expect(result.models.map(({ provider, id, aliases }) => [provider, id, aliases])).toEqual([
+      ['codex', 'gpt-6.3-astra', ['astra']],
       ['codex', 'gpt-6.2-sol', ['sol']],
-      ['codex', 'gpt-6.2-astra', ['astra']],
+      ['codex', 'gpt-6.2-astra', []],
       ['codex', 'gpt-6.1-terra', ['terra']],
       ['codex', 'gpt-6.1-sol', []],
       ['codex', 'gpt-6-astra', []],
@@ -1228,21 +1414,30 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
       ['codex', 'gpt-5.6-luna', []],
       ['kimi', 'k3.1-pro', ['kimi']],
       ['kimi', 'k3.1-pro-highspeed', ['kimi-highspeed']],
-      ['kimi', 'k3', []],
-      ['kimi', 'k3-256k', []],
       ['kimi', 'kimi-for-coding', []],
       ['kimi', 'kimi-for-coding-highspeed', []],
       ['gemini', 'gemini-4-hydrogen-low', []],
       ['gemini', 'gemini-4-hydrogen-medium', []],
-      ['gemini', 'gemini-4-hydrogen-high', ['hydrogen']],
+      ['gemini', 'gemini-4-hydrogen-high', []],
       ['gemini', 'gemini-4-hydrogen-xhigh', []],
-      ['gemini', 'gemini-4-neon-high', ['neon']],
+      ['gemini', 'gemini-4-neon-high', []],
       ['gemini', 'gemini-4-neon-xhigh', []],
       ['gemini', 'gemini-4-carbon-low', []],
       ['gemini', 'gemini-4-carbon-medium', []],
-      ['gemini', 'gemini-4-carbon-high', ['carbon']],
+      ['gemini', 'gemini-4-carbon-high', []],
+      ['gemini', 'gemini-4-hydrogen', ['hydrogen']],
+      ['gemini', 'gemini-4-neon', ['neon']],
+      ['gemini', 'gemini-4-carbon', ['carbon']],
     ]);
-    expect(result.cursorPool).toEqual(['composer-2.5', 'cursor-grok-4.5-high', 'cursor-grok-4.6-high']);
+    expect(result.cursorPool).toEqual([
+      'composer-2.5', 'composer-2.5-fast',
+      'grok-4.7-high', 'grok-4.7-low', 'grok-4.7-medium', 'grok-4.7-xhigh',
+      'grok-4.7-low-fast', 'grok-4.7-medium-fast', 'grok-4.7-high-fast', 'grok-4.7-xhigh-fast',
+      'cursor-grok-4.6-high', 'cursor-grok-4.6-low', 'cursor-grok-4.6-medium', 'cursor-grok-4.6-xhigh',
+      'cursor-grok-4.6-low-fast', 'cursor-grok-4.6-medium-fast', 'cursor-grok-4.6-high-fast', 'cursor-grok-4.6-xhigh-fast',
+      'cursor-grok-4.5-high', 'cursor-grok-4.5-low', 'cursor-grok-4.5-medium',
+      'cursor-grok-4.5-low-fast', 'cursor-grok-4.5-medium-fast', 'cursor-grok-4.5-high-fast',
+    ]);
     expect(new Set(result.selectableNames).size).toBe(result.selectableNames.length);
     for (const name of result.selectableNames) {
       expect(result.aliasToId.has(name)).toBe(true);
@@ -1250,7 +1445,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     // The registry retains gpt-5.5 for exact-ID routes only, not selection.
     expect(result.selectableNames).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.14.0.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.15.0.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));
@@ -1267,74 +1462,37 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T3: cwd isolation from devflow directory (real-binary skip)
+// T3: Catalog commands use the model cache folder.
 // ---------------------------------------------------------------------------
 
-describe('T3: cwd is os.tmpdir(), not devflow dir', () => {
-  it(
-    'spawn cwd is os.tmpdir() even when process cwd contains a legacy config file',
-    async () => {
-      // Same skip discipline as T1/T2: skip ONLY on MODULE_NOT_FOUND.
-      const binResult = await resolveProxyBin();
-      if (!binResult.ok) {
-        if (binResult.error.includes('MODULE_NOT_FOUND') || binResult.error.includes('routing runtime')) {
-          return; // skip — runtime not installed
-        }
-        throw new Error(`resolveProxyBin failed unexpectedly: ${binResult.error}`);
-      }
+describe('T3: Catalog commands use the model cache folder', () => {
+  beforeAll(warmLiveRuntime, COLD_EXEC_WARM_HOOK_MS);
 
-      if (process.platform === 'win32') return; // shell scripts not available on win32
+  it.each([
+    ['external', discoverExternalModels],
+    ['Claude', discovery.discoverClaudeModels],
+  ] as const)('keeps the live %s catalog unchanged by system temp settings', async (_name, discover) => {
+    expect(await resolveProxyBin()).toMatchObject({ ok: true });
+    const scratchTemp = path.join(tmpDir, 'system-temp');
+    await fsAsync.mkdir(scratchTemp, { mode: 0o700 });
+    vi.stubEnv('TMPDIR', scratchTemp);
+    try {
+      expect(os.tmpdir()).toBe(scratchTemp);
+      const before = await discover(cacheDir, logPath, liveRuntimeDeps);
+      assert(before.known, discoveryLog());
+      expect(before.source).toBe('live');
+      expect(before.aliasToId.size).toBeGreaterThan(0);
 
-      // Create a temp dir with a pre-0.2.0 legacy config (the format 0.2.0 hard-fails on
-      // when it finds it in the spawn cwd). If production incorrectly used process.cwd()
-      // for the spawn, this stub would see the file and exit non-zero → result.known:false.
-      // Because production uses os.tmpdir(), the stub sees no config and returns valid JSON.
-      const legacyConfigDir = await fsAsync.mkdtemp(
-        path.join(os.tmpdir(), 'devflow-t3-legacy-'),
-      );
-      const originalCwd = process.cwd();
-
-      try {
-        await fsAsync.writeFile(
-          path.join(legacyConfigDir, 'subswitch.config.json'),
-          JSON.stringify({ codex: { apiKey: 'legacy-key' } }),
-          'utf-8',
-        );
-
-        // Stub: exits 1 if subswitch.config.json exists in cwd (simulates 0.2.0 hard-fail
-        // on legacy config), exits 0 and emits valid JSON otherwise (spawn cwd was clean).
-        const stubContent = [
-          '#!/bin/sh',
-          '[ -f "subswitch.config.json" ] && exit 1',
-          `echo '${VALID_PAYLOAD}'`,
-          'exit 0',
-        ].join('\n') + '\n';
-        const stub = await writeStubScript(tmpDir, 'stub-t3-cwd-check.sh', stubContent);
-
-        // Change process cwd to the legacy config dir — if the spawn uses process.cwd()
-        // instead of os.tmpdir(), the stub would detect the config and exit 1 → known:false.
-        process.chdir(legacyConfigDir);
-
-        // shellDeps runs the real shell stub — cwd comes from opts.cwd,
-        // which production sets to os.tmpdir(). If production used process.cwd() the stub
-        // would find subswitch.config.json and exit 1 → known:false (test would catch it).
-        const deps = shellDeps(stub);
-
-        const result = await discoverExternalModels(cacheDir, logPath, deps);
-
-        // The stub ran with cwd = os.tmpdir() (no legacy config) → exited 0 → known:true.
-        // If production had used process.cwd() (= legacyConfigDir), stub would exit 1 → known:false.
-        expect(result.known).toBe(true);
-        if (result.known) {
-          expect(result.source).toBe('live');
-        }
-      } finally {
-        process.chdir(originalCwd);
-        await fsAsync.rm(legacyConfigDir, { recursive: true, force: true });
-      }
-    },
-    10_000,
-  );
+      await fsAsync.writeFile(path.join(scratchTemp, 'subswitch.config.json'), JSON.stringify({
+        providers: { codex: { aliases: { 'temp-only-alias': 'gpt-6.1-terra' } } },
+        codexIngress: { claude: { aliases: { opus: 'claude-temp-only' } } },
+      }));
+      const after = await discover(path.join(tmpDir, 'fresh-cache'), logPath, liveRuntimeDeps);
+      expect(after, discoveryLog()).toEqual(before);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 2 * LIVE_SPAWN_TEST_TIMEOUT_MS);
 });
 
 // ---------------------------------------------------------------------------
@@ -1412,14 +1570,15 @@ describe('T13: Real-binary — user-level runtime config is isolated from discov
    * whose `.config/subswitch/config.json` holds `userConfig`. HOME is one of the
    * scrubChildEnv allowlisted vars, so the child resolves its user config from it.
    */
-  async function discoverWithUserConfig(userConfig: string): Promise<ExternalModelCatalog> {
+  async function discoverWithUserConfig<T>(userConfig: string,
+    discover: (...args: Parameters<typeof discoverExternalModels>) => Promise<T>): Promise<T> {
     const home = path.join(tmpDir, 'home');
     await fsAsync.mkdir(path.join(home, '.config', 'subswitch'), { recursive: true });
     await fsAsync.writeFile(path.join(home, '.config', 'subswitch', 'config.json'), userConfig, 'utf-8');
     const origHome = process.env['HOME'];
     process.env['HOME'] = home;
     try {
-      return await discoverExternalModels(cacheDir, logPath, liveRuntimeDeps);
+      return await discover(cacheDir, logPath, liveRuntimeDeps);
     } finally {
       if (origHome === undefined) {
         delete process.env['HOME'];
@@ -1439,14 +1598,14 @@ describe('T13: Real-binary — user-level runtime config is isolated from discov
     throw new Error(`resolveProxyBin failed unexpectedly: ${binResult.error}`);
   }
 
-  it('a malformed user-level config does not fail live discovery', async (ctx) => {
-    if (await skipWithoutRuntime(ctx)) return;
+  it.each([
+    ['external', discoverExternalModels],
+    ['Claude', discovery.discoverClaudeModels],
+  ] as const)('a malformed user-level config does not fail the %s catalog', async (_name, discover) => {
+    expect(await resolveProxyBin()).toMatchObject({ ok: true });
+    const result = await discoverWithUserConfig<ExternalModelCatalog | discovery.ClaudeModelsCatalog>('{"not": "closed"', discover);
 
-    const result = await discoverWithUserConfig('{"not": "closed"');
-
-    expect(result.known, discoveryLog()).toBe(true);
-    if (!result.known) return; // TypeScript narrowing only
-    expect(result.source).toBe('live');
+    expect(result, discoveryLog()).toMatchObject({ known: true, source: 'live' });
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);
 
   it('aliases from a user-level config are not offered — the relay never routes them', async (ctx) => {
@@ -1454,12 +1613,25 @@ describe('T13: Real-binary — user-level runtime config is isolated from discov
 
     const result = await discoverWithUserConfig(
       JSON.stringify({ providers: { codex: { aliases: { 'user-only-alias': 'gpt-5.6-terra' } } } }),
+      discoverExternalModels,
     );
 
-    expect(result.known, discoveryLog()).toBe(true);
-    if (!result.known) return; // TypeScript narrowing only
+    assert(result.known, discoveryLog());
     expect(result.source).toBe('live');
     expect(result.selectableNames).not.toContain('user-only-alias');
+  }, LIVE_SPAWN_TEST_TIMEOUT_MS);
+
+  it('keeps the built-in Claude aliases with a user-level alias override', async () => {
+    expect(await resolveProxyBin()).toMatchObject({ ok: true });
+    const result = await discoverWithUserConfig(
+      JSON.stringify({ codexIngress: { claude: { aliases: { opus: 'claude-user-only' } } } }),
+      discovery.discoverClaudeModels,
+    );
+
+    assert(result.known, discoveryLog());
+    expect(result.source).toBe('live');
+    expect(result.aliasToId.get('opus')).toMatch(/^claude-opus-/);
+    expect(result.ids).not.toContain('claude-user-only');
   }, LIVE_SPAWN_TEST_TIMEOUT_MS);
 });
 

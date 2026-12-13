@@ -5,6 +5,7 @@ import { DOCTOR_POLL_DEADLINE_MS } from './doctor-json.js';
 import { readOwnFileSync } from './read-own-file.js';
 
 export const PROXY_UPDATE_LOCK_NAME = '.proxy-update.lock';
+export const PROXY_SPAWN_LOCK_NAME = '.proxy-spawn.lock';
 export const PROXY_UPDATE_LOCK_STALE_PREFIX = `${PROXY_UPDATE_LOCK_NAME}.stale-`;
 export const PROXY_LOCK_EMPTY_AGE_MS = 5_000;
 export const PROXY_LOCK_WAIT_MS = 2_000;
@@ -260,14 +261,14 @@ function createLock(dir: string): LockResult<HeldEntry> {
   }
 }
 
-function acquire(dir: string): LockResult<HeldEntry> {
+function acquire(dir: string, allowEmptyBreak: boolean): LockResult<HeldEntry> {
   const first = createLock(dir);
   if (first.ok || first.error !== 'busy') return first;
   const seen = inspect(dir);
   switch (seen.kind) {
     case 'absent': return createLock(dir);
     case 'dead': return breakDead(dir, seen);
-    case 'empty': return matchesDirectory(dir, seen.entry)
+    case 'empty': return allowEmptyBreak && matchesDirectory(dir, seen.entry)
       ? writeNewHolder(dir, seen.entry, 'holder') : { ok: false, error: 'busy' };
     case 'busy':
     case 'unverified': return { ok: false, error: seen.kind };
@@ -279,12 +280,31 @@ function acquire(dir: string): LockResult<HeldEntry> {
  * Keep the folder in place during a stale break. Claim the dead token before an atomic holder file replacement.
  * Return Result types for lock and callback failures. Never throw.
  */
-export async function withProxyUpdateLock<T>(
-  devflowDir: string,
-  options:
-    | { readonly wait: 'none' | 'bounded' }
-    | { readonly wait: 'extended'; readonly waitMs: number; readonly onBusy: () => void },
-  work: (lock: ProxyUpdateLock) => T | Promise<T>,
+export function withProxyUpdateLock<T>(
+  devflowDir: string, options: LockOptions, work: (lock: ProxyUpdateLock) => T | Promise<T>,
+): Promise<LockResult<T>> {
+  return withProxyLock(devflowDir, PROXY_UPDATE_LOCK_NAME, options, work);
+}
+
+type LockOptions = { readonly wait: 'none' | 'bounded' }
+  | { readonly wait: 'extended'; readonly waitMs: number; readonly onBusy: () => void };
+
+/** @D-RELAY-SKEW-RESTART The holder file prevents the hook from removing a live handover lock. */
+export function withProxySpawnLock<T>(outer: ProxyUpdateLock, work: (stillHeld: () => boolean) => T | Promise<T>): Promise<LockResult<T>> {
+  if (!outer.stillHeld()) return Promise.resolve({ ok: false, error: 'unverified' });
+  return withProxyLock(outer.devflowDir, PROXY_SPAWN_LOCK_NAME, { wait: 'none' }, inner =>
+    work(() => outer.stillHeld() && inner.stillHeld()));
+}
+
+export function peekProxySpawnLock(devflowDir: string): 'free' | 'busy' | 'abandoned' {
+  const { kind } = inspect(join(devflowDir, PROXY_SPAWN_LOCK_NAME));
+  if (kind === 'absent') return 'free';
+  return kind === 'dead' ? 'abandoned' : 'busy';
+}
+
+async function withProxyLock<T>(
+  devflowDir: string, name: typeof PROXY_UPDATE_LOCK_NAME | typeof PROXY_SPAWN_LOCK_NAME,
+  options: LockOptions, work: (lock: ProxyUpdateLock) => T | Promise<T>,
 ): Promise<LockResult<T>> {
   try {
     const root = resolve(devflowDir);
@@ -292,7 +312,7 @@ export async function withProxyUpdateLock<T>(
     if (!isOwnDirectory(rootEntry)) {
       return { ok: false, error: isDirectoryOwnedByUser(rootEntry) ? 'root-writable' : 'unverified' };
     }
-    const dir = join(root, PROXY_UPDATE_LOCK_NAME);
+    const dir = join(root, name);
     const waitMs = options.wait === 'extended' ? options.waitMs : PROXY_LOCK_WAIT_MS;
     if (!Number.isSafeInteger(waitMs) || waitMs < 0) return { ok: false, error: 'lock-io' };
     const retries = options.wait === 'none' ? 0 : Math.ceil(waitMs / PROXY_LOCK_POLL_MS);
@@ -300,7 +320,7 @@ export async function withProxyUpdateLock<T>(
     let announced = false;
     let error: ProxyUpdateLockError = 'busy';
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const result = acquire(dir);
+      const result = acquire(dir, name === PROXY_UPDATE_LOCK_NAME);
       if (!result.ok) {
         error = result.error;
         if (error === 'lock-io' || attempt === retries) break;
