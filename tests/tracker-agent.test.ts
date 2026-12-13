@@ -1590,7 +1590,7 @@ describe('Setup agent write chain, executed (AC-3.15)', () => {
     // every row of it is a value that failed its own shape gate.
     const sandbox = makeSandbox();
     const withSubstitutions =
-      `${COMPOSED_FILE}\n\n### Substitutions\n- ## Assignee: discarded scanned value, default applied`;
+      `${COMPOSED_FILE}\n\n### Substitutions\n- ## Reference Rendering: discarded scanned value, default applied`;
     expect(
       withSubstitutions.indexOf('### Substitutions'),
       'the fixture must place the section AFTER the tail anchor, or it proves nothing',
@@ -1816,10 +1816,20 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
     expect(headings).toEqual([...TRACKER_SCHEMA_SECTIONS]);
   });
 
+  it('defines eight sections and uses current-user identity only for dedup', () => {
+    expect(TRACKER_SCHEMA_SECTIONS).toHaveLength(8);
+    expect(TRACKER_TEXT).not.toMatch(/## (?:Iteration Policy|Assignee)\b/);
+    expect(TRACKER_TEXT).toContain('| identify the current user | `## Dedup Strategy` (`authored-marker`) |');
+
+    const assumptions = readFileSync(path.join(ROOT, 'docs/reference/platform-assumptions.md'), 'utf-8');
+    expect(assumptions).not.toMatch(/## (?:Iteration Policy|Assignee)\b/);
+    expect(assumptions).toContain('| identify current user | dedup rung selection |');
+  });
+
   it('known-bad probe: a renamed or dropped heading is reported', () => {
     const renamed = template!.replace('## Tech Debt', '## Technical Debt');
     expect(collectTrackerTemplateHeadings(renamed)).not.toEqual([...TRACKER_SCHEMA_SECTIONS]);
-    const dropped = template!.split('\n').filter(l => l.trim() !== '## Assignee').join('\n');
+    const dropped = template!.split('\n').filter(l => l.trim() !== '## Dedup Strategy').join('\n');
     expect(collectTrackerTemplateHeadings(dropped)).not.toEqual([...TRACKER_SCHEMA_SECTIONS]);
   });
 
@@ -1893,9 +1903,9 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
   });
 
   it('known-bad probe: the row parser reports a blanked cell and ignores escaped pipes', () => {
-    const blanked = '| `## Assignee` | global-safe |  | enum |';
+    const blanked = '| `## Dedup Strategy` | global-safe |  | enum |';
     expect(collectTrackerSchemaRows(blanked)[0].absent).toBe('');
-    const escaped = '| `## Assignee` | global-safe | `none` | enum: `none` \\| `self` |';
+    const escaped = '| `## Dedup Strategy` | global-safe | `none` | enum: `none` \\| `self` |';
     const parsed = collectTrackerSchemaRows(escaped);
     expect(parsed).toHaveLength(1);
     expect(parsed[0].validator).toContain('self');
@@ -1920,7 +1930,7 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
     // predicate is the rule's own: global-safe, a closed enum, and a documented
     // default that is ITSELF one of that enum's values. `## Dedup Strategy` is a
     // closed enum whose default is a live probe, so it is deliberately outside
-    // the rule — a third row that qualified would have to be named here in the
+    // the rule — another row that qualified would have to be named here in the
     // same commit as the table change that made it qualify.
     const rows = collectTrackerSchemaRows(TRACKER_TEXT);
     const bare = (cell: string): string => cell.replace(/`/g, '').trim();
@@ -1931,7 +1941,7 @@ describe('~/.devflow/tracker.md schema template (§14.3, P3a-S16)', () => {
     expect(
       constantEnumRows.map(row => bare(row.section)),
       'the rows the rule governs — global-safe, closed enum, default inside the enum',
-    ).toEqual(['## Assignee', '## Tech Debt']);
+    ).toEqual(['## Tech Debt']);
     expect(
       rows.filter(row => row.scope === 'global-safe' && /^enum: /.test(row.validator)).length,
       'a closed-enum global-safe row whose default is NOT a member must exist, or the rule\'s ' +

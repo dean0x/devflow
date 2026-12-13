@@ -1391,7 +1391,7 @@ export const TRACKER_TEMPLATE_FENCE_TAG = 'tracker-md-template'
  * a deliberate schema change; one that does not is the accident the oracle
  * refuses at import.
  */
-export const TRACKER_SCHEMA_SECTION_COUNT = 10
+export const TRACKER_SCHEMA_SECTION_COUNT = 8
 
 /**
  * Named collector: the ways a candidate §14.3 heading list fails to be an oracle.
@@ -1471,9 +1471,7 @@ export const TRACKER_SCHEMA_SECTIONS: readonly string[] = requireSchemaOracle([
   '## Project',
   '## Issue Types',
   '## Required Fields',
-  '## Iteration Policy',
   '## Transitions',
-  '## Assignee',
   '## Tech Debt',
   '## Reference Rendering',
   '## Dedup Strategy',

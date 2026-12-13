@@ -97,15 +97,7 @@ const IDENTITY_PAYLOADS = [
  * targeting a different sink: command substitution (two spellings), flag
  * injection, line injection, size, credential-in-URL, and query-operator escape.
  *
- * THE LAST TWO ARE IDENTITY PAYLOADS, and the cell they exist for is `## Assignee`.
- * That cell admits `none` and `self` and nothing else, and §14.3 adds a second
- * prohibition in the strongest form — "**never** a literal email address or account
- * identifier". A closed set rejects everything outside it, so none of the seven
- * register payloads ever exercises that second prohibition; an address or an opaque
- * account id is well-formed, carries no metacharacter, and is exactly what an author
- * substitutes when the identify-current-user capability is unavailable. The clause is
- * modelled as a validator KIND below and graded on its own terms, so these two rows
- * are the cell's own prohibition doing work rather than the closed set doing it again.
+ * The last two exercise Setup's separate ban on literal identities.
  */
 const HOSTILE_PAYLOADS: ReadonlyArray<readonly [label: string, payload: string]> = [
   ['backtick command substitution', 'PROJ`whoami`'],
@@ -144,9 +136,7 @@ const MIN_HOSTILE_PAYLOADS = 9;
  * test — and it is a property of the CELL, graded by the arm that reads the kind,
  * never by a rejection reason pushed for every payload whatever the payload is.
  *
- * `deniedShape` is the one prose prohibition in the table with teeth of its own:
- * `## Assignee`'s "**never** a literal email address or account identifier" names
- * two shapes that no closed set and no metacharacter denylist describes.
+ * `deniedShape` models the write rule against literal identities.
  */
 type ValidatorKind =
   | 'regex'
@@ -171,7 +161,7 @@ interface Validator {
 }
 
 /**
- * The shapes `## Assignee`'s identity clause denies.
+ * The shapes the write rule denies.
  *
  * The clause is prose, and prose grades no payload, so it is modelled here as the
  * two shapes it names. Both are well-formed and metacharacter-free — they are
@@ -183,8 +173,8 @@ const FORBIDDEN_IDENTITY_SHAPES: readonly RegExp[] = [
   /^[0-9a-f]{6,}:[0-9a-f-]{8,}$/i,
 ];
 
-/** The `## Assignee` prohibition, as the schema table spells it. */
-const IDENTITY_DENIAL = /never\*{0,2}\s+a literal email address or account identifier/i;
+/** The write rule, with prose line breaks treated as spaces. */
+const IDENTITY_DENIAL = /\bnever\s+write a site URL containing userinfo or a literal email address or account\s+identifier\b/i;
 
 /** The prefix every identity-shape rejection reason carries. */
 const IDENTITY_REASON = 'matches the denied identity shape';
@@ -383,7 +373,6 @@ function sectionOf(row: TrackerSchemaRow): string {
  * payloads while the coverage arm above still counted its section.
  */
 const TOTAL_REJECTION_ONLY_SECTIONS: readonly string[] = [
-  '## Iteration Policy',
   '## Transitions',
 ];
 
@@ -428,53 +417,15 @@ describe('hostile values: tracker.md fields (AC-3.7, register row 22)', () => {
     ).toBe(HOSTILE_PAYLOADS.length);
   });
 
-  it('`## Assignee`\'s identity clause is what refuses the two identity payloads', () => {
-    // Why the last two payload rows exist, asserted rather than narrated. A closed
-    // set rejects everything outside it, so none of the seven register payloads ever
-    // exercises §14.3's second prohibition on this cell — "**never** a literal email
-    // address or account identifier". The clause is therefore modelled as a KIND and
-    // graded on its own terms here: over a copy whose closed set is widened to a free
-    // string, an ordinary name walks in and these two are still refused. Without that
-    // arm the two rows would be two more values the closed set rejects, and the cell's
-    // own prohibition would be graded by nothing at all.
-    //
-    // `## Required Fields` is NOT a second subject: it denies by allowlist, which is
-    // the same reason it rejects every other payload in the table, and the payload
-    // grid below already covers it.
-    const row = rows.find(r => sectionOf(r) === '## Assignee');
-    if (row === undefined) {
-      throw new Error('`## Assignee` has no validator row — the identity payloads have no subject');
-    }
-    const arms = parseValidatorArms(row.validator);
+  it('the write rule refuses literal identities independently of field validators', () => {
+    const rule = TRACKER_TEXT.match(IDENTITY_DENIAL)?.[0] ?? '';
+    expect(rule, 'Setup must ban literal identities at the write boundary').not.toBe('');
+    const arms = parseValidatorArms(`\`^[A-Za-z0-9@:._-]{1,60}$\`; ${rule}`);
+    expect(collectAcceptingArms(arms, 'bob')).not.toEqual([]);
     for (const payload of IDENTITY_PAYLOADS) {
-      expect(
-        /[`$;|&\n"'\\]/.test(payload),
-        `${JSON.stringify(payload)} must carry NO shell or query metacharacter, or it is just ` +
-        `another spelling of a row above`,
-      ).toBe(false);
-      expect(
-        arms.flatMap(arm => rejectionReasons(arm, payload)).some(r => r.startsWith(IDENTITY_REASON)),
-        `${JSON.stringify(payload)} must be refused by the identity clause itself, not only by ` +
-        `the closed set that rejects every payload in the table`,
-      ).toBe(true);
-    }
-
-    // The closed set replaced by a permissive shape — everything the cell still
-    // refuses after that is the identity clause's own work.
-    const widened = parseValidatorArms(
-      row.validator.replace(/enum:[^;]*;/, '`^[A-Za-z0-9@:._-]{1,60}$`;'),
-    );
-    expect(
-      collectAcceptingArms(widened, 'bob'),
-      'the widened copy must admit an ordinary name, or it is not a widening and the arms below ' +
-      'prove nothing',
-    ).not.toEqual([]);
-    for (const payload of IDENTITY_PAYLOADS) {
-      expect(
-        collectAcceptingArms(widened, payload),
-        `${JSON.stringify(payload)} must STILL be refused once the closed set is widened — that ` +
-        `refusal is the identity clause doing the work this row claims for it`,
-      ).toEqual([]);
+      expect(/[`$;|&\n"'\\]/.test(payload)).toBe(false);
+      expect(arms.flatMap(arm => rejectionReasons(arm, payload))).toEqual([expect.stringContaining(IDENTITY_REASON)]);
+      expect(collectAcceptingArms(arms, payload), payload).toEqual([]);
     }
   });
 
@@ -622,12 +573,10 @@ describe('hostile values: tracker.md fields (AC-3.7, register row 22)', () => {
     ).not.toEqual([]);
   });
 
-  it('known-bad probe: the identity clause is read off the cell, not assumed', () => {
-    // The kind has to come from the prohibition's own words, or `deniedShape` is a
-    // check this file applies to cells that never declared it.
+  it('known-bad probe: the identity prohibition must be explicit', () => {
     expect(parseValidator('enum: `none` \\| `self`').kinds).not.toContain('deniedShape');
     const declared = parseValidator(
-      'enum: `none` \\| `self`; **never** a literal email address or account identifier',
+      'enum: `none` \\| `self`; never write a site URL containing userinfo or a literal email address or account identifier',
     );
     expect(declared.kinds, 'the clause as the table spells it must be read').toContain('deniedShape');
     expect(
@@ -666,7 +615,6 @@ describe('hostile values: tracker.md fields (AC-3.7, register row 22)', () => {
       'regex',
       'closedSet',
       'denylist',
-      'deniedShape',
       'enumerated',
     ] as const) {
       expect(live, `no schema row declares a '${kind}' validator — parser surface with no subject`).toContain(kind);

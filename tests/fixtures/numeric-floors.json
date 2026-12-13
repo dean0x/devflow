@@ -192,7 +192,7 @@
       "pattern": "const MIN_HOSTILE_PAYLOADS = 9;",
       "occurrences": 1,
       "sourceFile": "tests/tracker/hostile-values.test.ts",
-      "description": "Rows HOSTILE_PAYLOADS must carry — seven register payloads, each targeting a different sink (command substitution in two spellings, flag injection, line injection, size, credential-in-URL, query-operator escape), plus the two identity payloads that are the only rows exercising `## Assignee`'s second prohibition. Registered as a FLOOR because the payload grid grades every row against every schema cell: a row ADDED widens the evidence and must never cost a suite failure, while a row REMOVED narrows the sinks the grid covers with nothing else reporting it. Spelled as an exact count it was the ratchet inverted — adding a payload, the thing a reviewer most wants a contributor to do, failed the suite."
+      "description": "Nine hostile values. Seven exercise the field validators. Two literal identity values also exercise the independent Setup write rule."
     },
     {
       "id": "min-hostile-refs",
@@ -1429,12 +1429,12 @@
       "description": "The Skim agent body of the curation-off build, dist/curation-off/agents/skim.md, in bytes. Added by #718 (lean other targets) at 5,495, after the cut from 6,586. Lowered by #706 (lean descriptions, the rest) to 5483. Lowered from 5483 to 5448 by #774 (pass file paths), the measured size with no headroom, with the curation-on build."
     },
     {
-      "id": "tracker-body-max",
-      "ceiling": 18118,
-      "pattern": "['setup', 'on', 18_118],",
+      "id": "setup-body-max",
+      "ceiling": 17633,
+      "pattern": "['setup', 'on', 17_633],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Setup agent body, src/assets/agents/setup.md, in bytes. It is hand-authored, with one build. Each turn of a Setup spawn reads it. The ceiling is 18,118 bytes, the measured size after #756 removed the Wave Filter section, schema row and rule."
+      "description": "The Setup agent body, src/assets/agents/setup.md, in bytes. It is hand-authored, with one build. Each turn of a Setup spawn reads it. Lower the ceiling from 18,118 bytes to 17,633 bytes. This is the measured size after the Iteration Policy and Assignee sections were removed."
     },
     {
       "id": "catalog-description-max",

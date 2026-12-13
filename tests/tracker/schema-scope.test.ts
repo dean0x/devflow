@@ -311,7 +311,7 @@ describe('[DR-21] writer ↔ reader heading equality, both directions', () => {
 const RETIRED_WAVE_FILTER_HEADING = '## Wave Filter';
 
 /**
- * A tracker conventions file written before the Wave Filter section was retired.
+ * A tracker conventions file written before the three unused sections were retired.
  * It stays on the user's disk (user content, never rewritten), so the reader meets
  * it on every run. Inline on purpose: the fixture must not move with the oracle.
  */
@@ -328,7 +328,10 @@ const OLD_SHAPE_TRACKER_FILE = [
   '- Task',
   '',
   '## Iteration Policy',
-  '- none',
+  '# UNRESOLVED: Iteration Policy — edit this line',
+  '',
+  '## Assignee',
+  'none',
   '',
   RETIRED_WAVE_FILTER_HEADING,
   '- status: Ready',
@@ -348,30 +351,29 @@ function collectTrackerFileHeadings(file: string): string[] {
 
 /**
  * Named collector: how the reader contract treats an old-shape tracker file.
- * The retired heading must be absent from the contract's section list, the contract
- * must say an unlisted section is ignored and never DEGRADED, and the file's
- * retired heading must be the only one of its headings the list does not name.
+ * The reader must ignore only the retired sections, even when one holds a sentinel.
  */
-export function collectOldShapeDefects(block: string, file: string): string[] {
+function collectOldShapeDefects(block: string, file: string): string[] {
+  const retired = ['## Iteration Policy', '## Assignee', RETIRED_WAVE_FILTER_HEADING];
   const defects: string[] = [];
   const listed = new Set(collectContractHeadings(block));
-  if (listed.has(RETIRED_WAVE_FILTER_HEADING)) {
-    defects.push(`the reader contract still lists ${RETIRED_WAVE_FILTER_HEADING}`);
+  for (const heading of retired) {
+    if (listed.has(heading)) defects.push(`the reader contract still lists ${heading}`);
   }
   if (!/A section not in this list is ignored, never DEGRADED/.test(block)) {
     defects.push('the reader contract does not say an unlisted section is ignored, never DEGRADED');
   }
   const unlisted = collectTrackerFileHeadings(file).filter(heading => !listed.has(heading));
-  if (unlisted.join('\n') !== RETIRED_WAVE_FILTER_HEADING) {
+  if (unlisted.join('\n') !== retired.join('\n')) {
     defects.push(
       `the file headings the contract does not list are [${unlisted.join(', ')}]; ` +
-      `expected only ${RETIRED_WAVE_FILTER_HEADING}`,
+      `expected only ${retired.join(', ')}`,
     );
   }
   return defects;
 }
 
-describe('[AC-11] an old-shape tracker file with a Wave Filter section is read, not degraded', () => {
+describe('a conventions file with retired sections is read, not degraded', () => {
   const block = preambleContractBlock();
 
   /** Replace `from` with `to` in the block, failing loud when `from` is absent. */
@@ -386,7 +388,7 @@ describe('[AC-11] an old-shape tracker file with a Wave Filter section is read, 
     expect(headings.length, 'the fixture needs sections beside the retired one').toBeGreaterThan(3);
   });
 
-  it('the contract lists no Wave Filter, ignores an unlisted section, and the file\'s other headings are listed', () => {
+  it('the contract ignores the retired sections and still lists the other headings', () => {
     expect(collectOldShapeDefects(block, OLD_SHAPE_TRACKER_FILE)).toEqual([]);
   });
 
@@ -394,7 +396,7 @@ describe('[AC-11] an old-shape tracker file with a Wave Filter section is read, 
     const seeded = seed('`## Project` (site, key)', '`## Wave Filter` · `## Project` (site, key)');
     expect(collectOldShapeDefects(seeded, OLD_SHAPE_TRACKER_FILE)).toEqual([
       `the reader contract still lists ${RETIRED_WAVE_FILTER_HEADING}`,
-      expect.stringContaining('expected only ## Wave Filter'),
+      expect.stringContaining('expected only ## Iteration Policy, ## Assignee, ## Wave Filter'),
     ]);
   });
 
