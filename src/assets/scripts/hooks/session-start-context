@@ -812,6 +812,14 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
       return 1
     fi
 
+    # Do not request Setup or spend an attempt if devflow's copy is absent.
+    _SC_TRK_CLAUDE="$HOME/.claude"
+    case "${CLAUDE_CONFIG_DIR:-}" in /*) _SC_TRK_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
+    if [ ! -f "$_SC_TRK_CLAUDE/agents/devflow/setup.md" ]; then
+      dbg "tracker directive suppressed: devflow Setup agent is absent"
+      return 1
+    fi
+
     # Gate 6 — the increment must LAND. [DR-02] Increment on EMISSION, not on the
     # agent's completion: a crashed agent never reaches its own increment, so without
     # this the crash-loop case stays uncapped even with the agent-side counter. The

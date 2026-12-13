@@ -9,7 +9,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { TRACKER_ATTEMPTS_MAX } from '../src/core/tracker.js';
-import { HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS, runGitForFarm, runHook } from './shell-hooks-helpers.js';
+import { HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS, runGitForFarm, runHook, seedSetupAgent } from './shell-hooks-helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 // =============================================================================
@@ -41,7 +41,8 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 //   4. `source` ∈ {startup, clear} — resume/compact carry no new setup;
 //   5. a fresh `.tracker.processing` claim ⇒ a live agent owns the run;
 //   6. the SHAPE of the paths the directive interpolates;
-//   7. the attempt increment must actually LAND.
+//   7. the installed Setup agent must exist;
+//   8. the attempt increment must actually LAND.
 //
 // Every case here runs with a SEEDED temp HOME (R4 — an empty fixture
 // would pass vacuously). The hook reads the machine root at $HOME/.devflow and
@@ -85,6 +86,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     execFileSync('git', ['init', '-q'], { cwd: tmpDir, stdio: 'pipe' });
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-tracker-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedSetupAgent(path.join(homeDir, '.claude'));
   });
 
   afterEach(() => {
@@ -206,7 +208,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * whole of its isolation (AC-3.22).
    */
   function trackerEnv(extra: Record<string, string> = {}): Record<string, string> {
-    return { ...extra };
+    return { CLAUDE_CONFIG_DIR: '', ...extra };
   }
 
   function contextOf(stdout: string): string {
@@ -228,6 +230,45 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   function emittedNothing(stdout: string): boolean {
     return stdout.trim() === '' || !contextOf(stdout).includes(BANNER);
   }
+
+  it.each([undefined, '2\n'])('suppresses Setup and preserves the attempt counter (%j) without an installed agent', (attempts) => {
+    fs.unlinkSync(path.join(homeDir, '.claude', 'agents', 'devflow', 'setup.md'));
+    seedTracker(homeDir, { provider: 'jira', attempts });
+
+    const { stdout, exitCode } = run();
+
+    expect(exitCode).toBe(0);
+    expect(emittedNothing(stdout)).toBe(true);
+    const counter = attemptsOf(homeDir);
+    expect(fs.existsSync(counter) ? fs.readFileSync(counter, 'utf-8') : undefined).toBe(attempts);
+  });
+
+  it('uses an absolute CLAUDE_CONFIG_DIR instead of the home Claude directory', () => {
+    const custom = path.join(tmpDir, 'custom config');
+    const env = { CLAUDE_CONFIG_DIR: custom };
+    seedTracker(homeDir, { provider: 'jira' });
+
+    expect(emittedNothing(run(sessionStart(tmpDir), homeDir, env).stdout)).toBe(true);
+    expect(fs.existsSync(attemptsOf(homeDir))).toBe(false);
+
+    seedSetupAgent(custom);
+    expect(contextOf(run(sessionStart(tmpDir), homeDir, env).stdout)).toContain(BANNER);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('1\n');
+  });
+
+  it('uses the home Claude directory instead of a relative CLAUDE_CONFIG_DIR', () => {
+    const custom = path.join(tmpDir, 'custom config');
+    const env = { CLAUDE_CONFIG_DIR: path.relative(process.cwd(), custom) };
+    const homeSetup = path.join(homeDir, '.claude', 'agents', 'devflow', 'setup.md');
+    seedTracker(homeDir, { provider: 'jira' });
+
+    expect(contextOf(run(sessionStart(tmpDir), homeDir, env).stdout)).toContain(BANNER);
+
+    fs.unlinkSync(homeSetup);
+    seedSetupAgent(custom);
+    expect(emittedNothing(run(sessionStart(tmpDir), homeDir, env).stdout)).toBe(true);
+    expect(fs.readFileSync(attemptsOf(homeDir), 'utf-8')).toBe('1\n');
+  });
 
   // ---------------------------------------------------------------------------
   // The positive path
@@ -1871,6 +1912,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
   /** A ~/.devflow under an arbitrary HOME, seeded for the jira directive. */
   function seedHomeDevflow(dir: string): void {
+    seedSetupAgent(path.join(path.dirname(dir), '.claude'));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '.tracker.enabled'), 'jira\n');
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
@@ -1928,7 +1970,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     const cleanHome = path.join(tmpDir, 'home-clean');
     const cleanDevflow = path.join(cleanHome, '.devflow');
     seedHomeDevflow(cleanDevflow);
-    const viaHome = contextOf(runHook(CONTEXT_HOOK, sessionStart(tmpDir), cleanHome).stdout);
+    const viaHome = contextOf(run(sessionStart(tmpDir), cleanHome).stdout);
     expect(viaHome).toContain(BANNER);
     expect(viaHome).toContain(`Devflow directory: ${cleanDevflow}`);
   });
@@ -2037,6 +2079,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
     // The machine root is $HOME/.devflow (D-ONE-HOME): the hostile shape rides in on HOME.
     const hostileHome = path.join(tmpDir, 'dev flow home');
+    seedSetupAgent(path.join(hostileHome, '.claude'));
     fs.mkdirSync(path.join(hostileHome, '.devflow'), { recursive: true });
     fs.writeFileSync(path.join(hostileHome, '.devflow', '.tracker.enabled'), 'jira\n');
 

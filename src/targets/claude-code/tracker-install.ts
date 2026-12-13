@@ -18,6 +18,7 @@ import { agentSourceDirs, type AgentSourceDirs } from '../../core/assets.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
+import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from './linked-folder.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -56,7 +57,7 @@ export interface ConvergeTrackerArtifactsResult {
   agent: TrackerAgentState;
   /** `setup.md`, if it was a link, now a real file. What it pointed to was left as it was. */
   replacedLinks: readonly string[];
-  /** `agents/devflow`, if it is a link or not a folder: nothing was written there. */
+  /** `agents` or `agents/devflow` when it is a link or not a folder. */
   refusedFolders: readonly string[];
 }
 
@@ -100,15 +101,11 @@ async function firstExisting(candidates: readonly string[]): Promise<string | un
 // ── Convergence ────────────────────────────────────────────────────────────
 
 /**
- * Converge the Setup agent file: install it, whatever the machine's provider.
+ * Install Setup for every provider unless the user owns an agent named Setup.
  *
- * D-INSTALL-ALL-PROVIDERS: every install carries the agent. The provider a
- * session learns conventions for is resolved per repository — a committed
- * `.devflow/project.json` can select jira on a machine whose default is github —
- * so the agent the session-start directive names must be spawnable on every
- * machine, not only on the ones whose manifest chose a tool-call provider. It is
- * INERT until that directive fires, which happens only for a provider with no
- * learned conventions.
+ * D-INSTALL-ALL-PROVIDERS: a repository can select Jira on a machine whose default
+ * is GitHub. The session-start hook emits the directive only if devflow's copy is
+ * present and the provider needs conventions.
  *
  * Compare the installed file with the source after the server stamp and model and effort carry.
  * A byte match reports `unchanged`; a difference in the rest of the file triggers a repair.
@@ -142,8 +139,11 @@ export async function convergeTrackerArtifacts(
   }
 
   const target = agentTarget(claudeDir);
-  // A link at the folder sends the write into another place, so the folder is proven first.
-  if (await refuseUnrealFolder(links, path.dirname(target))) return finish(false, 'unchanged');
+  const agentsTarget = path.dirname(target);
+  // Prove both folders before the guard can remove a file or convergence can write one.
+  if (await refuseUnrealFolder(links, path.dirname(agentsTarget))) return finish(false, 'unchanged');
+  if (await refuseUnrealFolder(links, agentsTarget)) return finish(false, 'unchanged');
+  if (await skipsForUserOwnedType(SETUP_AGENT_NAME, claudeDir, agentsTarget, warn)) return finish(false, 'unchanged');
 
   const dirs = opts.agentSourceDirs ?? agentSourceDirs();
   const candidates = dirs.map(dir => path.join(dir, mdFileName(SETUP_AGENT_NAME)));

@@ -9,7 +9,7 @@ import { execSync } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { execHook, HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS } from './shell-hooks-helpers.js';
+import { execHook, HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, seedSetupAgent } from './shell-hooks-helpers.js';
 
 const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks');
 
@@ -216,7 +216,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
       // Never the inherited cwd (the developer's repo): the empty-CWD row relies on
       // the hook's guard alone, and a regression there would resolve this directory.
       cwd: tmpDir,
-      env: hookEnv(home),
+      env: { ...hookEnv(home), CLAUDE_CONFIG_DIR: '' },
       stdio: ['pipe', 'pipe', 'pipe'],
     }).toString().trim();
   }
@@ -299,6 +299,7 @@ describe('config guard: session-start-context', { timeout: HOOK_RUN_ALLOWANCE_MS
     const otherHome = mkTmpHome();
     try {
       seedTrackerProvider(tmpHome, 'jira');
+      seedSetupAgent(path.join(tmpHome, '.claude'));
       mkMemoryDir(tmpDir);
       // Section 3 is gated on the project root being inside a repository: the
       // `.git` marker mkTmpDir() seeds satisfies df_has_git_marker's `-e` walk

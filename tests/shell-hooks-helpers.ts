@@ -22,6 +22,12 @@ import { GIT_BIN_PREFIX } from './setup/home-isolation.js';
 /** The hook scripts as authored (source tree), never as installed. */
 export const HOOKS_DIR = path.resolve(import.meta.dirname, '..', 'src', 'assets', 'scripts', 'hooks');
 
+export function seedSetupAgent(claudeDir: string): void {
+  const target = path.join(claudeDir, 'agents', 'devflow', 'setup.md');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '---\nname: Setup\n---\n');
+}
+
 /**
  * One hook-script run's own work — bash, git, jq, the queue appends — on a
  * loaded machine: the 5 s vitest default that the hook tests which exec no node

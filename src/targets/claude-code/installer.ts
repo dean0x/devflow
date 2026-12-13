@@ -28,7 +28,7 @@ import { SETUP_AGENT_NAME } from './tracker-install.js';
 import { isTrackerStampedAgent } from './tracker-servers.js';
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
-import { BUILTIN_OVERRIDE_AGENTS, findForeignAgentOwner } from './agent-type-owner.js';
+import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { restampInstalledCommands } from './language-stamp.js';
 import {
   CHARTER_RELPATH,
@@ -1981,49 +1981,6 @@ async function writeStampedAgent(
     return;
   }
   await fs.writeFile(target, stamped.value.content);
-}
-
-/**
- * D-EXPLORE-NO-CLOBBER, install half: true when `agentName` takes over a built-in
- * agent type (Explore, Plan) and the user already owns an agent of that type under
- * `{claudeDir}/agents`, so devflow's copy must not be installed.
- *
- * The user's file is only ever read. A copy of devflow's own left by an earlier install
- * is removed from `agentsTarget`, since two user-level agents of one type fall back to
- * file load order and the stale one could win. Every outcome that is not a conflict
- * installs: an unreadable agents directory warns and installs rather than withholding
- * the override on a guess. Warn-not-throw, so it never aborts an install.
- */
-async function skipsForUserOwnedType(
-  agentName: string,
-  claudeDir: string,
-  agentsTarget: string,
-  warn: (msg: string) => void,
-): Promise<boolean> {
-  const agentType = BUILTIN_OVERRIDE_AGENTS.get(agentName);
-  if (agentType === undefined) return false;
-
-  const scan = await findForeignAgentOwner({
-    agentsRoot: path.join(claudeDir, 'agents'),
-    ownDir: agentsTarget,
-    agentType,
-  });
-  if (!scan.ok) {
-    warn(`Could not check ${scan.error.dir} for an existing ${agentType} agent (${scan.error.reason}); installing devflow's ${agentType} agent`);
-    return false;
-  }
-  if (scan.value === undefined) return false;
-
-  try {
-    await fs.rm(path.join(agentsTarget, mdFileName(agentName)), { force: true });
-  } catch (err) {
-    warn(`Could not remove devflow's earlier ${agentType} agent — ${String(err)}`);
-  }
-  warn(
-    `Skipped devflow's ${agentType} agent: ${scan.value} already defines ${agentType}, and Claude Code keys agents by name. ` +
-    `That file is left untouched; delete or rename it and re-run \`devflow init\` to use devflow's.`,
-  );
-  return true;
 }
 
 /**

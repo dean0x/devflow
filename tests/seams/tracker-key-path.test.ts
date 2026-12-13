@@ -50,7 +50,7 @@ import {
 } from '../../src/core/tracker.js';
 import { scriptsDir } from '../../src/core/assets.js';
 import { ROOT } from '../helpers.js';
-import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, runHook } from '../shell-hooks-helpers.js';
+import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, runHook, seedSetupAgent } from '../shell-hooks-helpers.js';
 
 const HOOKS_DIR = path.join(scriptsDir(), 'hooks');
 const CONTEXT_HOOK = path.join(HOOKS_DIR, 'session-start-context');
@@ -175,6 +175,7 @@ describe('tracker sentinel: the TS writer and the shell reader agree on every pr
       fs.mkdirSync(project, { recursive: true });
       execFileSync('git', ['init', '-q'], { cwd: project, stdio: 'pipe' });
       fs.mkdirSync(path.join(devflowDir, 'logs'), { recursive: true });
+      seedSetupAgent(path.join(home, '.claude'));
 
       const written = await applyTrackerSentinel(devflowDir, provider);
       expect(written.ok).toBe(true);
@@ -183,6 +184,7 @@ describe('tracker sentinel: the TS writer and the shell reader agree on every pr
         CONTEXT_HOOK,
         { cwd: project, session_id: 'seam', source: 'startup' },
         home,
+        { CLAUDE_CONFIG_DIR: '' },
       );
       expect(exitCode).toBe(0);
       const context = stdout.trim() === '' ? '' : JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
