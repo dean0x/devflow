@@ -449,10 +449,10 @@ git -C {worktree} push; echo "exit=$?"
 
 Run it one worktree at a time, never in parallel, to avoid GitHub API conflicts.
 
-If any issues are FIX_SEPARATE or TECH_DEBT, spawn Git agent. **DUPLICATE issues never create their own debt tickets** — a duplicate of a deferred primary is covered by the primary's ticket:
+If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent. **DUPLICATE issues never create their own debt tickets** — a duplicate of a deferred primary uses the primary's ticket:
 
 ```
-Agent(subagent_type="Git"):
+Agent(subagent_type="Track"):
 "OPERATION: manage-debt
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
 REVIEW_DIR: {TARGET_DIR}
