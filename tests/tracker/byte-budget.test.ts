@@ -38,6 +38,8 @@ import * as path from 'path';
 import { scriptsDir } from '../../src/core/assets.js';
 import {
   MIN_VARIANT_PAIRS,
+  GIT_OPERATIONS,
+  TRACK_OPERATIONS,
   CODE_HOST_OPS,
   PR_HOST_OPS,
   TRACKER_GITHUB_OPS,
@@ -47,7 +49,7 @@ import {
 import { collectTrackerNamingLines, prHostRel } from '../helpers.js';
 import {
   AGENT_ALWAYS_LOADED,
-  TRACK_ALWAYS_LOADED,
+  TRACK_CONFIG_DIR_LINE,
   TRACK_AGENT,
   ALL_OPS,
   CLOSURE_STEP_LIMIT,
@@ -75,6 +77,7 @@ import {
   githubApiMd,
   githubPostingMd,
   gitMd,
+  trackMd,
   largestProviderReference,
   largestTrackerReference,
   loadingBlock,
@@ -288,7 +291,8 @@ const BUDGET_SKILL_MD = 6_154;
  * tests/fixtures/numeric-floors.json; lowering re-pins the value AND the pattern
  * in the same commit.
  */
-const BUDGET_LOADED_SET = 40_107;
+// Track: GitHub measured 24,153 plus the general 80-character headroom.
+const BUDGET_LOADED_SET = 24_233;
 
 /**
  * THE JIRA-SCOPED loaded-set ceiling — a spawn under the Jira provider.
@@ -332,7 +336,8 @@ const BUDGET_LOADED_SET = 40_107;
  * MAY BE LOWERED, NEVER RAISED. Registered as `budget-loaded-set-jira` in
  * tests/fixtures/numeric-floors.json.
  */
-const BUDGET_LOADED_SET_JIRA = 50_491;
+// Track: Jira measured 37,307 plus the general 80-character headroom.
+const BUDGET_LOADED_SET_JIRA = 37_387;
 
 /**
  * THE LINEAR-SCOPED loaded-set ceiling — a spawn under the Linear provider.
@@ -372,7 +377,8 @@ const BUDGET_LOADED_SET_JIRA = 50_491;
  * MAY BE LOWERED, NEVER RAISED. Registered as `budget-loaded-set-linear` in
  * tests/fixtures/numeric-floors.json.
  */
-const BUDGET_LOADED_SET_LINEAR = 51_087;
+// Track: Linear measured 39,521 plus the general 80-character headroom.
+const BUDGET_LOADED_SET_LINEAR = 39_601;
 
 /**
  * THE PR-HOST loaded-set ceiling — the worst-case cost of a spawn that runs one of
@@ -463,7 +469,11 @@ const CODE_HOST_CEILINGS = {
  * MAY BE LOWERED, NEVER RAISED. Registered as `git-op-load-max` in
  * tests/fixtures/numeric-floors.json.
  */
-const GIT_OP_LOAD_MAX = 19_987;
+// Git now peaks at ensure-pr-ready. Track peaks at Linear gather-release-evidence.
+const GIT_OP_LOAD_MAX = 15_118;
+const TRACK_OP_LOAD_MAX = 17_636;
+// The measured Track body, without its one skill or the path call.
+const BUDGET_TRACK_MD = 7_209;
 
 /**
  * Every MCP-backed provider and the ceiling that prices it.
@@ -621,7 +631,7 @@ describe('byte budget: four-shape table (recorded)', () => {
     // a later reader can reproduce. No max_op term [D-LOADED-SET-ONE-SPAWN]: the
     // largest file is inside some op's one-spawn load, so `largest` below is a
     // recorded row and never an addend.
-    const perOpLoadedSet = PRELOADED + CONTRACT_TERM + worst.value;
+    const perOpLoadedSet = PRELOADED.track + CONTRACT_TERM + worst.value;
     expect(
       perOpLoadedSet,
       'shape 2 must be the figure BUDGET_LOADED_SET gates — a table that prices the row one way ' +
@@ -634,7 +644,7 @@ describe('byte budget: four-shape table (recorded)', () => {
         // actually measures: the always-loaded preloaded set as it stands on this tree,
         // not BUDGET_LOADED_SET, which is the ceiling over the shipped shape-2 row.
         shape: '1. baseline — the always-loaded preloaded set',
-        chars: PRELOADED,
+        chars: PRELOADED.track,
       },
       {
         shape: '2. per-op split, GitHub path (the worst-case formula)',
@@ -642,11 +652,11 @@ describe('byte budget: four-shape table (recorded)', () => {
       },
       {
         shape: '3. per-provider single file (DISQUALIFIED — margin over shape 2, see both % columns)',
-        chars: PRELOADED + allTrackerRefs,
+        chars: PRELOADED.track + allTrackerRefs,
       },
       {
         shape: '4. per-op without _mcp.md (GitHub path — identical to 2)',
-        chars: PRELOADED + CONTRACT_TERM + worst.value,
+        chars: PRELOADED.track + CONTRACT_TERM + worst.value,
       },
       // One row per MCP-backed provider — the shapes the GitHub rows deliberately do
       // not describe. Printed beside shape 2 so the comparison a reviewer actually
@@ -660,7 +670,7 @@ describe('byte budget: four-shape table (recorded)', () => {
         // describe, since references/pr/ is installed under every provider and costs
         // the same bytes on each. Gated by BUDGET_LOADED_SET_PR_HOST.
         shape: '2c. PR-host spawn (the eight PR_HOST_OPS — same cost under every tracker)',
-        chars: PRELOADED + worstCasePrHostLoad().value,
+        chars: PRELOADED.git + worstCasePrHostLoad().value,
       },
       {
         // RECORDED ONLY, never gated [D-LOADED-SET-SCOPE]. The same maximum with the
@@ -669,7 +679,7 @@ describe('byte budget: four-shape table (recorded)', () => {
         // is what the exclusion owes in return for being excluded: the
         // term stays visible and attributable instead of vanishing from the record.
         shape: '2c-ex. PR-host spawn + the written exclusion charged (RECORDED, not gated)',
-        chars: PRELOADED + worstCasePrHostLoad([]).value,
+        chars: PRELOADED.git + worstCasePrHostLoad([]).value,
       },
       {
         // RECORDED ONLY, never the gate [D-CROSS-CUTTING-ON-DEMAND]. What shape 2
@@ -689,7 +699,7 @@ describe('byte budget: four-shape table (recorded)', () => {
       // someone edits, and so its equality pin (GITHUB_API_MD_CHARS) has a visible row.
       // githubPostingMd is the second written exclusion and gets its row for the same
       // reason (GITHUB_POSTING_MD_CHARS).
-      ...[gitMd, skillGit, skillWorktree, learnConventions, publicationGate, decisionMarkers, trustRule, githubApiMd, githubPostingMd].map(m => ({
+      ...[gitMd, trackMd, skillGit, skillWorktree, learnConventions, publicationGate, decisionMarkers, trustRule, githubApiMd, githubPostingMd].map(m => ({
         row: m.label + (m.present ? '' : '  (absent — recorded as 0)'),
         chars: m.chars,
         bytes: m.bytes,
@@ -745,7 +755,7 @@ describe('byte budget: four-shape table (recorded)', () => {
     // from this table always carries the basis it was computed against.
     console.table(shapes.map(s => ({
       ...s,
-      'vs shape 1 (preloaded set)': `${(((s.chars - PRELOADED) / PRELOADED) * 100).toFixed(1)}%`,
+      'vs shape 1 (preloaded set)': `${(((s.chars - PRELOADED.track) / PRELOADED.track) * 100).toFixed(1)}%`,
       'vs shape 2 (per-op loaded set)':
         `${(((s.chars - perOpLoadedSet) / perOpLoadedSet) * 100).toFixed(1)}%`,
     })));
@@ -768,7 +778,7 @@ describe('byte budget: four-shape table (recorded)', () => {
       referenceChars(CONTRACT_REL),
       'the tracker contract measured 0 — every tracker row omits a per-spawn term',
     ).toBeGreaterThan(0);
-    expect(PRELOADED, 'the preloaded set measured 0 — the table is vacuous').toBeGreaterThan(0);
+    expect(PRELOADED.track, 'the preloaded set measured 0 — the table is vacuous').toBeGreaterThan(0);
     expect(allTrackerRefs, 'no tracker reference measured — the table is vacuous').toBeGreaterThan(0);
     expect(
       [learnConventions.label, publicationGate.label, decisionMarkers.label, trustRule.label],
@@ -903,6 +913,15 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
     ).toBeLessThanOrEqual(BUDGET_GIT_MD);
   });
 
+  it('prices each agent on its preloads and charges Track for its path call', () => {
+    expect(TRACK_CONFIG_DIR_LINE).toContain('printf');
+    expect(TRACK_CONFIG_DIR_LINE).toContain('/skills/devflow:git/references');
+    expect(PRELOADED.git).toBe(gitMd.chars + skillGit.chars + skillWorktree.chars);
+    expect(PRELOADED.track).toBe(trackMd.chars + skillWorktree.chars + TRACK_CONFIG_DIR_LINE.length);
+    console.info(`Track preloaded: ${PRELOADED.track} ch (agent ${trackMd.chars}, skill ${skillWorktree.chars}, path call ${TRACK_CONFIG_DIR_LINE.length})`);
+    expect(trackMd.chars).toBeLessThanOrEqual(BUDGET_TRACK_MD);
+  });
+
   it('chars(skills/git/SKILL.md) <= BUDGET_SKILL_MD', () => {
     expect(
       skillGit.chars,
@@ -937,7 +956,7 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
 
     expect(
       total,
-      `worst-case tracker spawn is ${total} ch (preloaded ${PRELOADED} + worst one-spawn load ` +
+      `worst-case tracker spawn is ${total} ch (preloaded ${PRELOADED.track} + worst one-spawn load ` +
       `${worst.value} [${worst.op}]), budget ` +
       `${BUDGET_LOADED_SET} ch. The split only pays for itself while the always-loaded half stays ` +
       `smaller than the references it adds back. Do NOT raise BUDGET_LOADED_SET — a ceiling is ` +
@@ -950,9 +969,9 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
     const refs = summedFor(op);
     expect([...refs]).toEqual([prHostRel(op)]);
     const load = prHostOpLoad(op);
-    const total = PRELOADED + load;
+    const total = PRELOADED.git + load;
     expect(load).toBeGreaterThan(0);
-    console.info(`code-host ${op}: ${total} ch (preload ${PRELOADED} + operation ${load})`);
+    console.info(`code-host ${op}: ${total} ch (preload ${PRELOADED.git} + operation ${load})`);
     expect(total, `${op}: preloaded set plus its own reference`).toBeLessThanOrEqual(CODE_HOST_CEILINGS[op]);
   });
   it('the worst-case PR-host spawn <= BUDGET_LOADED_SET_PR_HOST', () => {
@@ -963,7 +982,7 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
     // No max_op term: a PR-host op's own mechanics file is already inside its
     // one-spawn load, so a separate largest-file term would count it twice.
     const worst = worstCasePrHostLoad();
-    const total = PRELOADED + worst.value;
+    const total = PRELOADED.git + worst.value;
 
     // referenceChars() answers 0 for a file it cannot resolve, so an unbuilt
     // dist/skills/git/references/ drives the term to 0 and this gate passes by
@@ -1000,7 +1019,7 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
 
     expect(
       total,
-      `worst-case PR-host spawn is ${total} ch (preloaded ${PRELOADED} + worst one-spawn load ` +
+      `worst-case PR-host spawn is ${total} ch (preloaded ${PRELOADED.git} + worst one-spawn load ` +
       `${worst.value} [${worst.op}]), budget ${BUDGET_LOADED_SET_PR_HOST} ch. references/pr/ is ` +
       `installed under EVERY tracker, so a character added to a pr/ body is a character every ` +
       `user pays on every path. Do NOT raise BUDGET_LOADED_SET_PR_HOST — §14.5: a ceiling is ` +
@@ -1008,28 +1027,32 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
     ).toBeLessThanOrEqual(BUDGET_LOADED_SET_PR_HOST);
   });
 
-  it(`no Git operation loads more than GIT_OP_LOAD_MAX (${GIT_OP_LOAD_MAX} ch, D-OP-LOAD-CAP)`, () => {
-    const loads = opLoadRows();
+  it.each([
+    ['Git', GIT_OPERATIONS, GIT_OP_LOAD_MAX], ['Track', TRACK_OPERATIONS, TRACK_OP_LOAD_MAX],
+  ] as const)('no %s operation exceeds its one-spawn reference cap', (agent, operations, cap) => {
+    const loads = opLoadRows(operations);
+    const worst = worstCaseOpLoad(operations);
+    console.info(`${agent} maximum operation load: ${worst.value} ch (${worst.op})`);
     // Printed: the per-op figures are what a reviewer checks the cap against.
     console.table(loads.sort((a, b) => b.load - a.load).slice(0, 12));
     expect(
       loads.length,
       'the cap ranges over every operation under every provider',
-    ).toBe(ALL_OPS.length * TRACKER_PROVIDER_IDS.length);
+    ).toBe(operations.length * TRACKER_PROVIDER_IDS.length);
     expect(
       loads.filter(l => l.load === 0).map(l => l.op),
       'an operation measured 0 — its reference is unbuilt and the cap would pass on nothing. Run ' +
       '`npm run build`.',
     ).toEqual([]);
     expect(
-      worstCaseOpLoad().value,
+      worst.value,
       'the worst-case helper and the per-row collector must agree on the maximum',
     ).toBe(Math.max(...loads.map(l => l.load)));
     expect(
-      collectOverOpCap(loads, GIT_OP_LOAD_MAX),
+      collectOverOpCap(loads, cap),
       `operation(s) over the per-op cap. A character added to an operation's reference is paid by ` +
       `every spawn of that operation, on top of the preloaded set. Condense the operation's ` +
-      `reference — do NOT raise GIT_OP_LOAD_MAX.`,
+      `reference — do NOT raise the ${agent} cap.`,
     ).toEqual([]);
   });
 
@@ -1048,8 +1071,8 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
     // github-api.md should be charged here, this arm states the consequence in
     // advance — the ceiling would have to move, which §14.5 does not allow, so the
     // decision is "re-scope the row", never "raise the number".
-    const gated = PRELOADED + worstCasePrHostLoad().value;
-    const unexcluded = PRELOADED + worstCasePrHostLoad([]).value;
+    const gated = PRELOADED.git + worstCasePrHostLoad().value;
+    const unexcluded = PRELOADED.git + worstCasePrHostLoad([]).value;
     expect(
       unexcluded,
       'charging the written exclusion changes nothing — either the exclusion is inert or the ' +
@@ -1115,7 +1138,7 @@ describe('byte budget: component and loaded-set pins (AC-2.5)', () => {
 
       expect(
         total,
-        `worst-case ${provider} tracker spawn is ${total} ch (preloaded ${PRELOADED} + contract ` +
+        `worst-case ${provider} tracker spawn is ${total} ch (preloaded ${PRELOADED.track} + contract ` +
         `${contract} + worst one-spawn load ${worst.value} [${worst.op}]), budget ${ceiling} ch. ` +
         `Do NOT raise ` +
         `${NAME} — §14.5: a ceiling is re-derived DOWNWARD or not at all. The ` +
@@ -1609,7 +1632,7 @@ function scanAlwaysLoaded(
   const informational: InformationalOpMention[] = [];
   for (const body of bodies) {
     for (const mention of collectOpMentions(body.file, body.text)) {
-      if ((body.file === AGENT_ALWAYS_LOADED || body.file === TRACK_ALWAYS_LOADED) && dispatchRowOp(mention.line) === mention.target) {
+      if ((body.file === AGENT_ALWAYS_LOADED.git[0] || body.file === AGENT_ALWAYS_LOADED.track[0]) && dispatchRowOp(mention.line) === mention.target) {
         dispatch.push(mention.target);
         continue;
       }
@@ -1705,7 +1728,7 @@ describe('byte budget: body-hop closure (D-BODY-HOP-CLOSURE)', () => {
         .toBeGreaterThan(0);
     }
     expect(ALWAYS.map(b => b.file), 'every always-loaded body must be read, the contract included')
-      .toEqual([AGENT_ALWAYS_LOADED, TRACK_ALWAYS_LOADED, 'skills/git/SKILL.md', 'skills/worktree-support/SKILL.md', CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL]);
+      .toEqual(['agents/git.md', 'skills/git/SKILL.md', 'skills/worktree-support/SKILL.md', 'agents/track.md', CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL]);
   });
 
   it('every op a loaded body names is priced or listed (direction A)', () => {

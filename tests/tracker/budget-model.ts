@@ -84,6 +84,7 @@ const GIT_SKILL_REFS_SRC = path.join(skillsDir(), 'git', 'references');
 export const REFS_DIR = compiledSkillRefsDir();
 
 export const gitMd = measureRequired('dist/agents/git.md', GIT_AGENT.path);
+export const trackMd = measureRequired('dist/agents/track.md', TRACK_AGENT.path);
 export const skillGit = measureRequired(
   'skills/git/SKILL.md',
   path.join(skillsDir(), 'git', 'SKILL.md'),
@@ -114,8 +115,13 @@ export const githubPostingMd = measureRequired(
   path.join(skillsDir(), 'git', 'references', 'github-posting.md'),
 );
 
-/** The always-preloaded set: what every Git spawn pays before it does anything. */
-export const PRELOADED = gitMd.chars + skillGit.chars + skillWorktree.chars;
+/** Track sends this line to Bash once per spawn, in addition to the installed body. */
+export const TRACK_CONFIG_DIR_LINE = /^d="\$\{CLAUDE_CONFIG_DIR[^\n]*$/m.exec(TRACK_AGENT.content)?.[0] ?? '';
+
+export const PRELOADED = {
+  git: gitMd.chars + skillGit.chars + skillWorktree.chars,
+  track: trackMd.chars + skillWorktree.chars + TRACK_CONFIG_DIR_LINE.length,
+} as const;
 
 // ---------------------------------------------------------------------------
 // Reference resolution — a skill-relative `references/…` name to a real file
@@ -626,11 +632,12 @@ export const LOADED_SET_WRITTEN_EXCLUSIONS: readonly string[] = ['github-api.md'
  * `op` is reported as `{provider}/{op}` because a tracker operation's load differs per provider.
  */
 export function worstCaseOpLoad(
+  operations: readonly string[],
   exclusions: readonly string[] = LOADED_SET_WRITTEN_EXCLUSIONS,
 ): OpMax {
   let best: OpMax = { op: '(none)', value: 0 };
   for (const provider of TRACKER_PROVIDER_IDS) {
-    for (const op of ALL_OPS) {
+    for (const op of operations) {
       const value = loadChars(summedForProvider(provider, op), exclusions);
       if (value > best.value) best = { op: `${provider}/${op}`, value };
     }
@@ -640,10 +647,11 @@ export function worstCaseOpLoad(
 
 /** Every operation's one-spawn load under every provider, as `{provider}/{op}` rows — for the cap's collector. */
 export function opLoadRows(
+  operations: readonly string[],
   exclusions: readonly string[] = LOADED_SET_WRITTEN_EXCLUSIONS,
 ): Array<{ op: string; load: number }> {
   return TRACKER_PROVIDER_IDS.flatMap(provider =>
-    ALL_OPS.map(op => ({ op: `${provider}/${op}`, load: loadChars(summedForProvider(provider, op), exclusions) })));
+    operations.map(op => ({ op: `${provider}/${op}`, load: loadChars(summedForProvider(provider, op), exclusions) })));
 }
 
 /**
@@ -711,7 +719,7 @@ export function largestProviderReference(provider: string): OpMax {
 }
 
 export function worstCaseProviderLoad(provider: string): OpMax {
-  return maxOver([...TRACKER_OPS, 'setup-task'], op => loadChars(summedForProvider(provider, op)));
+  return maxOver(TRACK_OPERATIONS, op => loadChars(summedForProvider(provider, op)));
 }
 
 /**
@@ -738,7 +746,7 @@ export function contractTerm(provider: string): number {
  *
  *   the always-preloaded set
  *   + the per-spawn contract term (common, plus both off-GitHub references)
- *   + max over tracker ops and setup-task of chars(summedForProvider(provider, op))
+ *   + max over Track ops of chars(summedForProvider(provider, op))
  *
  * The rows used to add a fourth term, `max_op chars(tracker/{provider}/{op}.md)`, and
  * it double-counted: the largest mechanics file is itself inside some op's one-spawn
@@ -753,7 +761,7 @@ export function contractTerm(provider: string): number {
  * the biggest single file stays on the record for whoever next edits it.
  */
 export function providerLoadedSet(provider: string): number {
-  return PRELOADED + contractTerm(provider) + worstCaseProviderLoad(provider).value;
+  return PRELOADED.track + contractTerm(provider) + worstCaseProviderLoad(provider).value;
 }
 
 // ---------------------------------------------------------------------------
@@ -1152,41 +1160,26 @@ export interface AlwaysLoadedBody {
   readonly text: string;
 }
 
-/** The label the agent's always-loaded part carries in mentions and table rows. */
-export const AGENT_ALWAYS_LOADED = 'agents/git.md';
-export const TRACK_ALWAYS_LOADED = 'agents/track.md';
+/** The always-loaded file labels for each agent, before provider-specific cost is applied. */
+export const AGENT_ALWAYS_LOADED = {
+  git: ['agents/git.md', 'skills/git/SKILL.md', 'skills/worktree-support/SKILL.md'],
+  track: ['agents/track.md', 'skills/worktree-support/SKILL.md', ...MODEL_CROSS_CUTTING_ASSERTED],
+} as const;
 
-/**
- * Every body a Git spawn holds before it runs any operation: the whole agent (it declares
- * no operation, D-OP-ONE-REF), the two preloaded skills, and the contract documents
- * a tracker spawn reads once (the common part and both off-GitHub parts).
- *
- * Held to a STRICTER rule than a per-op body — no hop at all. An op named here as a
- * load would be paid by every spawn, which no per-op row can express, so the only
- * mentions allowed are the two routing tables (`## Operations` and the loading table — the
- * agent's index of itself) and INFORMATIONAL_OP_MENTIONS rows. The project-key line, then in the agent's preamble, used to
- * send every spawn to the `learn-conventions` operation's UNTRUSTED-strings block, a
- * reference loaded only when .devflow/conventions.md is absent; it now states the rule
- * itself, and this is what keeps the pointer from coming back.
- *
- * `content` is a parameter so the probe can seed the agent in memory.
- */
+/** The closure guard scans the union, but no spawn pays for both agents' files. */
 export function alwaysLoadedBodies(
   content: string = GIT_AGENT.content,
   readReference: (rel: string) => string | null = readReferenceFromDisk,
 ): AlwaysLoadedBody[] {
-  const bodies: AlwaysLoadedBody[] = [
-    { file: AGENT_ALWAYS_LOADED, text: content },
-    { file: TRACK_ALWAYS_LOADED, text: TRACK_AGENT.content },
-    { file: 'skills/git/SKILL.md', text: readFileSync(path.join(skillsDir(), 'git', 'SKILL.md'), 'utf-8') },
-    {
-      file: 'skills/worktree-support/SKILL.md',
-      text: readFileSync(path.join(skillsDir(), 'worktree-support', 'SKILL.md'), 'utf-8'),
-    },
-  ];
-  for (const rel of MODEL_CROSS_CUTTING_ASSERTED) {
-    const contract = readReference(rel);
-    if (contract !== null) bodies.push({ file: rel, text: contract });
+  const files = new Set([...AGENT_ALWAYS_LOADED.git, ...AGENT_ALWAYS_LOADED.track]);
+  const bodies: AlwaysLoadedBody[] = [];
+  for (const file of files) {
+    let text: string | null;
+    if (file === 'agents/git.md') text = content;
+    else if (file === 'agents/track.md') text = TRACK_AGENT.content;
+    else if (file.startsWith('skills/')) text = readFileSync(path.join(skillsDir(), file.slice('skills/'.length)), 'utf-8');
+    else text = readReference(file);
+    if (text !== null) bodies.push({ file, text });
   }
   return bodies;
 }
