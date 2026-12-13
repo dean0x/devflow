@@ -142,6 +142,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       signedIn?: readonly string[];
       cursorPaid?: true;
       cursorOff?: true;
+      cursorAgent?: true;
       repair?: 'stale' | 'mixed' | 'bad-user' | 'user-only' | 'retry-fails';
     } = {},
   ) {
@@ -239,7 +240,23 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await fs.writeFile(mappingPath, options.mappingBytes ?? mapping);
     }
     const routingPath = path.join(machineDir, 'proxy-routing.json');
-    if (options.cursorPaid) await fs.writeFile(routingPath, '{"providers":{"cursor":{"allowPaidModels":true}}}');
+    let routingBeforeEnable: string | undefined;
+    if (options.cursorAgent) {
+      routingBeforeEnable = JSON.stringify({ port, logLevel: 'warn',
+        ...(options.cursorPaid ? { providers: { cursor: { allowPaidModels: true } } } : {}),
+      }, null, 2) + '\n';
+      await fs.writeFile(routingPath, routingBeforeEnable);
+      await fs.mkdir(path.dirname(agentPath), { recursive: true });
+      await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', 'sonnet'));
+      await fs.writeFile(mappingPath, JSON.stringify({ version: 1, agents: { explore: { model: 'cursor:fixture' } } }));
+      const snapshot = { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, relayCapable: true,
+        providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: options.cursorPaid === true }],
+      };
+      await fs.writeFile(path.join(machineDir, 'proxy-provider-state.json'), JSON.stringify(snapshot), { mode: 0o600 });
+      expect(readProviderState(machineDir)).toEqual({ kind: 'valid', value: snapshot });
+    } else if (options.cursorPaid) {
+      await fs.writeFile(routingPath, '{"providers":{"cursor":{"allowPaidModels":true}}}');
+    }
     if (options.cursorOff) {
       await fs.writeFile(path.join(machineDir, 'proxy-providers.json'), '{"version":1,"providers":{"cursor":"off"}}', { mode: 0o600 });
     }
@@ -263,7 +280,6 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       }
     }
     const repair = options.repair;
-    let routingBeforeEnable: string | undefined;
     if (repair !== undefined) {
       const redirects = {
         ...(repair === 'mixed' ? userRules : {}),
@@ -415,16 +431,20 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
   it.each([
     ['0.13.9', false], ['0.14.0', false], ['0.14.0', true],
-  ] as const)('enables without a hot change on %s (existing Cursor block: %s)', async (healthVersion, existing) => {
+  ] as const)('keeps routing and agent bytes on enable at %s (existing Cursor block: %s)', async (healthVersion, existing) => {
     const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
     const result = await enableWithRelay('0.15.0', 'success', {
-      signedIn: ['cursor'], adopted: true, healthVersion, ...(existing ? { cursorPaid: true } : {}),
+      cursorAgent: true, signedIn: ['cursor'], adopted: true, healthVersion, ...(existing ? { cursorPaid: true } : {}),
     });
     expect(process.exitCode).not.toBe(1);
-    if (existing) expect(JSON.parse(result.routingBytes)).toHaveProperty('providers.cursor', { allowPaidModels: true });
-    else expect(JSON.parse(result.routingBytes)).not.toHaveProperty('providers.cursor');
-    expect(JSON.parse(result.routingBytes)).not.toHaveProperty('authFallbacks');
-    expect(readProviderState(result.machineDir)).not.toHaveProperty('value.relayCapable');
+    expect({ routing: result.routingBytes, agent: result.agent }).toEqual({
+      routing: result.routingBeforeEnable, agent: pinnedAgent.replace('gemini-3-pro', 'sonnet'),
+    });
+    const state = readProviderState(result.machineDir);
+    expect(state).toMatchObject({ kind: 'valid', value: { checkStatus: 'ok', providers: expect.arrayContaining([
+      expect.objectContaining({ id: 'cursor', state: 'signed_in', active: existing }),
+    ]) } });
+    expect(state).not.toHaveProperty('value.relayCapable');
     expect(warn.mock.calls.flat().filter(line => line.includes('Restart external model routing:'))).toHaveLength(1);
   });
 
