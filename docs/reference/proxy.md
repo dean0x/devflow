@@ -100,6 +100,12 @@ After the relay first starts Cursor, restart the relay to apply changes to other
 
 ### Agent model fallback
 
+A saved external pair has a `model` and a `provider`. Devflow writes the same model line and provider to the agent file. Claude models have no provider line.
+A qualified model line, such as `cursor:opus`, must name the same provider as the `provider` value.
+A bare external pair, such as `grok` with `cursor`, needs a fresh catalog for the current relay version.
+If a pair disagrees, Devflow uses the shipped default. If Devflow cannot prove ownership, it leaves the agent file unchanged while the proxy is on.
+In both cases Devflow keeps the saved pair and does not use it to make fallback rules.
+
 Sign-out, expiry, or loss of a sign-in result alone does not replace an installed external model with the shipped Claude model. Devflow keeps the saved choice too. If the proxy or provider is off, Devflow uses the shipped model and keeps the saved choice. If the current session already loaded the files, start a new session after a change to use the new agent models.
 
 Devflow can also write `authFallbacks` entries for recognized external models. Each entry names one Claude model for that external model.

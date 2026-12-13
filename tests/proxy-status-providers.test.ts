@@ -107,6 +107,20 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(output).toContain('devflow proxy --provider kimi --on');
   });
 
+  it('counts an authorized route but not a mismatched row', async () => {
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(),
+      checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: true }] }));
+    seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
+      code: { model: 'cursor:opus', provider: 'cursor' },
+      review: { model: 'cursor:grok', provider: 'codex', fallback: ['cursor:composer'] },
+    } }));
+    const output = (await statusInfo({ cursor: {} })).join('\n');
+    expect(output).toContain('Cursor: routing on');
+    expect(output).toContain('External-mapped agents: 1');
+    expect(output).not.toContain('External-mapped agents: 2');
+  });
+
   it('shows Kimi off after the provider command saves off and removes its block', async () => {
     await statusInfo({ kimi: {} });
     const { proxyCommand } = await import('../src/cli/commands/proxy.js');

@@ -11,7 +11,7 @@ import { cleanupDoctorMarker, peekDoctorMarker, runDoctorJson, type DoctorResult
 import { authorizedNamedSources, deriveFallbackRules, displayRuleSource, FALLBACK_SOURCE_PREFIX, gateNamedSources, parseLiveRedirectSources,
   retireOwnedRedirects } from './fallback-rules.js';
 import { discoverClaudeModels, discoverExternalModels, getClaudeModelsCached, getExternalModelsCached,
-  providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
+  providerOfEntry, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
 import { buildAuthFallbacks, buildNoticeItems, buildProviderView, decideMode,
   type FrontmatterGate, type NoticeItem } from './provider-fallback.js';
 import { isRefreshThrottled, PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, readProviderState, writeProviderState,
@@ -288,12 +288,15 @@ function nextNotice(prior: ProviderNotice | null | undefined, items: readonly No
 
 async function applyAgentEffects(
   handle: ProxyUpdateLock, claudeDir: string, mapping: AgentMappingFile, shippedDefaults: Awaited<ReturnType<typeof loadShippedAgentDefaults>>,
-  catalog: ExternalModelCatalog, gate: (provider: RoutingProviderId) => FrontmatterGate, log: Diagnostic,
+  catalog: ExternalModelCatalog, relayVersion: string | null | undefined, gate: (provider: RoutingProviderId) => FrontmatterGate, log: Diagnostic,
   namedSources: ReadonlyMap<string, string>, retainedAgentSources: ReadonlyMap<string, string>,
 ) {
   const writtenBack: Partial<Record<RoutingProviderId, number>> = {};
   const onDefault: Partial<Record<RoutingProviderId, number>> = {};
-  const providerForAgent = (name: string) => providerOfName(catalog, mapping.agents[name]?.model ?? '');
+  const providerForAgent = (name: string) => {
+    const pair = providerOfEntry(catalog, mapping.agents[name] ?? {}, relayVersion);
+    return 'provider' in pair ? pair.provider : null;
+  };
   const increment = (target: typeof onDefault, name: string) => {
     const provider = providerForAgent(name);
     if (provider !== null) target[provider] = (target[provider] ?? 0) + 1;
@@ -301,8 +304,9 @@ async function applyAgentEffects(
   const reapplied = await reapplyAgentMappingLocked(handle, {
     installDir: join(claudeDir, 'agents', 'devflow'), devflowDir: handle.devflowDir, proxyEnabled: true,
     mapping, shippedDefaults, linkPolicy: 'skip', namedSources, retainedAgentSources,
-    agentGate: (_, model) => {
-      const provider = providerOfName(catalog, model);
+    catalog, relayVersion,
+    agentGate: name => {
+      const provider = providerForAgent(name);
       return provider === null ? 'keep' : gate(provider);
     },
   });
@@ -357,7 +361,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   const applyEffects = async (gate: (id: RoutingProviderId) => FrontmatterGate, added = noAdds, named = noSources, retained = noSources) => {
     if (opts.explicitOn && restartRequired) return { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: false };
     const effects = mapping.ok && claudeDir !== undefined
-      ? await applyAgentEffects(handle, claudeDir, mapping.value, await getDefaults(), catalog, gate, log, named, retained)
+      ? await applyAgentEffects(handle, claudeDir, mapping.value, await getDefaults(), catalog, pairVersion(), gate, log, named, retained)
       : { writtenBack: {}, onDefault: {}, fellBack: 0, restored: 0, agentApplyFailed: !mapping.ok };
     opts.onEffects?.({ added, fellBack: effects.fellBack, restored: effects.restored, agentApplyFailed: effects.agentApplyFailed });
     return effects;
@@ -378,6 +382,14 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
   if (restartRequired) opts.onRestartRequired?.();
   let currentListener = initialListener;
   let checkedListener = false;
+  const pairVersion = () => sameRoutingListener(initialListener, currentListener)
+    ? (initialListener.ok ? initialListener.value.version : runtime?.ok ? runtime.value.version : undefined)
+    : undefined;
+  const exact = pairVersion();
+  if (exact != null && (!catalog.known || catalog.subswitchVersion !== exact)) {
+    const applicable = readCatalog(cacheDir, exact);
+    if (applicable.known) catalog = applicable;
+  }
   const observeListener: Identify = async budget => {
     currentListener = await identify(budget);
     if (relay === 'absent' && !currentListener.ok && currentListener.error === 'absent') {
@@ -399,7 +411,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     claudeCatalog: ClaudeFallbackCatalog, shippedDefaults: Awaited<ReturnType<typeof getDefaults>>) =>
     routing.ok && mapping.ok && (hasFallback || hasOwned) && (redirects === undefined || object(redirects))
       ? deriveFallbackRules({ ...routing.value, agentNames: Object.keys(shippedDefaults), mapping: choicesByName, shippedDefaults,
-        externalCatalog, claudeCatalog, proposedBlocks, authorized, existingRedirects: redirects,
+        externalCatalog, claudeCatalog, relayVersion: pairVersion(), proposedBlocks, authorized, existingRedirects: redirects,
         providerModes: Object.fromEntries(providerIds.map(id => [id, decideMode(id, override).mode])),
         ...(claudeDir === undefined ? { installedSources: ownedNames } : readInstalledFallbackUses(join(claudeDir, 'agents', 'devflow'), ownedNames)),
       }) : undefined;
@@ -474,7 +486,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     const defaults = await getDefaults();
     const proposed = new Set([...blocks, ...delivery.addBlocks]);
     const choices = Object.entries(choicesByName).flatMap(([name, choice]) =>
-      Object.hasOwn(defaults, name) ? [{ model: choice.model, shippedDefault: defaults[name].model }] : []);
+      Object.hasOwn(defaults, name) ? [{ ...choice, model: choice.model, shippedDefault: defaults[name].model }] : []);
     const version = live.value.version;
     const discover = version !== undefined && hasFallback && (redirects === undefined || object(redirects));
     const claude = discover ? readClaude(cacheDir, version) : { known: false as const };
@@ -484,7 +496,7 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
       claude.known ? claude : (deps.discoverClaudeCatalog ?? discoverClaudeModels)(cacheDir, logPath, { requiredVersion: version }),
     ]) : [external, claude];
     if (fallbackCatalog.known) catalog = fallbackCatalog;
-    const generated = buildAuthFallbacks(proposed, choices, catalog, override);
+    const generated = buildAuthFallbacks(proposed, choices, catalog, override, pairVersion());
     const proposedAuthority = (result: DoctorResult) =>
       buildProviderView(true, override, proposed, { ...context, result }, Date.now()).authorized;
     let authority = proposedAuthority(evidence);

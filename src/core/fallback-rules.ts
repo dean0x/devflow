@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isValidModelName } from './agent-frontmatter.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
-import { isClaudeCatalogId, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
+import { isClaudeCatalogId, providerOfEntry, providerOfName, type ClaudeFallbackCatalog, type ExternalModelCatalog } from './model-discovery.js';
 import type { LiveRelayClass, ProviderViewRow } from './provider-fallback.js';
 import {
   isOptInProviderId, isRoutingProviderId, parseQualifiedModel, providerSetupLine, ROUTING_PROVIDERS,
@@ -213,9 +213,10 @@ function readOwnedRule(source: string, value: unknown): RedirectRule | undefined
 
 export interface DeriveFallbackRulesInput {
   readonly agentNames: readonly string[];
-  readonly mapping: Readonly<Record<string, Readonly<{ model?: string; fallback?: readonly string[]; triggers?: readonly FallbackTrigger[] }>>>;
+  readonly mapping: Readonly<Record<string, Readonly<{ model?: string; provider?: unknown; fallback?: readonly string[]; triggers?: readonly FallbackTrigger[] }>>>;
   readonly shippedDefaults: Readonly<Record<string, Readonly<{ model: string }>>>;
   readonly externalCatalog: ExternalModelCatalog;
+  readonly relayVersion?: string | null;
   readonly claudeCatalog: ClaudeFallbackCatalog;
   readonly proposedBlocks: ReadonlySet<RoutingProviderId>;
   readonly authorized: ReadonlySet<RoutingProviderId>;
@@ -247,9 +248,11 @@ type FallbackInput = readonly [string | undefined, readonly string[], readonly F
 
 /** D-FALLBACK-SAVE: Compare the effective primary and the exact ordered rule inputs, not effort. */
 export function fallbackRuleInput(entry: FallbackEntry | undefined, shippedModel: string | undefined,
-  catalog: ClaudeFallbackCatalog): FallbackInput | undefined {
+  catalog: ClaudeFallbackCatalog, externalCatalog: ExternalModelCatalog = { known: false }, relayVersion?: string | null): FallbackInput | undefined {
   if (entry?.fallback === undefined) return undefined;
-  const model = entry.model ?? shippedModel;
+  const pair = providerOfEntry(externalCatalog, entry, relayVersion);
+  if (pair.kind === 'mismatch' || pair.kind === 'unproven') return undefined;
+  const model = entry.model === 'default' ? shippedModel : (entry.model ?? shippedModel);
   const primary = catalog.known && model !== undefined ? catalog.aliasToId.get(model) ?? model : model;
   return [primary, entry.fallback, entry.triggers];
 }
@@ -320,7 +323,7 @@ function collectProposals(input: DeriveFallbackRulesInput, existing: JsonRecord 
   const affectedTargets = new Set<RoutingProviderId>();
   const retainedAgentSources = new Map<string, string>();
   for (const agent of [...new Set(input.agentNames)].sort()) {
-    const ruleInput = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog);
+    const ruleInput = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog, input.externalCatalog, input.relayVersion);
     if (ruleInput === undefined) continue;
     if (existing === undefined && input.existingRedirects !== undefined) {
       dropped.set(agent, 'Routing rules are not an object.');
@@ -413,11 +416,11 @@ export function deriveFallbackRules(input: DeriveFallbackRulesInput): {
 
 /** D-FALLBACK-CAPACITY: Reserve space even for saved rules that await a catalog or provider. */
 export function countFallbackRuleSlots(input: Pick<DeriveFallbackRulesInput,
-  'agentNames' | 'mapping' | 'shippedDefaults' | 'externalCatalog' | 'claudeCatalog' | 'existingRedirects' | 'installedSources'>): number {
+  'agentNames' | 'mapping' | 'shippedDefaults' | 'externalCatalog' | 'claudeCatalog' | 'existingRedirects' | 'installedSources' | 'relayVersion'>): number {
   const { history, userRuleKeys } = indexExistingRules(isRecord(input.existingRedirects) ? input.existingRedirects : undefined);
   const desired = new Set<string>();
   for (const agent of input.agentNames) {
-    const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog);
+    const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog, input.externalCatalog, input.relayVersion);
     if (choice === undefined) continue;
     const resolved = resolveRule(input, choice);
     if (!resolved.ok) continue;
@@ -439,7 +442,7 @@ export function describeFallbackRules(input: DeriveFallbackRulesInput): Readonly
   const committed = isRecord(input.existingRedirects) ? input.existingRedirects : undefined;
   const states = new Map<string, FallbackRuleState>();
   for (const agent of input.agentNames) {
-    const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog);
+    const choice = fallbackRuleInput(own(input.mapping, agent), own(input.shippedDefaults, agent)?.model, input.claudeCatalog, input.externalCatalog, input.relayVersion);
     if (choice === undefined) continue;
     const resolved = resolveRule(input, choice);
     if (committed !== undefined && resolved.ok && resolved.value !== null) {

@@ -47,6 +47,7 @@ import { isValidModelName } from '../../core/agent-frontmatter.js';
 import { buildModelChoices } from '../../core/model-choices.js';
 import type { ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
+import type { EntryProvider } from '../../core/model-discovery.js';
 import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
@@ -64,6 +65,7 @@ export interface AgentRow {
   readonly configuredModel: string;
   /** Model value at state init — used for dirty detection. */
   readonly originalModel: string;
+  readonly savedPair?: EntryProvider;
   /** Current session effort value: 'default' | effort level | 'inherit'. */
   readonly configuredEffort: StoredEffort | 'default';
   /** Effort value at state init — used for dirty detection. */
@@ -102,8 +104,8 @@ export interface AgentsViewState {
   /** Number of rows the terminal viewport can display. */
   readonly viewportHeight: number;
   readonly proxyEnabled: boolean;
-  readonly providerUsable?: (model: string) => boolean;
-  readonly providerSignIn?: (model: string) => ProviderSignInLabel | undefined;
+  readonly providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
+  readonly providerSignIn?: (model: string, provider?: RoutingProviderId) => ProviderSignInLabel | undefined;
   /**
    * Prebuilt flat cycle for all rows: ['default', ...claude, ...external].
    * Built once in buildTuiState; never reallocated per keypress (AC-P6).
@@ -299,6 +301,7 @@ export function rowState(row: AgentRow, view: Pick<AgentsViewState, 'proxyEnable
     configured: persistedModelFor(row),
     proxyEnabled: view.proxyEnabled,
     providerUsable: view.providerUsable,
+    pair: isDirtyModel(row) ? undefined : row.savedPair,
     installed: row.installed,
     inRegistry: row.inRegistry,
   });
@@ -385,6 +388,7 @@ export interface InitRowInput {
   shippedDefault: string;
   /** Saved model from mapping file (undefined = no entry). */
   savedModel?: string;
+  savedPair?: EntryProvider;
   /** Saved effort from mapping file (undefined = no entry). */
   savedEffort?: StoredEffort;
   /** Effort the shipped source carries (undefined = ships none). */
@@ -440,14 +444,15 @@ export interface InitRowInput {
  */
 export function buildRow(input: InitRowInput): AgentRow {
   const worker = input.worker === true;
-  const dormant = isDormantExternalModel(input.savedModel, input.proxyEnabled);
+  const rejected = input.savedPair?.kind === 'mismatch' || input.savedPair?.kind === 'unproven';
+  const dormant = !rejected && isDormantExternalModel(input.savedModel, input.proxyEnabled);
   const cycle = worker ? WORKER_MODEL_CYCLE : (input.modelCycle ?? []);
 
   // Normalize stored canonical id to picker name (Fix 1: in-memory only, never
   // written back to disk). E.g. 'gpt-6.2-sol' → 'sol' when pickerNameMap is known.
   // This keeps the value in-cycle so it does not become a spurious off-cycle pin.
   const normalizedSavedModel =
-    input.savedModel !== undefined && input.pickerNameMap !== undefined
+    !rejected && input.savedModel !== undefined && input.pickerNameMap !== undefined
       ? (input.pickerNameMap.get(input.savedModel) ?? input.savedModel)
       : input.savedModel;
 
@@ -472,6 +477,7 @@ export function buildRow(input: InitRowInput): AgentRow {
     shippedEffort: input.shippedEffort,
     configuredModel,
     originalModel: configuredModel,
+    ...(input.savedPair === undefined ? {} : { savedPair: input.savedPair }),
     configuredEffort,
     originalEffort: configuredEffort,
     dormantModel: dormant ? (input.savedModel ?? null) : null,

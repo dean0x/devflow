@@ -119,6 +119,17 @@ describe('fallback input', () => {
 });
 
 describe('deriveFallbackRules', () => {
+  it.each(['sonnet', 'custom'])('omits named rules for a rejected pair with model %s', model => {
+    const base = inputs({ mapping: { code: { model: 'sonnet', fallback: ['sol'] } }, agentNames: ['code'] });
+    const good = deriveFallbackRules(base);
+    expect(good.agentSources.get('code')).toBe(source);
+    const rejected = { ...base, mapping: { code: { model, provider: 'cursor', fallback: ['sol'] } },
+      existingRedirects: { [source]: rule }, installedAgentSources: new Map([['code', source]]) };
+    const result = deriveFallbackRules(rejected);
+    expect(result.agentSources.size).toBe(0);
+    expect(result.retainedAgentSources.size).toBe(0);
+    expect(countFallbackRuleSlots({ ...rejected, existingRedirects: {} })).toBe(0);
+  });
   const orderedInput = inputs({
     agentNames: ['plain', 'reverse', 'set'], mapping: {
       plain: { model: 'sonnet', fallback: ['gpt-test', 'k-test'] },

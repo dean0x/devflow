@@ -78,6 +78,7 @@ import {
   providerSetupLine,
   providerSetupLines,
   ROUTING_PROVIDERS,
+  type RoutingProviderId,
 } from '../../core/routing-providers.js';
 import { getAllAgentNames } from '../../core/plugins.js';
 import {
@@ -103,6 +104,7 @@ import {
   getClaudeModelsCached,
   getExternalModelsCached,
   type ClaudeFallbackCatalog,
+  providerOfEntry,
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
@@ -287,15 +289,15 @@ function buildSetWarnings(model: string, catalog: ExternalModelCatalog, view: Re
   return warnings;
 }
 
-function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (model: string) => boolean {
-  return model => {
-    const provider = providerOfName(catalog, model);
+function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (model: string, provider?: RoutingProviderId) => boolean {
+  return (model, savedProvider) => {
+    const provider = savedProvider ?? providerOfName(catalog, model);
     return provider === null || view.usable.has(provider);
   };
 }
 
-function externalSignIn(view: ProviderView, catalog: ExternalModelCatalog): (model: string) => ProviderSignInLabel | undefined {
-  return model => {
+function externalSignIn(view: ProviderView, catalog: ExternalModelCatalog): (model: string, provider?: RoutingProviderId) => ProviderSignInLabel | undefined {
+  return (model, savedProvider) => {
     if (!isDormantExternalModel(model, false)) return undefined;
     const provider = providerOfName(catalog, model);
     return provider !== null && !view.authorized.has(provider) ? providerSignInLabel(view.providers[provider].evidence) : undefined;
@@ -319,6 +321,7 @@ export function applySetMapping(
   const existing: AgentMapping = { ...mapping.agents[agentName] };
 
   if (args.model !== undefined) {
+    delete existing.provider;
     if (args.model === 'default') {
       delete existing.model;
     } else {
@@ -360,6 +363,7 @@ export interface ListRow {
   /** The effort the shipped source carries, if any; shown as `default (<effort>)` when `effort` is 'default'. */
   shippedEffort?: EffortLevel;
   state: AgentState;
+  mismatch?: true;
   signIn?: ProviderSignInLabel;
   fallback?: readonly string[];
   triggers?: readonly FallbackTrigger[];
@@ -372,8 +376,10 @@ export interface BuildListRowsInput {
   installDir: string;
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>;
   proxyEnabled: boolean;
-  providerUsable?: (model: string) => boolean;
-  providerSignIn?: (model: string) => ProviderSignInLabel | undefined;
+  providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
+  catalog?: ExternalModelCatalog;
+  relayVersion?: string | null;
+  providerSignIn?: (model: string, provider?: RoutingProviderId) => ProviderSignInLabel | undefined;
   fallbackStates?: ReadonlyMap<string, FallbackRuleState>;
 }
 
@@ -397,11 +403,14 @@ export async function buildListRows(
     const shippedEffort = shippedDefaults[name]?.effort;
     const installed = installedNames.has(name);
     // inRegistry is always true here — agentNames comes from the registry.
-    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true });
-    const signIn = providerSignIn?.(configured);
+    const pair = providerOfEntry(input.catalog ?? { known: false }, entry ?? {}, input.relayVersion);
+    const rejected = pair.kind === 'mismatch' || pair.kind === 'unproven';
+    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true, pair });
+    const signIn = rejected ? undefined : providerSignIn?.(configured, pair.kind === 'agreed' ? pair.provider : undefined);
     return { name, defaultModel, configured, effort, shippedEffort, state,
+      ...(pair.kind === 'mismatch' ? { mismatch: true } : {}),
       ...(signIn === undefined ? {} : { signIn }),
-      ...(entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
+      ...(rejected || entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
         fallbackState: input.fallbackStates?.get(name) ?? { kind: proxyEnabled ? 'saved' : 'proxy off' } }),
     };
   });
@@ -456,6 +465,7 @@ const CONFIGURED_COLUMN_MIN_WIDTH = 16;
 
 function configuredLabel(row: ListRow): string {
   const model = stripAnsi(row.configured);
+  if (row.mismatch) return `${model} (mismatch)`;
   return row.signIn === undefined ? model : `${model} (${row.signIn})`;
 }
 
@@ -589,6 +599,7 @@ async function buildTuiState(
   catalog: ExternalModelCatalog,
   installDir: string,
   restartHint: string | undefined,
+  relayVersion?: string | null,
 ): Promise<AgentsViewState> {
   // Build the cycle, its labels and the picker-name map once — shared across all rows and all keypresses.
   const proxyEnabled = view.phase !== 'disabled';
@@ -610,6 +621,7 @@ async function buildTuiState(
       shippedDefault: shippedDefaults[name]?.model ?? 'unknown',
       shippedEffort: shippedDefaults[name]?.effort,
       savedModel: entry?.model,
+      savedPair: providerOfEntry(catalog, entry ?? {}, relayVersion),
       savedEffort: entry?.effort,
       proxyEnabled,
       modelCycle,
@@ -648,6 +660,7 @@ async function buildTuiState(
       name: orphanKey,
       shippedDefault: 'unknown',
       savedModel: entry?.model,
+      savedPair: providerOfEntry(catalog, entry ?? {}, relayVersion),
       savedEffort: entry?.effort,
       proxyEnabled,
       modelCycle,
@@ -702,6 +715,7 @@ export function mergeTuiRowsIntoMapping(
     const entry: AgentMapping = { ...live };
 
     if (modelDirty) {
+      delete entry.provider;
       const persistedModel = persistedModelFor(row);
       if (persistedModel === 'default') {
         delete entry.model;
@@ -768,6 +782,7 @@ function ruleDeriveInput(context: FallbackContext, mapping: AgentMappingFile, vi
 
 interface AgentUpdate {
   readonly handle: ProxyUpdateLock;
+  readonly listener: RelayIdentity | undefined;
   readonly mapping: AgentMappingFile;
   readonly view: ReaderView;
   readonly catalog: ExternalModelCatalog;
@@ -796,12 +811,13 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
     if (!mapping.ok) return Err(`Failed to read agent mapping: ${mapping.error}`);
     const view = await readProviderView(devflowDir);
     const cacheDir = modelCacheDir(devflowDir);
-    const catalog = getExternalModelsCached(cacheDir);
+    const listener = view.phase === 'disabled' ? undefined : await readAgentRelayProof(devflowDir);
+    const catalog = getExternalModelsCached(cacheDir, listener?.version ?? undefined, { displayFallback: true });
     const agentNames = getAllAgentNames();
     let fallbackContext: Promise<FallbackContext> | undefined;
     const getFallbackContext = () => fallbackContext ??= loadShippedAgentDefaults(undefined, { onWarning: p.log.warn })
       .then(shippedDefaults => ({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) }));
-    return edit({ handle, mapping: mapping.value, view, catalog, agentNames, getFallbackContext });
+    return edit({ handle, listener, mapping: mapping.value, view, catalog, agentNames, getFallbackContext });
   });
   if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
   if (!result.value.ok) return result.value;
@@ -828,15 +844,16 @@ function readSavedNamedSources(proof: RelayIdentity | undefined, candidates: Rea
 
 async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile,
   admissionAgent?: string): Promise<Result<SavedAgentUpdate>> {
-  const { handle, catalog, agentNames } = update;
+  const { handle, catalog, agentNames, listener } = update;
+  const relayVersion = listener?.version;
   const proxyEnabled = update.view.phase !== 'disabled';
   const hasFallback = hasAgentFallback(mapping, agentNames);
   const context = hasFallback || hasAgentFallback(update.mapping, agentNames) ? await update.getFallbackContext() : undefined;
   const changed = context === undefined ? [] : agentNames.filter(name => {
     const { shippedDefaults, claudeCatalog } = context;
     const shippedModel = shippedDefaults[name]?.model;
-    return !isDeepStrictEqual(fallbackRuleInput(update.mapping.agents[name], shippedModel, claudeCatalog),
-      fallbackRuleInput(mapping.agents[name], shippedModel, claudeCatalog));
+    return !isDeepStrictEqual(fallbackRuleInput(update.mapping.agents[name], shippedModel, claudeCatalog, catalog, relayVersion),
+      fallbackRuleInput(mapping.agents[name], shippedModel, claudeCatalog, catalog, relayVersion));
   });
   let proof: {
     base: ReturnType<typeof readRoutingBase>;
@@ -846,11 +863,11 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   } | undefined;
   const checkCap = admissionAgent !== undefined && changed.includes(admissionAgent) && mapping.agents[admissionAgent]?.fallback !== undefined;
   const routing = context !== undefined && hasFallback && (checkCap || proxyEnabled) ? readFallbackRouting(handle.devflowDir, installDir) : undefined;
-  const listener = proxyEnabled ? await readAgentRelayProof(handle.devflowDir) : undefined;
+
   const currentRelayCapable = listener?.relayClass === 'capable' && listener.nonce !== undefined;
   const view = { ...update.view, ...update.view.at(Date.now()) };
   if (routing !== undefined && context !== undefined) {
-    const inputs = ruleDeriveInput(context, mapping, view, catalog, routing);
+    const inputs = { ...ruleDeriveInput(context, mapping, view, catalog, routing), relayVersion };
     if (checkCap) {
       if (!routing.rules.ok) return Err('Cannot read the routing rules to check the fallback limit.');
       const count = countFallbackRuleSlots(inputs);
@@ -873,7 +890,7 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   const currentRules = proof !== undefined && sameRoutingEntry(proof.base, readRoutingBase(handle.devflowDir)) ? proof : undefined;
   const namedSources = currentRules?.named;
   const result = await reapplyAgentMappingLocked(handle, {
-    devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, mapping, namedSources, currentRelayCapable, retainedAgentSources: currentRules?.retained,
+    devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, relayVersion, mapping, namedSources, currentRelayCapable, retainedAgentSources: currentRules?.retained,
     shippedDefaults: context?.shippedDefaults,
   });
   for (const warning of result.warnings) p.log.warn(warning);
@@ -1062,13 +1079,14 @@ export const agentsCommand = new Command('agents')
     const isInteractive = process.stdin.isTTY && process.stdout.isTTY;
 
     if (options.list || !isInteractive) {
-      const catalog = getExternalModelsCached(cacheDir);
+      const relayVersion = proxyEnabled ? (await readAgentRelayProof(devflowDir))?.version : undefined;
+      const catalog = getExternalModelsCached(cacheDir, relayVersion ?? undefined, { displayFallback: true });
       const fallbackStates = proxyEnabled && hasAgentFallback(mapping, agentNames)
-        ? describeFallbackRules(ruleDeriveInput({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) },
-          mapping, view, catalog, readFallbackRouting(devflowDir, installDir))) : undefined;
+        ? describeFallbackRules({ ...ruleDeriveInput({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) },
+          mapping, view, catalog, readFallbackRouting(devflowDir, installDir)), relayVersion }) : undefined;
       const rows = await buildListRows({
         agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
-        providerSignIn: externalSignIn(view, catalog), fallbackStates,
+        providerSignIn: externalSignIn(view, catalog), catalog, relayVersion, fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
       if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);
@@ -1151,6 +1169,7 @@ export const agentsCommand = new Command('agents')
       catalog,
       installDir,
       restartHint,
+      listener?.proof.ok === true ? listener.proof.value.version : undefined,
     );
 
     // Lazy-import terminal to avoid loading readline/tty in non-TTY paths

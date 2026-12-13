@@ -75,6 +75,7 @@ import {
 } from '../../core/agent-models.js';
 import {
   getExternalModelsCached,
+  providerOfEntry,
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
@@ -1213,7 +1214,8 @@ async function runStatus(): Promise<void> {
   })) p.log.warn(line);
 
   // Cache-only: status never runs discovery or a sign-in check.
-  const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
+  const relayVersion = identity.ok ? identity.value.version : undefined;
+  const catalog = getExternalModelsCached(modelCacheDir(devflowDir), relayVersion ?? undefined, { displayFallback: true });
   const view = await readProviderView(devflowDir);
   const modelAuthorized = (model: string): boolean => {
     const provider = providerOfName(catalog, model);
@@ -1221,7 +1223,8 @@ async function runStatus(): Promise<void> {
   };
   const mappingResult = await readAgentMapping(devflowDir);
   if (mappingResult.ok) {
-    const count = countExternalMappedAgents(mappingResult.value, modelAuthorized);
+    const count = countExternalMappedAgents(mappingResult.value, (_, provider) =>
+      provider !== null && view.authorized.has(provider), catalog, relayVersion);
     if (count > 0) {
       p.log.info(`External-mapped agents: ${color.cyan(String(count))}`);
     } else {
@@ -1230,7 +1233,8 @@ async function runStatus(): Promise<void> {
   }
 
   const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value))
-    .filter(entry => entry.fallback !== undefined && entry.fallback.every(modelAuthorized)).length : 0;
+    .filter(entry => providerOfEntry(catalog, entry, relayVersion).kind === 'claude' &&
+      entry.fallback !== undefined && entry.fallback.every(modelAuthorized)).length : 0;
   const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
   reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health, view.authorized), view.ruleRepairRejected);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));

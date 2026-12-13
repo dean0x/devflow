@@ -1,7 +1,7 @@
 import { isValidAgentModelName } from './agent-frontmatter.js';
 import type { DoctorProviderRow, DoctorResult } from './doctor-json.js';
 import { isDormantExternalModel } from './external-models.js';
-import { providerOfName, type ExternalModelCatalog } from './model-discovery.js';
+import { providerOfEntry, type ExternalModelCatalog } from './model-discovery.js';
 import { PROVIDER_STATE_MAX_AGE_MS, MAX_NOTICE_AGENTS, MAX_NOTICE_ITEMS, readProviderState, type ProviderStateRead } from './provider-state-file.js';
 import type { DoctorSignInState } from './provider-sign-in.js';
 import { readOverride, type OverrideRead } from './proxy-providers-override.js';
@@ -188,18 +188,22 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
 
 export interface AgentFallbackChoice {
   readonly model: string | undefined;
+  readonly provider?: unknown;
   readonly shippedDefault: string;
 }
 
 /** @D-FALLBACK-OWNER Use proposed blocks for relay keys and committed blocks for agent effects. */
 export function buildAuthFallbacks(
   proposedBlocks: ReadonlySet<RoutingProviderId>, choices: readonly AgentFallbackChoice[], catalog: ExternalModelCatalog, override: OverrideRead,
+  relayVersion?: string | null,
 ): FallbackMap {
   const selected = new Map<string, FallbackValue>();
-  for (const { model, shippedDefault } of choices) {
+  for (const choice of choices) {
+    const { model, shippedDefault } = choice;
     if (model === undefined || !isDormantExternalModel(model, false) || !isValidAgentModelName(model)) continue;
-    const provider = providerOfName(catalog, model);
-    if (provider === null || !isActive(provider, proposedBlocks)) continue;
+    const pair = providerOfEntry(catalog, choice, relayVersion);
+    if (!('provider' in pair) || pair.provider === null || !isActive(pair.provider, proposedBlocks)) continue;
+    const provider = pair.provider;
     const { mode } = decideMode(provider, override);
     if (mode !== 'auto' && mode !== 'on') continue;
     const target = FALLBACK_RANK.find(alias => alias === shippedDefault);

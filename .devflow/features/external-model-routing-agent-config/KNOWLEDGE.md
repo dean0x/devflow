@@ -18,8 +18,8 @@ updated: 2026-12-13
 - **KB-AP-4** Never call model discovery from `validateSetArgs`, `--set`, `--list` or `--reset`. Validate the name grammar and use cached names for bare model IDs. The user can save a model before enable.
 - **KB-AP-5** Never name a model at an `Agent` spawn or workflow `agent()` call: a spawn-level model outranks the frontmatter where `devflow agents` overrides land (`tests/guards/spawn-no-hardcoded-model.test.ts`).
 - **KB-AP-6** Never call `process.exit()` inside a `finally`-guarded TUI scope: it skips cleanup and wedges the event loop; resolve the Promise instead.
-- **KB-AP-7** Never read or write `tools:`, `disallowedTools:`, `omitClaudeMd:` or `skills:` from the rewriter: only `model:` and `effort:` are managed.
-- **KB-AP-8** Never collapse blank lines when removing an `effort:` line (D-EFR-1): remove the line plus exactly one adjacent EOL, or multi-line YAML values are corrupted.
+- **KB-AP-7** Never read or write `tools:`, `disallowedTools:`, `omitClaudeMd:` or `skills:` from the rewriter: only `model:`, `provider:` and `effort:` are managed.
+- **KB-AP-8** Never collapse blank lines when removing a `provider:` or `effort:` line (D-EFR-1): remove the line plus exactly one adjacent EOL, or multi-line YAML values are corrupted.
 - **KB-AP-9** Never look up `LEGACY_AGENT_KEYS` with `in` or bracket access: use `Object.hasOwn` on its null-prototype map (`__proto__` pollution).
 - **KB-AP-10** Keep user routing config out of discovery. Set `XDG_CONFIG_HOME` to the cache folder and leave the config path variable unset.
 - **KB-AP-11** Never trust a mapping key as a path: the reapply skips any key that is not a direct child name (`path.basename`) or that resolves outside the install dir (`isContainedIn`).
@@ -75,6 +75,8 @@ updated: 2026-12-13
 The picker and `--list` can still show a saved model that is not a new choice. They add a sign-in label when they know the provider and it lacks authorization. `--set` can save a valid choice with a warning. Agent mappings accept bare and qualified names. Worker entries use bare Claude names.
 
 ## Mapping Engine
+
+`providerOfEntry` classifies the saved model and provider together. A qualifier can prove a routed pair. Only the exact bare owner in a fresh catalog for the current relay version can prove a bare pair. A mismatch applies shipped defaults. An unproven pair leaves the agent file unchanged while the proxy is on. Neither enters fallback rules or status counts. A save of a different row preserves the original value of each untouched row.
 
 ### Shipped defaults
 
@@ -170,13 +172,13 @@ A core leaf module (no CLI or adapter imports, imports only `external-models.ts`
 
 `rewriteAgentFrontmatter()` is pure with zero I/O:
 
-- **First-block-scoped**: `FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/` matches only the first block; a `model:` or `effort:` line in the body is never touched.
+- **First-block-scoped**: `FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/` matches only the first block; a `model:`, `provider:` or `effort:` line in the body is never touched.
 - **CRLF-safe**: EOL style is detected from the opening delimiter and threaded through every replacement. Everything after the closing `---` is appended unchanged.
 - **`RewriteResult.changed`** is a byte comparison (`newContent !== content`), not a semantic one.
 - **Grammar gate**: the model name must pass `isValidAgentModelName` (`MODEL_NAME_RE`, or a `cursor:<id>` that `parseQualifiedModel` accepts) before the file is touched; an invalid name is the `invalid-model` error, which the reapply reports as an `invalidMapping`. An effort that is neither a level nor null is the `invalid-effort` error. The `model` option is optional: omit it and the model line stays as it is (the `keep` gate), while effort still applies.
-- **Only `model:` and `effort:`** are rewritten (KB-AP-7); an agent holds an allowlist or a denylist, never both, and those ship from its source file.
+- **Only `model:`, `provider:` and `effort:`** are rewritten (KB-AP-7); an agent holds an allowlist or a denylist, never both, and those ship from its source file.
 
-The tool-line half lives beside it, as separate pure functions (`D-WHOLE-SERVER-ENTRY`): `isWholeServerTool`, `stampAgentTools(content, extraTools)`, `readStampedTools` and `carryStampedTools(source, installed)`. Claude Code's allowlist has no pattern form for a connected tool server, so a server is granted by name (`mcp__<server>`, 1-64 characters from `[A-Za-z0-9_-]`, no `__`, which is what separates a server from its tool). `stampAgentTools` replaces the whole-server entries of the first block's inline `tools: [...]` line and touches no other byte; it is idempotent, and it rejects (never repairs) a non-whole-server entry (`invalid-tool`), a file with no inline `tools:` line (`no-tools-line`; a block list is not edited) and malformed frontmatter. `carryStampedTools` is the converge half, as `carryAgentOverrides` is for `model:` and `effort:`: a variant switch carries the installed copy's stamp so a repeat run compares equal. The callers (Git and Tracker only) are in the tracker-feature KB.
+The tool-line half lives beside it, as separate pure functions (`D-WHOLE-SERVER-ENTRY`): `isWholeServerTool`, `stampAgentTools(content, extraTools)`, `readStampedTools` and `carryStampedTools(source, installed)`. Claude Code's allowlist has no pattern form for a connected tool server, so a server is granted by name (`mcp__<server>`, 1-64 characters from `[A-Za-z0-9_-]`, no `__`, which is what separates a server from its tool). `stampAgentTools` replaces the whole-server entries of the first block's inline `tools: [...]` line and touches no other byte; it is idempotent, and it rejects (never repairs) a non-whole-server entry (`invalid-tool`), a file with no inline `tools:` line (`no-tools-line`; a block list is not edited) and malformed frontmatter. `carryStampedTools` is the converge half, as `carryAgentOverrides` is for `model:`, `provider:` and `effort:`: a variant switch carries the installed copy's stamp so a repeat run compares equal. The callers (Git and Tracker only) are in the tracker-feature KB.
 - **D-EFR-1, surgical effort removal** (`effort: null`): removes the matched line plus exactly one adjacent EOL, with no global `\n{2,}` collapse. If effort is the last line it swallows the preceding EOL; mid-body it swallows the trailing one; first and only line, it clears the front-matter body to `''`.
 
 ## Agents TUI

@@ -213,7 +213,13 @@ function renderModelCell({
   const room = maxWidth - wrapperWidth;
   let valueStr: string;
 
-  if (row.configuredModel === 'default') {
+  const pair = dirty ? undefined : row.savedPair;
+  if (pair?.kind === 'mismatch') {
+    const mark = ' (mismatch)';
+    valueStr = truncateVisible(safeConfiguredModel, room - mark.length) + dim(mark);
+  } else if (pair?.kind === 'unproven') {
+    valueStr = safeConfiguredModel;
+  } else if (row.configuredModel === 'default') {
     const hint = dim(`(${safeShippedDefault})`);
     valueStr = `default ${hint}`;
     if (safeDormantModel !== null) {
@@ -398,6 +404,9 @@ export function renderFrame(
       isCursor ? bold(truncateVisible(safeName, agentW)) : truncateVisible(safeName, agentW),
       agentW,
     );
+    const pair = isDirtyModel(row) ? undefined : row.savedPair;
+    const signIn = pair?.kind === 'mismatch' || pair?.kind === 'unproven' ? undefined
+      : state.providerSignIn?.(row.dormantModel ?? row.configuredModel, pair?.kind === 'agreed' ? pair.provider : undefined);
     const modelCell = padToVisible(
       renderModelCell({
         row,
@@ -406,7 +415,7 @@ export function renderFrame(
         maxWidth: modelW,
         modelCycle,
         modelProviders,
-        signIn: state.providerSignIn?.(row.dormantModel ?? row.configuredModel),
+        signIn,
       }),
       modelW,
     );

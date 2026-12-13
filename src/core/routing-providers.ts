@@ -1,3 +1,5 @@
+import { isDormantExternalModel } from './external-models.js';
+
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
  * It mirrors the runtime provider ids, except Anthropic passthrough. Together
@@ -141,4 +143,31 @@ export function parseQualifiedModel(name: string): Result<QualifiedModel, Qualif
   const id = name.slice(separator + 1);
   if (!QUALIFIED_MODEL_ID_RE.test(id)) return { ok: false, error: { kind: 'invalid-id' } };
   return { ok: true, value: { provider, id } };
+}
+
+export interface ModelLineEntry {
+  readonly model?: string;
+  /** Stored input. Only the pair check can admit a provider. */
+  readonly provider?: unknown;
+}
+
+type ModelLinePair = { kind: 'claude' | 'legacy' | 'mismatch' }
+  | { kind: 'agreed' | 'bare'; provider: RoutingProviderId };
+
+/** D-MODEL-PROVIDER-PAIR: A qualifier proves ownership. A bare external pair needs catalog proof. */
+export function checkModelLinePair({ model, provider }: ModelLineEntry): ModelLinePair {
+  const qualified = parseQualifiedModel(model ?? '');
+  if (provider !== undefined &&
+      (typeof provider !== 'string' || !isRoutingProviderId(provider) || ROUTING_PROVIDERS[provider].activation === 'never')) {
+    return { kind: 'mismatch' };
+  }
+  if (qualified.ok) {
+    return provider === undefined || provider === qualified.value.provider
+      ? { kind: 'agreed', provider: qualified.value.provider } : { kind: 'mismatch' };
+  }
+  if (qualified.error.kind !== 'unqualified') return { kind: 'mismatch' };
+  if (model === '' || !isDormantExternalModel(model, false)) {
+    return { kind: provider === undefined ? 'claude' : 'mismatch' };
+  }
+  return provider === undefined ? { kind: 'legacy' } : { kind: 'bare', provider };
 }

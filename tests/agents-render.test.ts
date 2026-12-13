@@ -86,6 +86,16 @@ function renderStripped(
 // ---------------------------------------------------------------------------
 
 describe('renderFrame — structure', () => {
+  it('shows the mismatch, but does not add a mark to an unproven line', () => {
+    const rows = [
+      makeRow({ configuredModel: 'opus', originalModel: 'opus', savedPair: { kind: 'mismatch' } }),
+      makeRow({ configuredModel: 'custom', originalModel: 'custom', savedPair: { kind: 'unproven' } }),
+    ];
+    const text = renderStripped(makeState({ rows, providerSignIn: () => 'signed in' })).join('\n');
+    expect(text).toContain('opus (mismatch)');
+    expect(text).toContain('custom');
+    expect(text).not.toMatch(/unavailable|signed in/);
+  });
   it('returns an array of strings', () => {
     const lines = renderFrame(makeState(), { rows: 24, cols: 80 });
     expect(Array.isArray(lines)).toBe(true);

@@ -9,6 +9,8 @@
  */
 
 import { isDormantExternalModel } from './external-models.js';
+import type { EntryProvider } from './model-discovery.js';
+import type { RoutingProviderId } from './routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // AgentState
@@ -78,7 +80,8 @@ export interface ClassifyAgentStateOptions {
   /** Whether the Devflow proxy is currently active. */
   proxyEnabled: boolean;
   /** Optional usability check for a saved external model. */
-  providerUsable?: (model: string) => boolean;
+  providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
+  pair?: EntryProvider;
   /** Whether the agent's .md file exists in the install directory. */
   installed: boolean;
   /** Whether the agent name appears in the plugin registry. */
@@ -98,11 +101,14 @@ export function classifyAgentState({
   configured,
   proxyEnabled,
   providerUsable,
+  pair,
   installed,
   inRegistry,
 }: ClassifyAgentStateOptions): Exclude<AgentState, 'worker'> {
   if (!inRegistry) return 'unknown';
   if (!installed) return 'not-installed';
-  if (isDormantExternalModel(configured, false) && (!proxyEnabled || providerUsable?.(configured) === false)) return 'saved-inactive';
+  if (pair?.kind === 'mismatch' || pair?.kind === 'unproven') return 'saved-inactive';
+  const provider = pair?.kind === 'agreed' ? pair.provider : undefined;
+  if (isDormantExternalModel(configured, false) && (!proxyEnabled || providerUsable?.(configured, provider) === false)) return 'saved-inactive';
   return 'active';
 }

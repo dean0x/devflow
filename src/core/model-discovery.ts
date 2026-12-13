@@ -29,7 +29,9 @@ import { resolveProxyBin, RUNTIME_VERSION_RE } from './proxy-state.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
 import {
   QUALIFIED_MODEL_ID_RE,
+  checkModelLinePair,
   isRoutingProviderId,
+  type ModelLineEntry,
   parseQualifiedModel,
   ROUTING_PROVIDERS,
   type RoutingProviderId,
@@ -143,6 +145,32 @@ export interface ExternalModel {
 type CatalogSource = 'live' | 'cache' | 'stale-cache';
 type ModelCatalog<T> = (T & { readonly known: true; readonly source: CatalogSource }) | { readonly known: false };
 export type ExternalModelCatalog = ModelCatalog<ParsedCatalog>;
+
+export type EntryProvider = { kind: 'claude' | 'mismatch' | 'unproven' }
+  | { kind: 'agreed'; provider: RoutingProviderId }
+  | { kind: 'legacy'; provider: RoutingProviderId | null };
+
+/** D-MODEL-PROVIDER-PAIR: A display cache from another relay cannot prove a bare pair. */
+export function providerOfEntry(catalog: ExternalModelCatalog, entry: ModelLineEntry, relayVersion?: string | null): EntryProvider {
+  const pair = checkModelLinePair(entry);
+  switch (pair.kind) {
+    case 'bare': {
+      const owner = provedBareOwner(catalog, entry.model, relayVersion);
+      if (owner === undefined) return { kind: 'unproven' };
+      return owner === pair.provider ? { kind: 'agreed', provider: owner } : { kind: 'mismatch' };
+    }
+    case 'legacy': return { kind: 'legacy', provider: providerOfName(catalog, entry.model ?? '') };
+    case 'agreed': return { kind: 'agreed', provider: pair.provider };
+    case 'claude': return { kind: 'claude' };
+    case 'mismatch': return { kind: 'mismatch' };
+  }
+}
+
+function provedBareOwner(catalog: ExternalModelCatalog, model: string | undefined, relayVersion?: string | null): RoutingProviderId | undefined {
+  if (model === undefined || !catalog.known || catalog.source === 'stale-cache' ||
+      relayVersion == null || catalog.subswitchVersion !== relayVersion) return undefined;
+  return catalog.bareLines.get(model)?.provider;
+}
 
 interface ParsedClaudeCatalog {
   readonly ids: ReadonlySet<string>;
@@ -706,9 +734,14 @@ export function discoverClaudeModels(cacheDir: string, logPath: string, deps?: M
   return discoverModels(CLAUDE_SPEC, cacheDir, logPath, deps);
 }
 
-/** Read the latest external catalog without a process or a version check. */
-export function getExternalModelsCached(cacheDir: string, version?: string): ExternalModelCatalog {
-  return cachedModels(EXTERNAL_SPEC, cacheDir, version);
+/** Read the cache without a process. Only an exact, fresh entry can prove a saved bare pair. */
+export function getExternalModelsCached(cacheDir: string, version?: string, options?: {
+  /** Allow a different version to supply display and legacy names on an exact miss. */
+  displayFallback?: boolean;
+}): ExternalModelCatalog {
+  const catalog = cachedModels(EXTERNAL_SPEC, cacheDir, version);
+  return !catalog.known && version !== undefined && options?.displayFallback === true
+    ? cachedModels(EXTERNAL_SPEC, cacheDir) : catalog;
 }
 
 /** D-CLAUDE-CATALOG: Refresh can require an exact version. Cache-only callers need no binary. */

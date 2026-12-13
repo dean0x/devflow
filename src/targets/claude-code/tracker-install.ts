@@ -13,7 +13,7 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
-import { carryAgentOverrides, MAX_AGENT_FILE_BYTES } from '../../core/agent-models.js';
+import { carryAgentOverrides, MAX_AGENT_FILE_BYTES, readAgentCarryCatalog } from '../../core/agent-models.js';
 import { agentSourceDirs, type AgentSourceDirs } from '../../core/assets.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
@@ -27,6 +27,7 @@ import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLi
 export type TrackerAgentState = 'installed' | 'unchanged';
 
 export interface ConvergeTrackerArtifactsOptions {
+  devflowDir?: string;
   /** Path to the Claude config dir (e.g. ~/.claude). Must be absolute. */
   claudeDir: string;
   warn: (msg: string) => void;
@@ -174,7 +175,8 @@ export async function convergeTrackerArtifacts(
   // Carry only from a regular installed file, never from the target of a link.
   const installed = readOwnFileSync(target, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
   if (installed.kind === 'ok') {
-    wanted = carryAgentOverrides(wanted, installed.bytes.toString('utf-8'));
+    const carry = opts.devflowDir === undefined ? {} : await readAgentCarryCatalog(opts.devflowDir);
+    wanted = carryAgentOverrides(wanted, installed.bytes.toString('utf-8'), { ...carry, agent: SETUP_AGENT_NAME, onWarning: warn });
     if (installed.bytes.equals(Buffer.from(wanted))) return finish(true, 'unchanged');
   }
 

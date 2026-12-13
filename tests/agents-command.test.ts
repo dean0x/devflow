@@ -189,6 +189,12 @@ describe('validateSetArgs', () => {
 describe('applySetMapping', () => {
   const emptyMapping: AgentMappingFile = { version: 1, agents: {} };
 
+  it('keeps the saved pair on an effort edit and clears its provider on a model edit', () => {
+    const mapping: AgentMappingFile = { version: 1, agents: { code: { model: 'opus', provider: 'cursor' } } };
+    expect(applySetMapping(mapping, 'code', { effort: 'low' }).agents.code).toEqual({ model: 'opus', provider: 'cursor', effort: 'low' });
+    expect(applySetMapping(mapping, 'code', { model: 'sonnet' }).agents.code).toEqual({ model: 'sonnet' });
+  });
+
   it('adds model entry for agent', () => {
     const result = applySetMapping(emptyMapping, 'code', { model: 'opus' });
     expect(result.agents['code']?.model).toBe('opus');
@@ -273,6 +279,17 @@ describe('buildListRows', () => {
 
   afterEach(async () => {
     await fs.rm(path.dirname(installDir), { recursive: true, force: true });
+  });
+
+  it('marks a mismatch and shows an unproven line without a mark', async () => {
+    const rows = await buildListRows({ agentNames: ['code', 'review'], installDir, shippedDefaults: {}, proxyEnabled: true,
+      providerSignIn: () => 'signed in', mapping: { version: 1, agents: {
+        code: { model: 'opus', provider: 'cursor' }, review: { model: 'custom', provider: 'cursor' },
+      } } });
+    const output = formatListOutput(rows, true);
+    expect(output).toContain('opus (mismatch)');
+    expect(output).toContain('custom');
+    expect(output).not.toContain('signed in');
   });
 
   it('returns a row for each agent name', async () => {

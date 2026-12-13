@@ -131,6 +131,24 @@ describe(`rewriteAgentFrontmatter — all ${AGENT_NAMES.length} real agent files
 // readFrontmatterModel
 // ---------------------------------------------------------------------------
 
+describe('agent model and provider lines', () => {
+  it.each([['grok', 'cursor'], ['sol', 'codex'], ['cursor:opus', 'cursor']])('writes %s with provider %s', (model, provider) => {
+    const input = '---\r\nmodel: sonnet\r\n\r\nname: Code\r\n---\r\nprovider: body\r\n';
+    const written = input.replace('model: sonnet', `model: ${model}\r\nprovider: ${provider}`);
+    expect(rewriteAgentFrontmatter(input, { model, provider, effort: null })).toEqual({
+      ok: true, value: { content: written, changed: true },
+    });
+    expect(rewriteAgentFrontmatter(written, { model: 'sonnet', effort: null })).toEqual({
+      ok: true, value: { content: input, changed: true },
+    });
+  });
+
+  it('refuses a Claude model with an external provider', () => {
+    expect(rewriteAgentFrontmatter('---\nmodel: sonnet\n---\n', { model: 'opus', provider: 'cursor', effort: null }))
+      .toEqual({ ok: false, error: 'invalid-provider' });
+  });
+});
+
 describe('readFrontmatterModel', () => {
   it('reads the model from a simple frontmatter', () => {
     const content = '---\nname: Test\nmodel: sonnet\n---\n\nbody';

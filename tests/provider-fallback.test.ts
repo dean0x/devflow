@@ -230,6 +230,18 @@ it('grants no authority from a malformed state file', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+it('adds no auth fallback for a mismatched or unproven pair', () => {
+  const catalog = modelCatalog([modelRow('cursor', 'grok')]);
+  const providers = new Set<RoutingProviderId>(['cursor']);
+  const rows = [
+    { model: 'cursor:opus', provider: 'kimi', shippedDefault: 'opus' },
+    { model: 'custom', provider: 'cursor', shippedDefault: 'opus' },
+    { model: 'grok', provider: 'cursor', shippedDefault: 'haiku' },
+  ];
+  expect(buildAuthFallbacks(providers, rows, catalog, absent)).toEqual({});
+  expect(buildAuthFallbacks(providers, rows, catalog, absent, '0.15.0')).toEqual({ grok: { claudeModel: 'haiku' } });
+});
+
 const kimiCatalog = modelCatalog([modelRow('kimi', 'kimi-test')]);
 
 const port = 49152;
