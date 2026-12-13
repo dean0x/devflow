@@ -213,7 +213,7 @@ describe('generated reference manifest (bidirectional registry doctrine)', () =>
       manifest.length,
       // Moves from 44 to 42: see generated-reference-manifest-size in numeric-floors.json.
       'a manifest short enough to enumerate by hand makes every convergence assertion vacuous',
-    ).toBeGreaterThanOrEqual(42);
+    ).toBeGreaterThanOrEqual(43);
     expect(manifest).toContain('tracker/github/prepare-task-issue.md');
     expect(manifest).toContain('decision-markers.md');
     // Moves from 10 to 8: three ops move to shared files and prepare-task-issue joins the provider.
@@ -642,7 +642,7 @@ describe('converge-not-merge staged swap (GAP-24)', () => {
 
     const files = (await walkTree(target)).filter(p => !p.endsWith('/'));
     // Moves from 44 to 42: see generated-reference-manifest-size in numeric-floors.json.
-    expect(files.length, 'too few files installed for the mode assertion').toBeGreaterThanOrEqual(42);
+    expect(files.length, 'too few files installed for the mode assertion').toBeGreaterThanOrEqual(43);
     for (const rel of files) {
       const stat = await fs.stat(abs(target, rel));
       expect(stat.mode & 0o777, `${rel} must be normalised to 0644`).toBe(0o644);
@@ -2003,7 +2003,7 @@ describe('compliance-off reference install (AC-41, AC-50)', () => {
     const offManifest = installedReferenceManifest({ compliance: false });
     // Moves from 30 to 28: three shared files replace nine provider copies.
     // Three prepare-task-issue files and the off-GitHub contract join the manifest.
-    expect(offManifest).toHaveLength(28);
+    expect(offManifest).toHaveLength(29);
     for (const rel of offManifest) {
       const installed = await fs.readFile(abs(installedRefs(), rel));
       expect(installed.equals(await fs.readFile(abs(REAL_OFF_REFS, rel))), `${rel} must equal the compliance-off tree`).toBe(true);
