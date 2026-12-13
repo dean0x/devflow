@@ -157,7 +157,7 @@ The HUD shows a `Providers:` segment for providers that the snapshot marks as ac
 
 ### Restart after an upgrade
 
-If the live relay supports handover, the background refresh uses `subswitch restart` to hand the port to the new version. Open requests can finish on the old relay. Devflow sends no stop signal.
+If the live relay supports handover, the background refresh hands the port to the new version. Open requests can finish on the old relay. Devflow sends no stop signal.
 
 A relay at 0.14 needs one manual restart after the upgrade. If Devflow cannot start or verify a handover, session start or the picker gives one restart notice. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
 
