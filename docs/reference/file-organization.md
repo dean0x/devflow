@@ -52,7 +52,7 @@ devflow/
 │   │   ├── hooks.ts                  # Hook registration helpers
 │   │   ├── post-install.ts           # Post-install setup
 │   │   ├── legacy.ts                 # Legacy hook cleanup
-│   │   ├── tracker-servers.ts        # Stamps configured tracker servers onto the installed Git/Tracker agents
+│   │   ├── tracker-servers.ts        # Adds the configured tracker servers to the installed Git and Setup agents
 │   │   ├── agent-type-owner.ts       # Explore and Plan overrides: skips the install of each when the user owns an agent of that type
 │   │   └── templates/                # Settings and config templates
 │   └── assets/                       # SINGLE SOURCE OF TRUTH for all installable assets

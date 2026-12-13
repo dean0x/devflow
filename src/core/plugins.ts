@@ -103,7 +103,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
      *
      * No command spawns either agent, so no command names either `agentType`.
      */
-    agents: ['curate', 'tracker'],
+    agents: ['curate', 'setup'],
     /**
      * D-AGENT-REFS: `agent-references` is a reference-only skill. It holds the Synthesize mode
      * templates, the Curate maintain step and the Validate passed-alone re-run steps, which those

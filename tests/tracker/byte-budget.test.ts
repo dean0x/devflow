@@ -141,7 +141,7 @@ import type {
  * 28 ch each (the settings `SITE` ahead of `## Project`). Every git.md-carrying row
  * fell again to min(previous ceiling, measurement + 80).
  *
- * #445 (part 2: the Git and Tracker tool allowlists) replaced the 17-name `disallowedTools` block of
+ * #445 (part 2: the Git and Setup tool allowlists) replaced the 17-name `disallowedTools` block of
  * git.md with a one-line `tools:` allowlist, which took 251 ch out of dist/agents/git.md. Every
  * git.md-carrying ceiling was lowered by exactly that cut, from 35_554, 62_433, 72_795, 73_391 and
  * 47_961 to their present values. The digest commit before it had added a net 2 ch to git.md

@@ -1491,7 +1491,7 @@ describe('T1: init --reset collapses the provider and converges every tracker ar
     await expect(fs.readFile(conventions, 'utf-8')).resolves.toBe(seededConventions);
     await expect(fs.access(path.join(devflowDir, 'tracker.md.jira.bak'))).rejects.toThrow();
     // D-INSTALL-ALL-PROVIDERS: the agent stays — a repository can still select jira.
-    await expect(fs.access(path.join(tmpHome, '.claude', 'agents', 'devflow', 'tracker.md'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tmpHome, '.claude', 'agents', 'devflow', 'setup.md'))).resolves.toBeUndefined();
   });
 });
 

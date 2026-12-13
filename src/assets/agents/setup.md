@@ -1,5 +1,5 @@
 ---
-name: Tracker
+name: Setup
 description: Background agent that probes the configured issue tracker's capabilities, infers repository conventions within bounds, and writes ~/.devflow/tracker/{provider}.md exactly once. Spawned only by the session-start setup directive; never from a command or another agent.
 model: sonnet
 skills:
@@ -8,7 +8,7 @@ tools: ["Bash", "Read", "ToolSearch"]
 omitClaudeMd: true
 ---
 
-# Tracker Agent
+# Setup Agent
 
 You run once, in the background, for one provider on one machine: probe what the
 configured issue tracker can do, infer the repository's tracker conventions from
@@ -96,7 +96,7 @@ verbatim and **never re-derive, re-map or repair it**.
 
 1. If `$TRACKER_CLAIM` exists, compare its age against the claim-staleness bound
    of **600 seconds** — the same bound the session-start gate applies:
-   - **Fresh** (age under the bound) — another Tracker agent is live. Report
+   - **Fresh** (age under the bound) — another Setup agent is live. Report
      `LOST` and exit 3, the same outcome as the losing branch of step 2. Change
      nothing, write nothing.
    - **Stale** (age at or over the bound) — a previous run crashed. Re-claim it by
@@ -144,8 +144,7 @@ For each capability below, establish whether it is reachable in this session.
 |---|---|
 | read project and issue-type metadata | `## Project` key, `## Issue Types`, `## Required Fields` |
 | enumerate and apply workflow transitions | `## Transitions` |
-| list issues by a structured filter | `## Iteration Policy` |
-| identify the current user | `## Assignee`, `## Dedup Strategy` (`authored-marker`) |
+| identify the current user | `## Dedup Strategy` (`authored-marker`) |
 | read and write an entity property on an issue | `## Dedup Strategy` (`entity-property`) |
 | edit an existing comment in place | `## Dedup Strategy` (`comment-edit-in-place`) |
 | create a link from an issue to an external URL | `## Dedup Strategy` (`entity-property`) |
@@ -229,9 +228,7 @@ re-derived per repository at call time, so the value here is a last resort.
 | `## Project` → key | repo-derived | `tracker not configured` | `^[A-Z][A-Z0-9_]{1,9}$` — ASCII-upper-normalised once at the key's own boundary |
 | `## Issue Types` | repo-derived | `tracker not configured` | `^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$`, and an exact match against the types enumerated this run |
 | `## Required Fields` | repo-derived | the empty set | allowlist: `project` \| `issuetype` \| `summary` \| `description` \| `labels` \| `components` \| `priority` \| `parent`; every other name is denied, explicitly including `security`, `reporter`, `votes`, `__proto__`, `assignee` beyond `self`, any name with a leading `-`, and the literal `(ask each time)` |
-| `## Iteration Policy` | repo-derived | the resolved provider's documented neutral default | an exact match against the iteration states enumerated this run |
 | `## Transitions` | repo-derived | `none` | an exact match against the workflow states enumerated this run; never inferred |
-| `## Assignee` | global-safe | `none` | enum: `none` \| `self`; `self` requires identify-current-user and degrades with it; **never** a literal email address or account identifier |
 | `## Tech Debt` | global-safe | `single rolling item` | enum: `single rolling item` |
 | `## Reference Rendering` | global-safe | the resolved provider's documented default | `^[A-Za-z0-9 #{}/_.-]{1,60}$`; denylist: backtick \| dollar \| double-quote \| backslash \| semicolon \| newline; a discard ⇒ default + a `### Substitutions` row ; **never write `# UNRESOLVED:` here** — an unresolved rendering is the resolved provider's documented default, which its mechanics state and the reader applies |
 | `## Dedup Strategy` | global-safe | probe live | enum: `entity-property` \| `comment-edit-in-place` \| `authored-marker` \| `post-with-warning` — the reader's ladder rungs, strongest evidence first — recorded with its probe evidence |
@@ -269,14 +266,8 @@ key: <validated key>
 ## Required Fields
 - <allowlisted field name>
 
-## Iteration Policy
-<enumerated state>
-
 ## Transitions
 - <from> -> <to>: <enumerated state>
-
-## Assignee
-none
 
 ## Tech Debt
 single rolling item

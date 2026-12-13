@@ -102,6 +102,7 @@ export const RELEASED_SHIPPED_NAMES: ReleasedShippedNames = Object.freeze({
     'reviewer',
     'scrutinize',
     'scrutinizer',
+    'setup', // new shipped name for tracker
     'shepherd',
     'simplifier',
     'simplify',

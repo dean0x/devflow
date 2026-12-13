@@ -1,7 +1,7 @@
 /**
  * The `~/.devflow/tracker.md` schema, read from BOTH sides (P3a-S14, GAP-17).
  *
- * The schema has a WRITER — the Tracker agent's embedded template (3a-2) — and a
+ * The schema has a WRITER — the Setup agent's embedded template (3a-2) — and a
  * READER — the Git-agent preamble's `## Tracker input contract` block (3a-4).
  * They were authored by two sequential Code agents in two different commits, and
  * a prose handoff between two agents is exactly the mechanism a seam test exists
@@ -74,7 +74,7 @@ const GIT_AGENT = resolveAgentSource('git');
 const GIT_MD = GIT_AGENT.content;
 
 /**
- * The Tracker agent — the WRITER side. Fail-loud; never a skip.
+ * The Setup agent — the WRITER side. Fail-loud; never a skip.
  *
  * Resolved through `resolveAgentSource`, the one owner of the dist-first policy,
  * exactly as the reader half above is. A hand-built `agentsDir()` path reads the
@@ -84,7 +84,7 @@ const GIT_MD = GIT_AGENT.content;
  * different artifacts while staying green. The resolver also owns the fail-loud
  * message, which names both candidate paths and the build step.
  */
-const TRACKER_MD = resolveAgentSource('tracker').content;
+const TRACKER_MD = resolveAgentSource('setup').content;
 
 /**
  * The compiled tracker contract, `tracker/_contract.md` — the provider resolution and
@@ -207,7 +207,7 @@ describe('[DR-21] writer ↔ reader heading equality, both directions', () => {
     const template = collectTrackerTemplate(TRACKER_MD);
     expect(
       template,
-      'the Tracker agent\'s tagged template fence was not found — addressed by its info string, ' +
+      'the Setup agent\'s tagged template fence was not found — addressed by its info string, ' +
       'so a renamed fence tag fails here rather than silently matching another fence',
     ).not.toBeNull();
     return collectTrackerTemplateHeadings(template!);
@@ -244,7 +244,7 @@ describe('[DR-21] writer ↔ reader heading equality, both directions', () => {
     const unread = writerHeadings.filter(h => !readerHeadings.includes(h));
     expect(
       unread,
-      `the Tracker agent writes section(s) the Git-agent preamble never names, so nothing reads ` +
+      `the Setup agent writes section(s) the Git-agent preamble never names, so nothing reads ` +
       `them. This is the SILENT direction: an unnamed section degrades to its neutral default ` +
       `instead of to DEGRADED, and the agent proceeds on a value no reader ever consulted:\n  ` +
       unread.join('\n  '),
@@ -255,7 +255,7 @@ describe('[DR-21] writer ↔ reader heading equality, both directions', () => {
     const unwritten = readerHeadings.filter(h => !writerHeadings.includes(h));
     expect(
       unwritten,
-      `the Git-agent preamble names section(s) the Tracker agent never writes, so the reader's ` +
+      `the Git-agent preamble names section(s) the Setup agent never writes, so the reader's ` +
       `absent⇒default arm fires on every run for a section that CANNOT exist. A default taken ` +
       `unconditionally is not a default, it is a hardcoded value with a comment:\n  ` +
       unwritten.join('\n  '),
@@ -311,7 +311,7 @@ describe('[DR-21] writer ↔ reader heading equality, both directions', () => {
 const RETIRED_WAVE_FILTER_HEADING = '## Wave Filter';
 
 /**
- * A tracker conventions file written before the Wave Filter section was retired.
+ * A tracker conventions file written before the three unused sections were retired.
  * It stays on the user's disk (user content, never rewritten), so the reader meets
  * it on every run. Inline on purpose: the fixture must not move with the oracle.
  */
@@ -328,7 +328,10 @@ const OLD_SHAPE_TRACKER_FILE = [
   '- Task',
   '',
   '## Iteration Policy',
-  '- none',
+  '# UNRESOLVED: Iteration Policy — edit this line',
+  '',
+  '## Assignee',
+  'none',
   '',
   RETIRED_WAVE_FILTER_HEADING,
   '- status: Ready',
@@ -348,30 +351,29 @@ function collectTrackerFileHeadings(file: string): string[] {
 
 /**
  * Named collector: how the reader contract treats an old-shape tracker file.
- * The retired heading must be absent from the contract's section list, the contract
- * must say an unlisted section is ignored and never DEGRADED, and the file's
- * retired heading must be the only one of its headings the list does not name.
+ * The reader must ignore only the retired sections, even when one holds a sentinel.
  */
-export function collectOldShapeDefects(block: string, file: string): string[] {
+function collectOldShapeDefects(block: string, file: string): string[] {
+  const retired = ['## Iteration Policy', '## Assignee', RETIRED_WAVE_FILTER_HEADING];
   const defects: string[] = [];
   const listed = new Set(collectContractHeadings(block));
-  if (listed.has(RETIRED_WAVE_FILTER_HEADING)) {
-    defects.push(`the reader contract still lists ${RETIRED_WAVE_FILTER_HEADING}`);
+  for (const heading of retired) {
+    if (listed.has(heading)) defects.push(`the reader contract still lists ${heading}`);
   }
   if (!/A section not in this list is ignored, never DEGRADED/.test(block)) {
     defects.push('the reader contract does not say an unlisted section is ignored, never DEGRADED');
   }
   const unlisted = collectTrackerFileHeadings(file).filter(heading => !listed.has(heading));
-  if (unlisted.join('\n') !== RETIRED_WAVE_FILTER_HEADING) {
+  if (unlisted.join('\n') !== retired.join('\n')) {
     defects.push(
       `the file headings the contract does not list are [${unlisted.join(', ')}]; ` +
-      `expected only ${RETIRED_WAVE_FILTER_HEADING}`,
+      `expected only ${retired.join(', ')}`,
     );
   }
   return defects;
 }
 
-describe('[AC-11] an old-shape tracker file with a Wave Filter section is read, not degraded', () => {
+describe('a conventions file with retired sections is read, not degraded', () => {
   const block = preambleContractBlock();
 
   /** Replace `from` with `to` in the block, failing loud when `from` is absent. */
@@ -386,7 +388,7 @@ describe('[AC-11] an old-shape tracker file with a Wave Filter section is read, 
     expect(headings.length, 'the fixture needs sections beside the retired one').toBeGreaterThan(3);
   });
 
-  it('the contract lists no Wave Filter, ignores an unlisted section, and the file\'s other headings are listed', () => {
+  it('the contract ignores the retired sections and still lists the other headings', () => {
     expect(collectOldShapeDefects(block, OLD_SHAPE_TRACKER_FILE)).toEqual([]);
   });
 
@@ -394,7 +396,7 @@ describe('[AC-11] an old-shape tracker file with a Wave Filter section is read, 
     const seeded = seed('`## Project` (site, key)', '`## Wave Filter` · `## Project` (site, key)');
     expect(collectOldShapeDefects(seeded, OLD_SHAPE_TRACKER_FILE)).toEqual([
       `the reader contract still lists ${RETIRED_WAVE_FILTER_HEADING}`,
-      expect.stringContaining('expected only ## Wave Filter'),
+      expect.stringContaining('expected only ## Iteration Policy, ## Assignee, ## Wave Filter'),
     ]);
   });
 
@@ -1812,7 +1814,7 @@ describe('the reader block states the non-github rendering rule (AC-3.11, §14.1
 // writer's own schema row is a NORMAL outcome rather than an attack — prose is not
 // prevention — and the gate therefore has to exist on the side that does
 // the interpolating. A mechanics file naming "the read-site shape gate" while the
-// shape is stated only in the Tracker agent, which the Git agent never loads, is a
+// shape is stated only in the Setup agent, which the Git agent never loads, is a
 // control asserted and not implemented.
 //
 // The oracle is declared HERE and each side is compared to it, never to the other:
@@ -1928,7 +1930,7 @@ describe('the read site carries the `## Reference Rendering` gate it names (secu
     const row = collectTrackerSchemaRows(TRACKER_MD).find(r => r.section === RENDERING_SECTION);
     expect(
       row,
-      `the Tracker agent's schema table has no ${RENDERING_SECTION} row, so the writer half of ` +
+      `the Setup agent's schema table has no ${RENDERING_SECTION} row, so the writer half of ` +
       'this seam would pass by comparing nothing',
     ).toBeDefined();
     const missing = collectMissingWriterGate(row?.validator ?? '');

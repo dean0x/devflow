@@ -159,7 +159,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
 
   /** Every agent file a plugin declares, except the one `devflow init` converges on its own. */
   const agentFilesOf = (plugin: { agents: readonly string[] }): string[] =>
-    plugin.agents.filter(agent => agent !== 'tracker').map(agent => `${agent}.md`);
+    plugin.agents.filter(agent => agent !== 'setup').map(agent => `${agent}.md`);
 
   /** Every command file the plugins declare. */
   const commandFilesOf = (plugins: readonly { commands: readonly string[] }[]): string[] =>

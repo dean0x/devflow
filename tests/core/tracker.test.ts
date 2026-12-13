@@ -66,8 +66,8 @@ const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 
 /** The module under test, as source — read by the single-authority guard below. */
 const MODULE_SOURCE = path.join(REPO_ROOT, 'src', 'core', 'tracker.ts');
 
-/** The Tracker agent's prompt — the second spelling of the staging prefix. */
-const TRACKER_AGENT_SOURCE = path.join(REPO_ROOT, 'src', 'assets', 'agents', 'tracker.md');
+/** The Setup agent's prompt — the second spelling of the staging prefix. */
+const SETUP_AGENT_SOURCE = path.join(REPO_ROOT, 'src', 'assets', 'agents', 'setup.md');
 
 // ── Registry ──────────────────────────────────────────────────────────────────
 
@@ -116,14 +116,14 @@ describe('TRACKER_PROVIDERS registry', () => {
     expect(TRACKER_ATTEMPTS_NAMES.length).toBeGreaterThan(0);
   });
 
-  it('the per-provider paths are the ones the hook and the Tracker agent spell', async () => {
+  it('the per-provider paths are the ones the hook and the Setup agent spell', async () => {
     // Neither the hook nor the agent can import from here, so each spells the
     // conventions file and the counter from the provider variable it holds.
     const hook = await fs.readFile(
       path.join(REPO_ROOT, 'src', 'assets', 'scripts', 'hooks', 'session-start-context'), 'utf-8');
     expect(hook).toContain('TRACKER_CONVENTIONS="$TRACKER_DEVFLOW_DIR/tracker/$TRACKER_PROVIDER.md"');
     expect(hook).toContain('TRACKER_ATTEMPTS_FILE="$TRACKER_DEVFLOW_DIR/.tracker.$TRACKER_PROVIDER.attempts"');
-    const agent = await fs.readFile(TRACKER_AGENT_SOURCE, 'utf-8');
+    const agent = await fs.readFile(SETUP_AGENT_SOURCE, 'utf-8');
     expect(agent).toContain('TRACKER_FILE="$TRACKER_DEVFLOW_DIR/tracker/$TRACKER_PROVIDER.md"');
     expect(agent).toContain('TRACKER_ATTEMPTS_FILE="$TRACKER_DEVFLOW_DIR/.tracker.$TRACKER_PROVIDER.attempts"');
     // …and both derive the same shapes this module does.
@@ -131,11 +131,11 @@ describe('TRACKER_PROVIDERS registry', () => {
     expect(trackerAttemptsPath('/d', 'jira')).toBe(path.join('/d', '.tracker.jira.attempts'));
   });
 
-  it('the staged prefix is the one the Tracker agent stages under', async () => {
+  it('the staged prefix is the one the Setup agent stages under', async () => {
     // The agent's prompt cannot import from here, so the mktemp template is a
     // second spelling; an uninstall sweep keyed to a prefix the agent no longer
     // uses walks past every orphaned stage while reporting ~/.devflow swept.
-    const agent = await fs.readFile(TRACKER_AGENT_SOURCE, 'utf-8');
+    const agent = await fs.readFile(SETUP_AGENT_SOURCE, 'utf-8');
     expect(agent).toContain(`${TRACKER_STAGED_PREFIX}XXXXXX`);
     // Non-vacuity: the match is exact-literal, so a neighbouring template must
     // not satisfy it.

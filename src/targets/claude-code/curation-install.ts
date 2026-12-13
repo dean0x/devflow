@@ -1212,8 +1212,8 @@ export type VariantToggleOutcome =
 /**
  * Whether the version the manifest records is the version of the running package.
  * Pure. An unknown running version (null) never matches: the installed files are then
- * not known to be the ones this package would write. Both callers, the curation
- * toggle and `init --hud-only`, ask this one question.
+ * not known to be the ones this package would write. Init and the variant toggles
+ * use the same comparison.
  */
 export function installedVersionMatches(installedVersion: string, runningVersion: string | null): boolean {
   return runningVersion !== null && installedVersion === runningVersion;

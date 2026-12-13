@@ -185,6 +185,12 @@ export const MIGRATIONS: readonly AnyMigration[] = [
     run: canonicaliseAgentKeysRun('canonicalise-agent-keys-v2'),
   },
   {
+    id: 'canonicalise-agent-keys-v3',
+    description: 'Move the legacy tracker model key to setup in ~/.devflow/agent-models.json',
+    scope: 'global',
+    run: canonicaliseAgentKeysRun('canonicalise-agent-keys-v3'),
+  },
+  {
     id: 'tracker-conventions-per-provider-v1',
     description: 'Move ~/.devflow/tracker.md to ~/.devflow/tracker/{provider}.md, the provider its frontmatter names',
     scope: 'global',

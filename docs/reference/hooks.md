@@ -48,6 +48,15 @@ If the live relay supports handover, a version change can start the background c
 
 A cold start requires a supported relay. If the selected binary fails its version check, the hook checks the relay from Devflow's own package. If neither passes, the hook reports that the relay did not start.
 
+## Tracker Setup
+
+Section 3 of `session-start-context` can start Setup during `startup` or `clear` for Jira or Linear.
+If the provider has a conventions file, the hook does not start Setup.
+Before the hook spends an attempt, it checks for `agents/devflow/setup.md` in the Claude Code configuration directory.
+The hook uses an absolute `$CLAUDE_CONFIG_DIR` if set, or `~/.claude` otherwise.
+If another project or user agent has the name `Setup`, the hook does not start Setup or spend an attempt.
+The directive names no model. Setup uses the model and effort in its installed frontmatter.
+
 ## Working Memory
 
 Working memory is off on a new install. `devflow init --reset` restores this default.

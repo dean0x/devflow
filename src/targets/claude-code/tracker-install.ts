@@ -1,7 +1,7 @@
 /**
  * Tracker artifact installer for the Claude Code target.
  *
- * Convergence function for the Tracker agent file. The generated reference
+ * Convergence function for the Setup agent file. The generated reference
  * subtree converges too, but through the installer's one overlay spelling in
  * installer.ts — a mode flag on this function would have made it a second
  * (design review M2).
@@ -13,9 +13,12 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
+import { carryAgentOverrides, MAX_AGENT_FILE_BYTES } from '../../core/agent-models.js';
 import { agentSourceDirs, type AgentSourceDirs } from '../../core/assets.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
+import { readOwnFileSync } from '../../core/read-own-file.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
+import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from './linked-folder.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -43,18 +46,18 @@ export interface ConvergeTrackerArtifactsOptions {
 
 export interface ConvergeTrackerArtifactsResult {
   /**
-   * True when the agent file is byte-identical to its stamped source after this run.
+   * True when the agent file matches the stamped source with installed overrides.
    * False when any warn path was taken.
    *
    * Converge is warn-not-throw, so callers cannot detect partial failure
    * with a catch block; this field is how they learn of it.
    */
   converged: boolean;
-  /** What happened to `{claudeDir}/agents/devflow/tracker.md`. */
+  /** What happened to `{claudeDir}/agents/devflow/setup.md`. */
   agent: TrackerAgentState;
-  /** `tracker.md`, if it was a link, now a real file. What it pointed to was left as it was. */
+  /** `setup.md`, if it was a link, now a real file. What it pointed to was left as it was. */
   replacedLinks: readonly string[];
-  /** `agents/devflow`, if it is a link or not a folder: nothing was written there. */
+  /** `agents/devflow` when it is a link or not a folder. */
   refusedFolders: readonly string[];
 }
 
@@ -72,12 +75,12 @@ export interface ConvergeTrackerArtifactsResult {
  * agent directory around it. A second literal at any of those sites is the shape
  * this export exists to forbid.
  */
-export const TRACKER_AGENT_NAME = 'tracker';
+export const SETUP_AGENT_NAME = 'setup';
 
 // ── Internals ──────────────────────────────────────────────────────────────
 
 function agentTarget(claudeDir: string): string {
-  return path.join(claudeDir, 'agents', 'devflow', mdFileName(TRACKER_AGENT_NAME));
+  return path.join(claudeDir, 'agents', 'devflow', mdFileName(SETUP_AGENT_NAME));
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -95,53 +98,21 @@ async function firstExisting(candidates: readonly string[]): Promise<string | un
   return undefined;
 }
 
-/**
- * Would writing `wanted` over `target` change anything?
- *
- * Asked once, between resolving the wanted bytes and writing them, so a run that would write a
- * byte-identical copy of the installed agent reports `unchanged` instead of `installed`
- * — the same question the reference overlay asks per unit, for the same reason: a
- * summary that can only ever say "installed" says nothing, and a steady-state re-init
- * announcing "tracker agent installed" is the noise this closes (QA S2).
- *
- * It does NOT weaken the self-heal. A hand-edited or truncated agent differs from what is
- * wanted, so it is written and reported as written; only an identical file is skipped,
- * and skipping a write of what is already there changes nothing on disk.
- *
- * Any error — an absent target, an unreadable one — answers "no". The fallback is the
- * write that was going to happen anyway, so a failure to compare costs a write, never
- * correctness.
- */
-async function writeWouldChangeNothing(wanted: string, target: string): Promise<boolean> {
-  try {
-    return (await fs.readFile(target, 'utf-8')) === wanted;
-  } catch { return false; }
-}
-
 // ── Convergence ────────────────────────────────────────────────────────────
 
 /**
- * Converge the Tracker agent file: install it, whatever the machine's provider.
+ * Install Setup for every provider unless the user owns an agent named Setup.
  *
- * D-INSTALL-ALL-PROVIDERS: every install carries the agent. The provider a
- * session learns conventions for is resolved per repository — a committed
- * `.devflow/project.json` can select jira on a machine whose default is github —
- * so the agent the session-start directive names must be spawnable on every
- * machine, not only on the ones whose manifest chose a tool-call provider. It is
- * INERT until that directive fires, which happens only for a provider with no
- * learned conventions.
+ * D-INSTALL-ALL-PROVIDERS: a repository can select Jira on a machine whose default
+ * is GitHub. The session-start hook emits the directive only if devflow's copy is
+ * present and the provider needs conventions.
  *
- * Writes the agent in unless the installed file is already byte-identical to the
- * source wearing the tracker-server stamp (D-TRACKER-SERVER-ALLOWLIST; the stamp is the
- * only difference between the installed file and its source, which is why the comparison
- * is against the STAMPED text: against the bare source the file would differ on every run).
- * Compared rather than trusted for existing, so a truncated or hand-edited
- * file self-heals; compared rather than re-written blind, so a run that changes
- * nothing reports `unchanged` and the summary stays quiet
- * (see {@link writeWouldChangeNothing}).
+ * Compare the installed file with the source after the server stamp and model and effort carry.
+ * A byte match reports `unchanged`; a difference in the rest of the file triggers a repair.
+ * The saved mapping remains the authority. Init applies it after this converge.
  *
  * An `agents/devflow` that is a link, or not a folder, is refused: nothing is written there, and the
- * folder is named in `refusedFolders` and in a warning. A `tracker.md` that is a link is replaced by a
+ * folder is named in `refusedFolders` and in a warning. A `setup.md` that is a link is replaced by a
  * real file, and named in `replacedLinks` and in a warning.
  *
  * Never throws. A caller reads `converged`; it does not catch. The one refusal
@@ -168,15 +139,17 @@ export async function convergeTrackerArtifacts(
   }
 
   const target = agentTarget(claudeDir);
-  // A link at the folder sends the write into another place, so the folder is proven first.
-  if (await refuseUnrealFolder(links, path.dirname(target))) return finish(false, 'unchanged');
+  const agentsTarget = path.dirname(target);
+  // Check the Devflow folder before the guard can remove a file or convergence can write one.
+  if (await refuseUnrealFolder(links, agentsTarget)) return finish(false, 'unchanged');
+  if (await skipsForUserOwnedType(SETUP_AGENT_NAME, claudeDir, agentsTarget, warn)) return finish(false, 'unchanged');
 
   const dirs = opts.agentSourceDirs ?? agentSourceDirs();
-  const candidates = dirs.map(dir => path.join(dir, mdFileName(TRACKER_AGENT_NAME)));
+  const candidates = dirs.map(dir => path.join(dir, mdFileName(SETUP_AGENT_NAME)));
   const source = await firstExisting(candidates);
   if (source === undefined) {
     warn(
-      `tracker: agent source not found for "${TRACKER_AGENT_NAME}" (searched: ${candidates.join(', ')}) — ` +
+      `tracker: agent source not found for "${SETUP_AGENT_NAME}" (searched: ${candidates.join(', ')}) — ` +
       `run \`npm run build:mds\` if it is compiled from an .mds generator host`,
     );
     return finish(false, 'unchanged');
@@ -189,27 +162,27 @@ export async function convergeTrackerArtifacts(
       trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT),
     );
     if (!stamped.ok) {
-      warn(`tracker: the Tracker agent source could not take the tracker servers (${stamped.error}) — not installed`);
+      warn(`tracker: the Setup agent source could not take the tracker servers (${stamped.error}) — not installed`);
       return finish(false, 'unchanged');
     }
     wanted = stamped.value.content;
   } catch (err) {
-    warn(`tracker: cannot read the Tracker agent source (${source}) — ${String(err)}`);
+    warn(`tracker: cannot read the Setup agent source (${source}) — ${String(err)}`);
     return finish(false, 'unchanged');
   }
 
-  // Already converged — nothing to write, and nothing for the summary to announce.
-  // The directory is not created either: an identical file at the target means it is
-  // already there (see {@link writeWouldChangeNothing}).
-  if (await writeWouldChangeNothing(wanted, target)) {
-    return finish(true, 'unchanged');
+  // Carry only from a regular installed file, never from the target of a link.
+  const installed = readOwnFileSync(target, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
+  if (installed.kind === 'ok') {
+    wanted = carryAgentOverrides(wanted, installed.bytes.toString('utf-8'));
+    if (installed.bytes.equals(Buffer.from(wanted))) return finish(true, 'unchanged');
   }
 
   try {
     await fs.mkdir(path.dirname(target), { recursive: true });
     await writeFileReplacingLink(target, wanted, links);
   } catch (err) {
-    warn(`tracker: failed to install the Tracker agent (${target}) — ${String(err)}`);
+    warn(`tracker: failed to install the Setup agent (${target}) — ${String(err)}`);
     return finish(false, 'unchanged');
   }
 

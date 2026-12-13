@@ -635,7 +635,7 @@ describe('tool-call contract: one authority per normative sentence [DR-19]', () 
 // A project key is shape-gated in three places that never see each other: the tracker
 // contract (`_contract.mds`, the provider resolution that left the always-loaded Git
 // agent in D-TRACKER-CONTRACT-ON-DEMAND), the tracker configuration file's schema table in
-// the Tracker agent, and the key segment of every `KEY-N` reference grammar in the
+// the Setup agent, and the key segment of every `KEY-N` reference grammar in the
 // tool-call providers' mechanics.
 //
 // They diverged. The first two admitted `^[A-Za-z][A-Za-z0-9_]{0,9}$` — lowercase,
@@ -674,10 +674,10 @@ describe('the project-key alphabet has one authority, quoted identically by all 
   const agentDir = path.join(repoRoot, 'src', 'assets', 'agents');
   const gitHost = requireFile('agent source', path.join(agentDir, 'git.mds'));
   const contractHost = requireFile('contract source', path.join(repoRoot, 'src', 'assets', 'mds', 'tracker', '_contract.mds'));
-  const trackerAgent = requireFile('agent source', path.join(agentDir, 'tracker.md'));
+  const setupAgent = requireFile('agent source', path.join(agentDir, 'setup.md'));
 
-  it('the tracker contract and the Tracker agent schema table state the same alphabet', () => {
-    for (const [label, text] of [['_contract.mds', contractHost], ['tracker.md', trackerAgent]] as const) {
+  it('the tracker contract and the Setup agent schema table state the same alphabet', () => {
+    for (const [label, text] of [['_contract.mds', contractHost], ['setup.md', setupAgent]] as const) {
       const found = collectKeyAlphabets(text);
       expect(
         found,
@@ -890,8 +890,8 @@ describe('Reference Rendering: a discarded token yields the default, never a DEG
 
   it('and the writer is told never to sentinel the row the reader has a default for', () => {
     const tracker = requireFile(
-      'tracker agent',
-      path.join(path.resolve(import.meta.dirname, '../..'), 'src', 'assets', 'agents', 'tracker.md'),
+      'Setup agent',
+      path.join(path.resolve(import.meta.dirname, '../..'), 'src', 'assets', 'agents', 'setup.md'),
     );
     const row = tracker.split('\n').filter(l => l.startsWith('| `## Reference Rendering` |'));
     expect(row, 'the schema row must exist — otherwise this arm has no subject').toHaveLength(1);

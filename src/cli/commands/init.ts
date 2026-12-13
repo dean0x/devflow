@@ -20,7 +20,7 @@ import { formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, forma
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
-import { convergeTrackerArtifacts, type ConvergeTrackerArtifactsResult, type TrackerAgentState } from '../../targets/claude-code/tracker-install.js';
+import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifactsResult, type TrackerAgentState } from '../../targets/claude-code/tracker-install.js';
 import {
   installSettings,
   installManagedSettings,
@@ -47,7 +47,7 @@ import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingM
 import { addCaptureHooks, removeCaptureHooks } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
-import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
+import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
@@ -240,8 +240,16 @@ export async function reapplyAgentMappingForInit(opts: {
   const hasMappingEntries = preCheckMapping.ok && hasAgentMappingEntries(preCheckMapping.value);
   if (!hasMappingEntries && !proxyEnabled) return newLinkReport();
 
-  const reapply = { proxyEnabled, installDir: path.join(claudeDir, 'agents', 'devflow'), devflowDir };
+  // Let Setup check the user's agent name before the model pass can replace its file.
+  const reapply = {
+    proxyEnabled, installDir: path.join(claudeDir, 'agents', 'devflow'), devflowDir,
+    includeAgent: (name: string) => name !== SETUP_AGENT_NAME,
+  };
   const result = handle === undefined ? await reapplyAgentMapping(reapply) : await reapplyAgentMappingLocked(handle, reapply);
+  return reportInitAgentReapply(result, verbose);
+}
+
+function reportInitAgentReapply(result: ReapplyResult, verbose: boolean): LinkReport {
   if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
   const links: LinkReport = { replacedLinks: result.replacedLinks, refusedFolders: result.refusedFolders };
   if (verbose) {
@@ -499,14 +507,14 @@ export interface InitLifecycleMessage {
  * Mirrors the DI shape the wizard steps already use (`buildClackTrackerPrompts`):
  * the real adapter is built by `buildTrackerLifecycleIO`, tests substitute a
  * recorder. Each member is one single-owner operation — the manifest writer, the
- * Tracker agent file, and the two tracker file-lifecycle owners in
+ * Setup agent file, and the two tracker file-lifecycle owners in
  * src/core/tracker.ts.
  */
 export interface TrackerLifecycleIO {
   writeManifest(devflowDir: string, data: ManifestData): Promise<void>;
   /**
-   * The Tracker agent file, installed whatever the provider
-   * (D-INSTALL-ALL-PROVIDERS). The generated reference subtree is NOT here —
+   * The Setup agent file. Converge it for every provider unless the user owns
+   * an agent named Setup. The generated reference subtree is NOT here —
    * `installViaFileCopy` already converged it, inside the install, before the
    * manifest was written.
    */
@@ -535,7 +543,7 @@ export interface ManifestTrackerOutcome {
   manifestWritten: boolean;
   /** Every tracker artifact converged against the persisted provider. */
   converged: boolean;
-  /** What happened to the Tracker agent file — reported so the summary can name it. */
+  /** What happened to the Setup agent file — reported so the summary can name it. */
   agent: TrackerAgentState;
   messages: InitLifecycleMessage[];
 }
@@ -567,6 +575,8 @@ export async function persistManifestThenConvergeTracker(opts: {
   claudeDir: string;
   manifestData: ManifestData;
   io: TrackerLifecycleIO;
+  /** An agent rename alone leaves the provider attempt counts intact. */
+  preserveAttempts?: boolean;
 }): Promise<ManifestTrackerOutcome> {
   const { devflowDir, claudeDir, manifestData, io } = opts;
   const provider = manifestData.features.tracker.provider;
@@ -591,8 +601,7 @@ export async function persistManifestThenConvergeTracker(opts: {
     return { manifestWritten: false, converged: false, agent: 'unchanged', messages };
   }
 
-  // The Tracker agent file — installed on every machine (D-INSTALL-ALL-PROVIDERS),
-  // because a repository can select a provider the machine never did.
+  // Converge Setup for every provider unless the user owns an agent named Setup.
   const agentWarnings: string[] = [];
   const artifacts = await io.convergeArtifacts(
     claudeDir,
@@ -609,13 +618,13 @@ export async function persistManifestThenConvergeTracker(opts: {
   const [rearm, sentinel] = await Promise.all([
     // [DR-22] The documented re-arm path: devflow init resets the attempt counters
     // so a previously-capped inference gets another five tries.
-    io.rearmInference(devflowDir),
+    opts.preserveAttempts ? undefined : io.rearmInference(devflowDir),
     // [DR-10] Converge the sentinel onto the persisted machine provider: its name
     // for jira/linear, removed for github. The SessionStart hook reads it with a
     // builtin, which is what keeps the machine provider free of forks.
     io.applySentinel(devflowDir, provider),
   ]);
-  if (!rearm.ok) messages.push({ level: 'warn', text: rearm.error });
+  if (rearm && !rearm.ok) messages.push({ level: 'warn', text: rearm.error });
   if (!sentinel.ok) messages.push({ level: 'warn', text: sentinel.error });
 
   return {
@@ -1025,15 +1034,8 @@ export const initCommand = new Command('init')
   .option('--advanced', 'Show all configuration prompts')
   .option('--reset', 'Factory reset — restore all defaults, ignoring prior installation state')
   .action((options: InitOptions) => runWithLateBackupReport(async (backupReport) => {
-    // Get package version
-    const packageJsonPath = path.join(getPackageRoot(), 'package.json');
-    let version = '';
-    try {
-      const packageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf-8'));
-      version = packageJson.version;
-    } catch {
-      version = 'unknown';
-    }
+    const runningVersion = await readRunningVersion();
+    const version = runningVersion ?? 'unknown';
 
     const verbose = options.verbose ?? false;
 
@@ -1156,7 +1158,7 @@ export const initCommand = new Command('init')
         }
       }
 
-      const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, await readRunningVersion());
+      const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, runningVersion);
       if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
 
       p.log.success('HUD installed');
@@ -1168,7 +1170,11 @@ export const initCommand = new Command('init')
     // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
     let existingManifest: ManifestData | null = null;
     try {
-      existingManifest = await readManifest(devflowDir, { heal: false, onWarning: (message) => p.log.warn(message) });
+      existingManifest = await readManifest(devflowDir, {
+        heal: false,
+        allowUnknownVersion: !!options.plugin,
+        onWarning: (message) => p.log.warn(message),
+      });
     } catch { /* unreadable manifest — seeded as a fresh install */ }
     // The stored machine gate level, and where it was found. readManifest() reads a manifest it
     // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
@@ -2254,6 +2260,10 @@ export const initCommand = new Command('init')
       design: seed.features.design,
     });
 
+    const installedVersion = existingManifest?.version ?? null;
+    const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&
+      installedVersionMatches(installedVersion, runningVersion);
+
     // Install via file copy
     let installReport: InstallReport;
     const installWarnings: string[] = [];
@@ -2267,6 +2277,7 @@ export const initCommand = new Command('init')
         agentsMap,
         rulesMap,
         isPartialInstall: !!options.plugin,
+        versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
         spinner: s,
         // With compliance off the install refuses before it writes a file when the variant
         // files are not all there.
@@ -2795,13 +2806,28 @@ export const initCommand = new Command('init')
       // persistManifestThenConvergeTracker owns the ordering invariant: the
       // tracker file-lifecycle owners in src/core/tracker.ts converge only against
       // a provider the manifest actually persisted (D-TRACKER-CONVERGE).
+      // A full install records the old agent in the pre-clean. A partial install records it in the sweep.
+      const renamedSetup = installReport.backups.retiredRemoved.includes(path.join(claudeDir, 'agents', 'devflow', 'tracker.md')) ||
+        installReport.sweptOrphans.some(item => item.kind === 'agent' && item.name === 'tracker');
       const trackerLifecycle = await persistManifestThenConvergeTracker({
         devflowDir,
         claudeDir,
         manifestData,
+        preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
+          existingManifest?.features.tracker.provider === trackerProvider,
         io: buildTrackerLifecycleIO(),
       });
-      return { agentMappingLinks, trackerLifecycle, installRecord };
+      const setupMappingLinks = trackerLifecycle.manifestWritten
+        // Setup can be new or carry stale defaults, even if the saved mapping is empty.
+        ? reportInitAgentReapply(await reapplyAgentMappingLocked(handle, {
+          includeAgent: name => name === SETUP_AGENT_NAME,
+          linkPolicy: 'skip',
+          installDir: path.join(claudeDir, 'agents', 'devflow'),
+          devflowDir,
+          proxyEnabled,
+        }), verbose)
+        : newLinkReport();
+      return { agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks), trackerLifecycle, installRecord };
     });
     if (!proxyUpdate.ok || proxyUpdate.value === null) {
       if (!waitedForProxyUpdate) s.stop('');

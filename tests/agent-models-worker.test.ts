@@ -55,7 +55,7 @@ describe('WORKER_AGENTS', () => {
   it('isWorkerAgent is true for a worker key and false for everything else', () => {
     expect(isWorkerAgent('memory')).toBe(true);
     expect(isWorkerAgent('code')).toBe(false);
-    expect(isWorkerAgent('tracker')).toBe(false);
+    expect(isWorkerAgent('setup')).toBe(false);
     expect(isWorkerAgent('')).toBe(false);
   });
 

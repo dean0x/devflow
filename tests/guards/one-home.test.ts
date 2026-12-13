@@ -125,7 +125,7 @@ const REACH_SENTINELS: readonly string[] = [
   'src/assets/scripts/hooks/session-start-context',
   'src/assets/scripts/resolve-evidence-policy.cjs',
   // A hand-authored agent (resolved, never spelled — AC-0.7).
-  path.relative(ROOT, resolveAgentSource('tracker').path).split(path.sep).join('/'),
+  path.relative(ROOT, resolveAgentSource('setup').path).split(path.sep).join('/'),
   'src/assets/mds/git/_pr.mds',
   'src/assets/skills/git/references/github-api.md',
   'src/targets/claude-code/templates/settings.json',

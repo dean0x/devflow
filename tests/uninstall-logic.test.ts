@@ -851,7 +851,7 @@ describe('installArtifactPaths: the audit stamp (AC-434)', () => {
 // resolveInstallArtifactPaths — the prefix family, resolved against real disk
 // ---------------------------------------------------------------------------
 //
-// The Tracker agent stages its scrubbed file as ~/.devflow/.tracker-staged.XXXXXX
+// The Setup agent stages its scrubbed file as ~/.devflow/.tracker-staged.XXXXXX
 // and removes it from a trap on EXIT INT TERM. A SIGKILL outruns the trap, so a
 // stage can outlive its run; an artifacts-only sweep over exact paths walks past
 // it while reporting the directory swept.
@@ -1759,7 +1759,7 @@ describe('removeDevFlowInstallArtifacts — proxy artifact removal (TEST-4)', ()
     // agent-models.json is an install artifact (stale keys silently re-apply to
     // renamed/deleted agents on reinstall — AC-P1-F4), NOT user-authored content.
     await fs.writeFile(path.join(devflowDir, 'agent-models.json'), '{}', 'utf-8');
-    // The tracker artifacts: the Tracker agent's claim file, the per-provider
+    // The tracker artifacts: the Setup agent's claim file, the per-provider
     // attempt counters (and the single one earlier releases kept), and the
     // machine provider sentinel. All install artifacts.
     await fs.writeFile(path.join(devflowDir, '.tracker.processing'), '', 'utf-8');

@@ -212,9 +212,9 @@ describe('the rows declare their digest (D-OMIT-CLAUDEMD-SET)', () => {
     );
   });
 
-  it('Tracker declares its digest on its row, like every other omitting agent', () => {
-    expect(AGENT_CONFIG.tracker.digest).toEqual(['context-economy', 'untrusted-input', 'no-secrets', 'bounded-loops']);
-    expect(collectRowDigestDefects('tracker', AGENT_CONFIG.tracker)).toEqual([]);
+  it('Setup declares its digest on its row, like every other omitting agent', () => {
+    expect(AGENT_CONFIG.setup.digest).toEqual(['context-economy', 'untrusted-input', 'no-secrets', 'bounded-loops']);
+    expect(collectRowDigestDefects('setup', AGENT_CONFIG.setup)).toEqual([]);
   });
 });
 
@@ -232,7 +232,7 @@ describe('the set of omitting agents is derived from the rows', () => {
 
   it('is the thirteen agents D-OMIT-CLAUDEMD-SET names, and never Code, Harden or Polish', () => {
     expect([...OMIT_CLAUDE_MD_DIGESTS.keys()].sort()).toEqual(
-      ['curate', 'evaluate', 'explore', 'git', 'knowledge', 'plan', 'research', 'skim', 'synthesize', 'test', 'tracker', 'triage', 'validate'],
+      ['curate', 'evaluate', 'explore', 'git', 'knowledge', 'plan', 'research', 'setup', 'skim', 'synthesize', 'test', 'triage', 'validate'],
     );
     for (const name of ['code', 'harden', 'polish']) expect(OMIT_CLAUDE_MD_DIGESTS.has(name), name).toBe(false);
   });

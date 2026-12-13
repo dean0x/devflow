@@ -1053,7 +1053,7 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
     { relPath: DOCTOR_MARKER_NAME },
     { relPath: PROXY_UPDATE_LOCK_NAME, isDir: true },
     { relPath: PROXY_UPDATE_LOCK_STALE_PREFIX, isDir: true, isPrefix: true, realDirOnly: true },
-    // tracker runtime artifacts — the Tracker agent's atomic claim file, the
+    // tracker runtime artifacts — the Setup agent's atomic claim file, the
     // per-provider inference attempt counters (and the single counter earlier
     // releases kept), and the machine provider sentinel the SessionStart hook
     // reads. All are machine state with no user-authored content, so they go on

@@ -1,9 +1,8 @@
 /**
- * Who else defines an agent type: the install-edge check behind devflow's Explore
- * and Plan overrides.
+ * Who else defines an agent type: the install check for Explore, Plan and Setup.
  *
- * Pure core (`parseAgentType`) with one bounded I/O function (`findForeignAgentOwner`)
- * at the installer edge. Result-style outcomes: nothing here throws.
+ * `parseAgentType` reads the name. `findForeignAgentOwner` scans for the name.
+ * The install guard skips a copy when the user owns the type. Nothing here throws.
  *
  * D-EXPLORE-OVERRIDE: devflow ships agents whose frontmatter `name:` is `Explore` and
  * `Plan`, the same types as the Explore and Plan agents built into Claude Code. This is
@@ -44,6 +43,46 @@ export const BUILTIN_OVERRIDE_AGENTS: ReadonlyMap<string, string> = new Map([
   ['explore', 'Explore'],
   ['plan', 'Plan'],
 ]);
+
+/** Registry agents with a user-owned-name guard that do not replace a built-in type. */
+const USER_NAME_GUARDED_AGENTS: ReadonlyMap<string, string> = new Map([['setup', 'Setup']]);
+
+/**
+ * Skip the devflow copy if a user agent declares the same type. The caller checks
+ * that the target folder is not a link before this guard can remove an earlier copy.
+ * A scan error warns and leaves the install path open, as for Explore and Plan.
+ */
+export async function skipsForUserOwnedType(
+  agentName: string,
+  claudeDir: string,
+  agentsTarget: string,
+  warn: (msg: string) => void,
+): Promise<boolean> {
+  const agentType = BUILTIN_OVERRIDE_AGENTS.get(agentName) ?? USER_NAME_GUARDED_AGENTS.get(agentName);
+  if (agentType === undefined) return false;
+
+  const scan = await findForeignAgentOwner({
+    agentsRoot: path.join(claudeDir, 'agents'),
+    ownDir: agentsTarget,
+    agentType,
+  });
+  if (!scan.ok) {
+    warn(`Could not check ${scan.error.dir} for an existing ${agentType} agent (${scan.error.reason}); installing devflow's ${agentType} agent`);
+    return false;
+  }
+  if (scan.value === undefined) return false;
+
+  try {
+    await fs.rm(path.join(agentsTarget, `${agentName}.md`), { force: true });
+  } catch (err) {
+    warn(`Could not remove devflow's earlier ${agentType} agent — ${String(err)}`);
+  }
+  warn(
+    `Skipped devflow's ${agentType} agent: ${scan.value} already defines ${agentType}, and Claude Code keys agents by name. ` +
+    `That file is left untouched; delete or rename it and re-run \`devflow init\` to use devflow's.`,
+  );
+  return true;
+}
 
 /** Bytes read from the start of an agent file: enough for any frontmatter name line. */
 export const FRONTMATTER_READ_BYTES = 4096;

@@ -178,17 +178,18 @@ export function validateWorkerValue(field: 'model' | 'effort', value: string): R
 // ---------------------------------------------------------------------------
 
 /**
- * Maps every retired agent key to the live slug that replaces it. Two renames feed it:
+ * Maps every retired agent key to the live slug that replaces it:
  *
  *   - The 2.0.0 action-verb rename (coder, reviewer, …) and the 1.x names that rename
  *     retired (scrutinizer, simplifier, bug-analyzer).
  *   - The rename of six agents to the names that state their job (code-fix, code-edit,
  *     scrutinize, simplify, diagnose, learning).
+ *   - The rename of the tracker setup agent to Setup.
  *
  * SINGLE HOP: every value is a live slug and no value is itself a key. A 1.x name
  * therefore points straight at its final slug (scrutinizer → harden, never
  * scrutinizer → scrutinize → harden), so one pass of canonicaliseAgentKeys() lands
- * every key. The two canonicalise-agent-keys migrations in migrations.ts call it to
+ * every key. The canonicalise-agent-keys migrations in migrations.ts call it to
  * rewrite ~/.devflow/agent-models.json; readAgentMapping() calls it on every read.
  *
  * PROTOTYPE SAFETY: Object.create(null) prevents prototype-pollution.
@@ -232,6 +233,9 @@ export const LEGACY_AGENT_KEYS: Readonly<Record<string, string>> = Object.assign
     'simplify':     'polish',
     'diagnose':     'debug',
     'learning':     'curate',
+
+    // Rename of the tracker setup agent.
+    'tracker':      'setup',
   },
 );
 
@@ -344,7 +348,7 @@ export function canonicaliseAgentKeys<T>(
 // parseAgentMappingEnvelope — raw envelope reader for migrations
 // ---------------------------------------------------------------------------
 
-const MAX_AGENT_FILE_BYTES = 1024 * 1024;
+export const MAX_AGENT_FILE_BYTES = 1024 * 1024;
 const MAX_MAPPING_BYTES = 256 * 1024;
 const MAX_MAPPING_ROWS = 1024;
 const MAX_INSTALLED_AGENT_ENTRIES = 1024;
@@ -949,6 +953,8 @@ export interface ReapplyOptions {
   agentSourceDirs?: AgentSourceDirs;
   /** Optional warning callback. */
   onWarning?: (message: string) => void;
+  /** Init applies Setup separately, after its owner installs it. */
+  includeAgent?: (name: string) => boolean;
 }
 
 export interface LockedReapplyOptions extends ReapplyOptions {
@@ -1080,20 +1086,15 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
 
   const shippedDefaults = opts.shippedDefaults ?? await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
 
-  // Build the union of: all registered agent names + all names in the mapping
-  // (so agents not yet in the registry but configured are also processed).
-  const registryNames = new Set(getAllAgentNames());
-  const mappingNames = new Set(Object.keys(agentOnlyMapping(mapping)));
-  const allNames = new Set([...registryNames, ...mappingNames]);
+  // A full reapply also includes configured agents that are not in the registry.
+  const names = [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping))])];
+  const allNamesList = opts.includeAgent === undefined ? names : names.filter(opts.includeAgent);
 
   type AgentOutcome = { localWarnings: string[] } & (
     | { bucket: 'updated'; replacedLinks: string[]; modelChanged: boolean }
     | { bucket: 'unchanged' | 'skipped' | 'invalid-mapping' }
     | { bucket: 'failed'; error: string }
   );
-
-  // Stable iteration order — Set preserves insertion order, array fixes it for the map.
-  const allNamesList = [...allNames];
 
   const perResults = await Promise.all(
     allNamesList.map(async (agentName): Promise<AgentOutcome> => {

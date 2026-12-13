@@ -35,7 +35,8 @@ import {
 } from '../src/core/tracker.js';
 import { parsePluginSelection } from '../src/core/plugins.js';
 import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
-import { ROOT, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { ROOT, makeManifest, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
 import { spawnSync } from 'node:child_process';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
@@ -66,6 +67,11 @@ import type { RunMigrationsResult } from '../src/core/migrations.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { convergeAmbientHooks } from '../src/cli/commands/ambient.js';
 import { sweepLegacySkillFolders } from '../src/targets/claude-code/legacy-sweep.js';
+
+vi.mock('@clack/prompts', async importOriginal => {
+  const prompts = await importOriginal<typeof p>();
+  return { ...prompts, select: vi.fn(prompts.select), confirm: vi.fn(prompts.confirm), spinner: vi.fn(prompts.spinner) };
+});
 
 it('init --reset clears provider choices and notice claims but keeps ownership and a live doctor', async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX));
@@ -100,6 +106,195 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
   } finally {
     await fs.rm(home, { recursive: true, force: true });
   }
+});
+
+describe('init converges the installed Setup model and effort (AC-4)', () => {
+  // Isolated on 2026-12-13: 326 ms max for one init; 985 ms max for two inits plus the asset copy.
+  // Allow for the 7 s macOS node exec stall and load. Add time for fixture I/O and the copy.
+  const SUBPROCESS_TIMEOUT_MS = 20_000;
+  const FIXTURE_ALLOWANCE_MS = 2_000;
+  const ASSET_COPY_ALLOWANCE_MS = 5_000;
+  const SINGLE_INIT_TIMEOUT_MS = SUBPROCESS_TIMEOUT_MS + FIXTURE_ALLOWANCE_MS;
+  const TWO_INIT_TIMEOUT_MS = 2 * SUBPROCESS_TIMEOUT_MS + FIXTURE_ALLOWANCE_MS;
+  const PARTIAL_INSTALL = ['--plugin', 'implement'];
+  const SANDBOX_INIT_FLAGS = [
+    '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+    '--security', 'user',
+  ];
+  const attemptCounts = { '.tracker.jira.attempts': '2\n', '.tracker.linear.attempts': '3\n' };
+  let home: string;
+  let devflowDir: string;
+  let installedAgentDir: string;
+  let oldAgent: string;
+  let mappingFile: string;
+
+  beforeEach(async () => {
+    home = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX));
+    assertTempHome(home);
+    devflowDir = path.join(home, '.devflow');
+    installedAgentDir = path.join(home, '.claude', 'agents', 'devflow');
+    oldAgent = path.join(installedAgentDir, 'tracker.md');
+    mappingFile = path.join(devflowDir, 'agent-models.json');
+    await fs.mkdir(installedAgentDir, { recursive: true });
+    await writeManifest(devflowDir, makeManifest({ version: '3.25.0' }));
+  });
+
+  afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  async function initSetup(model: string, effort: string, options: { cli?: string; args?: readonly string[] } = {}): Promise<string> {
+    const { cli = requireBuiltCli(), args = PARTIAL_INSTALL } = options;
+    const result = spawnSync(process.execPath, [cli, 'init', '--recommended', ...args, ...SANDBOX_INIT_FLAGS], {
+      cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.signal, `init did not exit normally (timeout: ${SUBPROCESS_TIMEOUT_MS} ms)`).toBeNull();
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const content = await fs.readFile(path.join(installedAgentDir, 'setup.md'), 'utf8');
+    expect(readFrontmatterModel(content)).toEqual({ ok: true, value: model });
+    expect(readFrontmatterEffort(content)).toEqual({ ok: true, value: effort });
+    return content;
+  }
+
+  async function seedTrackerRename(provider: TrackerProvider): Promise<void> {
+    const prior = makeManifest({ version: '3.25.0' });
+    await writeManifest(devflowDir, { ...prior, features: { ...prior.features, tracker: { provider } } });
+    await fs.writeFile(oldAgent, '---\nname: Tracker\nmodel: sonnet\n---\n');
+    for (const [name, content] of Object.entries(attemptCounts)) {
+      await fs.writeFile(path.join(devflowDir, name), content);
+    }
+  }
+
+  async function expectAttemptsCleared(): Promise<void> {
+    for (const name of Object.keys(attemptCounts)) {
+      await expect(fs.lstat(path.join(devflowDir, name)), name).rejects.toHaveProperty('code', 'ENOENT');
+    }
+  }
+
+  it.each([false, true])('keeps tracker state on rename and re-arms on the next init (partial: %s)', async partial => {
+    await seedTrackerRename('jira');
+    await fs.mkdir(path.join(devflowDir, 'tracker'), { recursive: true });
+    const files = {
+      'tracker/jira.md': '---\nprovider: jira\n---\nJira conventions\n',
+      'tracker/linear.md': '---\nprovider: linear\n---\nLinear conventions\n',
+      'tracker.md': 'Legacy user notes.\n',
+      '.tracker.processing': 'claim\n',
+      '.tracker.enabled': 'jira\n',
+    };
+    for (const [name, content] of Object.entries(files)) await fs.writeFile(path.join(devflowDir, name), content);
+
+    expect(await initSetup('sonnet', '', { args: partial ? PARTIAL_INSTALL : [] })).toMatch(/^name: Setup$/m);
+    await expect(fs.lstat(oldAgent)).rejects.toHaveProperty('code', 'ENOENT');
+    await expect(fs.lstat(path.join(devflowDir, 'install-backups'))).rejects.toHaveProperty('code', 'ENOENT');
+    for (const [name, content] of Object.entries({ ...files, ...attemptCounts })) {
+      expect(await fs.readFile(path.join(devflowDir, name), 'utf8'), name).toBe(content);
+    }
+
+    await initSetup('sonnet', '');
+    await expectAttemptsCleared();
+  }, TWO_INIT_TIMEOUT_MS);
+
+  it.each([
+    { flag: '--reset', args: ['--reset'], provider: 'github' },
+    { flag: '--tracker jira', args: ['--tracker', 'jira'], provider: 'jira' },
+  ] as const)('re-arms on rename with $flag even when the provider stays the same', async ({ args, provider }) => {
+    await seedTrackerRename(provider);
+
+    expect(await initSetup('sonnet', '', { args })).toMatch(/^name: Setup$/m);
+
+    await expect(fs.lstat(oldAgent)).rejects.toHaveProperty('code', 'ENOENT');
+    expect((await readManifest(devflowDir, { heal: false }))?.features.tracker.provider).toBe(provider);
+    await expectAttemptsCleared();
+  }, SINGLE_INIT_TIMEOUT_MS);
+
+  it('re-arms on rename when the wizard changes the provider without --tracker', async () => {
+    await seedTrackerRename('jira');
+    const cwd = process.cwd();
+    const env = process.env;
+    const exitCode = process.exitCode;
+    const isTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    const savedOptions = initCommand.options.map(option => {
+      const key = option.attributeName();
+      const value: unknown = initCommand.getOptionValue(key);
+      return { key, value, source: initCommand.getOptionValueSource(key) };
+    });
+    const select = vi.mocked(p.select).mockImplementation(async ({ message }) => {
+      if (message === 'Issue tracker for this machine') return 'linear';
+      if (message === 'How should Devflow install the deny list?') return 'user';
+      if (message === 'Suppress AI attribution in commits and PRs?') return false;
+      throw new Error(`Unexpected init prompt: ${message}`);
+    });
+    const confirm = vi.mocked(p.confirm).mockResolvedValue(false);
+    const spinner = vi.mocked(p.spinner).mockReturnValue({ start: vi.fn(), stop: vi.fn(), message: vi.fn() });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`init exited with ${code}`); });
+    try {
+      process.env = sandboxEnv(home);
+      process.chdir(home);
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+      await initCommand.parseAsync([
+        '--advanced', ...PARTIAL_INSTALL, ...SANDBOX_INIT_FLAGS, '--no-compliance', '--gate-level', 'standard',
+      ], { from: 'user' });
+    } finally {
+      if (isTTY) Object.defineProperty(process.stdin, 'isTTY', isTTY);
+      else Reflect.deleteProperty(process.stdin, 'isTTY');
+      process.chdir(cwd);
+      process.env = env;
+      process.exitCode = exitCode;
+      for (const { key, value, source } of savedOptions) {
+        if (source === undefined) initCommand.setOptionValue(key, value);
+        else initCommand.setOptionValueWithSource(key, value, source);
+      }
+      exit.mockRestore();
+      spinner.mockReset();
+      confirm.mockReset();
+      select.mockReset();
+    }
+
+    expect((await readManifest(devflowDir, { heal: false }))?.features.tracker.provider).toBe('linear');
+    await expect(fs.lstat(oldAgent)).rejects.toHaveProperty('code', 'ENOENT');
+    await expectAttemptsCleared();
+  }, SINGLE_INIT_TIMEOUT_MS);
+
+  it('applies the old tracker override on the first init after upgrade and on re-init', async () => {
+    const override = { model: 'opus', effort: 'high' };
+    await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { tracker: override } }));
+    await fs.writeFile(path.join(installedAgentDir, 'tracker.md'), '---\nname: Tracker\nmodel: opus\n---\n');
+
+    const first = await initSetup('opus', 'high');
+    expect(await initSetup('opus', 'high')).toBe(first);
+    expect(JSON.parse(await fs.readFile(mappingFile, 'utf8'))).toEqual({ version: 1, agents: { setup: override } });
+  }, TWO_INIT_TIMEOUT_MS);
+
+  it('applies new shipped defaults after the source changes with no saved mapping', async () => {
+    await initSetup('sonnet', '');
+    const pkg = path.join(home, 'package');
+    await fs.mkdir(path.join(pkg, 'src'), { recursive: true });
+    await fs.cp(path.join(ROOT, 'dist'), path.join(pkg, 'dist'), { recursive: true });
+    await fs.cp(path.join(ROOT, 'src', 'assets'), path.join(pkg, 'src', 'assets'), { recursive: true });
+    await fs.copyFile(path.join(ROOT, 'package.json'), path.join(pkg, 'package.json'));
+    await fs.symlink(path.join(ROOT, 'node_modules'), path.join(pkg, 'node_modules'), 'dir');
+    const source = path.join(pkg, 'src', 'assets', 'agents', 'setup.md');
+    const revised = (await fs.readFile(source, 'utf8')).replace(/^model: sonnet$/m, 'model: haiku\neffort: low');
+    await fs.writeFile(source, `${revised}\n<!-- Updated Setup source. -->\n`);
+
+    expect(await initSetup('haiku', 'low', { cli: path.join(pkg, 'dist', 'cli.js') })).toContain('<!-- Updated Setup source. -->');
+  }, TWO_INIT_TIMEOUT_MS + ASSET_COPY_ALLOWANCE_MS);
+
+  it('keeps a saved external Setup model dormant with the proxy off, but applies its effort', async () => {
+    const agents = { setup: { model: 'cursor:paid-test', effort: 'low' } };
+    const saved = JSON.stringify({ version: 1, agents });
+    await fs.writeFile(mappingFile, saved);
+
+    await initSetup('sonnet', 'low');
+    expect(await fs.readFile(mappingFile, 'utf8')).toBe(saved);
+  }, SINGLE_INIT_TIMEOUT_MS);
+
+  it('does not copy another agent model to Setup or create a Setup mapping', async () => {
+    const saved = JSON.stringify({ version: 1, agents: { git: { model: 'cursor:paid-test', effort: 'high' } } });
+    await fs.writeFile(mappingFile, saved);
+
+    await initSetup('sonnet', '');
+    expect(await fs.readFile(mappingFile, 'utf8')).toBe(saved);
+  }, SINGLE_INIT_TIMEOUT_MS);
 });
 
 describe('parsePluginSelection', () => {
@@ -2953,12 +3148,13 @@ describe('persistManifestThenConvergeTracker', () => {
     return { calls, convergedWith, io }
   }
 
-  const persist = (io: TrackerLifecycleIO, provider: TrackerProvider) =>
+  const persist = (io: TrackerLifecycleIO, provider: TrackerProvider, preserveAttempts?: boolean) =>
     persistManifestThenConvergeTracker({
       devflowDir: '/tmp/devflow-not-touched',
       claudeDir: '/tmp/devflow-claude',
       manifestData: makeManifestData(provider),
       io,
+      preserveAttempts,
     })
 
   it('the agent converge is handed the servers the manifest records, the default when it records none', async () => {
@@ -3026,6 +3222,15 @@ describe('persistManifestThenConvergeTracker', () => {
     expect(calls).toHaveLength(4)
   })
 
+  it('preserves attempt counters but still converges the sentinel', async () => {
+    const { calls, io } = makeRecorder()
+
+    await persist(io, 'jira', true)
+
+    expect(calls).not.toContain('rearm')
+    expect(calls).toContain('sentinel:jira')
+  })
+
   it('installs the agent under github too — every machine carries it (D-INSTALL-ALL-PROVIDERS)', async () => {
     const { calls, io } = makeRecorder()
 
@@ -3048,14 +3253,14 @@ describe('persistManifestThenConvergeTracker', () => {
     // "agent is spawnable" advertisement to be withheld. The failure is warned.
     const { calls, io } = makeRecorder({
       artifacts: { converged: false, agent: 'unchanged' },
-      artifactWarning: 'tracker: failed to install the Tracker agent',
+      artifactWarning: 'tracker: failed to install the Setup agent',
     })
 
     const outcome = await persist(io, 'linear')
 
     expect(calls).toContain('sentinel:linear')
     expect(outcome.converged).toBe(false)
-    expect(outcome.messages.map(m => m.text)).toContain('tracker: failed to install the Tracker agent')
+    expect(outcome.messages.map(m => m.text)).toContain('tracker: failed to install the Setup agent')
   })
 
   it('owner failures warn without aborting — convergence still reported', async () => {
