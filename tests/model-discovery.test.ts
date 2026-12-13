@@ -832,6 +832,16 @@ describe('Claude model discovery', () => {
     expect(discovery.parseClaudeModelsJson(raw)).toMatchObject({ ok: false });
   });
 
+  function mockFolderOwner(dir: string, lstat: typeof nodeFs.lstatSync) {
+    return vi.mocked(nodeFs.lstatSync).mockImplementation((target, options) => {
+      const entry = lstat(target, options);
+      if (target === dir && entry !== undefined) {
+        return Object.assign(entry, { uid: typeof entry.uid === 'bigint' ? entry.uid + 1n : entry.uid + 1 });
+      }
+      return entry;
+    });
+  }
+
   const catalogs = [
     { name: 'Claude', discover: discovery.discoverClaudeModels, cached: discovery.getClaudeModelsCached,
       prefix: 'claude-models-v1-', raw: payload },
@@ -863,6 +873,37 @@ describe('Claude model discovery', () => {
     describe.each(['models', 'cache'])('%s folder (TP-43)', name => {
       afterEach(() => { vi.mocked(nodeFs.lstatSync).mockReset(); });
 
+      it.each(['link', 'different owner'])('does not prune a warm catalog if the folder changes to a %s after the live write (TP-43)', async change => {
+        const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
+        const moved = path.join(tmpDir, 'moved');
+        const savedDir = change === 'link' ? path.join(moved, path.relative(dir, cacheDir)) : cacheDir;
+        const older = ['0.1.0', '0.2.0', '0.3.0'];
+        for (const cachedVersion of older) await writeCache(cacheDir, `${prefix}${cachedVersion}`, raw, CACHE_TTL_MS);
+        expect(cached(cacheDir, older[0])).toMatchObject({ known: true, source: 'cache' });
+        const { lstatSync } = await vi.importActual<typeof nodeFs>('node:fs');
+        const rename = fsAsync.rename;
+        const write = vi.spyOn(fsAsync, 'rename').mockImplementationOnce(async (from, to) => {
+          await rename(from, to);
+          if (change === 'link') {
+            await rename(dir, moved);
+            await fsAsync.symlink(moved, dir, 'dir');
+          } else mockFolderOwner(dir, lstatSync);
+        });
+        const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
+        const discoverNow = () => discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect });
+        try {
+          expect(await discoverNow()).toMatchObject({ known: true, source: 'live' });
+          const reason = change === 'link' ? 'it is a symbolic link' : 'it belongs to a different user';
+          expect(discoveryLog()).toBe(`[model-discovery] Cannot use ${name} folder: ${reason}.\n`);
+          expect((await fsAsync.readdir(savedDir)).sort()).toEqual([...older, version].map(key => `${prefix}${key}.json`).sort());
+          expect(await discoverNow()).toEqual({ known: false });
+          expect(cached(cacheDir)).toEqual({ known: false });
+          expect(spawnAndCollect).toHaveBeenCalledOnce();
+        } finally {
+          write.mockRestore();
+        }
+      });
+
       it.each([0o755, 0o2700])('repairs mode %i before live discovery', async mode => {
         const dir = name === 'models' ? cacheDir : path.dirname(cacheDir);
         await fsAsync.chmod(dir, mode);
@@ -893,13 +934,7 @@ describe('Claude model discovery', () => {
         const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: raw, timedOut: false }));
         expect(cached(cacheDir, version)).toMatchObject({ known: true, source: 'cache' });
         const { lstatSync } = await vi.importActual<typeof nodeFs>('node:fs');
-        vi.mocked(nodeFs.lstatSync).mockImplementation((target, options) => {
-          const entry = lstatSync(target, options);
-          if (target === dir && entry !== undefined) {
-            return Object.assign(entry, { uid: typeof entry.uid === 'bigint' ? entry.uid + 1n : entry.uid + 1 });
-          }
-          return entry;
-        });
+        mockFolderOwner(dir, lstatSync);
 
         expect(await discover(cacheDir, logPath, { resolveProxyBin, spawnAndCollect })).toEqual({ known: false });
         expect(spawnAndCollect).not.toHaveBeenCalled();

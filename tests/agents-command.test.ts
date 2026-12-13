@@ -30,7 +30,7 @@ import { rowState } from '../src/cli/agents-view/state.js';
 import * as fallbackRules from '../src/core/fallback-rules.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
-import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
+import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState, writeProviderState } from '../src/core/provider-state-file.js';
 import * as sessionStart from '../src/provider-session-start.js';
 import { parseDoctorJson } from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
@@ -540,6 +540,27 @@ describe('agents TUI saves and provider view', () => {
     expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
   });
 
+  it('offers provider models only from fresh sign-in on a relay-capable snapshot', async () => {
+    const snapshot = {
+      schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'kimi', state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+    } as const;
+    const cycles: string[][] = [];
+    for (const capability of [{ relayCapable: true }, {}] as const) {
+      const value = { ...snapshot, ...capability };
+      const dir = devflowDir();
+      expect(await proxyLock.withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, value)))
+        .toEqual({ ok: true, value: { ok: true, value: undefined } });
+      expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value });
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
+      await runTui(async state => {
+        cycles.push(state.modelCycle.filter(name => catalog.selectableNames.includes(name)));
+        return { action: 'cancel', state };
+      });
+    }
+    expect(cycles).toEqual([['kimi-test'], []]);
+  });
+
   it('does not offer or promote a model when the current relay cannot authorize it', async () => {
     await signIn('signed_in');
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
@@ -726,6 +747,8 @@ describe('agents TUI saves and provider view', () => {
     ['0.14.0', true, '0.14.0', true],
     ['0.15.0', false, '0.15.0', true],
     ['0.15.0', true, '0.14.0', false],
+    ['0.15.0', true, '0.15.0', false],
+    ['0.16.0', true, '0.15.0', false],
   ] as const)('uses one proof for picker skew (%s, has identity: %s, installed: %s)', async (version, hasIdentity, installed, hint) => {
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
     proof.mockResolvedValue(runningRelay(version, hasIdentity));

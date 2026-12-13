@@ -5667,7 +5667,11 @@ describe('ensure-proxy behavioral tests', () => {
     }
   });
 
-  it.each(['old', 'slow', 'failed'] as const)('uses one bounded foreground health read without curl (%s)', async condition => {
+  it.each([
+    'old', 'slow', 'current', 'failed', 'unproved below floor without curl (no notice)', 'unproved below floor with curl (floor notice)',
+  ] as const)('shows the exact hook restart notice for each foreground probe (%s)', async condition => {
+    const withCurl = condition === 'unproved below floor with curl (floor notice)';
+    const proved = !condition.startsWith('unproved');
     const installed = await resolveProxyBin();
     if (!installed.ok) throw new Error(installed.error);
     const installedVersion = installed.value.version;
@@ -5680,7 +5684,8 @@ describe('ensure-proxy behavioral tests', () => {
       socket.once('data', () => {
         healthRead();
         if (condition === 'slow') return;
-        const body = JSON.stringify({ name: 'subswitch', version: condition === 'failed' ? installedVersion : '0.13.0',
+        const version = condition === 'current' || condition === 'failed' ? installedVersion : '0.13.0';
+        const body = JSON.stringify({ name: 'subswitch', version,
           pid: 123, nonce: 'a'.repeat(32) });
         socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
       });
@@ -5698,22 +5703,30 @@ describe('ensure-proxy behavioral tests', () => {
       fs.writeFileSync(nodePath, '#!/bin/bash\nexec /bin/bash "$@"\n', { mode: 0o700 });
       const builtEntry = path.join(path.dirname(requireBuiltCli()), 'provider-session-start.js');
       const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
-      fs.writeFileSync(path.join(dist, 'provider-session-start.js'), `exec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
-      const bin = path.join(tmpDir, 'no-curl-tools');
+      if (proved) {
+        fs.writeFileSync(path.join(dist, 'provider-session-start.js'), `exec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
+      }
+      const bin = path.join(tmpDir, 'hook-tools');
       fs.mkdirSync(bin);
-      for (const tool of ['dirname', 'cat', 'mkdir', 'chmod', 'date', 'stat', 'tr']) {
+      const tools = ['dirname', 'cat', 'mkdir', 'chmod', 'date', 'stat', 'tr'];
+      if (withCurl) {
+        tools.push('curl');
+        fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+      }
+      for (const tool of tools) {
         const executable = [`/usr/bin/${tool}`, `/bin/${tool}`].find(candidate => fs.existsSync(candidate));
         if (executable === undefined) throw new Error(`Missing system tool: ${tool}`);
         fs.symlinkSync(executable, path.join(bin, tool));
       }
       writeProxyJson({ enabled: true, port: address.port, binPath: installed.value.binPath, nodePath, cliPath });
+      const dir = path.join(homeDir, '.devflow');
       const now = Date.now();
       if (condition === 'failed') {
-        fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-relay-upgrade.json'), JSON.stringify({
+        fs.writeFileSync(path.join(dir, 'proxy-relay-upgrade.json'), JSON.stringify({
           pair: { running: installedVersion, installed: installedVersion }, state: 'failed', at: now,
         }), { mode: 0o600 });
       }
-      fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
+      fs.writeFileSync(path.join(dir, 'proxy-provider-state.json'), JSON.stringify({
         schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
       }), { mode: 0o600 });
       const stdout = await new Promise<string>((resolve, reject) => {
@@ -5722,10 +5735,13 @@ describe('ensure-proxy behavioral tests', () => {
         }, (error, output) => error ? reject(error) : resolve(output));
         child.stdin?.end(JSON.stringify(SESSION_INPUT));
       });
-      expect(healthRead).toHaveBeenCalledOnce();
+      expect(healthRead).toHaveBeenCalledTimes(proved || withCurl ? 1 : 0);
       expect(healthTimedOut).not.toHaveBeenCalled();
       const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
-      expect(stdout.trim()).toBe(JSON.stringify({ systemMessage: restart }));
+      const hasNotice = condition === 'old' || condition === 'slow' || condition === 'failed' || withCurl;
+      expect(stdout.trim()).toBe(hasNotice ? JSON.stringify({ systemMessage: restart }) : '');
+      const log = fs.readFileSync(path.join(dir, 'logs', 'proxy.log'), 'utf8');
+      expect(log).toContain(withCurl ? 'healthy (correct identity)' : 'curl absent');
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       fs.rmSync(trusted, { recursive: true, force: true });

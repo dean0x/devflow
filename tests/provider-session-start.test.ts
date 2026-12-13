@@ -3,11 +3,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { runSessionStart } from '../src/provider-session-start.js';
+import { runSessionStart, type SessionStartDeps } from '../src/provider-session-start.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import * as identity from '../src/core/relay-identity.js';
 import * as proxyState from '../src/core/proxy-state.js';
-import { readProviderState, writeProviderState, type ProviderNotice } from '../src/core/provider-state-file.js';
+import { readProviderState, writeProviderState, PROVIDER_STATE_FILE, type ProviderNotice } from '../src/core/provider-state-file.js';
+import { proxyCommand } from '../src/cli/commands/proxy.js';
+import * as upgrade from '../src/core/relay-upgrade.js';
+import { writeFileAtomicExclusive } from '../src/core/fs-atomic.js';
 
 let devflowDir: string;
 const unref = vi.fn();
@@ -38,6 +41,8 @@ it.each([
   ['0.14.0', true, '0.14.0', true],
   ['0.15.0', false, '0.15.0', true],
   ['0.15.0', true, '0.14.0', false],
+  ['0.15.0', true, '0.15.0', false],
+  ['0.16.0', true, '0.15.0', false],
 ] as const)('prints at most one restart line before a throttled refresh (%s, has identity: %s, installed: %s)', async (version, hasIdentity, installed, hint) => {
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay(version, hasIdentity));
   vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: installed } });
@@ -183,8 +188,8 @@ const claimDir = () => join(devflowDir, '.proxy-notice-seen');
 const occurrence = (at: number, suffix = 'a') => `${at.toString(36)}-${suffix.repeat(16)}`;
 const fallBack = (id: string): ProviderNotice => ({ occurrence: id, items: [{ kind: 'fell-back', provider: 'kimi', agents: 2 }] });
 
-async function publish(resultAt: number, notice: ProviderNotice | null) {
-  const wrote = await withProxyUpdateLock(devflowDir, { wait: 'none' }, handle => writeProviderState(handle, {
+async function publish(resultAt: number, notice: ProviderNotice | null, dir = devflowDir) {
+  const wrote = await withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, {
     schema: 1, checkStatus: 'ok', resultAt, pendingSince: null, providers: [], notice,
   }));
   expect(wrote).toEqual({ ok: true, value: { ok: true, value: undefined } });
@@ -246,26 +251,83 @@ it('shows a recurring problem after an unseen clear and refuses a delayed old re
   expect(readdirSync(claimDir())).toEqual([currentId]);
 });
 
-it('claims the provider notice but writes no relay state before launching a handover refresh', async () => {
+it('claims the notice and preserves installed state byte for byte at refresh launch', async () => {
   const at = Date.now() - 61_000;
   const id = occurrence(at);
   await publish(at, fallBack(id));
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
   vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
-    value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
-  writeFileSync(join(devflowDir, 'proxy.pid'), '123');
-  writeFileSync(join(devflowDir, 'proxy-routing.json'), '{"port":49123}');
-  const snapshot = () => readdirSync(devflowDir).sort().filter(name => name !== '.proxy-notice-seen')
-    .map(name => [name, readFileSync(join(devflowDir, name))]);
+    value: { binPath: '/fixture', npxWarning: false, version: '0.17.0' } });
+  const claudeDir = join(devflowDir, 'client');
+  const agents = join(claudeDir, 'agents', 'devflow');
+  mkdirSync(agents, { recursive: true, mode: 0o700 });
+  const agentFiles = ['code', 'review'].map(name => join(agents, `${name}.md`));
+  for (const file of agentFiles) writeFileSync(file, '---\nmodel: sonnet\n---\n');
+  writeFileSync(join(devflowDir, 'proxy.pid'), '123\n', { mode: 0o600 });
+  writeFileSync(join(devflowDir, 'proxy-routing.json'), '{"port":49123}\n', { mode: 0o600 });
+  const recordPath = join(devflowDir, upgrade.RELAY_UPGRADE_FILE);
+  const prior = { pair: { running: '0.15.0', installed: '0.16.0' }, state: 'failed', at };
+  expect(await writeFileAtomicExclusive(recordPath, JSON.stringify(prior), { exactMode: 0o600 }, () => true)).toBe(true);
+  expect(upgrade.readRelayUpgradeAttempt(devflowDir, runningRelay('0.15.0'), { binPath: '/fixture', version: '0.16.0' })).toBe('failed');
+  const files = ['proxy.json', 'proxy.pid', 'proxy-routing.json', PROVIDER_STATE_FILE, upgrade.RELAY_UPGRADE_FILE]
+    .map(name => join(devflowDir, name)).concat(agentFiles);
+  const snapshot = () => files.map(file => readFileSync(file));
   const before = snapshot();
   const print = vi.fn();
-  const atLaunch = vi.fn(() => ({ files: snapshot(), notices: print.mock.calls.length, claim: existsSync(join(claimDir(), id)) }));
+  const atLaunch = vi.fn(() => ({ files: snapshot(), notices: print.mock.calls.length, claims: readdirSync(claimDir()) }));
   spawnRefresh.mockImplementationOnce(() => { atLaunch(); return Object.assign(new EventEmitter(), { unref }); });
 
-  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(await runSessionStart({ ...deps(), claudeDir, print })).toBe(0);
+
   expect(spawnRefresh).toHaveBeenCalledOnce();
-  expect(atLaunch).toHaveReturnedWith({ files: before, notices: 1, claim: true });
+  expect(atLaunch).toHaveReturnedWith({ files: before, notices: 1, claims: [id] });
+  expect(snapshot()).toEqual(before);
   expect(log).not.toHaveBeenCalled();
+});
+
+it('prints one restart line after the detached refresh writes a failed handover', async () => {
+  vi.stubEnv('HOME', devflowDir);
+  const dir = join(devflowDir, '.devflow');
+  mkdirSync(dir, { mode: 0o700 });
+  const port = 49123;
+  const configPath = join(dir, 'proxy-routing.json');
+  const installed = { binPath: '/fixture', version: '0.16.0', npxWarning: false };
+  const bound = { version: '0.15.0', pid: 123, nonce: 'a'.repeat(32) };
+  const probe = runningRelay(bound.version);
+  const identify = vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(probe);
+  const resolveBin = vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: installed });
+  const runRestart = vi.fn(async () => ({ code: 1, stdout: '' }));
+  const runUpgrade = upgrade.runRelayUpgradeLocked;
+  vi.spyOn(upgrade, 'runRelayUpgradeLocked').mockImplementation(handle => runUpgrade(handle, {
+    ...upgrade.realDeps, identify, resolveBin, runRestart,
+    validConfig: async () => true, proveOwner: async () => ({ ok: true, value: { kind: 'bound', ...bound } }),
+  }));
+  const claudeDir = join(dir, 'client');
+  writeFileSync(join(dir, 'proxy.json'), JSON.stringify(proxyState.buildProxyState({ enabled: true, port, configPath, binPath: installed.binPath })), { mode: 0o600 });
+  writeFileSync(configPath, JSON.stringify({ port }), { mode: 0o600 });
+  writeFileSync(join(dir, 'proxy.pid'), `${bound.pid}\n`, { mode: 0o600 });
+  await publish(Date.now(), null, dir);
+  const attempt = () => upgrade.readRelayUpgradeAttempt(dir, probe, installed);
+  const print = vi.fn();
+  const jobs: Promise<unknown>[] = [];
+  const launch = vi.fn<NonNullable<SessionStartDeps['spawnRefresh']>>((_file, [, command, ...args]) => {
+    if (command === 'proxy') jobs.push(proxyCommand.parseAsync([...args], { from: 'user' }));
+    return Object.assign(new EventEmitter(), { unref });
+  });
+  const run = () => runSessionStart({ ...deps(), devflowDir: dir, claudeDir, print, spawnRefresh: launch });
+
+  expect(attempt()).toBe('none');
+  await run();
+  await Promise.all(jobs);
+  expect(launch).toHaveBeenCalledOnce();
+  expect(unref).toHaveBeenCalledOnce();
+  expect(runRestart).toHaveBeenCalledOnce();
+  expect(attempt()).toBe('failed');
+  expect(print).not.toHaveBeenCalled();
+
+  await run();
+  expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
+  expect(launch).toHaveBeenCalledOnce();
 });
 
 it('prunes at most 64 entries and leaves same-time and newer claims in place', async () => {

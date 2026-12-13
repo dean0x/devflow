@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import * as childProcess from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -229,6 +229,19 @@ describe('relay handover', () => {
     const attempt = readRelayUpgradeAttempt(root, proof(old), runtime);
     expect(attempt).toBe('failed');
     expect(relayRestartDecision(proof(old), binPath, runtime, attempt)).toBe('hint');
+  });
+
+  it('classifies a valid reservation as failed when its file mode blocks the read', async () => {
+    const { recordPath } = fixture();
+    const runtime = installed(next.version).value;
+    const readAttempt = () => readRelayUpgradeAttempt(root, proof(old), runtime);
+    expect(await writeFileAtomicExclusive(recordPath, recordText('reserved'), { exactMode: 0o600 }, () => true)).toBe(true);
+    expect(readAttempt()).toBe('reserved');
+
+    chmodSync(recordPath, 0o644);
+
+    expect(readAttempt()).toBe('failed');
+    expect(relayRestartDecision(proof(old), binPath, runtime, readAttempt())).toBe('hint');
   });
 
   it('keeps the reservation active through CLI startup, identify checks, wait and verification', () => {
