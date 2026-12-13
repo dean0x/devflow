@@ -6,7 +6,7 @@ effort: medium
 skills:
   - devflow:git
   - devflow:worktree-support
-tools: ["Bash", "Read", "Write", "ToolSearch"]
+tools: ["Bash", "Read", "Write"]
 omitClaudeMd: true
 ---
 
@@ -39,9 +39,6 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 | `create-release` | `references/pr/create-release.md` |
 | `learn-conventions` | `references/learn-conventions.md` |
 | `setup-task` | `references/setup-task.md` |
-| every other operation in `## Operations` | the tracker reference, per **Tracker mechanics** |
-
-- **Tracker mechanics:** read `references/tracker/_contract.md` once and run its settings line. Follow its stop rules before provider selection. For a resolved non-`github` provider, read `references/tracker/_contract_offgithub.md` and `references/tracker/_mcp.md` once each. Follow their stop rules before any tracker call. Then read `references/tracker/{provider}/{op}.md` from the selected row.
 
 ## Comment-sink scrub (D11)
 
@@ -67,17 +64,12 @@ A pipeline's exit status swallows a scrubber crash (fail-open). Chain with `&&` 
 |-----------|---------|
 | `ensure-pr-ready` | Commit, push, open the PR |
 | `validate-branch` | Check branch state for /resolve |
-| `setup-task` | Create the branch; optionally fetch or create the issue |
-| `prepare-task-issue` | Return issue facts for branch setup |
-| `fetch-issue` | Fetch one tracker issue |
-| `fetch-issues-batch` | Fetch several tracker issues |
+| `setup-task` | Create the branch from the task facts |
 | `check-ci-status` | Check the CI status of a branch |
 | `create-release` | Create GitHub release with version tag |
-| `gather-release-evidence` | Commits, shipped issues and trace map since the last release |
 | `learn-conventions` | Bounded scan, then write .devflow/conventions.md once |
 | `fetch-review-threads` | Return external review threads as ext-* records |
 | `check-merge-readiness` | Report-only: threads, review decision, CI status |
-| `ensure-traceable-issue` | Create or enrich a tracker issue |
 
 **Decision Marker Legend:**
 
@@ -92,7 +84,7 @@ D4 and D11 are defined here; every other `D{N}` label is defined in the `devflow
 
 Each operation's `**Output:**` template, in its reference, is its return.
 
-Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line, `cannot push to fork` included; every `**Status**:`, `### Status:` and `- Test plan:` line, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `### TRACE_MAP` and `THREAD_MAP`; `**PR**: #{number}`; the `## Issue {ISSUE_REF}:` heading, the `<untrusted-issue-body>` body and its acceptance criteria; the `- **Branch name**:`, `- **Issue ID**:`, `- **PR link line**:` and `- **Branch token**:` lines; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count` and `diff_files`; and the JSON returns `issueId`, `prLinkLine`, `merged`, `reason`, `mergeSha`, `treeEqual` and `undone`.
+Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line, `cannot push to fork` included; every `**Status**:`, `### Status:` and `- Test plan:` line, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `THREAD_MAP`; `**PR**: #{number}`; the `- **Branch name**:` line; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count` and `diff_files`; and the JSON returns `merged`, `reason`, `mergeSha`, `treeEqual` and `undone`.
 
 ## Principles
 
