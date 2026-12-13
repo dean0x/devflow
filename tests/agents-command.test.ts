@@ -687,6 +687,34 @@ describe('agents TUI saves and provider view', () => {
     expect(seen).toHaveBeenCalledExactlyOnceWith(hint ? [restartLine] : []);
   });
 
+  it.each(['0.14 without handover', 'busy update lock', 'no reservation access', 'free'] as const)(
+    'shows one picker restart line only if handover cannot start (%s)', async condition => {
+      const legacy = condition === '0.14 without handover';
+      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: {
+        version: legacy ? '0.14.9' : '0.15.0', relayClass: legacy ? 'identity' : 'capable', pid: 123, nonce: 'a'.repeat(32),
+      } });
+      vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+        value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
+      await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath: '/fixture' }));
+      const before = (await fs.readdir(devflowDir())).sort();
+      const seen = vi.fn();
+      const open = () => runTui(async state => {
+        seen(state.providerHint.filter(line => line.startsWith('Restart external model routing')));
+        return { action: 'cancel', state };
+      });
+      if (condition === 'no reservation access') await fs.chmod(devflowDir(), 0o500);
+      try {
+        if (condition === 'busy update lock') {
+          const result = await proxyLock.withProxyUpdateLock(devflowDir(), { wait: 'none' }, open);
+          expect(result.ok).toBe(true);
+        } else await open();
+        expect(seen).toHaveBeenCalledExactlyOnceWith(condition === 'free' ? [] : [restartLine]);
+        expect((await fs.readdir(devflowDir())).sort()).toEqual(before);
+      } finally {
+        if (condition === 'no reservation access') await fs.chmod(devflowDir(), 0o700);
+      }
+    });
+
   it('shows no restart line on a cold start, but one for an unproved listener or another path', async () => {
     const results: string[][] = [];
     for (const [error, binPath] of [['absent', '/fixture'], ['foreign', '/fixture'], ['absent', '/other']] as const) {

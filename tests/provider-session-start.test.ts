@@ -1,4 +1,5 @@
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -49,33 +50,68 @@ it.each([
   expect(files.map(file => readFileSync(join(devflowDir, file)))).toEqual(before);
 });
 
-it.each(['free', 'update-lock', 'spawn-lock', 'failed', 'unsafe', 'new-version'] as const)(
+it.each(['free', '0.14 without handover', 'update-lock', 'spawn-lock', 'failed', 'unsafe', 'no reservation access', 'reserved', 'new-version'] as const)(
   'checks handover before the snapshot throttle (%s)', async condition => {
     const installed = condition === 'new-version' ? '0.17.0' : '0.16.0';
+    const legacy = condition === '0.14 without handover';
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
-      value: { version: '0.15.0', relayClass: 'capable', pid: 123, nonce: 'a'.repeat(32) } });
+      value: { version: legacy ? '0.14.9' : '0.15.0', relayClass: legacy ? 'identity' : 'capable', pid: 123, nonce: 'a'.repeat(32) } });
     vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
       value: { binPath: '/fixture', npxWarning: false, version: installed } });
     await publish(Date.now(), null);
     if (condition === 'spawn-lock') mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
-    if (condition === 'failed' || condition === 'unsafe' || condition === 'new-version') {
+    if (['failed', 'unsafe', 'reserved', 'new-version'].includes(condition)) {
       writeFileSync(join(devflowDir, 'proxy-relay-upgrade.json'), JSON.stringify({
-        pair: { running: '0.15.0', installed: '0.16.0' }, state: 'failed', at: Date.now(),
+        pair: { running: '0.15.0', installed: '0.16.0' }, state: condition === 'reserved' ? 'reserved' : 'failed', at: Date.now(),
       }), { mode: condition === 'unsafe' ? 0o644 : 0o600 });
     }
     const print = vi.fn();
     const run = () => runSessionStart({ ...deps(), print });
-    if (condition === 'update-lock') await withProxyUpdateLock(devflowDir, { wait: 'none' }, run);
-    else await run();
+    if (condition === 'no reservation access') chmodSync(devflowDir, 0o500);
+    try {
+      if (condition === 'update-lock') {
+        const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, run);
+        expect(result.ok).toBe(true);
+      } else await run();
+    } finally {
+      if (condition === 'no reservation access') chmodSync(devflowDir, 0o700);
+    }
 
     if (condition === 'free' || condition === 'new-version') {
       expect(spawnRefresh).toHaveBeenCalledOnce();
       expect(print).not.toHaveBeenCalled();
     } else {
       expect(spawnRefresh).not.toHaveBeenCalled();
-      expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
+      if (condition === 'reserved') expect(print).not.toHaveBeenCalled();
+      else expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
     }
   });
+
+it('keeps session start within budget when health never replies', async () => {
+  const health = vi.fn();
+  const server = createServer(socket => {
+    socket.setTimeout(5_000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.once('data', health);
+  });
+  try {
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('No test port');
+    vi.mocked(identity.verifyRelayIdentity).mockRestore();
+    writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({ enabled: true, port: address.port, binPath: '/fixture' }));
+    await publish(Date.now(), null);
+    const print = vi.fn();
+    const started = performance.now();
+    expect(await runSessionStart({ ...deps(), print })).toBe(0);
+    expect(performance.now() - started).toBeLessThan(4_000);
+    expect(health).toHaveBeenCalledOnce();
+    expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}, 8_000);
 
 it('prints no restart line on a cold start, but one for an unproved listener or another path', async () => {
   await publish(Date.now(), null);
@@ -212,19 +248,26 @@ it('shows a recurring problem after an unseen clear and refuses a delayed old re
   expect(readdirSync(claimDir())).toEqual([currentId]);
 });
 
-it('claims and prints the snapshot before launching a refresh', async () => {
+it('claims the provider notice but writes no relay state before launching a handover refresh', async () => {
   const at = Date.now() - 61_000;
   const id = occurrence(at);
   await publish(at, fallBack(id));
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
+    value: { version: '0.15.0', relayClass: 'capable', pid: 123, nonce: 'a'.repeat(32) } });
+  vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
+    value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
+  writeFileSync(join(devflowDir, 'proxy.pid'), '123');
+  writeFileSync(join(devflowDir, 'proxy-routing.json'), '{"port":49123}');
+  const snapshot = () => readdirSync(devflowDir).sort().filter(name => name !== '.proxy-notice-seen')
+    .map(name => [name, readFileSync(join(devflowDir, name))]);
+  const before = snapshot();
   const print = vi.fn();
-  spawnRefresh.mockImplementationOnce(() => {
-    expect(print).toHaveBeenCalledOnce();
-    expect(existsSync(join(claimDir(), id))).toBe(true);
-    return Object.assign(new EventEmitter(), { unref });
-  });
+  const atLaunch = vi.fn(() => ({ files: snapshot(), notices: print.mock.calls.length, claim: existsSync(join(claimDir(), id)) }));
+  spawnRefresh.mockImplementationOnce(() => { atLaunch(); return Object.assign(new EventEmitter(), { unref }); });
 
   expect(await runSessionStart({ ...deps(), print })).toBe(0);
   expect(spawnRefresh).toHaveBeenCalledOnce();
+  expect(atLaunch).toHaveReturnedWith({ files: before, notices: 1, claim: true });
   expect(log).not.toHaveBeenCalled();
 });
 

@@ -10,6 +10,7 @@ import { REMINDER_TEMPLATE } from './fixtures/ambient-templates.js';
 import { requireBuiltCli } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
+import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { CURSOR_MODEL_ID_RE } from '../src/core/routing-providers.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { CURATION_DIR_NAME, LEGACY_NAMES, curationMoveMarkerKey } from '../src/core/project-paths.js';
@@ -5908,6 +5909,21 @@ exec /usr/bin/mktemp "$@"
     it('does not pass the PID capture pipe as fd 3 to the detach launcher', async () => {
       const { launcherInheritedFd3 } = await runRelayStart('0.14.0');
       expect(launcherInheritedFd3).toBe(false);
+    }, NODE_RUN_MS);
+
+    it('does not launch a second relay while the handover holds the spawn lock', async () => {
+      const port = await allocateFreePort();
+      const machineDir = path.join(homeDir, '.devflow');
+      const binPath = path.join(tmpDir, 'locked-relay.cjs');
+      const invoked = path.join(tmpDir, 'relay-invoked');
+      fs.writeFileSync(binPath, `require('node:fs').writeFileSync(${JSON.stringify(invoked)}, 'invoked');`);
+      writeProxyJson({ enabled: true, port, binPath, configPath: writeRoutingConfig(port) });
+      const result = await withProxyUpdateLock(machineDir, { wait: 'none' }, handle =>
+        withProxySpawnLock(handle, () => runHook(PROXY_HOOK, SESSION_INPUT, homeDir)));
+      expect(result).toMatchObject({ ok: true, value: { ok: true, value: { exitCode: 0 } } });
+      expect(fs.readFileSync(path.join(machineDir, 'logs', 'proxy.log'), 'utf8')).toContain('spawn lock busy');
+      expect(fs.existsSync(invoked)).toBe(false);
+      expect(fs.existsSync(path.join(machineDir, 'proxy.pid'))).toBe(false);
     }, NODE_RUN_MS);
 
     it('releases the spawn lock after detach', async () => {
