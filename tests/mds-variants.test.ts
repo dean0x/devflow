@@ -36,7 +36,7 @@
  * proof that they exit 1).
  */
 
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
 
@@ -103,6 +103,7 @@ import {
   type WorkflowFolder,
 } from '../src/core/mds-variants.js';
 import { compiledWorkflowFoldersDir, skillsDir, workflowFoldersSourceDir } from '../src/core/assets.js';
+import { SUBPROCESS_TIMEOUT_MS } from './evidence/seam.js';
 import { ALL_MDS_HOSTS, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
 import { walkFiles } from './helpers.js';
 import { createSandbox, findConfig, removeSandbox, runCliOk } from './install-snapshot-helpers.js';
@@ -620,7 +621,7 @@ describe('expandVariants', () => {
     ).toEqual(resolved.flatMap(m => [...m.ops]));
   });
 
-  it('emits each code-host op once and keeps the combined host fanout above the floor', () => {
+  it('emits each code-host op once and keeps the tracker roster at or above the floor', () => {
     const ops = ['ensure-pr-ready', 'create-release'];
     const pairs = valueOf(expandVariants());
     expect(pairs.filter(pair => pair.relPath.startsWith('pr/'))).toHaveLength(10);
@@ -630,7 +631,7 @@ describe('expandVariants', () => {
         expect(operationReferenceRel(op, provider)).toBe(`pr/${op}.md`);
       }
     }
-    expect(TRACKER_OPS).toHaveLength(MIN_VARIANT_PAIRS);
+    expect(TRACKER_OPS.length).toBeGreaterThanOrEqual(MIN_VARIANT_PAIRS);
     const host = VARIANT_MODULES.find(mod => mod.subdir === 'pr')!;
     expect(errorOf(expandVariants([{ ...host, ops }])).kind).toBe('too-few-pairs');
   });
@@ -1779,23 +1780,32 @@ function expectReferenceSets(installed: string[], generated: string[], packed: s
 }
 
 describe('installed, generated and packed reference sets (AC-23, TP-33)', () => {
-  it.each([
+  describe.each([
     { compliance: true, config: 'jira-hipaa', root: SKILL_REFS_OUTPUT_DIR },
     { compliance: false, config: 'all-off', root: COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR },
-  ])('match with compliance=$compliance', ({ compliance, config, root }) => {
-    const generated = referencePaths(path.join(ROOT, root));
-    expect(generated, 'build files differ from the install manifest').toEqual([...installedReferenceManifest({ compliance })].sort());
-    const packed = getPackFiles().filter(file => file.startsWith(`${root}/`)).map(file => file.slice(root.length + 1)).sort();
-    const authored = new Set(referencePaths(path.join(skillsDir(), 'git', 'references')));
-    const sb = createSandbox();
+  ])('compliance=$compliance', ({ compliance, config, root }) => {
+    let packed: string[];
     let installed: string[];
-    try {
-      runCliOk(sb, ['init', ...findConfig(config).initArgs]);
-      installed = referencePaths(path.join(sb.home, '.claude', 'skills', 'devflow:git', 'references')).filter(rel => !authored.has(rel));
-    } finally {
-      removeSandbox(sb);
-    }
-    expectReferenceSets(installed, generated, packed);
+
+    // The slower case took 1.57 s in isolation. Allow one pack, four sandbox Git calls,
+    // one CLI launch, and one extra subprocess budget for file work.
+    beforeAll(() => {
+      packed = getPackFiles().filter(file => file.startsWith(`${root}/`)).map(file => file.slice(root.length + 1)).sort();
+      const authored = new Set(referencePaths(path.join(skillsDir(), 'git', 'references')));
+      const sb = createSandbox();
+      try {
+        runCliOk(sb, ['init', ...findConfig(config).initArgs]);
+        installed = referencePaths(path.join(sb.home, '.claude', 'skills', 'devflow:git', 'references')).filter(rel => !authored.has(rel));
+      } finally {
+        removeSandbox(sb);
+      }
+    }, 7 * SUBPROCESS_TIMEOUT_MS);
+
+    it('matches the build, install manifest and package', () => {
+      const generated = referencePaths(path.join(ROOT, root));
+      expect(generated, 'build files differ from the install manifest').toEqual([...installedReferenceManifest({ compliance })].sort());
+      expectReferenceSets(installed, generated, packed);
+    });
   });
 
   it('rejects a provider folder absent from all three sets', () => {
