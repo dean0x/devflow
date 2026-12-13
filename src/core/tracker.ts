@@ -578,11 +578,9 @@ export async function readBoundedHead(filePath: string, limit: number): Promise<
  * counter.
  *
  * The documented re-arm path (OD-14 / D-F): `devflow init` AND
- * `devflow tracker --set/--status` all re-arm, so a user whose tracker server
- * was broken for five sessions is not stuck at the cap forever. Every provider's
- * counter, not only the machine's: a repository's committed project.json can
- * select a provider the machine never did, and its counter is the one a user in
- * that repository is capped on.
+ * `devflow tracker --set/--status` re-arm. The upgrade that only renames the
+ * agent keeps the counters until the next init. Reset all providers together:
+ * a repository can select a provider that differs from the machine default.
  *
  * Idempotent when a counter is absent; never throws. `fs.rm` with
  * `force` treats an absent file — and an absent parent directory — as success.
@@ -661,7 +659,7 @@ export type TrackerConventionsMigration =
  * and a present one is never overwritten: that file holds conventions a user may
  * have corrected by hand, and it is the provider's own.
  *
- * D-TRACKER-MIGRATE-WINDOW: the probe and the rename are two calls, so a Tracker
+ * D-TRACKER-MIGRATE-WINDOW: the probe and the rename are two calls, so a Setup
  * agent that writes the same provider's file between them is replaced by the
  * legacy one. Accepted: the window is one syscall wide, only `devflow init` opens
  * it, and both files hold that provider's conventions. link-then-unlink would

@@ -938,11 +938,11 @@ export interface ReapplyOptions {
   agentSourceDirs?: AgentSourceDirs;
   /** Optional warning callback. */
   onWarning?: (message: string) => void;
+  /** Init applies Setup separately, after its owner installs it. */
+  includeAgent?: (name: string) => boolean;
 }
 
 export interface LockedReapplyOptions extends ReapplyOptions {
-  /** Limit the reapply to one installed agent. */
-  agentName?: string;
   /** Provider view and catalog from the caller's locked read, if available. */
   view?: ProviderView;
   catalog?: ExternalModelCatalog;
@@ -1040,7 +1040,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
 
   // A link at the folder sends every write below it into another place, so the folder is proven first.
   const folderLinks = newLinkReport();
-  if (await refuseUnrealFolder(folderLinks, opts.installDir)) {
+  if (await refuseUnrealFolder(folderLinks, path.dirname(opts.installDir)) || await refuseUnrealFolder(folderLinks, opts.installDir)) {
     warnLinkReport(folderLinks, warn);
     return { ...emptyReapply(warnings), refusedFolders: folderLinks.refusedFolders };
   }
@@ -1056,9 +1056,8 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
   const shippedDefaults = opts.shippedDefaults ?? await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
 
   // A full reapply also includes configured agents that are not in the registry.
-  const allNamesList = opts.agentName === undefined
-    ? [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping))])]
-    : [opts.agentName];
+  const names = [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping))])];
+  const allNamesList = opts.includeAgent === undefined ? names : names.filter(opts.includeAgent);
 
   type AgentOutcome = { localWarnings: string[] } & (
     | { bucket: 'updated'; replacedLinks: string[]; modelChanged: boolean }

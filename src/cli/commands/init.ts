@@ -240,7 +240,11 @@ export async function reapplyAgentMappingForInit(opts: {
   const hasMappingEntries = preCheckMapping.ok && hasAgentMappingEntries(preCheckMapping.value);
   if (!hasMappingEntries && !proxyEnabled) return newLinkReport();
 
-  const reapply = { proxyEnabled, installDir: path.join(claudeDir, 'agents', 'devflow'), devflowDir };
+  // Let Setup check the user's agent name before the model pass can replace its file.
+  const reapply = {
+    proxyEnabled, installDir: path.join(claudeDir, 'agents', 'devflow'), devflowDir,
+    includeAgent: (name: string) => name !== SETUP_AGENT_NAME,
+  };
   const result = handle === undefined ? await reapplyAgentMapping(reapply) : await reapplyAgentMappingLocked(handle, reapply);
   return reportInitAgentReapply(result, verbose);
 }
@@ -571,6 +575,8 @@ export async function persistManifestThenConvergeTracker(opts: {
   claudeDir: string;
   manifestData: ManifestData;
   io: TrackerLifecycleIO;
+  /** An agent rename alone leaves the provider attempt counts intact. */
+  preserveAttempts?: boolean;
 }): Promise<ManifestTrackerOutcome> {
   const { devflowDir, claudeDir, manifestData, io } = opts;
   const provider = manifestData.features.tracker.provider;
@@ -612,13 +618,13 @@ export async function persistManifestThenConvergeTracker(opts: {
   const [rearm, sentinel] = await Promise.all([
     // [DR-22] The documented re-arm path: devflow init resets the attempt counters
     // so a previously-capped inference gets another five tries.
-    io.rearmInference(devflowDir),
+    opts.preserveAttempts ? undefined : io.rearmInference(devflowDir),
     // [DR-10] Converge the sentinel onto the persisted machine provider: its name
     // for jira/linear, removed for github. The SessionStart hook reads it with a
     // builtin, which is what keeps the machine provider free of forks.
     io.applySentinel(devflowDir, provider),
   ]);
-  if (!rearm.ok) messages.push({ level: 'warn', text: rearm.error });
+  if (rearm && !rearm.ok) messages.push({ level: 'warn', text: rearm.error });
   if (!sentinel.ok) messages.push({ level: 'warn', text: sentinel.error });
 
   return {
@@ -2800,16 +2806,22 @@ export const initCommand = new Command('init')
       // persistManifestThenConvergeTracker owns the ordering invariant: the
       // tracker file-lifecycle owners in src/core/tracker.ts converge only against
       // a provider the manifest actually persisted (D-TRACKER-CONVERGE).
+      // A full install records the old agent in the pre-clean. A partial install records it in the sweep.
+      const renamedSetup = installReport.backups.retiredRemoved.includes(path.join(claudeDir, 'agents', 'devflow', 'tracker.md')) ||
+        installReport.sweptOrphans.some(item => item.kind === 'agent' && item.name === 'tracker');
       const trackerLifecycle = await persistManifestThenConvergeTracker({
         devflowDir,
         claudeDir,
         manifestData,
+        preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
+          existingManifest?.features.tracker.provider === trackerProvider,
         io: buildTrackerLifecycleIO(),
       });
       const setupMappingLinks = trackerLifecycle.manifestWritten
         // Setup can be new or carry stale defaults, even if the saved mapping is empty.
         ? reportInitAgentReapply(await reapplyAgentMappingLocked(handle, {
-          agentName: SETUP_AGENT_NAME,
+          includeAgent: name => name === SETUP_AGENT_NAME,
+          linkPolicy: 'skip',
           installDir: path.join(claudeDir, 'agents', 'devflow'),
           devflowDir,
           proxyEnabled,

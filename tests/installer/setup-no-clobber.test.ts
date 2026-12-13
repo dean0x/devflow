@@ -31,7 +31,7 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
-async function install(): Promise<string[]> {
+async function install(isPartialInstall = false): Promise<string[]> {
   const warnings: string[] = [];
   const warn = (message: string) => { warnings.push(message); };
   await installViaFileCopy({
@@ -41,7 +41,7 @@ async function install(): Promise<string[]> {
     plugins,
     effectivePlugins: plugins,
     switches: ALL_SWITCHES_ON,
-    isPartialInstall: false,
+    isPartialInstall,
     spinner: { start() {}, stop() {}, message() {} },
     backups: await testBackups(home, { claudeDir, devflowDir }),
     warn,
@@ -93,6 +93,20 @@ describe('install with a user-owned Setup agent', () => {
 
     await expect(fs.lstat(shipped)).rejects.toHaveProperty('code', 'ENOENT');
     expect(await fs.readFile(outside, 'utf-8')).toBe('Keep this file.\n');
+  });
+
+  it.each([false, true])('leaves a linked agents folder alone on install (partial: %s)', async partial => {
+    const outside = path.join(home, 'outside');
+    const target = path.join(outside, 'devflow');
+    await fs.mkdir(target, { recursive: true });
+    await fs.writeFile(path.join(target, 'tracker.md'), 'User content.\n');
+    await fs.mkdir(claudeDir);
+    await fs.symlink(outside, path.join(claudeDir, 'agents'));
+
+    await install(partial);
+
+    expect(await fs.readdir(target)).toEqual(['tracker.md']);
+    expect(await fs.readFile(path.join(target, 'tracker.md'), 'utf-8')).toBe('User content.\n');
   });
 
   it('does not remove a copy through a linked agents folder', async () => {

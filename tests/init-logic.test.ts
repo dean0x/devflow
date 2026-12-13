@@ -121,8 +121,9 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
 
   afterEach(async () => fs.rm(home, { recursive: true, force: true }));
 
-  async function initSetup(model: string, effort: string, cli = requireBuiltCli()): Promise<string> {
-    const result = spawnSync(process.execPath, [cli, 'init', '--recommended', '--plugin', 'implement',
+  async function initSetup(model: string, effort: string, cli = requireBuiltCli(), partial = true): Promise<string> {
+    const selection = partial ? ['--plugin', 'implement'] : [];
+    const result = spawnSync(process.execPath, [cli, 'init', '--recommended', ...selection,
       '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
     ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
     expect(result.error).toBeUndefined();
@@ -132,6 +133,34 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
     expect(readFrontmatterEffort(content)).toEqual({ ok: true, value: effort });
     return content;
   }
+
+  it.each([false, true])('keeps tracker state on rename and re-arms on the next init (partial: %s)', async partial => {
+    const prior = makeManifest({ version: '3.25.0' });
+    await writeManifest(devflowDir, { ...prior, features: { ...prior.features, tracker: { provider: 'jira' } } });
+    const oldAgent = path.join(installedAgentDir, 'tracker.md');
+    await fs.writeFile(oldAgent, '---\nname: Tracker\nmodel: sonnet\n---\n');
+    await fs.mkdir(path.join(devflowDir, 'tracker'), { recursive: true });
+    const files = {
+      'tracker/jira.md': '---\nprovider: jira\n---\nJira conventions\n',
+      'tracker/linear.md': '---\nprovider: linear\n---\nLinear conventions\n',
+      'tracker.md': 'Legacy user notes.\n',
+      '.tracker.jira.attempts': '2\n',
+      '.tracker.linear.attempts': '3\n',
+      '.tracker.processing': 'claim\n',
+      '.tracker.enabled': 'jira\n',
+    };
+    for (const [name, content] of Object.entries(files)) await fs.writeFile(path.join(devflowDir, name), content);
+
+    expect(await initSetup('sonnet', '', requireBuiltCli(), partial)).toMatch(/^name: Setup$/m);
+    await expect(fs.lstat(oldAgent)).rejects.toHaveProperty('code', 'ENOENT');
+    await expect(fs.lstat(path.join(devflowDir, 'install-backups'))).rejects.toHaveProperty('code', 'ENOENT');
+    for (const [name, content] of Object.entries(files)) {
+      expect(await fs.readFile(path.join(devflowDir, name), 'utf8'), name).toBe(content);
+    }
+
+    await initSetup('sonnet', '');
+    await expect(fs.lstat(path.join(devflowDir, '.tracker.jira.attempts'))).rejects.toHaveProperty('code', 'ENOENT');
+  });
 
   it('applies the old tracker override on the first init after upgrade and on re-init', async () => {
     const override = { model: 'opus', effort: 'high' };

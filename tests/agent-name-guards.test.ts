@@ -201,8 +201,8 @@ const RETIRED_AGENT_FORM_B: readonly RetiredForm[] = [
   },
   {
     name: 'Tracker agent',
-    patterns: [/\bTracker agents?\b/i],
-    bad: ['the Tracker agent learns conventions'],
+    patterns: [/\bTracker agents?\b/i, /\bTracker-agents?\b/, /\bTracker run\b/],
+    bad: ['the Tracker agent learns conventions', 'Tracker-agent install', 'a Tracker run'],
   },
   {
     name: 'Tracker agent identity',

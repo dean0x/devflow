@@ -235,6 +235,29 @@ const FOLDER_ROWS: readonly FolderRow[] = [
 ];
 
 describe('a converge refuses a Devflow folder that is a link', () => {
+  it('leaves a linked Setup file to its owner before the name check', async () => {
+    const file = path.join(installedAgents(), 'setup.md');
+    await linkFile(file, AGENT_WITH_TOOLS('Setup'));
+    await saveAgentMapping(devflowDir, { version: 1, agents: { setup: { model: 'opus' } } });
+
+    const report = await reapplyAgentMappingForInit({ proxyEnabled: false, claudeDir, devflowDir, verbose: false });
+
+    expect(report.replacedLinks).toEqual([]);
+    expect(await fs.readlink(file)).toBe(outside);
+    expect(await fs.readFile(outside, 'utf-8')).toBe(AGENT_WITH_TOOLS('Setup'));
+  });
+
+  it.each([promptConverge, reapply, restamp, trackerConverge])('refuses a linked agents parent: %s', async run => {
+    const root = path.dirname(installedAgents());
+    await linkFolder(root, { 'devflow/setup.md': AGENT_WITH_TOOLS('Setup'), 'devflow/code.md': CODE_AGENT });
+    const before = await snapshot(outside);
+
+    const report = await run();
+
+    expect(report.refusedFolders).toContain(root);
+    expect(await snapshot(outside)).toEqual(before);
+  });
+
   it.each(FOLDER_ROWS)('$name: writes nothing through the link and says so', async row => {
     const folder = row.folder();
     await linkFolder(folder, row.seed);
