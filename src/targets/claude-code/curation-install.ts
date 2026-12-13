@@ -329,6 +329,7 @@ async function readRoster(
 }
 
 async function readIfPresent(file: string): Promise<Buffer | 'absent' | 'unreadable'> {
+  /** The carry path parses untrusted `provider:` lines from these files. */
   const bytes = await readFileBytes(file, MAX_AGENT_FILE_BYTES);
   return bytes === 'absent' || Buffer.isBuffer(bytes) ? bytes : 'unreadable';
 }

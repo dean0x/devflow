@@ -157,6 +157,7 @@ export async function convergeTrackerArtifacts(
     return finish(false, 'unchanged');
   }
 
+  /** The carry path parses untrusted `provider:` lines from this file. */
   const bytes = await readFileBytes(source, MAX_AGENT_FILE_BYTES);
   if (!Buffer.isBuffer(bytes)) {
     warn(`tracker: cannot read the Setup agent source (${source}) — ${bytes}`);

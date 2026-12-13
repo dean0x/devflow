@@ -834,6 +834,7 @@ async function readDirDefaults(dir: string): Promise<Record<string, RawShippedDe
       const agentName = mdEntryName(file);
       if (agentName === null) return null;
       try {
+        /** Bound the read before the parser checks untrusted `provider:` lines. */
         const bytes = await readFileBytes(path.join(dir, file), MAX_AGENT_FILE_BYTES);
         if (typeof bytes === 'string') return null;
         const content = bytes.toString('utf8');
