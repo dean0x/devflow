@@ -605,12 +605,14 @@ npx devflow-kit proxy --enable --port <n>
 | Option | Description |
 |--------|-------------|
 | `--enable` | Turn routing on. Devflow starts or adopts a supported relay and checks its identity. No Codex sign-in is necessary. If Code Mode is on, first run `devflow flags --disable code-mode`. |
-| `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model choices and provider modes. It tries to stop the relay if it can confirm its identity. |
+| `--disable` | Turn routing off. Devflow restores shipped models and keeps saved model choices and provider modes. It tries to stop only a relay that it can verify as its own. |
 | `--status` | Show the feature state, port, live listener check, `ANTHROPIC_BASE_URL` state, and log path. Show mode, provision, authorization, and cached sign-in state for each provider. Count only authorized external mappings and fallback rows. Devflow warns about the proxy or `disable-nonessential-traffic` only while Code Mode is on. |
 | `--refresh-state` | Request a fresh provider sign-in check while routing is on. Use this option on its own. A supported check can update the config, agent files, and cached status. |
 | `--provider <id>` | Show the mode and cached sign-in state for `codex`, `kimi`, `gemini`, or `cursor`. |
 | `--provider <id> --on\|--off\|--auto` | Save on or off mode, or clear the override for auto mode. Choose only one mode. If routing is off, the change takes effect when you enable the proxy. |
 | `--port <n>` | Set the relay port for `--enable`. Without this option, Devflow uses the saved port or defaults to 4141. |
+
+After a late handover, a relay can still answer on the port even if Devflow did not start it. `--disable` and `--status` report that fact, the port, and the PID if available. They leave the relay up.
 
 In `auto` mode, sign in and turn on the proxy. Devflow adds missing provider blocks after a check confirms sign-in. The `--on` mode also requires sign-in for new use. Devflow suggests `--on` only when the provider mode is `off`.
 

@@ -44,7 +44,7 @@ The entry checks the live relay against the installed version before it checks t
 
 A notice reports a provider activation, a saved model that becomes active, or a return to the default model when you turn a provider off. A sign-in change alone leaves the installed route in place. The entry claims the notice under the update lock in `~/.devflow/.proxy-notice-seen/`. Only one session shows each notice. The hook sends it as `systemMessage`, not as agent context.
 
-If the live relay supports handover, a version change can start the background check before a sign-in check is due. The entry does not wait for handover. It gives one restart notice if the relay needs a manual restart. The hook gives its own minimum-version notice only if it cannot verify the entry. See [Restart after an upgrade](proxy.md#restart-after-an-upgrade) for the manual steps.
+If the live relay supports handover, a version change can start the background check before a sign-in check is due. The entry does not wait for handover. It gives one restart notice if the relay needs a manual restart. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the entry. See [Restart after an upgrade](proxy.md#restart-after-an-upgrade) for the manual steps.
 
 A cold start requires a supported relay. If the selected binary fails its version check, the hook checks the relay from Devflow's own package. If neither passes, the hook reports that the relay did not start.
 

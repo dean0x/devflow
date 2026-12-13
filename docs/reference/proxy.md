@@ -66,7 +66,9 @@ If relay start, the health check, or the settings update fails, Devflow sets `pr
 
 If Devflow did not start the relay directly, the relay can stay up after a health check or settings update fails. Check the port from the failed attempt before you retry. If a rollback step fails, `--enable` reports the cause and still tries the other steps.
 
-Devflow sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT` in `settings.json` on enable. It refuses a foreign gateway URL. On disable, Devflow removes its hooks even if `proxy.json` does not exist. It removes managed environment values only if `proxy.json` exists. It deletes the URL only if it points to the local relay on the managed port. Devflow restores shipped agent models and keeps saved model assignments. It tries to stop the relay only if it can confirm its identity.
+Devflow sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT` in `settings.json` on enable. It refuses a foreign gateway URL. On disable, Devflow removes its hooks even if `proxy.json` does not exist. It removes managed environment values only if `proxy.json` exists. It deletes the URL only if it points to the local relay on the managed port. Devflow restores shipped agent models and keeps saved model assignments. It tries to stop only a relay that it can verify as its own.
+
+After a late handover, a relay can answer on the port with a PID that differs from the saved PID. In this case, `--disable` and `--status` show the port and, if available, the PID. They say that Devflow did not start the relay and leave it up.
 
 `devflow init` runs preflight but does not start the relay or run doctor. If preflight fails, init turns routing off and continues. If preflight succeeds and routing is on, the [ensure-proxy hook](hooks.md#external-model-routing-ensure-proxy) starts the relay at session start if needed. Enable and init no longer need a Codex sign-in.
 
@@ -159,7 +161,7 @@ The HUD shows a `Providers:` segment for providers that the snapshot marks as ac
 
 If the live relay supports handover, the background refresh hands the port to the new version. Open requests can finish on the old relay. Devflow sends no stop signal.
 
-A relay at 0.14 needs one manual restart after the upgrade. If Devflow cannot start or verify a handover, session start or the picker gives one restart notice. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
+A relay at 0.14 needs one manual restart after the upgrade. If Devflow cannot start or verify a handover, session start or the picker gives one restart notice. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
 
 1. Run `devflow proxy --disable`.
 2. Run `devflow proxy --enable`.
@@ -168,7 +170,8 @@ After a move of Node.js, run `devflow proxy --enable` or `devflow init` once to 
 
 ### Model catalog cache
 
-Catalog commands run from Devflow's private cache folder, `~/.devflow/cache/models`. Before a catalog cache read, Devflow checks that folder and its parent. If either check fails, Devflow does not use the cache.
+Catalog commands run from Devflow's private cache folder, `~/.devflow/cache/models`. Before a catalog cache read, Devflow checks that folder and its parent. It refuses symbolic links, other file types, and folders that another user owns.
+For a folder you own that is not a link, Devflow corrects a wider mode to `0700` and checks the folder again. If a check fails, Devflow skips the cache. If discovery finds the error, it writes one line to the proxy log.
 
 ## Code Mode
 
