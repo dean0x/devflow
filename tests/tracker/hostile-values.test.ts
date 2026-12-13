@@ -73,17 +73,26 @@ function readGeneratedReference(relPath: string): string {
 // The settings gate (AC-19)
 // ---------------------------------------------------------------------------
 
+const SETTINGS_STOP_CLAUSE = 'stop: no tracker call or write';
+const MISMATCH_STOP_CLAUSE = 'and no tracker call or write. Stop';
+
 function collectSettingsStopDefects(contract: string): string[] {
   const stops = [
-    ['Anything else', 'tracker settings unreadable', 'run devflow init'],
-    ['`TRACKER_WARN=invalid`', 'unknown tracker provider', 'correct the tracker provider'],
+    ['Anything else', 'tracker settings unreadable', 'run devflow init', SETTINGS_STOP_CLAUSE],
+    ['`TRACKER_WARN=invalid`', 'unknown tracker provider', 'correct the tracker provider', SETTINGS_STOP_CLAUSE],
+    [
+      '`TRACKER_WARN=mismatch`',
+      'tracker configuration mismatch (repository override)',
+      'correct or drop the personal `config.json` `tracker` key',
+      MISMATCH_STOP_CLAUSE,
+    ],
   ] as const;
   const lines = contract.split('\n');
   const defects: string[] = [];
-  for (const [trigger, reason, fix] of stops) {
+  for (const [trigger, reason, fix, stopClause] of stops) {
     const line = lines.find(text => text.replaceAll('**', '').includes(`${trigger} ⇒`));
     if (!line?.includes(`TRACEABILITY: DEGRADED (${reason})`) || !line.includes(fix) ||
-        !line.includes('stop: no tracker call or write')) defects.push(reason);
+        !line.includes(stopClause)) defects.push(reason);
   }
   if (/TRACKER=github TRACKER_SOURCE=default|`TRACKER` stands/i.test(contract)) {
     defects.push('settings failure retains a provider');
@@ -94,18 +103,19 @@ function collectSettingsStopDefects(contract: string): string[] {
 describe('tracker settings fail closed before provider selection', () => {
   const contract = readGeneratedReference('tracker/_contract.md');
 
-  it('refuses unreadable or rejected output and an invalid warning, with a fix and no tracker call', () => {
+  it('refuses unreadable settings and both warnings, with a remedy and no tracker call or write', () => {
     expect(collectSettingsStopDefects(contract)).toEqual([]);
   });
 
   it.each([
-    ['tracker settings unreadable', 'use `TRACKER=github TRACKER_SOURCE=default`'],
-    ['unknown tracker provider', '`TRACKER` stands'],
-  ])('detects a fall-back or bypass after %s', (reason, bypass) => {
-    const stop = contract.split('\n').find(line => line.includes(`DEGRADED (${reason})`));
-    expect(stop).toContain('stop: no tracker call or write');
-    expect(collectSettingsStopDefects(contract.replace(stop ?? '', stop?.replace('stop: no tracker call or write', bypass) ?? '')))
-      .toEqual([reason, 'settings failure retains a provider']);
+    ['tracker settings unreadable', SETTINGS_STOP_CLAUSE, 'use `TRACKER=github TRACKER_SOURCE=default`'],
+    ['unknown tracker provider', SETTINGS_STOP_CLAUSE, '`TRACKER` stands'],
+    ['tracker configuration mismatch (repository override)', MISMATCH_STOP_CLAUSE, '`TRACKER` stands'],
+  ])('detects a fall-back or bypass after %s', (reason, stopClause, bypass) => {
+    const row = contract.split('\n').find(line => line.includes(`DEGRADED (${reason})`));
+    expect(row).toContain(stopClause);
+    const changed = contract.replace(row ?? '', row?.replace(stopClause, bypass) ?? '');
+    expect(collectSettingsStopDefects(changed)).toEqual([reason, 'settings failure retains a provider']);
   });
 });
 
