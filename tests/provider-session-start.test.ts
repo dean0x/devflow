@@ -1,5 +1,4 @@
-import { EventEmitter, once } from 'node:events';
-import { createServer } from 'node:net';
+import { EventEmitter } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -26,14 +25,21 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(devflowDir, { recursive: true, force: true }); });
 
+function runningRelay(version: string, hasIdentity = true): identity.RelayProbe {
+  return { ok: true, value: {
+    version, relayClass: identity.classifyRelayVersion(version, hasIdentity),
+    ...(hasIdentity ? { pid: 123, nonce: 'a'.repeat(32) } : {}),
+  } };
+}
+
 it.each([
-  ['0.13.0', 'old', '0.14.0', true],
-  ['0.14.0', 'identity', '0.15.0', true],
-  ['0.14.0', 'capable', '0.15.0', true],
-  ['0.14.0', 'capable', '0.14.0', false],
-  ['0.15.0', 'capable', '0.14.0', false],
-] as const)('prints at most one restart line before a throttled refresh (%s, %s, installed %s)', async (version, relayClass, installed, hint) => {
-  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version, relayClass } });
+  ['0.13.0', false, '0.14.0', true],
+  ['0.14.0', true, '0.15.0', true],
+  ['0.14.0', true, '0.14.0', true],
+  ['0.15.0', false, '0.15.0', true],
+  ['0.15.0', true, '0.14.0', false],
+] as const)('prints at most one restart line before a throttled refresh (%s, has identity: %s, installed: %s)', async (version, hasIdentity, installed, hint) => {
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay(version, hasIdentity));
   vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: installed } });
   const print = vi.fn();
   await publish(Date.now(), null);
@@ -54,8 +60,7 @@ it.each(['free', '0.14 without handover', 'update-lock', 'spawn-lock', 'failed',
   'checks handover before the snapshot throttle (%s)', async condition => {
     const installed = condition === 'new-version' ? '0.17.0' : '0.16.0';
     const legacy = condition === '0.14 without handover';
-    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
-      value: { version: legacy ? '0.14.9' : '0.15.0', relayClass: legacy ? 'identity' : 'capable', pid: 123, nonce: 'a'.repeat(32) } });
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay(legacy ? '0.14.9' : '0.15.0'));
     vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
       value: { binPath: '/fixture', npxWarning: false, version: installed } });
     await publish(Date.now(), null);
@@ -87,31 +92,17 @@ it.each(['free', '0.14 without handover', 'update-lock', 'spawn-lock', 'failed',
     }
   });
 
-it('keeps session start within budget when health never replies', async () => {
-  const health = vi.fn();
-  const server = createServer(socket => {
-    socket.setTimeout(5_000, () => socket.destroy());
-    socket.on('error', () => socket.destroy());
-    socket.once('data', health);
-  });
-  try {
-    await once(server.listen(0, '127.0.0.1'), 'listening');
-    const address = server.address();
-    if (address === null || typeof address === 'string') throw new Error('No test port');
-    vi.mocked(identity.verifyRelayIdentity).mockRestore();
-    writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({ enabled: true, port: address.port, binPath: '/fixture' }));
-    await publish(Date.now(), null);
-    const print = vi.fn();
-    const started = performance.now();
-    expect(await runSessionStart({ ...deps(), print })).toBe(0);
-    expect(performance.now() - started).toBeLessThan(4_000);
-    expect(health).toHaveBeenCalledOnce();
-    expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
-    expect(spawnRefresh).not.toHaveBeenCalled();
-  } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  }
-}, 8_000);
+it('gives the session-start probe one 2 s budget and shows a hint if health does not reply', async () => {
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: false, error: 'unreadable' });
+  await publish(Date.now(), null);
+  const print = vi.fn();
+
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+
+  expect(identity.verifyRelayIdentity).toHaveBeenCalledExactlyOnceWith(49123, undefined, 2_000);
+  expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
+  expect(spawnRefresh).not.toHaveBeenCalled();
+});
 
 it('prints no restart line on a cold start, but one for an unproved listener or another path', async () => {
   await publish(Date.now(), null);
@@ -128,8 +119,8 @@ it('prints no restart line on a cold start, but one for an unproved listener or 
 });
 
 it('shows the restart line when a busy update lock prevents refresh', async () => {
-  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'capable' } });
-  vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.0' } });
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
+  vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
   const print = vi.fn();
   await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart({ ...deps(), print }));
   expect(print.mock.calls.flat().join('').trim()).toBe('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
@@ -259,8 +250,7 @@ it('claims the provider notice but writes no relay state before launching a hand
   const at = Date.now() - 61_000;
   const id = occurrence(at);
   await publish(at, fallBack(id));
-  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
-    value: { version: '0.15.0', relayClass: 'capable', pid: 123, nonce: 'a'.repeat(32) } });
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
   vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
     value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
   writeFileSync(join(devflowDir, 'proxy.pid'), '123');

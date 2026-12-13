@@ -432,6 +432,15 @@ describe('agents TUI saves and provider view', () => {
     providers: [{ id: 'kimi', state, active: true, expiresAt, renewable: false }],
   }), { mode: 0o600 });
 
+  const relayFields = { pid: 123, nonce: 'a'.repeat(32) };
+
+  function runningRelay(version: string, hasIdentity = true): relayIdentity.RelayProbe {
+    return { ok: true, value: {
+      version, relayClass: relayIdentity.classifyRelayVersion(version, hasIdentity),
+      ...(hasIdentity ? relayFields : {}),
+    } };
+  }
+
   async function runTui(
     edit: (state: AgentsViewState) => Promise<terminal.TuiResult>,
     discover: () => Promise<ExternalModelCatalog> = async () => catalog,
@@ -461,8 +470,7 @@ describe('agents TUI saves and provider view', () => {
     await fs.writeFile(proxyFile(), '{"enabled":true,"port":49123}\n');
     await fs.writeFile(routingFile(), routing);
     await writeMapping('sonnet', 'opus');
-    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: true,
-      value: { version: '0.14.0', relayClass: 'capable', nonce: 'a'.repeat(32), pid: 1 } });
+    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
   });
 
   it.each([false, true])('keeps concurrent edits and skips a conflicting row (conflict: %s)', async conflict => {
@@ -518,7 +526,7 @@ describe('agents TUI saves and provider view', () => {
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
     proof.mockImplementation(async () => {
       if (proof.mock.calls.length === (stage === 'open' ? 1 : 2)) now.mockReturnValue(expires);
-      return { ok: true, value: { version: '0.14.0', relayClass: 'capable', nonce: 'a'.repeat(32), pid: 1 } };
+      return runningRelay('0.15.0');
     });
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     const offered = vi.fn();
@@ -538,7 +546,7 @@ describe('agents TUI saves and provider view', () => {
     const lockStates: string[] = [];
     proof.mockImplementation(async () => {
       lockStates.push(proxyLock.peekProxyUpdateLock(devflowDir()));
-      return { ok: true, value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } };
+      return runningRelay('0.14.0');
     });
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     await runTui(async state => {
@@ -567,7 +575,7 @@ describe('agents TUI saves and provider view', () => {
       { id: 'cursor', state: 'unknown', expiresAt: null, renewable: false },
     ] })), 0);
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
-    proof.mockResolvedValue({ ok: true, value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+    proof.mockResolvedValue(runningRelay('0.15.0'));
     const runtime = vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
       value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
     const claudeDir = path.join(os.homedir(), '.claude');
@@ -581,7 +589,7 @@ describe('agents TUI saves and provider view', () => {
     const lockStates: string[] = [];
     proof.mockImplementation(async () => {
       lockStates.push(proxyLock.peekProxyUpdateLock(devflowDir()));
-      return { ok: true, value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } };
+      return runningRelay('0.15.0');
     });
     const result = await runTui(async state => ({ action: 'save', state }));
 
@@ -592,8 +600,7 @@ describe('agents TUI saves and provider view', () => {
 
   it('does not propose a new fallback target on save with an identity-only listener', async () => {
     await signIn('signed_in');
-    vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true,
-      value: { version: '0.14.0', relayClass: 'identity', pid: 1, nonce: 'a'.repeat(32) } });
+    vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
     const source = 'devflow-sonnet-4-5-8893995c';
     const retired = { primary: 'anthropic', claudeModel: 'claude-sonnet-4-5', fallbacks: [{ target: 'codex:sol' }], enabled: false };
     const base = JSON.stringify({ providers: { kimi: {} }, modelRedirects: { [source]: retired } });
@@ -714,15 +721,16 @@ describe('agents TUI saves and provider view', () => {
   const restartLine = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 
   it.each([
-    ['0.13.0', 'old', '0.14.0', true],
-    ['0.14.0', 'identity', '0.15.0', true],
-    ['0.14.0', 'capable', '0.15.0', true],
-    ['0.14.0', 'capable', '0.14.0', false],
-    ['0.15.0', 'capable', '0.14.0', false],
-  ] as const)('uses one proof for picker skew (%s, %s, installed %s)', async (version, relayClass, installed, hint) => {
+    ['0.13.0', false, '0.14.0', true],
+    ['0.14.0', true, '0.15.0', true],
+    ['0.14.0', true, '0.14.0', true],
+    ['0.15.0', false, '0.15.0', true],
+    ['0.15.0', true, '0.14.0', false],
+  ] as const)('uses one proof for picker skew (%s, has identity: %s, installed: %s)', async (version, hasIdentity, installed, hint) => {
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
-    proof.mockResolvedValue({ ok: true, value: { version, relayClass } });
+    proof.mockResolvedValue(runningRelay(version, hasIdentity));
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: installed } });
+    await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath: '/fixture' }));
     const seen = vi.fn();
     await runTui(async state => {
       seen(state.providerHint.filter(line => line.includes('Restart external model routing')));
@@ -735,9 +743,7 @@ describe('agents TUI saves and provider view', () => {
   it.each(['0.14 without handover', 'busy update lock', 'no reservation access', 'free'] as const)(
     'shows one picker restart line only if handover cannot start (%s)', async condition => {
       const legacy = condition === '0.14 without handover';
-      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: {
-        version: legacy ? '0.14.9' : '0.15.0', relayClass: legacy ? 'identity' : 'capable', pid: 123, nonce: 'a'.repeat(32),
-      } });
+      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay(legacy ? '0.14.9' : '0.15.0'));
       vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
         value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
       await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath: '/fixture' }));
@@ -768,9 +774,9 @@ describe('agents TUI saves and provider view', () => {
       await fs.rm(record, { force: true });
       await fs.rm(pidFile, { force: true });
     });
-    const old = { version: '0.15.0', pid: 123, nonce: 'a'.repeat(32) };
+    const old = { version: '0.15.0', ...relayFields };
     const target = { version: '0.16.0', binPath: '/fixture', configPath: routingFile(), port: 49123 };
-    const identify = vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({ ok: true, value: { ...old, relayClass: 'capable' } });
+    const identify = vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay(old.version));
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { ...target, npxWarning: false } });
     await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, ...target }));
     await fs.writeFile(pidFile, String(old.pid), { mode: 0o600 });
@@ -823,7 +829,7 @@ describe('agents TUI saves and provider view', () => {
     vi.mocked(relayIdentity.verifyRelayIdentity).mockImplementation(async () => {
       events.push('probe');
       finishDiscovery(catalog);
-      return { ok: true, value: { version: '0.14.0', relayClass: 'capable' } };
+      return runningRelay('0.15.0');
     });
     await runTui(async state => {
       events.push('picker');
