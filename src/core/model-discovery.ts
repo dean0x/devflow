@@ -22,9 +22,9 @@ import * as path from 'node:path';
 import { spawn as cpSpawn } from 'node:child_process';
 import { MODEL_NAME_RE } from './agent-frontmatter.js';
 import { readOwnFileSync } from './read-own-file.js';
-import { checkPrivateFolder, ensurePrivateFolder } from './private-folder.js';
+import { MISSING_FOLDER, preparePrivateFolder } from './private-folder.js';
 import { CLAUDE_MODEL_ALIASES } from './external-models.js';
-import { writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
+import { modelCacheDir, writeCache, parseRawEnvelope, MAX_TTL_MS } from './cache.js';
 import { resolveProxyBin, RUNTIME_VERSION_RE } from './proxy-state.js';
 import { openProxyLog, scrubChildEnv } from './proxy-log.js';
 import {
@@ -408,8 +408,23 @@ function parseDiscoveryFileContent(
 
 type CacheEntry = NonNullable<ReturnType<typeof parseDiscoveryFileContent>>;
 
-function checkModelCacheFolder(cacheDir: string): boolean {
-  return checkPrivateFolder(path.dirname(cacheDir)) && checkPrivateFolder(cacheDir);
+type CacheFolderError = { folder: 'cache' | 'models'; reason: string };
+
+function prepareModelCacheFolder(cacheDir: string, create = false): Result<undefined, CacheFolderError> {
+  const parent = path.dirname(cacheDir);
+  if (path.resolve(cacheDir) !== cacheDir || parent === path.parse(parent).root) {
+    return Err({ folder: 'models', reason: 'its path is not a normalized model cache path' });
+  }
+  const options = { create, repair: true };
+  const cache = preparePrivateFolder(parent, options);
+  if (!cache.ok) return Err({ folder: 'cache', reason: cache.error });
+  const models = preparePrivateFolder(cacheDir, options);
+  return models.ok ? Ok(undefined) : Err({ folder: 'models', reason: models.error });
+}
+
+async function reportCacheFolderError(logPath: string, { folder, reason }: CacheFolderError): Promise<{ known: false }> {
+  await appendDiscoveryLog(logPath, `[model-discovery] Cannot use ${folder} folder: ${reason}.`);
+  return { known: false };
 }
 
 function readDiscoveryEntry(cacheDir: string, filename: string): CacheEntry | null {
@@ -449,9 +464,13 @@ function isFresh(entry: CacheEntry): boolean {
 }
 
 /** Keep at most three cache entries per catalog. */
-async function pruneOldEntries(cacheDir: string, prefix: string): Promise<void> {
+async function pruneOldEntries(cacheDir: string, prefix: string, logPath: string): Promise<void> {
   try {
-    if (!checkModelCacheFolder(cacheDir)) return;
+    const folders = prepareModelCacheFolder(cacheDir);
+    if (!folders.ok) {
+      await reportCacheFolderError(logPath, folders.error);
+      return;
+    }
     const candidates: { filename: string; timestamp: number }[] = [];
     for (const filename of cacheEntries(cacheDir, prefix)) {
       if (filename.includes('.json.tmp.')) {
@@ -506,6 +525,9 @@ export async function appendDiscoveryLog(logPath: string, msg: string): Promise<
 // Real spawn implementation
 // ---------------------------------------------------------------------------
 
+type SpawnAndCollect = NonNullable<ModelDiscoveryDeps['spawnAndCollect']>;
+type SpawnOutcome = Awaited<ReturnType<SpawnAndCollect>> | { folderError: CacheFolderError };
+
 /**
  * Build the production spawnAndCollect function for a given log path.
  *
@@ -516,11 +538,9 @@ export async function appendDiscoveryLog(logPath: string, msg: string): Promise<
  * The child's stderr goes to proxy.log via logFd so failure reasons are
  * visible without bloating the log with normal-operation output.
  *
- * Never throws — all OS-level failures resolve to exitCode: -1.
+ * A rejected cache folder returns its cause without a spawn.
  */
-function buildRealSpawnAndCollect(
-  logPath: string,
-): NonNullable<ModelDiscoveryDeps['spawnAndCollect']> {
+function buildRealSpawnAndCollect(logPath: string): (...args: Parameters<SpawnAndCollect>) => Promise<SpawnOutcome> {
   return async (opts) => {
     let logHandle: Awaited<ReturnType<typeof openProxyLog>> | null = null;
     try {
@@ -530,7 +550,8 @@ function buildRealSpawnAndCollect(
     }
 
     try {
-      if (!checkModelCacheFolder(opts.cwd)) return { exitCode: -1, stdout: '', timedOut: false };
+      const folders = prepareModelCacheFolder(opts.cwd);
+      if (!folders.ok) return { folderError: folders.error };
       return await new Promise<{ exitCode: number; stdout: string; timedOut: boolean }>(
         (resolve) => {
           const proc = cpSpawn(
@@ -614,26 +635,29 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
     if (!bin.ok) return { known: false };
     const { binPath, version } = bin.value;
     if (deps?.requiredVersion !== undefined && version !== deps.requiredVersion) return { known: false };
+    const folders = prepareModelCacheFolder(cacheDir, true);
+    if (!folders.ok) return reportCacheFolderError(logPath, folders.error);
     const key = cacheKey(spec, version);
-    const current = key !== undefined && checkModelCacheFolder(cacheDir) ? readDiscoveryEntry(cacheDir, `${key}.json`) : null;
+    const current = key !== undefined ? readDiscoveryEntry(cacheDir, `${key}.json`) : null;
     if (current !== null && isFresh(current)) {
       const parsed = spec.parse(current.data);
       if (parsed.ok) return { known: true, ...parsed.value, source: 'cache' };
     }
 
-    if (!ensurePrivateFolder(path.dirname(cacheDir)) || !ensurePrivateFolder(cacheDir)) return { known: false };
     // D-EFR-6: The registry must not include user config. Keep the explicit config path unset.
     const env = { ...scrubChildEnv(), NO_COLOR: '1', XDG_CONFIG_HOME: cacheDir };
     const spawn = deps?.spawnAndCollect ?? buildRealSpawnAndCollect(logPath);
     const result = await spawn({ execPath: process.execPath, binPath, argv: spec.argv, env, cwd: cacheDir })
       .catch(() => ({ exitCode: -1, stdout: '', timedOut: false }));
-    if (!checkModelCacheFolder(cacheDir)) return { known: false };
+    if ('folderError' in result) return reportCacheFolderError(logPath, result.folderError);
+    const afterSpawn = prepareModelCacheFolder(cacheDir);
+    if (!afterSpawn.ok) return reportCacheFolderError(logPath, afterSpawn.error);
     if (result.exitCode === 0 && !result.timedOut && result.stdout.length > 0) {
       const parsed = spec.parse(result.stdout);
       if (parsed.ok) {
         if (key !== undefined) {
           await writeCache(cacheDir, key, result.stdout, CACHE_TTL_MS);
-          await pruneOldEntries(cacheDir, spec.prefix);
+          await pruneOldEntries(cacheDir, spec.prefix, logPath);
         }
         return { known: true, ...parsed.value, source: 'live' };
       }
@@ -643,7 +667,8 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
       await appendDiscoveryLog(logPath, `[model-discovery] ${reason}`);
     }
 
-    if (!checkModelCacheFolder(cacheDir)) return { known: false };
+    const beforeFallback = prepareModelCacheFolder(cacheDir);
+    if (!beforeFallback.ok) return reportCacheFolderError(logPath, beforeFallback.error);
     const stale = spec.allowOtherVersions && deps?.requiredVersion === undefined ? newestEntry(cacheDir, spec) : current;
     if (stale !== null) {
       const parsed = spec.parse(stale.data);
@@ -661,9 +686,16 @@ function cacheKey<T>(spec: DiscoverySpec<T>, version: string | undefined): strin
 
 function cachedModels<T>(spec: DiscoverySpec<T>, cacheDir: string, version?: string): ModelCatalog<T> {
   try {
-    if (!checkModelCacheFolder(cacheDir)) return { known: false };
     const key = cacheKey(spec, version);
     if (key === undefined && version !== undefined) return { known: false };
+    const folders = prepareModelCacheFolder(cacheDir);
+    if (!folders.ok) {
+      const devflowDir = path.dirname(path.dirname(cacheDir));
+      if (folders.error.reason !== MISSING_FOLDER && path.isAbsolute(devflowDir) && modelCacheDir(devflowDir) === cacheDir) {
+        void reportCacheFolderError(path.join(devflowDir, 'logs', 'proxy.log'), folders.error);
+      }
+      return { known: false };
+    }
     const entry = newestEntry(cacheDir, spec, key);
     if (entry !== null) {
       const parsed = spec.parse(entry.data);

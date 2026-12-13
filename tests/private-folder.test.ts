@@ -2,7 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, syml
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { checkPrivateFolder, ensurePrivateFolder } from '../src/core/private-folder.js';
+import { ensurePrivateFolder, preparePrivateFolder } from '../src/core/private-folder.js';
 
 let root: string;
 let folder: string;
@@ -20,13 +20,13 @@ afterEach(() => {
 it('checks an existing private folder without a change', () => {
   mkdirSync(folder, { mode: 0o700 });
   const before = lstatSync(folder);
-  expect(checkPrivateFolder(folder)).toBe(true);
+  expect(preparePrivateFolder(folder).ok).toBe(true);
   expect(ensurePrivateFolder(folder)).toBe(true);
   expect(lstatSync(folder).ino).toBe(before.ino);
 });
 
 it('does not create a missing folder on a check', () => {
-  expect(checkPrivateFolder(folder)).toBe(false);
+  expect(preparePrivateFolder(folder).ok).toBe(false);
   expect(readdirSync(root)).toEqual([]);
 });
 
@@ -38,7 +38,7 @@ it('creates a missing folder with mode 0700 on ensure', () => {
 it.each([0o750, 0o707, 0o1700])('refuses mode %i without a change', mode => {
   mkdirSync(folder, { mode: 0o700 });
   chmodSync(folder, mode);
-  expect(checkPrivateFolder(folder)).toBe(false);
+  expect(preparePrivateFolder(folder).ok).toBe(false);
   expect(ensurePrivateFolder(folder)).toBe(false);
   expect(lstatSync(folder).mode & 0o7777).toBe(mode);
 });
@@ -46,7 +46,7 @@ it.each([0o750, 0o707, 0o1700])('refuses mode %i without a change', mode => {
 it('refuses a folder with a different owner', () => {
   mkdirSync(folder, { mode: 0o700 });
   vi.spyOn(process, 'getuid').mockReturnValue(lstatSync(folder).uid + 1);
-  expect(checkPrivateFolder(folder)).toBe(false);
+  expect(preparePrivateFolder(folder).ok).toBe(false);
   expect(ensurePrivateFolder(folder)).toBe(false);
 });
 
@@ -54,12 +54,12 @@ it('refuses a link even when its target is private', () => {
   const target = join(root, 'target');
   mkdirSync(target, { mode: 0o700 });
   symlinkSync(target, folder, 'dir');
-  expect(checkPrivateFolder(folder)).toBe(false);
+  expect(preparePrivateFolder(folder).ok).toBe(false);
   expect(ensurePrivateFolder(folder)).toBe(false);
 });
 
 it('refuses a file with mode 0700', () => {
   writeFileSync(folder, '', { mode: 0o700 });
-  expect(checkPrivateFolder(folder)).toBe(false);
+  expect(preparePrivateFolder(folder).ok).toBe(false);
   expect(ensurePrivateFolder(folder)).toBe(false);
 });
