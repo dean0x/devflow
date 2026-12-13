@@ -604,9 +604,9 @@ describe('completeness: every registered agent has a row', () => {
   });
 });
 
-describe('Git and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW, D-TRACKER-SERVER-ALLOWLIST)', () => {
+describe('Track and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW, D-TRACKER-SERVER-ALLOWLIST)', () => {
   it('both are allowlist agents, and the shipped list names no tool server and no wildcard', () => {
-    for (const name of ['git', 'setup']) {
+    for (const name of ['track', 'setup']) {
       const tools = agent(name).fm.tools;
       expect(tools, `${name}.md must hold a tools: allowlist`).not.toBeNull();
       expect(agent(name).fm.disallowedTools, `${name}.md must not also deny`).toBeNull();
@@ -615,11 +615,11 @@ describe('Git and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW
   });
 
   it('both grant ToolSearch, which loads a connected server\'s deferred tool schemas', () => {
-    for (const name of ['git', 'setup']) expect(agent(name).fm.tools, name).toContain('ToolSearch');
+    for (const name of ['track', 'setup']) expect(agent(name).fm.tools, name).toContain('ToolSearch');
   });
 
   it('neither holds Grep or Glob, which Claude Code never offers to an agent that has Bash', () => {
-    for (const name of ['git', 'setup']) {
+    for (const name of ['track', 'setup']) {
       expect(agent(name).fm.tools, name).toContain('Bash');
       expect(agent(name).fm.tools, name).not.toContain('Grep');
       expect(agent(name).fm.tools, name).not.toContain('Glob');

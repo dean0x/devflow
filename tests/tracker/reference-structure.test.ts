@@ -46,6 +46,7 @@ import * as path from 'path';
 import { compiledSkillRefsDir } from '../../src/core/assets.js';
 import {
   GIT_OPERATIONS,
+  TRACK_OPERATIONS,
   TRACKER_GITHUB_OPS,
   VARIANT_MODULES,
   generatedReferenceManifest,
@@ -66,10 +67,10 @@ describe('tracker contract routing (AC-18)', () => {
   it('loads the off-GitHub part and MCP contract once, only for a resolved non-GitHub tracker', () => {
     const rel = 'tracker/_contract_offgithub.md';
     expect(generatedReferenceManifest()).toContain(rel);
-    const agent = readFileSync(path.join(ROOT, 'dist', 'agents', 'git.md'), 'utf-8');
-    const names = agent.split('\n').filter(line => line.includes(`references/${rel}`));
+    const agent = readFileSync(path.join(ROOT, 'dist', 'agents', 'track.md'), 'utf-8');
+    const names = agent.split('\n').filter(line => line.includes(`$d/${rel}`));
     expect(names).toHaveLength(1);
-    expect(names[0]).toMatch(/For a resolved non-`github` provider, read `references\/tracker\/_contract_offgithub\.md` and `references\/tracker\/_mcp\.md` once each/);
+    expect(names[0]).toMatch(/For a resolved non-`github` provider, Read `\$d\/tracker\/_contract_offgithub\.md` and `\$d\/tracker\/_mcp\.md` once each/);
     expect(names[0]).toMatch(/Follow (?:its|their) stop rules before/);
     expect(readGeneratedReferences().filter(entry => entry.content.includes(rel))).toEqual([]);
   });
@@ -114,7 +115,7 @@ function readGeneratedReferences(dir: string = compiledSkillRefsDir()): Generate
  * displaced anchor, or steps ahead of the contract, silently changes what every D10, D11 and
  * numeric-bound guard that reads the file sees.
  */
-const PER_OP_REFERENCES: readonly { readonly op: string; readonly relPath: string }[] = GIT_OPERATIONS.flatMap(op =>
+const PER_OP_REFERENCES: readonly { readonly op: string; readonly relPath: string }[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS].flatMap(op =>
   (TRACKER_GITHUB_OPS as readonly string[]).includes(op)
     ? VARIANT_MODULES
         .filter(mod => mod.subdir.startsWith('tracker/'))
@@ -372,7 +373,7 @@ describe('every operation reference opens with its contract, then its steps (AC-
   });
 
   it('the contract block comes first in every operation reference, under every provider', () => {
-    expect(perOp.length, 'the scan ranges over nothing').toBeGreaterThanOrEqual(GIT_OPERATIONS.length);
+    expect(perOp.length, 'the scan ranges over nothing').toBeGreaterThanOrEqual(GIT_OPERATIONS.length + TRACK_OPERATIONS.length);
     expect(
       collectContractFirstDefects(perOp),
       'an operation reference puts steps ahead of (or in the middle of) its contract. The contract is ' +

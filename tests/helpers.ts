@@ -7,7 +7,7 @@ import { DEFAULT_TRACKER_PROVIDER } from '../src/core/tracker.js'
 import { getAllAgentNames } from '../src/core/plugins.js'
 import { agentSourceDirs, compiledSkillRefsDir } from '../src/core/assets.js'
 import { MAX_REFERENCE_SWEEP_DEPTH } from '../src/core/reference-sweep.js'
-import { GIT_OPERATIONS, PR_HOST_DESTINATION_ROOT, WORKFLOW_FOLDERS, operationReferenceRel, type WorkflowFolder } from '../src/core/mds-variants.js'
+import { GIT_OPERATIONS, TRACK_OPERATIONS, PR_HOST_DESTINATION_ROOT, WORKFLOW_FOLDERS, operationReferenceRel, type WorkflowFolder } from '../src/core/mds-variants.js'
 import { retiredPathSet } from '../src/core/retired-shipped-names.js'
 import { createBackupSession, createPathSet, type BackupSession } from '../src/targets/claude-code/install-backup.js'
 import {
@@ -1198,9 +1198,9 @@ export function isPrHostEntryPath(entryPath: string, op?: string): boolean {
 // the union, with all three providers).
 
 /**
- * The corpus of every Git operation's single reference for one provider.
+ * The corpus of every Git and Track operation's single reference for one provider.
  *
- * One entry per operation in `GIT_OPERATIONS`, in roster order. Each entry's section
+ * One entry per operation, in Git and Track roster order. Each entry's section
  * for its own operation is found by `extractOpSectionFromCorpus(..., { mode: 'sole' })`
  * without a conflict, because no two entries share an operation anchor.
  *
@@ -1212,7 +1212,7 @@ export function isPrHostEntryPath(entryPath: string, op?: string): boolean {
  */
 export function gitOperationReferenceCorpus(provider = 'github', root = ROOT): CorpusEntry[] {
   const refsDir = compiledSkillRefsDir(root)
-  return GIT_OPERATIONS.map(op => {
+  return [...GIT_OPERATIONS, ...TRACK_OPERATIONS].map(op => {
     const rel = operationReferenceRel(op, provider)
     if (rel === null) throw new Error(`gitOperationReferenceCorpus: no reference path for "${op}"`)
     const abs = path.join(refsDir, ...rel.split('/'))
@@ -1259,7 +1259,7 @@ export function ensurePrReadyReference(provider = 'github', root = ROOT): string
  * line, inside the preamble) and the known-bad probes that seed a second line.
  */
 export function collectTrackerNamingLines(content: string): string[] {
-  return content.split('\n').filter(line => line.includes('references/tracker/'))
+  return content.split('\n').filter(line => /(?:references|\$d)\/tracker\//.test(line))
 }
 
 /** One compiled artifact, labelled by its path under the build root. */

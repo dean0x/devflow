@@ -33,7 +33,7 @@ import {
   installedReferenceManifest,
   TRACKER_GITHUB_OPS,
   GIT_CROSS_CUTTING_DOCS,
-  GIT_OPERATIONS,
+  GIT_OPERATIONS, TRACK_OPERATIONS,
   PR_HOST_DESTINATION_ROOT,
   CODE_HOST_OPS,
   PR_HOST_OPS,
@@ -2322,7 +2322,7 @@ describe('git agent — static content guards', () => {
     // removed and no coverage is lost; every remaining posting op still names the scrub. Old value 8;
     // accepted by the maintainer 2026-11-05.
     const sinkCorpus = cachedSinkCorpus();
-    const opNames: readonly string[] = GIT_OPERATIONS;
+    const opNames: readonly string[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS];
 
     const postingOps: string[] = [];
     const postingOpsWithoutD11: string[] = [];
@@ -2350,7 +2350,7 @@ describe('git agent — static content guards', () => {
     // Sink corpus = git.md ∪ dist/skills/git/references/*.md (ENOENT-tolerant on dist).
     // Mode 'union' — same rationale as forward guard [DR-18].
     const sinkCorpus = cachedSinkCorpus();
-    const opNames: readonly string[] = GIT_OPERATIONS;
+    const opNames: readonly string[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS];
     expect(
       opNames.length,
       `reverse guard is vacuous: found ${opNames.length} ops (expected > 0)`,
@@ -2379,7 +2379,7 @@ describe('git agent — static content guards', () => {
       'ensure-traceable-issue',
     ];
     const narrowed = sinkCorpusWithoutPrHost();
-    const opNames: readonly string[] = GIT_OPERATIONS;
+    const opNames: readonly string[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS];
     const postingOps = opNames.filter(op =>
       isPostingSection(extractOpSectionOrEmpty(narrowed, op)),
     );
@@ -2923,7 +2923,7 @@ describe('git agent — static content guards', () => {
   // AC-0.10 mechanisation record (P0-S11): "every op Output block rendering a remote-sourced field"
   // is split into two independent assertions — one per containment class (Principle 8):
   //
-  //   (a) <untrusted-issue-body>: setup-task, fetch-issue, fetch-issues-batch wrap issue bodies.
+  //   (a) <untrusted-issue-body>: prepare-task-issue, fetch-issue, fetch-issues-batch wrap issue bodies.
   //       Non-vacuity proof: on main, <untrusted-issue-body> appears ZERO times → floor 3 fails.
   //       The prior combined predicate (<untrusted-issue-body> OR <external-thread>) scored 3 on
   //       main from the pre-existing <external-thread> ops, making the issue-body detection vacuous.
@@ -2968,8 +2968,8 @@ describe('git agent — static content guards', () => {
     // Predicate: <untrusted-issue-body> ONLY.
     // Named set: ensures an unrelated op cannot satisfy the floor by accident.
     // Non-vacuity: on main's git.md, 0 ops have <untrusted-issue-body> → the floor-3 assertion below FAILS.
-    const EXPECTED_ISSUE_BODY_OPS = ['setup-task', 'prepare-task-issue', 'fetch-issue', 'fetch-issues-batch'];
-    const opsWithUntrustedIssueBody = opNames.filter(
+    const EXPECTED_ISSUE_BODY_OPS = ['prepare-task-issue', 'fetch-issue', 'fetch-issues-batch'];
+    const opsWithUntrustedIssueBody = TRACK_OPERATIONS.filter(
       op => opSection(op).includes('<untrusted-issue-body>'),
     );
     for (const expectedOp of EXPECTED_ISSUE_BODY_OPS) {
@@ -3222,7 +3222,7 @@ describe('git agent — static content guards', () => {
     };
     const deleteStep4b = (entryContent: string): string => {
       const step4bStart = entryContent.indexOf('\n4b. ');
-      const step5Start = entryContent.indexOf('\n5. Return setup summary', step4bStart);
+      const step5Start = entryContent.indexOf('\n5. ', step4bStart);
       if (step4bStart === -1 || step5Start === -1) {
         throw new Error('probe: could not locate 4b./5. boundaries in the shared setup-task reference for mutation');
       }
@@ -3274,22 +3274,14 @@ export const GIT_OPERATION_ROSTER: readonly string[] = [
   'ensure-pr-ready',
   'validate-branch',
   'setup-task',
-  'prepare-task-issue',
-  'fetch-issue',
-  'fetch-issues-batch',
   'post-review-summary',
-  'manage-debt',
   'check-ci-status',
   'create-release',
-  'gather-release-evidence',
   'learn-conventions',
   'fetch-review-threads',
   'resolve-review-threads',
   'post-resolution-summary',
   'check-merge-readiness',
-  'backlink-shipped-issues',
-  'associate-release',
-  'ensure-traceable-issue',
   'update-pr-evidence',
 ];
 
@@ -3331,8 +3323,8 @@ describe('git agent: the operation roster is unchanged (registry Guard 6)', () =
   });
 
   it('the roster check is non-vacuous, and the collector sees a seeded change', () => {
-    // Moves from 19 to 20: setup-task delegates issue facts to prepare-task-issue.
-    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(20);
+    // 20 to 12: Track owns all eight tracker operations.
+    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(12);
     const seeded = '## Operations\n\n| Operation | Purpose |\n|---|---|\n| `setup-task` | a |\n| `renamed-op` | b |\n\n## Output\n\n| `later-op` | c |\n';
     expect(collectOperationNames(seeded)).toEqual(['setup-task', 'renamed-op']);
   });
@@ -3379,14 +3371,24 @@ describe('git agent: the compliance-off build carries no posting operation (AC-1
   if (offText === null) throw new Error('dist/compliance-off/agents/git.md is absent: run `npm run build:mds`');
   const off = offText;
 
-  it('names no posting operation anywhere, while the compliance-on agent names each of the seven', () => {
+  it('names no posting operation off and names every posting operation on', () => {
+    const track = resolveAgentSource('track').content;
+    const trackOff = resolveVariantOffSource('compliance-off', 'agents', 'track');
+    expect(trackOff).not.toBeNull();
+    const gitPosting = POSTING_OPERATIONS.filter(op => GIT_OPERATION_ROSTER.includes(op));
+    const trackPosting = POSTING_OPERATIONS.filter(op => TRACK_OPERATIONS.some(trackOp => op === trackOp));
+    expect([...gitPosting, ...trackPosting].sort()).toEqual([...POSTING_OPERATIONS].sort());
+    expect(collectPostingOpNames(on)).toEqual(gitPosting);
+    expect(collectPostingOpNames(track)).toEqual(trackPosting);
     expect(collectPostingOpNames(off)).toEqual([]);
-    expect([...collectPostingOpNames(on)].sort(), 'the on agent must name all seven, or the scan proves nothing').toEqual([...POSTING_OPERATIONS].sort());
+    expect(collectPostingOpNames(trackOff ?? '')).toEqual([]);
   });
 
   it('routes every other operation, in the registered order', () => {
-    const kept = GIT_OPERATION_ROSTER.filter(op => !POSTING_OPERATIONS.includes(op));
-    expect(kept.length, 'the kept roster is empty').toBe(GIT_OPERATION_ROSTER.length - POSTING_OPERATIONS.length);
+    const gitPosting = new Set(POSTING_OPERATIONS.filter(op => GIT_OPERATION_ROSTER.includes(op)));
+    expect(gitPosting.size).toBeGreaterThan(0);
+    const kept = GIT_OPERATION_ROSTER.filter(op => !gitPosting.has(op));
+    expect(kept.length, 'the kept roster is empty').toBe(GIT_OPERATION_ROSTER.length - gitPosting.size);
     expect(collectOperationNames(off)).toEqual(kept);
   });
 
@@ -3484,7 +3486,6 @@ const COMPLIANCE_OFF_ABSENT_LITERALS: ReadonlyArray<{ readonly op: string; reado
     literals: ['PR_TEST_PLAN_BLOCK', 'PR_EXCEPTIONS', '`check block`', '## Evidence Exceptions', 'Reviewer Focus Areas'],
   },
   { op: 'create-release', literals: ['TRACEABILITY_EXCEPTIONS', 'SHIPPED_SECTION', 'SHIPPED_GRAMMAR', 'shipped-check'] },
-  { op: 'setup-task', literals: ['PLAN_ARTIFACT_PATH'] },
   { op: 'prepare-task-issue', literals: ['PLAN_ARTIFACT_PATH'] },
   { op: 'ensure-traceable-issue', literals: ['PLAN_ARTIFACT_PATH', '## Implementation Plan', 'artifact', 'collapsed'] },
 ];
@@ -4115,7 +4116,7 @@ function treesFor(op: string): readonly string[] {
  * partial that writes it once. The line exists only in the contract block, so finding it in a
  * reference's section for the op proves the contract reached that reference.
  */
-const CONTRACT_OBLIGATIONS: readonly MovedObligation[] = GIT_OPERATIONS.map(op => {
+const CONTRACT_OBLIGATIONS: readonly MovedObligation[] = [...GIT_OPERATIONS, ...TRACK_OPERATIONS].map(op => {
   const source = readFileSync(path.join(ROOT, contractSourceFor(op)), 'utf-8');
   const define = `@define ${op.replace(/-/g, '_')}_contract():`;
   const at = source.indexOf(define);
@@ -4187,7 +4188,7 @@ describe('git agent: text moved out of the always-loaded agent still reaches its
     expect(
       CONTRACT_OBLIGATIONS.map(o => o.op).sort(),
       'every Git operation must be covered by a contract obligation',
-    ).toEqual([...GIT_OPERATIONS].sort());
+    ).toEqual([...GIT_OPERATIONS, ...TRACK_OPERATIONS].sort());
     expect(missing, 'an operation\'s contract is missing from a reference it loads').toEqual([]);
     expect(
       CONTRACT_OBLIGATIONS.filter(({ literal }) => GIT_AGENT_SOURCE.content.includes(literal)).map(o => o.op),
