@@ -5,7 +5,7 @@ description: "Use when editing src/assets/agents/setup.md, session-start-context
 category: architecture
 directories: [src/assets/agents/setup.md, src/assets/scripts/hooks/session-start-context, src/targets/claude-code/tracker-install.ts, tests/tracker-agent.test.ts, tests/shell-hooks-tracker.test.ts, tests/seams/tracker-claim-staleness.test.ts, tests/config-disable-guards.test.ts]
 created: 2026-10-10
-updated: 2026-10-11
+updated: 2026-12-13
 ---
 
 # Tracker Feature: inference
@@ -35,6 +35,7 @@ updated: 2026-10-11
 - **KB-INV-9** The `source` gate is a positive `case` over `startup`/`clear`; every other value, absent included, suppresses.
 - **KB-INV-10** The directive's `Devflow directory:` and `Conventions file:` fields are authoritative in the agent; its fallbacks derive byte-for-byte the paths the gate resolves.
 - **KB-INV-11** The Setup directive names no model. Setup uses the model and effort in its installed frontmatter.
+- **KB-INV-12** The name-conflict gate sits before the attempt increment and is bounded and fail-closed: another agent named `Setup`, or a scan that cannot finish, emits nothing and spends no attempt. The agent name stays `Setup` by decision.
 
 ## Overview
 
@@ -93,8 +94,8 @@ Then the POSITIVE allowlist, then **skip when `tracker/$P.md` already exists**, 
 | gate 3: `source` in {`startup`, `clear`} | 1 fork |
 | gate 4: claim-file freshness (only when the global `.tracker.processing` exists) | 0 or 2 forks |
 | gate 5: interpolated path shape (`DIRECTIVE_PATHS_SAFE`) | 0 forks |
-| Setup must have a regular file at `agents/devflow/setup.md`, without links in that path | 0 forks |
-| gate 6: the counter increment must LAND (emission is conditional on the write) | 0 forks |
+| gate 6: Setup must be a regular file at `agents/devflow/setup.md` without links in that path, and no other agent may be named `Setup` | 0 forks |
+| gate 7: the counter increment must LAND (emission is conditional on the write) | 0 forks |
 
 **The allowlist is POSITIVE, never `!= github`:** `case "$TRACKER_PROVIDER" in jira|linear) ;; *) TRACKER_PROVIDER="" ;; esac`. The sentinel is user-writable and the resolver's line is a value the hook did not compose, so a negative test would admit every hostile string that merely is not the word "github" (quotes and newlines included) into a path test and into `additionalContext`. `tests/seams/tracker-key-path.test.ts` reads this arm **out of the hook** (`collectAdmittedProviders`) rather than restating `['jira','linear']`, so widening it is a visible, tested edit. Two provider literals are legal here because `src/assets/scripts/hooks/` is **not** in `provider-scope.test.ts`'s `PROVIDER_SCAN_ROOTS`. The `source` field is a closed domain (`startup` | `resume` | `clear` | `compact`, recorded in `docs/reference/platform-assumptions.md`); the gate is a positive `case`, so a new upstream lifecycle name is silently never inferred for: widen it deliberately, never invert it to a denylist.
 
@@ -102,7 +103,9 @@ Then the POSITIVE allowlist, then **skip when `tracker/$P.md` already exists**, 
 
 **The counter's defensive parse** is worth reading before touching it. It is read with the `read` builtin (no fork, `-n 16`), and `read`'s **exit status is deliberately not consulted**: it returns non-zero at an EOF with no trailing newline *while having assigned* the variable, and treating that as failure would reset a real count. Only the value's shape decides: absent or empty means `0`; non-digit means `0`, self-healed, `dbg`'d and overwritten with a well-formed count on emission so a stray byte can never recur; zero-padded (`08`) means `0` too, because `[ -ge ]` reads it base 10 while `$(( N + 1 ))` reads it octal (and its error escapes the write's own `2>/dev/null`); **7+ digits are treated as AT the cap**, because `[ "$N" -ge 5 ]` on a value past `intmax_t` prints `integer expression expected` and takes the FALSE branch, so the cap would fail **open** (an unbounded copy emitted the directive for a 200-digit counter); a present-but-unreadable file is treated as at the cap (fails closed; the re-arm path owns recovery).
 
-**The hook increments when it EMITS**, before building the section, so a crashed agent still burns an attempt. The agent deletes the counter on a successful write and otherwise never touches it; the hook never deletes it and never creates it on a suppressed path. An increment that cannot persist suppresses the emission (gate 6): a cap that can never engage would respawn an agent at every startup, driven by the one condition (an unwritable `~/.devflow`) that also stops the agent writing.
+**The hook increments when it EMITS**, before building the section, so a crashed agent still burns an attempt. The agent deletes the counter on a successful write and otherwise never touches it; the hook never deletes it and never creates it on a suppressed path. An increment that cannot persist suppresses the emission (gate 7): a cap that can never engage would respawn an agent at every startup, driven by the one condition (an unwritable `~/.devflow`) that also stops the agent writing.
+
+**The name-conflict check (gate 6) runs before the attempt is spent.** The agent keeps the name `Setup` by decision, so a user's own agent of that name would make the spawn ambiguous. `_sc_tracker_setup_conflict` scans `$PROJECT_ROOT/.claude/agents` and the user agents folder (top level plus one subfolder level, devflow's own `setup.md` excluded); `_sc_tracker_setup_frontmatter` reads only the frontmatter `name:` line, builtins only, and an exact `Setup` (quotes allowed) counts as a conflict. Bounds are `TRACKER_AGENT_SCAN_MAX_FILES`, `TRACKER_AGENT_SCAN_MAX_LINES` and `TRACKER_AGENT_SCAN_MAX_LINE_BYTES`; a scan past any bound, or one that cannot read a file, returns "cannot finish". A conflict and an unfinished scan are both fail-closed: no directive, no attempt spent, and one log line written without the `date` fork `dbg` uses (skipped when the log is a symlink or a non-regular file). The match is not a prefix or case-folded one, so a near-name does not trip it. Coverage is in `tests/shell-hooks-tracker.test.ts`.
 
 **The claim gate re-arms but never deletes.** A stale claim means a previous run crashed; re-claiming is the agent's job, and a hook that deleted the file would race a slow-but-live run. An unreadable mtime takes the suppressing branch.
 
