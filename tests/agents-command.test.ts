@@ -100,13 +100,19 @@ describe('validateSetArgs', () => {
     }
   });
 
-  it('accepts unknown model when catalog is unknown (cache miss) — dormancy warning fires at call site', () => {
-    // AC-P9: --set is cache-only (0 spawns). If the cache is cold, catalog is {known:false}
-    // and any model is accepted. The dormancy warning fires at the agents.ts call site.
-    const result = validateSetArgs({ model: 'turbo-3000' });
-    // default catalog is {known:false} — no validation
-    expect(result.ok).toBe(true);
+  it('refuses an external model on a cache miss and gives a fill hint', () => {
+    expect(validateSetArgs({ model: 'turbo-3000' })).toMatchObject({
+      ok: false, error: expect.stringContaining('open `devflow agents`'),
+    });
   });
+
+  it.each([{ known: false } as const, modelCatalog([modelRow('codex', 'sol')])])(
+    'accepts a full Claude ID with catalog %j', catalog => {
+      expect(validateSetArgs({ model: 'claude-opus-5-6' }, catalog)).toMatchObject({
+        ok: true, value: { model: 'claude-opus-5-6' },
+      });
+    },
+  );
 
   it('rejects hostile model string on cache miss (charset validation)', () => {
     // C2-SEC-2: A string containing injection characters (newlines, YAML metacharacters)
@@ -124,21 +130,44 @@ describe('validateSetArgs', () => {
   describe('qualified models', () => {
     const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'cursor-paid', { resolvedId: 'gpt-test' }), modelRow('cursor', 'cursor-free', { bareName: null, modelLine: 'cursor:cursor-free', billing: 'included' })]);
 
-    it('accepts a free Cursor id outside the row catalog', () => {
+    it.each([
+      [{ provider: 'cursor', model: 'cursor-free' }, 'cursor:cursor-free', 'cursor'],
+      [{ model: 'codex:cursor-paid' }, 'cursor-paid', 'codex'],
+      [{ provider: 'claude', model: 'opus' }, 'opus', undefined],
+    ] as const)('normalizes %j to the stored pair', (args, model, provider) => {
+      const result = validateSetArgs(args, catalog);
+      expect(result.ok && [result.value.model, result.value.provider]).toEqual([model, provider]);
+    });
+
+    it.each([
+      [{ provider: 'cursor', effort: 'high' }, '--model'],
+      [{ provider: 'claude', model: 'cursor-free' }, 'Claude model'],
+      [{ provider: 'cursor', model: 'default' }, 'default'],
+      [{ provider: 'cursor', model: 'codex:cursor-paid' }, 'qualifier'],
+      [{ provider: 'together', model: 'anything' }, 'together'],
+      [{ model: 'cursor-free' }, 'claude, codex, kimi, gemini, cursor'],
+    ] as const)('refuses %j with a useful reason', (args, hint) => {
+      expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
+    });
+
+    it('refuses a bare catalog pair from a different relay version', () => {
+      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.16.0' }))
+        .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
+    });
+
+    it('accepts a free Cursor id in the row catalog', () => {
       expect(validateSetArgs({ model: 'cursor:cursor-free' }, catalog)).toMatchObject({ ok: true });
     });
 
-    it('accepts a qualified name outside the pool, independently of the bare alias', () => {
+    it('does not use another provider’s bare alias for a routed input', () => {
       expect(validateSetArgs({ model: 'cursor-paid' }, catalog)).toMatchObject({ ok: true });
-      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({ ok: true });
+      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({ ok: false });
     });
 
-    it('accepts a qualified Cursor name on a cache miss', () => {
-      expect(validateSetArgs({ model: 'cursor:cursor-free' }, { known: false })).toMatchObject({ ok: true });
-    });
-
-    it.each(['codex:gpt-test', 'kimi:kimi-test', 'gemini:gemini-test'])('accepts the routed name %s without changing it', model => {
-      expect(validateSetArgs({ model }, catalog)).toEqual({ ok: true, value: { model, effort: undefined } });
+    it('refuses a qualified Cursor name on a cache miss', () => {
+      expect(validateSetArgs({ model: 'cursor:cursor-free' })).toMatchObject({
+        ok: false, error: expect.stringContaining('open `devflow agents`'),
+      });
     });
 
     it('omits the compatibility flag from help', () => {
@@ -1513,7 +1542,7 @@ describe('validateSetArgs — worker agents (memory)', () => {
   });
 
   it('leaves the ordinary-agent rules alone: an external model is fine for code', () => {
-    expect(validateSetArgs({ model: 'gpt-5' }, { known: false }, 'code').ok).toBe(true);
+    expect(validateSetArgs({ model: 'gpt-5' }, modelCatalog([modelRow('codex', 'gpt-5')]), 'code').ok).toBe(true);
   });
 });
 

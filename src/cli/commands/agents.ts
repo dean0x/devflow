@@ -60,7 +60,7 @@ import {
   type ShippedAgentDefault,
 } from '../../core/agent-models.js';
 import {
-  CLAUDE_MODEL_ALIASES,
+  isClaudeModelName,
   isDormantExternalModel,
 } from '../../core/external-models.js';
 import {
@@ -74,6 +74,7 @@ import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type P
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   isPaidModelName,
+  isRoutingProviderId,
   OLD_RELAY_NOTICE,
   PAID_MODEL_HINT,
   parseQualifiedModel,
@@ -133,28 +134,32 @@ function Err<E>(error: E): Result<never, E> {
 
 export interface SetArgs {
   model?: string;
+  provider?: string;
   effort?: string;
   fallback?: string;
   triggers?: string;
 }
 
-type ParsedSetArgs = Pick<SetArgs, 'model' | 'effort'> & {
+type SetModel = { readonly model?: string; readonly provider?: RoutingProviderId };
+type ParsedSetArgs = SetModel & Pick<SetArgs, 'effort'> & {
   fallback?: readonly string[] | 'default';
   triggers?: readonly FallbackTrigger[] | 'default';
   warnings?: readonly string[];
 };
 
-interface FallbackSetContext {
+interface SetContext {
   readonly entry?: AgentMapping;
+  readonly relayVersion?: string | null;
   readonly shippedModel?: string;
-  readonly claudeCatalog: ClaudeFallbackCatalog;
-  readonly view: ReaderView;
+  readonly claudeCatalog?: ClaudeFallbackCatalog;
+  readonly view?: ReaderView;
 }
 
 /** D-FALLBACK-SAVE: Parse only the edited fields. Keep independent model and effort edits. */
-function parseSetFallback(args: SetArgs, context: FallbackSetContext | undefined, catalog: ExternalModelCatalog): Result<ParsedSetArgs> {
-  const { model, effort, fallback, triggers } = args;
-  const patch: ParsedSetArgs = { model, effort };
+function parseSetFallback(args: SetArgs, selection: SetModel, context: SetContext | undefined, catalog: ExternalModelCatalog): Result<ParsedSetArgs> {
+  const { effort, fallback, triggers } = args;
+  const { model } = selection;
+  const patch: ParsedSetArgs = { ...selection, effort };
   if (fallback === 'default') {
     if (triggers !== undefined) return Err('Do not set --triggers when you clear the fallback.');
     return Ok({ ...patch, fallback });
@@ -188,35 +193,62 @@ function parseSetFallback(args: SetArgs, context: FallbackSetContext | undefined
 const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with an alphanumeric character ' +
   'and contain only alphanumeric, dot, underscore, or hyphen characters (max 64 chars).';
 
-function validateAgentSetModel(model: string, catalog: ExternalModelCatalog): Result<void> {
+const SET_PROVIDERS = ['claude', ...Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)
+  .filter(id => ROUTING_PROVIDERS[id].activation !== 'never')].join(', ');
+const FILL_MODEL_CACHE = 'To fill the model list, run `devflow proxy --enable`, then open `devflow agents`.';
+
+function validateAgentSetModel(selection: SetModel, catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
+  const owner = providerOfEntry(catalog, selection, relayVersion);
+  if (owner.kind === 'claude' || owner.kind === 'agreed') return Ok(selection);
+  return Err(`Cannot verify the model provider. ${FILL_MODEL_CACHE}`);
+}
+
+/** D-MODEL-PROVIDER-PAIR: Resolve the input once. Persist only the catalog's exact line. */
+function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
+  catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
+  if (model === undefined) {
+    return provider === undefined ? Ok({}) : Err('Use --model with --provider.');
+  }
+  if (provider !== undefined && model === 'default') return Err('Do not use --provider with --model default.');
   const qualified = parseQualifiedModel(model);
   if (!qualified.ok) {
-    const error = qualified.error;
-    switch (error.kind) {
-      case 'unknown-provider':
-        return Err('Unknown model provider. Use a bare model id or a supported provider qualifier.');
-      case 'invalid-id':
-        return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
-      case 'unqualified':
-        if (!isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
-        break;
-      default: {
-        const exhaustive: never = error;
-        return exhaustive;
-      }
+    if (qualified.error.kind === 'unknown-provider') {
+      return Err(`Unknown model provider. Valid providers: ${SET_PROVIDERS}.`);
     }
+    if (qualified.error.kind === 'invalid-id') {
+      return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
+    }
+    if (!isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
   }
 
-  if (!qualified.ok && catalog.known) {
-    const valid = ['default', ...CLAUDE_MODEL_ALIASES, ...catalog.selectableNames];
-    if (!valid.includes(model)) return Err(`Unknown model "${model}". Valid: ${valid.join(', ')}`);
+  if (worker) {
+    if (provider !== undefined && provider !== 'claude') return Err('The memory worker only supports the claude provider.');
+    const check = validateWorkerValue('model', model);
+    return check.ok ? Ok({ model }) : check;
   }
-  return Ok(undefined);
+  const claude = !qualified.ok && isClaudeModelName(model) && model !== 'inherit' && model !== 'claude-';
+  if (provider === 'claude' && !claude) return Err('Set a Claude model with --provider claude.');
+  if (model === 'default' || claude && (provider === undefined || provider === 'claude')) return Ok({ model });
+  if (model === 'inherit') return Err('Set a Claude model or an external model from the model list.');
+  if (provider !== undefined && (!isRoutingProviderId(provider) || ROUTING_PROVIDERS[provider].activation === 'never')) {
+    return Err(`Provider ${stripAnsi(provider)} is not available. Valid providers: ${SET_PROVIDERS}.`);
+  }
+  if (qualified.ok && provider !== undefined && provider !== qualified.value.provider) {
+    return Err('Use the same provider in --provider and the model qualifier.');
+  }
+  if (!catalog.known) return Err(FILL_MODEL_CACHE);
+
+  const scope = qualified.ok ? qualified.value.provider : provider;
+  const localName = qualified.ok ? qualified.value.id : model;
+  const row = scope === undefined ? catalog.bareLines.get(model) : catalog.families.get(scope)?.get(localName);
+  if (row === undefined || !row.routable || row.retired) {
+    return Err(`Unknown model "${model}". Valid providers: ${SET_PROVIDERS}. Use --provider to select a provider's model.`);
+  }
+  return validateAgentSetModel({ model: row.modelLine, provider: row.provider }, catalog, relayVersion);
 }
 
 /**
- * Validate --set without discovery. Only check bare agent names against a warm
- * catalog. Accept a valid bare name on a cache miss so users can set it first.
+ * Validate --set without discovery. An external edit requires a cached row.
  *
  * D-WORKER-AGENTS: Check workers against the worker domain, not the catalog.
  * D-SHIPPED-EFFORT: Agent effort `inherit` follows the session. `default`
@@ -226,24 +258,21 @@ export function validateSetArgs(
   args: SetArgs,
   catalog: ExternalModelCatalog = { known: false },
   agentName?: string,
-  fallbackContext?: FallbackSetContext,
+  context?: SetContext,
 ): Result<ParsedSetArgs> {
-  const { model, effort, fallback, triggers } = args;
-  if (model === undefined && effort === undefined && fallback === undefined && triggers === undefined) {
+  const { model, provider, effort, fallback, triggers } = args;
+  if (model === undefined && provider === undefined && effort === undefined && fallback === undefined && triggers === undefined) {
     return Err('Specify at least one of --model, --effort, --fallback or --triggers');
   }
 
   const worker = agentName !== undefined && isWorkerAgent(agentName);
   if (worker && (fallback !== undefined || triggers !== undefined)) return Err('The memory worker does not support fallbacks or triggers.');
-  const parsed = parseSetFallback(args, fallbackContext, catalog);
+  const relayVersion = context?.relayVersion === undefined
+    ? (catalog.known ? catalog.subswitchVersion : null) : context.relayVersion;
+  const selection = normalizeSetModel(args, worker, catalog, relayVersion);
+  if (!selection.ok) return selection;
+  const parsed = parseSetFallback(args, selection.value, context, catalog);
   if (!parsed.ok) return parsed;
-
-  const primaryChecked = parsed.value.warnings !== undefined;
-  if (model !== undefined && !primaryChecked) {
-    if (worker && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
-    const check = worker ? validateWorkerValue('model', model) : validateAgentSetModel(model, catalog);
-    if (!check.ok) return Err(check.error);
-  }
 
   if (effort !== undefined) {
     if (worker) {
@@ -259,25 +288,33 @@ export function validateSetArgs(
     }
   }
 
+  const entry = model === undefined ? context?.entry : selection.value;
+  if (!worker && effort !== undefined && isEffortLevel(effort) && catalog.known && entry?.model !== undefined) {
+    const owner = providerOfEntry(catalog, entry, relayVersion);
+    if (owner.kind === 'agreed' || owner.kind === 'legacy') {
+      const row = catalog.rows.find(row => row.modelLine === entry.model && row.provider === owner.provider);
+      if (row?.routable === true && !row.retired && !row.efforts.includes(effort)) {
+        const warning = `${row.modelLine} does not accept effort ${effort}. The relay uses its default.`;
+        return Ok({ ...parsed.value, warnings: [...parsed.value.warnings ?? [], warning] });
+      }
+    }
+  }
   return parsed;
 }
 
 type ReaderView = Awaited<ReturnType<typeof readProviderView>>;
 
 /** Report the first reason from the shared provider view. */
-function buildSetWarnings(model: string, catalog: ExternalModelCatalog, view: ReaderView): string[] {
-  if (!isDormantExternalModel(model, false)) return [];
+function buildSetWarnings(selection: SetModel, catalog: ExternalModelCatalog, view: ReaderView, relayVersion: string | null): string[] {
+  const owner = providerOfEntry(catalog, selection, relayVersion);
+  if (owner.kind !== 'agreed') return [];
 
   const warnings: string[] = [];
   if (view.phase === 'disabled') {
-    warnings.push(catalog.known
-      ? 'External model saved — inactive until you run devflow proxy --enable'
-      : 'Model saved but not yet verified against the external catalog (cache cold or proxy off). ' +
-        'Run devflow proxy --enable then devflow agents --list to confirm the model is recognised.');
+    warnings.push('External model saved — inactive until you run devflow proxy --enable');
   }
 
-  const provider = providerOfName(catalog, model);
-  if (provider === null) return warnings;
+  const { provider } = owner;
   const row = view.providers[provider];
   if (row.usable || row.mode === 'never') return warnings;
   const { label, activation, signIn } = ROUTING_PROVIDERS[provider];
@@ -324,7 +361,8 @@ export function applySetMapping(
   const existing: AgentMapping = { ...mapping.agents[agentName] };
 
   if (args.model !== undefined) {
-    delete existing.provider;
+    if (args.provider === undefined) delete existing.provider;
+    else existing.provider = args.provider;
     if (args.model === 'default') {
       delete existing.model;
     } else {
@@ -953,11 +991,21 @@ function applyTuiSave(
 // Command
 // ---------------------------------------------------------------------------
 
-interface AgentsOptions extends SetArgs {
+interface AgentsOptions extends Omit<SetArgs, 'provider'> {
   list?: boolean;
   set?: string;
   reset?: boolean;
   yes?: boolean;
+  /** False means the flag occurred more than once. */
+  provider?: string | false;
+}
+
+function checkSetProvider({ provider, set, reset, list }: AgentsOptions): Result<string | undefined> {
+  if (provider === undefined) return Ok(undefined);
+  if (provider === false) return Err('Use --provider only once.');
+  if (!set || reset || list) return Err('Use --provider only with --set.');
+  if (provider !== 'claude' && !isRoutingProviderId(provider)) return Err(`Unknown provider. Valid providers: ${SET_PROVIDERS}.`);
+  return Ok(provider);
 }
 
 export const agentsCommand = new Command('agents')
@@ -969,6 +1017,8 @@ export const agentsCommand = new Command('agents')
   .option('--fallback <models>', 'Set 1 to 3 bare or routed fallback model names, or default to clear (use with --set)')
   .option('--triggers <triggers>', 'Set limit with optional overload and server_error, or default to clear (use with --set)')
   .option('--model <model>', 'Model to assign (use with --set)')
+  .option('--provider <id>', `Select the model provider (use with --set): ${SET_PROVIDERS}`,
+    (value: string, previous: string | false | undefined) => previous === undefined ? value : false)
   .addOption(new Option('--allow-paid').hideHelp())
   .option(
     '--effort <level>',
@@ -978,6 +1028,12 @@ export const agentsCommand = new Command('agents')
   .option('--reset', 'Clear all agent customisations and restore defaults')
   .option('--yes', 'Skip confirmation prompt (use with --reset)')
   .action(async (options: AgentsOptions) => {
+    const setProvider = checkSetProvider(options);
+    if (!setProvider.ok) {
+      p.log.error(setProvider.error);
+      process.exitCode = 1;
+      return;
+    }
     const claudeDir = getClaudeDirectory();
     const devflowDir = getDevFlowDirectory();
     const installDir = path.join(claudeDir, 'agents', 'devflow');
@@ -1041,10 +1097,18 @@ export const agentsCommand = new Command('agents')
           return Err(`Unknown agent "${stripAnsi(agentName)}". Valid: ${[...allKnown].sort().join(', ')}`);
         }
         const entry = mapping.agents[agentName];
-        const fallback = !isWorkerAgent(agentName) && (options.fallback !== undefined && options.fallback !== 'default' || entry?.fallback !== undefined)
+        const worker = isWorkerAgent(agentName);
+        const fallback = !worker && (options.fallback !== undefined && options.fallback !== 'default' || entry?.fallback !== undefined)
           ? await update.getFallbackContext() : undefined;
-        const validation = validateSetArgs(options, catalog, agentName, fallback === undefined ? undefined : {
-          entry, shippedModel: fallback.shippedDefaults[agentName]?.model, claudeCatalog: fallback.claudeCatalog, view,
+        let relayVersion = update.listener?.version ?? null;
+        if (relayVersion === null && catalog.known && !worker
+          && (options.model !== undefined || options.effort !== undefined && entry?.model !== undefined)) {
+          // Without a listener, compare against the installed relay. This reads package metadata only.
+          const runtime = await resolveProxyBin();
+          if (runtime.ok) relayVersion = runtime.value.version ?? null;
+        }
+        const validation = validateSetArgs({ ...options, provider: setProvider.value }, catalog, agentName, {
+          entry, relayVersion, shippedModel: fallback?.shippedDefaults[agentName]?.model, claudeCatalog: fallback?.claudeCatalog, view,
         });
         if (!validation.ok) return validation;
 
@@ -1053,7 +1117,7 @@ export const agentsCommand = new Command('agents')
         const { model, warnings } = validation.value;
         for (const warning of warnings ?? []) p.log.warn(warning);
         if (model !== undefined && !isWorkerAgent(agentName)) {
-          for (const warning of buildSetWarnings(model, catalog, view)) p.log.warn(warning);
+          for (const warning of buildSetWarnings(validation.value, catalog, view, relayVersion)) p.log.warn(warning);
           /** D-BILLING-MARK: Do not use a stale price or block a save. */
           if (catalog.known && catalog.source === 'cache' && isPaidModelName(buildModelChoices(catalog), model)) {
             p.log.info(`This Cursor model can incur charges. The relay refuses it by default. ${PAID_MODEL_HINT}`);
