@@ -1887,6 +1887,12 @@ export interface FileCopyOptions {
   /** Rules to install from selected plugins. Defaults to empty map (no rules). */
   rulesMap?: Map<string, string>;
   isPartialInstall: boolean;
+  /** Init supplies both versions and decides whether they match. An absent check does not widen the copy. */
+  versionCheck?: Readonly<{
+    installedVersion: string | null;
+    runningVersion: string | null;
+    matches: boolean;
+  }>;
   spinner: Spinner;
   /**
    * The machine's SETTLED switches, one per axis — required,
@@ -2816,14 +2822,11 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     );
   recordSweep(report, 'agent', agentSweep);
 
-  // A partial install writes the selected plugins' commands and agents and leaves every
-  // other plugin's files alone, which is only safe while those files still name agents
-  // that exist. After a retired agent was removed they do not, so a partial install
-  // writes the commands and agents of every plugin the manifest records instead. The
-  // widening is conditional because an ordinary add-one run has nothing to repair and
-  // must not rewrite files the user did not ask about. An agent file the pre-pass moved out of the
-  // folder is the same sign: it came from an earlier release, so the commands may still name it.
-  const widenToInstalled = isPartialInstall && (agentSweep.removed.length > 0 || movedFromAgents);
+  // Refresh commands and agents for every installed plugin when an agent was removed or
+  // moved, or the versions do not match. Other plugins' commands can name an agent from an
+  // earlier release. Keep the copy scoped on a same-version run with no agent file changes.
+  const versionsMatch = options.versionCheck?.matches ?? true;
+  const widenToInstalled = isPartialInstall && (agentSweep.removed.length > 0 || movedFromAgents || !versionsMatch);
   const commandAgentPlugins = widenToInstalled ? (options.effectivePlugins ?? plugins) : plugins;
   const commandAgentMap = widenToInstalled ? buildAssetMaps(commandAgentPlugins).agentsMap : agentsMap;
 

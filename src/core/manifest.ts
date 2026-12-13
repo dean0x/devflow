@@ -259,7 +259,12 @@ export function hasRequiredManifestFields(data: Record<string, unknown>): boolea
  */
 export async function readManifest(
   devflowDir: string,
-  opts?: { readonly onWarning?: (message: string) => void; readonly heal?: boolean },
+  opts?: {
+    readonly onWarning?: (message: string) => void;
+    readonly heal?: boolean;
+    /** Partial init must keep the plugin list when it cannot verify the installed version. */
+    readonly allowUnknownVersion?: boolean;
+  },
 ): Promise<ManifestData | null> {
   const manifestPath = path.join(devflowDir, 'manifest.json');
   try {
@@ -272,9 +277,12 @@ export async function readManifest(
     // Runtime gates read an absent memory key as on. Keep that state on re-init.
     // Only this reader supplies the absent key. A stored value must still be a boolean.
     const memoryMissing = !Object.hasOwn(rawFeatures, 'memory');
-    const data: Record<string, unknown> = memoryMissing
+    const record: Record<string, unknown> = memoryMissing
       ? { ...raw, features: { ...rawFeatures, memory: true } }
       : raw;
+    const data = opts?.allowUnknownVersion && (typeof record.version !== 'string' || record.version === '')
+      ? { ...record, version: 'unknown' }
+      : record;
     if (!hasRequiredManifestFields(data)) return null;
     const features = data.features as Record<string, unknown>;
 

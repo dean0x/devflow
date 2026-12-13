@@ -18,7 +18,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { installViaFileCopy, type Spinner } from '../../src/targets/claude-code/installer.js';
+import { installViaFileCopy, type FileCopyOptions, type Spinner } from '../../src/targets/claude-code/installer.js';
 import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { testBackups } from '../helpers.js';
 import {
@@ -67,6 +67,7 @@ async function run(opts: {
   plugins: PluginDefinition[];
   effectivePlugins?: PluginDefinition[];
   isPartialInstall: boolean;
+  versionCheck?: FileCopyOptions['versionCheck'];
 }) {
   const effective = opts.effectivePlugins ?? opts.plugins;
   return installViaFileCopy({
@@ -78,6 +79,7 @@ async function run(opts: {
     skillsMap: buildScopedSkillsMap(effective),
     agentsMap: new Map(),
     isPartialInstall: opts.isPartialInstall,
+    versionCheck: opts.versionCheck,
     spinner: noopSpinner,
     warn: (msg) => { warnings.push(msg); },
     backups: await testBackups(claudeDir, { claudeDir, devflowDir }),
@@ -98,6 +100,33 @@ afterEach(async () => {
 // ---------------------------------------------------------------------------
 // What lands
 // ---------------------------------------------------------------------------
+
+describe('partial command copy', () => {
+  it.each([true, false])('leaves other commands alone only when versions match (%s)', async matches => {
+    const installed = plugin('devflow-self-review');
+    await run({ plugins: [installed], isPartialInstall: false });
+    const target = path.join(claudeDir, 'commands', 'devflow', 'self-review.md');
+    const shipped = await fs.readFile(target, 'utf-8');
+    const stale = `${shipped}\n<!-- prior content -->\n`;
+    await fs.writeFile(target, stale);
+    const selected = plugin('devflow-typescript');
+
+    await run({
+      plugins: [selected],
+      effectivePlugins: [installed, selected],
+      isPartialInstall: true,
+      versionCheck: { installedVersion: matches ? '2.0.0' : '1.0.0', runningVersion: '2.0.0', matches },
+    });
+
+    expect(await fs.readFile(target, 'utf-8')).toBe(matches ? stale : shipped);
+  });
+
+  it('leaves the version comparison in init', async () => {
+    const source = await fs.readFile(new URL('../../src/targets/claude-code/installer.ts', import.meta.url), 'utf-8');
+    expect(source).toContain('export async function installViaFileCopy');
+    expect(source).not.toMatch(/\bfrom\s+['"][^'"]*curation-install\.js['"]/);
+  });
+});
 
 describe('install set: a selection installs its closure and nothing else', () => {
   it('a full install lands exactly skillsOf(selected), prefixed', async () => {

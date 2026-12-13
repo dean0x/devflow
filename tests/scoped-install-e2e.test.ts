@@ -45,8 +45,8 @@ const SUBPROCESS_TIMEOUT_MS = 120_000;
 
 let tmpHome: string;
 
-function run(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [CLI_PATH, ...args], {
+function run(args: string[], cliPath = CLI_PATH): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
     cwd: os.tmpdir(), // non-git dir → no project discovery
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
@@ -64,12 +64,12 @@ function run(args: string[]): { status: number | null; stdout: string; stderr: s
 }
 
 /** `devflow init --recommended`, with every background feature off. */
-function init(extraArgs: string[] = []) {
+function init(extraArgs: string[] = [], cliPath = CLI_PATH) {
   return run([
     'init', '--recommended',
     '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
     ...extraArgs,
-  ]);
+  ], cliPath);
 }
 
 /**
@@ -328,6 +328,44 @@ describe('partial install and selective uninstall', () => {
       expect(after, `${skill} must survive an add-one run`).toContain(skill);
     }
     expect(after).toContain(prefixSkillName('typescript'));
+  }, SUBPROCESS_TIMEOUT_MS * 2);
+
+  it.each([
+    { label: 'the same version', installedVersion: undefined, unreadableRunning: false, refresh: false },
+    { label: 'an older version', installedVersion: '1.0.0', unreadableRunning: false, refresh: true },
+    { label: 'an unreadable installed version', installedVersion: null, unreadableRunning: false, refresh: true },
+    { label: 'an empty running version', installedVersion: undefined, unreadableRunning: true, refresh: true },
+  ])('--plugin refreshes other plugins only if needed: $label', async ({ installedVersion, unreadableRunning, refresh }) => {
+    expect(init(['--plugin=devflow-self-review,devflow-explore']).status).toBe(0);
+    const targets = ['commands/devflow/self-review.md', 'agents/devflow/explore.md']
+      .map(file => path.join(claudeDir(), file));
+    const shipped = await Promise.all(targets.map(file => fs.readFile(file, 'utf-8')));
+    const stale = shipped.map(text => `${text}\n<!-- old plugin content -->\n`);
+    await Promise.all(targets.map((file, index) => fs.writeFile(file, stale[index])));
+    if (installedVersion !== undefined) {
+      const manifestFile = path.join(devflowDir(), 'manifest.json');
+      const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf-8')) as { version: string };
+      await fs.writeFile(manifestFile, JSON.stringify({ ...manifest, version: installedVersion }));
+    }
+
+    let cliPath = CLI_PATH;
+    if (unreadableRunning) {
+      const root = path.dirname(path.dirname(CLI_PATH));
+      const fakeRoot = path.join(tmpHome, 'package');
+      const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf-8')) as { version: string };
+      await fs.cp(path.join(root, 'dist'), path.join(fakeRoot, 'dist'), { recursive: true });
+      await fs.symlink(path.join(root, 'src'), path.join(fakeRoot, 'src'), 'dir');
+      await fs.symlink(path.join(root, 'node_modules'), path.join(fakeRoot, 'node_modules'), 'dir');
+      await fs.writeFile(path.join(fakeRoot, 'package.json'), JSON.stringify({ ...pkg, version: '' }));
+      cliPath = path.join(fakeRoot, 'dist', 'cli.js');
+    }
+    const partial = init(['--plugin=devflow-typescript'], cliPath);
+
+    expect(partial.status, `${partial.stdout}\n${partial.stderr}`).toBe(0);
+    // The switch converge also restores the command. Only the copy step restores Explore.
+    expect(await Promise.all(targets.map(file => fs.readFile(file, 'utf-8')))).toEqual(
+      refresh ? shipped : [shipped[0], stale[1]],
+    );
   }, SUBPROCESS_TIMEOUT_MS * 2);
 
   it('uninstall --plugin removes only what no remaining INSTALLED plugin needs', async () => {

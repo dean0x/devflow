@@ -509,8 +509,8 @@ export interface InitLifecycleMessage {
 export interface TrackerLifecycleIO {
   writeManifest(devflowDir: string, data: ManifestData): Promise<void>;
   /**
-   * The Setup agent file, installed whatever the provider
-   * (D-INSTALL-ALL-PROVIDERS). The generated reference subtree is NOT here —
+   * The Setup agent file. Converge it for every provider unless the user owns
+   * an agent named Setup. The generated reference subtree is NOT here —
    * `installViaFileCopy` already converged it, inside the install, before the
    * manifest was written.
    */
@@ -595,8 +595,7 @@ export async function persistManifestThenConvergeTracker(opts: {
     return { manifestWritten: false, converged: false, agent: 'unchanged', messages };
   }
 
-  // The Setup agent file — installed on every machine (D-INSTALL-ALL-PROVIDERS),
-  // because a repository can select a provider the machine never did.
+  // Converge Setup for every provider unless the user owns an agent named Setup.
   const agentWarnings: string[] = [];
   const artifacts = await io.convergeArtifacts(
     claudeDir,
@@ -1029,15 +1028,8 @@ export const initCommand = new Command('init')
   .option('--advanced', 'Show all configuration prompts')
   .option('--reset', 'Factory reset — restore all defaults, ignoring prior installation state')
   .action((options: InitOptions) => runWithLateBackupReport(async (backupReport) => {
-    // Get package version
-    const packageJsonPath = path.join(getPackageRoot(), 'package.json');
-    let version = '';
-    try {
-      const packageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf-8'));
-      version = packageJson.version;
-    } catch {
-      version = 'unknown';
-    }
+    const runningVersion = await readRunningVersion();
+    const version = runningVersion ?? 'unknown';
 
     const verbose = options.verbose ?? false;
 
@@ -1160,7 +1152,7 @@ export const initCommand = new Command('init')
         }
       }
 
-      const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, await readRunningVersion());
+      const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, runningVersion);
       if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
 
       p.log.success('HUD installed');
@@ -1172,7 +1164,11 @@ export const initCommand = new Command('init')
     // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
     let existingManifest: ManifestData | null = null;
     try {
-      existingManifest = await readManifest(devflowDir, { heal: false, onWarning: (message) => p.log.warn(message) });
+      existingManifest = await readManifest(devflowDir, {
+        heal: false,
+        allowUnknownVersion: !!options.plugin,
+        onWarning: (message) => p.log.warn(message),
+      });
     } catch { /* unreadable manifest — seeded as a fresh install */ }
     // The stored machine gate level, and where it was found. readManifest() reads a manifest it
     // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
@@ -2258,6 +2254,10 @@ export const initCommand = new Command('init')
       design: seed.features.design,
     });
 
+    const installedVersion = existingManifest?.version ?? null;
+    const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&
+      installedVersionMatches(installedVersion, runningVersion);
+
     // Install via file copy
     let installReport: InstallReport;
     const installWarnings: string[] = [];
@@ -2271,6 +2271,7 @@ export const initCommand = new Command('init')
         agentsMap,
         rulesMap,
         isPartialInstall: !!options.plugin,
+        versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
         spinner: s,
         // With compliance off the install refuses before it writes a file when the variant
         // files are not all there.
