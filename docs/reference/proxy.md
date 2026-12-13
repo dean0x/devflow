@@ -17,7 +17,9 @@ Sign in to the provider and turn on the proxy. In `auto` mode, you do not need a
 On enable or refresh, Devflow adds missing blocks for Kimi, Gemini, and Cursor when a supported check confirms sign-in. Codex needs no block.
 Gemini follows this rule too. Check Google's terms for your account before you use Gemini through Devflow.
 
-New provider use needs a fresh, valid sign-in result and a relay at the pinned version or later. This applies to new picker choices, routes in agent files, fallback targets, and provider blocks. The picker and agent routes also need a live relay that Devflow can identify. If no relay runs, a check can add a block only if the saved start path matches the installed relay.
+New provider use needs a fresh, valid sign-in result and a relay at the pinned version or later. If a relay runs, Devflow must verify its identity. If no relay runs, the saved start path must match the installed relay.
+
+The picker can offer a model before Devflow adds its provider block. The save requests a refresh if it needs the block. Only enable or refresh adds a block in auto mode. A refresh checks sign-in again before it adds a block or creates a fallback target.
 
 A signed-out, expired, unknown, unchecked, stale, or invalid result does not permit new use. This rule also applies in `on` mode. The setup hint gives the `--on` command only when the provider mode is `off`.
 
@@ -49,12 +51,16 @@ Each route sends data to its vendor:
 
 ### Cursor models and charges
 
-Use `cursor:<model-id>` for a Cursor CLI model ID. Use `devflow agents --set` to save any valid Cursor ID, including IDs for paid models.
-If a fresh catalog marks the exact Cursor model line as paid-only, `--set` shows a note. Missing billing counts as paid-only.
-The picker uses the family rows that the relay marks as selectable. A saved model can stay on its row.
-The pinned relay lists `composer` and `grok` as selectable Cursor families. It does not list `cursor:opus` as selectable.
-Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, the relay refuses paid-only models.
-To use a paid model, set `allowPaidModels: true` and select a specific version or CLI ID. Devflow keeps your setting.
+Models with `included`, `included-quota`, or `subscription` billing are on by default and have no mark. The picker marks only `paid-only` choices as paid. For Cursor, a missing `billing` value counts as `paid-only`.
+
+`devflow agents --set` shows a note if a fresh catalog marks the exact Cursor model line as paid. Price does not hide a choice or prevent a save. The relay decides whether to accept the request.
+
+Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, the relay refuses paid-only models. To permit them, set `allowPaidModels: true` in that block. Devflow keeps your setting.
+
+### Known limits
+
+- The relay release this Devflow pins (0.15.0) omits `billing` from schema 4. Devflow marks Cursor `composer` and `grok` as paid even though the plan includes them. If the relay supplies `billing`, Devflow uses it with no code change.
+- On 0.15.0, the relay does not mark Cursor `opus`, `sonnet`, `haiku`, `fable`, `astra`, `carbon`, or `neon` as picker choices. Devflow follows those flags, so the picker does not offer Cursor / Opus. That relay release refuses `cursor:opus`. It needs a specific version and `allowPaidModels: true`.
 
 ### State and checks
 
@@ -98,13 +104,28 @@ Restart the relay to apply changes to `port`, `logLevel`, `configVersion`, `acce
 Restart it for any `providers.codex` key other than `aliases`.
 After the relay first starts Cursor, restart the relay to apply changes to other keys in that block.
 
-### Agent model fallback
+### Agent model lines
 
-A saved external pair has a `model` and a `provider`. Devflow writes the same model line and provider to the agent file. Claude models have no provider line.
-A qualified model line, such as `cursor:opus`, must name the same provider as the `provider` value.
-A bare external pair, such as `grok` with `cursor`, needs a fresh catalog for the current relay version.
-If a pair disagrees, Devflow uses the shipped default. If Devflow cannot prove ownership, it leaves the agent file unchanged while the proxy is on.
-In both cases Devflow keeps the saved pair and does not use it to make fallback rules.
+The picker offers family names per provider. If a model has no family, the picker uses its ID. Only rows that the relay marks as selectable and routable appear. To pin a specific version, use a manual alias in the relay config. Devflow keeps a saved alias outside the catalog as-is, without a paid mark, and does not offer it as a choice.
+
+When the proxy is on, the picker reads the current model list and sign-in state and checks the relay at open. This can update the catalog cache, but it does not change saved choices, sign-in state, or routing config.
+
+For a new external choice, the mapping and agent file hold `model: <modelLine>` and `provider: <id>`. Devflow validates the schema 4 `modelLine` and writes it verbatim. A missing or invalid line drops the row. Claude models have no `provider:` line. Claude Code sends the model line as-is and does not use the provider value for the request.
+
+| Choice | Model line | Provider value |
+|---|---|---|
+| Cursor / Grok | `grok` | `cursor` |
+| Claude / Opus | `opus` | None |
+| Cursor / Opus, if the relay marks the row as selectable | `cursor:opus` | `cursor` |
+| Codex / Astra | `astra` | `codex` |
+| Gemini / Carbon or Neon | `carbon` or `neon` | `gemini` |
+| Cursor copy of Astra, Carbon, or Neon, if selectable | `cursor:astra`, `cursor:carbon`, or `cursor:neon` | `cursor` |
+
+A shared bare name goes to its native provider. The relay gives the Cursor copy a qualified line. The same qualified form lets Cursor use a Claude family without a change to the bare Claude name. See [Known limits](#known-limits) for the choices on 0.15.0.
+
+A qualified model line must agree with its provider value. A bare external pair needs a fresh catalog for the current relay version. If a pair disagrees, Devflow uses the shipped default. If the catalog cannot prove it, Devflow leaves the agent file unchanged while the proxy is on. Devflow keeps either saved pair and does not use it for new routes, fallback rules, or route counts.
+
+### Agent model fallback
 
 Sign-out, expiry, or loss of a sign-in result alone does not replace an installed external model with the shipped Claude model. Devflow keeps the saved choice too. If the proxy or provider is off, Devflow uses the shipped model and keeps the saved choice. If the current session already loaded the files, start a new session after a change to use the new agent models.
 
@@ -146,7 +167,9 @@ Devflow has no CLI option to set a main-session rule. To add a fallback for the 
 }
 ```
 
-The target in the file needs a provider prefix. In contrast, `devflow agents --set` takes bare fallback names. For a user rule, the provider block must exist if the provider needs one. Do not use `devflow-` at the start of a user rule name. Devflow owns those keys and replaces user entries with that prefix. Full uninstall deletes `proxy-routing.json` and all its user rules. Save a copy first if you want to keep them.
+Use a provider prefix for the target in the file. The `--fallback` option of `devflow agents --set` accepts bare or qualified names. If a provider needs a block, add it before you use that provider in a user rule.
+
+Do not use `devflow-` at the start of a user rule name. Devflow owns those keys and replaces user entries with that prefix. Full uninstall deletes `proxy-routing.json` and all its user rules. To keep them, save a copy first.
 
 ### Provider sign-in status
 

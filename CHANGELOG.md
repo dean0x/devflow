@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **External model routing** ([#846](https://github.com/dean0x/devflow/issues/846)). Sign in and turn on the proxy. In auto mode, Devflow adds missing provider blocks after a check confirms sign-in. New routes need a fresh sign-in result and a supported relay. A sign-in change leaves installed routes in place. Proxy status shows provision and authorization separately. After an upgrade, Devflow shows the manual restart command if the relay needs it. Devflow clears a failed restart notice after it verifies recovery. See [Devflow Proxy](docs/reference/proxy.md).
-- **Routing relay pin: 0.15.0.** The relay can hand over the port and let open requests finish. It refuses paid-only Cursor models unless you opt in.
+- **Agent model picker** ([#846](https://github.com/dean0x/devflow/issues/846)). Select the provider, model family, and effort separately. When the proxy is on, the picker checks the current catalog and sign-in state at open. Devflow saves the catalog model line and its provider as a pair. Use `devflow agents --set <agent> --provider <id> --model <name>` to select a provider's family at the command line.
+- **Routing relay pin: 0.15.0.** The relay can hand over the port and let open requests finish. It refuses paid-only Cursor models unless you opt in. This release omits `billing` from its model catalog, so Devflow marks Cursor `composer` and `grok` as paid even though the plan covers them. It excludes Cursor / Opus and other Cursor rows from the picker. It refuses `cursor:opus` and needs a specific version and `allowPaidModels: true`. See [Known limits](docs/reference/proxy.md#known-limits).
 
 ---
 
