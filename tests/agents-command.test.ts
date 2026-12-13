@@ -742,6 +742,59 @@ describe('agents TUI saves and provider view', () => {
   const restartLine = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 
   it.each([
+    ['absent', '{ "port": 49123 }\n'],
+    ['existing', '{ "port": 49123, "providers": { "cursor": { "allowPaidModels": true } } }\n'],
+  ] as const)('saves a Cursor model without hot changes or promotion on a 0.14 listener (%s block)', async (block, base) => {
+    const dir = devflowDir();
+    const model = 'cursor:fixture';
+    const installed = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n';
+    await fs.writeFile(agentFile(), installed);
+    await fs.writeFile(routingFile(), base);
+    await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sonnet', effort: 'high' } } }));
+    const cursor = { id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false } as const;
+    const snapshot = { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null, notice: null,
+      relayCapable: true, providers: [{ ...cursor, active: block === 'existing' }] } as const;
+    expect(await proxyLock.withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, snapshot)))
+      .toEqual({ ok: true, value: { ok: true, value: undefined } });
+    expect(readProviderState(dir)).toEqual({ kind: 'valid', value: snapshot });
+
+    const listener = runningRelay('0.14.0');
+    const runtime = { ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.0' } } as const;
+    vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(listener);
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue(runtime);
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath: '/fixture/cli.js' });
+    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [cursor] })), 0);
+    // Run the requested refresh in this process, after the save, instead of starting a child.
+    const refreshes: (() => ReturnType<typeof refreshProviderState>)[] = [];
+    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((_cli, cwd, claudeDir, ifStale) => {
+      refreshes.push(() => refreshProviderState(cwd, { claudeDir, ifStale }, {
+        resolveBin: async () => runtime, verifyIdentity: async () => listener,
+        runDoctor: async () => report, readCatalog: () => catalog,
+      }));
+    });
+
+    const hints: string[] = [];
+    const result = await runTui(async state => {
+      hints.push(...state.providerHint);
+      return { action: 'save', state: { ...state,
+        rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: model } : row),
+      } };
+    });
+
+    expect(result.exitCode).toBeUndefined();
+    expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe(model);
+    const savedRouting = await fs.readFile(routingFile(), 'utf8');
+    const savedAgent = await fs.readFile(agentFile(), 'utf8');
+    expect(refreshes).toHaveLength(1);
+    expect(await Promise.all(refreshes.map(run => run()))).toEqual(['ok']);
+    expect.soft([savedRouting, await fs.readFile(routingFile(), 'utf8')], 'routing bytes').toEqual([base, base]);
+    expect.soft([savedAgent, await fs.readFile(agentFile(), 'utf8')], 'agent bytes').toEqual([installed, installed]);
+    expect.soft([...hints, ...result.out.split('\n')].filter(line => line.includes('Restart external model routing:')))
+      .toEqual([restartLine]);
+  });
+
+  it.each([
     ['0.13.0', false, '0.14.0', true],
     ['0.14.0', true, '0.15.0', true],
     ['0.14.0', true, '0.14.0', true],
