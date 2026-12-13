@@ -11,7 +11,8 @@ import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
 
-export const PINNED_RELAY_VERSION = '0.14.0';
+/** D-PROVIDER-AUTHORITY: The installed pin gates new use, not listener identity. */
+export const PINNED_RELAY_VERSION = '0.15.0';
 export const DOCTOR_JSON_ARGV = ['doctor', '--json'] as const;
 export const DOCTOR_POLL_DEADLINE_MS = 30_000;
 export const DOCTOR_POLL_INTERVAL_MS = 100;

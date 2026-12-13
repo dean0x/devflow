@@ -16,7 +16,7 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
 
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 const BIN = join(import.meta.dirname, '../node_modules/subswitch/dist/cli.js');
 const HOST = '127.0.0.1';
 const exec = promisify(execFile);
@@ -62,9 +62,11 @@ async function installFakeCursor(home: string, calls: string): Promise<void> {
   await writeFile(join(home, 'agent'), `#!${process.execPath}
 const { appendFileSync } = require('node:fs');
 const [form, action] = process.argv.slice(2);
+const target = form === '-p' ? process.argv[process.argv.indexOf('--model') + 1] : form;
+appendFileSync(${JSON.stringify(calls)}, target + '\\n');
 if (form === 'mcp' && ['list', 'enable'].includes(action)) process.exit(0);
+if (form === 'status') { console.log('Logged in'); process.exit(0); }
 if (form !== '-p') process.exit(2);
-appendFileSync(${JSON.stringify(calls)}, process.argv[process.argv.indexOf('--model') + 1] + '\\n');
 process.stdin.resume();
 for (const event of ${JSON.stringify([
     { type: 'system', subtype: 'init', session_id: sample, apiKeySource: 'login' },
@@ -182,15 +184,19 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await response.json()).toMatchObject({ name: 'subswitch', version: VERSION, pid: relay?.pid });
   }, 15000);
 
-  it('reports an empty Cursor block as active with paid models allowed (TP-204)', async () => {
+  it('lists the Cursor base pool in the default schema-1 catalog with paid models off (TP-204)', async () => {
     await writeFile(configPath, '{"providers":{"cursor":{}}}');
     const catalog: unknown = JSON.parse(await run('models', '--json'));
-    expect(catalog).toMatchObject({ cursor: { active: true, allowPaidModels: true } });
+    expect(catalog).toMatchObject({
+      kind: 'models', schemaVersion: 1, subswitchVersion: VERSION,
+      cursor: { active: true, allowPaidModels: false, basePool: expect.arrayContaining(['composer-2.5']) },
+    });
   });
 
-  it('reloads an automatic Kimi addition, a fallback, a removal and a hint (TP-169)', async () => {
-    // The fixture listens only on loopback and echoes synthetic request bodies.
-    const upstream = createHttpServer((req, res) => req.pipe(res));
+  it('reloads Kimi settings and preserves the sign-in error with a fallback (TP-169)', async () => {
+    // The fixture listens only on loopback and records any switch to Claude.
+    const switched = vi.fn();
+    const upstream = createHttpServer((req, res) => { switched(); req.pipe(res); });
     upstream.listen(0, HOST);
     try {
       await once(upstream, 'listening');
@@ -218,7 +224,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
         expect(reply.body).toMatch(body);
       }, { timeout: 4500, interval: 100 });
 
-      await waitForReply(400, /Kimi is not turned on\./, true);
+      // With no block, the global Kimi route uses auto mode.
+      await waitForReply(200, /"input_tokens"/, true);
+      await waitForReply(401, /Kimi/i);
       const doctor = parseDoctorJson(Buffer.from(await run('doctor', '--json')), 0);
       assert(doctor.ok);
       // Simulate sign-in for both decisions, but let the real doctor validate the candidate config.
@@ -241,11 +249,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await waitForReply(401, /Kimi/i);
 
       await writeFile(configPath, JSON.stringify({
-        ...base, providers: { kimi: {} }, authFallbacks: { [model]: { claudeModel: 'sonnet' } },
+        ...base, providers: { kimi: { region: 'mainland-cn' } }, authFallbacks: { [model]: { claudeModel: 'sonnet' } },
       }));
-      await waitForReply(200, /"model":"claude-sonnet-/);
+      // The new sign-in command proves reload. A missing sign-in does not qualify for a switch.
+      await waitForReply(401, /`kimi login --region mainland-cn`/);
+      expect(switched).not.toHaveBeenCalled();
 
-      await writeFile(configPath, JSON.stringify({ ...base, hints: { notEnabled: 'New hint for {id}.' } }));
+      await writeFile(configPath, JSON.stringify({
+        ...base, providers: { kimi: { enabled: false } }, hints: { notEnabled: 'New hint for {id}.' },
+      }));
       await waitForReply(400, /New hint for kimi\./, true);
       const health = await fetch(`http://${HOST}:${port}/__subswitch/health`, { signal: AbortSignal.timeout(2000) });
       expect(await health.json()).toMatchObject({ pid: relay?.pid });
@@ -255,50 +267,63 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   }, 28000);
 
+  async function requestCursor(port: number, model: string, count = false) {
+    const response = await fetch(`http://${HOST}:${port}/v1/messages${count ? '/count_tokens' : ''}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(4000),
+      body: JSON.stringify({ model: `cursor:${model}`, max_tokens: 16, messages: [{ role: 'user', content: 'test' }] }),
+    });
+    return { status: response.status, body: await response.text() };
+  }
+
   it('adds, removes, and re-adds Cursor without a relay restart (TP-193)', async () => {
     const port = await freeLoopbackPort();
     const base = { port, hints: { notEnabled: 'Test hint for {id}.' } };
-    const calls = join(home, 'cursor-calls');
-    const paid = 'grok-4.7-high'; // The published runtime lists this paid ID.
-    await installFakeCursor(home, calls);
-    await writeFile(calls, '');
-    await writeFile(configPath, JSON.stringify(base));
+    const enabled = JSON.stringify({ ...base, providers: { cursor: {} } });
+    await writeFile(configPath, JSON.stringify({ ...base, providers: { cursor: { enabled: false } } }));
     await startRelay(port);
-    const catalog: unknown = JSON.parse(await run('models', '--json'));
-    expect(catalog).toMatchObject({ cursor: { basePool: expect.not.arrayContaining([paid]) } });
 
-    const request = async (model: string, endpoint = 'messages') => {
-      const response = await fetch(`http://${HOST}:${port}/v1/messages${endpoint === 'messages' ? '' : '/count_tokens'}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(4000),
-        body: JSON.stringify({ model: `cursor:${model}`, max_tokens: 16, messages: [{ role: 'user', content: 'test' }] }),
-      });
-      return { status: response.status, body: await response.text() };
-    };
-    async function expectCursorRoute(status: number) {
+    async function expectCursorRoute(status: number, configured: boolean) {
       return vi.waitFor(async () => {
-        const result = await request('composer-2.5', 'count_tokens');
+        const result = await requestCursor(port, 'composer-2.5', true);
         expect(result.status, result.body).toBe(status);
+        const health = await fetch(`http://${HOST}:${port}/__subswitch/health`, { signal: AbortSignal.timeout(2000) });
+        expect(await health.json()).toMatchObject({
+          pid: relay?.pid, providers: expect.arrayContaining([expect.objectContaining({ id: 'cursor', configured })]),
+        });
         return result;
       }, { timeout: 5000, interval: 100 });
     }
 
-    expect((await expectCursorRoute(400)).body).toContain('Test hint for cursor.');
-    await writeFile(configPath, JSON.stringify({ ...base, providers: { cursor: { allowPaidModels: false } } }));
-    await expectCursorRoute(200);
-    const refused = await request(paid);
-    expect(refused.status).toBe(400);
-    expect(refused.body).toContain('allowPaidModels is false');
-    expect(await readFile(calls, 'utf8')).toBe('');
-
+    expect((await expectCursorRoute(400, false)).body).toContain('Test hint for cursor.');
+    await writeFile(configPath, enabled);
+    await expectCursorRoute(200, true);
+    // The route remains requestable in auto mode, but health no longer reports a block.
     await writeFile(configPath, JSON.stringify(base));
-    expect((await expectCursorRoute(400)).body).toContain('Test hint for cursor.');
-    await writeFile(configPath, JSON.stringify({ ...base, providers: { cursor: {} } }));
-    await expectCursorRoute(200);
-    const answer = await request(paid);
-    expect(answer.status, answer.body).toBe(200);
-    expect(answer.body).toContain('fake reply');
-    expect(await readFile(calls, 'utf8')).toBe(`${paid}\n`);
-    const health = await fetch(`http://${HOST}:${port}/__subswitch/health`, { signal: AbortSignal.timeout(2000) });
-    expect(await health.json()).toMatchObject({ pid: relay?.pid });
+    await expectCursorRoute(200, false);
+    await writeFile(configPath, enabled);
+    await expectCursorRoute(200, true);
   }, 30000);
+
+  const paidModel = 'claude-opus-5-5-high'; // A verified, paid-only ID in the pinned relay.
+  const paidRefusal = 'set providers.cursor.allowPaidModels to true';
+  it.each([
+    { label: 'refuses a paid Cursor model without a CLI call by default', cursor: {}, status: 400,
+      body: paidRefusal, invoked: [] },
+    { label: 'refuses a paid Cursor model when the user turns paid models off', cursor: { allowPaidModels: false }, status: 400,
+      body: paidRefusal, invoked: [] },
+    { label: 'runs a paid Cursor model with the user opt-in', cursor: { allowPaidModels: true }, status: 200,
+      body: 'fake reply', invoked: expect.arrayContaining([paidModel]) },
+  ])('$label (G4)', async ({ cursor, status, body, invoked }) => {
+    const port = await freeLoopbackPort();
+    const calls = join(home, 'cursor-calls');
+    await installFakeCursor(home, calls);
+    await writeFile(calls, '');
+    await writeFile(configPath, JSON.stringify({ port, providers: { cursor } }));
+    await startRelay(port);
+
+    const answer = await requestCursor(port, paidModel);
+    expect(answer.status, answer.body).toBe(status);
+    expect(answer.body).toContain(body);
+    expect((await readFile(calls, 'utf8')).split('\n').filter(Boolean)).toEqual(invoked);
+  }, 15000);
 });

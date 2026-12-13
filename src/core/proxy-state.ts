@@ -633,7 +633,7 @@ export async function applyExplicitBlockChange(
 /**
  * Top-level keys Devflow reads and writes for its default routing setup.
  *
- * @D-EFR-4 For the 0.14.0 FileConfigSchema, carry only the keys below and the
+ * @D-EFR-4 For the pinned relay's FileConfigSchema, carry only the keys below and the
  * existing authFallbacks and hints when required. Do not carry explicit subscription
  * routes or native Codex ingress. The anthropic and limits blocks accept partial values.
  */
@@ -667,8 +667,9 @@ const ROUTING_CONFIG_ALLOWED_TOP_KEYS = new Set<string>([
  *   limits.maxSseEventBytes       — valid in 0.3.0, moved to
  *     providers.codex.maxSseEventBytes in 0.4.0.
  *
- * Keys retired before the 0.2.0 baseline are deliberately absent: only keys reachable
- * in a config written by a previously pinned devflow version belong on this list.
+ * Include only keys reachable in a config written by a previously pinned devflow
+ * version. The top-level filter drops `reasoningCache` and `codex`, including
+ * `codex.models`. Check the full relay legacy-key table at each pin change.
  */
 const ROUTING_CONFIG_REJECTED_SUBKEYS: Readonly<Record<'anthropic' | 'limits', readonly string[]>> = {
   anthropic: ['streamIdleTimeoutMs'],

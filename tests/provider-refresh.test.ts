@@ -31,10 +31,10 @@ let dir: string;
 let marker: string;
 let config: string;
 const deps = {
-  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.14.0' } } as const)),
+  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.15.0' } } as const)),
   runDoctor: vi.fn<typeof runDoctorJson>(),
   log: vi.fn(async () => {}),
-  verifyIdentity: identity('0.14.0'),
+  verifyIdentity: identity('0.15.0'),
 };
 
 async function setEnabled(enabled: boolean, binPath: string | null = fixture) {
@@ -319,8 +319,9 @@ function setOwned(map: Record<string, unknown>) {
 
 it.each([
   ['absent', null, 'signed_in', ['kimi', 'cursor']],
-  ['capable', '0.14.0', 'signed_in', ['kimi', 'cursor']],
-  ['capable with signed-out Cursor', '0.14.0', 'signed_out', ['kimi']],
+  ['capable', '0.15.0', 'signed_in', ['kimi', 'cursor']],
+  ['capable with signed-out Cursor', '0.15.0', 'signed_out', ['kimi']],
+  ['identity only', '0.14.0', 'signed_in', []],
   ['old', '0.13.0', 'signed_in', []],
 ] as const)('commits one hot change for an %s listener', async (_, version, cursor, adds) => {
   await agent();
@@ -459,7 +460,7 @@ it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallbac
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
 });
 
-it.each([[null, '0.14.0'], ['0.14.0', '0.13.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
+it.each([[null, '0.15.0'], ['0.15.0', '0.14.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
   const verifyIdentity = vi.fn<typeof verifyRelayIdentity>(identity(start)).mockImplementationOnce(identity(start)).mockImplementationOnce(identity(end));
   writeFileSync(config, '{"port":60132}');
   deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
@@ -657,7 +658,7 @@ function namedHarness(health: (read: number) => unknown = () => ({})) {
   let now = 0;
   const httpGet = vi.fn(async (): Promise<{ ok: true; value: string }> => {
     const body = health(httpGet.mock.calls.length);
-    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: '0.14.0',
+    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: '0.15.0',
       nonce: '1'.repeat(32), pid: 12, ...(typeof body === 'object' ? body : {}) }) };
   });
   return { ...hotDeps, httpGet, readClaudeCatalog: vi.fn(() => claudeCatalog),
@@ -1068,12 +1069,11 @@ it.each([false, true])('uses the doctor binary version to repair a removed Claud
   const base = { port: 60132, hints: hint, modelRedirects: { ...userRules, [namedSource]: retired ? { ...namedRule, enabled: false } : namedRule } };
   writeFileSync(config, JSON.stringify(base));
   deps.runDoctor.mockResolvedValueOnce(parseDoctorJson(Buffer.alloc(0), 2)).mockResolvedValueOnce(report({}));
-  const harness = namedHarness(() => ({ version: '0.14.0' }));
+  const harness = namedHarness();
   const readClaudeCatalog = vi.fn(() => ({ known: false } as const));
   const discoverClaudeCatalog = vi.fn(async () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }));
-  await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog, discoverClaudeCatalog,
-    resolveBin: async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.14.0' } }) });
-  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.14.0');
+  await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog, discoverClaudeCatalog });
+  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.15.0');
   expect(discoverClaudeCatalog).toHaveBeenCalledTimes(1);
   expect(routingData()).toStrictEqual({ ...base, modelRedirects: userRules });
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');

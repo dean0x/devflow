@@ -776,12 +776,36 @@ describe('buildRoutingConfigJson — existing config preservation', () => {
     expect(limits.maxConcurrent).toBe(10);
   });
 
-  it('strips legacy limits.connectTimeoutMs to prevent hard startup error (D-EFR-4)', () => {
-    const existing = JSON.stringify({ port: 4141, limits: { connectTimeoutMs: 5_000, maxConcurrent: 10 } });
-    const obj = JSON.parse(buildRoutingConfigJson(4141, existing)) as Record<string, unknown>;
-    const limits = obj.limits as Record<string, unknown>;
-    expect(Object.prototype.hasOwnProperty.call(limits, 'connectTimeoutMs')).toBe(false);
-    expect(limits.maxConcurrent).toBe(10);
+  it('strips exactly the pinned relay legacy keys from carried blocks (D-EFR-4)', () => {
+    // All 11 paths from the pinned relay table. The top-level filter drops
+    // codex and reasoningCache, so codex.models needs no separate strip rule.
+    const legacy = {
+      codex: { models: ['old-model'] },
+      reasoningCache: {},
+      anthropic: { streamIdleTimeoutMs: 60_000 },
+      limits: {
+        connectTimeoutMs: 5_000,
+        maxConcurrentRequests: 8,
+        maxBodyBytes: 10_485_760,
+        maxUpstreamSockets: 128,
+        streamIdleTimeoutMs: 30_000,
+        requestTimeoutMs: 60_000,
+        maxSseEventBytes: 65_536,
+      },
+    };
+    const accepted = {
+      port: 4141,
+      anthropic: { connectTimeoutMs: 30_000, maxUpstreamSockets: 64 },
+      limits: { maxBufferedBodyBytes: 10_485_760 },
+      providers: { cursor: {} },
+    };
+    const existing = JSON.stringify({
+      ...legacy,
+      ...accepted,
+      anthropic: { ...legacy.anthropic, ...accepted.anthropic },
+      limits: { ...legacy.limits, ...accepted.limits },
+    });
+    expect(JSON.parse(buildRoutingConfigJson(4141, existing))).toEqual(accepted);
   });
 
   // Keys that were valid under a previously pinned runtime and are registered legacy

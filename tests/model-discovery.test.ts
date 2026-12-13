@@ -1288,10 +1288,11 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    // Routable, non-retired rows from the installed 0.14.0 `models --json` registry.
+    // Routable, non-retired rows from the installed 0.15.0 `models --json` registry.
     expect(result.models.map(({ provider, id, aliases }) => [provider, id, aliases])).toEqual([
+      ['codex', 'gpt-6.3-astra', ['astra']],
       ['codex', 'gpt-6.2-sol', ['sol']],
-      ['codex', 'gpt-6.2-astra', ['astra']],
+      ['codex', 'gpt-6.2-astra', []],
       ['codex', 'gpt-6.1-terra', ['terra']],
       ['codex', 'gpt-6.1-sol', []],
       ['codex', 'gpt-6-astra', []],
@@ -1300,21 +1301,30 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
       ['codex', 'gpt-5.6-luna', []],
       ['kimi', 'k3.1-pro', ['kimi']],
       ['kimi', 'k3.1-pro-highspeed', ['kimi-highspeed']],
-      ['kimi', 'k3', []],
-      ['kimi', 'k3-256k', []],
       ['kimi', 'kimi-for-coding', []],
       ['kimi', 'kimi-for-coding-highspeed', []],
       ['gemini', 'gemini-4-hydrogen-low', []],
       ['gemini', 'gemini-4-hydrogen-medium', []],
-      ['gemini', 'gemini-4-hydrogen-high', ['hydrogen']],
+      ['gemini', 'gemini-4-hydrogen-high', []],
       ['gemini', 'gemini-4-hydrogen-xhigh', []],
-      ['gemini', 'gemini-4-neon-high', ['neon']],
+      ['gemini', 'gemini-4-neon-high', []],
       ['gemini', 'gemini-4-neon-xhigh', []],
       ['gemini', 'gemini-4-carbon-low', []],
       ['gemini', 'gemini-4-carbon-medium', []],
-      ['gemini', 'gemini-4-carbon-high', ['carbon']],
+      ['gemini', 'gemini-4-carbon-high', []],
+      ['gemini', 'gemini-4-hydrogen', ['hydrogen']],
+      ['gemini', 'gemini-4-neon', ['neon']],
+      ['gemini', 'gemini-4-carbon', ['carbon']],
     ]);
-    expect(result.cursorPool).toEqual(['composer-2.5', 'cursor-grok-4.5-high', 'cursor-grok-4.6-high']);
+    expect(result.cursorPool).toEqual([
+      'composer-2.5', 'composer-2.5-fast',
+      'grok-4.7-high', 'grok-4.7-low', 'grok-4.7-medium', 'grok-4.7-xhigh',
+      'grok-4.7-low-fast', 'grok-4.7-medium-fast', 'grok-4.7-high-fast', 'grok-4.7-xhigh-fast',
+      'cursor-grok-4.6-high', 'cursor-grok-4.6-low', 'cursor-grok-4.6-medium', 'cursor-grok-4.6-xhigh',
+      'cursor-grok-4.6-low-fast', 'cursor-grok-4.6-medium-fast', 'cursor-grok-4.6-high-fast', 'cursor-grok-4.6-xhigh-fast',
+      'cursor-grok-4.5-high', 'cursor-grok-4.5-low', 'cursor-grok-4.5-medium',
+      'cursor-grok-4.5-low-fast', 'cursor-grok-4.5-medium-fast', 'cursor-grok-4.5-high-fast',
+    ]);
     expect(new Set(result.selectableNames).size).toBe(result.selectableNames.length);
     for (const name of result.selectableNames) {
       expect(result.aliasToId.has(name)).toBe(true);
@@ -1322,7 +1332,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     // The registry retains gpt-5.5 for exact-ID routes only, not selection.
     expect(result.selectableNames).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.14.0.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.15.0.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));
