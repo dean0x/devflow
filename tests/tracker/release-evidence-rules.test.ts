@@ -18,9 +18,8 @@
  * locally, render each number `#{n}` before the gate, and report what the listing
  * could not cover instead of calling an empty result "empty, not degraded".
  *
- * create-release. Every provider's reference appends the shipped issues under
- * `## Shipped Issues`, the heading every release carries and the name the
- * SHIPPED_ISSUES input and backlink-shipped-issues use.
+ * Each provider returns a references-only SHIPPED_SECTION. The shared
+ * create-release reference checks that section before it adds the notes.
  */
 
 import { describe, it, expect } from 'vitest'
@@ -626,8 +625,34 @@ describe('code-host release notes', () => {
     expect(ref).toContain('shipped-check --file "$F"')
     expect(ref.indexOf('shipped-check --file')).toBeLessThan(ref.indexOf('gh release create'))
     expect(ref).toContain('Paste only admitted stdout lines')
+    expect(ref).toContain('only when the script exits 0')
+    expect(ref).toContain('On a non-zero exit or missing status, paste nothing')
+    expect(ref).toContain('If refused is greater than zero, report `TRACEABILITY: DEGRADED (shipped issue line refused)`')
+    expect(ref).toContain('When that value is absent, omit the flag')
+    expect(ref).toContain('For any other value or a failed Write, omit the section')
+    for (const provider of PROVIDERS) expect(ref).toContain(`\`--grammar ${provider}\``)
     expect(findRawShippedPaste(ref)).toBe(false)
     expect(findRawShippedPaste(ref + '\nPaste `SHIPPED_SECTION` verbatim.')).toBe(true)
+  })
+
+  it('passes the section and grammar to release creation, and the raw list only to tracker operations', () => {
+    const release = readFileSync(path.join(ROOT, 'dist/commands/release.md'), 'utf8')
+    const step = (op: string) => release.split('\n').find(line => line.includes(`with \`${op}\` operation`))
+    for (const op of ['gather-release-evidence', 'create-release']) {
+      expect(step(op), op).toContain('`SHIPPED_SECTION`')
+      expect(step(op), op).toContain('`SHIPPED_GRAMMAR`')
+    }
+    expect(step('create-release')).not.toContain('`SHIPPED_ISSUES`')
+    for (const op of ['backlink-shipped-issues', 'associate-release']) {
+      expect(step(op), op).toContain('`SHIPPED_ISSUES`')
+    }
+  })
+
+  it.each(['jira', 'linear'])('%s uses one default for absent or discarded display tokens', provider => {
+    const ref = gatherRef(provider)
+    expect(ref).toContain('apply `## Reference Rendering` through the gate below')
+    expect(ref).toContain('the SAME outcome: the documented default')
+    expect(ref).not.toMatch(/absent or discarded, render the (?:key|reference) itself/)
   })
 
   it('pins the Linear internal-id row to the gather reference', () => {
@@ -641,6 +666,8 @@ describe('code-host release notes', () => {
   it.each(PROVIDERS)('%s gathers only references for the shipped section', provider => {
     const ref = requireRef(`tracker/${provider}/gather-release-evidence.md`)
     expect(ref).toContain(`SHIPPED_GRAMMAR: ${provider}`)
+    const template = ref.match(/^### SHIPPED_SECTION\n([\s\S]*?)\n\n### TRACE_MAP$/m)?.[1]
+    expect(template?.split('\n').filter(line => line.startsWith('- '))).toEqual(['- {rendered ref}'])
     expect(ref).toContain('one `- {rendered ref}` per line')
     expect(ref).toContain('Never include an issue title')
     expect(ref).toContain('its KEY must equal the resolved project key')

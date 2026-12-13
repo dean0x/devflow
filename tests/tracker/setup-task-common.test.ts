@@ -107,6 +107,8 @@ describe('setup-task loads provider facts in the same spawn', () => {
     const setup = requireRef('setup-task.md')
     expect(setup).toMatch(/run `prepare-task-issue` in this spawn/i)
     expect(setup).toContain('proceed without issue facts')
+    expect(setup).toContain('whole ID and link for that ID')
+    expect(setup).toContain('For absent or invalid facts leave the template file empty')
     expect(setup).toContain('{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}')
   })
 
@@ -119,6 +121,13 @@ describe('setup-task loads provider facts in the same spawn', () => {
     expect(output).toContain('<untrusted-issue-body>')
     expect(output).not.toMatch(/branch (?:name|token)/i)
     expect(ref).not.toContain('.devflow/conventions.md')
+    expect(ref).toContain('Without a valid reference from step 1 or 1c, skip fetch and transition')
+  })
+
+  it('Linear keeps internal ids out of both handoff fields when no team key exists', () => {
+    const ref = requireRef('tracker/linear/prepare-task-issue.md')
+    expect(ref).toContain('Return only a team-key ID')
+    expect(ref).toContain('No team key ⇒ both fields `(none)` and `TRACEABILITY: DEGRADED (no team key)`')
   })
 })
 
@@ -128,7 +137,7 @@ describe('each setup step states its own gate (#362)', () => {
     content: requireRef(`tracker/${p}/prepare-task-issue.md`),
   }))
 
-  it('the corpus is the three built setup-task references', () => {
+  it('the corpus contains all three built prepare-task-issue references', () => {
     expect(refs.map(r => r.name)).toEqual(PROVIDERS.map(p => `tracker/${p}/prepare-task-issue.md`))
     for (const r of refs) expect(r.content.length, `${r.name} is empty`).toBeGreaterThan(500)
   })

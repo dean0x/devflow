@@ -905,16 +905,28 @@ const SHIPPED_BULLET_RE = /^- [A-Za-z0-9 #/_.-]{1,60}$/;
 const SHIPPED_MORE_RE = /^…and [1-9][0-9]{0,8} more issues$/;
 const SHIPPED_COUNTS_RE = /^SHIPPED kept:(0|[1-9][0-9]{0,4}) refused:(0|[1-9][0-9]{0,4})$/;
 
+/**
+ * Count reference-like tokens before provider selection. Do not treat a second
+ * reference as decoration just because it belongs to a different provider.
+ * These markers can only refuse a line. The selected grammar must admit it.
+ * @param {string} token
+ */
+function shippedCandidate(token) {
+  return /#[0-9]/.test(token) || /^[A-Za-z]\w*-[0-9]+$/.test(token) || /(?:-[A-Fa-f0-9]{4}){3}-/.test(token);
+}
+
 /** @param {string} line @param {Grammar | null} grammar */
 function isShippedLine(line, grammar) {
   if (line === '' || line === '## Shipped Issues' || SHIPPED_MORE_RE.test(line)) return true;
   if (!SHIPPED_BULLET_RE.test(line)) return false;
+  const candidates = line.slice(2).split(' ').filter(shippedCandidate);
+  if (candidates.length !== 1) return false;
+  const [token] = candidates;
   const rows = grammar === null ? GRAMMAR_NAMES : [grammar];
-  const matches = line.slice(2).split(' ').filter(token => rows.some(provider => {
+  return rows.some(provider => {
     const value = GRAMMAR_RULES[provider].upcase ? asciiUpper(token) : token;
     return GRAMMARS[provider].test(value) || (provider === 'linear' && LINEAR_INTERNAL_ID_RE.test(value));
-  }));
-  return matches.length === 1;
+  });
 }
 
 /** @param {string} text */

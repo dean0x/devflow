@@ -71,8 +71,8 @@ is therefore emitted nowhere.
 
 A compliance arm (the `compliance:on`, `compliance:off` and `compliance:end` marker lines)
 opens and closes inside one define, so inside one operation's section. The compliance-off
-file keeps the off text: `prepare-task-issue` forwards no plan artifact, `create-release` composes
-no shipped-issues list, `ensure-traceable-issue` writes nothing to an existing issue, posts
+file keeps the off text: `prepare-task-issue` forwards no plan artifact. The release evidence
+has no shipped section. `ensure-traceable-issue` writes nothing to an existing issue, posts
 no artifact comment and has no `## Implementation Plan` section, and a kept operation never
 names an omitted reference.
 
@@ -263,7 +263,7 @@ Load when the resolved tracker provider is `linear` and the operation is `gather
 {{steps.release_evidence_gate_step()}}
 {{steps.release_shipped_section("linear", "Use the team-key form for a confirmed issue. If the confirmed issue has no team key, use its internal-id form only when it matches the anchored internal-id row above.")}}
 <!-- compliance:on -->
-   - In step 5a, apply `## Reference Rendering` to the admitted ref. When that token is absent or discarded, render the reference itself on its own line and record the discard under `### Substitutions`. Substitute only the admitted reference, never the title. When an issue has no team key, use the admitted internal id as written.
+   - In step 5a, apply `## Reference Rendering` through the gate below for team keys. Substitute only the admitted reference, never the title. For an issue without a team key, use its admitted internal id as written.
 
 {{mcp.reference_rendering_gate()}}
 

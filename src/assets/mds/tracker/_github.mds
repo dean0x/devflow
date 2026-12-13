@@ -37,8 +37,8 @@ invisible while the bytes stay on disk.
 
 A compliance arm (the `compliance:on`, `compliance:off` and `compliance:end` marker lines)
 opens and closes inside one define, so inside one operation's section. The compliance-off
-file keeps the off text: `prepare-task-issue` forwards no plan artifact, `create-release` composes
-no shipped-issues list, `ensure-traceable-issue` writes nothing to an existing issue, posts
+file keeps the off text: `prepare-task-issue` forwards no plan artifact. The release evidence
+has no shipped section. `ensure-traceable-issue` writes nothing to an existing issue, posts
 no artifact comment and has no `## Implementation Plan` section, and a kept operation never
 names an omitted reference.
 

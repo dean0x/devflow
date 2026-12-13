@@ -430,7 +430,7 @@ describe('a conventions file with retired sections is read, not degraded', () =>
  * `tracker.md`, so a bare match reports every one of those imports and the guard
  * would be permanently red for a reason that has nothing to do with reading the
  * file. The per-provider arm admits one path segment only, so a generated
- * reference path (`tracker/jira/setup-task.md`, `tracker/_mcp.md`) is not a hit.
+ * reference path (`tracker/jira/prepare-task-issue.md`, `tracker/_mcp.md`) is not a hit.
  */
 export function collectTrackerFileReaders(corpus: readonly CorpusEntry[]): string[] {
   const sites: string[] = [];
@@ -563,7 +563,7 @@ describe('AC-3.16: the tracker configuration file has exactly ONE reader', () =>
     expect(
       collectTrackerFileReaders([{
         path: 'seed.md',
-        content: 'load `references/tracker/jira/setup-task.md` and `references/tracker/_mcp.md`',
+        content: 'load `references/tracker/jira/prepare-task-issue.md` and `references/tracker/_mcp.md`',
       }]),
       'a generated mechanics path is not the configuration file',
     ).toEqual([]);
@@ -1045,9 +1045,10 @@ const SHIPPED_ISSUES_LEGACY_REASONS: readonly string[] = [
 /** The references that carry the shared shipped-issues step 0, under every tracker provider. */
 const SHIPPED_ISSUES_REFERENCE_PATH = /[\\/]tracker[\\/][a-z]+[\\/](?:backlink-shipped-issues|associate-release)\.md$/;
 
-/** Reasons scoped to the shared ensure-pr-ready reference. */
-const SHIPPED_PASTE_REASONS = ['shipped issue line refused', 'shipped issue section unavailable'] as const;
+/** Only create-release checks the shipped section before publication. */
+const SHIPPED_PASTE_REASONS: readonly string[] = ['shipped issue line refused', 'shipped issue section unavailable'];
 
+/** Reasons scoped to the shared ensure-pr-ready reference. */
 const HOST_COMPOSED_REASONS: readonly string[] = [
   'cannot push to fork',
   'test-plan block does not match its grammar',
@@ -1062,8 +1063,12 @@ const HOST_COMPOSED_REASONS: readonly string[] = [
   'base name unreadable; fix: re-run',
 ];
 
-/** The shared code-host reference. */
-const HOST_COMPOSED_REFERENCE_PATH = /[\/]pr[\/]ensure-pr-ready\.md$/;
+/** Use the same scope for the registry check and its reverse check. */
+const SCOPED_REASONS = [
+  ['shipped-issues', (file: string) => SHIPPED_ISSUES_REFERENCE_PATH.test(file), SHIPPED_ISSUES_LEGACY_REASONS, TRACKER_PROVIDERS.map(provider => provider.id)],
+  ['host-composed', (file: string) => isPrHostEntryPath(file, 'ensure-pr-ready'), HOST_COMPOSED_REASONS, ['pr']],
+  ['shipped-paste', (file: string) => isPrHostEntryPath(file, 'create-release'), SHIPPED_PASTE_REASONS, ['pr']],
+] as const;
 
 /**
  * LIVE DEGRADED reasons whose only emitters are the PR-host references — the
@@ -1224,9 +1229,7 @@ export function collectUnregisteredReasons(corpus: readonly CorpusEntry[]): stri
       if (entry.path === GIT_AGENT.path && GIT_AGENT_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_REASONS.includes(reason)) continue;
-      if (isPrHostEntryPath(entry.path, 'create-release') && SHIPPED_PASTE_REASONS.some(value => value === reason)) continue;
-      if (SHIPPED_ISSUES_REFERENCE_PATH.test(entry.path) && SHIPPED_ISSUES_LEGACY_REASONS.includes(reason)) continue;
-      if (HOST_COMPOSED_REFERENCE_PATH.test(entry.path) && HOST_COMPOSED_REASONS.includes(reason)) continue;
+      if (SCOPED_REASONS.some(([, matches, reasons]) => matches(entry.path) && reasons.includes(reason))) continue;
       unregistered.push(`${entry.path}: "${reason}"`);
     }
   }
@@ -1533,7 +1536,7 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
 
     // Scope probe: the registered spelling in a provider reference IS reported…
     const foreign: CorpusEntry = {
-      path: 'dist/skills/git/references/tracker/jira/setup-task.md',
+      path: 'dist/skills/git/references/tracker/jira/prepare-task-issue.md',
       content: `emit \`TRACEABILITY: DEGRADED (${PR_HOST_REASONS[0]})\``,
     };
     expect(collectUnregisteredReasons([foreign])).toEqual([`${foreign.path}: "${PR_HOST_REASONS[0]}"`]);
@@ -1548,15 +1551,11 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
     expect(collectUnregisteredReasons([seeded])).toEqual([`${seeded.path}: "${misspelled}"`]);
   });
 
-  it('every shipped-issues and host-composed exemption is really emitted, and really scoped to its reference', () => {
-    // The third and fourth scoped registries, asserted the way the first two are: nothing parked,
-    // nothing excused outside the reference that emits it.
+  it('every scoped reason occurs in its own reference and fails the check elsewhere', () => {
     const corpus = gitAgentSinkCorpus();
-    for (const [label, scope, reasons, dirs] of [
-      ['shipped-issues', SHIPPED_ISSUES_REFERENCE_PATH, SHIPPED_ISSUES_LEGACY_REASONS, TRACKER_PROVIDERS.map(provider => provider.id)],
-      ['host-composed', HOST_COMPOSED_REFERENCE_PATH, HOST_COMPOSED_REASONS, ['pr']],
-    ] as const) {
-      const carriers = corpus.filter(entry => scope.test(entry.path));
+    for (const [label, matches, reasons, dirs] of SCOPED_REASONS) {
+      expect(reasons.length, `${label}: empty registry`).toBeGreaterThan(0);
+      const carriers = corpus.filter(entry => matches(entry.path));
       expect(carriers.length, `${label}: no scoped reference is in the corpus — run \`npm run build\``).toBeGreaterThan(0);
       expect(
         new Set(carriers.map(entry => path.basename(path.dirname(entry.path)))),
@@ -1572,7 +1571,7 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
       }
       // Scope probe: the registered spelling in an unrelated provider reference IS reported.
       const foreign: CorpusEntry = {
-        path: 'dist/skills/git/references/tracker/jira/setup-task.md',
+        path: 'dist/skills/git/references/tracker/jira/prepare-task-issue.md',
         content: `emit \`TRACEABILITY: DEGRADED (${reasons[0]})\``,
       };
       expect(
@@ -1847,7 +1846,7 @@ const RENDER_TOKEN_DENYLIST: readonly DeniedMetachar[] = [
  * than by a list of filenames or by the gate's own wording. A filename list rots
  * silently when an operation is added; keying on the gate's wording would make the
  * arm circular, green whenever the sentence is present and blind whenever it is
- * rephrased. `setup-task` names the section but substitutes no token, so it is
+ * rephrased. `prepare-task-issue` names the section but substitutes no token, so it is
  * correctly not in this set.
  */
 function renderSiteReferences(): CorpusEntry[] {

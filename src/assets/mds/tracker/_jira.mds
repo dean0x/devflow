@@ -69,8 +69,8 @@ invisible while the bytes stay on disk.
 
 A compliance arm (the `compliance:on`, `compliance:off` and `compliance:end` marker lines)
 opens and closes inside one define, so inside one operation's section. The compliance-off
-file keeps the off text: `prepare-task-issue` forwards no plan artifact, `create-release` composes
-no shipped-issues list, `ensure-traceable-issue` writes nothing to an existing issue, posts
+file keeps the off text: `prepare-task-issue` forwards no plan artifact. The release evidence
+has no shipped section. `ensure-traceable-issue` writes nothing to an existing issue, posts
 no artifact comment and has no `## Implementation Plan` section, and a kept operation never
 names an omitted reference.
 
@@ -224,9 +224,9 @@ Load when the resolved tracker provider is `jira` and the operation is `gather-r
    - On a tool error for an individual item → DEGRADED for that item, continue. On backpressure — this provider's one signal is a `Retry-After` value on a 429, reported and never slept on — stop the enrichment and report the remaining items as `THROTTLED`; there is no earlier rung.
 <!-- compliance:end -->
 {{steps.release_evidence_gate_step()}}
-{{steps.release_shipped_section("jira", "Keep the admitted issue reference as written.")}}
+{{steps.release_shipped_section("jira", "Use the admitted key.")}}
 <!-- compliance:on -->
-   - In step 5a, apply `## Reference Rendering` to the admitted ref. When that token is absent or discarded, render the key itself on its own line and record the discard under `### Substitutions`. Substitute only the admitted reference, never the title.
+   - In step 5a, apply `## Reference Rendering` through the gate below. Substitute only the admitted key, never the title.
 
 {{mcp.reference_rendering_gate()}}
 

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +40,16 @@ describe('release-trace shipped-check process', () => {
     expect([linear.status, linear.stdout]).toEqual([0, `- a-3\n- ${lower}\nSHIPPED kept:2 refused:1\n`]);
   });
 
+  it.each([
+    ['github', '#1', 'PROJ-2'],
+    ['jira', 'PROJ-2', '#1'],
+    ['jira', 'PROJ-2', lower],
+    ['linear', 'A-3', 'other/repo#1'],
+  ])('does not treat a second reference as display text under %s: %s %s', (grammar, ref, extra) => {
+    const result = check(`- Refs ${ref}\n- Refs ${ref} ${extra}\n`, '--grammar', grammar);
+    expect([result.status, result.stdout]).toEqual([0, `- Refs ${ref}\nSHIPPED kept:1 refused:1\n`]);
+  });
+
   it('refuses whole lines with disallowed characters, length, token count or truncation count', () => {
     const bad = ['- #1\r', '- #1 ', '- #1\0', '- #1 ' + 'A'.repeat(58), '- #1 PROJ-2', '- 123', '- & #1', '…and 0 more issues', '…and 1000000000 more issues', 'unexpected'];
     const result = check(['## Shipped Issues', ...bad, '- #42', ''].join('\n'));
@@ -56,6 +66,42 @@ describe('release-trace shipped-check process', () => {
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe('');
     expect(result.stderr).not.toContain('not-a-provider');
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a symlink before it reads the target', () => {
+    const target = join(dir, 'target');
+    writeFileSync(target, '- #1');
+    symlinkSync(target, file);
+    const result = spawnSync(process.execPath, [script, 'shipped-check', '--file', file], { encoding: 'utf8', timeout: 5_000 });
+    expect([result.status, result.stdout]).toEqual([2, '']);
+    expect(result.stderr).not.toContain(target);
+  });
+
+  it.skipIf(process.platform === 'win32').each([
+    { label: 'mixed', data: '- #1\nnot a reference\n', output: '- #1\nSHIPPED kept:1 refused:1\nexit=0\n' },
+    { label: 'over the file limit', data: 'a'.repeat(16_385), output: 'exit=2\n' },
+  ])('the built D11 shell preserves the gate verdict and cleans both sets of files: $label', ({ data, output }) => {
+    const agent = readFileSync(join(ROOT, 'dist/agents/git.md'), 'utf8');
+    const reference = readFileSync(join(ROOT, 'dist/skills/git/references/pr/create-release.md'), 'utf8');
+    const trap = agent.match(/`(trap '[^`]*' EXIT INT TERM)`/)?.[1];
+    const chain = reference.match(/In the D11 shell run `([^`]+)`/)?.[1];
+    if (!trap || !chain) throw new Error('Missing D11 trap or shipped section command');
+    const scripts = join(dir, '.devflow', 'scripts');
+    mkdirSync(scripts, { recursive: true });
+    copyFileSync(script, join(scripts, 'release-trace.cjs'));
+    const folder = mkdtempSync(join(dir, 'section-'));
+    const section = join(folder, 'shipped');
+    const raw = join(dir, 'notes');
+    writeFileSync(section, data, { mode: 0o600 });
+    writeFileSync(raw, '', { mode: 0o600 });
+    const result = spawnSync('/bin/bash', ['-s'], {
+      cwd: dir, encoding: 'utf8', timeout: 5_000,
+      env: { HOME: dir, PATH: `${join(process.execPath, '..')}:/usr/bin:/bin`, SECTION: section, DEVFLOW_NOTES_RAW: raw },
+      input: `${trap}\n${chain.replace('{shipped file}', '$SECTION')}\n`,
+    });
+    expect([result.status, result.stdout]).toEqual([0, output]);
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(raw)).toBe(false);
   });
 
   it('refuses an unreadable file without echoing its path', () => {

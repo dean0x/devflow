@@ -5,18 +5,16 @@ expanding into the reference modules that import it
 (`tests/fixtures/mds-manifest.ts` names it in `MDS_REFERENCE_PARTIALS`). Three partials
 hold the operation text, split by who imports them:
 
-- `_ops.mds` (this file) — the contracts of the ten tracker operations and of
-  `learn-conventions`; imported by the three provider modules and by `_references.mds`.
+- `_ops.mds` (this file) — the contracts for tracker, code-host and named operations.
 - `_ops_pr.mds` — the contracts of the eight PR-host operations; imported by `_pr.mds`.
-- `_ops_steps.mds` — the inline steps the tracker operations run identically under every
-  provider; imported by the three provider modules.
+- `_ops_steps.mds` — shared tracker steps and the code-host steps for `_pr.mds`.
 
 D-OP-ONE-REF. A Git spawn runs one operation and loads exactly one operation reference
 for it. The agent body holds the shared rules and a table naming that reference
 (`## Loading the mechanics`); everything the operation itself needs is in the file the
-table names: `pr/{op}.md` for a PR-host operation, `tracker/{provider}/{op}.md` for a
-tracker operation, `learn-conventions.md` for the one operation whose reference is a
-named document. A tracker operation also reads the tracker contract once per spawn
+table names: `pr/{op}.md` for a PR-host or code-host operation, `tracker/{provider}/{op}.md`
+for a tracker operation, and `{op}.md` for `setup-task` or `learn-conventions`.
+A tracker operation also reads the tracker contract once per spawn
 (`tracker/_contract.md`, plus `tracker/_contract_offgithub.md` and `tracker/_mcp.md` off GitHub); that is the contract of the
 tracker, not of the operation.
 
@@ -44,7 +42,8 @@ A contract line a compliance-off install must not carry has a compliance arm (th
 `compliance:on`, `compliance:off` and `compliance:end` marker lines), written as two whole
 lines because an arm selects lines, never words. The arm opens and closes inside one define.
 The off contracts drop `PR_EXCEPTIONS`, `PR_TEST_PLAN_BLOCK` (`ensure-pr-ready`),
-`PLAN_ARTIFACT_PATH` (`setup-task`, `prepare-task-issue`, `ensure-traceable-issue`), `SHIPPED_ISSUES` and
+`PLAN_ARTIFACT_PATH` (`setup-task`, `prepare-task-issue`, `ensure-traceable-issue`),
+`SHIPPED_SECTION` and `SHIPPED_GRAMMAR` (gather and release), and
 `TRACEABILITY_EXCEPTIONS` (`create-release`).
 
 Every partial is imported by ALIAS (`as ops`, `as props`, `as opsteps`), never
@@ -154,7 +153,7 @@ Return issue facts for task setup.
 </untrusted-issue-body>
 ```
 
-Slug: lowercase title, replace non-alphanumerics with hyphens, collapse and trim hyphens, limit to 40 characters. Require `^[a-z0-9]+(-[a-z0-9]+)*$`. Neutralise `</untrusted-issue-body>` in fetched fields (Principle 8 marker neutralisation). Omit the wrapper if no issue was fetched. Report DEGRADED outside it.
+Without a valid reference from step 1 or 1c, skip fetch and transition. Slug: lowercase the title, replace non-alphanumeric runs with `-`, cap at 40 and trim hyphens. Require `^[a-z0-9]+(-[a-z0-9]+)*$`. Neutralise `</untrusted-issue-body>` in fetched fields (Principle 8 marker neutralisation). Wrap only fetched fields. Report DEGRADED outside.
 @end
 
 @export prepare_task_issue_contract

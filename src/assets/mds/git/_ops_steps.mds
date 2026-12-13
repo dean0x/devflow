@@ -1,9 +1,6 @@
-A partial: the inline STEPS of the tracker operations that every provider runs
-identically, written once. See `_ops.mds` for the rules this file follows and for why the
-operation text is split across three partials.
+A partial: the shared tracker steps and the code-host steps. See `_ops.mds` for the rules.
 
-It declares no `output-dir:`; it reaches `tracker/{provider}/{op}.md` only by expanding
-into the three provider modules, which import it by ALIAS (`as opsteps`).
+The three provider modules and `_pr.mds` import this file by alias (`as opsteps`).
 
 A compliance arm (the `compliance:on`, `compliance:off` and `compliance:end` marker lines)
 may sit inside a define, and it opens and closes inside that one define. A define expands
@@ -20,17 +17,13 @@ it, so the merged step list is one list in one file:
 - `manage_debt_step_3` is the step of `manage-debt` that names the two
   `resolution-summary.md` sections its items come from, so no provider can list a
   different source;
-- `create_release_steps` is the release-host half of `create-release`. It carries
-  `gh release create`; the transport guards of the tool-call providers allow that one host
-  shape in that one operation and no other (`HOST_TRANSPORT_ALLOWANCE` in their module tests);
+- `create_release_steps` holds the tag, notes and release steps for `pr/create-release.md`;
 - `shipped_issues_step_0`, `shipped_issues_loop` and `associate_release_marker_step` are
   the input validation and the loop bound `backlink-shipped-issues` and `associate-release`
   share, so each reference states them without pointing at the other operation;
-- `ensure_pr_ready_*` are the PR-host steps of `ensure-pr-ready`. The PR skeleton is the
-  same under every provider, so it is written here and each provider module places its
-  own step 4b between `ensure_pr_ready_steps_to_4a` and `ensure_pr_ready_steps_from_4c`,
-  with `ensure_pr_ready_pr_edit` last. `gh pr` is the one host shape the transport guards
-  allow in that operation. The skeleton is where /implement's Phase 9 opens its PR:
+- `ensure_pr_ready_*` holds the steps of `ensure-pr-ready`. `_pr.mds` puts step 4b
+  between `ensure_pr_ready_steps_to_4a` and `ensure_pr_ready_steps_from_4c`,
+  with `ensure_pr_ready_pr_edit` last. This is where /implement's Phase 9 opens its PR:
   D-PR-BY-GIT (Git opens the PR, never Code), D-LINK-VERBATIM (a given `ISSUE_PR_LINK`
   is pasted after its shape gate and step 4b does not resolve), D-COMMIT-EXPLICIT
   (`COMMIT_UNCOMMITTED: false` commits nothing and lists the stray files) and
