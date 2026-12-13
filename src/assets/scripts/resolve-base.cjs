@@ -9,6 +9,8 @@
 //
 // Usage, from the worktree (the caller changes into it first):
 //   node resolve-base.cjs <local|pr> --name-stdin [--cross <true|false>] < name-file
+//   node resolve-base.cjs name --name-stdin < name-file
+//     Check only the name. The file must not end in LF or CRLF. Print NAME=ok or NAME=invalid.
 //     local         the no-PR rule: origin's tip is chosen only when the local fork point
 //                   is an ancestor of origin's fork point
 //     pr            the PR rule: origin's tip whenever it resolves (fresh, or cached after a
@@ -228,6 +230,7 @@ function isStrictName(name) {
 /**
  * @typedef {{ kind: 'ok', mode: 'local' | 'pr', name: string, cross: boolean }
  *   | { kind: 'stdin', mode: 'local' | 'pr', cross: boolean }
+ *   | { kind: 'name' }
  *   | { kind: 'usage' }} ParsedArgs
  */
 
@@ -246,6 +249,7 @@ const STDIN_FLAG = '--name-stdin';
 function parseArgs(args) {
   if (!Array.isArray(args) || (args.length !== 2 && args.length !== 4)) return { kind: 'usage' };
   const mode = args[0];
+  if (mode === 'name' && args.length === 2 && args[1] === STDIN_FLAG) return { kind: 'name' };
   if (mode !== 'local' && mode !== 'pr') return { kind: 'usage' };
   let cross = false;
   if (args.length === 4) {
@@ -862,9 +866,10 @@ function withoutLineEnd(text) {
  * refuses.
  *
  * @param {Context} ctx
+ * @param {boolean} [allowLineEnd]  base resolver producers write one line ending; name files contain only the name
  * @returns {StdinName}
  */
-function readNameFromStdin(ctx) {
+function readNameFromStdin(ctx, allowLineEnd = true) {
   const port = ctx.stdin;
   let terminal;
   try {
@@ -894,7 +899,8 @@ function readNameFromStdin(ctx) {
   if (total === 0) return STDIN_UNAVAILABLE;
   if (total > STDIN_CAP_BYTES) return STDIN_INVALID;
 
-  return { kind: 'ok', name: withoutLineEnd(buf.toString('latin1', 0, total)) };
+  const name = buf.toString('latin1', 0, total);
+  return { kind: 'ok', name: allowLineEnd ? withoutLineEnd(name) : name };
 }
 
 // ---------------------------------------------------------------------------
@@ -963,7 +969,7 @@ function resolveBase(req, ctx) {
  * argument form never reads standard input. The standard-input form reads the name first, and
  * a refused read stops here, before any git call.
  *
- * @param {ParsedArgs} parsed
+ * @param {Exclude<ParsedArgs, { kind: 'name' }>} parsed
  * @param {MainDeps} deps
  * @returns {Selection}
  */
@@ -983,14 +989,24 @@ function selectionFor(parsed, deps) {
  */
 function main(argv, deps) {
   const d = deps || {};
-  let line = FALLBACK_LINE;
+  const args = Array.isArray(argv) ? argv.slice(2) : [];
+  const nameOnly = args[0] === 'name';
+  const fallback = nameOnly ? 'NAME=invalid' : FALLBACK_LINE;
+  let line = fallback;
   try {
-    const selection = selectionFor(parseArgs(Array.isArray(argv) ? argv.slice(2) : []), d);
-    const compose = typeof d.formatLine === 'function' ? d.formatLine : formatLine;
-    const composed = compose(selection);
-    if (checkLine(composed)) line = composed;
+    const parsed = parseArgs(args);
+    if (parsed.kind === 'name') {
+      const ctx = makeContext(d);
+      const read = readNameFromStdin(ctx, false);
+      if (read.kind === 'ok' && checkName(ctx, read.name) === null) line = 'NAME=ok';
+    } else if (!nameOnly) {
+      const selection = selectionFor(parsed, d);
+      const compose = typeof d.formatLine === 'function' ? d.formatLine : formatLine;
+      const composed = compose(selection);
+      if (checkLine(composed)) line = composed;
+    }
   } catch (_) {
-    line = FALLBACK_LINE;
+    line = fallback;
   }
   return { code: 0, line };
 }
