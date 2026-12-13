@@ -364,6 +364,7 @@ interface PlainSpawn {
  * line, so it names its own anchor and span).
  */
 const PLAIN_SPAWNS: readonly PlainSpawn[] = [
+  { host: 'implement', op: 'prepare-task-issue', inputs: ['ISSUE_INPUT:', 'ISSUE_REQUIRED:'], absent: ['PLAN_ARTIFACT_PATH:'] },
   { host: 'code-review', op: 'ensure-pr-ready', inputs: ['PR_DESCRIPTION_GUIDANCE:', 'APPLY_CONVENTIONS:'] },
   { host: 'bug-analysis', op: 'ensure-pr-ready', inputs: ['APPLY_CONVENTIONS:'] },
   {
@@ -423,6 +424,14 @@ describe('posting absence: the compliance-off commands keep their plain writes (
     expect(collectPlainSpawnDefects(on)).toEqual([
       `${on[0]!.path}: the ensure-traceable-issue spawn passes REQUIREMENTS:`,
       `${on[0]!.path}: the ensure-traceable-issue spawn passes PLAN_ARTIFACT_PATH:`,
+    ])
+  })
+
+  it('the on implement Track spawn passes the plan artifact path the off spawn omits', () => {
+    const on = complianceOnFiles().commands.filter(file => file.path.endsWith('/implement.md'))
+    expect(on).toHaveLength(1)
+    expect(collectPlainSpawnDefects(on)).toEqual([
+      `${on[0]!.path}: the prepare-task-issue spawn passes PLAN_ARTIFACT_PATH:`,
     ])
   })
 

@@ -744,6 +744,41 @@ function collectCodeSpawnsBefore(content: string, anchor: string): string[] {
   return out
 }
 
+describe('AC-28: /implement separates issue facts from branch setup', () => {
+  it.each(IMPLEMENT_KEYS)('%s: gates Track and passes only its three issue facts to Git', key => {
+    const setup = phaseSection(implementMdOfKey(key), H.p1) ?? ''
+    const track = parseFences(setup).filter(f => isAgentBlock(f, 'Track'))
+    const git = parseFences(setup).filter(f => isAgentBlock(f, 'Git') && f.includes('OPERATION: setup-task'))
+    expect(track).toHaveLength(1)
+    expect(git).toHaveLength(1)
+    expect(track[0]).toContain('OPERATION: prepare-task-issue')
+    expect(track[0]).toMatch(/ISSUE_INPUT:[^\n]*\n/)
+    expect(track[0].includes('PLAN_ARTIFACT_PATH:')).toBe(key === 'on' || key === 'curation-off')
+    expect(git[0].match(/^ISSUE_\w+:/gm)).toEqual(['ISSUE_ID:', 'ISSUE_TYPE:', 'ISSUE_SLUG:'])
+    expect(git[0]).not.toMatch(/^(?:TASK_ID|BRANCH_NAME|PLAN_ARTIFACT_PATH):/m)
+    expect(setup).toMatch(/Only if `ISSUE_INPUT` is given or `ISSUE_REQUIRED` is `true`, spawn Track agent:\n\n```/)
+  })
+
+  it.each(IMPLEMENT_KEYS)('%s: shows an unusable issue once and stops if Git creates no branch', key => {
+    const md = implementMdOfKey(key)
+    const order = [
+      { label: 'Track returns issue facts', before: 'OPERATION: prepare-task-issue', after: '**Capture from Track agent output**' },
+      { label: 'Git takes the captured facts', before: '**Capture from Track agent output**', after: 'OPERATION: setup-task' },
+      { label: 'Git returns branch facts', before: 'OPERATION: setup-task', after: CAPTURE },
+      { label: 'the ticket ask follows branch setup', before: CAPTURE, after: TICKET_ASK },
+    ]
+    expect(collectOrderViolations(key, md, order)).toEqual([])
+    const trackCapture = md.slice(md.indexOf('**Capture from Track agent output**'), md.indexOf('OPERATION: setup-task'))
+    expect(trackCapture).toContain('an exact `Closes #{n}` becomes `Refs #{n}`')
+    expect(trackCapture).toMatch(/DEGRADED[^\n]*Issue ID[^\n]*show that line once[^\n]*no issue facts[^\n]*Do not retry Track/)
+    const gitCapture = md.slice(md.indexOf(CAPTURE), md.indexOf(TICKET_ASK))
+    expect(gitCapture).toMatch(/no branch[^\n]*DEGRADED[^\n]*stop[^\n]*Never name a branch yourself/)
+    expect(gitCapture).toContain('`TASK_ID`: The branch name created by Git agent')
+    expect(md.slice(md.indexOf(TICKET_ASK)).split('\n')[0]).toContain('Track capture')
+    expect(collectCodeSpawnsBefore(md, TICKET_ASK)).toEqual([])
+  })
+})
+
 describe('AC-9: /implement writes and checks the test plan before any Code spawn', () => {
   it('invocation → setup-task → ticket ask → record → test-plan step → missing-plan ask → outputs → Phase 2', () => {
     const md = implementMd()
