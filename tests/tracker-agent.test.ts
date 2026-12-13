@@ -785,18 +785,15 @@ describe('Setup agent frontmatter', () => {
     expect(split!.inner.split('\n')).toContain(`name: ${SETUP_NAME}`);
   });
 
-  it('declares model: sonnet, matching the hook allowlist literal (OD-10)', () => {
+  it('declares the shipped Claude alias in Setup frontmatter', () => {
     const split = splitFrontmatter(TRACKER_TEXT);
     expect(split!.inner.split('\n')).toContain('model: sonnet');
   });
 
-  it("loadShippedAgentDefaults() covers the registry and reports tracker as 'sonnet' (EC-77)", async () => {
+  it("loadShippedAgentDefaults() covers the registry and reports Setup as 'sonnet'", async () => {
     const defaults = await loadShippedAgentDefaults();
     expect(Object.keys(defaults)).toEqual(expect.arrayContaining([...getAllAgentNames()]));
-    expect(
-      defaults[SETUP_SLUG]?.model,
-      "the shipped default must equal the hook's allowlisted TRACKER_MODEL literal",
-    ).toBe('sonnet');
+    expect(defaults[SETUP_SLUG]?.model).toBe('sonnet');
   });
 
   it('holds a tools: allowlist that names no tracker server, and says why (EC-69)', () => {

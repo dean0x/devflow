@@ -13,8 +13,10 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
+import { carryAgentOverrides, MAX_AGENT_FILE_BYTES } from '../../core/agent-models.js';
 import { agentSourceDirs, type AgentSourceDirs } from '../../core/assets.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
+import { readOwnFileSync } from '../../core/read-own-file.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink } from './linked-folder.js';
 
@@ -43,7 +45,7 @@ export interface ConvergeTrackerArtifactsOptions {
 
 export interface ConvergeTrackerArtifactsResult {
   /**
-   * True when the agent file is byte-identical to its stamped source after this run.
+   * True when the agent file matches the stamped source with installed overrides.
    * False when any warn path was taken.
    *
    * Converge is warn-not-throw, so callers cannot detect partial failure
@@ -95,29 +97,6 @@ async function firstExisting(candidates: readonly string[]): Promise<string | un
   return undefined;
 }
 
-/**
- * Would writing `wanted` over `target` change anything?
- *
- * Asked once, between resolving the wanted bytes and writing them, so a run that would write a
- * byte-identical copy of the installed agent reports `unchanged` instead of `installed`
- * — the same question the reference overlay asks per unit, for the same reason: a
- * summary that can only ever say "installed" says nothing, and a steady-state re-init
- * announcing "Setup agent installed" is the noise this closes (QA S2).
- *
- * It does NOT weaken the self-heal. A hand-edited or truncated agent differs from what is
- * wanted, so it is written and reported as written; only an identical file is skipped,
- * and skipping a write of what is already there changes nothing on disk.
- *
- * Any error — an absent target, an unreadable one — answers "no". The fallback is the
- * write that was going to happen anyway, so a failure to compare costs a write, never
- * correctness.
- */
-async function writeWouldChangeNothing(wanted: string, target: string): Promise<boolean> {
-  try {
-    return (await fs.readFile(target, 'utf-8')) === wanted;
-  } catch { return false; }
-}
-
 // ── Convergence ────────────────────────────────────────────────────────────
 
 /**
@@ -131,14 +110,9 @@ async function writeWouldChangeNothing(wanted: string, target: string): Promise<
  * INERT until that directive fires, which happens only for a provider with no
  * learned conventions.
  *
- * Writes the agent in unless the installed file is already byte-identical to the
- * source wearing the tracker-server stamp (D-TRACKER-SERVER-ALLOWLIST; the stamp is the
- * only difference between the installed file and its source, which is why the comparison
- * is against the STAMPED text: against the bare source the file would differ on every run).
- * Compared rather than trusted for existing, so a truncated or hand-edited
- * file self-heals; compared rather than re-written blind, so a run that changes
- * nothing reports `unchanged` and the summary stays quiet
- * (see {@link writeWouldChangeNothing}).
+ * Compare the installed file with the source after the server stamp and model and effort carry.
+ * A byte match reports `unchanged`; a difference in the rest of the file triggers a repair.
+ * The saved mapping remains the authority. Init applies it after this converge.
  *
  * An `agents/devflow` that is a link, or not a folder, is refused: nothing is written there, and the
  * folder is named in `refusedFolders` and in a warning. A `setup.md` that is a link is replaced by a
@@ -198,11 +172,11 @@ export async function convergeTrackerArtifacts(
     return finish(false, 'unchanged');
   }
 
-  // Already converged — nothing to write, and nothing for the summary to announce.
-  // The directory is not created either: an identical file at the target means it is
-  // already there (see {@link writeWouldChangeNothing}).
-  if (await writeWouldChangeNothing(wanted, target)) {
-    return finish(true, 'unchanged');
+  // Carry only from a regular installed file, never from the target of a link.
+  const installed = readOwnFileSync(target, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
+  if (installed.kind === 'ok') {
+    wanted = carryAgentOverrides(wanted, installed.bytes.toString('utf-8'));
+    if (installed.bytes.equals(Buffer.from(wanted))) return finish(true, 'unchanged');
   }
 
   try {

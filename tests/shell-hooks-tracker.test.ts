@@ -233,7 +233,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   // The positive path
   // ---------------------------------------------------------------------------
 
-  it('emits the directive for jira: Setup agent, sonnet, background, validated provider', () => {
+  it('emits the directive for jira: Setup agent, no model, background, validated provider', () => {
     seedTracker(homeDir, { provider: 'jira' });
 
     const { stdout, exitCode } = run();
@@ -241,8 +241,9 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
     const ctx = contextOf(stdout);
     expect(ctx).toContain(BANNER);
-    expect(ctx).toContain('subagent_type="Setup"');
-    expect(ctx).toContain('model="sonnet"');
+    const directive = ctx.split('\n').find(line => line.startsWith('Agent(subagent_type="Setup"'));
+    expect(directive).toBeDefined();
+    expect(directive).not.toMatch(/\bmodel\s*[:=]/);
     expect(ctx).toContain('run_in_background: true');
     expect(ctx).toContain('Provider: jira');
     // The resolved absolute ~/.devflow path, never a literal `~` (§14.5).
@@ -1515,7 +1516,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
    * the RAW manifest value would write an unvalidated third-party string there,
    * which is the same sink problem as additionalContext with a slower fuse.
    */
-  const DBG_ALLOWED_VARS = ['TRACKER_PROVIDER', 'TRACKER_MODEL', 'TRACKER_ATTEMPTS', 'TRACKER_ATTEMPTS_MAX'];
+  const DBG_ALLOWED_VARS = ['TRACKER_PROVIDER', 'TRACKER_ATTEMPTS', 'TRACKER_ATTEMPTS_MAX'];
 
   function collectTrackerDbgViolations(source: string): string[] {
     const section = source.slice(source.indexOf('# --- Section 3:'));
@@ -1548,31 +1549,6 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(collectTrackerDbgViolations(seeded)).toEqual([
       'dbg "tracker provider rejected: $TRACKER_RAW_VALUE" — $TRACKER_RAW_VALUE',
     ]);
-  });
-
-  // ---------------------------------------------------------------------------
-  // Model tier parity — the hook literal and the agent frontmatter are one value
-  // ---------------------------------------------------------------------------
-
-  it("the hook's model literal equals the Setup agent's shipped default", async () => {
-    const { loadShippedAgentDefaults } = await import('../src/core/agent-models.js');
-    const defaults = await loadShippedAgentDefaults();
-    const trackerModel = defaults.setup?.model;
-    expect(trackerModel, 'no shipped default for the Setup agent — run `npm run build`')
-      .toBeDefined();
-    expect(HOOK_SOURCE).toContain(`TRACKER_MODEL="${trackerModel}"`);
-
-    seedTracker(homeDir, { provider: 'jira' });
-    expect(contextOf(run().stdout)).toContain(`model="${trackerModel}"`);
-  });
-
-  it('the model tier is a constant, never read from a config file', () => {
-    // There is no tracker tuning config. The `case` is an assertion of the closed
-    // domain, not a sanitiser — and it is the single place the tier is validated,
-    // so a later config read cannot be wired in without passing through it.
-    const section = HOOK_SOURCE.slice(HOOK_SOURCE.indexOf('# --- Section 3:'));
-    expect(section).toMatch(/case "\$TRACKER_MODEL" in\n\s*opus\|sonnet\|haiku\)/);
-    expect(section).not.toMatch(/TRACKER_MODEL=\$\(/);
   });
 
   // ---------------------------------------------------------------------------

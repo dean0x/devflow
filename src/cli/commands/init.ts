@@ -20,7 +20,7 @@ import { formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, forma
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
-import { convergeTrackerArtifacts, type ConvergeTrackerArtifactsResult, type TrackerAgentState } from '../../targets/claude-code/tracker-install.js';
+import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifactsResult, type TrackerAgentState } from '../../targets/claude-code/tracker-install.js';
 import {
   installSettings,
   installManagedSettings,
@@ -47,7 +47,7 @@ import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingM
 import { addCaptureHooks, removeCaptureHooks } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
-import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries } from '../../core/agent-models.js';
+import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
@@ -242,6 +242,10 @@ export async function reapplyAgentMappingForInit(opts: {
 
   const reapply = { proxyEnabled, installDir: path.join(claudeDir, 'agents', 'devflow'), devflowDir };
   const result = handle === undefined ? await reapplyAgentMapping(reapply) : await reapplyAgentMappingLocked(handle, reapply);
+  return reportInitAgentReapply(result, verbose);
+}
+
+function reportInitAgentReapply(result: ReapplyResult, verbose: boolean): LinkReport {
   if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
   const links: LinkReport = { replacedLinks: result.replacedLinks, refusedFolders: result.refusedFolders };
   if (verbose) {
@@ -2801,7 +2805,16 @@ export const initCommand = new Command('init')
         manifestData,
         io: buildTrackerLifecycleIO(),
       });
-      return { agentMappingLinks, trackerLifecycle, installRecord };
+      const setupMappingLinks = trackerLifecycle.manifestWritten
+        // Setup can be new or carry stale defaults, even if the saved mapping is empty.
+        ? reportInitAgentReapply(await reapplyAgentMappingLocked(handle, {
+          agentName: SETUP_AGENT_NAME,
+          installDir: path.join(claudeDir, 'agents', 'devflow'),
+          devflowDir,
+          proxyEnabled,
+        }), verbose)
+        : newLinkReport();
+      return { agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks), trackerLifecycle, installRecord };
     });
     if (!proxyUpdate.ok || proxyUpdate.value === null) {
       if (!waitedForProxyUpdate) s.stop('');

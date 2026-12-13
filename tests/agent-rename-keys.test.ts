@@ -259,7 +259,8 @@ describe(`${V2} migration`, () => {
 
 describe('canonicalise-agent-keys-v3 migration', () => {
   const id = 'canonicalise-agent-keys-v3';
-  const tracker = { model: 'cursor:example', effort: 'low', note: 'kept' };
+  // A paid selection belongs to this agent. The key move does not copy it to another agent.
+  const tracker = { model: 'cursor:paid-test', effort: 'low', note: 'kept' };
   const setup = { model: 'haiku' };
   let dir: string;
   let file: string;

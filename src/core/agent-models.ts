@@ -347,7 +347,7 @@ export function canonicaliseAgentKeys<T>(
 // parseAgentMappingEnvelope — raw envelope reader for migrations
 // ---------------------------------------------------------------------------
 
-const MAX_AGENT_FILE_BYTES = 1024 * 1024;
+export const MAX_AGENT_FILE_BYTES = 1024 * 1024;
 const MAX_MAPPING_BYTES = 256 * 1024;
 const MAX_MAPPING_ROWS = 1024;
 const MAX_INSTALLED_AGENT_ENTRIES = 1024;
@@ -941,6 +941,8 @@ export interface ReapplyOptions {
 }
 
 export interface LockedReapplyOptions extends ReapplyOptions {
+  /** Limit the reapply to one installed agent. */
+  agentName?: string;
   /** Provider view and catalog from the caller's locked read, if available. */
   view?: ProviderView;
   catalog?: ExternalModelCatalog;
@@ -1053,20 +1055,16 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
 
   const shippedDefaults = opts.shippedDefaults ?? await loadShippedAgentDefaults(opts.agentSourceDirs, { onWarning: warn });
 
-  // Build the union of: all registered agent names + all names in the mapping
-  // (so agents not yet in the registry but configured are also processed).
-  const registryNames = new Set(getAllAgentNames());
-  const mappingNames = new Set(Object.keys(agentOnlyMapping(mapping)));
-  const allNames = new Set([...registryNames, ...mappingNames]);
+  // A full reapply also includes configured agents that are not in the registry.
+  const allNamesList = opts.agentName === undefined
+    ? [...new Set([...getAllAgentNames(), ...Object.keys(agentOnlyMapping(mapping))])]
+    : [opts.agentName];
 
   type AgentOutcome = { localWarnings: string[] } & (
     | { bucket: 'updated'; replacedLinks: string[]; modelChanged: boolean }
     | { bucket: 'unchanged' | 'skipped' | 'invalid-mapping' }
     | { bucket: 'failed'; error: string }
   );
-
-  // Stable iteration order — Set preserves insertion order, array fixes it for the map.
-  const allNamesList = [...allNames];
 
   const perResults = await Promise.all(
     allNamesList.map(async (agentName): Promise<AgentOutcome> => {

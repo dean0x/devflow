@@ -22,9 +22,8 @@
  * `model=` quoted inside a prompt is not an argument; the prompt that follows an
  * `Agent(...):` line sits outside the parentheses and is never scanned.
  *
- * Hook scripts sit outside the scan by design: the Tracker directive pins its
- * model, and the Curation directive emits one only under the precedence the
- * session-start hook documents.
+ * The Setup directive in the session-start hook uses the same scan after shell
+ * quote unescape. Curate can still name a model under its documented rules.
  *
  * Why a green run is not enough on its own (and what backs it)
  * -----------------------------------------------------------
@@ -256,6 +255,25 @@ const corpus = [...corpusByRoot.values()].flat()
 const sites = findSpawnSites(corpus)
 const agentSites = sites.filter(site => site.form === 'Agent')
 
+const CONTEXT_HOOK = 'src/assets/scripts/hooks/session-start-context'
+
+function setupDirectiveSites(content: string): SpawnSite[] {
+  return findSpawnSites([{ path: CONTEXT_HOOK, content: content.replaceAll('\\"', '"') }])
+    .filter(site => site.form === 'Agent' && spawnedType(site) === 'Setup')
+}
+
+describe('the Setup hook directive', () => {
+  it('has one complete spawn and names no model', () => {
+    const setup = setupDirectiveSites(readFileSync(path.join(ROOT, CONTEXT_HOOK), 'utf-8'))
+    expect(setup.map(site => site.balanced)).toEqual([true])
+    expect(modelOffenders(setup).map(describeOffender)).toEqual([])
+  })
+
+  it('flags a shell-quoted Setup directive that names a model', () => {
+    const probe = String.raw`TRACKER_SECTION="Agent(subagent_type=\"Setup\", model=\"sonnet\")"`
+    expect(modelOffenders(setupDirectiveSites(probe)).map(spawnedType)).toEqual(['Setup'])
+  })
+})
 
 describe('no spawn names a model of its own (D-SPAWN-NO-MODEL)', () => {
   it('every scanned root contributes files, so none can go missing unseen', () => {

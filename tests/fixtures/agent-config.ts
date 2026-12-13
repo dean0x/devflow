@@ -494,10 +494,9 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     digest: ['context-economy', 'untrusted-input', 'no-secrets'],
   },
   /**
-   * D-TRACKER-ROW: Setup is a deliberate constant: its model is pinned equal to the
-   * session-start hook that spawns it (`TRACKER_MODEL`; tests/guards/agent-config.test.ts holds
-   * this row equal to both the hook literal and `loadShippedAgentDefaults()['setup'].model`),
-   * and it ships no effort line. It holds an allowlist of the built-in tools its body directs:
+   * D-TRACKER-ROW: Setup ships a Claude model alias and no effort line. Its installed model
+   * and effort can differ from the shipped defaults. The hook names no model.
+   * Setup holds an allowlist of the built-in tools its body directs:
    * Bash for the claim, the history sampling and the one scrub-gated write chain, Read for the
    * file it opens, ToolSearch to load a tracker server's tool schemas. It has no Write: its one
    * file is written by that Bash chain, and a Write tool would be a second way to write outside

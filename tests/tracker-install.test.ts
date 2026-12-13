@@ -98,6 +98,33 @@ describe('convergeTrackerArtifacts: the Setup agent file', () => {
     expect(await exists(agentFile())).toBe(true);
   });
 
+  it('keeps the installed model and effort when it restamps tracker servers', async () => {
+    await convergeTrackerArtifacts({ claudeDir, warn });
+    const body = await fs.readFile(agentFile(), 'utf-8');
+    await fs.writeFile(agentFile(), body.replace(/^model: sonnet$/m, 'model: opus\neffort: high'));
+
+    const result = await convergeTrackerArtifacts({ claudeDir, warn, servers: ['linear'] });
+
+    expect(result).toEqual({ converged: true, agent: 'installed', ...NO_LINKS });
+    const installed = await fs.readFile(agentFile(), 'utf-8');
+    expect(installed).toMatch(/^model: opus\neffort: high$/m);
+    expect(installed).toContain('mcp__linear');
+  });
+
+  it('replaces a link even when it points to the exact wanted Setup bytes', async () => {
+    await convergeTrackerArtifacts({ claudeDir, warn });
+    const target = path.join(tempHome, 'linked-agent.md');
+    const bytes = await fs.readFile(agentFile());
+    await fs.rename(agentFile(), target);
+    await fs.symlink(target, agentFile());
+
+    const result = await convergeTrackerArtifacts({ claudeDir, warn });
+
+    expect(result).toEqual({ converged: true, agent: 'installed', ...NO_LINKS, replacedLinks: [agentFile()] });
+    expect((await fs.lstat(agentFile())).isFile()).toBe(true);
+    expect(await fs.readFile(target)).toEqual(bytes);
+  });
+
   it('reports a hand-edited agent as INSTALLED — drift is converged, never hidden', async () => {
     await convergeTrackerArtifacts({ claudeDir, warn });
     const canonical = await fs.readFile(agentFile(), 'utf-8');

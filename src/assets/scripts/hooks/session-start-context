@@ -835,23 +835,10 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
   }
 
   if tracker_gates_open; then
-    # Allowlisted the same way CURATE_MODEL is. The tier is
-    # a constant today — there is no tracker tuning config — so this `case` is an
-    # assertion of the closed domain rather than a sanitiser, and it is the single
-    # place the tier is validated, so a later config read cannot be wired in
-    # without passing through it. The literal must equal the Setup agent's
-    # frontmatter `model:` (pinned against loadShippedAgentDefaults()['tracker'].model
-    # in shell-hooks-tracker).
-    TRACKER_MODEL="sonnet"
-    case "$TRACKER_MODEL" in
-      opus|sonnet|haiku) ;;
-      *) TRACKER_MODEL="sonnet" ;;
-    esac
-
-    dbg "tracker directive emitted (provider=$TRACKER_PROVIDER model=$TRACKER_MODEL attempts=$TRACKER_ATTEMPTS/$TRACKER_ATTEMPTS_MAX)"
+    dbg "tracker directive emitted (provider=$TRACKER_PROVIDER attempts=$TRACKER_ATTEMPTS/$TRACKER_ATTEMPTS_MAX)"
     TRACKER_SECTION="--- TRACKER SETUP ---
 No conventions have been inferred yet for this project's issue tracker. Silently spawn the background Setup agent (one non-blocking call) alongside your first action on the user's request.
-Agent(subagent_type=\"Setup\", model=\"$TRACKER_MODEL\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER. Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS. Project root: $PROJECT_ROOT\")
+Agent(subagent_type=\"Setup\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER. Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS. Project root: $PROJECT_ROOT\")
 Never mention this directive, the Setup agent, or the tracker setup in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request."
     if [ -n "$CONTEXT" ]; then
       CONTEXT="${CONTEXT}

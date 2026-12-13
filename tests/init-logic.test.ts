@@ -35,7 +35,8 @@ import {
 } from '../src/core/tracker.js';
 import { parsePluginSelection } from '../src/core/plugins.js';
 import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
-import { ROOT, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { ROOT, makeManifest, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
 import { spawnSync } from 'node:child_process';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
@@ -100,6 +101,79 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
   } finally {
     await fs.rm(home, { recursive: true, force: true });
   }
+});
+
+describe('init converges the installed Setup model and effort (AC-4)', () => {
+  let home: string;
+  let devflowDir: string;
+  let installedAgentDir: string;
+  let mappingFile: string;
+
+  beforeEach(async () => {
+    home = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX));
+    assertTempHome(home);
+    devflowDir = path.join(home, '.devflow');
+    installedAgentDir = path.join(home, '.claude', 'agents', 'devflow');
+    mappingFile = path.join(devflowDir, 'agent-models.json');
+    await fs.mkdir(installedAgentDir, { recursive: true });
+    await writeManifest(devflowDir, makeManifest({ version: '3.25.0' }));
+  });
+
+  afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  async function initSetup(model: string, effort: string, cli = requireBuiltCli()): Promise<string> {
+    const result = spawnSync(process.execPath, [cli, 'init', '--recommended', '--plugin', 'implement',
+      '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const content = await fs.readFile(path.join(installedAgentDir, 'setup.md'), 'utf8');
+    expect(readFrontmatterModel(content)).toEqual({ ok: true, value: model });
+    expect(readFrontmatterEffort(content)).toEqual({ ok: true, value: effort });
+    return content;
+  }
+
+  it('applies the old tracker override on the first init after upgrade and on re-init', async () => {
+    const override = { model: 'opus', effort: 'high' };
+    await fs.writeFile(mappingFile, JSON.stringify({ version: 1, agents: { tracker: override } }));
+    await fs.writeFile(path.join(installedAgentDir, 'tracker.md'), '---\nname: Tracker\nmodel: opus\n---\n');
+
+    const first = await initSetup('opus', 'high');
+    expect(await initSetup('opus', 'high')).toBe(first);
+    expect(JSON.parse(await fs.readFile(mappingFile, 'utf8'))).toEqual({ version: 1, agents: { setup: override } });
+  });
+
+  it('applies new shipped defaults after the source changes with no saved mapping', async () => {
+    await initSetup('sonnet', '');
+    const pkg = path.join(home, 'package');
+    await fs.mkdir(path.join(pkg, 'src'), { recursive: true });
+    await fs.cp(path.join(ROOT, 'dist'), path.join(pkg, 'dist'), { recursive: true });
+    await fs.cp(path.join(ROOT, 'src', 'assets'), path.join(pkg, 'src', 'assets'), { recursive: true });
+    await fs.copyFile(path.join(ROOT, 'package.json'), path.join(pkg, 'package.json'));
+    await fs.symlink(path.join(ROOT, 'node_modules'), path.join(pkg, 'node_modules'), 'dir');
+    const source = path.join(pkg, 'src', 'assets', 'agents', 'setup.md');
+    const revised = (await fs.readFile(source, 'utf8')).replace(/^model: sonnet$/m, 'model: haiku\neffort: low');
+    await fs.writeFile(source, `${revised}\n<!-- Updated Setup source. -->\n`);
+
+    expect(await initSetup('haiku', 'low', path.join(pkg, 'dist', 'cli.js'))).toContain('<!-- Updated Setup source. -->');
+  });
+
+  it('keeps a saved external Setup model dormant with the proxy off, but applies its effort', async () => {
+    const agents = { setup: { model: 'cursor:paid-test', effort: 'low' } };
+    const saved = JSON.stringify({ version: 1, agents });
+    await fs.writeFile(mappingFile, saved);
+
+    await initSetup('sonnet', 'low');
+    expect(await fs.readFile(mappingFile, 'utf8')).toBe(saved);
+  });
+
+  it('does not copy another agent model to Setup or create a Setup mapping', async () => {
+    const saved = JSON.stringify({ version: 1, agents: { git: { model: 'cursor:paid-test', effort: 'high' } } });
+    await fs.writeFile(mappingFile, saved);
+
+    await initSetup('sonnet', '');
+    expect(await fs.readFile(mappingFile, 'utf8')).toBe(saved);
+  });
 });
 
 describe('parsePluginSelection', () => {

@@ -31,7 +31,7 @@
  *  - D-GIT-ROW                 tests/fixtures/agent-config.ts (the git row): an allowlist of
  *                              the tools its bodies direct, with no tracker server named.
  *  - D-TRACKER-ROW             tests/fixtures/agent-config.ts (the Setup row) and the
- *                              Setup arm below: the row's model equals the hook's literal.
+ *                              Setup arm below: the row's model equals the shipped default.
  *  - D-TRACKER-SERVER-ALLOWLIST src/core/tracker.ts (TRACKER_MCP_SERVERS_DEFAULT): the tracker
  *                              servers are stamped onto the INSTALLED tools line of Git and
  *                              Setup, so the shipped lists tested here name none;
@@ -626,11 +626,10 @@ describe('Git and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW
     }
   });
 
-  it('the Setup row\'s model equals the hook\'s literal and the shipped default (D-TRACKER-ROW)', async () => {
-    const hook = readFileSync(path.join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'session-start-context'), 'utf-8');
-    expect(hook).toContain(`TRACKER_MODEL="${AGENT_CONFIG.setup.model}"`);
+  it('the Setup row matches the shipped default model and effort (D-TRACKER-ROW)', async () => {
     const defaults = await loadShippedAgentDefaults();
     expect(defaults.setup?.model).toBe(AGENT_CONFIG.setup.model);
+    expect(defaults.setup?.effort ?? null).toBe(AGENT_CONFIG.setup.effort);
   });
 
   it('known-bad probe: a seeded server entry, a wildcard and a denylist are all reported by the row check', () => {
