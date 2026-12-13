@@ -650,8 +650,10 @@ describe('code-host release notes', () => {
 
   it.each(['jira', 'linear'])('%s uses one default for absent or discarded display tokens', provider => {
     const ref = gatherRef(provider)
-    expect(ref).toContain('apply `## Reference Rendering` through the gate below')
+    expect(ref).toMatch(/^ +- (?:For team keys, )?apply the `## Reference Rendering` gate\b/im)
+    expect(ref).toMatch(/For an absent or discarded token, render .* with the default\b/)
     expect(ref).toContain('the SAME outcome: the documented default')
+    expect(ref).toContain('`### Substitutions`, outside `SHIPPED_SECTION`')
     expect(ref).not.toMatch(/absent or discarded, render the (?:key|reference) itself/)
   })
 
