@@ -1,5 +1,6 @@
 import type { ComponentResult, GatherContext } from '../types.js';
 import { dim, white } from '../colors.js';
+import { modelWindowSize } from '../context-window.js';
 
 export default async function model(
   ctx: GatherContext,
@@ -11,7 +12,7 @@ export default async function model(
     .replace(/^Claude\s+/i, '')
     .replace(/\s*\(\d+[KkMm]\s*context\)\s*$/, '');
 
-  const cwSize = ctx.stdin.context_window?.context_window_size;
+  const cwSize = modelWindowSize(ctx.stdin);
   let sizeStr = '';
   if (cwSize) {
     sizeStr =

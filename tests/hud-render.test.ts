@@ -131,7 +131,7 @@ describe('render', () => {
     const ctx = makeCtx({
       stdin: {
         model: { display_name: 'Claude Opus 4' },
-        context_window: { context_window_size: 200000, used_percentage: 20 },
+        context_window: { context_window_size: 200000, current_usage: { input_tokens: 40000 } },
         cost: { total_cost_usd: 1.25 },
       },
       usage: { fiveHourPercent: 30, sevenDayPercent: 60, fiveHourResetsAt: null, sevenDayResetsAt: null },
@@ -140,7 +140,7 @@ describe('render', () => {
     const lines = stripAnsi(await render(ctx)).split('\n');
 
     expect(lines).toHaveLength(3);
-    expect(lines[1]).toMatch(/^Context .{8} 20% · 5h .{8} 30% · 7d .{8} 60%$/);
+    expect(lines[1]).toMatch(/^Context .{8} 40k · 20% · 5h .{8} 30% · 7d .{8} 60%$/);
     expect(lines[2]).toBe('Opus 4 [200k] · $1.25');
     expect(lines.join('\n')).not.toContain('Codex');
   });

@@ -11,9 +11,19 @@ export interface StdinData {
   model?: { display_name?: string; id?: string };
   cwd?: string;
   context_window?: {
+    /** The model context window in tokens. */
     context_window_size?: number;
-    current_usage?: { input_tokens?: number; output_tokens?: number };
-    used_percentage?: number;
+    /** input + cache creation + cache read tokens; 0 before the first API response. */
+    total_input_tokens?: number;
+    /** Null before the first API response and after /compact. */
+    current_usage?: {
+      input_tokens?: number;
+      output_tokens?: number;
+      cache_creation_input_tokens?: number;
+      cache_read_input_tokens?: number;
+    } | null;
+    /** A share of the auto-compact window, not of the model window. The HUD does not show it. */
+    used_percentage?: number | null;
   };
   cost?: { total_cost_usd?: number };
   session_id?: string;

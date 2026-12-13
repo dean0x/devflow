@@ -161,13 +161,13 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
       home: emptyHome,
       lookupPath: emptyPath,
       stdin: {
-        context_window: { used_percentage: 20 },
+        context_window: { context_window_size: 200000, current_usage: { input_tokens: 40000 } },
         rate_limits: { five_hour: { used_percentage: 30 }, seven_day: { used_percentage: 60 } },
         cost: { total_cost_usd: 1.25 },
       },
     });
 
-    expect(line).toMatch(/Context .{8} 20% · 5h .{8} 30% · 7d .{8} 60%/);
+    expect(line).toMatch(/Context .{8} 40k · 20% · 5h .{8} 30% · 7d .{8} 60%/);
     expect(line).toContain('$1.25');
     expect(line).not.toContain('Codex');
   });

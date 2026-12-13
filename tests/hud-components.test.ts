@@ -231,6 +231,14 @@ describe('model component', () => {
     expect(result!.raw).toBe('Opus 4.6 [1m]');
   });
 
+  it('takes a 1M window from a [1m] model id when the size is absent', async () => {
+    const ctx = makeCtx({
+      stdin: { model: { id: 'claude-opus-4-6[1m]', display_name: 'Opus 4.6' } },
+    });
+    const result = await model(ctx);
+    expect(result!.raw).toBe('Opus 4.6 [1m]');
+  });
+
   it('handles names without Claude prefix', async () => {
     const ctx = makeCtx({
       stdin: { model: { display_name: 'Opus 4.6' } },
@@ -248,88 +256,107 @@ describe('model component', () => {
 });
 
 describe('contextUsage component', () => {
-  it('shows green for low usage (<50%)', async () => {
-    const ctx = makeCtx({
+  function usage(window: number | undefined, input: number, cacheCreate = 0, cacheRead = 0) {
+    return makeCtx({
       stdin: {
         context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 50000 },
+          ...(window === undefined ? {} : { context_window_size: window }),
+          current_usage: {
+            input_tokens: input,
+            cache_creation_input_tokens: cacheCreate,
+            cache_read_input_tokens: cacheRead,
+          },
+        },
+      },
+    });
+  }
+
+  it('shows the share of a 1M window with cache tokens counted, not used_percentage', async () => {
+    const ctx = makeCtx({
+      stdin: {
+        model: { id: 'claude-opus-5-5', display_name: 'Opus' },
+        context_window: {
+          context_window_size: 1_000_000,
+          used_percentage: 70,
+          current_usage: { input_tokens: 2000, cache_creation_input_tokens: 5000, cache_read_input_tokens: 170000 },
         },
       },
     });
     const result = await contextUsage(ctx);
-    expect(result).not.toBeNull();
-    expect(result!.raw).toContain('Context ');
-    expect(result!.raw).toContain('25%');
-    expect(result!.raw).toContain('\u2588'); // filled bar
-    expect(result!.raw).toContain('\u2591'); // empty bar
-    // Green for < 50%
+    expect(result!.raw).toBe('Context █░░░░░░░ 177k · 18%');
     expect(result!.text).toContain('\x1b[32m');
   });
 
-  it('shows yellow for 50-79% usage', async () => {
+  it('shows the share of a 200k window', async () => {
+    const result = await contextUsage(usage(200_000, 8500, 5000, 2000));
+    expect(result!.raw).toBe('Context █░░░░░░░ 16k · 8%');
+  });
+
+  it('takes the window from a [1m] model id when the reported size is smaller', async () => {
     const ctx = makeCtx({
       stdin: {
-        context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 110000 },
-        },
+        model: { id: 'claude-opus-4-6[1m]', display_name: 'Opus 4.6 (1M context)' },
+        context_window: { context_window_size: 400_000, current_usage: { cache_read_input_tokens: 177_000 } },
       },
     });
     const result = await contextUsage(ctx);
-    expect(result!.raw).toContain('55%');
-    // Yellow for 50-79%
+    expect(result!.raw).toContain('177k · 18%');
+  });
+
+  it('takes the window from the display name when the size is absent', async () => {
+    const ctx = makeCtx({
+      stdin: {
+        model: { display_name: 'Opus 4.6 (1M context)' },
+        context_window: { total_input_tokens: 250_000 },
+      },
+    });
+    const result = await contextUsage(ctx);
+    expect(result!.raw).toContain('250k · 25%');
+  });
+
+  it('uses total_input_tokens when current_usage is null', async () => {
+    const ctx = makeCtx({
+      stdin: { context_window: { context_window_size: 200_000, total_input_tokens: 15_500, current_usage: null } },
+    });
+    const result = await contextUsage(ctx);
+    expect(result!.raw).toContain('16k · 8%');
+  });
+
+  it('shows yellow for 50-79% usage', async () => {
+    const result = await contextUsage(usage(200_000, 10_000, 0, 100_000));
+    expect(result!.raw).toContain('110k · 55%');
     expect(result!.text).toContain('\x1b[33m');
   });
 
-  it('shows red for 80%+ with token breakdown', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 180000 },
-        },
-      },
-    });
-    const result = await contextUsage(ctx);
-    expect(result!.raw).toContain('90%');
-    expect(result!.raw).toContain('(in: 180k)');
-    // Red for 80%+
+  it('shows red for 80%+ usage', async () => {
+    const result = await contextUsage(usage(200_000, 180_000));
+    expect(result!.raw).toContain('180k · 90%');
     expect(result!.text).toContain('\x1b[31m');
   });
 
-  it('prefers used_percentage over computed value', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 50000 },
-          used_percentage: 42,
-        },
-      },
-    });
-    const result = await contextUsage(ctx);
-    expect(result).not.toBeNull();
-    expect(result!.raw).toContain('42%');
+  it('keeps the bar width when usage exceeds the window', async () => {
+    const result = await contextUsage(usage(200_000, 240_000));
+    expect(result!.raw).toBe(`Context ${'█'.repeat(8)} 240k · 120%`);
   });
 
-  it('renders 0% as valid green bar', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          used_percentage: 0,
-        },
-      },
-    });
-    const result = await contextUsage(ctx);
-    expect(result).not.toBeNull();
-    expect(result!.raw).toContain('0%');
+  it('shows a count below 1k without a unit', async () => {
+    const result = await contextUsage(usage(200_000, 850));
+    expect(result!.raw).toContain('850 · 0%');
   });
 
-  it('returns null when no context window data', async () => {
-    const ctx = makeCtx();
-    const result = await contextUsage(ctx);
+  it.each([
+    ['no context window', {}],
+    ['only used_percentage', { context_window: { context_window_size: 200_000, used_percentage: 42 } }],
+    ['null usage before the first response', { context_window: { context_window_size: 200_000, current_usage: null, total_input_tokens: 0 } }],
+    ['zero usage after /compact', { context_window: { context_window_size: 200_000, current_usage: { input_tokens: 0, cache_read_input_tokens: 0 } } }],
+    ['non-numeric usage', { context_window: { context_window_size: 200_000, current_usage: { input_tokens: '5000' } } }],
+  ])('returns null for %s', async (_label, stdin) => {
+    const result = await contextUsage(makeCtx({ stdin: stdin as StdinData }));
+    expect(result).toBeNull();
+  });
+
+  it('returns null when no window size is known', async () => {
+    const result = await contextUsage(usage(undefined, 50_000));
     expect(result).toBeNull();
   });
 });
