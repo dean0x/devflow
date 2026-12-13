@@ -1,5 +1,5 @@
 /**
- * D-TRACKER-SERVER-ALLOWLIST: the Git and Tracker agents hold a tool allowlist, and the tracker
+ * D-TRACKER-SERVER-ALLOWLIST: the Git and Setup agents hold a tool allowlist, and the tracker
  * tool servers the user has connected are stamped onto the INSTALLED `tools:` line of those two
  * agents (src/targets/claude-code/tracker-servers.ts). `devflow tracker --servers` sets the list.
  *
@@ -7,7 +7,7 @@
  * ~/.devflow; the one subprocess layer pins HOME to a temp directory through sandboxEnv):
  *   - the domain: the default list, the strict parser, the manifest normaliser
  *   - the manifest reader: absent and malformed `servers` heal without losing the manifest
- *   - every path that writes an installed git.md or tracker.md, and the ones that must preserve it
+ *   - every path that writes an installed git.md or setup.md, and the ones that must preserve it
  *   - the `--servers` orchestrator and the `--status` line
  *   - AC-401: the compiled CLI, installing under each provider and re-stamping
  *
@@ -263,7 +263,7 @@ describe('readManifest: the servers field', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Every path that writes an installed git.md or tracker.md
+// Every path that writes an installed git.md or setup.md
 // ---------------------------------------------------------------------------
 
 describe('the installed agents wear the stamp, whichever path wrote them', () => {
@@ -347,7 +347,7 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
       expect(await read('git')).toBe(before);
     });
 
-    it('does not stamp any agent but Git and Tracker', async () => {
+    it('does not stamp any agent but Git and Setup', async () => {
       await install(['devflow-implement']);
       for (const name of ['code', 'validate', 'knowledge', 'test']) {
         expect(await read(name), name).toBe(resolveAgentSource(name).content);
@@ -359,32 +359,32 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
     const converge = (servers?: readonly string[]) =>
       convergeTrackerArtifacts({ claudeDir, warn: msg => { warnings.push(msg); }, ...(servers === undefined ? {} : { servers }) });
 
-    it('stamps the Tracker agent with the default list, and says so only once', async () => {
+    it('stamps the Setup agent with the default list, and says so only once', async () => {
       expect(await converge()).toEqual({ converged: true, agent: 'installed', ...NO_LINKS });
-      expect(toolsOf(await read('tracker'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
+      expect(toolsOf(await read('setup'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
       // Idempotence is asserted through the real entry point, run twice: the second run moves nothing.
-      const first = await read('tracker');
+      const first = await read('setup');
       expect(await converge()).toEqual({ converged: true, agent: 'unchanged', ...NO_LINKS });
-      expect(await read('tracker')).toBe(first);
+      expect(await read('setup')).toBe(first);
     });
 
     it('a changed list is a write, an identical one is not, and the stamp is replaced', async () => {
       await converge(['a', 'b']);
       expect(await converge(['a', 'b'])).toEqual({ converged: true, agent: 'unchanged', ...NO_LINKS });
       expect(await converge(['c'])).toEqual({ converged: true, agent: 'installed', ...NO_LINKS });
-      expect(toolsOf(await read('tracker'))).toEqual([...TRACKER_CORE, 'mcp__c']);
+      expect(toolsOf(await read('setup'))).toEqual([...TRACKER_CORE, 'mcp__c']);
     });
 
     it('self-heals a hand-edited or unstamped copy', async () => {
       await converge(['a']);
-      await fs.writeFile(installed('tracker'), resolveAgentSource('tracker').content);
+      await fs.writeFile(installed('setup'), resolveAgentSource('setup').content);
       expect(await converge(['a'])).toEqual({ converged: true, agent: 'installed', ...NO_LINKS });
-      expect(toolsOf(await read('tracker'))).toEqual([...TRACKER_CORE, 'mcp__a']);
+      expect(toolsOf(await read('setup'))).toEqual([...TRACKER_CORE, 'mcp__a']);
     });
   });
 
   describe('the prompt variant converge carries the stamp instead of dropping it', () => {
-    // The shipped roster holds neither Git nor Tracker today (neither has a curation arm), so a
+    // The shipped roster holds neither Git nor Setup today (neither has a curation arm), so a
     // temp package root gives the converge a Git variant to write: the path a future arm would take.
     let packageRoot: string;
 
@@ -452,11 +452,11 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
       await convergeTrackerArtifacts({ claudeDir, warn: () => {} });
 
       const first = await restamp(['x', 'y']);
-      expect(first).toEqual({ rewritten: ['git', 'tracker'], unchanged: [], absent: [], failed: [], ...NO_LINKS });
+      expect(first).toEqual({ rewritten: ['git', 'setup'], unchanged: [], absent: [], failed: [], ...NO_LINKS });
       expect(toolsOf(await read('git'))).toEqual([...GIT_CORE, 'mcp__x', 'mcp__y']);
-      expect(toolsOf(await read('tracker'))).toEqual([...TRACKER_CORE, 'mcp__x', 'mcp__y']);
+      expect(toolsOf(await read('setup'))).toEqual([...TRACKER_CORE, 'mcp__x', 'mcp__y']);
 
-      expect(await restamp(['x', 'y'])).toEqual({ rewritten: [], unchanged: ['git', 'tracker'], absent: [], failed: [], ...NO_LINKS });
+      expect(await restamp(['x', 'y'])).toEqual({ rewritten: [], unchanged: ['git', 'setup'], absent: [], failed: [], ...NO_LINKS });
 
       await restamp([...TRACKER_MCP_SERVERS_DEFAULT]);
       expect(toolsOf(await read('git'))).toEqual([...GIT_CORE, ...DEFAULT_TOOLS]);
@@ -467,8 +467,8 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
       await install(['devflow-plan']);
       const result = await restamp(['x']);
       expect(result.rewritten).toEqual(['git']);
-      expect(result.absent).toEqual(['tracker']);
-      expect(await exists(installed('tracker'))).toBe(false);
+      expect(result.absent).toEqual(['setup']);
+      expect(await exists(installed('setup'))).toBe(false);
     });
 
     it('refuses a file it cannot stamp and says so, without touching it', async () => {
@@ -483,7 +483,7 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
 
     it('refuses a relative claudeDir instead of resolving it against the working directory', async () => {
       const result = await restampTrackerAgents({ claudeDir: 'relative/.claude', servers: ['x'], warn: m => warnings.push(m) });
-      expect(result.failed).toEqual(['git', 'tracker']);
+      expect(result.failed).toEqual(['git', 'setup']);
       expect(warnings.join('\n')).toContain('not an absolute path');
     });
   });
@@ -506,8 +506,8 @@ describe('runTrackerServers: manifest first, then the installed agents', () => {
       restamp: async (_claudeDir, servers) => {
         calls.push(`restamp:${servers.join('+')}`);
         return opts.absent
-          ? { rewritten: [], unchanged: [], absent: ['git', 'tracker'], failed: [] }
-          : { rewritten: ['git', 'tracker'], unchanged: [], absent: [], failed: [] };
+          ? { rewritten: [], unchanged: [], absent: ['git', 'setup'], failed: [] }
+          : { rewritten: ['git', 'setup'], unchanged: [], absent: [], failed: [] };
       },
     };
     return { calls, written, io };
@@ -605,11 +605,11 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
     (JSON.parse(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf-8')) as { features: { tracker: Record<string, unknown> } }).features.tracker;
 
   for (const provider of ['github', 'jira', 'linear']) {
-    it(`an install under ${provider} carries the core tools and the default servers in git.md and tracker.md`, async () => {
+    it(`an install under ${provider} carries the core tools and the default servers in git.md and setup.md`, async () => {
       const result = init(provider);
       expect(result.status, result.out).toBe(0);
       expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, ...DEFAULT_TOOLS]);
-      expect(toolsOf(await agent('tracker'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
+      expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
       expect(await manifestTracker()).toEqual({ provider });
     }, SPAWN_TIMEOUT_MS + 10_000);
   }
@@ -620,7 +620,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
     const set = cli(['tracker', '--servers', 'corp_tracker,github']);
     expect(set.status, set.out).toBe(0);
     expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, 'mcp__corp_tracker', 'mcp__github']);
-    expect(toolsOf(await agent('tracker'))).toEqual([...TRACKER_CORE, 'mcp__corp_tracker', 'mcp__github']);
+    expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, 'mcp__corp_tracker', 'mcp__github']);
     expect(await manifestTracker()).toEqual({ provider: 'jira', servers: ['corp_tracker', 'github'] });
 
     const status = cli(['tracker', '--status']);
@@ -630,7 +630,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
     // A re-init changes nothing about the setting and re-stamps with it.
     expect(init('jira').status).toBe(0);
     expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, 'mcp__corp_tracker', 'mcp__github']);
-    expect(toolsOf(await agent('tracker'))).toEqual([...TRACKER_CORE, 'mcp__corp_tracker', 'mcp__github']);
+    expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, 'mcp__corp_tracker', 'mcp__github']);
     expect(await manifestTracker()).toEqual({ provider: 'jira', servers: ['corp_tracker', 'github'] });
 
     // A provider change keeps the servers.
@@ -640,7 +640,7 @@ describe('AC-401: install under each provider, then --servers (subprocess, temp 
     const restored = cli(['tracker', '--servers', 'default']);
     expect(restored.status, restored.out).toBe(0);
     expect(toolsOf(await agent('git'))).toEqual([...GIT_CORE, ...DEFAULT_TOOLS]);
-    expect(toolsOf(await agent('tracker'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
+    expect(toolsOf(await agent('setup'))).toEqual([...TRACKER_CORE, ...DEFAULT_TOOLS]);
     expect(await manifestTracker()).toEqual({ provider: 'linear' });
     expect(cli(['tracker', '--status']).out).toMatch(/Servers:\s+atlassian, jira.*\(default\)/);
   }, SPAWN_TIMEOUT_MS * 4);

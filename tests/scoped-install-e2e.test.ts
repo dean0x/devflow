@@ -2,7 +2,7 @@
  * End-to-end proof of what an install carries, whatever the machine's tracker.
  *
  * D-INSTALL-ALL-PROVIDERS: every install carries every provider's mechanics, the
- * tool-call contract and the Tracker agent, because a repository selects its own
+ * tool-call contract and the Setup agent, because a repository selects its own
  * tracker in its committed `.devflow/project.json` and a machine therefore meets
  * more than one provider. So a github install and a jira install leave the SAME
  * tree under ~/.claude; only the machine provider — the manifest and its sentinel
@@ -92,7 +92,7 @@ const sentinel = (): string => path.join(devflowDir(), '.tracker.enabled');
  * too (D-COMPLIANCE-INSTALL-ALWAYS): a repository can turn the lens on by itself.
  */
 const EVERY_INSTALL_CARRIES: readonly string[] = [
-  'agents/devflow/tracker.md',
+  'agents/devflow/setup.md',
   'skills/devflow:git/references/tracker/_mcp.md',
   'skills/devflow:compliance/SKILL.md',
   ...ALWAYS_PRESENT_REFS.map(ref => `skills/devflow:compliance/references/${ref}`),
@@ -218,7 +218,7 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
     expect(
       result.stdout,
       'the agent is installed by this run, so the summary has to say so',
-    ).toContain('tracker agent installed');
+    ).toContain('Setup agent installed');
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('the default install carries the non-optional closure, not every registry skill', async () => {
@@ -267,7 +267,7 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
     expect(
       second.stdout,
       'the agent was already converged by the first run and is unchanged by this one',
-    ).not.toContain('tracker agent');
+    ).not.toContain('Setup agent');
   }, SUBPROCESS_TIMEOUT_MS * 2);
 
   it('the summary names the active provider', () => {

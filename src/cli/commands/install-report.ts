@@ -159,7 +159,7 @@ export function describeOverlayFailureState(state: OverlayFailureState): string 
  *     disk says which one the machine selected. `(default)` distinguishes "github
  *     because I chose it" from "github because nothing was chosen"; `(was jira)`
  *     is what makes a self-heal or a `--reset` collapse legible rather than silent.
- *   - WHAT this run moved: references written or pruned, and the Tracker agent
+ *   - WHAT this run moved: references written or pruned, and the Setup agent
  *     when this run wrote it.
  *
  * The delta line is emitted only when something moved: on a steady-state re-init
@@ -187,7 +187,7 @@ export function formatTrackerAssetSummary(input: {
     : input.isDefault ? ` ${color.dim('(default)')}` : '';
   lines.push({ level: 'info', message: `Tracker: ${input.provider}${qualifier}` });
 
-  const agentNote = input.agent === 'unchanged' ? '' : `, tracker agent ${input.agent}`;
+  const agentNote = input.agent === 'unchanged' ? '' : `, Setup agent ${input.agent}`;
   if (input.installedRefs > 0 || input.removedRefs > 0 || agentNote !== '') {
     lines.push({
       level: 'info',

@@ -300,11 +300,11 @@
     },
     {
       "id": "retired-agents-count",
-      "floor": 35,
-      "pattern": "RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(35)",
+      "floor": 36,
+      "pattern": "RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(36)",
       "occurrences": 1,
       "sourceFile": "tests/guards/install-backup-sets.test.ts",
-      "description": "Agent names on the delete list of src/core/retired-shipped-names.ts: every agent a release shipped and the build no longer ships (35 at 3.9.0). The list only grows. A name that no release shipped is not counted: it moves to the backup folder like any unknown file."
+      "description": "Agent names on the delete list of src/core/retired-shipped-names.ts. The floor rises from 35 to 36 because Setup replaces the released tracker agent. Names that no release shipped go to the backup folder instead."
     },
     {
       "id": "retired-skills-count",
@@ -1431,10 +1431,10 @@
     {
       "id": "tracker-body-max",
       "ceiling": 18118,
-      "pattern": "['tracker', 'on', 18_118],",
+      "pattern": "['setup', 'on', 18_118],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Tracker agent body, src/assets/agents/tracker.md, in bytes. It is hand-authored, with one build. Every turn of every Tracker spawn reads it (sonnet, hook-spawned once per provider setup). Added by #718 (lean other targets) at 18,359, after the cut from 27,110. Lowered by #706 (lean descriptions, the rest) to 18316. Lowered to 18118 by #756, the measured size with no headroom: the Wave Filter section of the conventions template, its schema row and its rule left the body."
+      "description": "The Setup agent body, src/assets/agents/setup.md, in bytes. It is hand-authored, with one build. Each turn of a Setup spawn reads it. The ceiling is 18,118 bytes, the measured size after #756 removed the Wave Filter section, schema row and rule."
     },
     {
       "id": "catalog-description-max",

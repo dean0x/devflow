@@ -9,7 +9,7 @@
  *
  *   - commands: every plugin command, also a workflow that ships as a skill folder, since the
  *     old command file of such a workflow is removed as a shipped file and never moved;
- *   - agents and rules: every plugin entry, the feature-owned rules and the tracker agent;
+ *   - agents and rules: every plugin entry, the feature-owned rules and the Setup agent;
  *   - skills: the files of each registry skill in the package source, the generated references
  *     of the compliance-on manifest, the compliance skill the converge writes, and the files only
  *     a compliance-on install writes;
@@ -42,7 +42,7 @@ import {
   prefixSkillName,
 } from '../../core/plugins.js';
 import { validateSkillShadow } from './installer.js';
-import { TRACKER_AGENT_NAME } from './tracker-install.js';
+import { SETUP_AGENT_NAME } from './tracker-install.js';
 
 /** The most files one listed skill folder may hold. A folder past it is a failed listing. */
 export const MAX_LISTED_FILES = 2_000;
@@ -77,7 +77,7 @@ export function shippedPaths(inputs: ShippedSetInputs): Set<string> {
   const paths = new Set<string>();
 
   for (const name of getAllCommandNames(new Set())) paths.add(commandPath(name));
-  for (const name of [...getAllAgentNames(), TRACKER_AGENT_NAME]) paths.add(agentPath(name));
+  for (const name of [...getAllAgentNames(), SETUP_AGENT_NAME]) paths.add(agentPath(name));
   for (const name of [...getAllRuleNames(), ...FEATURE_OWNED_RULES]) paths.add(rulePath(name));
 
   for (const [skill, files] of inputs.packageSkillFiles) {

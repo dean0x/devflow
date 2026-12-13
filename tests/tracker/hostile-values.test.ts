@@ -6,7 +6,7 @@
  * value is shape-gated REGARDLESS OF PROVENANCE, so a value read back from the
  * file gets the same validator as one read from a tracker response.
  *
- * WHERE THE VALIDATORS COME FROM. They are read out of the Tracker agent's own
+ * WHERE THE VALIDATORS COME FROM. They are read out of the Setup agent's own
  * schema/validator table, not re-spelled here. A test that restated the shapes
  * would prove its own copy rejects the payloads while the agent quietly drifted
  * to something laxer — and the agent is the only writer, so its table
@@ -50,7 +50,7 @@ import {
   type TrackerSchemaRow,
 } from '../helpers.js';
 
-const TRACKER_TEXT = resolveAgentSource('tracker').content;
+const TRACKER_TEXT = resolveAgentSource('setup').content;
 
 /**
  * A generated per-op reference, read fail-loud.

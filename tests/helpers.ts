@@ -1375,12 +1375,12 @@ export function collectPerItemFetchVerbs(text: string): string[] {
 
 // ── ~/.devflow/tracker.md schema parsers (§14.3) ──────────────────────────────
 //
-// The schema has a WRITER (the Tracker agent's embedded template, 3a-2) and a
+// The schema has a WRITER (the Setup agent's embedded template, 3a-2) and a
 // READER (the Git-agent preamble, 3a-4) — conflict C12. The two-sided equality
 // test between them cannot catch drift in its own oracle, so the heading list
 // and the parsers live here, once, and every suite binds to these.
 
-/** Info string of the fence inside the Tracker agent that holds the template. */
+/** Info string of the fence inside the Setup agent that holds the template. */
 export const TRACKER_TEMPLATE_FENCE_TAG = 'tracker-md-template'
 
 /**
@@ -1404,7 +1404,7 @@ export const TRACKER_SCHEMA_SECTION_COUNT = 10
  *   - LONG — more (add-one).
  *
  * WHAT A CLEAN RESULT DOES NOT COVER, recorded beside the rule rather than left
- * to be inferred. A heading RENAMED here, in the Tracker agent's
+ * to be inferred. A heading RENAMED here, in the Setup agent's
  * template and in the Git-agent's reader block, all in one commit, is well
  * formed and passes. That is a declared NON-GOAL, not an oversight: §14.3 is a
  * design artifact under `.devflow/docs/design/`, which is gitignored, so no

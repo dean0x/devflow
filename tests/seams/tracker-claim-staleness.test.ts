@@ -22,7 +22,7 @@
  *   - shell — `session-start-context`'s Section 3 compares the claim file's age
  *     against `TRACKER_PROCESSING_STALE_SECS` and decides whether to emit the
  *     background-setup directive at all;
- *   - the Tracker agent — Step 0 compares the same file's age and decides whether
+ *   - the Setup agent — Step 0 compares the same file's age and decides whether
  *     to exit silently (a live sibling owns the run) or re-claim it (the previous
  *     run crashed).
  *
@@ -182,9 +182,9 @@ export function collectHeartbeatRefreshPoint(source: string): string | null {
 // The seam
 // ---------------------------------------------------------------------------
 
-describe('tracker claim-staleness seam: the hook and the Tracker agent agree on one bound', () => {
+describe('tracker claim-staleness seam: the hook and the Setup agent agree on one bound', () => {
   const hookSource = readFileSync(CONTEXT_HOOK, 'utf-8');
-  const agentSource = resolveAgentSource('tracker').content;
+  const agentSource = resolveAgentSource('setup').content;
 
   it('the hook assigns a staleness bound (collector is live)', () => {
     const hookValue = collectHookIntAssignment(hookSource, STALE_SECS_VAR);
@@ -208,18 +208,18 @@ describe('tracker claim-staleness seam: the hook and the Tracker agent agree on 
     expect(collectHookIntAssignment(`  ${STALE_SECS_VAR}=900\n`, STALE_SECS_VAR)).toBe(900);
   });
 
-  it('the Tracker agent states the claim-staleness bound exactly once (collector is live)', () => {
+  it('the Setup agent states the claim-staleness bound exactly once (collector is live)', () => {
     const stated = collectAgentSecondLiterals(agentSource);
     expect(
       stated,
-      'The Tracker agent states no `**N seconds**` bound. Step 0 must name the ' +
+      'The Setup agent states no `**N seconds**` bound. Step 0 must name the ' +
         'claim-staleness threshold explicitly: an agent that says only ' +
         '"Fresh"/"Stale" leaves live-vs-crashed classification to whatever the ' +
         'model guesses, and it will not guess the hook\'s number.',
     ).not.toHaveLength(0);
     expect(
       stated,
-      `The Tracker agent states more than one \`**N seconds**\` bound (${stated.join(', ')}). ` +
+      `The Setup agent states more than one \`**N seconds**\` bound (${stated.join(', ')}). ` +
         'There is one claim-staleness threshold; stating it once is what keeps the ' +
         'two arms of the Fresh/Stale pair from disagreeing.',
     ).toHaveLength(1);
@@ -231,17 +231,17 @@ describe('tracker claim-staleness seam: the hook and the Tracker agent agree on 
     ).toEqual([600, 900]);
   });
 
-  it('the Tracker agent refreshes the claim at exactly ONE named point, never on a cadence', () => {
+  it('the Setup agent refreshes the claim at exactly ONE named point, never on a cadence', () => {
     expect(
       collectHeartbeatRefreshPoint(agentSource),
-      'The Tracker agent names no refresh point. The bound is then measured from the create for ' +
+      'The Setup agent names no refresh point. The bound is then measured from the create for ' +
         'the whole run, so a probe phase that outlives it self-classifies as a crash while the ' +
         'agent is still working — and the hook re-arms against a live sibling.',
     ).not.toBeNull();
     const cadence = collectHeartbeatCadenceUnits(agentSource);
     expect(
       cadence,
-      `The Tracker agent states a repeating heartbeat (${cadence.join(', ')}). A per-unit ` +
+      `The Setup agent states a repeating heartbeat (${cadence.join(', ')}). A per-unit ` +
         'cadence in a prompt has no observable count: nothing distinguishes a run that followed ' +
         'it from one that touched once, and every extra touch writes to the file the gate stats. ' +
         'One refresh at the probe → compose boundary is the form this seam can hold the agent to.',
@@ -268,7 +268,7 @@ describe('tracker claim-staleness seam: the hook and the Tracker agent agree on 
 
     expect(
       agentValue,
-      `The Tracker agent states ${agentValue}s as the claim-staleness bound and ` +
+      `The Setup agent states ${agentValue}s as the claim-staleness bound and ` +
         `session-start-context uses ${hookValue}s. The two must be equal or ` +
         'live-vs-crashed classification diverges silently: the larger side ' +
         'suppresses what the smaller side re-arms, and every mismatched session ' +
@@ -290,7 +290,7 @@ describe('tracker claim-staleness seam: the hook and the Tracker agent agree on 
 //   - TypeScript — `src/core/tracker.ts` exports `TRACKER_ATTEMPTS_MAX`, which is
 //     the number `devflow tracker --status` QUOTES BACK to the user when it re-arms
 //     the counter;
-//   - the Tracker agent — `## Finishing` step 1 declines to spend an attempt of its
+//   - the Setup agent — `## Finishing` step 1 declines to spend an attempt of its
 //     own *because* the gate's cap engages without it, and names the cap to say
 //     which budget it is relying on [DR-02].
 //
@@ -307,9 +307,9 @@ describe('tracker claim-staleness seam: the hook and the Tracker agent agree on 
 // an unstated bound is REPORTED as unstated rather than read as agreement,
 // and every collector is driven by a known-bad sample in the same `it`.
 
-describe('tracker attempt-cap seam: the hook, the Tracker agent and src/core agree on one cap', () => {
+describe('tracker attempt-cap seam: the hook, the Setup agent and src/core agree on one cap', () => {
   const hookSource = readFileSync(CONTEXT_HOOK, 'utf-8');
-  const agentSource = resolveAgentSource('tracker').content;
+  const agentSource = resolveAgentSource('setup').content;
 
   it('the hook assigns an attempt cap (collector is live)', () => {
     const hookValue = collectHookIntAssignment(hookSource, ATTEMPTS_MAX_VAR);
@@ -328,18 +328,18 @@ describe('tracker attempt-cap seam: the hook, the Tracker agent and src/core agr
     expect(collectHookIntAssignment(`  ${ATTEMPTS_MAX_VAR}=3\n`, ATTEMPTS_MAX_VAR)).toBe(3);
   });
 
-  it('the Tracker agent states the attempt cap exactly once (collector is live)', () => {
+  it('the Setup agent states the attempt cap exactly once (collector is live)', () => {
     const stated = collectAgentAttemptCaps(agentSource);
     expect(
       stated,
-      'The Tracker agent states no `**N attempts**` cap. `## Finishing` step 1 tells the model to ' +
+      'The Setup agent states no `**N attempts**` cap. `## Finishing` step 1 tells the model to ' +
         'spend NO attempt of its own; the only thing that makes that safe is the gate\'s cap, so ' +
         'the agent has to name the budget it is declining to spend from — otherwise the next ' +
         'reader restores an agent-side increment and every failed cycle costs two.',
     ).not.toHaveLength(0);
     expect(
       stated,
-      `The Tracker agent states more than one \`**N attempts**\` cap (${stated.join(', ')}). ` +
+      `The Setup agent states more than one \`**N attempts**\` cap (${stated.join(', ')}). ` +
         'There is one cap; stating it once is what keeps the write-less-exit clause from ' +
         'disagreeing with whatever else in the prompt quotes a budget.',
     ).toHaveLength(1);
@@ -362,7 +362,7 @@ describe('tracker attempt-cap seam: the hook, the Tracker agent and src/core agr
 
     expect(
       agentValue,
-      `The Tracker agent states a cap of ${agentValue} attempts and session-start-context ` +
+      `The Setup agent states a cap of ${agentValue} attempts and session-start-context ` +
         `enforces ${hookValue}. The two must be equal: the agent skips its own increment on the ` +
         'strength of the gate\'s cap [DR-02], so a smaller hook value closes inference before the ' +
         'prompt says it will, and a larger one leaves the crash-loop case running longer than ' +
@@ -370,7 +370,7 @@ describe('tracker attempt-cap seam: the hook, the Tracker agent and src/core agr
     ).toBe(hookValue);
     expect(
       agentValue,
-      `The Tracker agent states a cap of ${agentValue} attempts and src/core/tracker.ts exports ` +
+      `The Setup agent states a cap of ${agentValue} attempts and src/core/tracker.ts exports ` +
         `${TRACKER_ATTEMPTS_MAX}, which is the number \`devflow tracker --status\` quotes back ` +
         'when it re-arms the counter. A user told they have N tries must have N tries.',
     ).toBe(TRACKER_ATTEMPTS_MAX);

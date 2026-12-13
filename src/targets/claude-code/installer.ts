@@ -24,7 +24,7 @@ import { discardDisplacedFolder } from './folder-swap.js';
 import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, type LinkReport } from './linked-folder.js';
 import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
-import { TRACKER_AGENT_NAME } from './tracker-install.js';
+import { SETUP_AGENT_NAME } from './tracker-install.js';
 import { isTrackerStampedAgent } from './tracker-servers.js';
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
@@ -1931,7 +1931,7 @@ export interface FileCopyOptions {
   agentSourceDirs?: AgentSourceDirs;
   /**
    * The tracker tool servers stamped onto the installed Git agent's `tools:` line as it is
-   * written (D-TRACKER-SERVER-ALLOWLIST; the Tracker agent is stamped by its own converge).
+   * written (D-TRACKER-SERVER-ALLOWLIST; the Setup agent is stamped by its own converge).
    * `devflow init` passes the manifest's setting; absent means the default list, the same
    * meaning an absent manifest field has.
    */
@@ -2454,13 +2454,13 @@ async function requireVariantFiles(opts: {
  * BOTH is a build/packaging failure and throws rather than silently skipping (matches the
  * command pattern); the message names the build step as well as the tree.
  *
- * D-TRACKER-AGENT-OWNER: every declared agent but ONE. The Tracker agent is converged by
+ * D-TRACKER-AGENT-OWNER: every declared agent but ONE. The Setup agent is converged by
  * `convergeTrackerArtifacts` alone (plan A3), which runs after the install in init and
  * reports whether this run wrote it. Copying it here too would make every install do the
  * work twice, and a fresh install would never report `installed` because converge would
  * find this loop's byte-identical copy already in place. The name is skipped from the COPY
  * set only. It stays declared in `devflow-core-skills.agents`, so the agent sweep — which
- * keys on the full registry via getAllAgentNames() — still treats a converged tracker.md as
+ * keys on the full registry via getAllAgentNames() — still treats a converged setup.md as
  * known and leaves it alone.
  */
 export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): Promise<void> {
@@ -2508,7 +2508,7 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
   const allAgentNames = new Set<string>();
   for (const plugin of plugins) {
     for (const agent of plugin.agents) {
-      if (agent === TRACKER_AGENT_NAME) continue;
+      if (agent === SETUP_AGENT_NAME) continue;
       if (!allAgentNames.has(agent) && agentsMap.get(agent) === plugin.name) {
         allAgentNames.add(agent);
       }
@@ -2650,7 +2650,7 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   const skillFolder = (name: string): string => path.join(skillsRoot, prefixSkillName(name));
   const registrySkills = new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]);
   const overlayOwned = overlayOwnedSkillPaths(refsManifest);
-  const trackerAgentFile = mdFileName(TRACKER_AGENT_NAME);
+  const setupAgentFile = mdFileName(SETUP_AGENT_NAME);
 
   // Every root this run would change is checked first, with the same link checks the install uses
   // for its writes, and before the first move or removal. A refused root (a link that stays, or a
@@ -2684,14 +2684,14 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     // emptied AROUND the one file `convergeTrackerArtifacts` owns: taking it
     // would leave converge with nothing to byte-compare against, so a
     // steady-state re-init would re-copy the agent and announce
-    // `tracker agent installed` on every run. The scan leaves that file out, and
+    // `Setup agent installed` on every run. The scan leaves that file out, and
     // the file is still converged on this run — drift in it is restored, so
     // preserving it strands nothing.
     //
     // A link at that file is left standing: the converge replaces it with a real file and reports it
     // once it has written, so the install does not claim a replacement the converge may not make.
     if (await mayChangeBelow(agentsTarget, report, true)) {
-      prepassTargets.push({ folder: agentsTarget, include: relative => relative !== trackerAgentFile });
+      prepassTargets.push({ folder: agentsTarget, include: relative => relative !== setupAgentFile });
       wipedFolders.push(agentsTarget);
     }
 

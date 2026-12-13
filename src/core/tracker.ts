@@ -21,7 +21,7 @@
  *   The sentinel is converged by `devflow init` and `devflow tracker --set`; the
  *   counters are re-armed by those two and by `devflow tracker --status`, which
  *   is the command a capped user reaches for (D-F). The conventions files are the
- *   Tracker agent's to write and the user's to edit: no command moves, renames or
+ *   Setup agent's to write and the user's to edit: no command moves, renames or
  *   deletes one, and the single legacy file is moved once, by the migration that
  *   calls `migrateLegacyTrackerConventions`. Never inline an `fs.rm` at a call
  *   site.
@@ -116,7 +116,7 @@ export type TrackerProvider = (typeof TRACKER_PROVIDERS)[number]['id'];
  * conventions file — so `{enabled:false, provider:'jira'}` would be an
  * incoherent state the rest of the feature would have to keep interpreting.
  *
- * `servers` is the one other field: the tracker tool servers the Git and Tracker agents are
+ * `servers` is the one other field: the tracker tool servers the Git and Setup agents are
  * allowed to call (D-TRACKER-SERVER-ALLOWLIST). ABSENT means {@link TRACKER_MCP_SERVERS_DEFAULT},
  * so every manifest written before the field existed reads as the default, and
  * `devflow tracker --servers default` removes the key rather than writing the default out.
@@ -140,11 +140,11 @@ export const TRACKER_PROVIDER_IDS: readonly TrackerProvider[] =
 export const DEFAULT_TRACKER_PROVIDER: TrackerProvider = 'github';
 
 // ---------------------------------------------------------------------------
-// Tracker tool servers — the allowlist half of the Git and Tracker agents
+// Tracker tool servers — the allowlist half of the Git and Setup agents
 // ---------------------------------------------------------------------------
 
 /**
- * D-TRACKER-SERVER-ALLOWLIST: the Git and Tracker agents hold a tool ALLOWLIST, and the
+ * D-TRACKER-SERVER-ALLOWLIST: the Git and Setup agents hold a tool ALLOWLIST, and the
  * tracker tool servers a user has connected differ per machine, so the shipped allowlist
  * names no server (the agent sources stay vendor-neutral). The installer stamps one
  * whole-server entry per name below onto the INSTALLED `tools:` line of those two agents
@@ -192,7 +192,7 @@ export type TrackerServersSelection =
 //
 // NOT the only spelling in the repository, and a rename that assumes it is will
 // miss the places these names are hardcoded: the SessionStart hook's
-// Section 3 (shell) and the Tracker agent's prompt (prose), neither of which can
+// Section 3 (shell) and the Setup agent's prompt (prose), neither of which can
 // import from here. Each is cross-pinned against these constants by tests —
 // shell-hooks-tracker, tracker-agent, uninstall-logic and core/tracker — so the
 // spellings cannot drift silently, but they do have to move together.
@@ -232,10 +232,10 @@ export const TRACKER_LEGACY_ATTEMPTS_FILE = '.tracker.attempts';
  * Holds the provider NAME on one line; absent for github (see applyTrackerSentinel).
  */
 export const TRACKER_ENABLED_FILE = '.tracker.enabled';
-/** `~/.devflow/.tracker.processing` — the Tracker agent's atomic claim (install artifact). */
+/** `~/.devflow/.tracker.processing` — the Setup agent's atomic claim (install artifact). */
 export const TRACKER_CLAIM_FILE = '.tracker.processing';
 /**
- * `~/.devflow/.tracker-staged.XXXXXX` — the Tracker agent's scrubbed staging
+ * `~/.devflow/.tracker-staged.XXXXXX` — the Setup agent's scrubbed staging
  * file (install artifact). A basename PREFIX, not a basename.
  *
  * The agent takes its stage with `mktemp` inside `~/.devflow`, one per
@@ -248,7 +248,7 @@ export const TRACKER_CLAIM_FILE = '.tracker.processing';
  *
  * Spelled twice for the reason the basenames above are: the agent's
  * prompt cannot import from here, so the mktemp template is also a literal in
- * src/assets/agents/tracker.md, and tests/core/tracker.test.ts pins the two
+ * src/assets/agents/setup.md, and tests/core/tracker.test.ts pins the two
  * spellings together.
  */
 export const TRACKER_STAGED_PREFIX = '.tracker-staged.';
@@ -260,7 +260,7 @@ export const TRACKER_STAGED_PREFIX = '.tracker-staged.';
  * Per provider, so one provider whose tracker connection is broken spends only
  * its own attempts: a machine that meets jira in one repository and linear in
  * another must not have the broken one cap the working one. The claim file stays
- * global — one Tracker agent runs at a time on a machine, whichever provider it
+ * global — one Setup agent runs at a time on a machine, whichever provider it
  * is inferring.
  */
 export function trackerAttemptsName(provider: TrackerProvider): string {
@@ -540,7 +540,7 @@ export function parseTrackerFrontmatter(head: string): TrackerFrontmatter {
 
 /**
  * How many leading BYTES of a conventions file any reader takes — the bound the
- * Tracker agent writes to and the Git agent loads. A line cap alone bounds the
+ * Setup agent writes to and the Git agent loads. A line cap alone bounds the
  * SCAN, not the read: the file's size is not devflow's to assume
  * (a bound is only real at the sink).
  */
@@ -655,7 +655,7 @@ export type TrackerConventionsMigration =
  * moves. A link's target is resolved relative to the link's directory, so a
  * RELATIVE link would resolve from one level deeper and name a different path —
  * the conventions would silently vanish behind a dangling link that also blocks
- * the Tracker agent's create-exclusive write. A relative link is therefore `kept`,
+ * the Setup agent's create-exclusive write. A relative link is therefore `kept`,
  * with its reason; an absolute one moves unaffected. rename also replaces an
  * existing destination without a word, which is why the target is probed first
  * and a present one is never overwritten: that file holds conventions a user may

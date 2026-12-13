@@ -15,7 +15,7 @@
  * an edit to a row, with the frontmatter line it describes, and nothing else.
  *
  * D-OMIT-CLAUDEMD-SET: thirteen agents ship `omitClaudeMd: true`: Validate, Git, Triage,
- * Evaluate, Test, Research, Knowledge, Tracker, Curate, Skim, Synthesize, Explore and Plan.
+ * Evaluate, Test, Research, Knowledge, Setup, Curate, Skim, Synthesize, Explore and Plan.
  * Code, Harden and Polish keep CLAUDE.md, because they write or rewrite code to the
  * project's conventions; Review, Design and Debug are not in the set. A live probe (Claude Code 2.1.296) found that the flag drops BOTH the CLAUDE.md files and
  * `~/.claude/rules/**`, where devflow installs its rules (`~/.claude/rules/devflow/*.md`):
@@ -84,7 +84,7 @@ export interface AgentConfigRow {
  * `disallowedTools` removes MCP names, and the denylist agents that keep their
  * user-environment MCP and web access (Code, Fix, Refactor and Research) must not
  * lose them, so every name is written out. A denied name the runtime does not expose
- * is assumed to be a no-op (verified 2026-11-09, Claude Code 2.1.319). Git and Tracker
+ * is assumed to be a no-op (verified 2026-11-09, Claude Code 2.1.319). Git and Setup
  * are not denylist agents: they hold an allowlist and reach their tracker servers
  * through whole-server entries the installer stamps (D-GIT-ROW, D-TRACKER-ROW).
  *
@@ -494,9 +494,9 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
     digest: ['context-economy', 'untrusted-input', 'no-secrets'],
   },
   /**
-   * D-TRACKER-ROW: Tracker is a deliberate constant: its model is pinned equal to the
+   * D-TRACKER-ROW: Setup is a deliberate constant: its model is pinned equal to the
    * session-start hook that spawns it (`TRACKER_MODEL`; tests/guards/agent-config.test.ts holds
-   * this row equal to both the hook literal and `loadShippedAgentDefaults()['tracker'].model`),
+   * this row equal to both the hook literal and `loadShippedAgentDefaults()['setup'].model`),
    * and it ships no effort line. It holds an allowlist of the built-in tools its body directs:
    * Bash for the claim, the history sampling and the one scrub-gated write chain, Read for the
    * file it opens, ToolSearch to load a tracker server's tool schemas. It has no Write: its one
@@ -506,7 +506,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
    * {capability})`. It works with the issue tracker's text, which it treats as untrusted, writes
    * one scrubbed file and runs a bounded scan: the digest says so.
    */
-  tracker: {
+  setup: {
     model: 'sonnet',
     effort: null,
     policy: { kind: 'allow', tools: ['Bash', 'Read', 'ToolSearch'] },

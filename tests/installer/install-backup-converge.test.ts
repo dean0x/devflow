@@ -96,9 +96,22 @@ async function everyFile(): Promise<string[]> {
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 describe('shipped and variant files', () => {
-  /** Files that stay under every toggle: the tracker agent, the feature rules and a skill shadow. */
+  it('removes the retired tracker agent without a backup and keeps a user agent with that name', async () => {
+    const retired = await put(home, 'agents/devflow/tracker.md', 'previously shipped agent\n');
+    const userAgent = await put(home, 'agents/tracker.md', 'user agent\n');
+    const backups = await openSession(home);
+
+    await runInstall(home, { shape: 'full', backups });
+
+    expect(await exists(retired)).toBe(false);
+    expect(backups.snapshot().moved).toEqual([]);
+    expect(backupRootOf(home)).toBeNull();
+    expect(await fs.readFile(userAgent, 'utf8')).toBe('user agent\n');
+  });
+
+  /** Files that stay under every toggle: the Setup agent, the feature rules and a skill shadow. */
   const STAYING: Readonly<Record<string, string>> = {
-    'agents/devflow/tracker.md': 'tracker agent bytes\n',
+    'agents/devflow/setup.md': 'setup agent bytes\n',
     'rules/devflow/behavior.md': 'behavior rule bytes\n',
   };
 

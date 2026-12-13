@@ -1,7 +1,7 @@
 /**
  * Tracker artifact installer for the Claude Code target.
  *
- * Convergence function for the Tracker agent file. The generated reference
+ * Convergence function for the Setup agent file. The generated reference
  * subtree converges too, but through the installer's one overlay spelling in
  * installer.ts — a mode flag on this function would have made it a second
  * (design review M2).
@@ -50,9 +50,9 @@ export interface ConvergeTrackerArtifactsResult {
    * with a catch block; this field is how they learn of it.
    */
   converged: boolean;
-  /** What happened to `{claudeDir}/agents/devflow/tracker.md`. */
+  /** What happened to `{claudeDir}/agents/devflow/setup.md`. */
   agent: TrackerAgentState;
-  /** `tracker.md`, if it was a link, now a real file. What it pointed to was left as it was. */
+  /** `setup.md`, if it was a link, now a real file. What it pointed to was left as it was. */
   replacedLinks: readonly string[];
   /** `agents/devflow`, if it is a link or not a folder: nothing was written there. */
   refusedFolders: readonly string[];
@@ -72,12 +72,12 @@ export interface ConvergeTrackerArtifactsResult {
  * agent directory around it. A second literal at any of those sites is the shape
  * this export exists to forbid.
  */
-export const TRACKER_AGENT_NAME = 'tracker';
+export const SETUP_AGENT_NAME = 'setup';
 
 // ── Internals ──────────────────────────────────────────────────────────────
 
 function agentTarget(claudeDir: string): string {
-  return path.join(claudeDir, 'agents', 'devflow', mdFileName(TRACKER_AGENT_NAME));
+  return path.join(claudeDir, 'agents', 'devflow', mdFileName(SETUP_AGENT_NAME));
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -102,7 +102,7 @@ async function firstExisting(candidates: readonly string[]): Promise<string | un
  * byte-identical copy of the installed agent reports `unchanged` instead of `installed`
  * — the same question the reference overlay asks per unit, for the same reason: a
  * summary that can only ever say "installed" says nothing, and a steady-state re-init
- * announcing "tracker agent installed" is the noise this closes (QA S2).
+ * announcing "Setup agent installed" is the noise this closes (QA S2).
  *
  * It does NOT weaken the self-heal. A hand-edited or truncated agent differs from what is
  * wanted, so it is written and reported as written; only an identical file is skipped,
@@ -121,7 +121,7 @@ async function writeWouldChangeNothing(wanted: string, target: string): Promise<
 // ── Convergence ────────────────────────────────────────────────────────────
 
 /**
- * Converge the Tracker agent file: install it, whatever the machine's provider.
+ * Converge the Setup agent file: install it, whatever the machine's provider.
  *
  * D-INSTALL-ALL-PROVIDERS: every install carries the agent. The provider a
  * session learns conventions for is resolved per repository — a committed
@@ -141,7 +141,7 @@ async function writeWouldChangeNothing(wanted: string, target: string): Promise<
  * (see {@link writeWouldChangeNothing}).
  *
  * An `agents/devflow` that is a link, or not a folder, is refused: nothing is written there, and the
- * folder is named in `refusedFolders` and in a warning. A `tracker.md` that is a link is replaced by a
+ * folder is named in `refusedFolders` and in a warning. A `setup.md` that is a link is replaced by a
  * real file, and named in `replacedLinks` and in a warning.
  *
  * Never throws. A caller reads `converged`; it does not catch. The one refusal
@@ -172,11 +172,11 @@ export async function convergeTrackerArtifacts(
   if (await refuseUnrealFolder(links, path.dirname(target))) return finish(false, 'unchanged');
 
   const dirs = opts.agentSourceDirs ?? agentSourceDirs();
-  const candidates = dirs.map(dir => path.join(dir, mdFileName(TRACKER_AGENT_NAME)));
+  const candidates = dirs.map(dir => path.join(dir, mdFileName(SETUP_AGENT_NAME)));
   const source = await firstExisting(candidates);
   if (source === undefined) {
     warn(
-      `tracker: agent source not found for "${TRACKER_AGENT_NAME}" (searched: ${candidates.join(', ')}) — ` +
+      `tracker: agent source not found for "${SETUP_AGENT_NAME}" (searched: ${candidates.join(', ')}) — ` +
       `run \`npm run build:mds\` if it is compiled from an .mds generator host`,
     );
     return finish(false, 'unchanged');
@@ -189,12 +189,12 @@ export async function convergeTrackerArtifacts(
       trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT),
     );
     if (!stamped.ok) {
-      warn(`tracker: the Tracker agent source could not take the tracker servers (${stamped.error}) — not installed`);
+      warn(`tracker: the Setup agent source could not take the tracker servers (${stamped.error}) — not installed`);
       return finish(false, 'unchanged');
     }
     wanted = stamped.value.content;
   } catch (err) {
-    warn(`tracker: cannot read the Tracker agent source (${source}) — ${String(err)}`);
+    warn(`tracker: cannot read the Setup agent source (${source}) — ${String(err)}`);
     return finish(false, 'unchanged');
   }
 
@@ -209,7 +209,7 @@ export async function convergeTrackerArtifacts(
     await fs.mkdir(path.dirname(target), { recursive: true });
     await writeFileReplacingLink(target, wanted, links);
   } catch (err) {
-    warn(`tracker: failed to install the Tracker agent (${target}) — ${String(err)}`);
+    warn(`tracker: failed to install the Setup agent (${target}) — ${String(err)}`);
     return finish(false, 'unchanged');
   }
 

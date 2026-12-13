@@ -177,17 +177,18 @@ export function validateWorkerValue(field: 'model' | 'effort', value: string): R
 // ---------------------------------------------------------------------------
 
 /**
- * Maps every retired agent key to the live slug that replaces it. Two renames feed it:
+ * Maps every retired agent key to the live slug that replaces it:
  *
  *   - The 2.0.0 action-verb rename (coder, reviewer, …) and the 1.x names that rename
  *     retired (scrutinizer, simplifier, bug-analyzer).
  *   - The rename of six agents to the names that state their job (code-fix, code-edit,
  *     scrutinize, simplify, diagnose, learning).
+ *   - The rename of the tracker setup agent to Setup.
  *
  * SINGLE HOP: every value is a live slug and no value is itself a key. A 1.x name
  * therefore points straight at its final slug (scrutinizer → harden, never
  * scrutinizer → scrutinize → harden), so one pass of canonicaliseAgentKeys() lands
- * every key. The two canonicalise-agent-keys migrations in migrations.ts call it to
+ * every key. The canonicalise-agent-keys migrations in migrations.ts call it to
  * rewrite ~/.devflow/agent-models.json; readAgentMapping() calls it on every read.
  *
  * PROTOTYPE SAFETY: Object.create(null) prevents prototype-pollution.
@@ -231,6 +232,9 @@ export const LEGACY_AGENT_KEYS: Readonly<Record<string, string>> = Object.assign
     'simplify':     'polish',
     'diagnose':     'debug',
     'learning':     'curate',
+
+    // Rename of the tracker setup agent.
+    'tracker':      'setup',
   },
 );
 

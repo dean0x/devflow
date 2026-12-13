@@ -68,7 +68,7 @@ function fixturePlugin(): PluginDefinition {
  * content keyed by agent name.
  *
  * Two writers, because the registry has two agent OWNERS (D-TRACKER-AGENT-OWNER):
- * the installer's copy loop writes every agent but the Tracker agent, and
+ * the installer's copy loop writes every agent but the Setup agent, and
  * `convergeTrackerArtifacts` writes that one. Both are handed the SAME injected
  * directory list, which is the point — the precedence policy has one owner, so an
  * agent resolved by the second writer must land out of the same tree as the rest,
@@ -99,7 +99,7 @@ async function installAll(root: string, dirs?: AgentSourceDirs): Promise<Map<str
     warn: () => {},
     ...(dirs === undefined ? {} : { agentSourceDirs: dirs }),
   });
-  expect(converged.agent, `the Tracker agent's own owner must have written it`).toBe('installed');
+  expect(converged.agent, `the Setup agent's own owner must have written it`).toBe('installed');
 
   const installed = new Map<string, string>();
   for (const name of ALL_AGENTS) {
@@ -331,7 +331,7 @@ describe('the real tree resolves identically in all three consumers', () => {
         expect(content, `installed '${name}' differs from the harness-resolved source`).toBe(source);
         continue;
       }
-      // Git and Tracker wear the default tracker servers on their tools line and nothing else
+      // Git and Setup wear the default tracker servers on their tools line and nothing else
       // differs: stripping the stamp gives the resolved source back, byte for byte.
       expect(content, `installed '${name}' carries no stamp`).not.toBe(source);
       expect(content).toContain(trackerServerTools(TRACKER_MCP_SERVERS_DEFAULT).map(t => `"${t}"`).join(', '));

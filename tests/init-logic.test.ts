@@ -3048,14 +3048,14 @@ describe('persistManifestThenConvergeTracker', () => {
     // "agent is spawnable" advertisement to be withheld. The failure is warned.
     const { calls, io } = makeRecorder({
       artifacts: { converged: false, agent: 'unchanged' },
-      artifactWarning: 'tracker: failed to install the Tracker agent',
+      artifactWarning: 'tracker: failed to install the Setup agent',
     })
 
     const outcome = await persist(io, 'linear')
 
     expect(calls).toContain('sentinel:linear')
     expect(outcome.converged).toBe(false)
-    expect(outcome.messages.map(m => m.text)).toContain('tracker: failed to install the Tracker agent')
+    expect(outcome.messages.map(m => m.text)).toContain('tracker: failed to install the Setup agent')
   })
 
   it('owner failures warn without aborting — convergence still reported', async () => {

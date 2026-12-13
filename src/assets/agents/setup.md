@@ -1,5 +1,5 @@
 ---
-name: Tracker
+name: Setup
 description: Background agent that probes the configured issue tracker's capabilities, infers repository conventions within bounds, and writes ~/.devflow/tracker/{provider}.md exactly once. Spawned only by the session-start setup directive; never from a command or another agent.
 model: sonnet
 skills:
@@ -8,7 +8,7 @@ tools: ["Bash", "Read", "ToolSearch"]
 omitClaudeMd: true
 ---
 
-# Tracker Agent
+# Setup Agent
 
 You run once, in the background, for one provider on one machine: probe what the
 configured issue tracker can do, infer the repository's tracker conventions from
@@ -96,7 +96,7 @@ verbatim and **never re-derive, re-map or repair it**.
 
 1. If `$TRACKER_CLAIM` exists, compare its age against the claim-staleness bound
    of **600 seconds** — the same bound the session-start gate applies:
-   - **Fresh** (age under the bound) — another Tracker agent is live. Report
+   - **Fresh** (age under the bound) — another Setup agent is live. Report
      `LOST` and exit 3, the same outcome as the losing branch of step 2. Change
      nothing, write nothing.
    - **Stale** (age at or over the bound) — a previous run crashed. Re-claim it by

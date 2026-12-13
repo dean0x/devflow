@@ -124,7 +124,7 @@ beforeEach(async () => {
   await fs.mkdir(claudeDir, { recursive: true });
   await fs.mkdir(devflowDir, { recursive: true });
   await seedPackage();
-  await write(path.join(agentSrc, 'tracker.md'), AGENT_WITH_TOOLS('Tracker'));
+  await write(path.join(agentSrc, 'setup.md'), AGENT_WITH_TOOLS('Setup'));
   await saveAgentMapping(devflowDir, { version: 1, agents: { code: { model: 'opus' } } });
 });
 
@@ -193,16 +193,16 @@ const FOLDER_ROWS: readonly FolderRow[] = [
   {
     name: 'the tracker server stamp, agents/devflow',
     folder: installedAgents,
-    seed: { 'git.md': AGENT_WITH_TOOLS('Git'), 'tracker.md': AGENT_WITH_TOOLS('Tracker') },
+    seed: { 'git.md': AGENT_WITH_TOOLS('Git'), 'setup.md': AGENT_WITH_TOOLS('Setup') },
     run: restamp,
     worked: async folder => expect(await fs.readFile(path.join(folder, 'git.md'), 'utf-8')).toContain('mcp__linear'),
   },
   {
-    name: 'the tracker agent converge, agents/devflow',
+    name: 'the Setup agent converge, agents/devflow',
     folder: installedAgents,
     seed: {},
     run: trackerConverge,
-    worked: async folder => expect(await fs.readFile(path.join(folder, 'tracker.md'), 'utf-8')).toContain('mcp__linear'),
+    worked: async folder => expect(await fs.readFile(path.join(folder, 'setup.md'), 'utf-8')).toContain('mcp__linear'),
   },
   {
     name: 'the compliance rule install, rules/devflow',
@@ -313,9 +313,9 @@ const FILE_ROWS: readonly FileRow[] = [
     check: text => expect(text).toContain('mcp__linear'),
   },
   {
-    name: 'the tracker agent, tracker agent converge',
-    entry: () => path.join(installedAgents(), 'tracker.md'),
-    pointsTo: 'a stale tracker agent\n',
+    name: 'the Setup agent, Setup agent converge',
+    entry: () => path.join(installedAgents(), 'setup.md'),
+    pointsTo: 'a stale Setup agent\n',
     run: trackerConverge,
     after: 'real file',
     check: text => expect(text).toContain('mcp__linear'),

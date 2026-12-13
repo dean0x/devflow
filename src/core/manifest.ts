@@ -110,7 +110,7 @@ export interface ManifestData {
     design: boolean;
     /**
      * Issue tracker provider selection (enum github|jira|linear, default github) and the
-     * optional list of tracker tool servers the Git and Tracker agents may call.
+     * optional list of tracker tool servers the Git and Setup agents may call.
      * Absent in pre-tracker manifests — readManifest self-heals to
      * {provider:'github'} via normalizeTrackerFeature; an absent `servers` is the default
      * list and an invalid one heals to it (D-TRACKER-SERVER-ALLOWLIST).

@@ -30,11 +30,11 @@
  *                              denylist arm below: Harden and Polish deny `mcp__*`.
  *  - D-GIT-ROW                 tests/fixtures/agent-config.ts (the git row): an allowlist of
  *                              the tools its bodies direct, with no tracker server named.
- *  - D-TRACKER-ROW             tests/fixtures/agent-config.ts (the tracker row) and the
- *                              Tracker arm below: the row's model equals the hook's literal.
+ *  - D-TRACKER-ROW             tests/fixtures/agent-config.ts (the Setup row) and the
+ *                              Setup arm below: the row's model equals the hook's literal.
  *  - D-TRACKER-SERVER-ALLOWLIST src/core/tracker.ts (TRACKER_MCP_SERVERS_DEFAULT): the tracker
  *                              servers are stamped onto the INSTALLED tools line of Git and
- *                              Tracker, so the shipped lists tested here name none;
+ *                              Setup, so the shipped lists tested here name none;
  *                              tests/tracker-servers.test.ts holds the stamped half.
  *  - D-STRUCTURED-RETURN-TOOL  the structured-return arm below.
  *
@@ -604,9 +604,9 @@ describe('completeness: every registered agent has a row', () => {
   });
 });
 
-describe('Git and Tracker hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW, D-TRACKER-SERVER-ALLOWLIST)', () => {
+describe('Git and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW, D-TRACKER-SERVER-ALLOWLIST)', () => {
   it('both are allowlist agents, and the shipped list names no tool server and no wildcard', () => {
-    for (const name of ['git', 'tracker']) {
+    for (const name of ['git', 'setup']) {
       const tools = agent(name).fm.tools;
       expect(tools, `${name}.md must hold a tools: allowlist`).not.toBeNull();
       expect(agent(name).fm.disallowedTools, `${name}.md must not also deny`).toBeNull();
@@ -615,22 +615,22 @@ describe('Git and Tracker hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-R
   });
 
   it('both grant ToolSearch, which loads a connected server\'s deferred tool schemas', () => {
-    for (const name of ['git', 'tracker']) expect(agent(name).fm.tools, name).toContain('ToolSearch');
+    for (const name of ['git', 'setup']) expect(agent(name).fm.tools, name).toContain('ToolSearch');
   });
 
   it('neither holds Grep or Glob, which Claude Code never offers to an agent that has Bash', () => {
-    for (const name of ['git', 'tracker']) {
+    for (const name of ['git', 'setup']) {
       expect(agent(name).fm.tools, name).toContain('Bash');
       expect(agent(name).fm.tools, name).not.toContain('Grep');
       expect(agent(name).fm.tools, name).not.toContain('Glob');
     }
   });
 
-  it('the Tracker row\'s model equals the hook\'s literal and the shipped default (D-TRACKER-ROW)', async () => {
+  it('the Setup row\'s model equals the hook\'s literal and the shipped default (D-TRACKER-ROW)', async () => {
     const hook = readFileSync(path.join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'session-start-context'), 'utf-8');
-    expect(hook).toContain(`TRACKER_MODEL="${AGENT_CONFIG.tracker.model}"`);
+    expect(hook).toContain(`TRACKER_MODEL="${AGENT_CONFIG.setup.model}"`);
     const defaults = await loadShippedAgentDefaults();
-    expect(defaults.tracker?.model).toBe(AGENT_CONFIG.tracker.model);
+    expect(defaults.setup?.model).toBe(AGENT_CONFIG.setup.model);
   });
 
   it('known-bad probe: a seeded server entry, a wildcard and a denylist are all reported by the row check', () => {

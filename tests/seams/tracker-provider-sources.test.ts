@@ -8,7 +8,7 @@
  * source: the closed-vocabulary line `resolve-settings.cjs` prints, which folds
  * the team's committed `.devflow/project.json`, the personal `.devflow/config.json`
  * and the machine manifest (D-SETTINGS-LINE). The WRITER is session-start
- * Section 3, which spawns the Tracker agent that writes the provider's
+ * Section 3, which spawns the Setup agent that writes the provider's
  * conventions file. It reads the machine provider from the `.tracker.enabled`
  * sentinel and — only when the project's own file names a tracker — asks the SAME
  * script (D-TRACKER-PER-PROVIDER-CONVENTIONS). `github` needs no writer at all: no

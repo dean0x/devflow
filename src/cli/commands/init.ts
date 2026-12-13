@@ -499,13 +499,13 @@ export interface InitLifecycleMessage {
  * Mirrors the DI shape the wizard steps already use (`buildClackTrackerPrompts`):
  * the real adapter is built by `buildTrackerLifecycleIO`, tests substitute a
  * recorder. Each member is one single-owner operation — the manifest writer, the
- * Tracker agent file, and the two tracker file-lifecycle owners in
+ * Setup agent file, and the two tracker file-lifecycle owners in
  * src/core/tracker.ts.
  */
 export interface TrackerLifecycleIO {
   writeManifest(devflowDir: string, data: ManifestData): Promise<void>;
   /**
-   * The Tracker agent file, installed whatever the provider
+   * The Setup agent file, installed whatever the provider
    * (D-INSTALL-ALL-PROVIDERS). The generated reference subtree is NOT here —
    * `installViaFileCopy` already converged it, inside the install, before the
    * manifest was written.
@@ -535,7 +535,7 @@ export interface ManifestTrackerOutcome {
   manifestWritten: boolean;
   /** Every tracker artifact converged against the persisted provider. */
   converged: boolean;
-  /** What happened to the Tracker agent file — reported so the summary can name it. */
+  /** What happened to the Setup agent file — reported so the summary can name it. */
   agent: TrackerAgentState;
   messages: InitLifecycleMessage[];
 }
@@ -591,7 +591,7 @@ export async function persistManifestThenConvergeTracker(opts: {
     return { manifestWritten: false, converged: false, agent: 'unchanged', messages };
   }
 
-  // The Tracker agent file — installed on every machine (D-INSTALL-ALL-PROVIDERS),
+  // The Setup agent file — installed on every machine (D-INSTALL-ALL-PROVIDERS),
   // because a repository can select a provider the machine never did.
   const agentWarnings: string[] = [];
   const artifacts = await io.convergeArtifacts(

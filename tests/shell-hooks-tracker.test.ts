@@ -19,7 +19,7 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 // When the issue tracker in effect for the project is not GitHub and no
 // ~/.devflow/tracker/{provider}.md has been inferred for it yet,
 // session-start-context emits a "--- TRACKER SETUP ---" directive instructing the
-// main model to silently spawn the background Tracker agent. The provider comes
+// main model to silently spawn the background Setup agent. The provider comes
 // from two sources only (D-TRACKER-PER-PROVIDER-CONVENTIONS):
 //
 //   - the machine default, from the `.tracker.enabled` sentinel — the provider
@@ -233,7 +233,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   // The positive path
   // ---------------------------------------------------------------------------
 
-  it('emits the directive for jira: Tracker agent, sonnet, background, validated provider', () => {
+  it('emits the directive for jira: Setup agent, sonnet, background, validated provider', () => {
     seedTracker(homeDir, { provider: 'jira' });
 
     const { stdout, exitCode } = run();
@@ -241,7 +241,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
 
     const ctx = contextOf(stdout);
     expect(ctx).toContain(BANNER);
-    expect(ctx).toContain('subagent_type="Tracker"');
+    expect(ctx).toContain('subagent_type="Setup"');
     expect(ctx).toContain('model="sonnet"');
     expect(ctx).toContain('run_in_background: true');
     expect(ctx).toContain('Provider: jira');
@@ -793,7 +793,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   // TP-37 — the project's own tracker, on a machine that never chose one
   // ---------------------------------------------------------------------------
 
-  it('TP-37: a github machine whose project.json selects jira directs the Tracker agent to the jira file', () => {
+  it('TP-37: a github machine whose project.json selects jira directs the Setup agent to the jira file', () => {
     const repo = makeGitRepo('devflow-ctx-tracker-tp37-');
     try {
       writeProjectTracker(repo, 'jira');
@@ -1268,7 +1268,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   // The git-repo precondition
   // ---------------------------------------------------------------------------
   //
-  // The Tracker agent refuses to infer from history outside a real project root,
+  // The Setup agent refuses to infer from history outside a real project root,
   // and it writes ~/.devflow/tracker.md exactly once, create-exclusive. A session
   // started outside a checkout would therefore fix this machine's conventions at
   // `# UNRESOLVED:` for every repo-derived section — permanently, since there is
@@ -1452,20 +1452,20 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     expect(clauses[0].frame).toBe(`${SILENCE_HEAD}{SUBJECTS}${SILENCE_MID}${SILENCE_TAIL}`);
     // …and the subjects are the part that must differ.
     expect(clauses[0].subjects).toContain('Curate agent');
-    expect(clauses[1].subjects).toContain('Tracker agent');
+    expect(clauses[1].subjects).toContain('Setup agent');
     expect(clauses[0].subjects).not.toBe(clauses[1].subjects);
   });
 
   it('known-bad probe: the same collector reports a reworded clause and a broken one', () => {
     const reworded = [
       `${SILENCE_HEAD}the Curate agent, or the queue${SILENCE_MID}${SILENCE_TAIL}`,
-      `${SILENCE_HEAD}the Tracker agent, or the setup${SILENCE_MID}Do not narrate the spawn.`,
+      `${SILENCE_HEAD}the Setup agent, or the setup${SILENCE_MID}Do not narrate the spawn.`,
     ].join('\n');
     const seen = collectSilenceClauses(reworded);
     expect(seen).toHaveLength(2);
     expect(seen[0].frame).not.toBe(seen[1].frame);
 
-    const broken = `${SILENCE_HEAD}the Tracker agent everywhere. ${SILENCE_TAIL}`;
+    const broken = `${SILENCE_HEAD}the Setup agent everywhere. ${SILENCE_TAIL}`;
     expect(collectSilenceClauses(broken)).toEqual([{ frame: null, subjects: null }]);
   });
 
@@ -1554,11 +1554,11 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
   // Model tier parity — the hook literal and the agent frontmatter are one value
   // ---------------------------------------------------------------------------
 
-  it("the hook's model literal equals the Tracker agent's shipped default", async () => {
+  it("the hook's model literal equals the Setup agent's shipped default", async () => {
     const { loadShippedAgentDefaults } = await import('../src/core/agent-models.js');
     const defaults = await loadShippedAgentDefaults();
-    const trackerModel = defaults.tracker?.model;
-    expect(trackerModel, 'no shipped default for the tracker agent — run `npm run build`')
+    const trackerModel = defaults.setup?.model;
+    expect(trackerModel, 'no shipped default for the Setup agent — run `npm run build`')
       .toBeDefined();
     expect(HOOK_SOURCE).toContain(`TRACKER_MODEL="${trackerModel}"`);
 

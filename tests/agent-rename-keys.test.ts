@@ -256,3 +256,61 @@ describe(`${V2} migration`, () => {
     expect(second.infos).toEqual([]);
   });
 });
+
+describe('canonicalise-agent-keys-v3 migration', () => {
+  const id = 'canonicalise-agent-keys-v3';
+  const tracker = { model: 'cursor:example', effort: 'low', note: 'kept' };
+  const setup = { model: 'haiku' };
+  let dir: string;
+  let file: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-rename-v3-'));
+    file = path.join(dir, 'agent-models.json');
+    await fs.writeFile(path.join(dir, 'migrations.json'), JSON.stringify({ applied: [V1, V2] }), 'utf-8');
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    [{ tracker }, tracker],
+    [{ tracker, setup }, setup],
+  ])('moves only the tracker key and keeps the current setup entry when present: %j', async (agents, kept) => {
+    await fs.writeFile(file, JSON.stringify({ version: 1, agents }), 'utf-8');
+
+    const migrations = MIGRATIONS.filter(m => [V1, V2, id].includes(m.id));
+    const result = await runMigrations({ devflowDir: dir }, [], migrations);
+
+    expect(result.failures).toEqual([]);
+    expect(result.newlyApplied).toEqual([id]);
+    expect(JSON.parse(await fs.readFile(file, 'utf-8'))).toEqual({ version: 1, agents: { setup: kept } });
+  });
+
+  it('does not write the mapping again after the key moves', async () => {
+    const bytes = JSON.stringify({ version: 1, agents: { setup: tracker } });
+    await fs.writeFile(file, bytes, 'utf-8');
+    const past = new Date(Date.now() - 3_600_000);
+    await fs.utimes(file, past, past);
+    const { mtimeMs } = await fs.stat(file);
+
+    const result = await runMigrations({ devflowDir: dir }, [], MIGRATIONS.filter(m => m.id === id));
+
+    expect(result.newlyApplied).toEqual([id]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(bytes);
+    expect((await fs.stat(file)).mtimeMs).toBe(mtimeMs);
+  });
+
+  it('resolves the tracker override before a disk migration runs', async () => {
+    const override = { model: 'cursor:example', effort: 'low' };
+    const bytes = JSON.stringify({ version: 1, agents: { tracker: override } });
+    await fs.writeFile(file, bytes, 'utf-8');
+
+    const result = await readAgentMapping(dir);
+
+    expect(result).toMatchObject({ ok: true });
+    if (result.ok) expect(result.value.agents).toEqual({ setup: override });
+    expect(await fs.readFile(file, 'utf-8')).toBe(bytes);
+  });
+});

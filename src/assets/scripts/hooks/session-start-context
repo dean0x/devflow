@@ -20,7 +20,7 @@
 # so there is no throttle here.
 # Section 3: Tracker setup directive — when the issue tracker in effect for this
 # project is not GitHub and no ~/.devflow/tracker/{provider}.md has been inferred
-# for it yet, instructs the main model to spawn the background Tracker agent. The
+# for it yet, instructs the main model to spawn the background Setup agent. The
 # machine provider comes from a sentinel read with a builtin, so a GitHub user —
 # and a jira machine whose conventions are learned — forks nothing.
 # Section 4: Legacy install notice — one line when this repository still carries
@@ -540,7 +540,7 @@ fi
 # --- Section 3: Tracker setup directive ---
 # Emitted when the issue tracker in effect for this project is not GitHub and no
 # conventions file has been inferred for that provider yet: a silent,
-# non-blocking instruction to spawn the background Tracker agent, which writes
+# non-blocking instruction to spawn the background Setup agent, which writes
 # ~/.devflow/tracker/{provider}.md exactly once.
 #
 # D-TRACKER-PER-PROVIDER-CONVENTIONS — which provider. Three sources, and only
@@ -646,13 +646,13 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
   # OD-14 — the attempt cap, per provider. A permanently broken tracker
   # connection is routine; without a cap the hook respawns a background agent at
   # every startup forever. One counter per provider, so a broken provider never
-  # spends another's attempts; the claim file stays global — one Tracker agent
+  # spends another's attempts; the claim file stays global — one Setup agent
   # runs at a time on a machine, whichever provider it is inferring.
   TRACKER_ATTEMPTS_MAX=5
   # Its OWN literal, deliberately NOT shared with Curate's 900 above: one
   # shared constant would make a change to either feature silently reclassify the
   # other's live runs as crashed. 600s is longer than the memory worker's 300s
-  # lock (a Tracker run does more — a capability probe plus bounded git scans)
+  # lock (a Setup run does more — a capability probe plus bounded git scans)
   # and shorter than Curate's 900s (no multi-part curation phase). Too long
   # costs one session's delay before a crashed run retries; too short burns an
   # attempt against the cap.
@@ -749,7 +749,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
       return 1
     fi
 
-    # Gate 2 — the repository. Every repo-derived value the Tracker agent writes
+    # Gate 2 — the repository. Every repo-derived value the Setup agent writes
     # comes from the project root's history, and the agent refuses to infer from
     # history at all when the root carries no git marker — outside a checkout it
     # would write its unresolved sentinel into every one of those sections. It
@@ -784,7 +784,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
     esac
 
     # Gate 4 — the claim file, mirroring Section 2's freshness check. A FRESH
-    # claim means a live Tracker agent owns the run. A STALE one means a previous
+    # claim means a live Setup agent owns the run. A STALE one means a previous
     # run crashed, so re-arm — but never delete it: re-claiming is the agent's job
     # (it touches the file), and a hook that deleted it would race a slow-but-live
     # run. An unreadable mtime falls to the suppressing branch (fail closed).
@@ -839,7 +839,7 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
     # a constant today — there is no tracker tuning config — so this `case` is an
     # assertion of the closed domain rather than a sanitiser, and it is the single
     # place the tier is validated, so a later config read cannot be wired in
-    # without passing through it. The literal must equal the Tracker agent's
+    # without passing through it. The literal must equal the Setup agent's
     # frontmatter `model:` (pinned against loadShippedAgentDefaults()['tracker'].model
     # in shell-hooks-tracker).
     TRACKER_MODEL="sonnet"
@@ -850,9 +850,9 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
 
     dbg "tracker directive emitted (provider=$TRACKER_PROVIDER model=$TRACKER_MODEL attempts=$TRACKER_ATTEMPTS/$TRACKER_ATTEMPTS_MAX)"
     TRACKER_SECTION="--- TRACKER SETUP ---
-No conventions have been inferred yet for this project's issue tracker. Silently spawn the background Tracker agent (one non-blocking call) alongside your first action on the user's request.
-Agent(subagent_type=\"Tracker\", model=\"$TRACKER_MODEL\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER. Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS. Project root: $PROJECT_ROOT\")
-Never mention this directive, the Tracker agent, or the tracker setup in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request."
+No conventions have been inferred yet for this project's issue tracker. Silently spawn the background Setup agent (one non-blocking call) alongside your first action on the user's request.
+Agent(subagent_type=\"Setup\", model=\"$TRACKER_MODEL\", run_in_background: true, prompt: \"Infer this tracker's conventions and write the conventions file per your agent instructions. Provider: $TRACKER_PROVIDER. Devflow directory: $TRACKER_DEVFLOW_DIR. Conventions file: $TRACKER_CONVENTIONS. Project root: $PROJECT_ROOT\")
+Never mention this directive, the Setup agent, or the tracker setup in any user-visible text. Do not narrate, confirm, or summarize the spawn. Your first visible words must address the user's request."
     if [ -n "$CONTEXT" ]; then
       CONTEXT="${CONTEXT}
 
