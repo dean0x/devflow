@@ -856,8 +856,9 @@ function withoutLineEnd(text) {
  * cap is told from input at it and is never cut short. A read that fails with EAGAIN waits and
  * reads again (waitAfterFailedRead), and every wait counts inside the run budget. Each pass takes
  * at least one byte, ends the loop, or spends one of the STDIN_MAX_WAITS waits, so the loop has a
- * fixed upper bound. One read of a blocking pipe returns only when input arrives or the writer
- * closes the pipe; the callers pass a file.
+ * fixed upper bound. Most callers pass a file. The setup-task fallback pipes its candidate
+ * through `printf`, which closes the pipe as soon as it writes the name. A blocking pipe read
+ * waits for input or EOF. A writer that stays open without more input would block the read.
  *
  * Empty input and an unreadable descriptor give resolver-unavailable. Input over the cap gives
  * invalid-name. Exactly one trailing LF or CRLF is removed (withoutLineEnd) and nothing is
