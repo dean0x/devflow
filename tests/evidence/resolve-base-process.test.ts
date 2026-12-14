@@ -937,6 +937,22 @@ describe.skipIf(!POSIX)('the name on standard input, through the real script', S
     return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', status: r.status }
   }
 
+  it('name checks a branch name without resolving a base or updating the remote tip', () => {
+    const w = newWorld()
+    const before = git(w.work, w.home, 'rev-parse', 'refs/remotes/origin/main')
+    const tip = advanceOrigin(w, 'name-mode-probe.txt')
+    expect(tip).not.toBe(before)
+    expect(runWithStdio(w, ['name', '--name-stdin'], 'pipe', 'feat/42_add-login-page'))
+      .toEqual({ stdout: 'NAME=ok\n', stderr: '', status: 0 })
+    expect(git(w.work, w.home, 'rev-parse', 'refs/remotes/origin/main')).toBe(before)
+  })
+
+  it.each(['', '-feat', 'origin/feat', 'feat/a..b', 'feat/$(printf harmless)', 'feat/x\nextra', 'feat/x\n', 'feat/x.lock'])
+    ('name refuses %j without echoing it', input => {
+      expect(runWithFile(shared, ['name', '--name-stdin'], input))
+        .toEqual({ stdout: 'NAME=invalid\n', stderr: '', status: 0 })
+    })
+
   const stopLine = (reason: string): string => `BASE_REF=none TIP=none FETCH=skipped REASON=${reason} NOTE=stop\n`
 
   // four launches, each of which can stall up to 16 s under full-suite load (seam.ts): 64 s of stall inside 120 s

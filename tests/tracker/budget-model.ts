@@ -28,6 +28,7 @@ import {
   GIT_OPERATIONS,
   MCP_BACKED_PROVIDER_SUBDIRS,
   PR_HOST_OPS,
+  PR_REFERENCE_OPS,
   TRACKER_GITHUB_OPS,
   TRACKER_OPS,
   VARIANT_MODULES,
@@ -193,10 +194,13 @@ export const MCP_CONTRACT_REL = 'tracker/_mcp.md';
  * included: it is generated ungated and every install carries it.
  */
 export const CONTRACT_REL = 'tracker/_contract.md';
+export const OFFGITHUB_CONTRACT_REL = 'tracker/_contract_offgithub.md';
 
 /** The per-spawn contract documents one provider's tracker spawn reads, in read order. */
 export function contractTermRels(provider: string): readonly string[] {
-  return MCP_BACKED_PROVIDERS.includes(provider) ? [CONTRACT_REL, MCP_CONTRACT_REL] : [CONTRACT_REL];
+  return MCP_BACKED_PROVIDERS.includes(provider)
+    ? [CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL]
+    : [CONTRACT_REL];
 }
 
 const CONTRACT_PATH = path.join(REFS_DIR, ...CONTRACT_REL.split('/'));
@@ -355,7 +359,7 @@ export const MODEL_CROSS_CUTTING_ON_DEMAND: readonly string[] = ['decision-marke
  * The cross-cutting references the always-loaded part names that ARE asserted —
  * the other half of the same declaration, kept beside it rather than folded in.
  *
- * `tracker/_mcp.md` and `tracker/_contract.md` are named from the retained
+ * The three tracker contracts are named from the retained
  * `## Loading the mechanics` section because each is read once per SPAWN — the
  * first under every non-github provider, the second under every provider — and
  * their cost is already a summed term of the per-provider rows
@@ -369,7 +373,7 @@ export const MODEL_CROSS_CUTTING_ON_DEMAND: readonly string[] = ['decision-marke
  * the on-demand ones as mandatory?" and must see only the first — a contract
  * already inside the asserted gate would be counted twice there.
  */
-export const MODEL_CROSS_CUTTING_ASSERTED: readonly string[] = [MCP_CONTRACT_REL, CONTRACT_REL];
+export const MODEL_CROSS_CUTTING_ASSERTED: readonly string[] = [CONTRACT_REL, OFFGITHUB_CONTRACT_REL, MCP_CONTRACT_REL];
 
 /**
  * The cross-cutting references the BUDGET MODEL attributes to each operation,
@@ -382,7 +386,7 @@ export const MODEL_CROSS_CUTTING_ASSERTED: readonly string[] = [MCP_CONTRACT_REL
  * `learn-conventions.md` is attributed to BOTH `setup-task` and the
  * `learn-conventions` op itself, because both can load it inside one spawn:
  * setup-task step 1b invokes `learn-conventions` when `.devflow/conventions.md`
- * is absent. setup-task is the row that gates — it is a tracker op, so its
+ * is absent. setup-task calls a tracker op, so its
  * one-spawn load (own mechanics + learn-conventions.md) is the [DR-12] worst case
  * §5 anticipated.
  */
@@ -395,7 +399,7 @@ const MODEL_CROSS_CUTTING_REFS: Readonly<Record<string, readonly string[]>> = {
   // github-posting.md. The row is what keeps the two directions honest about the
   // references the op names.
   'resolve-review-threads': ['github-api.md', 'github-posting.md'],
-  'setup-task': ['learn-conventions.md'],
+  'setup-task': ['setup-task.md', 'learn-conventions.md'],
   'learn-conventions': ['learn-conventions.md'],
   'post-review-summary': ['publication-gate.md'],
   'post-resolution-summary': ['publication-gate.md'],
@@ -431,7 +435,7 @@ export function ownLoadForProvider(provider: string, op: string): Set<string> {
   if (isTrackerOp(op)) own.add(providerRefRel(provider, op));
   // The PR-host tree is provider-independent and installed under every provider,
   // so it is the same addend on every path — not a GitHub-only cost.
-  if (isPrHostOp(op)) own.add(prHostRel(op));
+  if ((PR_REFERENCE_OPS as readonly string[]).includes(op)) own.add(prHostRel(op));
   return own;
 }
 
@@ -470,7 +474,7 @@ export type TransitiveRefs = Readonly<Record<string, Readonly<Record<string, rea
  * Only hops whose load no reference literal already prices live here: setup-task's
  * `learn-conventions` and check-merge-readiness's `check-ci-status` are hops too, and
  * both are priced by MODEL_CROSS_CUTTING_REFS because a `references/…` literal — in
- * the agent's setup-task section, in check-merge-readiness's pr/ body — also names
+ * the setup-task reference, in check-merge-readiness's pr/ body — also names
  * the file. A mention is PRICED when the files it would load are inside
  * summedForProvider(provider, op), whichever table put them there.
  *
@@ -480,17 +484,20 @@ export type TransitiveRefs = Readonly<Record<string, Readonly<Record<string, rea
  */
 export const MODEL_TRANSITIVE_REFS: TransitiveRefs = {
   github: {
-    'setup-task': ['ensure-traceable-issue'],
+    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
+    'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
   jira: {
-    'setup-task': ['ensure-traceable-issue'],
+    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
+    'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
   linear: {
-    'setup-task': ['ensure-traceable-issue'],
+    'setup-task': ['prepare-task-issue', 'ensure-traceable-issue'],
+    'prepare-task-issue': ['ensure-traceable-issue'],
     'gather-release-evidence': ['backlink-shipped-issues'],
     'associate-release': ['backlink-shipped-issues'],
   },
@@ -569,7 +576,7 @@ export function worstCaseReferenceLoad(): OpMax {
 
 /** The same maximum over the ops the budget does NOT gate on — recorded, never asserted. */
 export function worstCaseNonTrackerLoad(): OpMax {
-  const nonTracker = ALL_OPS.filter(op => !isTrackerOp(op));
+  const nonTracker = ALL_OPS.filter(op => !isTrackerOp(op) && op !== 'setup-task');
   return maxOver(nonTracker, op => loadChars(summedForProvider('github', op)));
 }
 
@@ -705,7 +712,7 @@ export function largestProviderReference(provider: string): OpMax {
 }
 
 export function worstCaseProviderLoad(provider: string): OpMax {
-  return maxOver(TRACKER_OPS, op => loadChars(summedForProvider(provider, op)));
+  return maxOver([...TRACKER_OPS, 'setup-task'], op => loadChars(summedForProvider(provider, op)));
 }
 
 /**
@@ -713,7 +720,7 @@ export function worstCaseProviderLoad(provider: string): OpMax {
  * reads once, whatever operation it runs (D-TRACKER-CONTRACT-ON-DEMAND).
  *
  *   - `tracker/_contract.md` — every provider, the GitHub path included;
- *   - `tracker/_mcp.md` — the tool-call contract, only under an MCP-backed
+ *   - `tracker/_contract_offgithub.md` and `tracker/_mcp.md` — only under an MCP-backed
  *     provider, 0 on the GitHub path.
  *
  * Read by the tracker rows through {@link providerLoadedSet} and by no PR-host
@@ -731,8 +738,8 @@ export function contractTerm(provider: string): number {
  * nothing besides:
  *
  *   the always-preloaded set
- *   + the per-spawn contract term (_contract.md, plus _mcp.md off the GitHub path)
- *   + max over TRACKER ops of chars(summedForProvider(provider, op))
+ *   + the per-spawn contract term (common, plus both off-GitHub references)
+ *   + max over tracker ops and setup-task of chars(summedForProvider(provider, op))
  *
  * The rows used to add a fourth term, `max_op chars(tracker/{provider}/{op}.md)`, and
  * it double-counted: the largest mechanics file is itself inside some op's one-spawn
@@ -866,39 +873,15 @@ export interface InformationalOpMention {
  * sibling provider's.
  */
 export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
-  // create-release cites the bound it shares with backlink-shipped-issues.
-  ...TRACKER_PROVIDERS.map(({ id }) => ({
-    file: `tracker/${id}/create-release.md`,
-    target: 'backlink-shipped-issues',
-    anchor: 'the same bound `backlink-shipped-issues` applies',
-    why: 'Cites where the ≤50 bound comes from; the bound itself is written on the same line, so ' +
-      'nothing in backlink-shipped-issues\' mechanics is needed to apply it.',
-  })),
-  // ensure-pr-ready step 4b takes the link line an EARLIER op returned in its Handoff Values block.
-  ...TRACKER_PROVIDERS.flatMap(({ id }) => ['setup-task', 'fetch-issue'].map(target => ({
-    file: `tracker/${id}/ensure-pr-ready.md`,
+  ...[
+    'that `setup-task` or `fetch-issue` returned for this branch',
+    'The `setup-task` and `fetch-issue` Output blocks end with a `### Handoff Values` block',
+  ].flatMap(anchor => ['setup-task', 'fetch-issue'].map(target => ({
+    file: 'pr/ensure-pr-ready.md',
     target,
-    anchor: 'that `setup-task` or `fetch-issue` returned for this branch',
-    why: 'Names which earlier operations produce the PR link line step 4b takes from the Handoff ' +
-      'Values block; it uses that Output value as given and runs none of the producing ' +
-      'operation\'s steps.',
+    anchor,
+    why: 'Names which earlier operations produce the PR link line. This operation takes the Output value and shape-checks it; it runs none of the steps of either producer.',
   }))),
-  // ensure-pr-ready's handoff paste gate (D-PR-BY-GIT) names the two producers.
-  ...TRACKER_PROVIDERS.flatMap(({ id }) => ['setup-task', 'fetch-issue'].map(target => ({
-    file: `tracker/${id}/ensure-pr-ready.md`,
-    target,
-    anchor: 'The `setup-task` and `fetch-issue` Output blocks end with a `### Handoff Values` block',
-    why: 'Says which operations produce the Handoff Values block the pasted ISSUE_PR_LINK came from; ' +
-      'this operation receives that value as an input and shape-checks it, and runs none of the ' +
-      'producing operation\'s steps.',
-  }))),
-  ...['jira', 'linear'].map(id => ({
-    file: `tracker/${id}/ensure-pr-ready.md`,
-    target: 'gather-release-evidence',
-    anchor: '`gather-release-evidence` reports the absence',
-    why: 'Says what a DIFFERENT operation reports later, in its own spawn, so this one can decline ' +
-      'to claim an effect; ensure-pr-ready never runs the release-evidence steps.',
-  })),
   // ensure-traceable-issue's title rule names where it came from.
   {
     file: 'tracker/github/ensure-traceable-issue.md',
@@ -924,9 +907,9 @@ export const INFORMATIONAL_OP_MENTIONS: readonly InformationalOpMention[] = [
       'and the strip it drives are both stated inline, so the pre-flight runs without that file.',
   },
   {
-    file: 'tracker/linear/setup-task.md',
+    file: 'tracker/linear/prepare-task-issue.md',
     target: 'ensure-pr-ready',
-    anchor: '`ensure-pr-ready` renders the PR link line explicitly',
+    anchor: '`ensure-pr-ready` writes the link explicitly',
     why: 'Explains why the server\'s branch auto-link is not relied on: a later operation writes ' +
       'the PR link line in its own spawn, and setup-task runs none of its steps.',
   },
@@ -1170,8 +1153,7 @@ export const AGENT_ALWAYS_LOADED = 'agents/git.md';
 /**
  * Every body a Git spawn holds before it runs any operation: the whole agent (it declares
  * no operation, D-OP-ONE-REF), the two preloaded skills, and the contract documents
- * a tracker spawn reads once (`_contract.md` on every provider, the tool-call
- * contract `_mcp.md` under an MCP-backed one).
+ * a tracker spawn reads once (the common part and both off-GitHub parts).
  *
  * Held to a STRICTER rule than a per-op body — no hop at all. An op named here as a
  * load would be paid by every spawn, which no per-op row can express, so the only
@@ -1195,7 +1177,7 @@ export function alwaysLoadedBodies(
       text: readFileSync(path.join(skillsDir(), 'worktree-support', 'SKILL.md'), 'utf-8'),
     },
   ];
-  for (const rel of [CONTRACT_REL, MCP_CONTRACT_REL]) {
+  for (const rel of MODEL_CROSS_CUTTING_ASSERTED) {
     const contract = readReference(rel);
     if (contract !== null) bodies.push({ file: rel, text: contract });
   }
@@ -1213,31 +1195,18 @@ export function dispatchRowOp(line: string): string | null {
 
 /** Line 1 of the compiled `_contract.md`: its one unfenced level-2 title. */
 export const CONTRACT_TITLE = '## Tracker contract';
-/** The two sections the moved text sits under, in order. */
-export const CONTRACT_SECTIONS = ['### Tracker provider resolution', '### Tracker input contract'] as const;
+export const OFFGITHUB_CONTRACT_TITLE = '## Off-GitHub tracker contract';
 
-/**
- * The tracker contract as it appears in the compiled `tracker/_contract.md` — the
- * block `PREAMBLE_MAX_LINES` bounds, and the one the provider-selection checks
- * parse the settings-line grammar, the static map and the fail-closed line from.
- *
- * Throws — never returns a sentinel — when the file does not open with its title
- * or lacks either section, in order: a budget that silently measured an empty
- * block would report 0 lines and pass.
- */
-export function contractBlock(content: string = CONTRACT_CONTENT): string {
-  if (!content.startsWith(`${CONTRACT_TITLE}\n`)) {
-    throw new Error(
-      `${CONTRACT_REL} must open with '${CONTRACT_TITLE}' on line 1 — the contract is missing or was renamed`,
-    );
+/** Read the whole part. Refuse a missing title or section before use. */
+export function contractBlock(content: string = CONTRACT_CONTENT, offGithub = false): string {
+  const title = offGithub ? OFFGITHUB_CONTRACT_TITLE : CONTRACT_TITLE;
+  const heading = offGithub ? '### Tracker input contract' : '### Tracker provider resolution';
+  const rel = offGithub ? OFFGITHUB_CONTRACT_REL : CONTRACT_REL;
+  if (!content.startsWith(`${title}\n`)) {
+    throw new Error(`${rel} must open with '${title}' on line 1`);
   }
-  let at = 0;
-  for (const heading of CONTRACT_SECTIONS) {
-    const found = content.indexOf(`\n${heading}\n`, at);
-    if (found === -1) {
-      throw new Error(`'${heading}' not found, or out of order, in ${CONTRACT_REL}`);
-    }
-    at = found + 1;
+  if (!content.includes(`\n${heading}\n`)) {
+    throw new Error(`'${heading}' not found in ${rel}`);
   }
   return content.replace(/\n+$/, '');
 }

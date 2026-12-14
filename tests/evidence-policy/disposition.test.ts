@@ -92,8 +92,9 @@ interface DispositionRow {
 }
 
 const PROVIDERS = ['github', 'jira', 'linear'] as const
-const setupTask = (p: string): string => `skills/git/references/tracker/${p}/setup-task.md`
-const ensurePrReady = (p: string): string => `skills/git/references/tracker/${p}/ensure-pr-ready.md`
+const SETUP_TASK = 'skills/git/references/setup-task.md'
+const prepareTaskIssue = (p: string): string => `skills/git/references/tracker/${p}/prepare-task-issue.md`
+const ENSURE_PR_READY = 'skills/git/references/pr/ensure-pr-ready.md'
 /** A PR-host operation's one reference. The Git agent body carries no operation (D-OP-ONE-REF). */
 const prHostRef = (op: string): string => `skills/git/references/pr/${op}.md`
 
@@ -104,7 +105,7 @@ const DISPOSITION: readonly DispositionRow[] = [
     inputs: ['APPLY_CONVENTIONS'],
     on: 'read the convention; learn and commit it when absent',
     off: 'never read, learned or committed',
-    sites: PROVIDERS.map(p => ({ file: setupTask(p), anchor: '1b. **Branch convention:**', phrase: gate('APPLY_CONVENTIONS') })),
+    sites: [{ file: SETUP_TASK, anchor: '1b. **Branch convention:**', phrase: gate('APPLY_CONVENTIONS') }],
   },
   {
     row: 2,
@@ -112,7 +113,7 @@ const DISPOSITION: readonly DispositionRow[] = [
     inputs: ['ISSUE_REQUIRED'],
     on: 'create or find the issue (DEGRADED ⇒ /implement asks)',
     off: 'skip; an explicitly passed ticket is still linked by step 1',
-    sites: PROVIDERS.map(p => ({ file: setupTask(p), anchor: '1c. Issue-first', phrase: gate('ISSUE_REQUIRED') })),
+    sites: PROVIDERS.map(p => ({ file: prepareTaskIssue(p), anchor: '1c. Issue-first', phrase: gate('ISSUE_REQUIRED') })),
   },
   {
     row: 3,
@@ -120,11 +121,9 @@ const DISPOSITION: readonly DispositionRow[] = [
     inputs: ['APPLY_CONVENTIONS'],
     on: 'retitle to the recorded convention',
     off: 'no retitle',
-    // ensure-pr-ready is a tracker operation: one reference per provider, each holding the PR
-    // skeleton (written once) and its contract, so every provider's copy is a site.
     sites: [
-      ...PROVIDERS.map(p => ({ file: ensurePrReady(p), anchor: '4c. ', phrase: gate('APPLY_CONVENTIONS') })),
-      ...PROVIDERS.map(p => ({ file: ensurePrReady(p), after: '## Operation: ensure-pr-ready', anchor: '**Input:**', phrase: declared('APPLY_CONVENTIONS') })),
+      { file: ENSURE_PR_READY, anchor: '4c. ', phrase: gate('APPLY_CONVENTIONS') },
+      { file: ENSURE_PR_READY, after: '## Operation: ensure-pr-ready', anchor: '**Input:**', phrase: declared('APPLY_CONVENTIONS') },
     ],
   },
   {
@@ -133,12 +132,10 @@ const DISPOSITION: readonly DispositionRow[] = [
     inputs: ['ISSUE_REQUIRED', 'APPLY_CONVENTIONS'],
     on: 'passed by every caller',
     off: 'passed by every caller',
-    sites: PROVIDERS.map(p => ({
-      file: setupTask(p),
-      after: '## Operation: setup-task',
-      anchor: '- `ISSUE_REQUIRED`, `APPLY_CONVENTIONS`:',
-      phrase: `${declared('ISSUE_REQUIRED')}, ${declared('APPLY_CONVENTIONS')}`,
-    })),
+        sites: [
+      { file: SETUP_TASK, after: '## Operation: setup-task', anchor: '- `ISSUE_REQUIRED`, `APPLY_CONVENTIONS`:', phrase: `${declared('ISSUE_REQUIRED')}, ${declared('APPLY_CONVENTIONS')}` },
+      ...PROVIDERS.map(p => ({ file: prepareTaskIssue(p), anchor: '**Input:**', phrase: declared('ISSUE_REQUIRED') })),
+    ],
   },
   {
     row: 5,
@@ -447,7 +444,7 @@ describe('evidence-policy disposition: the table and the tree agree, both ways (
   it('the corpus holds git.md, the references and the commands, and the collector finds gates in each', () => {
     const files = corpus.map(f => f.file)
     expect(files).toContain('agents/git.md')
-    expect(files).toContain('skills/git/references/tracker/github/setup-task.md')
+    expect(files).toContain(SETUP_TASK)
     expect(files).toContain('commands/implement.md')
     expect(files.filter(f => f.startsWith('commands/')).length, 'every compiled command').toBe(requireDistFiles().length)
     // The agent body carries no operation, so its Input declarations (the first gated lines
@@ -506,14 +503,14 @@ describe('evidence-policy disposition: the table and the tree agree, both ways (
 
   it('known-bad probe: a row whose anchor was deleted is reported by direction 1', () => {
     const stripped = corpus.map(f =>
-      f.file === setupTask('jira')
+      f.file === prepareTaskIssue('jira')
         ? { ...f, content: f.content.replace('1c. Issue-first', '1c. Issue') }
         : f)
     expect(collectSiteDefects(DISPOSITION, stripped)).toEqual([
-      `row 2 ${setupTask('jira')}: no line holds "1c. Issue-first"`,
+      `row 2 ${prepareTaskIssue('jira')}: no line holds "1c. Issue-first"`,
     ])
     const ungated = corpus.map(f =>
-      f.file === setupTask('linear')
+      f.file === SETUP_TASK
         ? { ...f, content: f.content.replace(`1b. **Branch convention:** ${gate('APPLY_CONVENTIONS')}`, '1b. **Branch convention:**') }
         : f)
     expect(collectSiteDefects(DISPOSITION, ungated)).toHaveLength(1)

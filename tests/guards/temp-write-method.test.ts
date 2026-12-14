@@ -62,6 +62,10 @@ function folderRemovalSites(text: string): string[] {
   return text.split('\n').filter(line => TEMP_DIR.test(line) && FILE_REMOVAL.test(line) && !BARE_FILE_REMOVAL.test(line))
 }
 
+function countFolderRemovalFiles(texts: ReadonlyArray<readonly [file: string, text: string]>): number {
+  return new Set(texts.filter(([, text]) => folderRemovalSites(text).length > 0).map(([file]) => file)).size
+}
+
 describe('temp-write-method', () => {
   it('no prompt source Writes into a file that mktemp made', () => {
     const files = walkFiles(ASSETS_DIR, file => ['.md', '.mds'].includes(path.extname(file)))
@@ -88,9 +92,16 @@ describe('temp-write-method', () => {
     const texts = files.map(file => [file, readFileSync(file, 'utf8')] as const)
     const defects = texts.flatMap(([file, text]) => folderRemovalDefects(text).map(line => `${path.relative(ROOT, file)}: ${line.slice(0, 160)}`))
     expect(defects).toEqual([])
-    // Non-vacuity: the three sites (the PR create in 4a, the retitle in 4c, the fresh base of /implement).
-    const sites = texts.flatMap(([, text]) => folderRemovalSites(text))
-    expect(sites.length, 'the corpus holds no folder removal, so this guard proves nothing').toBeGreaterThanOrEqual(3)
+    expect(countFolderRemovalFiles(texts), 'the corpus must cover folder removals in distinct prompt files').toBeGreaterThanOrEqual(2)
+  })
+
+  it('counts each file with folder removals once, even if it has several removal sites', () => {
+    const site = 'In a `mktemp -d` folder, run `rm -- "$F"; rmdir -- "${F%/*}"`.'
+    expect(countFolderRemovalFiles([
+      ['first.mds', `${site}\n${site}`],
+      ['second.mds', site],
+      ['third.mds', 'No removal.'],
+    ])).toBe(2)
   })
 
   it('flags a removal that leaves the folder or deletes it recursively, and admits the joined form', () => {

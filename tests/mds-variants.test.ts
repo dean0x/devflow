@@ -36,7 +36,7 @@
  * proof that they exit 1).
  */
 
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
 
@@ -62,6 +62,7 @@ import {
   GATED_REFERENCE_MODULE_SOURCES,
   POSTING_OPS,
   PR_HOST_OPS,
+  operationReferenceRel,
   TRACKER_OPS,
   COMPLIANCE_OFF_OMITTED_DOCS,
   COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR,
@@ -101,9 +102,12 @@ import {
   type VariantModule,
   type WorkflowFolder,
 } from '../src/core/mds-variants.js';
-import { compiledWorkflowFoldersDir, workflowFoldersSourceDir } from '../src/core/assets.js';
+import { compiledWorkflowFoldersDir, skillsDir, workflowFoldersSourceDir } from '../src/core/assets.js';
+import { SUBPROCESS_TIMEOUT_MS } from './evidence/seam.js';
 import { ALL_MDS_HOSTS, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
 import { walkFiles } from './helpers.js';
+import { createSandbox, findConfig, removeSandbox, runCliOk } from './install-snapshot-helpers.js';
+import { getPackFiles } from './packaging-helpers.js';
 import {
   ALL_SWITCHES_ON,
   BOTH_OFF_OUTPUT_DIR,
@@ -617,6 +621,20 @@ describe('expandVariants', () => {
     ).toEqual(resolved.flatMap(m => [...m.ops]));
   });
 
+  it('emits each code-host op once and keeps the tracker roster at or above the floor', () => {
+    const ops = ['ensure-pr-ready', 'create-release'];
+    const pairs = valueOf(expandVariants());
+    expect(pairs.filter(pair => pair.relPath.startsWith('pr/'))).toHaveLength(10);
+    for (const op of ops) {
+      expect(pairs.filter(pair => pair.op === op).map(pair => pair.relPath)).toEqual([`pr/${op}.md`]);
+      for (const provider of ['github', 'jira', 'linear']) {
+        expect(operationReferenceRel(op, provider)).toBe(`pr/${op}.md`);
+      }
+    }
+    expect(TRACKER_OPS.length).toBeGreaterThanOrEqual(MIN_VARIANT_PAIRS);
+    const host = VARIANT_MODULES.find(mod => mod.subdir === 'pr')!;
+    expect(errorOf(expandVariants([{ ...host, ops }])).kind).toBe('too-few-pairs');
+  });
   it('every FAN-OUT module clears the minimum — a short roster makes parity vacuous', () => {
     // GAP-42 / AC-1.2: a one- or two-element roster is structurally identical to a
     // single-arm conditional, and every "every op has a file" assertion over it
@@ -763,7 +781,7 @@ describe('splitVariantSections', () => {
     const err = errorOf(splitVariantSections(short, entries(TRACKER_GITHUB_OPS)));
     expect(err.kind).toBe('missing-section');
     if (err.kind !== 'missing-section') throw new Error('unexpected kind');
-    expect(err.ops).toEqual(['ensure-pr-ready']);
+    expect(err.ops).toEqual(['ensure-traceable-issue']);
   });
 
   it('known-bad probe: a marked section with an empty body is refused (GAP-44)', () => {
@@ -777,7 +795,7 @@ describe('splitVariantSections', () => {
   });
 
   it('known-bad probe: a repeated marker and a body with no markers are both refused', () => {
-    const duplicated = `${body(TRACKER_GITHUB_OPS)}\n<!-- op: setup-task -->\nsecond copy`;
+    const duplicated = `${body(TRACKER_GITHUB_OPS)}\n<!-- op: prepare-task-issue -->\nsecond copy`;
     expect(errorOf(splitVariantSections(duplicated, entries(TRACKER_GITHUB_OPS))).kind).toBe('duplicate-section');
     expect(errorOf(splitVariantSections('no markers here', entries(TRACKER_GITHUB_OPS))).kind).toBe('no-sections');
   });
@@ -1010,7 +1028,7 @@ describe('the tool-call contract module is gated on a provider that needs it', (
     }
   });
 
-  it('resolveVariantModules appends the contract module only when the gate is open', () => {
+  it('resolveVariantModules appends both off-GitHub contracts only when the gate is open', () => {
     expect(
       resolveVariantModules(CLI_ONLY_REGISTRY),
       'a shut gate appends nothing at all',
@@ -1021,8 +1039,8 @@ describe('the tool-call contract module is gated on a provider that needs it', (
         .toContain(MCP_CONTRACT_MODULE);
       expect(
         opened.length,
-        'exactly one module is appended — a duplicated append would make two hosts claim one file',
-      ).toBe(CLI_ONLY_REGISTRY.length + 2);
+        'two contract modules join the provider module, once each',
+      ).toBe(CLI_ONLY_REGISTRY.length + 3);
     }
     // And on the shipped registry, which already opens the gate: appended once.
     expect(
@@ -1044,7 +1062,7 @@ describe('the tool-call contract module is gated on a provider that needs it', (
       generatedReferenceManifest(),
       'the contract lands at the tracker/ ROOT, beside the provider directories rather than inside ' +
       'one: it is provider-independent, and a copy per provider is the duplication it removes',
-    ).toContain('tracker/_mcp.md');
+    ).toEqual(expect.arrayContaining(['tracker/_contract_offgithub.md', 'tracker/_mcp.md']));
 
     const shut = expandVariants(resolveVariantModules(CLI_ONLY_REGISTRY));
     expect(shut.ok, `expansion must succeed: ${JSON.stringify(shut)}`).toBe(true);
@@ -1053,6 +1071,7 @@ describe('the tool-call contract module is gated on a provider that needs it', (
       'and a registry with no tool-call provider must NOT name it — the installer converges to ' +
       'this list, so a name here is a file installed for everyone',
     ).not.toContain('tracker/_mcp.md');
+    expect(shut.ok && shut.value.map(p => p.relPath)).not.toContain('tracker/_contract_offgithub.md');
   });
 
   it('★ the emitted filename is proven against the module, not against the gate state', () => {
@@ -1693,27 +1712,14 @@ describe('the build id (D-BUILD-ID)', () => {
 // installedReferenceManifest — what one INSTALL carries: everything the BUILD emits
 // ---------------------------------------------------------------------------
 
-/**
- * Files one install carries — every provider's tree, the PR-host tree, the
- * cross-cutting documents and the tool-call contract (D-INSTALL-ALL-PROVIDERS).
- * A floor, not an equality: a new reference raises it. ONE constant, because the
- * github and jira/linear installs are now the same install; registered in
- * tests/fixtures/numeric-floors.json under both of the ids that used to pin them
- * apart (installed-reference-count-github, installed-reference-count-provider),
- * which rose from 24 and 36 to meet here. This is the compliance-ON install; the
- * compliance-off install has its own floor, INSTALLED_REFS_COMPLIANCE_OFF.
- * LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
- * post-wave-report references left the manifest, so the counted code is removed and no coverage is lost.
- */
-const INSTALLED_REFS = 44;
+// Every compliance-on install gets 24 provider, 10 host, 5 root and 3 tracker contract files.
+// Moves from 44 to 42: three shared references replace nine provider copies.
+// Three prepare-task-issue files and the off-GitHub contract join the manifest.
+const INSTALLED_REFS = 42;
 
-/**
- * Files a compliance-OFF install carries: the compliance-on manifest less the thirteen
- * posting operation files and the publication-gate document (44 - 14). Registered in
- * tests/fixtures/numeric-floors.json as installed-reference-count-compliance-off.
- * A floor, not an equality: a new kept reference raises it, and it never lowers.
- */
-const INSTALLED_REFS_COMPLIANCE_OFF = 30;
+// The compliance-off manifest omits 13 operation files and the publication gate.
+// Moves from 30 to 28: it has the same net loss of two files as the compliance-on manifest.
+const INSTALLED_REFS_COMPLIANCE_OFF = 28;
 
 describe('installedReferenceManifest — every provider, whatever the machine selected', () => {
   const generated = generatedReferenceManifest();
@@ -1754,6 +1760,58 @@ describe('installedReferenceManifest — every provider, whatever the machine se
     // compile-time constant, so a refusal is a programming error no caller could
     // sensibly continue past.
     expect(() => installedReferenceManifest({ modules: [] })).toThrow(/does not expand/);
+  });
+});
+
+// Count provider directories with a file, not the number of files or tracker/ itself.
+const INSTALLED_REFERENCE_PROVIDER_DIRS = 3;
+
+function referencePaths(root: string): string[] {
+  return walkFiles(root, () => true).map(file => path.relative(root, file).split(path.sep).join('/')).sort();
+}
+
+function expectReferenceSets(installed: string[], generated: string[], packed: string[]): void {
+  expect(installed, 'installed references differ from the build').toEqual(generated);
+  expect(packed, 'packed references differ from the build').toEqual(generated);
+  const dirs = new Set(installed.filter(rel => /^tracker\/[^/]+\/[^/]+\.md$/.test(rel)).map(path.posix.dirname));
+  expect(dirs.size, 'the install must carry files in every tracker provider folder')
+    .toBeGreaterThanOrEqual(INSTALLED_REFERENCE_PROVIDER_DIRS);
+  expect([...dirs]).toEqual(expect.arrayContaining(['tracker/github', 'tracker/jira', 'tracker/linear']));
+}
+
+describe('installed, generated and packed reference sets (AC-23, TP-33)', () => {
+  describe.each([
+    { compliance: true, config: 'jira-hipaa', root: SKILL_REFS_OUTPUT_DIR },
+    { compliance: false, config: 'all-off', root: COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR },
+  ])('compliance=$compliance', ({ compliance, config, root }) => {
+    let packed: string[];
+    let installed: string[];
+
+    // The slower case took 1.57 s in isolation. Allow one pack, four sandbox Git calls,
+    // one CLI launch, and one extra subprocess budget for file work.
+    beforeAll(() => {
+      packed = getPackFiles().filter(file => file.startsWith(`${root}/`)).map(file => file.slice(root.length + 1)).sort();
+      const authored = new Set(referencePaths(path.join(skillsDir(), 'git', 'references')));
+      const sb = createSandbox();
+      try {
+        runCliOk(sb, ['init', ...findConfig(config).initArgs]);
+        installed = referencePaths(path.join(sb.home, '.claude', 'skills', 'devflow:git', 'references')).filter(rel => !authored.has(rel));
+      } finally {
+        removeSandbox(sb);
+      }
+    }, 7 * SUBPROCESS_TIMEOUT_MS);
+
+    it('matches the build, install manifest and package', () => {
+      const generated = referencePaths(path.join(ROOT, root));
+      expect(generated, 'build files differ from the install manifest').toEqual([...installedReferenceManifest({ compliance })].sort());
+      expectReferenceSets(installed, generated, packed);
+    });
+  });
+
+  it('rejects a provider folder absent from all three sets', () => {
+    const withoutJira = generatedReferenceManifest().filter(rel => !rel.startsWith('tracker/jira/')).sort();
+    expect(() => expectReferenceSets(withoutJira, withoutJira, withoutJira))
+      .toThrow('the install must carry files in every tracker provider folder');
   });
 });
 
@@ -1836,13 +1894,12 @@ describe('POSTING_OPS and the compliance-off reference manifest (TP-56)', () => 
   });
 
   it('keeps check-merge-readiness and every other document the posting steps do not own', () => {
-    expect(off).toContain('pr/check-merge-readiness.md');
+    expect(off).toEqual(expect.arrayContaining(['pr/check-merge-readiness.md', 'pr/ensure-pr-ready.md', 'pr/create-release.md']));
     for (const keep of ['trust-rule.md', 'decision-markers.md', 'learn-conventions.md', 'tracker/_mcp.md']) {
       expect(off, `${keep} is not a posting reference`).toContain(keep);
     }
     expect(off).not.toContain('publication-gate.md');
     for (const provider of ['github', 'jira', 'linear']) {
-      expect(off).toContain(`tracker/${provider}/ensure-pr-ready.md`);
       expect(off).not.toContain(`tracker/${provider}/manage-debt.md`);
     }
   });

@@ -1,9 +1,6 @@
-A partial: the inline STEPS of the tracker operations that every provider runs
-identically, written once. See `_ops.mds` for the rules this file follows and for why the
-operation text is split across three partials.
+A partial: the shared tracker steps and the code-host steps. See `_ops.mds` for the rules.
 
-It declares no `output-dir:`; it reaches `tracker/{provider}/{op}.md` only by expanding
-into the three provider modules, which import it by ALIAS (`as opsteps`).
+The three provider modules and `_pr.mds` import this file by alias (`as opsteps`).
 
 A compliance arm (the `compliance:on`, `compliance:off` and `compliance:end` marker lines)
 may sit inside a define, and it opens and closes inside that one define. A define expands
@@ -20,17 +17,13 @@ it, so the merged step list is one list in one file:
 - `manage_debt_step_3` is the step of `manage-debt` that names the two
   `resolution-summary.md` sections its items come from, so no provider can list a
   different source;
-- `create_release_steps` is the release-host half of `create-release`. It carries
-  `gh release create`; the transport guards of the tool-call providers allow that one host
-  shape in that one operation and no other (`HOST_TRANSPORT_ALLOWANCE` in their module tests);
+- `create_release_steps` holds the tag, notes and release steps for `pr/create-release.md`;
 - `shipped_issues_step_0`, `shipped_issues_loop` and `associate_release_marker_step` are
   the input validation and the loop bound `backlink-shipped-issues` and `associate-release`
   share, so each reference states them without pointing at the other operation;
-- `ensure_pr_ready_*` are the PR-host steps of `ensure-pr-ready`. The PR skeleton is the
-  same under every provider, so it is written here and each provider module places its
-  own step 4b between `ensure_pr_ready_steps_to_4a` and `ensure_pr_ready_steps_from_4c`,
-  with `ensure_pr_ready_pr_edit` last. `gh pr` is the one host shape the transport guards
-  allow in that operation. The skeleton is where /implement's Phase 9 opens its PR:
+- `ensure_pr_ready_*` holds the steps of `ensure-pr-ready`. `_pr.mds` puts step 4b
+  between `ensure_pr_ready_steps_to_4a` and `ensure_pr_ready_steps_from_4c`,
+  with `ensure_pr_ready_pr_edit` last. This is where /implement's Phase 9 opens its PR:
   D-PR-BY-GIT (Git opens the PR, never Code), D-LINK-VERBATIM (a given `ISSUE_PR_LINK`
   is pasted after its shape gate and step 4b does not resolve), D-COMMIT-EXPLICIT
   (`COMMIT_UNCOMMITTED: false` commits nothing and lists the stray files) and
@@ -57,7 +50,7 @@ it, so the merged step list is one list in one file:
 @end
 
 @define create_release_steps():
-1a. Validate version format (semver: X.Y.Z) — fail loudly on mismatch
+1a. Stop unless `VERSION` is semver `X.Y.Z`. Before step 3, admit a rendered tag only if it whole-matches `^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$` with no newline and contains `VERSION`. Then require `git check-ref-format "refs/tags/{tag}"` to pass. If either check fails, use `v{VERSION}` and report `TRACEABILITY: DEGRADED (release tag convention refused)`. Quote the chosen tag in all calls.
 1b. Conventions: if `.devflow/conventions.md` exists, read the `## Version Names` and `## Version PR Titles` sections. Use the detected tag format when creating the annotated tag in step 3 and when composing the release title in step 5 (defaults when file is absent: tag `v{VERSION}`, title `v{VERSION}`).
 2. Verify clean working directory — fail loudly if dirty
 3. Create annotated tag with changelog content (using the tag format from step 1b) — fail loudly on error
@@ -66,10 +59,11 @@ it, so the merged step list is one list in one file:
    - Start with `CHANGELOG_CONTENT`
    - If `COMMIT_LIST` provided: append a `## Commits` section with the commit list — **first ≤100 entries**; if truncated, add a final `…and {n} more commits` line (D4 degrade if enrichment fails)
 <!-- compliance:on -->
+   - If `SHIPPED_SECTION` is present and not `(none)`, require `SHIPPED_GRAMMAR` to equal a `shipped-check` grammar. If admitted, Write the section to a new file (`{shipped file}`) in a `mktemp -d` folder, never via Bash. Run in a separate Bash call before step 6: `F="{shipped file}"; node "$HOME/.devflow/scripts/release-trace.cjs" shipped-check --file "$F" --grammar {admitted grammar}; SHIP_RC=$?; rm -- "$F"; rmdir -- "${F%/*}"; printf 'exit=%s\n' "$SHIP_RC"`. If Write fails, remove its file and folder. On absent or unlisted grammar, failed Write, non-zero exit or missing status, omit the section and report `TRACEABILITY: DEGRADED (shipped issue section unavailable)`. Otherwise paste only admitted stdout lines before `SHIPPED kept:<n> refused:<n>`, never the status line. If refused is greater than zero, report `TRACEABILITY: DEGRADED (shipped issue line refused)`.
    - If `TRACEABILITY_EXCEPTIONS` provided: append it verbatim, last; the cap below never drops it
 <!-- compliance:end -->
-   - Cap the composed body at 60000 characters; over it, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`; still over ⇒ cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`
-6. Write composed release notes to `$DEVFLOW_NOTES_RAW`; apply the Comment-sink scrub (D11) (using `$DEVFLOW_NOTES_RAW`/`$DEVFLOW_NOTES` in place of the body files) — non-zero exit → fail loudly: release notes with unredacted secrets must not be published. Re-apply step 5's cap, then create GitHub release via `gh release create {tag} --notes-file "$DEVFLOW_NOTES"` — fail loudly on error.
+   - Cap the composed body at 60000 characters. If over, drop the `## Commits` section first and note `Commit list omitted (release notes size limit)`. If still over, cut only `CHANGELOG_CONTENT`, at a line boundary, ending `…truncated`.
+6. Write notes to `$DEVFLOW_NOTES_RAW`. Apply the Comment-sink scrub (D11) with `$DEVFLOW_NOTES_RAW` and `$DEVFLOW_NOTES`. Stop on scrub failure. Re-apply step 5's cap. Run `gh release create "{tag}" --notes-file "$DEVFLOW_NOTES"`. Stop on error.
 @end
 
 @define shipped_issues_step_0():

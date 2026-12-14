@@ -146,7 +146,7 @@ async function requireBuiltReferences(): Promise<readonly string[]> {
  * the build actually emits.
  */
 async function stageSource(root: string, manifest: readonly string[]): Promise<void> {
-  const donor = abs(REAL_REFS, 'tracker/github/setup-task.md');
+  const donor = abs(REAL_REFS, 'tracker/github/prepare-task-issue.md');
   for (const rel of manifest) {
     const dst = abs(root, rel);
     await fs.mkdir(path.dirname(dst), { recursive: true });
@@ -211,13 +211,13 @@ describe('generated reference manifest (bidirectional registry doctrine)', () =>
     const manifest = generatedReferenceManifest();
     expect(
       manifest.length,
-      // LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
-      // post-wave-report references left the manifest (numeric-floors.json: generated-reference-manifest-size).
+      // Moves from 44 to 42: see generated-reference-manifest-size in numeric-floors.json.
       'a manifest short enough to enumerate by hand makes every convergence assertion vacuous',
-    ).toBeGreaterThanOrEqual(44);
-    expect(manifest).toContain('tracker/github/setup-task.md');
+    ).toBeGreaterThanOrEqual(42);
+    expect(manifest).toContain('tracker/github/prepare-task-issue.md');
     expect(manifest).toContain('decision-markers.md');
-    expect(manifest.filter(p => p.startsWith('tracker/github/')).length).toBeGreaterThanOrEqual(10);
+    // Moves from 10 to 8: three ops move to shared files and prepare-task-issue joins the provider.
+    expect(manifest.filter(p => p.startsWith('tracker/github/')).length).toBeGreaterThanOrEqual(8);
     // The THIRD shape, and the one whose mis-bucketing was a release blocker: a file
     // landing directly in `tracker/`, beside the provider directories rather than
     // inside one. It is a flat set in a subdirectory, not a provider
@@ -227,7 +227,7 @@ describe('generated reference manifest (bidirectional registry doctrine)', () =>
       'no manifest entry lands directly in tracker/ — the unit shape that is neither a provider ' +
       'directory nor a references-root document is unrepresented, and the arms below that cover ' +
       'it are testing nothing',
-    ).toEqual(['tracker/_contract.md', 'tracker/_mcp.md']);
+    ).toEqual(['tracker/_contract.md', 'tracker/_contract_offgithub.md', 'tracker/_mcp.md']);
   });
 });
 
@@ -255,13 +255,13 @@ describe('overlay unit classification (D-OVERLAY-PROVIDER-SHAPE)', () => {
     const units = planOverlayUnits([
       'decision-markers.md',
       'tracker/_mcp.md',
-      'tracker/github/setup-task.md',
+      'tracker/github/prepare-task-issue.md',
     ]);
 
     expect(units).toEqual([
       { kind: 'cross-cutting', dir: '', files: ['decision-markers.md'] },
       { kind: 'cross-cutting', dir: 'tracker', files: ['tracker/_mcp.md'] },
-      { kind: 'provider', subdir: 'tracker/github', files: ['tracker/github/setup-task.md'] },
+      { kind: 'provider', subdir: 'tracker/github', files: ['tracker/github/prepare-task-issue.md'] },
     ]);
 
     // `tracker` is the one directory part the two rules disagree on, which is what makes
@@ -284,7 +284,7 @@ describe('overlay unit classification (D-OVERLAY-PROVIDER-SHAPE)', () => {
     expect(
       units.flatMap(u => (u.kind === 'cross-cutting' && u.dir === 'tracker' ? [u.files] : [])),
       'the real manifest carries no flat set in tracker/ — the shape under test is absent',
-    ).toEqual([['tracker/_contract.md', 'tracker/_mcp.md']]);
+    ).toEqual([['tracker/_contract.md', 'tracker/_contract_offgithub.md', 'tracker/_mcp.md']]);
 
     const flatDirs = units.flatMap(u => (u.kind === 'cross-cutting' ? [u.dir] : []));
     expect(flatDirs, 'the references root is a flat set too').toContain('');
@@ -496,7 +496,7 @@ describe('pre-clean ownership (D-OVERLAY-OWNERSHIP)', () => {
     const owned = overlayOwnedSkillPaths([
       'decision-markers.md',
       'tracker/_mcp.md',
-      'tracker/jira/setup-task.md',
+      'tracker/jira/prepare-task-issue.md',
       `${PR_HOST_DESTINATION_ROOT}/check-ci-status.md`,
       'probe-subdir/op.md',
     ]);
@@ -636,14 +636,13 @@ describe('converge-not-merge staged swap (GAP-24)', () => {
 
   it('normalises every installed reference to 0644', async () => {
     await stageSource(sourceRoot, manifest);
-    await fs.chmod(abs(sourceRoot, 'tracker/github/setup-task.md'), 0o600);
+    await fs.chmod(abs(sourceRoot, 'tracker/github/prepare-task-issue.md'), 0o600);
 
     await overlayWithBackups({ referencesTarget: target, sourceRoot, manifest });
 
     const files = (await walkTree(target)).filter(p => !p.endsWith('/'));
-    // LOWERED 47 -> 44 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the three
-    // post-wave-report references left the manifest (the same count as generated-reference-manifest-size).
-    expect(files.length, 'no files installed — the mode assertion would be vacuous').toBeGreaterThanOrEqual(44);
+    // Moves from 44 to 42: see generated-reference-manifest-size in numeric-floors.json.
+    expect(files.length, 'too few files installed for the mode assertion').toBeGreaterThanOrEqual(42);
     for (const rel of files) {
       const stat = await fs.stat(abs(target, rel));
       expect(stat.mode & 0o777, `${rel} must be normalised to 0644`).toBe(0o644);
@@ -1195,7 +1194,7 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
     }
 
     // Mutate the github source so a no-op overlay is distinguishable from a real one.
-    await fs.appendFile(abs(sourceRoot, 'tracker/github/setup-task.md'), '\n<!-- second pass -->\n');
+    await fs.appendFile(abs(sourceRoot, 'tracker/github/prepare-task-issue.md'), '\n<!-- second pass -->\n');
 
     const second = await overlayWithBackups({ referencesTarget: target, sourceRoot, manifest: wide });
 
@@ -1219,9 +1218,9 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
     expect(probeAfter[1].equals(probeBefore[1])).toBe(true);
 
     // 3. the healthy unit installed normally (positive outcome)
-    const installed = await fs.readFile(abs(target, 'tracker/github/setup-task.md'), 'utf-8');
+    const installed = await fs.readFile(abs(target, 'tracker/github/prepare-task-issue.md'), 'utf-8');
     expect(installed).toContain('<!-- second pass -->');
-    expect(second.overlaidRefs).toContain('tracker/github/setup-task.md');
+    expect(second.overlaidRefs).toContain('tracker/github/prepare-task-issue.md');
     expect(second.overlaidRefs).not.toContain('tracker/probe-provider/comment.md');
 
     // 4. no staging residue survives a failed unit
@@ -1247,7 +1246,7 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
     const residue = (await walkTree(target)).filter(p => p.includes('.old') || p.includes('.tmp'));
     expect(residue, 'a completed swap must leave neither backup nor staging residue').toEqual([]);
     // Positive outcome: the swap actually happened.
-    expect(result.overlaidRefs).toContain('tracker/github/setup-task.md');
+    expect(result.overlaidRefs).toContain('tracker/github/prepare-task-issue.md');
   });
 
   it('a promotion that fails after displacing the unit restores it instead of deleting it', async () => {
@@ -1322,7 +1321,7 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
     }
 
     // Positive half: every other unit installed normally, and no staging residue survives.
-    expect(result.overlaidRefs).toContain('tracker/github/setup-task.md');
+    expect(result.overlaidRefs).toContain('tracker/github/prepare-task-issue.md');
     expect(result.overlaidRefs).toContain('decision-markers.md');
     expect((await walkTree(target)).filter(p => p.includes('.tmp'))).toEqual([]);
 
@@ -1440,7 +1439,7 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
     // something to promote: a source identical to what is installed is reported unchanged
     // and never reaches the rename below (AC-23). Read of `before` is above this, so the
     // backup's bytes are still the ones the assertions compare against.
-    for (const rel of ['tracker/probe-provider/comment.md', 'tracker/github/setup-task.md', 'decision-markers.md']) {
+    for (const rel of ['tracker/probe-provider/comment.md', 'tracker/github/prepare-task-issue.md', 'decision-markers.md']) {
       await fs.appendFile(abs(sourceRoot, rel), '\n<!-- drifted -->\n');
     }
 
@@ -1495,7 +1494,7 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
     expect(String(result.pruned.failed[0].error)).toContain(backup);
 
     // 4. positive half: the units that could be promoted were
-    expect(result.overlaidRefs).toContain('tracker/github/setup-task.md');
+    expect(result.overlaidRefs).toContain('tracker/github/prepare-task-issue.md');
     expect(result.overlaidRefs).toContain('decision-markers.md');
 
     // 5. and the user is told where the only copy is
@@ -1522,11 +1521,11 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
   });
 
   it('an absent canonical GitHub reference fails loud with a build hint (AC-2.4b)', async () => {
-    await fs.rm(abs(sourceRoot, 'tracker/github/setup-task.md'));
+    await fs.rm(abs(sourceRoot, 'tracker/github/prepare-task-issue.md'));
 
     await expect(
       overlayWithBackups({ referencesTarget: target, sourceRoot, manifest: wide }),
-    ).rejects.toThrow(/tracker\/github\/setup-task\.md/);
+    ).rejects.toThrow(/tracker\/github\/prepare-task-issue\.md/);
     await expect(
       overlayWithBackups({ referencesTarget: target, sourceRoot, manifest: wide }),
     ).rejects.toThrow(/npm run build:mds/);
@@ -1588,7 +1587,7 @@ describe('atomic per-unit swap (AC-2.4b, DR-05, risk P2-g)', () => {
     });
 
     // …and every other unit installed: a degradation, not an abort.
-    expect(result.overlaidRefs).toContain('tracker/github/setup-task.md');
+    expect(result.overlaidRefs).toContain('tracker/github/prepare-task-issue.md');
     expect(result.overlaidRefs).toContain('decision-markers.md');
     expect((await walkTree(target)).filter(p => p.includes('.tmp'))).toEqual([]);
   });
@@ -1660,7 +1659,7 @@ describe('unchanged units are reported separately (AC-23)', () => {
   it('known-bad probe: a byte-changed source file IS re-promoted, and only its own unit', async () => {
     await overlay();
 
-    const changed = 'tracker/github/setup-task.md';
+    const changed = 'tracker/github/prepare-task-issue.md';
     await fs.appendFile(abs(sourceRoot, changed), '\n<!-- drifted -->\n');
 
     const result = await overlay();
@@ -1696,8 +1695,8 @@ describe('unchanged units are reported separately (AC-23)', () => {
 
     const result = await overlay(['tracker/github/stray-op.md']);
 
-    expect(result.overlaidRefs).toContain('tracker/github/setup-task.md');
-    expect(result.unchangedRefs).not.toContain('tracker/github/setup-task.md');
+    expect(result.overlaidRefs).toContain('tracker/github/prepare-task-issue.md');
+    expect(result.unchangedRefs).not.toContain('tracker/github/prepare-task-issue.md');
     expect(
       await exists(stray),
       'the whole-directory swap must still remove what the manifest does not name',
@@ -1716,7 +1715,7 @@ describe('formatOverlaySummary render site', () => {
 
   it('reports installed references at info and failed units at warn', () => {
     const lines = formatOverlaySummary({
-      overlaidRefs: ['tracker/github/setup-task.md', 'decision-markers.md'],
+      overlaidRefs: ['tracker/github/prepare-task-issue.md', 'decision-markers.md'],
       overlayFailures: [{
         unit: { kind: 'provider', subdir: 'tracker/probe-provider' },
         state: { kind: 'installed-unchanged' },
@@ -2002,7 +2001,9 @@ describe('compliance-off reference install (AC-41, AC-50)', () => {
     const report = await install({ compliance: false });
 
     const offManifest = installedReferenceManifest({ compliance: false });
-    expect(offManifest).toHaveLength(30);
+    // Moves from 30 to 28: three shared files replace nine provider copies.
+    // Three prepare-task-issue files and the off-GitHub contract join the manifest.
+    expect(offManifest).toHaveLength(28);
     for (const rel of offManifest) {
       const installed = await fs.readFile(abs(installedRefs(), rel));
       expect(installed.equals(await fs.readFile(abs(REAL_OFF_REFS, rel))), `${rel} must equal the compliance-off tree`).toBe(true);

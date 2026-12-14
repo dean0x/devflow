@@ -26,9 +26,7 @@ const REFS_DIR = compiledSkillRefsDir()
 //
 // Both ends are Git operation references (D-OP-ONE-REF): the producer text is the
 // setup-task and fetch-issue references, the consumer text is the ensure-pr-ready
-// reference. The consumer's PR skeleton is one write expanded into three provider
-// files, so the GitHub copy stands for it in the single-valued arms and the
-// all-providers arm below holds the other two.
+// reference. Both compliance builds use the shared PR reference.
 //
 // Header doctrine and framing copied from tests/resolve/duplicate-verdict.test.ts:4-15
 // (the repo's original two-sided producer/consumer test).
@@ -37,7 +35,7 @@ const REFS_DIR = compiledSkillRefsDir()
 /** The operations' producer text: each operation's one reference (GitHub), joined. */
 const GIT = gitOperationReferenceCorpus().map(entry => entry.content).join('\n')
 
-/** The PR-opening consumer of the handoff values (D-PR-BY-GIT): ensure-pr-ready's reference, GitHub copy. */
+/** The PR-opening consumer of the handoff values (D-PR-BY-GIT): the shared ensure-pr-ready reference. */
 const PR_READY = ensurePrReadyReference()
 
 afterAll(cleanupCommittedTree)
@@ -452,7 +450,7 @@ function step4bOf(ref: string): string {
   return start === -1 || end === -1 ? '' : ref.slice(start, end)
 }
 
-/** Step 4a's refusal line, which step 4b repeats word for word when the Handoff Values line fails the same check. */
+/** Step 4a's refusal line, which step 4b must use for a mismatch. */
 const STEP_4A_REFUSAL = 'TRACEABILITY: DEGRADED (issue reference "{ref}" does not match any tracker reference grammar)'
 
 /**
@@ -474,13 +472,13 @@ function collectStep4bComposition(block: string): string[] {
   has('a producer that returns no Handoff Values block', /ensure-traceable-issue/.test(block))
   has('a number verified with the tracker CLI', /gh issue view/.test(block))
   has('a line built from a verified issue number', /verified issue number/.test(block))
-  if (!/Never compose a line from a bare issue number/.test(block)) out.push('no ban on composing from a bare number')
-  if (!block.includes('step 4a\'s shape check')) out.push('no pass through step 4a\'s shape check')
+  if (!block.includes('Do not infer a line from the issue number or branch name.')) out.push('no ban on composing from an issue number or branch name')
+  if (!block.includes('Apply step 4a\'s same whole-line gate.')) out.push('no pass through step 4a\'s shape check')
   if (!(block.includes('`setup-task`') && block.includes('`fetch-issue`') && block.includes('### Handoff Values'))) {
     out.push('no Handoff Values source naming setup-task and fetch-issue')
   }
-  if (!block.includes(STEP_4A_REFUSAL)) out.push('no refusal outcome in step 4a\'s words')
-  if (!block.includes('This step composes no line itself.')) out.push('no statement that step 4b composes no line')
+  if (!block.includes('On mismatch, use step 4a\'s refusal and publish nothing.')) out.push('no refusal outcome from step 4a')
+  if (!block.includes('When `ISSUE_PR_LINK` is absent, use only the `PR link line`')) out.push('the fallback is not limited to an absent link and a verbatim handoff')
   return out
 }
 
@@ -510,14 +508,13 @@ describe('ensure-pr-ready — a supplied ISSUE_PR_LINK is final and step 4b comp
     ).toMatch(/When `ISSUE_NUMBER` is set and no line is admitted,[^.]*`TRACEABILITY: DEGRADED \(ambiguous issue reference\)`/)
   })
 
-  it('(c) GitHub step 4b has no bare-number composition and no branch-name option', () => {
+  it('(c) step 4b has no issue-number composition and no branch-name option', () => {
     const block = step4bOf(PR_READY)
     expect(
       collectStep4bComposition(block),
       'step 4b takes only the Handoff Values line, through the step 4a shape check — it composes no line itself',
     ).toEqual([])
-    expect(block, 'the pinned guard: a given link is decided in step 4a').toContain('A given `ISSUE_PR_LINK` is already decided in step 4a: skip the resolution below.')
-    expect(block, 'the pinned guard: the section is published through the PR-host half').toContain('Publish the section through step 4b\'s PR-host half.')
+    expect(PR_READY.slice(0, PR_READY.indexOf(block))).toContain(STEP_4A_REFUSAL)
   })
 
   it('(d) none for both keys gives no Related Issues heading, and an empty heading needs ISSUE_NUMBER', () => {
@@ -546,11 +543,11 @@ describe('ensure-pr-ready — a supplied ISSUE_PR_LINK is final and step 4b comp
       'a line built from a verified issue number',
     ])
     expect(collectStep4bComposition('4b. Render the line.')).toEqual([
-      'no ban on composing from a bare number',
+      'no ban on composing from an issue number or branch name',
       'no pass through step 4a\'s shape check',
       'no Handoff Values source naming setup-task and fetch-issue',
-      'no refusal outcome in step 4a\'s words',
-      'no statement that step 4b composes no line',
+      'no refusal outcome from step 4a',
+      'the fallback is not limited to an absent link and a verbatim handoff',
     ])
     const leftovers: ReadonlyArray<{ seed: string; reports: string }> = [
       { seed: '   Resolution order:', reports: 'a resolution order' },
@@ -567,14 +564,14 @@ describe('ensure-pr-ready — a supplied ISSUE_PR_LINK is final and step 4b comp
       expect(collectStep4bComposition(seeded), `the seed ${JSON.stringify(seed)} must be reported by name`).toEqual([reports])
     }
     expect(
-      collectStep4bComposition(block.replace(STEP_4A_REFUSAL, 'TRACEABILITY: DEGRADED (no line)')),
-      'a step 4b that words its refusal differently from step 4a is reported',
-    ).toEqual(['no refusal outcome in step 4a\'s words'])
+      collectStep4bComposition(block.replace('use step 4a\'s refusal and publish nothing', 'paste the line as given')),
+      'a step 4b that publishes a refused line is reported',
+    ).toEqual(['no refusal outcome from step 4a'])
     expect(step4bOf('no step four-b here'), 'an absent block reads as empty, never as a pass').toBe('')
   })
 })
 
-describe('ensure-pr-ready — no provider\'s step 4b composes a closing line from a bare number or a branch name (#486, finding 3)', () => {
+describe('ensure-pr-ready — shared step 4b never derives a closing line (#486, finding 3)', () => {
   const BRANCH_DERIVED = [
     ['the branch-name pattern', /\{type\}\/\{[A-Za-z]+\}-\{slug\}/],
     ['the extract-and-verify instruction', /extract the segment/],
@@ -586,30 +583,17 @@ describe('ensure-pr-ready — no provider\'s step 4b composes a closing line fro
     return BRANCH_DERIVED.filter(([, pattern]) => pattern.test(block)).map(([what]) => what)
   }
 
-  it.each(PASTE_PROVIDERS)('%s: step 4b takes only the Handoff Values line and composes nothing', provider => {
-    const block = step4bOf(ensurePrReadyReference(provider))
-    expect(block, `the ${provider} step 4b block`).not.toBe('')
-    expect(collectStep4bComposition(block), `${provider} step 4b composes a line itself or departs from the shared form`).toEqual([])
-    expect(collectBranchDerivedText(block), `${provider} step 4b still derives a reference from the branch name`).toEqual([])
-    expect(block, 'the pinned guard: a given link is decided in step 4a').toContain('A given `ISSUE_PR_LINK` is already decided in step 4a: skip the resolution below.')
-    expect(block, 'the pinned guard: the section is published through the PR-host half').toContain('Publish the section through step 4b\'s PR-host half.')
-  })
+  const builds = [
+    ['compliance on', PR_READY],
+    ['compliance off', fs.readFileSync(path.join(ROOT, 'dist', 'compliance-off', 'skills', 'git', 'references', 'pr', 'ensure-pr-ready.md'), 'utf8')],
+  ] as const
 
-  it('the three providers state one step 4b: the shared sentences are the same bytes in each', () => {
-    const SHARED_SENTENCES = [
-      'A given `ISSUE_PR_LINK` is already decided in step 4a: skip the resolution below.',
-      'the only source is the `PR link line` of the `### Handoff Values` block that `setup-task` or `fetch-issue` returned for this branch.',
-      'Publish it only if it passes step 4a\'s shape check.',
-      `A line that fails the check is refused as step 4a refuses it, not repaired: emit \`${STEP_4A_REFUSAL}\` and publish nothing.`,
-      'This step composes no line itself. Never compose a line from a bare issue number or a branch name.',
-      'If no such line exists, skip silently.',
-    ]
-    for (const provider of PASTE_PROVIDERS) {
-      const block = step4bOf(ensurePrReadyReference(provider))
-      for (const sentence of SHARED_SENTENCES) {
-        expect(block, `${provider} step 4b must carry the shared sentence: ${sentence}`).toContain(sentence)
-      }
-    }
+  it.each(builds)('%s: step 4b uses the gated handoff and the PR-host sink', (label, ref) => {
+    const block = step4bOf(ref)
+    expect(block, `${label}: the step 4b block`).not.toBe('')
+    expect(collectStep4bComposition(block)).toEqual([])
+    expect(collectBranchDerivedText(block)).toEqual([])
+    expect(block).toContain("publish the admitted line through step 4b's PR-host half.")
   })
 
   it('no tracker source calls the branch-name define, and the define is gone', () => {
@@ -620,18 +604,16 @@ describe('ensure-pr-ready — no provider\'s step 4b composes a closing line fro
     expect(callers, 'the branch-name define, its export and its callers are removed').toEqual([])
   })
 
-  it('known-bad probes: a seeded branch fallback in each provider is reported by name', () => {
-    for (const provider of PASTE_PROVIDERS) {
-      const block = step4bOf(ensurePrReadyReference(provider))
-      expect(collectBranchDerivedText(block), `${provider}: the real block is clean, so the seed fails for its own reason`).toEqual([])
-      const seeded = `${block}\n   b. Otherwise fall back to the branch name pattern \`{type}/{KEY}-{slug}\`: extract the segment and verify it. A branch name can carry a token that merely looks like one.`
-      expect(collectBranchDerivedText(seeded), provider).toEqual([
-        'the branch-name pattern',
-        'the extract-and-verify instruction',
-        'the look-alike token warning',
-      ])
-      expect(collectStep4bComposition(seeded), provider).toEqual(['a branch-name fallback', 'a lettered resolution option'])
-    }
+  it.each(builds)('%s: a seeded branch fallback is reported by name', (label, ref) => {
+    const block = step4bOf(ref)
+    expect(collectBranchDerivedText(block), `${label}: the real block is clean, so the seed fails for its own reason`).toEqual([])
+    const seeded = `${block}\n   b. Otherwise fall back to the branch name pattern \`{type}/{KEY}-{slug}\`: extract the segment and verify it. A branch name can carry a token that merely looks like one.`
+    expect(collectBranchDerivedText(seeded), label).toEqual([
+      'the branch-name pattern',
+      'the extract-and-verify instruction',
+      'the look-alike token warning',
+    ])
+    expect(collectStep4bComposition(seeded), label).toEqual(['a branch-name fallback', 'a lettered resolution option'])
   })
 })
 
@@ -1103,8 +1085,8 @@ describe('/implement partial-PR rule — Closes by default, Refs for one part of
     expect(arm.test('Part of #102'), 'only one non-closing form is admitted').toBe(false)
     expect(PR_READY, 'the gate says which PR takes which form')
       .toContain('A caller passes `Refs #{n}` for a PR that is one part of the issue; the last PR keeps `Closes #{n}`.')
-    expect(PR_READY, 'step 4b publishes an admitted partial line on an existing PR; it must not ask for `Closes`')
-      .toContain('section with the `Closes #{n}` or `Refs #{n}` line of this branch\'s issue.')
+    expect(step4bOf(PR_READY), 'step 4b accepts both forms as given')
+      .toContain('Keep `Closes #{n}` or `Refs #{n}` as given.')
   })
 
   it('known-bad probes: an unconditional swap, a lost rule and a rule moved past Phase 9 are each reported', () => {
@@ -1134,7 +1116,7 @@ describe('ensure-pr-ready opens the PR (D-LINK-VERBATIM, D-COMMIT-EXPLICIT, D-PR
   /** The six inputs #448 added to the operation, all optional. */
   const NEW_INPUTS = ['BASE_BRANCH', 'TASK_ID', 'ISSUE_NUMBER', 'ISSUE_PR_LINK', 'PR_EXCEPTIONS', 'COMMIT_UNCOMMITTED'] as const
 
-  /** Named collector: what one provider's ensure-pr-ready reference lacks of the PR-opening rules. */
+  /** Named collector: what the shared ensure-pr-ready reference lacks of the PR-opening rules. */
   function collectPrOpenDefects(ref: string): string[] {
     const out: string[] = []
     const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
@@ -1144,7 +1126,7 @@ describe('ensure-pr-ready opens the PR (D-LINK-VERBATIM, D-COMMIT-EXPLICIT, D-PR
       ref.includes("**A given `ISSUE_PR_LINK` is final.**") && ref.includes('step 4b does not resolve a number'))
     need('a given none is final too, and only an absent link reaches step 4b',
       ref.includes('When it is given, `(none)` included,') && ref.includes('Only an absent `ISSUE_PR_LINK` goes to step 4b'))
-    need('step 4b skips its resolution for a given link', /4b\. \(ALWAYS-ON\)[^\n]*A given `ISSUE_PR_LINK` is already decided in step 4a: skip the resolution/.test(ref))
+    need('step 4b skips its resolution for a given link', step4bOf(ref).includes('When `ISSUE_PR_LINK` is absent,'))
     need('COMMIT_UNCOMMITTED defaults to true', ref.includes('`COMMIT_UNCOMMITTED` is `true` when absent'))
     need('false commits nothing and lists the stray files', ref.includes('When it is `false`, commit nothing') && ref.includes('list each uncommitted path under `### Uncommitted files`'))
     need('false opens the PR from HEAD', ref.includes('step 4a opens the PR from HEAD'))
@@ -1166,16 +1148,14 @@ describe('ensure-pr-ready opens the PR (D-LINK-VERBATIM, D-COMMIT-EXPLICIT, D-PR
     return out
   }
 
-  it('every provider carries the PR-opening rules', () => {
-    for (const provider of ['github', 'jira', 'linear']) {
-      expect(collectPrOpenDefects(ensurePrReadyReference(provider)), provider).toEqual([])
-    }
+  it('the shared reference carries the PR-opening rules', () => {
+    expect(collectPrOpenDefects(PR_READY)).toEqual([])
   })
 
   it('known-bad probes: each lost rule is reported by name', () => {
     const real = ensurePrReadyReference()
     const seeds: ReadonlyArray<{ from: string; to: string; expected: string }> = [
-      { from: ' A given `ISSUE_PR_LINK` is already decided in step 4a: skip the resolution below.', to: '', expected: 'step 4b skips its resolution for a given link' },
+      { from: 'When `ISSUE_PR_LINK` is absent,', to: 'When `ISSUE_PR_LINK` is given,', expected: 'step 4b skips its resolution for a given link' },
       { from: 'Only an absent `ISSUE_PR_LINK` goes to step 4b', to: 'An absent or `(none)` `ISSUE_PR_LINK` goes to step 4b', expected: 'a given none is final too, and only an absent link reaches step 4b' },
       { from: '`COMMIT_UNCOMMITTED` is `true` when absent', to: '`COMMIT_UNCOMMITTED` is `false` when absent', expected: 'COMMIT_UNCOMMITTED defaults to true' },
       { from: 'When it is `false`, commit nothing', to: 'When it is `false`, commit anyway', expected: 'false commits nothing and lists the stray files' },

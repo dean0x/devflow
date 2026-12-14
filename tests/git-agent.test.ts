@@ -35,13 +35,37 @@ import {
   GIT_CROSS_CUTTING_DOCS,
   GIT_OPERATIONS,
   PR_HOST_DESTINATION_ROOT,
+  CODE_HOST_OPS,
   PR_HOST_OPS,
+  PR_REFERENCE_OPS,
   VARIANT_MODULES,
   operationReferenceRel,
 } from '../src/core/mds-variants.js';
-import { ROOT, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
+import { ROOT, SAFETY_AGENTS, resolveAgentSource, resolveVariantOffSource, resolveAllAgents, gitAgentSinkCorpus, gitOperationReferenceCorpus, extractOpSectionFromCorpus, collectUnfencedH2, collectSafetySections, safetyAgentBuilds, loadFile, requireDistFile, walkFiles, isPrHostEntryPath, NAME_FILE_TRAP, NAME_FILE_REMOVAL, WRITE_FAILURE, JUDGE_BY_READING, SHELL_WRITE_PROBES, countShellWritesIntoF, DEFAULT_BRANCH_PROBE, PRODUCER_STATUS_CAPTURE, PRODUCER_NAME_TAIL, GH_FAILED_RULE, NO_PR_CLAUSE, NO_PR_DEFINITION, OTHER_GH_FAILURE_CLAUSE, ORIGIN_HEAD_READ, MAIN_PROBE, MASTER_FALLBACK, DEFAULT_BRANCH_FILL, type CorpusEntry } from './helpers.js';
 import { RESOLVE_BASE_SCRIPT } from './evidence/seam.js';
 import { COMPLIANCE_ARMED_REFERENCES, POSTING_OPERATIONS } from './fixtures/mds-manifest.js';
+
+const safetyBuilds = safetyAgentBuilds(SAFETY_AGENTS);
+const ALWAYS_LOADED_INVARIANTS = {
+  degradation: ['STOP the current fan-out operation immediately', 'THROTTLED ({n} not processed)'],
+  scrub: [
+    '## Comment-sink scrub (D11)',
+    'DO NOT POST',
+    'TRACEABILITY: DEGRADED (redaction unavailable)',
+    'never pipelines',
+    '**Always post `$DEVFLOW_BODY` (scrubbed), never `$DEVFLOW_BODY_RAW`.**',
+    'DEVFLOW_BODY_RAW="$(mktemp)"',
+    'redact-secrets.cjs',
+    '$HOME/.devflow/scripts/',
+  ],
+  principle_8: ['**Marker neutralisation**', '**Never reproduced in a posted body**'],
+} as const;
+
+function missingSafetyInvariants(text: string): string[] {
+  const sections = collectSafetySections(text);
+  return Object.entries(ALWAYS_LOADED_INVARIANTS).flatMap(([section, needles]) =>
+    needles.filter(needle => !sections[section]?.includes(needle)));
+}
 
 /**
  * How many corpus files declare a `## Operation:` section for a TRACKER op: one
@@ -847,8 +871,8 @@ function rateLimitSleepCorpus(): CorpusEntry[] {
   }));
 }
 
-/** A provider's generated setup-task reference, wherever the build root is. */
-const PROVIDER_SETUP_TASK_PATH = /[\\/]tracker[\\/][a-z]+[\\/]setup-task\.md$/;
+/** The generated shared setup-task reference, wherever the build root is. */
+const SETUP_TASK_PATH = /[\\/]references[\\/]setup-task\.md$/;
 
 /**
  * Collect conventions-commit placement violations from a corpus.
@@ -921,15 +945,15 @@ function collectConventionsCommitPlacementViolations(
   // The steps themselves moved into each provider's setup-task reference. Mode 'union' over the
   // sink corpus, one provider reference at a time: the sections are read through the same
   // extractor, but each is checked alone so a provider that lost the step is named.
-  const providerSetupRefs = sinkCorpus.filter(entry => PROVIDER_SETUP_TASK_PATH.test(entry.path));
+  const providerSetupRefs = sinkCorpus.filter(entry => SETUP_TASK_PATH.test(entry.path));
   if (providerSetupRefs.length === 0) {
     violations.push(
-      'setup-task: no provider reference declares the operation in the corpus — the conventions commit ' +
+      'setup-task: no shared reference declares the operation in the corpus — the conventions commit ' +
       'steps moved out of git.md and cannot be verified from git.md alone',
     );
   }
   for (const ref of providerSetupRefs) {
-    const label = `setup-task (${path.basename(path.dirname(ref.path))})`;
+    const label = 'setup-task.md';
     const section = getSection([ref], 'setup-task', 'union');
     if (section === null) continue;
     if (!section.includes('commit --only -m "docs(devflow): record project conventions" -- .devflow/conventions.md')) {
@@ -1583,21 +1607,19 @@ describe('git agent — static content guards', () => {
     ).toContain(TOKEN);
   });
 
-  it('P2-S4: the D4 and D11 INVARIANTS stay in the always-loaded agent', () => {
-    // The other half of the split: nothing that decides whether to stop, or whether a
-    // body may be posted, may become a file the spawn might not have.
-    for (const invariant of [
-      'STOP the current fan-out operation immediately',
-      'THROTTLED ({n} not processed)',
-      'DO NOT POST',
-      'TRACEABILITY: DEGRADED (redaction unavailable)',
-      'never pipelines',
-      '**Always post `$DEVFLOW_BODY` (scrubbed), never `$DEVFLOW_BODY_RAW`.**',
-      'DEVFLOW_BODY_RAW="$(mktemp)"',
-      'redact-secrets.cjs',
-    ]) {
-      expect(content, `P2-S4: the invariant ${JSON.stringify(invariant)} must stay in git.md`)
-        .toContain(invariant);
+  it.each(safetyBuilds)('$label keeps D4, D11 and containment rules in its always-loaded body', ({ text, label }) => {
+    expect(missingSafetyInvariants(text), `${label}: missing always-loaded safety rules`).toEqual([]);
+  });
+
+  it.each(safetyBuilds)('$label reports a rule removed from each safety block', ({ text, label }) => {
+    const sections = collectSafetySections(text);
+    for (const [section, needles] of Object.entries(ALWAYS_LOADED_INVARIANTS)) {
+      const block = sections[section];
+      for (const needle of needles) {
+        expect(block, label).toContain(needle);
+        const changed = text.replace(block, block.replaceAll(needle, ''));
+        expect(missingSafetyInvariants(changed), label).toContain(needle);
+      }
     }
   });
 
@@ -2273,37 +2295,6 @@ describe('git agent — static content guards', () => {
 
   // ── Guard 7: D11 comment-sink scrub ─────────────────────────────────────
 
-  it('D11: ## Comment-sink scrub (D11) section exists', () => {
-    expect(
-      content,
-      'git.md is missing "## Comment-sink scrub (D11)" section — silent removal disables unconditional secret redaction',
-    ).toContain('## Comment-sink scrub (D11)');
-  });
-
-  it('D11: redact-secrets.cjs script path with the machine-root prefix is present', () => {
-    expect(content, 'D11: redact-secrets.cjs not referenced').toContain('redact-secrets.cjs');
-    expect(
-      content,
-      'D11: $HOME/.devflow/scripts/ prefix not present — changing the install path silently breaks the scrubber invocation',
-    ).toContain('$HOME/.devflow/scripts/');
-  });
-
-  it('D11: DO NOT POST and TRACEABILITY: DEGRADED (redaction unavailable) are present', () => {
-    expect(content, 'D11: "DO NOT POST" directive missing').toContain('DO NOT POST');
-    expect(
-      content,
-      'D11: "TRACEABILITY: DEGRADED (redaction unavailable)" missing — callers need this exact string to detect scrubber failure',
-    ).toContain('TRACEABILITY: DEGRADED (redaction unavailable)');
-  });
-
-  it('D11: no-pipeline clause is present (&&-chain discipline, never pipelines)', () => {
-    // A pipeline swallows scrubber crashes (fail-open); the &&-chain is the fail-closed mechanism
-    expect(
-      content,
-      'D11: "never pipelines" discipline clause missing — without it, pipeline exits mask scrubber failures',
-    ).toContain('never pipelines');
-  });
-
   /**
    * Does this op section post a body to GitHub? The D11 posting predicate.
    *
@@ -2380,37 +2371,24 @@ describe('git agent — static content guards', () => {
     ).toHaveLength(0);
   });
 
-  it('D11 known-bad probe: dropping the PR-host tree narrows the posting set from 7 to 4 (SG-8 non-vacuity)', () => {
-    // SG-8's proof obligation, and the one thing the floor of 7 above cannot show
-    // on its own: the forward guard is green whichever file carries a posting
-    // op's sink, so green alone never establishes that the union corpus is what
-    // carries three of those seven. This drives the SAME predicate over the
-    // narrowed corpus and pins the number that only the widening supplies.
-    //
-    // Three of the seven vanish entirely — post-review-summary,
-    // post-resolution-summary and resolve-review-threads post only from `pr/`. The four tracker-side posters stay: backlink-shipped-issues,
-    // ensure-traceable-issue and manage-debt post from
-    // `tracker/{provider}/`, and so does ensure-pr-ready — a tracker operation whose
-    // per-provider reference carries the PR skeleton too, so both of its PR-body
-    // writes (step 4a's create and step 4b's scrub-then-edit) sit beside its
-    // tracker half.
+  it('D11 known-bad probe: dropping pr/ leaves only tracker posting operations (SG-8 non-vacuity)', () => {
+    // The remaining posting sinks live under tracker/.
     const EXPECTED_WITHOUT_PR_HOST = [
       'manage-debt',
       'backlink-shipped-issues',
       'ensure-traceable-issue',
-      'ensure-pr-ready',
     ];
     const narrowed = sinkCorpusWithoutPrHost();
     const opNames: readonly string[] = GIT_OPERATIONS;
     const postingOps = opNames.filter(op =>
       isPostingSection(extractOpSectionOrEmpty(narrowed, op)),
     );
-    // A NAMED set, not a count: a count of 4 is equally satisfied by losing
+    // A NAMED set, not a count: a count alone is equally satisfied by losing
     // `ensure-pr-ready` and gaining an unrelated op, which would be a real
     // regression reported as agreement (the `scanned > 0` anti-pattern, one level up).
     expect(
       [...postingOps].sort(),
-      `without references/${PR_HOST_DESTINATION_ROOT}/ the posting set must fall from 7 to exactly these 4 ` +
+      `without references/${PR_HOST_DESTINATION_ROOT}/ the posting set must fall from 7 to exactly these 3 ` +
       'ops — a set that does not move proves the union corpus was never load-bearing',
     ).toEqual([...EXPECTED_WITHOUT_PR_HOST].sort());
   });
@@ -2661,20 +2639,11 @@ describe('git agent — static content guards', () => {
     ).toContain('Comment-sink scrub (D11)');
   });
 
-  it('D11: ensure-pr-ready known-bad probe — the create sink is in the tracker trees', () => {
-    // Non-vacuity for the widening above. The probe asks for the CREATE call
-    // specifically: each ensure-pr-ready reference holds two scrubbed writes (4a's
-    // create and 4b's edit), and asking for "Comment-sink scrub (D11)" would not say
-    // which one the narrowed corpus lost. ensure-pr-ready is a tracker operation, so
-    // dropping the PR-host tree must NOT lose it, and dropping the tracker trees must.
-    expect(
-      extractOpSection(sinkCorpusWithoutPrHost(), 'ensure-pr-ready', 'union'),
-      'ensure-pr-ready is a tracker operation: the PR-host tree is not where its create sink lives',
-    ).toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
-    expect(
-      extractOpSectionOrEmpty(sinkCorpusWithout('tracker/'), 'ensure-pr-ready'),
-      'step 4a\'s `gh pr create` sink must live in the per-provider ensure-pr-ready references only',
-    ).not.toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
+  it('D11: the PR create sink is in the shared pr/ reference only', () => {
+    expect(extractOpSection(sinkCorpusWithout('tracker/'), 'ensure-pr-ready', 'union'))
+      .toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
+    expect(extractOpSectionOrEmpty(sinkCorpusWithoutPrHost(), 'ensure-pr-ready'))
+      .not.toContain('gh pr create … --body-file "$DEVFLOW_BODY"');
   });
 
   it('D11: erasure guidance — rotation (/rotat/i) and edit-history retention are documented', () => {
@@ -2999,7 +2968,7 @@ describe('git agent — static content guards', () => {
     // Predicate: <untrusted-issue-body> ONLY.
     // Named set: ensures an unrelated op cannot satisfy the floor by accident.
     // Non-vacuity: on main's git.md, 0 ops have <untrusted-issue-body> → the floor-3 assertion below FAILS.
-    const EXPECTED_ISSUE_BODY_OPS = ['setup-task', 'fetch-issue', 'fetch-issues-batch'];
+    const EXPECTED_ISSUE_BODY_OPS = ['setup-task', 'prepare-task-issue', 'fetch-issue', 'fetch-issues-batch'];
     const opsWithUntrustedIssueBody = opNames.filter(
       op => opSection(op).includes('<untrusted-issue-body>'),
     );
@@ -3201,28 +3170,26 @@ describe('git agent — static content guards', () => {
   //
   // Named collector + known-bad probe (H10): proves detection is live.
 
-  it('conventions-commit placement and batch NOT_FOUND rule: live corpus has no violations', () => {
-    // contract corpus: the operation references (mode 'sole'); sink corpus: git.md ∪ every
-    // reference — arm (a) reads each provider's setup-task reference in mode 'union', arm (b)
-    // is a negative check.
-    const violations = collectConventionsCommitPlacementViolations(soleCorpus, cachedSinkCorpus());
+  it.each(['/', '\\'])('conventions-commit placement and batch NOT_FOUND rule hold with %j paths', separator => {
+    const sinkCorpus = cachedSinkCorpus().map(entry => ({
+      ...entry,
+      path: entry.path.replaceAll(path.sep, separator),
+    }));
+    const violations = collectConventionsCommitPlacementViolations(soleCorpus, sinkCorpus);
     expect(
       violations,
       `conventions-commit placement: live guard found violations:\n${violations.map(v => `  • ${v}`).join('\n')}`,
     ).toEqual([]);
   });
 
-  it('conventions-commit placement: the steps are in every provider reference and not in git.md (union is load-bearing)', () => {
-    const providerRefs = cachedSinkCorpus().filter(entry => PROVIDER_SETUP_TASK_PATH.test(entry.path));
-    expect(
-      providerRefs.map(entry => path.basename(path.dirname(entry.path))).sort(),
-      'one setup-task reference per registered tracker provider',
-    ).toEqual(['github', 'jira', 'linear']);
+  it('conventions-commit placement: the steps are in the shared reference and not in git.md (union is load-bearing)', () => {
+    const providerRefs = cachedSinkCorpus().filter(entry => SETUP_TASK_PATH.test(entry.path));
+    expect(providerRefs.map(entry => path.basename(entry.path))).toEqual(['setup-task.md']);
     // Known-bad: with the provider references taken out of the corpus the same collector reports
     // the steps as unverifiable — if this ever passes, the 4b steps came back to the agent body.
     expect(content, 'git.md holds no step 4b').not.toMatch(/^\s*4b\./m);
     const withoutProviderSetupRefs = cachedSinkCorpus().filter(
-      entry => !PROVIDER_SETUP_TASK_PATH.test(entry.path),
+      entry => !SETUP_TASK_PATH.test(entry.path),
     );
     expect(
       collectConventionsCommitPlacementViolations(soleCorpus, withoutProviderSetupRefs)
@@ -3257,7 +3224,7 @@ describe('git agent — static content guards', () => {
       const step4bStart = entryContent.indexOf('\n4b. ');
       const step5Start = entryContent.indexOf('\n5. Return setup summary', step4bStart);
       if (step4bStart === -1 || step5Start === -1) {
-        throw new Error('probe: could not locate 4b./5. boundaries in the github setup-task reference for mutation');
+        throw new Error('probe: could not locate 4b./5. boundaries in the shared setup-task reference for mutation');
       }
       return entryContent.slice(0, step4bStart) + entryContent.slice(step5Start);
     };
@@ -3265,7 +3232,7 @@ describe('git agent — static content guards', () => {
       if (path.basename(entry.path) === 'learn-conventions.md') {
         return { path: entry.path, content: mutateLearnConventions(entry.content) };
       }
-      if (PROVIDER_SETUP_TASK_PATH.test(entry.path) && path.basename(path.dirname(entry.path)) === 'github') {
+      if (SETUP_TASK_PATH.test(entry.path)) {
         return { path: entry.path, content: deleteStep4b(entry.content) };
       }
       return entry;
@@ -3279,13 +3246,9 @@ describe('git agent — static content guards', () => {
       `probe must detect >= 2 violations on the known-bad corpus; got: ${JSON.stringify(violations)}`,
     ).toBeGreaterThan(1);
     expect(
-      violations.filter(v => v.startsWith('setup-task (github):')).length,
-      `probe must name the mutated provider's setup-task reference; got: ${JSON.stringify(violations)}`,
+      violations.filter(v => v.startsWith('setup-task.md:')).length,
+      `probe must name the shared setup-task reference; got: ${JSON.stringify(violations)}`,
     ).toBeGreaterThan(0);
-    expect(
-      violations.some(v => v.startsWith('setup-task (jira):') || v.startsWith('setup-task (linear):')),
-      `the unmutated providers must stay silent; got: ${JSON.stringify(violations)}`,
-    ).toBe(false);
     expect(
       violations.some(v => v.startsWith('learn-conventions:')),
       `probe must name 'learn-conventions' in at least one violation; got: ${JSON.stringify(violations)}`,
@@ -3311,6 +3274,7 @@ export const GIT_OPERATION_ROSTER: readonly string[] = [
   'ensure-pr-ready',
   'validate-branch',
   'setup-task',
+  'prepare-task-issue',
   'fetch-issue',
   'fetch-issues-batch',
   'post-review-summary',
@@ -3367,7 +3331,8 @@ describe('git agent: the operation roster is unchanged (registry Guard 6)', () =
   });
 
   it('the roster check is non-vacuous, and the collector sees a seeded change', () => {
-    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(19);
+    // Moves from 19 to 20: setup-task delegates issue facts to prepare-task-issue.
+    expect(GIT_OPERATION_ROSTER.length, 'the named set is empty').toBe(20);
     const seeded = '## Operations\n\n| Operation | Purpose |\n|---|---|\n| `setup-task` | a |\n| `renamed-op` | b |\n\n## Output\n\n| `later-op` | c |\n';
     expect(collectOperationNames(seeded)).toEqual(['setup-task', 'renamed-op']);
   });
@@ -3518,8 +3483,9 @@ const COMPLIANCE_OFF_ABSENT_LITERALS: ReadonlyArray<{ readonly op: string; reado
     op: 'ensure-pr-ready',
     literals: ['PR_TEST_PLAN_BLOCK', 'PR_EXCEPTIONS', '`check block`', '## Evidence Exceptions', 'Reviewer Focus Areas'],
   },
-  { op: 'create-release', literals: ['TRACEABILITY_EXCEPTIONS', 'SHIPPED_ISSUES', '## Shipped Issues'] },
+  { op: 'create-release', literals: ['TRACEABILITY_EXCEPTIONS', 'SHIPPED_SECTION', 'SHIPPED_GRAMMAR', 'shipped-check'] },
   { op: 'setup-task', literals: ['PLAN_ARTIFACT_PATH'] },
+  { op: 'prepare-task-issue', literals: ['PLAN_ARTIFACT_PATH'] },
   { op: 'ensure-traceable-issue', literals: ['PLAN_ARTIFACT_PATH', '## Implementation Plan', 'artifact', 'collapsed'] },
 ];
 
@@ -3904,7 +3870,7 @@ export function collectDifferingReferences(
 }
 
 describe('git references: the scrub and the writes it gates are unchanged by the compliance arms (AC-45)', () => {
-  const keptOps = TRACKER_GITHUB_OPS.filter(op => !POSTING_OPERATIONS.includes(op));
+  const keptOps = [...TRACKER_GITHUB_OPS, ...CODE_HOST_OPS].filter(op => !POSTING_OPERATIONS.includes(op));
   const readOn = (rel: string): string => readBuiltReference(SKILL_REFS_OUTPUT_DIR, rel);
   const readOff = (rel: string): string => readBuiltReference(COMPLIANCE_OFF_SKILL_REFS_OUTPUT_DIR, rel);
   const refOf = (op: string, provider: string): string => {
@@ -4139,7 +4105,7 @@ function contractSourceFor(op: string): string {
 
 /** The trees (relative to the references root) that must each carry an operation's reference. */
 function treesFor(op: string): readonly string[] {
-  if ((PR_HOST_OPS as readonly string[]).includes(op)) return PR_HOST_TREE;
+  if ((PR_REFERENCE_OPS as readonly string[]).includes(op)) return PR_HOST_TREE;
   if ((TRACKER_GITHUB_OPS as readonly string[]).includes(op)) return TRACKER_PROVIDER_TREES;
   return [''];
 }
@@ -4465,9 +4431,9 @@ describe('git agent: PR ops use a fresh base for branch diffs (#495)', () => {
     expect(subStep(numberedStep(ensureSection(), '5'), '5a')).toContain('--json isCrossRepository --jq .isCrossRepository');
   });
 
-  it('the remote-I/O sweep counts the resolver: both ops that run it name its script', () => {
+  it('the resolver sweep counts both base operations and the name-only check', () => {
     const naming = GIT_OPERATION_ROSTER.filter(op => extractOpSection(operationReferencesCorpus(), op, 'sole').includes('resolve-base.cjs'));
-    expect(naming).toEqual(['ensure-pr-ready', 'validate-branch']);
+    expect(naming).toEqual(['ensure-pr-ready', 'validate-branch', 'setup-task']);
   });
 
   it.each(ENSURE_FILE_PARTS)('known-bad probe: dropping the text of step %s that says "%s" from ensure-pr-ready is reported', (label, what, text) => {
