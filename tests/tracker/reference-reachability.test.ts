@@ -254,7 +254,7 @@ describe('gather-release-evidence: batch-first, never one call per commit [DR-17
 // restating it would let the two drift and still pass.
 
 /** The `{provider}` / `{op}` template the preamble's one load instruction composes. */
-const LOAD_INSTRUCTION_TEMPLATE = '$d/tracker/{provider}/{op}.md';
+const LOAD_INSTRUCTION_TEMPLATE = 'tracker/{provider}/{op}.md';
 const track = resolveAgentSource('track');
 
 /**
@@ -262,8 +262,7 @@ const track = resolveAgentSource('track');
  * provider, given a roster of ops. Derived from the template, never hand-listed.
  */
 function reachablePaths(template: string, provider: string, ops: readonly string[]): string[] {
-  return ops.map(op => template.replace('{provider}', provider).replace('{op}', op)
-    .replace('$d/', ''));
+  return ops.map(op => template.replace('{provider}', provider).replace('{op}', op));
 }
 
 /**
@@ -332,7 +331,7 @@ function contractsNamedByTheLoadingSection(content: string): string[] {
   const naming = collectTrackerNamingLines(content);
   if (naming.length !== 1) return [];
   const manifest = generatedReferenceManifest();
-  return CONTRACT_RELS.filter(rel => manifest.includes(rel) && naming[0].includes(`$d/${rel}`));
+  return CONTRACT_RELS.filter(rel => manifest.includes(rel) && naming[0].includes(`\`${rel}\``));
 }
 
 /** Named collector: generated op files that name a contract — must always be empty. */
@@ -500,7 +499,7 @@ function reachableSetFrom(
     return body === null ? [] : [...collectLiteralReferenceNames(body)];
   });
   return new Set([
-    ...(collectTrackerNamingLines(trackBody).some(line => line.includes(LOAD_INSTRUCTION_TEMPLATE))
+    ...(collectTrackerNamingLines(trackBody).some(line => line.includes(`\`${LOAD_INSTRUCTION_TEMPLATE}\``))
       ? providerReachablePaths(LOAD_INSTRUCTION_TEMPLATE) : []),
     ...[...collectLiteralReferenceNames(content), ...hopNames].filter(rel =>
       (GIT_CROSS_CUTTING_DOCS as readonly string[]).includes(path.basename(rel, '.md')),
@@ -517,14 +516,14 @@ describe('generated references: every reference is reachable from the agent (AC-
     const naming = collectTrackerNamingLines(track.content);
     expect(
       naming.length,
-      `expected exactly one line naming a references/tracker/ path, found ${naming.length}:\n  ` +
+      `expected exactly one line naming a tracker reference path, found ${naming.length}:\n  ` +
       naming.join('\n  '),
     ).toBe(1);
     expect(
       naming[0],
       'the single load instruction must compose the path from BOTH placeholders — an instruction ' +
       'that hard-codes either one cannot reach the tree the registry emits',
-    ).toContain(LOAD_INSTRUCTION_TEMPLATE);
+    ).toContain(`\`${LOAD_INSTRUCTION_TEMPLATE}\``);
   });
 
   it('every op in the registry is reachable, and every emitted file is reachable (both directions)', () => {
@@ -917,7 +916,7 @@ describe('PR-host references: the merged step list is executable from what one s
         const expected = operationReferenceRel(op, provider);
         const viaTable = named.get(op);
         const viaTemplate = (TRACKER_GITHUB_OPS as readonly string[]).includes(op)
-          ? LOAD_INSTRUCTION_TEMPLATE.replace('{provider}', provider).replace('{op}', op).replace('$d/', '')
+          ? LOAD_INSTRUCTION_TEMPLATE.replace('{provider}', provider).replace('{op}', op)
           : undefined;
         const routed = [viaTable, viaTemplate].filter((rel): rel is string => rel !== undefined);
         if (routed.length !== 1) offenders.push(`${op} (${provider}): routed ${routed.length} way(s), expected exactly one`);

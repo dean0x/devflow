@@ -68,9 +68,9 @@ describe('tracker contract routing (AC-18)', () => {
     const rel = 'tracker/_contract_offgithub.md';
     expect(generatedReferenceManifest()).toContain(rel);
     const agent = readFileSync(path.join(ROOT, 'dist', 'agents', 'track.md'), 'utf-8');
-    const names = agent.split('\n').filter(line => line.includes(`$d/${rel}`));
+    const names = agent.split('\n').filter(line => line.includes(`\`${rel}\``));
     expect(names).toHaveLength(1);
-    expect(names[0]).toMatch(/For a resolved non-`github` provider, Read `\$d\/tracker\/_contract_offgithub\.md` and `\$d\/tracker\/_mcp\.md` once each/);
+    expect(names[0]).toMatch(/For a resolved non-`github` provider, Read `tracker\/_contract_offgithub\.md` and `tracker\/_mcp\.md` once each/);
     expect(names[0]).toMatch(/Follow (?:its|their) stop rules before/);
     expect(readGeneratedReferences().filter(entry => entry.content.includes(rel))).toEqual([]);
   });

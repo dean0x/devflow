@@ -239,8 +239,8 @@ export function ownReferenceRel(op: string): string {
   return rel;
 }
 
-/** Skill-relative `references/…` names literally mentioned in a slice of text. */
-const REFERENCE_MENTION_RE = /(?:references|\$d)\/([A-Za-z0-9._/{}-]+\.md)/g;
+/** Reference names, with `tracker/…` code spans relative to Track's printed directory. */
+const REFERENCE_MENTION_RE = /(?:references\/|\$d\/|`(?=tracker\/))([A-Za-z0-9._/{}-]+\.md)/g;
 
 function referenceMentions(text: string): string[] {
   return [...text.matchAll(REFERENCE_MENTION_RE)].map(m => m[1]);

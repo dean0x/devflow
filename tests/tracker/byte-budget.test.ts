@@ -1203,7 +1203,7 @@ describe('byte budget: the tracker contract and the loading section', () => {
       .toThrow(/D4/);
   });
 
-  it('exactly one line in the compiled agent names a references/tracker/ path, inside the loading section', () => {
+  it('exactly one line in the compiled agent names a tracker reference path, inside the loading section', () => {
     // AC-2.5's scope clause [DR-27(c)]: a validation invariant is only real at a
     // sink every caller passes through, so there is ONE convergence point.
     // A second naming line anywhere else is a second place a provider path is
@@ -1219,7 +1219,7 @@ describe('byte budget: the tracker contract and the loading section', () => {
     const naming = collectTrackerNamingLines(TRACK_AGENT.content);
     expect(
       naming.length,
-      `expected exactly 1 line naming a references/tracker/ path, found ${naming.length}:\n  ` +
+      `expected exactly 1 line naming a tracker reference path, found ${naming.length}:\n  ` +
       naming.join('\n  '),
     ).toBe(1);
 
@@ -1230,7 +1230,7 @@ describe('byte budget: the tracker contract and the loading section', () => {
     ).toBe(true);
 
     expect(
-      /\$d\/tracker\/\\?\{provider\\?\}/.test(naming[0]),
+      /`tracker\/\{provider\}\//.test(naming[0]),
       'the single naming line must COMPOSE the mechanics path from the provider token — an ' +
       'instruction that hard-codes a provider cannot reach the tree the registry emits',
     ).toBe(true);
@@ -1258,10 +1258,10 @@ describe('byte budget: the tracker contract and the loading section', () => {
     ).toBe(1);
     expect(
       naming[0],
-      'the loading section must name references/tracker/_mcp.md on the SAME line that composes the ' +
+      'the loading section must name tracker/_mcp.md on the SAME line that composes the ' +
       'mechanics path. A line of its own would be a second preloaded naming line; a naming site ' +
       'inside an operation would make a per-spawn load look per-operation.',
-    ).toContain('$d/tracker/_mcp.md');
+    ).toContain('`tracker/_mcp.md`');
   });
 
   it('the tracker contract is named as a fixed literal on that same line, before the mechanics path', () => {
@@ -1271,16 +1271,18 @@ describe('byte budget: the tracker contract and the loading section', () => {
     // one line rather than on a second preloaded naming line.
     const naming = collectTrackerNamingLines(TRACK_AGENT.content);
     expect(naming.length, 'the composition arm above is the precondition for this one').toBe(1);
-    expect(naming[0]).toContain('$d/tracker/_contract.md');
+    expect(naming[0]).toContain('`tracker/_contract.md`');
     expect(
-      naming[0].indexOf('$d/tracker/_contract.md'),
+      naming[0].indexOf('`tracker/_contract.md`'),
       'the contract is read before the provider mechanics path it makes resolvable',
-    ).toBeLessThan(naming[0].search(/\$d\/tracker\/\\?\{provider\\?\}/));
+    ).toBeLessThan(naming[0].search(/`tracker\/\{provider\}\//));
   });
 
-  it('known-bad probe: a seeded second naming line is detected by the same collector', () => {
-    const seeded =
-      `${TRACK_AGENT.content}\n\nSee \`references/tracker/github/setup-task.md\` for the mechanics.\n`;
+  it.each([
+    'references/tracker/github/setup-task.md',
+    'tracker/github/setup-task.md',
+  ])('known-bad probe: a second naming line with %s is detected by the same collector', ref => {
+    const seeded = `${TRACK_AGENT.content}\n\nSee \`${ref}\` for the mechanics.\n`;
     expect(
       collectTrackerNamingLines(seeded).length,
       'the collector must see a second naming line — otherwise the single-line assertion is inert',

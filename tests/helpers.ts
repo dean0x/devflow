@@ -1279,14 +1279,13 @@ export function ensurePrReadyReference(provider = 'github', root = ROOT): string
 // the copy is live, not the guard).
 
 /**
- * Named collector: lines of the compiled agent that name a `references/tracker/`
- * path.
+ * Collect lines that name a path into the `tracker/` reference tree.
+ * Track writes paths under the printed reference directory as code spans.
  *
- * Both suites drive this one function — the live assertion (exactly one such
- * line, inside the preamble) and the known-bad probes that seed a second line.
+ * Both suites use this collector for the single-line check and its known-bad probes.
  */
 export function collectTrackerNamingLines(content: string): string[] {
-  return content.split('\n').filter(line => /(?:references|\$d)\/tracker\//.test(line))
+  return content.split('\n').filter(line => /(?:references\/|\$d\/|`)tracker\//.test(line))
 }
 
 /** One compiled artifact, labelled by its path under the build root. */
