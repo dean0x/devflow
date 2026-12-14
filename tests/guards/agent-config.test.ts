@@ -66,7 +66,7 @@ import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
 
 import { getAllAgentNames } from '../../src/core/plugins.js';
-import { CODE_AGENT_TYPES, ROOT, codeSlugOf, resolveAgentSource, splitFrontmatter, walkFiles } from '../helpers.js';
+import { CODE_AGENT_TYPES, ROOT, codeSlugOf, compiledBuilds, resolveAgentSource, splitFrontmatter, walkFiles } from '../helpers.js';
 import { loadShippedAgentDefaults } from '../../src/core/agent-models.js';
 import {
   AGENT_CONFIG,
@@ -602,6 +602,25 @@ describe('completeness: every registered agent has a row', () => {
       'gone: has a row but is not a registered agent',
     ]);
   });
+});
+
+const TRACK_READ_ROOT = 'Use the Read tool with absolute paths under the printed directory. ';
+
+function trackReadsUsePrintedDirectory(body: string): boolean {
+  const loader = body.split('\n## Loading the mechanics\n')[1]?.split('\n## ')[0] ?? '';
+  const reads = loader.split(TRACK_READ_ROOT)[1]?.split('\n\n')[0] ?? '';
+  return ['_contract.md', '_contract_offgithub.md', '_mcp.md', '{provider}/{op}.md']
+    .every(ref => reads.includes(`\`tracker/${ref}\``));
+}
+
+it('rejects bare relative reference reads in both compiled Track builds', () => {
+  const builds = compiledBuilds('agents', 'track');
+  expect(builds.map(build => build.key)).toContain('compliance-off');
+  for (const { label, text } of builds) {
+    expect(trackReadsUsePrintedDirectory(text), label).toBe(true);
+    const relativeReads = text.replace(TRACK_READ_ROOT, '');
+    expect(trackReadsUsePrintedDirectory(relativeReads), label).toBe(false);
+  }
 });
 
 describe('Track and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW, D-TRACKER-SERVER-ALLOWLIST)', () => {
