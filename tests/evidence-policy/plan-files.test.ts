@@ -28,11 +28,12 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { createRequire } from 'module';
 import { createHash } from 'crypto';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { makeFifo, realGit, runResolver, scriptedExec, type ExecFn, type ScriptedCall } from './scripted-shim.js';
+import { makeFifo, realGit, runResolver, scopedEnv, scriptedExec, type ExecFn, type ScriptedCall } from './scripted-shim.js';
 
 const PLAN_SCRIPT = path.resolve(import.meta.dirname, '../../src/assets/scripts/plan-files.cjs');
 
@@ -844,9 +845,213 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     });
   });
 
+  describe('list reviews', () => {
+    const branch = 'fix/review/topic';
+    const slug = 'fix-review-topic';
+    const old = '2000-11-08_1400';
+    const recent = '2000-11-08_140500';
+    const cutoff = '2000-11-08_141530';
+    const future = '2000-11-08_141531';
+    const now = (): Date => new Date(2000, 10, 8, 14, 5, 30);
+    const summary = 'review-summary.md';
+    const resolution = 'resolution-summary.md';
+    const open = ['list', 'reviews', 'open'];
+    const resolved = ['list', 'reviews', 'resolved'];
+    const nodeFs = createRequire(import.meta.url)('fs') as typeof fs;
+    const reviews = (repo: string): string => path.join(repo, '.devflow', 'docs', 'reviews', slug);
+    const reviewRepo = (name?: string): string => {
+      const repo = freshRepo(name);
+      realGit(repo, home, ['branch', '-m', branch]);
+      return repo;
+    };
+    const makeStamp = (repo: string, stamp: string, name?: string, text = 'summary\n'): string => {
+      const dir = path.join(reviews(repo), stamp);
+      fs.mkdirSync(dir, { recursive: true });
+      if (name !== undefined) fs.writeFileSync(path.join(dir, name), text);
+      return dir;
+    };
+    const list = (repo: string, args = open): Outcome => {
+      const exec: ExecFn = (file, gitArgs, opts) => spawnSync(file, gitArgs, { ...opts, cwd: repo, env: scopedEnv(home) });
+      return planScript.main(['node', PLAN_SCRIPT, ...args], { cwd: repo, now, exec });
+    };
+    const expectList = (out: Outcome, count: number, stamps: number, dir = 'none'): void => {
+      expect(out).toEqual({ code: 0, line: `COUNT=${count} STAMPS=${stamps} DIR=${dir}` });
+    };
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('uses the branch slug and the checkout root from a subdirectory, with the path last', () => {
+      const repo = reviewRepo('repo with spaces');
+      makeStamp(repo, old, summary);
+      const dir = makeStamp(repo, recent, summary);
+      const sub = path.join(repo, 'packages', 'app');
+      fs.mkdirSync(sub, { recursive: true });
+      expect(run(open, sub)).toMatchObject({ status: 0, stderr: '', stdout: `COUNT=2 STAMPS=2 DIR=${dir}\n` });
+    });
+
+    it('counts complete reviews but returns no open path when the newest one is resolved', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary);
+      makeStamp(repo, recent, summary);
+      makeStamp(repo, recent, resolution, '');
+      expectList(list(repo), 2, 2);
+    });
+
+    it('counts resolved stamps even if the resolution file is empty, and returns the newest', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, resolution);
+      const dir = makeStamp(repo, recent, resolution, '');
+      makeStamp(repo, cutoff, summary);
+      expectList(list(repo, resolved), 2, 3, dir);
+    });
+
+    it.each(['.devflow', '.devflow/docs', '.devflow/docs/reviews', '.devflow/docs/reviews/fix-review-topic'])('reports zero without creating an absent %s', absent => {
+      const repo = reviewRepo();
+      const target = path.join(repo, absent);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      expect(run(open, repo)).toMatchObject({ status: 0, stdout: 'COUNT=0 STAMPS=0 DIR=none\n', stderr: '' });
+      expect(fs.existsSync(target)).toBe(false);
+      expectClosed(run([...open, '--stamp', recent], repo), 2);
+      expect(fs.existsSync(target)).toBe(false);
+    });
+
+    it('counts empty and in-flight stamp folders only in STAMPS and ignores other names', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary, '');
+      makeStamp(repo, recent);
+      makeStamp(repo, 'not-a-stamp', summary);
+      expectList(list(repo), 0, 2);
+    });
+
+    it('finds the newest complete review past ten newer incomplete stamps', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, old, summary);
+      for (let second = 10; second < 21; second++) makeStamp(repo, `2000-11-08_1405${second}`);
+      expectList(list(repo), 1, 12, dir);
+    });
+
+    it('returns an explicitly selected review even when it is resolved and is not the newest', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, old, summary);
+      makeStamp(repo, old, resolution);
+      makeStamp(repo, recent, summary);
+      expectList(list(repo, [...open, '--stamp', old]), 2, 2, dir);
+    });
+
+    it.each(['missing-folder', 'missing-summary', 'empty-summary'])('refuses an explicit stamp with a %s', defect => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary);
+      if (defect === 'missing-summary') makeStamp(repo, recent);
+      if (defect === 'empty-summary') makeStamp(repo, recent, summary, '');
+      expectClosed(run([...open, '--stamp', recent], repo), 2);
+    });
+
+    it('counts a stamp beyond the clock skew only in STAMPS and refuses it as an explicit target', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, cutoff, summary);
+      makeStamp(repo, future, summary);
+      expectList(list(repo), 1, 2, dir);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, [...open, '--stamp', future])).toEqual({ code: 2, line: '' });
+      expect(list(repo, [...open, '--stamp', cutoff])).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['.devflow', 'file'], ['.devflow', 'link'], ['.devflow/docs', 'file'], ['.devflow/docs', 'link'],
+      ['.devflow/docs/reviews', 'file'], ['.devflow/docs/reviews', 'link'],
+      ['.devflow/docs/reviews/fix-review-topic', 'file'], ['.devflow/docs/reviews/fix-review-topic', 'link'],
+      [recent, 'stamp file'], [recent, 'stamp link'],
+      [`${recent}/${summary}`, 'summary link'], [`${recent}/${summary}`, 'summary directory'],
+      [`${recent}/${resolution}`, 'summary link'],
+    ])('refuses %s when it is a %s', (relative, type) => {
+      const repo = reviewRepo();
+      const target = path.join(relative.startsWith('.devflow') ? repo : reviews(repo), relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (type.endsWith('link')) fs.symlinkSync(outside, target);
+      else if (type.endsWith('directory')) fs.mkdirSync(target);
+      else fs.writeFileSync(target, 'not a folder');
+      expectClosed(run(open, repo), 2);
+    });
+
+    it('refuses a detached HEAD, a branch outside the slug rule, and a run outside git', () => {
+      const repo = reviewRepo();
+      realGit(repo, home, ['branch', '-m', 'fix/not+plain']);
+      expectClosed(run(open, repo), 2);
+      realGit(repo, home, ['checkout', '--detach', '-q']);
+      expectClosed(run(open, repo), 2);
+      expectClosed(run(open, outside), 2);
+    });
+
+    it.each(["root's quote", 'root\nwith control'])('refuses a root path with %j', name => {
+      expectClosed(run(open, reviewRepo(name)), 2);
+    });
+
+    it.each(['', '../escape', recent + '\n'])('refuses an invalid explicit stamp %j', value => {
+      expectClosed(run([...open, '--stamp', value], reviewRepo()), 2);
+    });
+
+    it('does not follow a summary link when the file type changes after lstat', () => {
+      const repo = reviewRepo();
+      const regular = path.join(makeStamp(repo, old, summary), summary);
+      const linked = path.join(makeStamp(repo, recent), summary);
+      fs.symlinkSync(regular, linked);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const lstat = nodeFs.lstatSync;
+      vi.spyOn(nodeFs, 'lstatSync').mockImplementation(((p: fs.PathLike) => lstat(p === linked ? regular : p)) as typeof lstat);
+      expect(list(repo)).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    it.each(['open folder', 'read folder', 'stat slug', 'stat summary', 'open summary', 'read summary'] as const)(
+      'returns exit 4 without a result when %s fails', method => {
+        const repo = reviewRepo();
+        const dir = makeStamp(repo, old, summary);
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        const failure = (): never => { throw Object.assign(new Error('unreadable'), { code: 'EACCES' }); };
+        const target = path.join(dir, summary);
+        if (method === 'open folder') vi.spyOn(nodeFs, 'opendirSync').mockImplementation(failure);
+        if (method === 'read folder') vi.spyOn(nodeFs.Dir.prototype, 'readSync').mockImplementation(failure);
+        if (method === 'read summary') vi.spyOn(nodeFs, 'readSync').mockImplementation(failure);
+        if (method === 'stat slug' || method === 'stat summary') {
+          const original = nodeFs.lstatSync;
+          const check = method === 'stat slug' ? reviews(repo) : target;
+          vi.spyOn(nodeFs, 'lstatSync').mockImplementation(((p: fs.PathLike) => p === check ? failure() : original(p)) as typeof original);
+        }
+        if (method === 'open summary') {
+          const original = nodeFs.openSync;
+          vi.spyOn(nodeFs, 'openSync').mockImplementation((p, flags, mode) => p === target ? failure() : original(p, flags, mode));
+        }
+        expect(list(repo)).toEqual({ code: 4, line: '' });
+        expect(stderr).toHaveBeenCalledOnce();
+      },
+    );
+
+    it('accepts 1000 entries but refuses 1001, even when the excess entries are not stamps', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, old, summary);
+      for (let i = 0; i < 999; i++) fs.writeFileSync(path.join(reviews(repo), `entry-${i}`), '');
+      expectList(list(repo), 1, 1, dir);
+      fs.writeFileSync(path.join(reviews(repo), 'entry-999'), '');
+      expectClosed(run(open, repo), 2);
+    });
+
+    it('fails closed when git cannot run', () => {
+      const repo = reviewRepo();
+      expectClosed(runResolver({ home, args: open, cwd: repo, script: PLAN_SCRIPT, extraEnv: { PATH: emptyBin } }), 4);
+    });
+  });
+
   describe('usage', () => {
-    it.each([[[]], [['unknown']], [['--help']], [['claim', '--x']]])('refuses %j as a usage error', (args) => {
-      expectClosed(run(args, outside), 1);
+    it.each([
+      [[]], [['unknown']], [['--help']], [['claim', '--x']],
+      [['list', 'reviews', 'open', 'fake-slug']],
+      [['list', 'reviews', 'resolved', '--stamp', '2000-11-08_1400']],
+      [['list', 'reviews', 'open', '--stamp']],
+    ])('refuses %j as a usage error', (args) => {
+      const result = run(args, outside);
+      expectClosed(result, 1);
+      expect(result.stderr).toContain('list reviews open|resolved');
     });
   });
 
@@ -902,6 +1107,26 @@ describe('plan-files.cjs main() with an injected exec', () => {
     fs.mkdirSync(runDir, { recursive: true });
     return { dir, target: path.join(runDir, 'explore-1.md') };
   };
+
+  it('reads the branch once without a shell, redirects, or a git index call', () => {
+    const lines = quiet();
+    const branchArgv = ['-c', 'core.fsmonitor=false', 'branch', '--show-current'];
+    vi.stubEnv('GIT_DIR', '/not-this-repo');
+    vi.stubEnv('GIT_WORK_TREE', '/not-this-worktree');
+    vi.stubEnv('GIT_INDEX_FILE', '/not-this-index');
+    const { exec, recorded } = scriptedExec([toplevel(`${root}\n`), { tool: 'git', args: branchArgv, stdout: 'feature/review/topic\n' }]);
+    const cwd = path.join(root, 'package');
+    const out = planScript.main(['node', PLAN_SCRIPT, 'list', 'reviews', 'open'], { exec, now: stamp, cwd });
+    expect(out).toEqual({ code: 0, line: 'COUNT=0 STAMPS=0 DIR=none' });
+    expect(recorded.map(c => c.args)).toEqual([TOPLEVEL_ARGV, branchArgv]);
+    for (const call of recorded) {
+      expect(call.file).toBe('git');
+      expect(call.opts).toMatchObject({ cwd, shell: false, maxBuffer: expect.any(Number) });
+      expect(call.opts.timeout).toBeUndefined();
+      for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) expect(call.opts.env).not.toHaveProperty(key);
+    }
+    expect(lines).toEqual([]);
+  });
 
   it('runs every git call by argv, with no shell and no time limit of its own', () => {
     quiet();
@@ -1083,6 +1308,8 @@ describe('plan-files.cjs boundary', () => {
     ['a claim', 'RUN_DIR=/a/b/2026-11-08_1405'],
     ['a check', 'OK=/a/b/explore-1.md'],
     ['a hash', `SHA256=${sha}`],
+    ['an empty review listing', 'COUNT=0 STAMPS=0 DIR=none'],
+    ['a review listing with a space in the path', 'COUNT=1 STAMPS=1000 DIR=/a/b c/2000-11-08_1400'],
   ])('passes %s only when its line passes the grammar', (_label, line) => {
     expect(OUTPUT_RE.test(line)).toBe(true);
     expect(settleOutcome({ code: EXIT_CODES.OK, line })).toEqual({ code: 0, line });
@@ -1097,6 +1324,12 @@ describe('plan-files.cjs boundary', () => {
     ['a second line', 'OK=/a\nOK=/b'],
     ['a control character', 'OK=/a\tb'],
     ['another key', 'WORKTREE=/a'],
+    ['a relative review path', 'COUNT=1 STAMPS=2 DIR=a/b'],
+    ['a zero-padded review count', 'COUNT=01 STAMPS=2 DIR=none'],
+    ['a review count with five digits', 'COUNT=10000 STAMPS=10000 DIR=none'],
+    ['a review path before the stamp count', 'COUNT=1 DIR=/a STAMPS=2'],
+    ['two review lines', 'COUNT=1 STAMPS=2 DIR=/a\nCOUNT=0 STAMPS=0 DIR=none'],
+    ['a trailing newline in the result', 'COUNT=0 STAMPS=0 DIR=none\n'],
   ])('turns a success with %s into exit 4 and no output', (_label, line) => {
     expect(settleOutcome({ code: EXIT_CODES.OK, line })).toEqual({ code: 4, line: '' });
   });
