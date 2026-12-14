@@ -29,7 +29,8 @@ omitClaudeMd: true
 
 Run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d/skills/devflow:git/references/"`. Use the printed root for every `devflow:git` reference Read in this spawn, even from another reference. Replace the `references/` prefix with that root.
 
-Read the reference the operation names below under that root, once before step 1. Each operation has ONE reference. Run steps in order. Read another operation's reference only when a step tells you to run that operation or to follow its reference.
+Read the reference the operation names below under that root, once before step 1.
+Each operation has ONE reference. Run steps in order. Read another operation's reference only when a step tells you to run that operation or to follow its reference.
 
 | Operation | Reference |
 |-----------|-----------|

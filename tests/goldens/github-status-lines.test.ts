@@ -167,10 +167,10 @@ export const PRE_PHASE0_GIT_MD_LINES = 938
 // Phase-0 char baselines (JS `.length`, not bytes) — named constants so Phase-2's
 // byte-budget.test.ts can import them without re-deriving (C6). These are equality
 // baselines: they move only in the same commit as the golden fixture.
-// From 9,948 to 9,929 characters and 133 to 135 lines.
-// Shorter routing and report text pay for the root and completion rules.
+// The root and completion rules use shorter routing and report text.
+// The one-reference rule starts on its own line.
 export const GIT_MD_CHARS = 9_929
-export const GIT_MD_LINES = 135
+export const GIT_MD_LINES = 136
 // SKILL_GIT_CHARS/SKILL_GIT_LINES pin src/assets/skills/git/SKILL.md, the
 // preloaded skill file the git-agent golden above cross-references. Like
 // GIT_MD_CHARS/GIT_MD_LINES, this is an equality baseline: it moves only in
@@ -192,9 +192,9 @@ export const SKILL_WORKTREE_LINES = 34
  * golden-regeneration commit that moves the parts, never on their own to clear a
  * red assertion.
  */
-// From 17,157 to 17,138 characters and 360 to 362 lines. Only the Git agent changes.
+// Only the Git agent changes.
 export const TOTAL_CHARS = 17_138
-export const TOTAL_LINES = 362
+export const TOTAL_LINES = 363
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
 export const FIXTURE_BYTES = 17_334
