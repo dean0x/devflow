@@ -6,7 +6,7 @@ import { spawnSync } from 'child_process'
 import * as path from 'path'
 
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
-import { resolveAgentSource } from '../helpers.js'
+import { requireDistFile, resolveAgentSource } from '../helpers.js'
 import { operationReferenceRel, TRACKER_OPS } from '../../src/core/mds-variants.js'
 
 const REFS_DIR = compiledSkillRefsDir()
@@ -100,15 +100,19 @@ const UNGATED_825077E = {
     "(and `PLAN_ARTIFACT_PATH` if provided) and capture the returned key for step 3's `{type}/{KEY}-{slug}`.",
 } as const
 
-describe('setup-task loads provider facts in the same spawn', () => {
-  it('runs prepare-task-issue from the shared reference', () => {
+describe('Track prepares issue facts and Git uses them to set up the branch', () => {
+  it('spawns prepare-task-issue before setup-task, which accepts facts but does not read the tracker', () => {
     expect(TRACKER_OPS).toContain('prepare-task-issue')
     expect(operationReferenceRel('setup-task', 'jira')).toBe('setup-task.md')
     const setup = requireRef('setup-task.md')
-    expect(setup).toMatch(/run `prepare-task-issue` in this spawn/i)
-    expect(setup).toContain('proceed without issue facts')
-    expect(setup).toContain('whole ID and link for that ID')
-    expect(setup).toContain('For absent or invalid facts leave the template file empty')
+    const implement = requireDistFile('implement.md')
+    const track = implement.indexOf('Agent(subagent_type="Track"):\n"OPERATION: prepare-task-issue')
+    const git = implement.indexOf('Agent(subagent_type="Git"):\n"OPERATION: setup-task')
+    expect(track).toBeGreaterThanOrEqual(0)
+    expect(git).toBeGreaterThan(track)
+    expect(setup).not.toMatch(/prepare-task-issue|ISSUE_PR_LINK|ISSUE_REQUIRED/)
+    expect(setup).toContain('`ISSUE_ID`, `ISSUE_TYPE`, `ISSUE_SLUG` (optional): Issue facts from the caller')
+    expect(setup).toContain('For absent or invalid facts, leave the template file empty')
     expect(setup).toContain('{prefix}{ISSUE_ID}{sep}{ISSUE_SLUG}')
   })
 

@@ -73,9 +73,39 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     builds: 'implement',
   },
   {
-    name: 'the issue token is not forwarded whole and unclassified',
+    name: 'the whole command input does not become the issue token',
     source: 'commands/implement.mds',
-    text: 'set `ISSUE_INPUT` to the whole `COMMAND_INPUT` only for a single whitespace-delimited token. Forward it verbatim, without a provider test.',
+    text: 'set `ISSUE_INPUT` to the whole `COMMAND_INPUT`',
+    builds: 'implement',
+  },
+  {
+    name: 'the issue token is not gated on one token and passed verbatim without a provider test',
+    source: 'commands/implement.mds',
+    text: 'only for a single whitespace-delimited token. Forward it verbatim, without a provider test.',
+    builds: 'implement',
+  },
+  {
+    name: 'a multi-token task description is reduced to an issue token or cut short',
+    source: 'commands/implement.mds',
+    text: 'Set `TASK_DESCRIPTION` to all of `COMMAND_INPUT` if it has two or more tokens and is not a plan.',
+    builds: 'implement',
+  },
+  {
+    name: 'an input that ends in .md does not take the plan document path',
+    source: 'commands/implement.mds',
+    text: '**Plan Document Handling** (`COMMAND_INPUT` ends in `.md`)',
+    builds: 'implement',
+  },
+  {
+    name: 'the plan frontmatter issue does not supply ISSUE_INPUT or pending counts as an issue',
+    source: 'commands/implement.mds',
+    text: 'Set `ISSUE_INPUT` to the frontmatter `issue`, if present. If it is `pending`, treat it as absent.',
+    builds: 'implement',
+  },
+  {
+    name: 'a Track result with no usable issue can give facts to Git setup',
+    source: 'commands/implement.mds',
+    text: 'Keep no issue values and pass no issue facts to setup-task.',
     builds: 'implement',
   },
   {

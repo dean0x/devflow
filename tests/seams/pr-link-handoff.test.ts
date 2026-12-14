@@ -956,16 +956,22 @@ describe('/implement writes no link line of its own in any build (D-LINK-VERBATI
 
 /** The capture bullet of ISSUE_PR_LINK, with its partial-PR rule: condition, then swap. */
 const PARTIAL_PR_CAPTURE =
-  '- `ISSUE_PR_LINK`: the `- **PR link line**:` line under `### Handoff Values`; if `COMMAND_INPUT` or its plan ' +
-  'says this PR is one part of the issue, not its last, an exact `Closes #{n}` becomes `Refs #{n}`\n'
+  '- `ISSUE_PR_LINK`: the `- **PR link line**:` line under `### Handoff Values`. For a partial PR that the input or plan ' +
+  'identifies as not the last, an exact `Closes #{n}` becomes `Refs #{n}`.\n'
 
 /** Named collector: how a built /implement fails to capture the link with the partial-PR rule. */
 function collectPartialPrRuleDefects(source: string): string[] {
   const out: string[] = []
   const count = source.split(PARTIAL_PR_CAPTURE).length - 1
   if (count !== 1) out.push(`the rule-bearing ISSUE_PR_LINK capture appears ${count} times, expected once`)
-  const phase9 = source.indexOf(PHASE9)
-  if (phase9 !== -1 && source.indexOf(PARTIAL_PR_CAPTURE) > phase9) out.push('the rule is not in the Phase 1 capture')
+  if (count === 1) {
+    const capture = source.indexOf('**Capture from Track agent output**')
+    const nextSpawn = source.indexOf('Spawn Git agent:', capture + 1)
+    const rule = source.indexOf(PARTIAL_PR_CAPTURE)
+    if (capture === -1 || nextSpawn === -1 || rule < capture || rule >= nextSpawn) {
+      out.push('the rule is not in the Phase 1 Track capture')
+    }
+  }
   return out
 }
 
@@ -999,7 +1005,7 @@ describe('/implement partial-PR rule — Closes by default, Refs for one part of
   it('known-bad probes: an unconditional swap, a lost rule and a rule moved past Phase 9 are each reported', () => {
     const real = requireDistFile('implement.md')
     const unconditional = real.replace(
-      'if `COMMAND_INPUT` or its plan says this PR is one part of the issue, not its last, an exact', 'an exact')
+      'For a partial PR that the input or plan identifies as not the last, an exact', 'An exact')
     expect(unconditional, 'the condition seed must land').not.toBe(real)
     expect(collectPartialPrRuleDefects(unconditional))
       .toEqual(['the rule-bearing ISSUE_PR_LINK capture appears 0 times, expected once'])
@@ -1008,7 +1014,7 @@ describe('/implement partial-PR rule — Closes by default, Refs for one part of
     expect(collectPartialPrRuleDefects(lost))
       .toEqual(['the rule-bearing ISSUE_PR_LINK capture appears 0 times, expected once'])
     const moved = lost.replace(PHASE9, `${PHASE9}\n\n${PARTIAL_PR_CAPTURE}`)
-    expect(collectPartialPrRuleDefects(moved)).toEqual(['the rule is not in the Phase 1 capture'])
+    expect(collectPartialPrRuleDefects(moved)).toEqual(['the rule is not in the Phase 1 Track capture'])
   })
 
   it('the default path is unchanged: Phase 9 forwards the captured line verbatim', () => {

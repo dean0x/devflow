@@ -109,7 +109,7 @@ const DISPOSITION: readonly DispositionRow[] = [
   },
   {
     row: 2,
-    subject: 'setup-task step 1c — issue-first',
+    subject: 'prepare-task-issue step 1c — issue-first',
     inputs: ['ISSUE_REQUIRED'],
     on: 'create or find the issue (DEGRADED ⇒ /implement asks)',
     off: 'skip; an explicitly passed ticket is still linked by step 1',
@@ -128,22 +128,23 @@ const DISPOSITION: readonly DispositionRow[] = [
   },
   {
     row: 4,
-    subject: 'setup-task Input',
+    subject: 'setup-task and prepare-task-issue inputs',
     inputs: ['ISSUE_REQUIRED', 'APPLY_CONVENTIONS'],
     on: 'passed by every caller',
     off: 'passed by every caller',
-        sites: [
-      { file: SETUP_TASK, after: '## Operation: setup-task', anchor: '- `ISSUE_REQUIRED`, `APPLY_CONVENTIONS`:', phrase: `${declared('ISSUE_REQUIRED')}, ${declared('APPLY_CONVENTIONS')}` },
+    sites: [
+      { file: SETUP_TASK, after: '## Operation: setup-task', anchor: '- `APPLY_CONVENTIONS`:', phrase: declared('APPLY_CONVENTIONS') },
       ...PROVIDERS.map(p => ({ file: prepareTaskIssue(p), anchor: '**Input:**', phrase: declared('ISSUE_REQUIRED') })),
     ],
   },
   {
     row: 5,
-    subject: '/implement setup-task spawn and the ticket-link ask',
+    subject: '/implement Track and Git setup spawns and the ticket-link ask',
     inputs: ['ISSUE_REQUIRED', 'APPLY_CONVENTIONS'],
-    on: 'forward the resolved inputs; with no linked ticket, ask — record a self-attested exception, or stop',
-    off: 'forward the resolved inputs; no ask',
+    on: 'spawn Track for a required or explicit issue; with no linked ticket, ask — record a self-attested exception, or stop',
+    off: 'spawn Track only for an explicit issue; no ask',
     sites: [
+      { file: 'commands/implement.md', anchor: 'Only if `ISSUE_INPUT` is given or', phrase: '`ISSUE_REQUIRED` is `true`, spawn Track agent:' },
       { file: 'commands/implement.md', anchor: fenceKey('ISSUE_REQUIRED'), phrase: fenceKey('ISSUE_REQUIRED') },
       { file: 'commands/implement.md', anchor: fenceKey('APPLY_CONVENTIONS'), phrase: fenceKey('APPLY_CONVENTIONS') },
       { file: 'commands/implement.md', anchor: '**Ticket link, ', phrase: gate('ISSUE_REQUIRED') },
