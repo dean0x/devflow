@@ -74,7 +74,7 @@ import {
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as discovery from '../src/core/model-discovery.js';
 import { buildModelChoices } from '../src/core/model-choices.js';
-import { ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
+import { isPaidModelName, ROUTING_PROVIDERS } from '../src/core/routing-providers.js';
 import { resolveProxyBin } from '../src/core/proxy-state.js';
 import { scrubChildEnv } from '../src/core/proxy-log.js';
 import { modelCacheDir, parseRawEnvelope, writeCache } from '../src/core/cache.js';
@@ -439,12 +439,19 @@ describe('schema 4 catalog', () => {
   });
 
   it('ignores payload qualifiers, enablement, aliases, pins and verification', () => {
-    const result = parseModelsJson(JSON.stringify({ ...modelPayload([modelRow('cursor', 'grok', {
-      billing: 'included-quota', verified: false, aliases: [{ name: 'user-alias' }], contextWindow: 100,
-    })]), providers: [{ id: 'cursor', qualifier: 'fake:', enabled: false, allowPaidModels: true }], pins: { grok: 'other' } }));
-    if (!result.ok) assert.fail(result.error);
-    expect(result.value.bareLines.get('grok')).toMatchObject({ modelLine: 'grok', billing: 'included-quota', contextWindow: 100 });
-    expect(result.value.rows.map(row => row.modelLine)).toEqual(['grok']);
+    const row = modelRow('cursor', 'grok', { billing: 'paid-only', contextWindow: 100 });
+    const base = parseModelsJson(JSON.stringify(modelPayload([row])));
+    const result = parseModelsJson(JSON.stringify({ ...modelPayload([{
+      ...row, verified: false, aliases: [{ name: 'user-alias' }],
+    }]), providers: [{ id: 'cursor', qualifier: 'fake:', enabled: false, allowPaidModels: true }], pins: { grok: 'other' } }));
+    if (!base.ok || !result.ok) assert.fail('Both catalogs must parse');
+    const choices = buildModelChoices({ known: true, source: 'cache', ...result.value });
+    const baseline = buildModelChoices({ known: true, source: 'cache', ...base.value });
+    expect(choices.map(choice => choice.modelLine)).toEqual(['grok']);
+    expect(choices).toEqual(baseline);
+    expect([isPaidModelName(choices, 'grok'), isPaidModelName(baseline, 'grok')]).toEqual([true, true]);
+    expect([...result.value.bareLines]).toEqual([...base.value.bareLines]);
+    expect([...result.value.families]).toEqual([...base.value.families]);
   });
 
   it('rejects a catalog with 1,025 rows even if one row is valid', () => {
@@ -521,9 +528,22 @@ describe('getExternalModelsCached', () => {
     expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, rows: [{ modelLine: 'sol' }, { modelLine: 'terra' }] });
   });
 
-  it('does not discover a catalog from the v1 cache prefix', async () => {
-    await writeCache(cacheDir, 'external-models-v1-0.15.0', VALID_PAYLOAD, CACHE_TTL_MS);
+  it('ignores a v1 cache entry and leaves it intact after a live v2 write', async () => {
+    const key = 'external-models-v1-0.15.0';
+    const file = path.join(cacheDir, `${key}.json`);
+    await writeCache(cacheDir, key, VALID_PAYLOAD, CACHE_TTL_MS);
+    const original = await fsAsync.readFile(file);
     expect(getExternalModelsCached(cacheDir)).toEqual({ known: false });
+    const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: VALID_PAYLOAD, timedOut: false }));
+    expect(await discoverExternalModels(cacheDir, logPath, {
+      resolveProxyBin: async () => ({ ok: true, value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } }),
+      spawnAndCollect,
+    })).toMatchObject({ known: true, source: 'live' });
+    expect(spawnAndCollect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      argv: ['models', '--json', '--schema-version', '4'],
+    }));
+    expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, source: 'cache' });
+    await expect(fsAsync.readFile(file)).resolves.toEqual(original);
   });
 
   it('returns source:stale-cache for an expired entry', async () => {

@@ -660,6 +660,7 @@ describe('reapplyAgentMapping', async () => {
       expect(result).toMatchObject({ ok: true, value: { updatedModel: ['code'] } });
       const content = await fs.readFile(codeFile(), 'utf8');
       expect(content).toContain(`model: ${enabled && confirmed ? named : primary}\n`);
+      expect(content).not.toMatch(/^provider:/m);
       expect(content).toContain('effort: high\n');
       expect(await fs.readFile(savedFile(), 'utf8')).not.toContain(named);
     });
@@ -872,15 +873,20 @@ describe('reapplyAgentMapping', async () => {
     expect(await fs.readFile(file, 'utf8')).toBe(saved);
   });
 
-  it('preserves an untouched rejected row value on a second row save', async () => {
+  it('preserves the bytes of an untouched rejected row on a second row save', async () => {
     const file = path.join(tmpDevflowDir, 'agent-models.json');
     const code = { model: 'opus', provider: 'cursor', effort: 'someday', extra: { retained: true } };
-    await fs.writeFile(file, JSON.stringify({ version: 1, agents: { code } }));
+    const before = `${JSON.stringify({ version: 1, agents: { code } }, null, 2)}\n`;
+    await fs.writeFile(file, before);
     const read = await readAgentMapping(tmpDevflowDir);
     expect(read).toMatchObject({ ok: true, value: { agents: { code: { model: 'opus', provider: 'cursor' } } } });
     if (!read.ok) return;
     expect(await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { ...read.value.agents, review: { model: 'haiku' } } })).toEqual({ ok: true, value: undefined });
-    expect(JSON.parse(await fs.readFile(file, 'utf8')).agents).toEqual({ code, review: { model: 'haiku' } });
+    const after = await fs.readFile(file, 'utf8');
+    const codeRow = (text: string) => /^    "code": \{\n[\s\S]*?^    \}/m.exec(text)?.[0];
+    expect(codeRow(before)).toContain('"retained": true');
+    expect(codeRow(after)).toBe(codeRow(before));
+    expect(JSON.parse(after).agents).toEqual({ code, review: { model: 'haiku' } });
   });
 
   it('missing installed agent file → skipped silently', async () => {
