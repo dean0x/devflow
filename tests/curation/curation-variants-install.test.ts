@@ -33,6 +33,7 @@ import { reapplyAgentMapping, saveAgentMapping } from '../../src/core/agent-mode
 import { modelCacheDir, writeCache } from '../../src/core/cache.js';
 import * as relayIdentity from '../../src/core/relay-identity.js';
 import type { RoutingProviderId } from '../../src/core/routing-providers.js';
+import { PINNED_RELAY_VERSION } from '../../src/core/doctor-json.js';
 import { modelPayload, modelRow } from '../fixtures/model-catalog.js';
 import {
   agentSourceDirs,
@@ -473,7 +474,7 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
   const agentText = (variant: 'ON' | 'OFF', model = 'sonnet', effort: string | null = 'high'): string =>
     `---\nname: Code\nmodel: ${model}\n${effort === null ? '' : `effort: ${effort}\n`}---\n\nbody ${variant}\n`;
   const routedAgentText = (variant: 'ON' | 'OFF') => agentText(variant, 'grok\nprovider: cursor', 'low');
-  const relayVersion = '0.15.0';
+  const relayVersion = PINNED_RELAY_VERSION;
   const relayProof = { ok: true, value: { version: relayVersion, relayClass: 'capable' } } as const;
   const catalogTtlMs = 24 * 60 * 60 * 1000;
   const proxyState = () => path.join(devflowDir, 'proxy.json');

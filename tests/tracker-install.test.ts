@@ -41,6 +41,7 @@ import { writeManifest, readManifest } from '../src/core/manifest.js';
 import { testBackups } from './helpers.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
+import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 
 let tempHome: string;
@@ -117,7 +118,7 @@ describe('convergeTrackerArtifacts: the Setup agent file', () => {
   it.each([['cursor', true], ['gemini', false]] as const)(
     'uses the exact catalog when %s owns the installed Setup model', async (owner, keepsPair) => {
       const devflowDir = path.join(tempHome, '.devflow');
-      const relayVersion = '0.15.0';
+      const relayVersion = PINNED_RELAY_VERSION;
       const payload = JSON.stringify(modelPayload([modelRow(owner, 'grok')]));
       await writeCache(modelCacheDir(devflowDir), `external-models-v2-${relayVersion}`, payload, 24 * 60 * 60 * 1000);
       await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":49123}');

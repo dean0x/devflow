@@ -18,7 +18,7 @@ import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { DEVFLOW_GITIGNORE_BLOCK, DEVFLOW_TRACKED_PATHS, DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 import { BACKUP_ROOT_NAME } from '../src/targets/claude-code/install-backup.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
-import { DOCTOR_MARKER_NAME, runDoctorJson } from '../src/core/doctor-json.js';
+import { DOCTOR_MARKER_NAME, PINNED_RELAY_VERSION, runDoctorJson } from '../src/core/doctor-json.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
@@ -2386,7 +2386,7 @@ describe('runSelectivePhaseForScope (A8)', () => {
     await fs.writeFile(agent, '---\nname: Code\nmodel: grok\nprovider: cursor\n---\n');
     await fs.writeFile(removed, '# Debug');
     await fs.writeFile(mapping, saved);
-    if (mode === 'missing') await writeCache(modelCacheDir(devflowDir), 'external-models-v2-0.15.0',
+    if (mode === 'missing') await writeCache(modelCacheDir(devflowDir), `external-models-v2-${PINNED_RELAY_VERSION}`,
       JSON.stringify(modelPayload([modelRow('cursor', 'composer')])), 60_000);
 
     await runSelectivePhaseForScope({ claudeDir, devflowDir, selectedPlugins: [plugin], verbose: false });

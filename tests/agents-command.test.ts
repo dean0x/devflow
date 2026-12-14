@@ -345,7 +345,7 @@ describe('buildListRows', () => {
       modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'gemini-carbon' }),
     ]);
     const rows = await buildListRows({ agentNames: ['code', 'review', 'git'], installDir, shippedDefaults: {}, proxyEnabled: true,
-      catalog, relayVersion: '0.15.0', providerSignIn: provider => provider === 'cursor' ? 'signed out' : 'signed in',
+      catalog, relayVersion: doctor.PINNED_RELAY_VERSION, providerSignIn: provider => provider === 'cursor' ? 'signed out' : 'signed in',
       mapping: { version: 1, agents: {
         code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'gemini' }, git: { model: 'opus' },
       } } });
@@ -526,7 +526,7 @@ describe('agents TUI saves and provider view', () => {
     await fs.writeFile(routingFile(), routing);
     await writeMapping('sonnet', 'opus');
     vi.spyOn(doctor, 'readDoctorView').mockResolvedValue({ ok: false, error: 'spawn-failed' });
-    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
+    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
   });
 
   it.each([['cursor', 'grok', ['right']], ['codex', 'sol', ['right']], ['cursor', 'cursor:opus', ['right', 'tab', 'right']]] as const)(
@@ -556,7 +556,7 @@ describe('agents TUI saves and provider view', () => {
     expect(validateSetArgs({ model: 'codex:sol' }, catalog)).toMatchObject({ ok: true, value: pair });
     const rows = await buildListRows({ agentNames: ['code'], mapping: { version: 1, agents: { code: pair } },
       installDir: path.dirname(agentFile()), shippedDefaults: { code: { model: 'sonnet' } },
-      proxyEnabled: true, catalog, relayVersion: '0.15.0' });
+      proxyEnabled: true, catalog, relayVersion: doctor.PINNED_RELAY_VERSION });
     expect(rows).toMatchObject([{ name: 'code', provider: 'codex', configured: 'sol', modelName: 'sol' }]);
     expect(stripAnsi(formatExternalModelsLine(catalog, '/fixture/log', enabled))).toBe('External models: sol');
     expect(fallbackRules.validateFallbackTargets(['sol'], catalog)).toEqual({ ok: true, value: { targets: ['codex:sol'], warnings: [] } });
@@ -627,7 +627,7 @@ describe('agents TUI saves and provider view', () => {
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
     proof.mockImplementation(async () => {
       if (proof.mock.calls.length === (stage === 'open' ? 1 : 2)) now.mockReturnValue(expires);
-      return runningRelay('0.15.0');
+      return runningRelay(doctor.PINNED_RELAY_VERSION);
     });
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     const offered = vi.fn();
@@ -654,7 +654,7 @@ describe('agents TUI saves and provider view', () => {
       expect(await proxyLock.withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, value)))
         .toEqual({ ok: true, value: { ok: true, value: undefined } });
       expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value });
-      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
       await runTui(async state => {
         cycles.push(state.picker.models.get('kimi') ?? []);
         return { action: 'cancel', state };
@@ -693,14 +693,14 @@ describe('agents TUI saves and provider view', () => {
     await resetAgents();
     await fs.writeFile(mappingFile(), JSON.stringify({ version: 1,
       agents: Object.fromEntries(seeds.map(([name, , model]) => [name, { model }])) }));
-    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [
+    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [
       { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
       { id: 'cursor', state: 'unknown', expiresAt: null, renewable: false },
     ] })), 0);
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
-    proof.mockResolvedValue(runningRelay('0.15.0'));
+    proof.mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
     const runtime = vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
-      value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
+      value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } });
     const claudeDir = path.join(os.homedir(), '.claude');
     expect(await refreshProviderState(devflowDir(), { claudeDir }, { agentSourceDirs: [shipped],
       resolveBin: runtime, verifyIdentity: proof, runDoctor: async () => report, readCatalog: () => catalog })).toBe('ok');
@@ -712,7 +712,7 @@ describe('agents TUI saves and provider view', () => {
     const lockStates: string[] = [];
     proof.mockImplementation(async () => {
       lockStates.push(proxyLock.peekProxyUpdateLock(devflowDir()));
-      return runningRelay('0.15.0');
+      return runningRelay(doctor.PINNED_RELAY_VERSION);
     });
     const result = await runTui(async state => ({ action: 'save', state }));
 
@@ -1004,7 +1004,7 @@ describe('agents TUI saves and provider view', () => {
     vi.mocked(relayIdentity.verifyRelayIdentity).mockImplementation(async () => {
       events.push('probe');
       finishDiscovery(catalog);
-      return runningRelay('0.15.0');
+      return runningRelay(doctor.PINNED_RELAY_VERSION);
     });
     await runTui(async state => {
       events.push('picker');
@@ -1021,7 +1021,7 @@ describe('agents TUI saves and provider view', () => {
     const cache = modelCacheDir(devflowDir());
     await fs.mkdir(cache, { recursive: true, mode: 0o700 });
     for (const [version, model] of [['v2', 'sol'], ['v1', 'old-sol']]) {
-      await fs.writeFile(path.join(cache, `external-models-${version}-0.15.0.json`), JSON.stringify({
+      await fs.writeFile(path.join(cache, `external-models-${version}-${doctor.PINNED_RELAY_VERSION}.json`), JSON.stringify({
         data: JSON.stringify(modelPayload([modelRow('codex', model)])), timestamp: Date.now(), ttl: MAX_TTL_MS,
       }));
     }
@@ -1052,9 +1052,9 @@ describe('agents TUI saves and provider view', () => {
       childPid: phase === 'running' ? pid : null, at: 0 });
     await fs.writeFile(marker, record, { mode: 0o600 });
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
-      value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
+      value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } });
     const viewRead = vi.mocked(doctor.readDoctorView).mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({
-      schema: 1, version: '0.15.0', providers: [{ id: 'kimi', state: 'signed_out', expiresAt: null, renewable: false }],
+      schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [{ id: 'kimi', state: 'signed_out', expiresAt: null, renewable: false }],
     })), 0));
     const picker = vi.fn(async (state: AgentsViewState): Promise<terminal.TuiResult> => ({ action: 'cancel', state }));
 
@@ -1073,12 +1073,12 @@ describe('agents TUI saves and provider view', () => {
     await fs.writeFile(routingFile(), base, { mode: 0o600 });
     const snapshotPath = path.join(devflowDir(), PROVIDER_STATE_FILE);
     const before = await fs.readFile(snapshotPath, 'utf8');
-    const result = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [
+    const result = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [
       { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
     ] })), 0);
     const viewRead = vi.mocked(doctor.readDoctorView).mockResolvedValue(result);
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
-      value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
+      value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } });
     vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath: '/fixture/cli.js' });
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     const launchRefresh = sessionStart.launchProviderRefresh;
@@ -1088,8 +1088,8 @@ describe('agents TUI saves and provider view', () => {
     const spawnRefresh = vi.fn((_file: string, args: readonly string[]) => {
       refresh = refreshProviderState(devflowDir(), {
         claudeDir: args[args.indexOf('--claude-config-dir') + 1], ifStale: args.includes('--if-stale'), beforeRefresh: preRefresh,
-      }, { resolveBin: async () => ({ ok: true, value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } }),
-        verifyIdentity: async () => runningRelay('0.15.0'), runDoctor: async () => result, readCatalog: () => catalog });
+      }, { resolveBin: async () => ({ ok: true, value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } }),
+        verifyIdentity: async () => runningRelay(doctor.PINNED_RELAY_VERSION), runDoctor: async () => result, readCatalog: () => catalog });
       return { once: vi.fn(), unref: vi.fn() };
     });
     vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((cli, dir, claudeDir, ifStale, onError) =>

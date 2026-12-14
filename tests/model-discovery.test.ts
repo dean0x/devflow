@@ -71,6 +71,7 @@ import {
   type ExternalModelCatalog,
   type ModelDiscoveryDeps,
 } from '../src/core/model-discovery.js';
+import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as discovery from '../src/core/model-discovery.js';
 import { buildModelChoices } from '../src/core/model-choices.js';
@@ -436,7 +437,7 @@ describe('schema 4 catalog', () => {
       modelLine: 'kimi', contextWindow: null, billing: 'subscription', efforts: ['low', 'max'],
     })]]);
     const catalog = { known: true, source: 'cache', ...result.value } as const;
-    expect(['k3', 'retired', 'blocked'].map(model => providerOfEntry(catalog, { model, provider: 'kimi' }, '0.15.0')))
+    expect(['k3', 'retired', 'blocked'].map(model => providerOfEntry(catalog, { model, provider: 'kimi' }, PINNED_RELAY_VERSION)))
       .toEqual([
         { kind: 'agreed', provider: 'kimi' },
         { kind: 'agreed', provider: 'kimi' },
@@ -530,7 +531,7 @@ describe('getExternalModelsCached', () => {
 
   it('accepts a valid catalog with an encoded envelope larger than 64 KiB', async () => {
     const raw = JSON.stringify({ ...VALID_RESPONSE, danglingAliases: '"'.repeat(129_000) });
-    const key = `${CACHE_KEY_PREFIX}0.15.0`;
+    const key = `${CACHE_KEY_PREFIX}${PINNED_RELAY_VERSION}`;
     await writeCache(cacheDir, key, raw, CACHE_TTL_MS);
     expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, rows: [{ modelLine: 'sol' }, { modelLine: 'terra' }] });
   });
@@ -547,14 +548,14 @@ describe('getExternalModelsCached', () => {
 
     const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: VALID_PAYLOAD, timedOut: false }));
     expect(await discoverExternalModels(cacheDir, logPath, {
-      resolveProxyBin: async () => ({ ok: true, value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } }),
+      resolveProxyBin: async () => ({ ok: true, value: { binPath: '/fixture', version: PINNED_RELAY_VERSION, npxWarning: false } }),
       spawnAndCollect,
     })).toMatchObject({ known: true, source: 'live' });
     expect(spawnAndCollect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       argv: ['models', '--json', '--schema-version', '4'],
     }));
-    expect(getExternalModelsCached(cacheDir, '0.15.0')).toMatchObject({ known: true, source: 'cache' });
-    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([...keep, 'external-models-v2-0.15.0.json'].sort());
+    expect(getExternalModelsCached(cacheDir, PINNED_RELAY_VERSION)).toMatchObject({ known: true, source: 'cache' });
+    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([...keep, `external-models-v2-${PINNED_RELAY_VERSION}.json`].sort());
     await expect(fsAsync.readFile(unrelated, 'utf8')).resolves.toBe('keep');
   });
 
@@ -588,11 +589,11 @@ describe('getExternalModelsCached', () => {
     const pair = { model: 'carbon', provider: 'gemini' };
     const current = modelPayload([modelRow('gemini', 'carbon')]);
     const newer = { ...modelPayload([modelRow('cursor', 'carbon')]), subswitchVersion: '0.16.0' };
-    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.15.0`, JSON.stringify(current), CACHE_TTL_MS, Date.now() - 1000);
+    await writeCache(cacheDir, `${CACHE_KEY_PREFIX}${PINNED_RELAY_VERSION}`, JSON.stringify(current), CACHE_TTL_MS, Date.now() - 1000);
     await writeCache(cacheDir, `${CACHE_KEY_PREFIX}0.16.0`, JSON.stringify(newer), CACHE_TTL_MS);
-    const exact = getExternalModelsCached(cacheDir, '0.15.0', { displayFallback: true });
+    const exact = getExternalModelsCached(cacheDir, PINNED_RELAY_VERSION, { displayFallback: true });
     const display = getExternalModelsCached(cacheDir, '0.17.0', { displayFallback: true });
-    expect(providerOfEntry(exact, pair, '0.15.0')).toEqual({ kind: 'agreed', provider: 'gemini' });
+    expect(providerOfEntry(exact, pair, PINNED_RELAY_VERSION)).toEqual({ kind: 'agreed', provider: 'gemini' });
     expect(providerOfEntry(display, pair, '0.16.0')).toEqual({ kind: 'mismatch' });
     expect(providerOfEntry(display, pair, '0.17.0')).toEqual({ kind: 'unproven' });
   });

@@ -22,6 +22,7 @@ import { getPackageRoot } from '../src/core/paths.js';
 import { promises as fs, rmdirSync, unlinkSync } from 'node:fs';
 import * as os from 'os';
 import * as path from 'path';
+import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { readAgentMapping } from '../src/core/agent-models.js';
 import { PROXY_LOCK_POLL_MS, PROXY_UPDATE_LOCK_NAME } from '../src/core/proxy-update-lock.js';
 import { MAX_TTL_MS, modelCacheDir } from '../src/core/cache.js';
@@ -492,7 +493,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       const dir = modelCacheDir(devflowDir);
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
       const data = JSON.stringify(modelPayload([modelRow('cursor', 'custom', { picker: false, billing: undefined })]));
-      await fs.writeFile(path.join(dir, 'external-models-v2-0.15.0.json'), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
+      await fs.writeFile(path.join(dir, `external-models-v2-${PINNED_RELAY_VERSION}.json`), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
       const result = await run('--set', 'code', '--model', 'custom');
       expect(result.exitCode, result.out).toBeUndefined();
       expect(result.out).toContain('allowPaidModels: true');
@@ -586,7 +587,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(spawn).not.toHaveBeenCalled();
       expect(await readMapping()).toMatchObject({ agents: { code: { model: 'k-test' } } });
       expect(await fs.readFile(agent, 'utf-8')).toMatch(/^model: sonnet$/m);
-      identify.mockResolvedValueOnce({ ok: true, value: { relayClass: 'capable', version: '0.15.0', nonce: 'a'.repeat(32) } });
+      identify.mockResolvedValueOnce({ ok: true, value: { relayClass: 'capable', version: PINNED_RELAY_VERSION, nonce: 'a'.repeat(32) } });
       const list = await run('--list');
       const signIn = state === 'expired' ? 'sign-in expired' : 'signed out';
       expect(list.out).toMatch(new RegExp(`^code\\s+sonnet\\s+Kimi\\s+k-test \\(${signIn}\\)\\s+.*saved-inactive$`, 'm'));
@@ -648,14 +649,14 @@ describe('devflow agents (in process, temp HOME)', () => {
         modelRow('gemini', 'carbon', { resolvedId: 'gemini-carbon' }), modelRow('codex', 'astra'),
         modelRow('cursor', 'grok'), modelRow('codex', 'sol'),
       ]));
-      await fs.writeFile(path.join(catalogDir, 'external-models-v2-0.15.0.json'), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
+      await fs.writeFile(path.join(catalogDir, `external-models-v2-${PINNED_RELAY_VERSION}.json`), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
       await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":45453}');
       await fs.writeFile(routingFile(), '{"providers":{"cursor":{},"gemini":{}}}', { mode: 0o600 });
       await fs.writeFile(path.join(devflowDir, 'proxy-provider-state.json'), JSON.stringify({
         schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
         providers: [{ id: owner, state: 'signed_in', active: true, expiresAt: null, renewable: false }],
       }), { mode: 0o600 });
-      identify.mockResolvedValue({ ok: true, value: { relayClass: 'capable', version: '0.15.0', nonce: 'a'.repeat(32) } });
+      identify.mockResolvedValue({ ok: true, value: { relayClass: 'capable', version: PINNED_RELAY_VERSION, nonce: 'a'.repeat(32) } });
       const agent = path.join(installDir, 'code.md');
       await fs.writeFile(agent, '---\nname: Code\nmodel: sonnet\n---\n');
       const result = await run('--set', 'code', '--model', input, ...(provider === null ? [] : ['--provider', provider]));

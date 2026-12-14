@@ -350,7 +350,7 @@ describe('explicit provider effects', () => {
     pin('cursor:fixture');
     vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
-      value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+      value: { version: doctor.PINNED_RELAY_VERSION, relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
 
     await run('cursor', '--on');
 

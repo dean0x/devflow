@@ -1,3 +1,4 @@
+import { PINNED_RELAY_VERSION } from '../../src/core/doctor-json.js';
 import { parseModelsJson } from '../../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../../src/core/routing-providers.js';
 
@@ -12,7 +13,7 @@ export function modelRow(provider: RoutingProviderId, name: string, overrides: {
 }
 
 export function modelPayload(rows: readonly unknown[]) {
-  return { kind: 'models', schemaVersion: 4, client: 'claude-code', subswitchVersion: '0.15.0', families: rows };
+  return { kind: 'models', schemaVersion: 4, client: 'claude-code', subswitchVersion: PINNED_RELAY_VERSION, families: rows };
 }
 
 export function modelCatalog(rows: readonly unknown[]) {

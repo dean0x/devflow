@@ -10,7 +10,7 @@ import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { deriveFallbackRules } from '../src/core/fallback-rules.js';
 import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
-import { parseDoctorJson } from '../src/core/doctor-json.js';
+import { PINNED_RELAY_VERSION, parseDoctorJson } from '../src/core/doctor-json.js';
 import {
   buildAuthFallbacks, buildNoticeItems, buildProviderView, decideAdd, decideDelivery, decideMode, decideOutputs,
   normalizeEvidence, readProviderView, renderNotice, type Evidence, type ProviderContext, type ProviderView,
@@ -238,7 +238,7 @@ it('adds no auth fallback for a mismatched or unproven pair', () => {
     { model: 'grok', provider: 'cursor', shippedDefault: 'haiku' },
   ];
   expect(buildAuthFallbacks(providers, rows, catalog, absent)).toEqual({});
-  expect(buildAuthFallbacks(providers, rows, catalog, absent, '0.15.0')).toEqual({ grok: { claudeModel: 'haiku' } });
+  expect(buildAuthFallbacks(providers, rows, catalog, absent, PINNED_RELAY_VERSION)).toEqual({ grok: { claudeModel: 'haiku' } });
 });
 
 const kimiCatalog = modelCatalog([modelRow('kimi', 'kimi-test')]);
@@ -250,7 +250,7 @@ function probeRelay(tcp: 'connected' | 'absent') {
   return identity.verifyRelayIdentity(port, {
     probeTcp: async () => tcp,
     httpGet: async () => ({ ok: true, value: JSON.stringify({
-      name: 'subswitch', version: '0.15.0', pid: 42, nonce: 'a'.repeat(32),
+      name: 'subswitch', version: PINNED_RELAY_VERSION, pid: 42, nonce: 'a'.repeat(32),
     }) }),
   });
 }

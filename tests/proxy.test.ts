@@ -116,7 +116,7 @@ it.each(['cold', 'missing'])('proxy disable restores the shipped model and keeps
     await fsAsync.writeFile(agent, '---\nname: Code\nmodel: grok\nprovider: cursor\n---\n');
     await fsAsync.writeFile(mapping, saved);
     await fsAsync.writeFile(path.join(dir, 'proxy.json'), '{"enabled":true,"port":49123}');
-    if (mode === 'missing') await writeCache(modelCacheDir(dir), 'external-models-v2-0.15.0',
+    if (mode === 'missing') await writeCache(modelCacheDir(dir), `external-models-v2-${PINNED_RELAY_VERSION}`,
       JSON.stringify(modelPayload([modelRow('cursor', 'composer')])), 60_000);
     await proxyCommand.parseAsync(['--disable'], { from: 'user' });
     expect(process.exitCode).toBe(exitCode);
