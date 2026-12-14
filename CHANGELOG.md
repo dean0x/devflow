@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Track agent** ([#660](https://github.com/dean0x/devflow/issues/660)). Track runs issue tracker operations. Git handles git and the code host. With compliance off, release notes keep the commit list without a tracker call. Devflow copies a Git model override to Track once if Track has no override. If the model can incur charges, Devflow warns and copies only the effort.
+
 ---
 
 ## [3.26.0] - 2026-12-14
@@ -20,7 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING — the Tracker agent is now named Setup** ([#660](https://github.com/dean0x/devflow/issues/660)). The next `devflow init` removes the old agent file and moves the `devflow agents` key `tracker` to `setup`. Devflow does not replace a user agent that is already named Setup. Setup uses your saved model and effort settings, not a fixed model. Setup now learns eight convention sections. It no longer learns Iteration Policy and Assignee. **Migration:** change scripts that name the `tracker` agent to `setup`.
 - **BREAKING — tracker work stops when the settings cannot be read** ([#660](https://github.com/dean0x/devflow/issues/660)). An unreadable settings line or a damaged conventions file no longer falls back to GitHub. The run reports `DEGRADED` and gives the fix. **Migration:** run `devflow init` to repair the settings, or repair the damaged conventions file.
 - **Routing relay pin: 0.15.1.** The relay can hand over the port and let open requests finish. It refuses paid-only Cursor models unless you opt in. Its model catalog gives the billing of each Cursor model, so Cursor `composer` and `grok` show no paid mark. A model with paid or unknown billing keeps the mark. The relay excludes Cursor / Opus and other Cursor rows from the picker. It refuses `cursor:opus` and needs a specific version and `allowPaidModels: true`. See [Known limits](docs/reference/proxy.md#known-limits).
-- **Track agent** ([#660](https://github.com/dean0x/devflow/issues/660)). Track runs issue tracker operations. Git handles git and the code host. With compliance off, release notes keep the commit list without a tracker call. Devflow copies a Git model override to Track once if Track has no override. If the model can incur charges, Devflow warns and copies only the effort.
 
 ---
 
