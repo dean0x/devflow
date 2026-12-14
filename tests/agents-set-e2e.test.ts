@@ -499,6 +499,18 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(await readMapping()).toMatchObject({ agents: { code: { model: 'custom', provider: 'cursor' } } });
     });
 
+    it('rejects an external model and accepts Claude without a cold discovery spawn', async () => {
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":45453}');
+      const rejected = await run('--set', 'code', '--model', 'grok');
+      expect(rejected.exitCode).toBe(1);
+      expect(rejected.out).toContain('open `devflow agents`');
+      await expect(fs.access(mappingFile)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      expect((await run('--set', 'code', '--model', 'opus')).exitCode).toBeUndefined();
+      expect(await readMapping()).toEqual({ version: 1, agents: { code: { model: 'opus' } } });
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
     it.each(['linked entry', 'excess entries'])('refuses an external selection from a cache with %s', async scenario => {
       await seedCatalog(['outside']);
       const cache = modelCacheDir(devflowDir);
@@ -621,6 +633,8 @@ describe('devflow agents (in process, temp HOME)', () => {
 
     it.each([
       ['cursor', 'opus', 'cursor:opus', 'cursor'],
+      ['cursor', 'grok', 'grok', 'cursor'],
+      ['codex', 'sol', 'sol', 'codex'],
       ['cursor', 'carbon', 'cursor:carbon', 'cursor'],
       ['codex', 'codex:astra', 'astra', 'codex'],
       [null, 'carbon', 'carbon', 'gemini'],
@@ -632,6 +646,7 @@ describe('devflow agents (in process, temp HOME)', () => {
         modelRow('cursor', 'opus', { bareName: null, modelLine: 'cursor:opus', resolvedId: 'claude-opus-test' }),
         modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'gemini-carbon' }),
         modelRow('gemini', 'carbon', { resolvedId: 'gemini-carbon' }), modelRow('codex', 'astra'),
+        modelRow('cursor', 'grok'), modelRow('codex', 'sol'),
       ]));
       await fs.writeFile(path.join(catalogDir, 'external-models-v2-0.15.0.json'), JSON.stringify({ data, timestamp: Date.now(), ttl: MAX_TTL_MS }));
       await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":45453}');

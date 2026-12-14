@@ -1,6 +1,8 @@
 /** Behavior of the agents picker reducer. */
 import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, onTestFinished } from 'vitest';
+import * as fs from 'node:fs';
+import * as childProcess from 'node:child_process';
 import {
   reduce,
   buildRow,
@@ -20,6 +22,9 @@ import { EFFORT_LEVELS } from '../src/core/agent-models.js';
 import { providerOfName } from '../src/core/model-discovery.js';
 import { buildProviderView } from '../src/core/provider-fallback.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
+
+vi.mock('node:fs', { spy: true });
+vi.mock('node:child_process', { spy: true });
 
 const CODEX_ONLY = new Set(['codex'] as const);
 
@@ -222,7 +227,13 @@ describe('picker axes', () => {
     const state = makeState({ picker, cursor: 0, activeField: 'effort', rows: [makeRow({
       configuredModel: 'k', originalModel: 'k', configuredProvider: 'kimi', originalProvider: 'kimi',
     })] });
+    const read = vi.spyOn(fs.promises, 'readFile');
+    onTestFinished(() => { read.mockRestore(); });
+    const effects = [vi.mocked(fs.readFileSync), vi.mocked(fs.readFile), read,
+      vi.mocked(childProcess.spawn), vi.mocked(childProcess.spawnSync)];
+    effects.forEach(effect => effect.mockClear());
     const moved = reduce(state, 'right').state;
+    expect(effects.map(effect => effect.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
     expect(moved.picker).toBe(picker);
     expect(moved.rows[0].configuredEffort).toBe('inherit');
     expect(picker.efforts.get('k2')).toEqual(['default', 'low', 'high', 'inherit']);

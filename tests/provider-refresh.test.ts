@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { saveAgentMapping } from '../src/core/agent-models.js';
 import type { ClaudeModelsCatalog, ExternalModelCatalog } from '../src/core/model-discovery.js';
-import { deriveFallbackRules } from '../src/core/fallback-rules.js';
+import { countFallbackRuleSlots, deriveFallbackRules } from '../src/core/fallback-rules.js';
 import type { DoctorSignInState } from '../src/core/provider-sign-in.js';
 import { readOwned, ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
@@ -768,8 +768,13 @@ function namedHarness(health: (read: number) => unknown = () => ({})) {
   };
 }
 
-it('checks one candidate with both a Kimi block and a named rule, then waits for the live rule', async () => {
-  const { claudeDir, path } = await namedAgent();
+it.each([{}, { model: 'sonnet' }])('saves, counts and promotes a Kimi fallback with primary %j', async primary => {
+  const { claudeDir, path } = await agent('sonnet');
+  const mapping = { review: { ...primary, fallback: ['kimi-model'] } };
+  expect(await saveAgentMapping(dir, { version: 1, agents: mapping })).toEqual({ ok: true, value: undefined });
+  expect(JSON.parse(readFileSync(join(dir, 'agent-models.json'), 'utf8')).agents).toEqual(mapping);
+  expect(countFallbackRuleSlots({ mapping, agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },
+    claudeCatalog, externalCatalog: catalog, existingRedirects: userRules, installedSources: new Set() })).toBe(3);
   writeFileSync(config, JSON.stringify({ port: 60132, modelRedirects: userRules }));
   const harness = namedHarness(read => read < 4 ? {} : { modelRedirects: [liveRow] });
   let candidate: unknown;

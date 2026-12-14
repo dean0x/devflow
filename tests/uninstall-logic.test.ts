@@ -9,7 +9,8 @@ import * as clack from '@clack/prompts';
 import { isSameLocation } from '../src/core/same-location.js';
 import { DEVFLOW_PLUGINS, getAllAgentNames, parsePluginSelection, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
 import { TRACKER_ATTEMPTS_NAMES, TRACKER_PROVIDER_IDS, TRACKER_STAGED_PREFIX } from '../src/core/tracker.js';
-import { modelCacheDir } from '../src/core/cache.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
+import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../src/core/claude-md-audit.js';
 import { createRequire } from 'module';
 import { PROJECT_PATHS, initGitRepo, pathWithFailingGit, trackInGit } from './decisions/curation-fixtures.js';
@@ -2371,6 +2372,30 @@ describe('runSelectivePhaseForScope (A8)', () => {
 
     // debug.md must be removed (it is unique to devflow-bug-analysis)
     await expect(fs.access(path.join(agentsDir, `${agentName}.md`))).rejects.toThrow();
+  });
+
+  it.each(['cold', 'missing'])('selective uninstall restores a retained agent and keeps its bare pair with a %s catalog', async mode => {
+    const plugin = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-bug-analysis');
+    expect(plugin?.agents).toContain('debug');
+    if (plugin === undefined) return;
+    const agent = path.join(claudeDir, 'agents', 'devflow', 'code.md');
+    const removed = path.join(path.dirname(agent), 'debug.md');
+    const mapping = path.join(devflowDir, 'agent-models.json');
+    const saved = '{"version":1,"agents":{"code":{"model":"grok","provider":"cursor"}}}\n';
+    await fs.mkdir(path.dirname(agent), { recursive: true });
+    await fs.writeFile(agent, '---\nname: Code\nmodel: grok\nprovider: cursor\n---\n');
+    await fs.writeFile(removed, '# Debug');
+    await fs.writeFile(mapping, saved);
+    if (mode === 'missing') await writeCache(modelCacheDir(devflowDir), 'external-models-v2-0.15.0',
+      JSON.stringify(modelPayload([modelRow('cursor', 'composer')])), 60_000);
+
+    await runSelectivePhaseForScope({ claudeDir, devflowDir, selectedPlugins: [plugin], verbose: false });
+
+    await expect(fs.access(removed)).rejects.toMatchObject({ code: 'ENOENT' });
+    const content = await fs.readFile(agent, 'utf8');
+    expect(content).toMatch(/^model: sonnet$/m);
+    expect(content).not.toMatch(/^provider:/m);
+    expect(await fs.readFile(mapping, 'utf8')).toBe(saved);
   });
 
   it('(A8) tolerates absent agents dir — no throw (non-fatal)', async () => {

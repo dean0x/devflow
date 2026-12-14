@@ -41,7 +41,7 @@ import {
   saveAgentMapping,
   type AgentMappingFile,
 } from '../src/core/agent-models.js';
-import { writeCache } from '../src/core/cache.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
@@ -92,6 +92,38 @@ it.each([true, false])('disable removes the snapshot and preserves only a live d
     if (alive) expect(await fsAsync.readFile(marker, 'utf8')).toBe(record);
     else await expect(fsAsync.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
+    process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  }
+});
+
+it.each(['cold', 'missing'])('proxy disable restores the shipped model and keeps the saved bare pair with a %s catalog', async mode => {
+  const home = await fsAsync.realpath(await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+  assertTempHome(home);
+  const dir = path.join(home, '.devflow');
+  const claudeDir = path.join(home, '.claude');
+  const agent = path.join(claudeDir, 'agents', 'devflow', 'code.md');
+  const mapping = path.join(dir, 'agent-models.json');
+  const saved = '{"version":1,"agents":{"code":{"model":"grok","provider":"cursor"}}}\n';
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', claudeDir);
+  const exitCode = process.exitCode;
+  try {
+    await fsAsync.mkdir(dir);
+    await fsAsync.mkdir(path.dirname(agent), { recursive: true });
+    await fsAsync.writeFile(agent, '---\nname: Code\nmodel: grok\nprovider: cursor\n---\n');
+    await fsAsync.writeFile(mapping, saved);
+    await fsAsync.writeFile(path.join(dir, 'proxy.json'), '{"enabled":true,"port":49123}');
+    if (mode === 'missing') await writeCache(modelCacheDir(dir), 'external-models-v2-0.15.0',
+      JSON.stringify(modelPayload([modelRow('cursor', 'composer')])), 60_000);
+    await proxyCommand.parseAsync(['--disable'], { from: 'user' });
+    expect(process.exitCode).toBe(exitCode);
+    expect(await fsAsync.readFile(agent, 'utf8')).toBe('---\nname: Code\nmodel: sonnet\neffort: high\n---\n');
+    expect(await fsAsync.readFile(mapping, 'utf8')).toBe(saved);
+  } finally {
+    proxyCommand.setOptionValue('disable', undefined);
     process.exitCode = exitCode;
     vi.unstubAllEnvs();
     await fsAsync.rm(home, { recursive: true, force: true });
@@ -187,6 +219,8 @@ describe('proxy status fallback rules', () => {
     const dir = path.join(home, '.devflow');
     await fsAsync.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
       explore: { fallback: ['sol'] }, plan: { fallback: ['k-test'] }, code: { model: 'sol' }, debug: { model: 'k-test' },
+      review: { model: 'cursor:grok', provider: 'codex', fallback: ['sol'] },
+      design: { model: 'unlisted', provider: 'codex', fallback: ['sol'] },
     } }), { mode: 0o600 });
     await fsAsync.writeFile(path.join(dir, PROVIDER_STATE_FILE), JSON.stringify({
       schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
