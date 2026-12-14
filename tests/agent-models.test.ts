@@ -28,6 +28,7 @@ import {
   parseAgentMappingEnvelope,
   readAgentMapping,
   saveAgentMapping,
+  saveAgentMappingEnvelope,
   resolveEffective,
   countExternalMappedAgents,
   readInstalledAgentNames,
@@ -1496,11 +1497,63 @@ describe('parseAgentMappingEnvelope', () => {
     }
   });
 
+  // --- the cause names what a caller can retry and what it cannot ---
+
+  it.each([
+    ['invalid JSON', 'not valid json {{{', 'invalid'],
+    ['a top-level value that is not an object', '42', 'invalid'],
+    ['an agents field that is not an object', '{"agents":[1]}', 'invalid'],
+    ['a file over the byte limit', JSON.stringify({ agents: {}, extra: 'x'.repeat(256 * 1024) }), 'too-large'],
+    ['more rows than the row limit', JSON.stringify({ agents: Object.fromEntries(Array.from({ length: 1025 }, (_, i) => [`row-${i}`, {}])) }), 'too-many-rows'],
+  ] as const)('warn cause: %s', async (_name, content, cause) => {
+    await fs.writeFile(filePath, content, 'utf-8');
+    expect(await parseAgentMappingEnvelope(filePath)).toMatchObject({ kind: 'warn', cause });
+  });
+
+  it('warn cause: a folder where the file belongs is a read error that can pass', async () => {
+    await fs.mkdir(filePath);
+    expect(await parseAgentMappingEnvelope(filePath)).toMatchObject({ kind: 'warn', cause: 'unreadable' });
+  });
+
   it('skip: agents field is null — kind=skip (no agents to migrate)', async () => {
     // Arm ~:253-255: rawAgents is null → kind=skip (treated as absent, nothing to migrate)
     await fs.writeFile(filePath, '{"agents":null}', 'utf-8');
     const result = await parseAgentMappingEnvelope(filePath);
     expect(result.kind).toBe('skip');
+  });
+});
+
+describe('saveAgentMappingEnvelope error kinds', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-save-envelope-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('names the row limit and leaves no file', async () => {
+    const agents = Object.fromEntries(Array.from({ length: 1025 }, (_, i) => [`row-${i}`, {}]));
+    expect(await saveAgentMappingEnvelope(dir, { agents })).toEqual({
+      ok: false, error: { kind: 'too-many-rows', message: 'Too many agent mapping rows.' },
+    });
+    await expect(fs.stat(path.join(dir, 'agent-models.json'))).rejects.toThrow();
+  });
+
+  it('names the byte limit and leaves no file', async () => {
+    expect(await saveAgentMappingEnvelope(dir, { agents: { git: { note: 'x'.repeat(256 * 1024) } } })).toEqual({
+      ok: false, error: { kind: 'too-large', message: 'The agent mapping is too large.' },
+    });
+    await expect(fs.stat(path.join(dir, 'agent-models.json'))).rejects.toThrow();
+  });
+
+  it('names a failed write as one that can pass', async () => {
+    await fs.mkdir(path.join(dir, 'agent-models.json'));
+    expect(await saveAgentMappingEnvelope(dir, { agents: {} })).toMatchObject({
+      ok: false, error: { kind: 'write-failed' },
+    });
   });
 });
 

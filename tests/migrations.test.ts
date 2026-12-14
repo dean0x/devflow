@@ -1031,18 +1031,22 @@ describe('copy-git-override-to-track-v1 migration', () => {
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
   });
 
-  it('keeps a full mapping readable instead of adding a row beyond the reader limit', async () => {
-    const rows = Object.fromEntries(Array.from({ length: 1023 }, (_, i) => [`other-${i}`, {}]));
-    await seed({ git: { model: 'opus' }, ...rows });
+  const rowsAtLimit = () => Object.fromEntries(Array.from({ length: 1023 }, (_, i) => [`other-${i}`, {}]));
+  const MANUAL_COMMAND = (model?: string) => `devflow agents --set track${model === undefined ? '' : ` --model ${model}`}`;
+
+  it('applies with one warning instead of adding a row beyond the reader limit', async () => {
+    await seed({ git: { model: 'opus' }, ...rowsAtLimit() });
     const before = await fs.readFile(file, 'utf-8');
 
     const result = await run();
     expect(result.warnings).toEqual([expect.stringContaining('Too many agent mapping rows')]);
-    expect(result.newlyApplied).not.toContain(id);
+    expect(result.warnings[0]).toContain(`\`${MANUAL_COMMAND('opus')}\``);
+    expect(result.newlyApplied).toContain(id);
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
+    expect((await run()).warnings).toEqual([]);
   });
 
-  it('does not replace a readable mapping with one that exceeds the byte limit', async () => {
+  it('applies with one warning instead of replacing a readable mapping with one over the byte limit', async () => {
     const mapping = { version: 1, agents: { git: { model: 'opus' } }, extra: '' };
     const limit = 256 * 1024;
     const before = JSON.stringify({ ...mapping, extra: 'x'.repeat(limit - JSON.stringify(mapping).length) });
@@ -1050,11 +1054,65 @@ describe('copy-git-override-to-track-v1 migration', () => {
 
     const result = await run();
     expect(result.warnings).toEqual([expect.stringContaining('agent mapping is too large')]);
-    expect(result.newlyApplied).not.toContain(id);
+    expect(result.warnings[0]).toContain(`\`${MANUAL_COMMAND('opus')}\``);
+    expect(result.newlyApplied).toContain(id);
     expect(await fs.readFile(file, 'utf-8')).toBe(before);
+    expect((await run()).warnings).toEqual([]);
   });
 
-  it('retries after a read failure without replacing an intervening Track override', async () => {
+  it('shows the paid-model warning together with the limit warning', async () => {
+    await seed({ git: { model: 'cursor:example-model', effort: 'high' }, ...rowsAtLimit() });
+
+    const result = await run();
+    expect(result.newlyApplied).toContain(id);
+    expect(result.warnings).toEqual([
+      expect.stringContaining('Did not copy the Git model override `cursor:example-model` to Track because it can incur charges. To set it, run `devflow agents --set track --model cursor:example-model`.'),
+      expect.stringContaining('Too many agent mapping rows'),
+    ]);
+    expect(result.warnings[1]).toContain(`\`${MANUAL_COMMAND()}\``);
+  });
+
+  it.each([
+    ['a file over the byte limit', () => JSON.stringify({ version: 1, agents: { git: { model: 'opus' } }, extra: 'x'.repeat(256 * 1024) })],
+    ['more rows than the row limit', () => JSON.stringify({ version: 1, agents: { git: { model: 'opus' }, ...rowsAtLimit(), more: {} } })],
+  ])('applies with one warning and the manual command for %s', async (_name, content) => {
+    await fs.writeFile(file, content());
+
+    const result = await run();
+    const own = result.warnings.filter(warning => warning.startsWith(`${id}:`));
+    expect(own).toEqual([expect.stringContaining(`\`${MANUAL_COMMAND()}\``)]);
+    expect(result.newlyApplied).toContain(id);
+    expect(await fs.readFile(file, 'utf-8')).toBe(content());
+    expect((await run()).warnings).toEqual([]);
+  });
+
+  it('keeps the override pending while the mapping is invalid JSON and copies it once fixed', async () => {
+    await fs.writeFile(file, '{not json');
+
+    const result = await run();
+    expect(result.warnings).toContainEqual(expect.stringContaining(`${id}: ${file} contains invalid JSON`));
+    expect(result.newlyApplied).not.toContain(id);
+    expect(await fs.readFile(file, 'utf-8')).toBe('{not json');
+
+    await seed({ git: { model: 'opus' } });
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await read()).toEqual({ version: 1, agents: { git: { model: 'opus' }, track: { model: 'opus' } } });
+  });
+
+  it('keeps the override pending while the Devflow folder allows group write, then copies it', async () => {
+    await seed({ git: { model: 'opus' } });
+    await fs.chmod(devflowDir, 0o770);
+
+    const result = await run();
+    expect(result.warnings).toEqual([expect.stringContaining('chmod go-w')]);
+    expect(result.newlyApplied).not.toContain(id);
+
+    await fs.chmod(devflowDir, 0o700);
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await read()).toEqual({ version: 1, agents: { git: { model: 'opus' }, track: { model: 'opus' } } });
+  });
+
+  it('retries after a failed first read, then leaves an existing Track override as it is', async () => {
     await fs.mkdir(file);
     const result = await run();
     expect(result.warnings).toContainEqual(expect.stringContaining(`${id}: cannot read`));
@@ -1065,6 +1123,55 @@ describe('copy-git-override-to-track-v1 migration', () => {
     await seed(agents);
     expect((await run()).newlyApplied).toContain(id);
     expect(await read()).toEqual({ version: 1, agents });
+  });
+
+  /** Replace the mapping the first time the migration reads it while it holds the update lock. */
+  const replaceFileUnderLock = (content: string) => {
+    const stat = fs.stat.bind(fs);
+    let replaced = false;
+    vi.spyOn(fs, 'stat').mockImplementation(async (target, options) => {
+      const held = await fs.access(path.join(devflowDir, '.proxy-update.lock')).then(() => true, () => false);
+      if (!replaced && held && target === file) {
+        replaced = true;
+        await fs.writeFile(file, content);
+      }
+      return stat(target, options as never);
+    });
+  };
+
+  it('keeps a Track override saved after the first read of the mapping', async () => {
+    const agents = { git: { model: 'opus' }, track: { effort: 'low' } };
+    await seed({ git: { model: 'opus' } });
+    replaceFileUnderLock(JSON.stringify({ version: 1, agents }));
+
+    const result = await run();
+
+    expect(result.newlyApplied).toContain(id);
+    expect(result.warnings).toEqual([]);
+    expect(await read()).toEqual({ version: 1, agents });
+  });
+
+  it('keeps the override pending when the mapping turns invalid after the first read', async () => {
+    await seed({ git: { model: 'opus' } });
+    replaceFileUnderLock('{not json');
+
+    const result = await run();
+
+    expect(result.warnings).toContainEqual(expect.stringContaining(`${id}: ${file} contains invalid JSON`));
+    expect(result.newlyApplied).not.toContain(id);
+    expect(await fs.readFile(file, 'utf-8')).toBe('{not json');
+  });
+
+  it('applies with the manual command when the mapping passes the byte limit after the first read', async () => {
+    await seed({ git: { model: 'opus' } });
+    const grown = JSON.stringify({ version: 1, agents: { git: { model: 'opus' } }, extra: 'x'.repeat(256 * 1024) });
+    replaceFileUnderLock(grown);
+
+    const result = await run();
+
+    expect(result.warnings.filter(warning => warning.startsWith(`${id}:`))).toEqual([expect.stringContaining(`\`${MANUAL_COMMAND()}\``)]);
+    expect(result.newlyApplied).toContain(id);
+    expect(await fs.readFile(file, 'utf-8')).toBe(grown);
   });
 
   it('leaves the override pending while another update holds the lock', async () => {

@@ -15,7 +15,8 @@ import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { pooled } from './pool.js';
 import { getMemoryDir } from './project-paths.js';
 import {
-  EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, parseAgentMappingEnvelope, saveAgentMappingEnvelope,
+  EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, isMappingLimit, parseAgentMappingEnvelope, saveAgentMappingEnvelope,
+  type ParseEnvelopeResult,
 } from './agent-models.js';
 import { isEffortLevel, isValidAgentModelName } from './agent-frontmatter.js';
 import { modelCacheDir } from './cache.js';
@@ -162,14 +163,28 @@ function trackModelCopyPolicy(entry: ModelLineEntry & { model: string }, devflow
   return row?.billing === 'subscription' ? { kind: 'copy', provider: row.provider } : { kind: 'warn' };
 }
 
-/** D-PAID: A model that can incur charges needs an explicit choice for Track. */
+/**
+ * D-PAID: A model that can incur charges needs an explicit choice for Track.
+ *
+ * A failure that can pass leaves the migration pending for the next init: a busy, unverified or
+ * unusable update lock, an unwritable folder, a read error, invalid JSON, a failed write or a lost lock.
+ * A limit that the file itself breaks never passes, so the migration is applied with one warning
+ * that names the manual command.
+ */
 async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): Promise<MigrationRunResult> {
   const retry = (message: string): MigrationRunResult => ({
     infos: [], warnings: [`${COPY_GIT_OVERRIDE}: ${message}`], retry: true,
   });
+  const giveUp = (warnings: readonly string[], cause: string, model?: string): MigrationRunResult => ({
+    infos: [],
+    warnings: [...warnings, `${COPY_GIT_OVERRIDE}: ${cause.replace(/\.$/, '')}. Did not copy the Git override to Track. ` +
+      `To set it, run \`devflow agents --set track${model === undefined ? '' : ` --model ${model}`}\`.`],
+  });
+  const onUnreadable = (warn: Extract<ParseEnvelopeResult, { kind: 'warn' }>): MigrationRunResult =>
+    isMappingLimit(warn.cause) ? giveUp([], warn.message) : retry(warn.message);
   const filePath = path.join(devflowDir, 'agent-models.json');
   const snapshot = await parseAgentMappingEnvelope(filePath);
-  if (snapshot.kind === 'warn') return retry(snapshot.message);
+  if (snapshot.kind === 'warn') return onUnreadable(snapshot);
   if (snapshot.kind === 'skip' || !Object.hasOwn(snapshot.rawAgents, 'git') ||
       Object.hasOwn(snapshot.rawAgents, TRACK_AGENT_NAME)) return { infos: [], warnings: [] };
 
@@ -178,7 +193,7 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
     const warnings: string[] = [];
     // Read again under the lock so an intervening override takes precedence.
     const parsed = await parseAgentMappingEnvelope(filePath);
-    if (parsed.kind === 'warn') return retry(parsed.message);
+    if (parsed.kind === 'warn') return onUnreadable(parsed);
     if (parsed.kind === 'skip' || !Object.hasOwn(parsed.rawAgents, 'git') ||
         Object.hasOwn(parsed.rawAgents, TRACK_AGENT_NAME)) return { infos, warnings };
 
@@ -201,7 +216,8 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
 
     const updated = { ...parsed.envelope, agents: { ...parsed.rawAgents, [TRACK_AGENT_NAME]: track } };
     const saved = await saveAgentMappingEnvelope(devflowDir, updated, lock);
-    return saved.ok ? { infos, warnings } : retry(saved.error);
+    if (saved.ok) return { infos, warnings };
+    return isMappingLimit(saved.error.kind) ? giveUp(warnings, saved.error.message, track.model) : retry(saved.error.message);
   });
   return result.ok ? result.value : retry(proxyUpdateLockMessage(result.error));
 }
@@ -228,8 +244,10 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
  * A warning alone counts as success. The `canonicalise-agent-keys-vN` entries
  * use this rule because `readAgentMapping` applies the same key map on each
  * read. The Track copy has no such fallback. It returns `retry: true` with
- * a warning if it cannot check or save the override. The next init checks
- * the file again, so a Track override that the user added takes precedence.
+ * a warning if a failure can pass: a lock or read error, invalid JSON, or a
+ * failed write. The next init checks the file again, so a Track override that
+ * the user added takes precedence. A limit that the file itself breaks never
+ * passes, so the copy is applied with one warning that names the manual command.
  */
 export const MIGRATIONS: readonly AnyMigration[] = [
   {
