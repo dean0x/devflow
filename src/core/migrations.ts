@@ -148,12 +148,20 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
   const retry = (message: string): MigrationRunResult => ({
     infos: [], warnings: [`${COPY_GIT_OVERRIDE}: ${message}`], retry: true,
   });
+  const filePath = path.join(devflowDir, 'agent-models.json');
+  const snapshot = await parseAgentMappingEnvelope(filePath);
+  if (snapshot.kind === 'warn') return retry(snapshot.message);
+  if (snapshot.kind === 'skip' || !Object.hasOwn(snapshot.rawAgents, 'git') ||
+      Object.hasOwn(snapshot.rawAgents, TRACK_AGENT_NAME)) return { infos: [], warnings: [] };
+
   const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async lock => {
     const infos: string[] = [];
     const warnings: string[] = [];
-    const parsed = await parseAgentMappingEnvelope(path.join(devflowDir, 'agent-models.json'));
+    // Read again under the lock so an intervening override takes precedence.
+    const parsed = await parseAgentMappingEnvelope(filePath);
     if (parsed.kind === 'warn') return retry(parsed.message);
-    if (parsed.kind === 'skip' || Object.hasOwn(parsed.rawAgents, TRACK_AGENT_NAME)) return { infos, warnings };
+    if (parsed.kind === 'skip' || !Object.hasOwn(parsed.rawAgents, 'git') ||
+        Object.hasOwn(parsed.rawAgents, TRACK_AGENT_NAME)) return { infos, warnings };
 
     const git = parsed.rawAgents.git;
     if (typeof git !== 'object' || git === null || Array.isArray(git)) return { infos, warnings };
