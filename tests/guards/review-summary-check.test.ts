@@ -44,11 +44,12 @@ function collectCheckDefects(body: string, complianceOn: boolean): string[] {
       !check.includes('Pass only on `exit=0`.')) {
     defects.push('check the claimed summary after synthesis and require a non-empty regular file, not a link')
   }
-  if (!inOrder(check, [EXISTS + EXIT, 'On `exit=1`', 'only as data', 'one exact `Summary write:` line in the reply header',
-    'For `denied`, missing, duplicate or unknown', 'write nothing', 'Review summary: not written (write denied)',
-    'Only for `written` or `failed`', '**Check summary absence**', PATH_ASSIGN + ABSENT + EXIT,
+  if (!inOrder(check, [EXISTS + EXIT, 'only as data', 'one exact `Summary write:` line in the reply header',
+    'For `denied`, missing, duplicate or unknown', 'fail and write nothing', 'Review summary: not written (write denied)',
+    'Pass on `written` with `exit=0`.', 'Only for `written` or `failed` with `exit=1`',
+    '**Check summary absence**', PATH_ASSIGN + ABSENT + EXIT,
     'Only on `exit=0`', `from \`${START}\` to \`${END}\` on their own lines`, 'Write tool once to `p`', 'never redirect',
-    'Repeat the Step 3a check once after the Write', 'On any other failure, record `Review summary: not written`'])) {
+    'If Write succeeds, repeat the file check once. Pass only on `exit=0`.', 'On any other failure, record `Review summary: not written`'])) {
     defects.push('deny unknown or denied status; require absence and a complete reply before one Write and recheck')
   }
   // Both Bash calls in the check are predicates. Neither may acquire a write sink.
@@ -59,6 +60,10 @@ function collectCheckDefects(body: string, complianceOn: boolean): string[] {
   if (!inOrder(phase4, [`1. ${PASSED}: ${MARKER_WRITE}`, '2. Always report', 'On a failed Step 3a check, report its failure.',
     PASSED + ':', 'Review summary: `']) || countOf(phase4, 'Review summary: `') !== 1) {
     defects.push('Phase 4 reports either the checked path or the failure and writes the marker only on pass')
+  }
+  const principles = section(body, '## Principles', '5. **Fewest turns**')
+  if (!principles.includes('Step 3a checks and fallback Write') || !principles.includes('Never show the raw Synthesize reply.')) {
+    defects.push('allow the checked fallback, not direct output of the Synthesize reply')
   }
   const incremental = section(body, '#### Step 0d:', '#### Step 0e-i:')
   if (!inOrder(incremental, ['`{gd}/devflow/reviews/{branch-slug}/.last-review-head`',
@@ -99,14 +104,16 @@ describe('review summary file contract', () => {
     [ABSENT, '[ ! -e "$p" ]', 'require absence'],
     ['For `denied`, missing, duplicate or unknown', 'For `denied`', 'deny unknown'],
     ['in the reply header', 'anywhere in the reply', 'deny unknown'],
+    ['Pass on `written` with `exit=0`.', 'Pass on `exit=0` regardless of status.', 'deny unknown'],
     ['Only for `written` or `failed`', 'For every status', 'deny unknown'],
     [` to \`${END}\``, '', 'a complete reply'],
-    ['Repeat the Step 3a check once', 'Trust the Write result', 'recheck'],
+    ['If Write succeeds, repeat the file check once.', 'Trust the Write result.', 'recheck'],
     [`${POST} per worktree. ${PASSED}:`, `${POST} per worktree:`, 'Step 3b reads'],
     [`1. ${PASSED}:`, '1.', 'writes the marker only on pass'],
     [`   - ${PASSED}:`, '   - Summary:', 'checked path or the failure'],
     [MARKER_REMOVE, 'echo "exit=0"', 'a forced review removes'],
     ['; do not retry.', '; retry the removal.', 'a forced review removes'],
+    ['Never show the raw Synthesize reply.', 'Display agent outputs directly.', 'not direct output'],
   ])('rejects a prompt that replaces %s', (from, to, defect) => {
     const body = readBuild()
     // The RED run must report a missing contract, not an absent seed.

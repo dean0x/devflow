@@ -1003,7 +1003,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expect(stderr).toHaveBeenCalledOnce();
     });
 
-    it.each(['open folder', 'read folder', 'stat slug', 'stat summary', 'open summary', 'read summary'] as const)(
+    it.each(['open folder', 'read folder', 'stat slug', 'stat stamp', 'stat summary', 'open summary', 'read summary'] as const)(
       'returns exit 4 without a result when %s fails', method => {
         const repo = reviewRepo();
         const dir = makeStamp(repo, old, summary);
@@ -1013,9 +1013,9 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         if (method === 'open folder') vi.spyOn(nodeFs, 'opendirSync').mockImplementation(failure);
         if (method === 'read folder') vi.spyOn(nodeFs.Dir.prototype, 'readSync').mockImplementation(failure);
         if (method === 'read summary') vi.spyOn(nodeFs, 'readSync').mockImplementation(failure);
-        if (method === 'stat slug' || method === 'stat summary') {
+        if (method === 'stat slug' || method === 'stat stamp' || method === 'stat summary') {
           const original = nodeFs.lstatSync;
-          const check = method === 'stat slug' ? reviews(repo) : target;
+          const check = { 'stat slug': reviews(repo), 'stat stamp': dir, 'stat summary': target }[method];
           vi.spyOn(nodeFs, 'lstatSync').mockImplementation(((p: fs.PathLike) => p === check ? failure() : original(p)) as typeof original);
         }
         if (method === 'open summary') {
@@ -1108,15 +1108,36 @@ describe('plan-files.cjs main() with an injected exec', () => {
     return { dir, target: path.join(runDir, 'explore-1.md') };
   };
 
+  const branchArgv = ['-c', 'core.fsmonitor=false', 'branch', '--show-current'];
+  const listArgv = ['node', PLAN_SCRIPT, 'list', 'reviews', 'open'];
+
+  it('refuses an undecodable checkout root before reading a branch', () => {
+    const lines = quiet();
+    const { exec, recorded } = scriptedExec([{ tool: 'git', args: TOPLEVEL_ARGV, stdout: Buffer.from([0x2f, 0xff, 0x0a]) }]);
+    expect(planScript.main(listArgv, { exec, now: stamp, cwd: root })).toEqual({ code: 4, line: '' });
+    expect(recorded.map(c => c.args)).toEqual([TOPLEVEL_ARGV]);
+    expect(lines).toHaveLength(1);
+  });
+
+  it.each([
+    { reason: 'non-zero exit', exit: 1, stdout: Buffer.from('feature/topic\n') },
+    { reason: 'invalid UTF-8', exit: 0, stdout: Buffer.from([0xff, 0x0a]) },
+  ])('reports a branch read error rather than an empty listing on $reason', ({ exit, stdout }) => {
+    const lines = quiet();
+    const { exec, recorded } = scriptedExec([toplevel(`${root}\n`), { tool: 'git', args: branchArgv, exit, stdout }]);
+    expect(planScript.main(listArgv, { exec, now: stamp, cwd: root })).toEqual({ code: 4, line: '' });
+    expect(recorded.map(c => c.args)).toEqual([TOPLEVEL_ARGV, branchArgv]);
+    expect(lines).toHaveLength(1);
+  });
+
   it('reads the branch once without a shell, redirects, or a git index call', () => {
     const lines = quiet();
-    const branchArgv = ['-c', 'core.fsmonitor=false', 'branch', '--show-current'];
     vi.stubEnv('GIT_DIR', '/not-this-repo');
     vi.stubEnv('GIT_WORK_TREE', '/not-this-worktree');
     vi.stubEnv('GIT_INDEX_FILE', '/not-this-index');
     const { exec, recorded } = scriptedExec([toplevel(`${root}\n`), { tool: 'git', args: branchArgv, stdout: 'feature/review/topic\n' }]);
     const cwd = path.join(root, 'package');
-    const out = planScript.main(['node', PLAN_SCRIPT, 'list', 'reviews', 'open'], { exec, now: stamp, cwd });
+    const out = planScript.main(listArgv, { exec, now: stamp, cwd });
     expect(out).toEqual({ code: 0, line: 'COUNT=0 STAMPS=0 DIR=none' });
     expect(recorded.map(c => c.args)).toEqual([TOPLEVEL_ARGV, branchArgv]);
     for (const call of recorded) {

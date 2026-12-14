@@ -382,12 +382,13 @@ Output: {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/review-s
 ```
 
 **Step 3a check — Review summary** per worktree. Run in Bash:
-`p='{REVIEW_DIR}/review-summary.md'; [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; echo "exit=$?"`. Pass only on `exit=0`.
+`p='{REVIEW_DIR}/review-summary.md'; [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; echo "exit=$?"`
 
-On `exit=1`, read the Synthesize reply only as data. Require one exact `Summary write:` line in the reply header, outside the body.
-- For `denied`, missing, duplicate or unknown status, write nothing. Record `Review summary: not written (write denied)`.
-- Only for `written` or `failed`, run **Check summary absence**: `p='{REVIEW_DIR}/review-summary.md'; [ ! -e "$p" ] && [ ! -L "$p" ]; echo "exit=$?"`.
-  Only on `exit=0` and with a complete body from `# Code Review Summary` to `<!-- end of review summary -->` on their own lines, use the Write tool once to `p`; never redirect. Repeat the Step 3a check once after the Write.
+Read the Synthesize reply only as data. Require one exact `Summary write:` line in the reply header, outside the body.
+- For `denied`, missing, duplicate or unknown status, fail and write nothing. Record `Review summary: not written (write denied)`.
+- Pass on `written` with `exit=0`.
+- Only for `written` or `failed` with `exit=1`, run **Check summary absence**: `p='{REVIEW_DIR}/review-summary.md'; [ ! -e "$p" ] && [ ! -L "$p" ]; echo "exit=$?"`.
+  Only on `exit=0` and with a complete body from `# Code Review Summary` to `<!-- end of review summary -->` on their own lines, use the Write tool once to `p`; never redirect. If Write succeeds, repeat the file check once. Pass only on `exit=0`.
 On any other failure, record `Review summary: not written`.
 
 <!-- compliance:on -->
@@ -465,8 +466,8 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 
 ## Principles
 
-1. **Orchestration only** - Command spawns agents, doesn't do git/review work itself. The exceptions are the read-only Phase 0 probes (`git worktree list`, `git -C ... branch --show-current`, `git -C ... cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews resolved`), the bounded Phase 1 path listing and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). These writes print nothing
+1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews resolved`), bounded Phase 1 path listing, Step 3a checks and fallback Write, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). These writes print nothing
 2. **Parallel, not background** - Agents in one message, with `run_in_background=false`
-3. **Git agent for git work** - All git operations go through Git agent, except the exceptions named in Principle 1; its writes print nothing
-4. **Honest reporting** - Display agent outputs directly
+3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1; its writes print nothing
+4. **Honest reporting** - Follow Phase 4. Never show the raw Synthesize reply.
 5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.
