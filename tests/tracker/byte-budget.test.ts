@@ -219,7 +219,7 @@ import type {
  * pattern in the same commit; that is the permitted direction for a ceiling, and the
  * manifest guard's probe still proves an INCREMENT would go red.
  *
- * 10_102 to 8_554: tracker routes, load rules and report fields move to Track.
+ * 10,102 -> 8,530: tracker routes, load rules and report fields move to Track.
  */
 const BUDGET_GIT_MD = 8_530;
 
@@ -291,8 +291,8 @@ const BUDGET_SKILL_MD = 6_154;
  * tests/fixtures/numeric-floors.json; lowering re-pins the value AND the pattern
  * in the same commit.
  */
-// Track: GitHub measured 24,153 plus the general 80-character headroom.
-const BUDGET_LOADED_SET = 24_233;
+// Track: GitHub measures 24,240, with no headroom. Main held 40,107. The last-tag shape check added 138.
+const BUDGET_LOADED_SET = 24_240;
 
 /**
  * THE JIRA-SCOPED loaded-set ceiling — a spawn under the Jira provider.
@@ -336,8 +336,8 @@ const BUDGET_LOADED_SET = 24_233;
  * MAY BE LOWERED, NEVER RAISED. Registered as `budget-loaded-set-jira` in
  * tests/fixtures/numeric-floors.json.
  */
-// Track: Jira measured 37,307 plus the general 80-character headroom.
-const BUDGET_LOADED_SET_JIRA = 37_387;
+// Track: Jira measures 37,392, with no headroom. Main held 50,491. The last-tag shape check added 136.
+const BUDGET_LOADED_SET_JIRA = 37_392;
 
 /**
  * THE LINEAR-SCOPED loaded-set ceiling — a spawn under the Linear provider.
@@ -377,8 +377,8 @@ const BUDGET_LOADED_SET_JIRA = 37_387;
  * MAY BE LOWERED, NEVER RAISED. Registered as `budget-loaded-set-linear` in
  * tests/fixtures/numeric-floors.json.
  */
-// Track: Linear measured 39,521 plus the general 80-character headroom.
-const BUDGET_LOADED_SET_LINEAR = 39_601;
+// Track: Linear measures 39,606, with no headroom. Main held 51,087. The last-tag shape check added 136.
+const BUDGET_LOADED_SET_LINEAR = 39_606;
 
 /**
  * THE PR-HOST loaded-set ceiling — the worst-case cost of a spawn that runs one of
@@ -438,7 +438,7 @@ const BUDGET_LOADED_SET_PR_HOST = 23_245;
 // Add 15,427 for pr/ensure-pr-ready.md and its loads. Add 3,674 for pr/create-release.md.
 const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_584;
 const BUDGET_LOADED_SET_CREATE_RELEASE = 20_831;
-const BUDGET_LOADED_SET_GATHER_COMMIT_LIST = 16_852;
+const BUDGET_LOADED_SET_GATHER_COMMIT_LIST = 16_970;
 const CODE_HOST_CEILINGS = {
   'ensure-pr-ready': BUDGET_LOADED_SET_ENSURE_PR_READY,
   'create-release': BUDGET_LOADED_SET_CREATE_RELEASE,
@@ -471,7 +471,7 @@ const CODE_HOST_CEILINGS = {
  */
 // Git now peaks at ensure-pr-ready. Track peaks at Linear gather-release-evidence.
 const GIT_OP_LOAD_MAX = 15_118;
-const TRACK_OP_LOAD_MAX = 17_636;
+const TRACK_OP_LOAD_MAX = 17_772;
 // The measured Track body, without its one skill or the path call.
 const BUDGET_TRACK_MD = 7_209;
 

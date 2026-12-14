@@ -173,7 +173,7 @@ export const PRE_PHASE0_GIT_MD_LINES = 938
 // Phase-0 char baselines (JS `.length`, not bytes) — named constants so Phase-2's
 // byte-budget.test.ts can import them without re-deriving (C6). These are equality
 // baselines: they move only in the same commit as the golden fixture.
-// Moves from 8,530 to 8,512 characters after the Git description cut.
+// Moves from main's 9,948 to 8,512 characters and from 133 to 122 lines: tracker routes, load rules and report fields move to Track.
 export const GIT_MD_CHARS = 8_512
 export const GIT_MD_LINES = 122
 // SKILL_GIT_CHARS/SKILL_GIT_LINES pin src/assets/skills/git/SKILL.md, the
@@ -197,7 +197,7 @@ export const SKILL_WORKTREE_LINES = 34
  * golden-regeneration commit that moves the parts, never on their own to clear a
  * red assertion.
  */
-// Moves from 15,739 to 15,721 characters after the Git description cut.
+// Moves from main's 17,157 to 15,721 characters and from 360 to 349 lines: the Git agent shrinks as its tracker text moves to Track.
 export const TOTAL_CHARS = 15_721
 export const TOTAL_LINES = 349
 

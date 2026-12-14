@@ -744,7 +744,44 @@ function collectCodeSpawnsBefore(content: string, anchor: string): string[] {
   return out
 }
 
+const SETUP_TASK_SOURCE = path.join(ROOT, 'src', 'assets', 'mds', 'git', '_setup_task.mds')
+const FACT_TYPES_PHRASE = 'exactly `feature`, `fix`, `docs`, `refactor` or `chore`'
+
+/** The line of Git's setup-task step 1c, where the three issue facts are checked. */
+function setupTaskStep1c(): string {
+  const line = readFileSync(SETUP_TASK_SOURCE, 'utf-8').split('\n').find(l => l.startsWith('1c. Validate the issue facts'))
+  if (line === undefined) throw new Error('_setup_task.mds: no `1c. Validate the issue facts` step')
+  return line
+}
+
+/** Named collector: the shape literals of Git's step 1c that the paste check in /implement does not carry. */
+export function collectUncheckedIssueFactShapes(md: string, step1c: string): string[] {
+  const open = md.indexOf('**Check before the spawn below:**')
+  const close = md.indexOf('Spawn Git agent:')
+  if (open === -1 || close === -1 || open > close) return ['the paste check before the Git spawn is absent']
+  const check = md.slice(open, close)
+  const shapes = [...step1c.matchAll(/`(\^[^`]+\$)`/g)].map(m => m[1])
+  const literals = [...shapes, FACT_TYPES_PHRASE]
+  return literals.filter(literal => !check.includes(literal))
+}
+
 describe('AC-28: /implement separates issue facts from branch setup', () => {
+  it.each(IMPLEMENT_KEYS)('%s: forwards an issue fact to Git only when it matches the shape Git checks at step 1c', key => {
+    const step1c = setupTaskStep1c()
+    expect(step1c.match(/`\^[^`]+\$`/g), 'step 1c states the ID and slug shapes').toHaveLength(2)
+    expect(step1c, 'step 1c states the type list').toContain(FACT_TYPES_PHRASE)
+    expect(collectUncheckedIssueFactShapes(implementMdOfKey(key), step1c)).toEqual([])
+  })
+
+  it('known-bad probe: a prompt with no paste check, or a slice of it, is reported', () => {
+    const step1c = setupTaskStep1c()
+    const md = implementMdOfKey('on')
+    const open = md.indexOf('**Check before the spawn below:**')
+    expect(open, 'the seed must land').toBeGreaterThan(-1)
+    expect(collectUncheckedIssueFactShapes(md.replace('**Check before the spawn below:**', 'Pass the facts.'), step1c)).toHaveLength(1)
+    expect(collectUncheckedIssueFactShapes(md.replace('^[a-z0-9]+(-[a-z0-9]+)*$', '^[a-z]+$'), step1c)).toHaveLength(1)
+  })
+
   it.each(IMPLEMENT_KEYS)('%s: gates Track and passes only its three issue facts to Git', key => {
     const setup = phaseSection(implementMdOfKey(key), H.p1) ?? ''
     const track = parseFences(setup).filter(f => isAgentBlock(f, 'Track'))
