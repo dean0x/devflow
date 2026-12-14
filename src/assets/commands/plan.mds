@@ -471,7 +471,7 @@ Capture `ISSUE_NUMBER` from the Track agent output for use in the completion rep
 
 **Report:**
 
-Display completion summary:
+Show this summary:
 - Design artifact path
 <!-- compliance:on -->
 - Issue URL (if created or enriched) — and any `TRACEABILITY: DEGRADED ({reason})` lines from the Track agent
