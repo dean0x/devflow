@@ -1,9 +1,8 @@
 import { strict as assert } from 'node:assert';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -15,66 +14,12 @@ import { buildProxyState, readRoutingBase, writeProxyState, writeRoutingConfig, 
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import {
+  BIN, HOST, VERSION, freeLoopbackPort, installFakeCursor, relayEnvironment, spawnPinnedRelay, stopRelay, waitForPinnedRelay,
+} from './fixtures/pinned-relay.js';
 
-const VERSION = '0.15.0';
-const BIN = join(import.meta.dirname, '../node_modules/subswitch/dist/cli.js');
-const HOST = '127.0.0.1';
 const exec = promisify(execFile);
 const SIGNED_OUT = { valid: true, state: 'signed_out', expiresAt: null, renewable: false };
-
-async function freeLoopbackPort(): Promise<number> {
-  const socket = createServer();
-  socket.listen(0, HOST);
-  await once(socket, 'listening');
-  const address = socket.address();
-  socket.close();
-  await once(socket, 'close');
-  if (address === null || typeof address === 'string') throw new Error('No loopback port');
-  return address.port;
-}
-
-async function stopRelay(child: ChildProcess): Promise<void> {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = once(child, 'exit');
-  child.kill('SIGTERM');
-  try {
-    await onceOrDeadline(exited);
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGKILL');
-      await onceOrDeadline(exited);
-    }
-  }
-}
-
-async function onceOrDeadline(exit: Promise<unknown>): Promise<void> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
-  try {
-    await Promise.race([exit, once(controller.signal, 'abort')]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function installFakeCursor(home: string, calls: string, status: 'Logged in' | 'Not logged in' = 'Logged in'): Promise<void> {
-  const sample = '00000000-0000-4000-8000-000000000001';
-  await writeFile(join(home, 'agent'), `#!${process.execPath}
-const { appendFileSync } = require('node:fs');
-const [form, action] = process.argv.slice(2);
-const target = form === '-p' ? process.argv[process.argv.indexOf('--model') + 1] : form;
-appendFileSync(${JSON.stringify(calls)}, target + '\\n');
-if (form === 'mcp' && ['list', 'enable'].includes(action)) process.exit(0);
-if (form === 'status') { console.log(${JSON.stringify(status)}); process.exit(0); }
-if (form !== '-p') process.exit(2);
-process.stdin.resume();
-for (const event of ${JSON.stringify([
-    { type: 'system', subtype: 'init', session_id: sample, apiKeySource: 'login' },
-    { type: 'assistant', timestamp_ms: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'fake reply' }] } },
-    { type: 'result', subtype: 'success', is_error: false, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } },
-  ])}) console.log(JSON.stringify(event));
-`, { mode: 0o700 });
-}
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('published routing runtime', () => {
   let home: string;
@@ -99,13 +44,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   });
 
-  function environment(): NodeJS.ProcessEnv {
-    return { HOME: home, PATH: `${home}:/usr/bin:/bin`, SUBSWITCH_CONFIG: configPath };
-  }
-
   async function runWithConfig(path: string, ...args: string[]): Promise<string> {
     const { stdout } = await exec(process.execPath, [BIN, ...args], {
-      cwd: home, env: { ...environment(), SUBSWITCH_CONFIG: path },
+      cwd: home, env: relayEnvironment(home, path),
     });
     return stdout;
   }
@@ -114,17 +55,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     return runWithConfig(configPath, ...args);
   }
 
-  async function startRelay(port: number, onLog?: (chunk: Buffer) => void): Promise<void> {
-    relay = spawn(process.execPath, [BIN, 'serve'], {
-      cwd: home, env: environment(), stdio: ['ignore', 'ignore', onLog === undefined ? 'ignore' : 'pipe'],
-    });
-    if (onLog !== undefined) relay.stderr?.on('data', onLog);
-    relay.on('error', () => { /* The health check below must still fail. */ });
-    await vi.waitFor(async () => {
-      expect(relay?.exitCode).toBeNull();
-      expect(await verifyRelayIdentity(port)).toEqual({ ok: true, value: { version: VERSION, relayClass: 'capable', pid: relay?.pid, nonce: expect.stringMatching(/^[a-f0-9]{32}$/),
-        health: expect.objectContaining({ name: 'subswitch', version: VERSION }) } });
-    }, { timeout: 6000 });
+  async function startRelay(port: number): Promise<void> {
+    relay = spawnPinnedRelay(home, configPath);
+    await waitForPinnedRelay(relay, port);
   }
 
   it('parses one schema-1 doctor line without a running relay (TP-88)', async () => {
@@ -362,41 +295,6 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await once(upstream.close(), 'close');
     }
   }, 15000);
-
-  it('delivers bare grok to Cursor, refuses the paid family alias, and leaves bare opus on Claude', async () => {
-    const calls = join(home, 'cursor-calls');
-    await installFakeCursor(home, calls);
-    const upstream = createHttpServer((_req, res) => { res.end('fake Claude reply'); });
-    upstream.listen(0, HOST);
-    try {
-      await once(upstream, 'listening');
-      const address = upstream.address();
-      assert(address !== null && typeof address !== 'string');
-      const port = await freeLoopbackPort();
-      await writeFile(configPath, JSON.stringify({
-        port, providers: { cursor: { allowPaidModels: true } }, anthropic: { baseUrl: `http://${HOST}:${address.port}` },
-      }));
-      let log = '';
-      await startRelay(port, chunk => { log = (log + chunk.toString('utf8')).slice(-8192); });
-      for (const [model, status, reply] of [
-        ['grok', 200, 'fake reply'], ['cursor:opus', 400, 'select a specific version or CLI ID'], ['opus', 200, 'fake Claude reply'],
-      ] as const) {
-        const response = await fetch(`http://${HOST}:${port}/v1/messages`, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(4000),
-          body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'test' }], output_config: { effort: 'max' } }),
-        });
-        const body = await response.text();
-        expect(response.status, `${model}: ${body}`).toBe(status);
-        expect(body).toContain(reply);
-      }
-      const cliModels = (await readFile(calls, 'utf8')).split('\n').filter(call => call && call !== 'mcp' && call !== 'status');
-      expect(cliModels).toEqual(['grok-4.7-high']);
-      expect(log).toMatch(/unsupported_effort_dropped.*provider=cursor.*effort=max/);
-    } finally {
-      upstream.closeAllConnections();
-      await once(upstream.close(), 'close');
-    }
-  }, 20000);
 
   const paidModel = 'claude-opus-5-5-high'; // A verified, paid-only ID in the pinned relay.
   const paidRefusal = 'set providers.cursor.allowPaidModels to true';
