@@ -196,6 +196,19 @@ describe('agent completion contract', () => {
     expect(collectCompletionDefects(seeded, agent)).toEqual([defect])
   })
 
+  it.each(AGENTS.filter(agent => agent.slug !== 'fix'))('reports a missing-OPERATION stop gained by $slug', agent => {
+    const body = agentBody(agent.trees[0], agent)
+    const line = 'Stop on a missing OPERATION.'
+    const seeded = body.replace(`\n\n${DENIAL}`, `\n${line}\n\n${DENIAL}`)
+    expect(sectionsNamed(seeded, HEADING)[0]).toContain(line)
+    expect(collectCompletionDefects(seeded, agent)).toEqual(['only Fix blocks on a missing OPERATION'])
+  })
+
+  it.each(AGENTS)('reports a doubled completion block in $slug', agent => {
+    const body = agentBody(agent.trees[0], agent)
+    expect(collectCompletionDefects(`${body}\n\n${HEADING}\n\nx`, agent)).toEqual(['expected one completion block, found 2'])
+  })
+
   it('reports drift in a hand-authored copy', () => {
     const agent = AGENTS[5]
     const body = agentBody('src/assets', agent)
