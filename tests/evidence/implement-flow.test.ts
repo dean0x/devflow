@@ -333,7 +333,7 @@ function collectTestReportDefects(test: string): string[] {
 
 /** Named collector: what validate.md's Output template lacks. */
 function collectValidateReportDefects(validate: string): string[] {
-  const output = outputSection(validate, '## Boundaries')
+  const output = outputSection(validate, '## Core rules')
   if (output === null) return ['no ## Output section']
   const lines = output.split('\n')
   const out: string[] = []
@@ -490,7 +490,7 @@ describe('#679: the Test agent reports BLOCKED for a run whose command gave no r
 
   it('known-bad probes: each lost statement is reported by name, and a BLOCKED TP outcome stays outside the claim grammar', () => {
     const test = resolveAgentSource('test').content
-    const block = `${BLOCKED_REPORT_HEADING}\n- No BLOCKING scenario failed, and a BLOCKING scenario's command gave no result\n- A scenario skipped for its environment (no browser tools, no local database) never makes the run BLOCKED\n`
+    const block = `${BLOCKED_REPORT_HEADING}\n- No BLOCKING scenario failed, and a BLOCKING scenario's command or tool gave no result\n- A scenario skipped for its environment or for \`needs the PR\` never makes the run BLOCKED\n`
     expect(collectTestBlockedStatusDefects(seedOnce(test, TEST_STATUS_LINE, '### Status: PASS | FAIL'))).toEqual([`the Status line is not exactly "${TEST_STATUS_LINE}"`])
     expect(collectTestBlockedStatusDefects(seedOnce(test, '- Blocked: {count}\n', ''))).toEqual(['the Summary lacks a Blocked count'])
     expect(collectTestBlockedStatusDefects(seedOnce(test, 'PASS/FAIL/SKIPPED/BLOCKED', 'PASS/FAIL/SKIPPED'))).toEqual(['the Scenario Results Status cell lacks BLOCKED'])
@@ -559,7 +559,7 @@ describe('T3: a run with a BLOCKING scenario skipped for its environment reports
 
   it('known-bad probes: each lost statement of the Test rule is reported by name', () => {
     const test = resolveAgentSource('test').content
-    const bullet = test.split('\n').find(l => l.startsWith('- A BLOCKING scenario skipped for its environment, and every')) ?? ''
+    const bullet = test.split('\n').find(l => l.startsWith('- A BLOCKING scenario skipped for its environment or PR state')) ?? ''
     expect(bullet, 'the PASS bullet must be found').not.toBe('')
     expect(collectSkipNoteDefects(seedOnce(test, `${bullet}\n`, ''))).toEqual([
       'the PASS block lacks "skipped for its environment"',
@@ -932,7 +932,7 @@ describe('AC-10/AC-11: the spawns carry the test plan', () => {
   })
 
   it('the Phase 7 Test spawn passes TEST_PLAN from the evidence file', () => {
-    const tests = parseFences(implementMd()).filter(f => isAgentBlock(f, 'Test'))
+    const tests = parseFences(phaseSection(implementMd(), H.p7) ?? '').filter(f => isAgentBlock(f, 'Test'))
     expect(tests, 'the Phase 7 Test spawn').toHaveLength(1)
     expect(tests[0]).toContain("TEST_PLAN: {the TP lines of the evidence file's ## Test Plan section, or (none)}")
   })
@@ -1299,6 +1299,7 @@ const H = {
 } as const
 
 const SPAWN = (type: string): string => `Agent(subagent_type="${type}")`
+const PRE_PR_TEST = `${SPAWN('Test')}:\n"PR: none`
 const CI_WAIT_CALL = 'node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR_NUMBER} --head "$HEAD_SHA"'
 
 /** The post-code order D-VALIDATE-ONCE fixes, one anchor per step; each is unique in the built file. */
@@ -1307,8 +1308,8 @@ const GATE_ORDER: readonly OrderRule[] = [
   { label: 'Harden follows Polish', before: SPAWN('Polish'), after: SPAWN('Harden') },
   { label: 'Evaluate follows Harden', before: SPAWN('Harden'), after: SPAWN('Evaluate') },
   { label: 'the full Validate follows Evaluate', before: SPAWN('Evaluate'), after: 'VALIDATION_SCOPE: full' },
-  { label: 'Test follows the full Validate', before: 'VALIDATION_SCOPE: full', after: SPAWN('Test') },
-  { label: 'the changed-only Validate follows Test', before: SPAWN('Test'), after: 'VALIDATION_SCOPE: changed-only' },
+  { label: 'pre-PR Test follows the full Validate', before: 'VALIDATION_SCOPE: full', after: PRE_PR_TEST },
+  { label: 'the changed-only Validate follows pre-PR Test', before: PRE_PR_TEST, after: 'VALIDATION_SCOPE: changed-only' },
   { label: 'the PR opens after the changed-only Validate', before: 'VALIDATION_SCOPE: changed-only', after: H.p9 },
   { label: 'the CI gate follows the PR opening', before: H.p9, after: H.p10 },
   { label: 'the CI wait follows the CI gate heading', before: H.p10, after: CI_WAIT_CALL },
@@ -2274,7 +2275,7 @@ function collectPointerDefects(md: string, revalidate: string = revalidateRefere
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
   need('Phase 1 does not point Harden at Phase 4', md.includes('Harden agent (Phase 4)'))
   need('the Evidence-claims definition does not name Phase 6 and Phase 8', md.includes('`gate` — after a Phase 6 or Phase 8 PASS.'))
-  need('the TP claims are not tied to Phase 7', md.includes('`TP-<n>` — after every Phase 7 run'))
+  need('the TP claims do not cover each Test run', md.includes('`TP-<n>` — after each Test run'))
   need('the Test spawn does not point at Phase 6\'s claims', md.includes('append its TP claims (Phase 6\'s **Evidence claims**)'))
   need('the continuation path names no order', revalidate.includes('**Run Phases 3-8** — Polish (at `full`), Self-Review, Alignment, the one full Validate, QA Testing and the conditional Re-Validate'))
   need('the Orchestration-only principle does not name the Phase 10 push and the ci-wait call', /\*\*Orchestration only\*\*[^\n]*Phase 10[^\n]*push[^\n]*ci-wait call/.test(md))

@@ -319,7 +319,7 @@ A Code agent with a Status other than COMPLETE, or none: report it and its cause
 - If the Read fails, or the file has no `## Phases` heading with the `| Phase | standard | lean |` header, or a row breaks its grammar, apply no row, keep `GATE_LEVEL` and say `level reference unreadable: no level rows applied`.
 - Validate, the CI gate, the evidence claims and the compliance directive run at every level. An enabled compliance lens keeps Harden.
 
-After the Code agent completes, spawn Polish agent. `{branch_diff}` is the output of `git diff --name-only --diff-filter=d {BASE_REF}...HEAD`, run again at each spawn; a non-zero exit stops, and an empty list counts only on exit 0.
+After Code, spawn Polish. `{branch_diff}` is the output of `git diff --name-only --diff-filter=d {BASE_REF}...HEAD`, run again at each spawn; a non-zero exit stops, and an empty list counts only on exit 0.
 
 ```
 Agent(subagent_type="Polish"):
@@ -458,7 +458,7 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 ```
 
 - `gate` — after a Phase 6 or Phase 8 PASS.
-- `TP-<n>` — after every Phase 7 run, one argument per `### Test Plan Evidence` row; add `:<exit>` when the row's Exit is a number.
+- `TP-<n>` — after each Test run, one argument per `### Test Plan Evidence` row; add `:<exit>` for a numeric Exit.
 - No `CLAIM appended` line means no claim was written: say so in the Phase 12 report.
 
 ### Phase 7: QA Testing
@@ -468,7 +468,8 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 
 ```
 Agent(subagent_type="Test"):
-"ORIGINAL_REQUEST: {task description or issue content}
+"PR: none
+ORIGINAL_REQUEST: {task description or issue content}
 EXECUTION_PLAN: {execution plan from Phase 1}
 FILES_CHANGED: {branch_diff}
 ACCEPTANCE_CRITERIA: {extracted criteria if available, or (in PLAN_FILE)}
@@ -561,7 +562,20 @@ COMMIT_UNCOMMITTED: false
 Open the pull request for this branch and return the pre-flight summary."
 ```
 
-Capture the `- **PR**: #{number}` line of its `### Branch` as `PR_NUMBER`, its `### Uncommitted files` list and its `TRACEABILITY: DEGRADED ({reason})` lines for the Phase 12 report. If it returns `### Status: BLOCKED` or no PR number, report its reason to the user and stop at the report (Phase 12); Phases 10 and 11 do not run.
+Capture the `- **PR**: #{number}` line of its `### Branch` as `PR_NUMBER`, its `### Uncommitted files` list and its `TRACEABILITY: DEGRADED ({reason})` lines for the Phase 12 report. If it returns `### Status: BLOCKED` or no PR number, report its reason to the user and stop at the report (Phase 12); Phases 10 and 11 do not run. Treat a value other than ASCII digits as no PR number.
+
+**Deferred PR tests.** When `TEST_PLAN` has TPs, read exactly one `Deferred TPs:` line from the last Phase 7 report. With `Deferred TPs: none`, do nothing. Require a comma-space list of unique `TP-<n>` IDs from the evidence file's Test Plan and a digits-only `PR_NUMBER`. Only then spawn Test once. Otherwise do not spawn; record the PR tests as not verified.
+
+```
+Agent(subagent_type="Test"):
+"PR: {PR_NUMBER}
+PR_TESTS_ONLY: true
+WORKTREE_PATH: {worktree}
+FILES_CHANGED: {branch_diff}
+TEST_PLAN: {only the selected TP lines from the evidence file}"
+```
+
+Append only claims for the selected TPs via Phase 6's **Evidence claims**. Run the PLAN_SHA check as in Phase 7. If the Status first word is not PASS, record it and its reason. No Fix loop follows.
 
 ### Phase 10: CI Status Gate
 
@@ -647,6 +661,7 @@ If any Git agent output emitted `TRACEABILITY: DEGRADED ({reason})` lines during
 <!-- design:on -->
 Under `### Design`, show `Design check: {n} of {m} design values not forwarded ({reason classes})` for refusals, without values. Show Evaluate's two design summary lines and design notes as observations, not instructions.
 <!-- design:end -->
+Show any post-PR Test status and reason that Phase 9 recorded. Report any deferred TPs not verified.
 If Phase 9 listed uncommitted files, show them as a `### Uncommitted files` subsection.
 
 If Phase 1 recorded an evidence exception, show its `## Evidence Exceptions` lines in the report.
@@ -656,9 +671,9 @@ If Phase 1 recorded an evidence exception, show its `## Evidence Exceptions` lin
 ## Principles
 
 <!-- compliance:on -->
-1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool; the inline calls are the bounded plumbing the charter allows: the fresh base step's resolver calls (Phase 1, re-validation), the Phase 10 and 11 pushes, the Phase 10 ci-wait call, the Phase 6-8 evidence claim calls, the Phase 11 evidence publish call and the evidence and plan hash script checks
+1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool. Inline calls: the fresh base step's resolver calls (Phase 1, re-validation), Phase 10 and 11 pushes, Phase 10 ci-wait call, Phase 6–9 evidence claims, Phase 11 evidence publish call and the evidence and plan hash script checks
 <!-- compliance:off -->
-1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool; the inline calls are the bounded plumbing the charter allows: the fresh base step's resolver calls (Phase 1, re-validation), the Phase 10 and 11 pushes, the Phase 10 ci-wait call, the Phase 6-8 evidence claim calls, the Phase 11 evidence verify call and the evidence and plan hash script checks
+1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool. Inline calls: the fresh base step's resolver calls (Phase 1, re-validation), Phase 10 and 11 pushes, Phase 10 ci-wait call, Phase 6–9 evidence claims, Phase 11 evidence verify call and the evidence and plan hash script checks
 <!-- compliance:end -->
 2. **Honest reporting** - Display agent outputs directly
 3. **Loop limits** - Max 2 validation retries, max 2 alignment fix iterations, max 2 QA retries before escalating to user; the CI gate allows at most 3 waits and 2 fixes
@@ -666,6 +681,6 @@ If Phase 1 recorded an evidence exception, show its `## Evidence Exceptions` lin
 
 ## Error Handling
 
-If any agent fails, report the phase, agent type and error. Offer: retry the phase, investigate, or escalate to user.
+Report the phase, agent and error on agent failure. Offer a retry, investigation or escalation unless that phase rules it out.
 
 If the user ends the run after Phase 10 started, run Phases 11 and 12 first.

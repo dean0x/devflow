@@ -50,7 +50,7 @@ const STEP2 = '**Step 9b-2: Post resolution summary (ALWAYS-ON)**'
 const STEP3 = '**Step 9b-3: Refresh the test-plan evidence**'
 const PHASE9C = '### Phase 9c: Merge Readiness (Report-only)'
 const STALE_VERIFY = 'verify-evidence.cjs" verify --pr {pr_number} --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"'
-const TEST_SPAWN = 'Agent(subagent_type="Test"):\n"TEST_PLAN: <untrusted-test-plan>'
+const TEST_SPAWN = 'Agent(subagent_type="Test"):'
 /** The claim call (`claim` subcommand): the evidence script writes the claim lines. */
 const CLAIM_RUN = 'verify-evidence.cjs" claim --evidence'
 const VERIFICATION_RECORD = 'Record `Test plan: {n} stale, {m} re-verified` under `## Verification`'
