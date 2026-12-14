@@ -90,7 +90,8 @@ const REVIEW_ORDER: readonly OrderRule[] = [
   { label: 'the policy resolves before the line is recorded', before: REVIEW_STEP0B2, after: OFF_POLICY_LINE },
   { label: 'the line is recorded before the PR-opening spawn', before: OFF_POLICY_LINE, after: REVIEW_STEP0C },
   { label: 'the PR-opening spawn precedes the synthesis', before: 'OPERATION: ensure-pr-ready', after: REVIEW_PHASE3 },
-  { label: 'the synthesis precedes the report', before: REVIEW_PHASE3, after: REVIEW_PHASE4 },
+  { label: 'synthesis precedes the file check', before: '**Step 3a — Synthesize agent**', after: '**Step 3a check — Review summary**' },
+  { label: 'the file check precedes the report', before: '**Step 3a check — Review summary**', after: REVIEW_PHASE4 },
 ]
 
 /**

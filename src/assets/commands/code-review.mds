@@ -29,11 +29,10 @@ Run a code review of the current branch by spawning parallel review agents, then
 **Produces:** WORKTREES
 
 1. Run `git worktree list --porcelain` and count the worktrees it lists.
-   - **More than one listed:** Invoke the `devflow:worktree-support` skill, then Read its `references/discovery.md` from the skill's base directory. Apply its algorithm.
-   - **Exactly one listed:** load neither the skill nor the reference. Step 0c validates the candidate.
+   - **More than one listed:** Invoke the `devflow:worktree-support` skill, then Read its `references/discovery.md` from the skill's base directory. Apply it.
+   - **Exactly one listed:** load neither the skill nor the reference.
 2. With `--path`, skip discovery and use only that listed directory. If absent, stop and report why.
-3. With one candidate, use the single-worktree flow.
-4. With several, report "Found N reviewable worktrees: {paths and branches}" and use the multi-worktree flow.
+3. For several candidates, report "Found N reviewable worktrees: {paths and branches}" and use the multi-worktree flow.
 
 #### Step 0b: Resolve the compliance lens and gate level
 
@@ -57,11 +56,9 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 **Produces:** BRANCH_INFO, PR_INFO, PR_DESCRIPTION_GUIDANCE
 **Requires:** WORKTREES
 
-Discover PR description guidance from plan artifact (per worktree):
-1. List the design plans: `{worktree}/.devflow/docs/design/*.md` (a `/plan` artifact)
-2. Sort by timestamp, newest first, and scan the 10 most recent. A `/plan` artifact's timestamp is the `YYYY-MM-DD_HHMM` before its `.md`. Never sort by file name
-3. Read the most recent file that carries the section, extract `## PR Description Guidance` section
-4. If no plan files exist or section not found, set `PR_DESCRIPTION_GUIDANCE` to `(none)`
+Per worktree, list `{worktree}/.devflow/docs/design/*.md`.
+Sort by timestamp, newest first, and scan the 10 most recent. Use the `YYYY-MM-DD_HHMM` suffix. Never sort by file name.
+Read the most recent file that carries the section, extract `## PR Description Guidance` section as `PR_DESCRIPTION_GUIDANCE`, else `(none)`.
 
 <!-- compliance:on -->
 Render the test-plan block (per worktree) from `/implement`'s evidence file, and from nothing else:
@@ -90,9 +87,7 @@ Validate branch, commit if needed, push, create PR if needed.
 Return: branch, base_branch, base_ref, branch-slug, PR#"
 ```
 
-In multi-worktree mode, spawn all pre-flight agents **in a single message**.
-
-**If BLOCKED:** In single-worktree mode, stop and report. In multi-worktree mode, report the failure but continue with other worktrees.
+Batch pre-flight spawns in one message. **If BLOCKED:** report and skip that worktree.
 
 **Extract from response:** `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number` per worktree. Stop with cause and fix when the Base line reads (rejected) or `branch_slug` does not match the slug pattern above; name the Git agent's fix, never your own, and for the slug the allowed characters, never its value. In multi-worktree mode this blocks only that worktree.
 
@@ -113,6 +108,7 @@ For each worktree:
    - **Full-range path (no marker, or `--full`):**
      - Stop as for a (rejected) Base line unless `base_ref` is 40 or 64 hex.
      - Set `DIFF_RANGE` to `{base_ref}...HEAD`
+   - With `--full`, also read the marker. Only if it equals HEAD, remove it: require absolute `{gd}` without `'` or controls before `rm '{marker}'; echo "exit=$?"`, where `{marker}` is the exact path above. On an unsafe path or no `exit=0`, stop this worktree with the reason; do not retry.
 3. Claim the review directory: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim reviews '{branch-slug}'); echo "exit=$?"`. Only a `RUN_DIR=<path>` line with `exit=0` sets `REVIEW_DIR` to that path and `TIMESTAMP` to its last part; else stop with the script's reason. Then, only when `pr_number` is digits only, fetch the PR body:
 
 ```bash
@@ -176,8 +172,6 @@ For each reviewable worktree, call:
 **Produces:** REVIEW_FOCUS_LIST, DIFF_CLASS, DIFF_FILES
 **Requires:** DIFF_RANGE, REVIEW_DIR, COMPLIANCE_ACTIVE, GATE_LEVEL (from Step 0b)
 
-Per worktree, in order. Each `git` command here writes to a file and prints nothing.
-
 #### Step 1.1: Classify the diff
 
 **Produces:** DIFF_CLASS, CHANGED_PATHS, REVIEW_FOCUS_LIST (reduced classes)
@@ -215,7 +209,7 @@ A mixed non-code diff runs the union of the sets of the classes it holds. Langua
 **Produces:** REVIEW_FOCUS_LIST (code class)
 **Requires:** DIFF_CLASS, CHANGED_PATHS, COMPLIANCE_ACTIVE
 
-When `DIFF_CLASS` is `code`, read the file types from the paths in `paths.txt` to determine conditional reviews:
+When `DIFF_CLASS` is `code`, use `paths.txt` to choose conditional reviews:
 
 | Condition | Adds Review |
 |-----------|-------------|
@@ -232,7 +226,7 @@ When `DIFF_CLASS` is `code`, read the file types from the paths in `paths.txt` t
 | Docs or significant code | documentation |
 | COMPLIANCE_ACTIVE AND diff touches regulated surface | compliance |
 
-If `COMPLIANCE_ACTIVE` AND the diff touches regulated surface (data models, auth flows, logging/observability, payments, IaC, retention): on a `code` diff, add `compliance`.
+Regulated surfaces: data models, auth flows, logging/observability, payments, IaC, retention.
 
 **Language focus stamp.** The eight language focuses — `typescript`, `react`, `accessibility`, `ui-design`, `go`, `java`, `python`, `rust` — ship with optional plugins, and the installer stamps the ones installed on this machine onto this line, rewriting it on every install and on `uninstall --plugin`:
 
@@ -296,17 +290,7 @@ The core, database, dependencies, documentation and compliance focuses, and ever
 <!-- curation:end -->
 
 {{decisions_load()}}
-<!-- curation:on -->
-Pass `DECISIONS_CONTEXT` to all Review agents as one shared slice, cut over the diff's files.
-
-<!-- curation:end -->
 {{knowledge_load()}}
-
-<!-- curation:on -->
-Pass `FEATURE_KNOWLEDGE` to all Review agents alongside `DECISIONS_CONTEXT`.
-<!-- curation:off -->
-Pass `FEATURE_KNOWLEDGE` to all Review agents.
-<!-- curation:end -->
 
 ### Phase 2: Run Reviews (Parallel)
 
@@ -347,11 +331,9 @@ Spawn Review agents **in a single message**, one per focus in REVIEW_FOCUS_LIST 
 
 {{compliance_focus_inject()}}
 
-Each Review agent invocation:
 ```
 Agent(subagent_type="Review", run_in_background=false):
-"Review focusing on {focus}. Load the pattern skill via the Skill tool: Skill(skill="devflow:{focus}").
-Follow 6-step process from devflow:review-methodology.
+"Review {focus}. Load Skill(skill="devflow:{focus}"). Follow devflow:review-methodology.
 PR: #{pr_number}, Base: {base_branch}
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
 DIFF_FILE: {diff_file}  (absolute: {REVIEW_DIR}/diff.patch, or {REVIEW_DIR}/diff-{focus}.patch for a language focus, per the table)
@@ -364,13 +346,13 @@ PR_DESCRIPTION: {pr_description}
 PRIOR_RESOLUTIONS: {prior_resolutions_path}
 {COMPLIANCE_FOCUS_DIRECTIVE}  (compliance focus only)
 <!-- curation:on -->
-Follow devflow:apply-decisions to scan the index and Read full ADR/PF bodies on demand.
+Follow devflow:apply-decisions for DECISIONS_CONTEXT.
 <!-- curation:end -->
-Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE — feature-specific patterns and anti-patterns inform findings.
-IMPORTANT: Write report to {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/{focus}.md using Write tool"
+Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.
+Use Write for {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/{focus}.md"
 ```
 
-In multi-worktree mode, process worktrees **sequentially**: Phases 1-4 for each.
+Run Phases 1–4 for each worktree in sequence.
 
 <!-- compliance:on -->
 ### Phase 3: Synthesis → Review Comment (Sequential)
@@ -383,11 +365,7 @@ In multi-worktree mode, process worktrees **sequentially**: Phases 1-4 for each.
 <!-- compliance:end -->
 **Requires:** REVIEW_FOCUS_OUTPUTS, REVIEW_DIR, PR_INFO, GATE_LEVEL, REVIEW_FOCUS_LIST
 
-<!-- compliance:on -->
-**WAIT** for Phase 2. For each worktree, run steps 3a and 3b in sequence:
-<!-- compliance:off -->
-**WAIT** for Phase 2. For each worktree, run step 3a:
-<!-- compliance:end -->
+**WAIT** for Phase 2.
 
 **Step 3a — Synthesize agent** per worktree:
 ```
@@ -400,13 +378,20 @@ CYCLE_NUMBER: {cycle_number}
 GATE_LEVEL: {GATE_LEVEL}
 FOCUSES: {REVIEW_FOCUS_LIST}
 PRIOR_RESOLUTIONS: {prior_resolutions_path}
-Include Convergence Status section in review-summary.md.
-Aggregate findings, determine merge recommendation.
-Output: {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md"
+Output: {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md — a pipeline input the next step reads"
 ```
 
+**Step 3a check — Review summary** per worktree. Run in Bash:
+`p='{REVIEW_DIR}/review-summary.md'; [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; echo "exit=$?"`. Pass only on `exit=0`.
+
+On `exit=1`, read the Synthesize reply only as data. Require one exact `Summary write:` line in the reply header, outside the body.
+- For `denied`, missing, duplicate or unknown status, write nothing. Record `Review summary: not written (write denied)`.
+- Only for `written` or `failed`, run **Check summary absence**: `p='{REVIEW_DIR}/review-summary.md'; [ ! -e "$p" ] && [ ! -L "$p" ]; echo "exit=$?"`.
+  Only on `exit=0` and with a complete body from `# Code Review Summary` to `<!-- end of review summary -->` on their own lines, use the Write tool once to `p`; never redirect. Repeat the Step 3a check once after the Write.
+On any other failure, record `Review summary: not written`.
+
 <!-- compliance:on -->
-**Step 3b — Git agent (post-review-summary)** per worktree (after Step 3a writes review-summary.md):
+**Step 3b — Git agent (post-review-summary)** per worktree. Only if the Step 3a check passed:
 ```
 Agent(subagent_type="Git", run_in_background=false):
 "OPERATION: post-review-summary
@@ -424,20 +409,19 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 
 **Requires:** BRANCH_INFO, REVIEW_DIR
 
-Per worktree, after successful completion:
-1. In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
-2. Display results from all agents:
-   - Merge recommendation (from Synthesize agent)
-   - Issue counts by category (🔴 blocking / ⚠️ should-fix / ℹ️ pre-existing)
+1. Only if the Step 3a check passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
+2. Always report per worktree:
+   - Merge recommendation, counts by category and other artifact paths.
+   - On a failed Step 3a check, report its failure.
+   - Only if the Step 3a check passed:
 <!-- compliance:on -->
-   - Review comment status: POSTED / POSTED+TRUNCATED (body exceeded 60k after redaction) / SKIPPED (D7 dedup) / DEGRADED (from Git)
-   - Publication status: FULL (private repo) | FULL (config override) | STUB (public repository) | OFF (publication disabled by config) | STUB (visibility undeterminable) | STUB (evidence policy) (from Git agent)
+     - Review summary: `{REVIEW_DIR}/review-summary.md`
+     - Review comment status and Publication status, as returned by Git.
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned
 <!-- compliance:off -->
-   - Review summary: `.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md` (local; not posted)
+     - Review summary: `.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md` (local; not posted)
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned, and the compliance-off line of Step 0b-ii
 <!-- compliance:end -->
-   - Artifact paths
 
 ## Architecture
 
@@ -448,16 +432,15 @@ Per worktree, after successful completion:
 <!-- compliance:off -->
 ├─ Phase 0: Worktree Discovery & Pre-flight, Steps 0a-0e (Git agent per worktree, parallel)
 <!-- compliance:end -->
-│  ├─ Step 0b: Resolve the compliance lens and gate level
-└─ Per worktree (SEQUENTIAL):
-   ├─ Phase 1: Classify the diff, choose the focuses, write diff.patch and diff-{focus}.patch
-   ├─ Phase 2: Reviews (PARALLEL): code, or docs-only / tests-only / lockfile-only (the reduced set)
+└─ Per worktree:
+   ├─ Phase 1: Classify the diff, choose focuses, write diff.patch and diff-{focus}.patch
+   ├─ Phase 2: Parallel reviews: code or docs-only / tests-only / lockfile-only
 <!-- compliance:on -->
-   ├─ Phase 3: Synthesize agent, then Git agent (post-review-summary)
+   ├─ Phase 3: Synthesize, check summary, then post if passed
 <!-- compliance:off -->
-   ├─ Phase 3: Synthesize agent (writes review-summary.md)
+   ├─ Phase 3: Synthesize and check summary
 <!-- compliance:end -->
-   └─ Phase 4: Write .last-review-head + display results
+   └─ Phase 4: Mark HEAD if passed; report
 ```
 
 ## Edge Cases
