@@ -293,9 +293,14 @@ describe('D-FOREGROUND-RUN: the Running commands block', () => {
     const without = code.replace('Add no lock, lock timeout, retry loop or wrapper.', '')
     expect(without).not.toBe(code)
     expect(collectElementDefects(without)).toEqual(['missing (h) no lock, lock timeout, retry loop or wrapper'])
-    expect(collectElementDefects(`${code}\n- Run under \`lockf suite.lock <command>\`.`)).toEqual([
-      'the block names a lock command: lockf',
-    ])
+    const lockForms: ReadonlyArray<readonly [line: string, hit: string]> = [
+      ['- Wrap it in `flock /tmp/suite.lock <command>`.', 'flock'],
+      ['- Run under `lockf suite.lock <command>`.', 'lockf'],
+      ['- Take `mkdir /tmp/suite.lock` first.', 'mkdir /tmp/suite.lock'],
+    ]
+    for (const [line, hit] of lockForms) {
+      expect(collectElementDefects(`${code}\n${line}`), line).toEqual([`the block names a lock command: ${hit}`])
+    }
   })
 
   it('known-bad probe: a wait line with a negated, conditioned or appended clause, or a retired overrun line, keeps every marker and is still reported', () => {
