@@ -1220,6 +1220,18 @@ describe('EFFORT cell — shipped effort and inherit', () => {
     expect(line).not.toContain('default (medium)');
   });
 
+  it('marks a saved effort that the model family does not offer', () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol', { efforts: ['low'] })]);
+    const rows = [makeRow({
+      configuredProvider: 'codex', originalProvider: 'codex',
+      configuredModel: 'sol', originalModel: 'sol',
+      configuredEffort: 'high', originalEffort: 'high',
+    })];
+    const state = makeState({ catalog, rows, cursor: 0, activeField: 'effort' });
+
+    expect(dataRow(renderStripped(state), 'code')).toContain('high *');
+  });
+
   it('renders a configured inherit', () => {
     const state = makeState({
       rows: [

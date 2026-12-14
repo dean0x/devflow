@@ -166,6 +166,42 @@ describe('picker axes', () => {
     expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'cursor']);
   });
 
+  it('wraps left from Claude to the last offered provider and its first model', () => {
+    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'cursor']));
+    const rows = [makeRow({ configuredModel: 'sonnet', originalModel: 'sonnet' })];
+    const state = makeState({ picker, rows, cursor: 0, activeField: 'provider' });
+
+    expect(reduce(state, 'left').state.rows[0]).toMatchObject({
+      configuredProvider: 'cursor',
+      configuredModel: 'cursor:auto',
+    });
+  });
+
+  it('wraps right from the last offered provider to Claude Haiku', () => {
+    const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'cursor']));
+    const rows = [makeRow({
+      configuredProvider: 'cursor', originalProvider: 'cursor',
+      configuredModel: 'cursor:composer', originalModel: 'cursor:composer',
+    })];
+    const state = makeState({ picker, rows, cursor: 0, activeField: 'provider' });
+
+    expect(reduce(state, 'right').state.rows[0]).toMatchObject({
+      configuredProvider: undefined,
+      configuredModel: 'haiku',
+    });
+  });
+
+  it('keeps the saved Kimi row when the model picker does not offer Kimi', () => {
+    const row = makeRow({
+      configuredProvider: 'kimi', originalProvider: 'kimi',
+      configuredModel: 'kimi', originalModel: 'kimi',
+    });
+    const picker = buildPickerAxes(PROVIDER_CATALOG, CODEX_ONLY);
+    const state = makeState({ picker, rows: [row], cursor: 0, activeField: 'model' });
+
+    expect(reduce(state, 'right').state.rows[0]).toEqual(row);
+  });
+
   it('keeps the original non-family line as a stop on its own row', () => {
     const row = makeRow({ configuredModel: 'gpt-6.2-astra', originalModel: 'gpt-6.2-astra', configuredProvider: 'codex', originalProvider: 'codex' });
     const state = makeState({ rows: [row], cursor: 0 });
@@ -807,6 +843,12 @@ describe('reduce — a worker row cycles only what a worker accepts', () => {
       seen.push(s.rows[0].configuredModel);
     }
     expect(new Set(seen)).toEqual(new Set(['default', ...CLAUDE_MODEL_ALIASES]));
+  });
+
+  it('tabs from effort to model without a provider stop on a worker row', () => {
+    const state = makeState({ rows: [workerRow()], cursor: 0, activeField: 'effort' });
+
+    expect(reduce(state, 'tab').state.activeField).toBe('model');
   });
 
   it('the effort cycle excludes inherit', () => {
