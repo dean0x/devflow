@@ -850,9 +850,13 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     const slug = 'fix-review-topic';
     const old = '2000-11-08_1400';
     const recent = '2000-11-08_140500';
-    const cutoff = '2000-11-08_141530';
-    const future = '2000-11-08_141531';
-    const now = (): Date => new Date(2000, 10, 8, 14, 5, 30);
+    // A stamp is a local wall-clock name, so a review made at instant A in a zone up to UTC+14
+    // carries a stamp of at most A + 14 h when its fields are read as UTC. A stamp is in the future
+    // when that reading, less 14 h, is later than now (plus ten minutes of skew for a listing).
+    const now = (): Date => new Date(Date.UTC(2000, 10, 8, 14, 5, 30));
+    const edge = '2000-11-09_040530';
+    const cutoff = '2000-11-09_041530';
+    const future = '2000-11-09_041531';
     const summary = 'review-summary.md';
     const resolution = 'resolution-summary.md';
     const open = ['list', 'reviews', 'open'];
@@ -870,9 +874,41 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       if (name !== undefined) fs.writeFileSync(path.join(dir, name), text);
       return dir;
     };
-    const list = (repo: string, args = open): Outcome => {
+    const list = (repo: string, args = open, clock = now): Outcome => {
       const exec: ExecFn = (file, gitArgs, opts) => spawnSync(file, gitArgs, { ...opts, cwd: repo, env: scopedEnv(home) });
-      return planScript.main(['node', PLAN_SCRIPT, ...args], { cwd: repo, now, exec });
+      return planScript.main(['node', PLAN_SCRIPT, ...args], { cwd: repo, now: clock, exec });
+    };
+    /** Claim a review folder with the real writer at `at` and give it a review summary. */
+    const claimAt = (repo: string, at: Date): string => {
+      const exec: ExecFn = (file, gitArgs, opts) => spawnSync(file, gitArgs, { ...opts, cwd: repo, env: scopedEnv(home) });
+      const out = planScript.main(['node', PLAN_SCRIPT, 'claim', 'reviews', slug], { cwd: repo, now: () => at, exec });
+      expect(out.code).toBe(0);
+      const dir = out.line.slice('RUN_DIR='.length);
+      fs.writeFileSync(path.join(dir, summary), 'summary\n');
+      return dir;
+    };
+    /** Run `body` with the process time zone set to `zone`, then put the old zone back. */
+    const inZone = <T>(zone: string, body: () => T): T => {
+      const previous = process.env.TZ;
+      process.env.TZ = zone;
+      try {
+        return body();
+      } finally {
+        if (previous === undefined) delete process.env.TZ;
+        else process.env.TZ = previous;
+      }
+    };
+    /**
+     * A review claimed at 01:40 New York time, before the clocks fall back, and the clock 30
+     * minutes of real time later, when the wall clock reads 01:10.
+     */
+    const fallBack = (repo: string): { readonly dir: string; readonly later: () => Date } => {
+      const dir = claimAt(repo, new Date(Date.UTC(2026, 10, 1, 5, 40)));
+      expect(path.basename(dir)).toBe('2026-11-01_0140');
+      const later = (): Date => new Date(Date.UTC(2026, 10, 1, 6, 10));
+      expect(later().getHours()).toBe(1);
+      expect(later().getMinutes()).toBe(10);
+      return { dir, later };
     };
     const expectList = (out: Outcome, count: number, stamps: number, dir = 'none'): void => {
       expect(out).toEqual({ code: 0, line: `COUNT=${count} STAMPS=${stamps} DIR=${dir}` });
@@ -946,7 +982,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expectClosed(run([...open, '--stamp', recent], repo), 2);
     });
 
-    it('counts a stamp beyond the clock skew only in STAMPS and refuses it as an explicit target', () => {
+    it('counts a stamp beyond the zone allowance and the clock skew only in STAMPS and refuses it as an explicit target', () => {
       const repo = reviewRepo();
       const dir = makeStamp(repo, cutoff, summary);
       makeStamp(repo, future, summary);
@@ -955,6 +991,80 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expect(list(repo, [...open, '--stamp', future])).toEqual({ code: 2, line: '' });
       expect(list(repo, [...open, '--stamp', cutoff])).toEqual({ code: 2, line: '' });
       expect(stderr).toHaveBeenCalledTimes(2);
+    });
+
+    it('accepts an explicit stamp whose earliest instant is now and refuses one a second later', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, edge, summary);
+      makeStamp(repo, '2000-11-09_040531', summary);
+      expectList(list(repo, [...open, '--stamp', edge]), 2, 2, dir);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, [...open, '--stamp', '2000-11-09_040531'])).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    it.each(['9999-12-31_235959', '2000-11-09_050530'])('keeps a stamp %s, past every zone offset and the skew, out of the count and out of an explicit target', far => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, recent, summary);
+      makeStamp(repo, far, summary);
+      expectList(list(repo), 1, 2, dir);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, [...open, '--stamp', far])).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    it.each(['2000-13-01_0000', '2000-11-31_0000', '2000-11-08_2500', '2000-11-08_126000', '2000-00-10_0000'])(
+      'keeps a stamp %s that names no real date out of the count and out of an explicit target', unreal => {
+        const repo = reviewRepo();
+        const dir = makeStamp(repo, old, summary);
+        makeStamp(repo, unreal, summary);
+        expectList(list(repo), 1, 2, dir);
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        expect(list(repo, [...open, '--stamp', unreal])).toEqual({ code: 2, line: '' });
+        expect(stderr).toHaveBeenCalledOnce();
+      },
+    );
+
+    it('fails closed when the clock gives no usable date', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, open, () => new Date(Number.NaN))).toEqual({ code: 4, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    describe('after a clock change', () => {
+      it('counts and selects a review claimed before a fall-back, though the wall clock now reads earlier than its stamp', () => {
+        const repo = reviewRepo();
+        inZone('America/New_York', () => {
+          const { dir, later } = fallBack(repo);
+          expectList(list(repo, open, later), 1, 1, dir);
+        });
+      });
+
+      it('accepts the stamp of a review claimed before a fall-back as an explicit target', () => {
+        const repo = reviewRepo();
+        inZone('America/New_York', () => {
+          const { dir, later } = fallBack(repo);
+          expectList(list(repo, [...open, '--stamp', '2026-11-01_0140'], later), 1, 1, dir);
+        });
+      });
+
+      it('counts a review claimed in a zone far east after the machine moves far west', () => {
+        const repo = reviewRepo();
+        const dir = inZone('Pacific/Auckland', () => {
+          const claimed = claimAt(repo, new Date(Date.UTC(2026, 11, 14, 0, 0)));
+          expect(path.basename(claimed)).toBe('2026-12-14_1300');
+          return claimed;
+        });
+        inZone('America/Los_Angeles', () => {
+          const later = (): Date => new Date(Date.UTC(2026, 11, 14, 0, 5));
+          expect(later().getDate()).toBe(13);
+          expect(later().getHours()).toBe(16);
+          expectList(list(repo, open, later), 1, 1, dir);
+          expectList(list(repo, [...open, '--stamp', '2026-12-14_1300'], later), 1, 1, dir);
+        });
+      });
     });
 
     it.each([

@@ -41,11 +41,15 @@
 //   list   COUNT=<n> STAMPS=<m> DIR=<absolute path|none>
 //                                    counts for the current branch; the path is last
 //
-// `list reviews` counts real stamp folders in STAMPS. COUNT includes only stamps within
-// the clock skew with a readable summary: a non-empty review summary for `open`, or a
+// `list reviews` counts real stamp folders in STAMPS. COUNT includes only stamps that are not
+// in the future and have a readable summary: a non-empty review summary for `open`, or a
 // resolution summary for `resolved`. DIR is the newest counted folder, or `none` if there
 // is no match or the newest open match has a resolution. `open --stamp` selects that
 // complete review, even if resolved, but refuses a future or absent stamp.
+// A stamp is a local wall-clock name, so it is compared with the clock as a UTC instant,
+// never as local time (MAX_ZONE_OFFSET_MS, D-STAMP-UTC-BOUND): a stamp is in the future when
+// its fields, read as UTC and less 14 hours, are later than now (for `COUNT`, later than now
+// plus 10 minutes). A stamp that is not a real date is never counted and never selected.
 // The walk does not follow links or read the git index. It refuses more than 1,000 entries.
 //
 // `claim` refuses a root whose path holds a character that `check` refuses. It walks each
@@ -188,6 +192,22 @@ const LISTING_MAX_BUFFER = 4096;
 const MAX_REVIEW_ENTRIES = 1000;
 const REVIEW_CLOCK_SKEW_MS = 10 * 60 * 1000;
 
+/**
+ * The largest offset from UTC of a real zone, UTC+14 hours.
+ *
+ * D-STAMP-UTC-BOUND: a stamp is the local wall-clock name of a claim, and local time is not
+ * monotonic (a fall-back repeats an hour, a move west or a session in another zone puts the
+ * wall clock hours behind an earlier stamp), so a stamp is never compared with the local
+ * clock. Its fields are read as UTC and this offset is taken off, which gives the earliest
+ * UTC instant the name can denote. A claim at UTC instant A in a zone at or below this offset
+ * has a stamp that reads as at most A + 14 hours, so that earliest instant is at most A, and
+ * A is at most now: a real review is never in the future, whatever the zone or the clock did
+ * since. A stamp is in the future only when that earliest instant is later than now. The
+ * trade-off: a stamp planted up to about 14 hours ahead of now still counts. A far-future
+ * stamp stays out.
+ */
+const MAX_ZONE_OFFSET_MS = 14 * 60 * 60 * 1000;
+
 /** @typedef {Parameters<typeof settings.gitToplevel>[0]} Exec */
 /** @typedef {{ code: number, line: string }} Outcome */
 /** @typedef {'open' | 'resolved'} ReviewMode */
@@ -307,6 +327,29 @@ function stampsOf(date) {
     + '_' + two(date.getHours()) + two(date.getMinutes());
   const stamps = [minute, minute + two(date.getSeconds())];
   return stamps.every(s => STAMP_RE.test(s)) ? stamps : null;
+}
+
+/**
+ * The earliest UTC instant, in milliseconds, that a stamp name can denote (MAX_ZONE_OFFSET_MS,
+ * D-STAMP-UTC-BOUND), or null when its fields are not a real date and time: a month 13, a
+ * minute 60 and a day 31 of a month of 30 days all fail, and are never rolled over.
+ *
+ * @param {string} stamp  a name that matches STAMP_RE
+ * @returns {number | null}
+ */
+function earliestInstantOf(stamp) {
+  const year = Number(stamp.slice(0, 4));
+  const month = Number(stamp.slice(5, 7));
+  const day = Number(stamp.slice(8, 10));
+  const hour = Number(stamp.slice(11, 13));
+  const minute = Number(stamp.slice(13, 15));
+  const second = Number(stamp.slice(15, 17));
+  const reading = new Date(0);
+  reading.setUTCFullYear(year, month - 1, day);
+  reading.setUTCHours(hour, minute, second, 0);
+  const real = reading.getUTCFullYear() === year && reading.getUTCMonth() === month - 1 && reading.getUTCDate() === day
+    && reading.getUTCHours() === hour && reading.getUTCMinutes() === minute && reading.getUTCSeconds() === second;
+  return real ? reading.getTime() - MAX_ZONE_OFFSET_MS : null;
 }
 
 /**
@@ -514,11 +557,11 @@ function reviewSummary(file, byte) {
 /**
  * @param {string} dir
  * @param {ReviewMode} mode
- * @param {string} cutoff
+ * @param {number} cutoffMs  the latest earliest-instant a stamp may have and still count
  * @param {string | undefined} requested
  * @returns {Outcome}
  */
-function listReviewStamps(dir, mode, cutoff, requested) {
+function listReviewStamps(dir, mode, cutoffMs, requested) {
   const entries = readReviewStamps(dir);
   if (entries.kind === 'limit') return fail(EXIT_CODES.REFUSED, 'the reviews folder holds more than ' + MAX_REVIEW_ENTRIES + ' entries');
   if (entries.kind !== 'ok') return fail(EXIT_CODES.INTERNAL_ERROR, 'the reviews folder cannot be read');
@@ -537,7 +580,8 @@ function listReviewStamps(dir, mode, cutoff, requested) {
     if (review === 'other' || resolution === 'other') return fail(EXIT_CODES.REFUSED, 'a summary is not a regular file');
     if (review === 'unreadable' || resolution === 'unreadable') return fail(EXIT_CODES.INTERNAL_ERROR, 'a summary cannot be read');
     const resolved = resolution === 'empty' || resolution === 'nonempty';
-    if (stamp > cutoff || !(mode === 'open' ? review === 'nonempty' : resolved)) continue;
+    const earliest = earliestInstantOf(stamp);
+    if (earliest === null || earliest > cutoffMs || !(mode === 'open' ? review === 'nonempty' : resolved)) continue;
     count++;
     if (stamp === requested) foundRequested = true;
     if (stamp > newest) {
@@ -577,11 +621,13 @@ function listReviews(exec, now, cwd, mode, stamp) {
   const parts = claimParts('reviews', current.replaceAll('/', '-'));
   if (parts === null) return fail(EXIT_CODES.REFUSED, 'the reviews slug breaks its rule');
 
-  const time = now();
-  const instant = stampsOf(time);
-  const cutoff = stampsOf(new Date(time.getTime() + REVIEW_CLOCK_SKEW_MS));
-  if (instant === null || cutoff === null) return fail(EXIT_CODES.INTERNAL_ERROR, 'the clock gave no usable date');
-  if (stamp !== undefined && stamp > instant[1]) return fail(EXIT_CODES.REFUSED, 'the requested review stamp is in the future');
+  const nowMs = now().getTime();
+  if (!Number.isFinite(nowMs)) return fail(EXIT_CODES.INTERNAL_ERROR, 'the clock gave no usable date');
+  if (stamp !== undefined) {
+    const earliest = earliestInstantOf(stamp);
+    if (earliest === null) return fail(EXIT_CODES.REFUSED, 'the requested review stamp is not a real date');
+    if (earliest > nowMs) return fail(EXIT_CODES.REFUSED, 'the requested review stamp is in the future');
+  }
   let dir = root;
   for (const part of parts) {
     dir += '/' + part;
@@ -593,7 +639,7 @@ function listReviews(exec, now, cwd, mode, stamp) {
     if (standing === 'unreadable') return fail(EXIT_CODES.INTERNAL_ERROR, 'a reviews path cannot be checked');
     if (standing !== 'folder') return fail(EXIT_CODES.REFUSED, 'a reviews path is not a real folder');
   }
-  return listReviewStamps(dir, mode, cutoff[1], stamp);
+  return listReviewStamps(dir, mode, nowMs + REVIEW_CLOCK_SKEW_MS, stamp);
 }
 
 /**
