@@ -305,6 +305,28 @@ describe('saveAgentMapping', () => {
     const readResult = await readAgentMapping(nested);
     expect(readResult.ok).toBe(true);
   });
+
+  it.each([
+    ['a mismatched agent pair', 'code', 'opus'],
+    ['a mismatched worker pair', 'memory', 'sonnet'],
+    ['an agreeing external worker pair', 'memory', 'cursor:grok'],
+  ])('refuses %s and keeps the prior mapping bytes', async (_case, agent, model) => {
+    const file = path.join(dir, 'agent-models.json');
+    const prior = Buffer.from('{"agents": {"code": {"model": "haiku"}}, "version": 1}\n');
+    await fs.writeFile(file, prior);
+
+    const result = await saveAgentMapping(dir, { version: 1, agents: { [agent]: { model, provider: 'cursor' } } });
+
+    expect(result).toEqual({ ok: false, error: 'Cannot save a new model and provider mismatch.' });
+    expect(await fs.readFile(file)).toEqual(prior);
+  });
+
+  it('does not create a mapping file for a new mismatched pair', async () => {
+    const result = await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'opus', provider: 'cursor' } } });
+
+    expect(result).toEqual({ ok: false, error: 'Cannot save a new model and provider mismatch.' });
+    await expect(fs.lstat(path.join(dir, 'agent-models.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1935,16 +1957,17 @@ describe('carryAgentOverrides', () => {
     expect(carryAgentOverrides(variant, installed)).toBe('---\nname: Code\nmodel: opus\neffort: low\n---\n\nbody OFF\n');
   });
 
-  it('carries a bare pair only when the running catalog proves it', () => {
+  it('carries a bare pair unless the running catalog proves a mismatch', () => {
     const source = '---\nmodel: sonnet\n---\nSource.\n';
     const installed = '---\nmodel: grok\nprovider: cursor\neffort: low\n---\nInstalled.\n';
+    const carried = installed.replace('Installed.', 'Source.');
     const warnings: string[] = [];
     const catalog = modelCatalog([modelRow('cursor', 'grok')]);
     const options = { catalog, agent: 'code', onWarning: (message: string) => warnings.push(message) };
-    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.15.0' })).toBe(installed.replace('Installed.', 'Source.'));
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.15.0' })).toBe(carried);
     expect(carryAgentOverrides(source, installed.replace('provider: cursor', 'provider: codex'), { ...options, relayVersion: '0.15.0' })).toBe(source);
-    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.16.0' })).toBe(source);
-    expect(warnings).toEqual([expect.stringContaining('mismatch for "code"'), expect.stringContaining('Cannot prove')]);
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.16.0' })).toBe(carried);
+    expect(warnings).toEqual([expect.stringContaining('mismatch for "code"')]);
   });
 
   it('returns the source unchanged when the installed copy already holds the shipped values', () => {

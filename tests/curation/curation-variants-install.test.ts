@@ -14,7 +14,7 @@
  * Nothing touches the real HOME.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -29,7 +29,11 @@ import {
   readRunningVersion,
   type ConvergeCurationVariantsResult,
 } from '../../src/targets/claude-code/curation-install.js';
-import { saveAgentMapping } from '../../src/core/agent-models.js';
+import { reapplyAgentMapping, saveAgentMapping } from '../../src/core/agent-models.js';
+import { modelCacheDir, writeCache } from '../../src/core/cache.js';
+import * as relayIdentity from '../../src/core/relay-identity.js';
+import type { RoutingProviderId } from '../../src/core/routing-providers.js';
+import { modelPayload, modelRow } from '../fixtures/model-catalog.js';
 import {
   agentSourceDirs,
   commandSourceDirs,
@@ -468,11 +472,62 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
   /** An agent file: frontmatter with the given model and effort (null: no effort line), then the variant body. */
   const agentText = (variant: 'ON' | 'OFF', model = 'sonnet', effort: string | null = 'high'): string =>
     `---\nname: Code\nmodel: ${model}\n${effort === null ? '' : `effort: ${effort}\n`}---\n\nbody ${variant}\n`;
+  const routedAgentText = (variant: 'ON' | 'OFF') => agentText(variant, 'grok\nprovider: cursor', 'low');
+  const relayVersion = '0.15.0';
+  const relayProof = { ok: true, value: { version: relayVersion, relayClass: 'capable' } } as const;
+  const catalogTtlMs = 24 * 60 * 60 * 1000;
+  const proxyState = () => path.join(devflowDir, 'proxy.json');
+
+  async function seedCarryCatalog(owner: RoutingProviderId, age = 0) {
+    const payload = JSON.stringify(modelPayload([modelRow(owner, 'grok')]));
+    await writeCache(modelCacheDir(devflowDir), `external-models-v2-${relayVersion}`, payload, catalogTtlMs, Date.now() - age);
+    await write(proxyState(), '{"enabled":true,"port":49123}');
+  }
 
   beforeEach(async () => {
     await write(path.join(pkg, 'dist', 'agents', 'code.md'), agentText('ON'));
     await write(path.join(curationOffDir('agents', pkg), 'code.md'), agentText('OFF'));
   });
+
+  it.each([
+    ['a stale exact catalog', catalogTtlMs + 1, true, true],
+    ['no listener', 0, false, true],
+    ['the proxy off at reapply', catalogTtlMs + 1, true, false],
+  ] as const)('carries the installed pair before reapply with %s', async (_case, age, listener, proxyEnabled) => {
+    await seedCarryCatalog('cursor', age);
+    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(listener ? relayProof : { ok: false, error: 'absent' });
+    await write(installedAgent('code'), routedAgentText('ON'));
+    expect(await saveAgentMapping(devflowDir, { version: 1, agents: {
+      code: { model: 'grok', provider: 'cursor', effort: 'low' },
+    } })).toEqual({ ok: true, value: undefined });
+
+    expect((await converge(false)).agentsRewritten).toEqual(['code.md']);
+    expect(await read(installedAgent('code'))).toBe(routedAgentText('OFF'));
+    expect(warnings).toEqual([]);
+
+    if (!proxyEnabled) await write(proxyState(), '{"enabled":false,"port":49123}');
+    const result = await reapplyAgentMapping({
+      installDir: path.dirname(installedAgent('code')), devflowDir, proxyEnabled,
+      agentSourceDirs: [curationOffDir('agents', pkg)],
+    });
+
+    expect(result.failed).toEqual([]);
+    expect(result.updatedModel).toEqual(proxyEnabled ? [] : ['code']);
+    expect(await read(installedAgent('code'))).toBe(proxyEnabled ? routedAgentText('OFF') : agentText('OFF'));
+  });
+
+  it.each([['cursor', true], ['gemini', false]] as const)(
+    'uses the exact catalog when %s owns the installed bare model', async (owner, keepsPair) => {
+      await seedCarryCatalog(owner);
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(relayProof);
+      await write(installedAgent('code'), routedAgentText('ON'));
+
+      expect((await converge(false)).agentsRewritten).toEqual(['code.md']);
+
+      expect(await read(installedAgent('code'))).toBe(keepsPair ? routedAgentText('OFF') : agentText('OFF'));
+      expect(warnings).toEqual(keepsPair ? [] : [expect.stringContaining('mismatch for "code.md"')]);
+    },
+  );
 
   it.each([true, false])('a no-op converge (curation %s) with an override installed writes no agent file and reports none rewritten', async (curation) => {
     const variant = curation ? 'ON' : 'OFF';

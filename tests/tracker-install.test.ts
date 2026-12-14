@@ -14,7 +14,7 @@
  * HOME safety: every test injects an mkdtemp claudeDir. No test
  * reads or writes the real ~/.claude, and no test shells out to dist/cli.js.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -39,6 +39,9 @@ import { installedReferenceManifest } from '../src/core/mds-variants.js';
 import { compiledComplianceOffSkillRefsDir, compiledSkillRefsDir } from '../src/core/assets.js';
 import { writeManifest, readManifest } from '../src/core/manifest.js';
 import { testBackups } from './helpers.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
+import * as relayIdentity from '../src/core/relay-identity.js';
+import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 
 let tempHome: string;
 let claudeDir: string;
@@ -110,6 +113,30 @@ describe('convergeTrackerArtifacts: the Setup agent file', () => {
     expect(installed).toMatch(/^model: opus\neffort: high$/m);
     expect(installed).toContain('mcp__linear');
   });
+
+  it.each([['cursor', true], ['gemini', false]] as const)(
+    'uses the exact catalog when %s owns the installed Setup model', async (owner, keepsPair) => {
+      const devflowDir = path.join(tempHome, '.devflow');
+      const relayVersion = '0.15.0';
+      const payload = JSON.stringify(modelPayload([modelRow(owner, 'grok')]));
+      await writeCache(modelCacheDir(devflowDir), `external-models-v2-${relayVersion}`, payload, 24 * 60 * 60 * 1000);
+      await fs.writeFile(path.join(devflowDir, 'proxy.json'), '{"enabled":true,"port":49123}');
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue({ ok: true, value: { version: relayVersion, relayClass: 'capable' } });
+      await convergeTrackerArtifacts({ claudeDir, warn });
+      const shipped = await fs.readFile(agentFile(), 'utf8');
+      await fs.writeFile(agentFile(), shipped.replace(/^model: sonnet$/m, 'model: grok\nprovider: cursor'));
+
+      const result = await convergeTrackerArtifacts({ devflowDir, claudeDir, warn, servers: ['linear'] });
+
+      expect(result).toEqual({ converged: true, agent: 'installed', ...NO_LINKS });
+      const installed = await fs.readFile(agentFile(), 'utf8');
+      expect(installed).toContain('mcp__linear');
+      const [frontmatter] = installed.split('\n---\n', 1);
+      expect(frontmatter?.match(/^(model|provider): .+$/gm)).toEqual(keepsPair
+        ? ['model: grok', 'provider: cursor'] : ['model: sonnet']);
+      expect(warnings).toEqual(keepsPair ? [] : [expect.stringContaining('mismatch for "setup"')]);
+    },
+  );
 
   it('replaces a link even when it points to the exact wanted Setup bytes', async () => {
     await convergeTrackerArtifacts({ claudeDir, warn });

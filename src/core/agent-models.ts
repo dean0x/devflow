@@ -947,22 +947,16 @@ export async function loadShippedAgentDefaults(
 
 /**
  * D-AGENT-OVERRIDE-CARRY: the text a prompt converge installs for an agent is the
- * variant `source` wearing the installed copy's `model:` and `effort:`.
+ * variant `source` with the installed copy's `model:`, `provider:`, and `effort:`.
  *
- * These fields are the only frontmatter keys reapplyAgentMapping manages, and
- * `devflow agents` and the proxy put their values there. A converge that installed
- * the bare variant would write every overridden agent back to its shipped model
- * and effort and leave reapplyAgentMapping to restore it: a window with default
- * models, and a no-op converge that rewrites everything. Carrying these fields
- * keeps that window shut, so a copy already holding the right variant and its
- * overrides compares byte-equal and is not touched.
+ * These are the only frontmatter keys reapplyAgentMapping manages. Keep them
+ * across a converge so it does not reset the model before reapply. If the variant
+ * and overrides already match, a converge does not write the file.
  *
- * The carry is an optimisation, never the authority: reapplyAgentMapping reads
- * agent-models.json and decides what the installed frontmatter must say. It
- * agrees with the carry whenever the installed copy was last written by it, and
- * where they disagree the later reapply wins. Both go through
- * rewriteAgentFrontmatter, so the model-name charset guard, the first-block scope
- * and the EOL handling are the ones the reapply uses.
+ * D-MODEL-PROVIDER-PAIR: A mismatch uses the shipped source and emits a warning.
+ * Without current proof, keep the installed values. This does not authorize a
+ * new route. reapplyAgentMapping still decides which saved values to apply.
+ * Both use rewriteAgentFrontmatter to validate and write the fields.
  *
  * `source` is returned unchanged when there is nothing safe to carry: either side
  * has no well-formed frontmatter, the installed copy has no model, its model
@@ -998,9 +992,8 @@ export function carryAgentOverrides(source: string, installed: string, options: 
   if (!model.ok || !effort.ok || !provider.ok || model.value === '') return source;
   const entry = { model: model.value, provider: provider.value };
   const pair = providerOfEntry(options.catalog ?? unknownCatalog, entry, options.relayVersion);
-  if (pair.kind === 'mismatch' || pair.kind === 'unproven') {
-    options.onWarning?.(pair.kind === 'mismatch' ? pairWarning(options.agent ?? 'installed agent', entry)
-      : `Cannot prove the model and provider for ${JSON.stringify(options.agent ?? 'installed agent')}.`);
+  if (pair.kind === 'mismatch') {
+    options.onWarning?.(pairWarning(options.agent ?? 'installed agent', entry));
     return source;
   }
   if (effort.value !== '' && !isEffortLevel(effort.value)) return source;
