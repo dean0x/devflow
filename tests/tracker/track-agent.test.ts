@@ -63,8 +63,9 @@ describe('Git and Track operation ownership', () => {
     expect(synthesize).toContain(prefix);
     expect(implement).toContain(prefix);
     expect(track).toContain(`${prefix} printf '%s\\n' "$d/skills/devflow:git/references"`);
+    const reads = track.split('Use the Read tool with absolute paths under the printed directory.')[1]?.split('\n\n')[0] ?? '';
     for (const ref of ['_contract.md', '_contract_offgithub.md', '_mcp.md', '{provider}/{op}.md']) {
-      expect(track).toContain(`$d/tracker/${ref}`);
+      expect(reads).toContain(`\`tracker/${ref}\``);
     }
   });
 

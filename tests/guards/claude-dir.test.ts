@@ -290,6 +290,7 @@ const CURATE_FILE = agentFile('curate')
 const VALIDATE_FILE = agentFile('validate')
 const TRIAGE_FILE = agentFile('triage')
 const ARCHITECT_FILE = agentFile('architect')
+const TRACK_FILE = agentFile('track')
 
 /** Sanctioned-line counts by file name. A name can be absent, so a lookup yields `undefined` and the caller states the default. */
 type SiteRows = Readonly<Partial<Record<string, number>>>
@@ -309,8 +310,10 @@ export const SITE_ROWS: SiteRows = {
   [VALIDATE_FILE]: 1,
   [TRIAGE_FILE]: 1,
   [ARCHITECT_FILE]: 1,
+  [TRACK_FILE]: 1,
   'dist/curation-off/agents/architect.md': 1,
   'dist/curation-off/agents/triage.md': 1,
+  'dist/compliance-off/agents/track.md': 1,
   'dist/compliance-off/agents/triage.md': 1,
   'dist/compliance-off/commands/code-review.md': 1,
   'dist/compliance-off/commands/implement.md': 1,
