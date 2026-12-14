@@ -87,7 +87,8 @@ import {
   variantOffDir,
 } from '../../core/assets.js';
 import { carryStampedTools } from '../../core/agent-frontmatter.js';
-import { carryAgentOverrides, reapplyAgentMapping } from '../../core/agent-models.js';
+import { carryAgentOverrides, MAX_AGENT_FILE_BYTES, readAgentCarryCatalog, reapplyAgentMapping, type AgentCarryOptions } from '../../core/agent-models.js';
+import { readFileBytes } from '../../core/read-file-bytes.js';
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import {
@@ -328,19 +329,17 @@ async function readRoster(
 }
 
 async function readIfPresent(file: string): Promise<Buffer | 'absent' | 'unreadable'> {
-  try {
-    return await fs.readFile(file);
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unreadable';
-  }
+  /** The carry path parses untrusted `provider:` lines from these files. */
+  const bytes = await readFileBytes(file, MAX_AGENT_FILE_BYTES);
+  return bytes === 'absent' || Buffer.isBuffer(bytes) ? bytes : 'unreadable';
 }
 
 /** First of `candidates` that exists, or undefined. Bounded by the candidate list. */
 async function firstReadable(candidates: readonly string[]): Promise<{ file: string; bytes: Buffer } | undefined> {
   for (const file of candidates) {
-    try {
-      return { file, bytes: await fs.readFile(file) };
-    } catch { /* not here — next directory in preference order */ }
+    const bytes = await readIfPresent(file);
+    if (Buffer.isBuffer(bytes)) return { file, bytes };
+    if (bytes === 'unreadable') return undefined;
   }
   return undefined;
 }
@@ -357,7 +356,7 @@ async function firstReadable(candidates: readonly string[]): Promise<{ file: str
  * rewritten on every run) and a variant switch never loses or changes the list. A copy with
  * no list to carry (installed before the stamp existed) is stamped from the selection instead.
  *
- * D-AGENT-OVERRIDE-CARRY, composition: an installed agent carries the `model:` and `effort:`
+ * D-AGENT-OVERRIDE-CARRY, composition: an installed agent carries the `model:`, `provider:` and `effort:`
  * that `devflow agents` and the proxy put there, and the source carries the shipped ones.
  * Carrying them keeps the override window shut (no write ever leaves an agent on its shipped
  * model while reapplyAgentMapping has yet to restore it) and keeps a no-op converge
@@ -379,11 +378,12 @@ function withInstalledState(
   source: Buffer,
   installed: Buffer,
   focuses: readonly string[],
+  carry: AgentCarryOptions,
 ): Buffer {
   if (kind === 'agents') {
     const sourceText = source.toString('utf-8');
     const installedText = installed.toString('utf-8');
-    const carried = carryStampedTools(carryAgentOverrides(sourceText, installedText), installedText);
+    const carried = carryStampedTools(carryAgentOverrides(sourceText, installedText, carry), installedText);
     return carried === sourceText ? source : Buffer.from(carried, 'utf-8');
   }
   return LANGUAGE_STAMPED_COMMANDS.includes(fileName.replace(/\.md$/, ''))
@@ -416,6 +416,7 @@ async function convergeFile(
     folderRefused: boolean;
     /** Where a link replaced by a rewritten file is recorded. */
     links: LinkReport;
+    carry: () => Promise<AgentCarryOptions>;
   },
 ): Promise<FileOutcome> {
   const { claudeDir, switches, warn, root, focuses, folderRefused, links } = opts;
@@ -442,7 +443,8 @@ async function convergeFile(
     return 'failed';
   }
 
-  const wanted = withInstalledState(kind, fileName, source.bytes, installed, focuses);
+  const carry = kind === 'agents' ? { ...await opts.carry(), agent: fileName, onWarning: warn } : {};
+  const wanted = withInstalledState(kind, fileName, source.bytes, installed, focuses, carry);
 
   // Byte-compared: an installed file already holding the target bytes is not
   // rewritten, so a run that changes nothing writes nothing.
@@ -633,6 +635,7 @@ async function convergeSkills(
 // ── Convergence ────────────────────────────────────────────────────────────
 
 export interface ConvergePromptVariantsOptions {
+  devflowDir?: string;
   /** Claude Code's config directory (e.g. ~/.claude). Must be absolute. */
   claudeDir: string;
   /** The machine's settled switches. */
@@ -705,6 +708,8 @@ export async function convergePromptVariants(opts: ConvergePromptVariantsOptions
   }
   const root = opts.packageRoot ?? getPackageRoot();
   const focuses = installedLanguageFocuses(opts.plugins);
+  let carryCatalog: Promise<AgentCarryOptions> | undefined;
+  const carry = () => carryCatalog ??= opts.devflowDir === undefined ? Promise.resolve({}) : readAgentCarryCatalog(opts.devflowDir);
 
   let failed = false;
   let unknownReason: string | null = null;
@@ -752,7 +757,7 @@ export async function convergePromptVariants(opts: ConvergePromptVariantsOptions
       continue;
     }
     for (const host of roster.hosts) {
-      const outcome = await convergeFile(kind, host, { claudeDir, switches, warn, root, focuses, folderRefused, links });
+      const outcome = await convergeFile(kind, host, { claudeDir, switches, warn, root, focuses, folderRefused, links, carry });
       if (outcome === 'rewritten') rewritten[kind].push(host.file);
       else if (outcome === 'unchanged') unchanged++;
       else if (outcome === 'not-installed') notInstalled++;
@@ -982,7 +987,7 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
   }
 
   const prompts = await attempt('prompt variants', warn, notRun(switches, 'the prompt converge failed'), () =>
-    convergePromptVariants({ claudeDir, switches, plugins, warn, packageRoot }),
+    convergePromptVariants({ devflowDir, claudeDir, switches, plugins, warn, packageRoot }),
   );
   // The retired command files go on every converge, by the same exact-name sweep that init uses: a
   // switch at the same version as the last init has no init between to remove them, and a retired

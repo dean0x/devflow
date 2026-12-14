@@ -13,9 +13,10 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 
 import { stampAgentTools } from '../../core/agent-frontmatter.js';
-import { carryAgentOverrides, MAX_AGENT_FILE_BYTES } from '../../core/agent-models.js';
+import { carryAgentOverrides, MAX_AGENT_FILE_BYTES, readAgentCarryCatalog } from '../../core/agent-models.js';
 import { agentSourceDirs, type AgentSourceDirs } from '../../core/assets.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
+import { readFileBytes } from '../../core/read-file-bytes.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
 import { skipsForUserOwnedType } from './agent-type-owner.js';
@@ -27,6 +28,7 @@ import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLi
 export type TrackerAgentState = 'installed' | 'unchanged';
 
 export interface ConvergeTrackerArtifactsOptions {
+  devflowDir?: string;
   /** Path to the Claude config dir (e.g. ~/.claude). Must be absolute. */
   claudeDir: string;
   warn: (msg: string) => void;
@@ -155,26 +157,24 @@ export async function convergeTrackerArtifacts(
     return finish(false, 'unchanged');
   }
 
-  let wanted: string;
-  try {
-    const stamped = stampAgentTools(
-      await fs.readFile(source, 'utf-8'),
-      trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT),
-    );
-    if (!stamped.ok) {
-      warn(`tracker: the Setup agent source could not take the tracker servers (${stamped.error}) — not installed`);
-      return finish(false, 'unchanged');
-    }
-    wanted = stamped.value.content;
-  } catch (err) {
-    warn(`tracker: cannot read the Setup agent source (${source}) — ${String(err)}`);
+  /** The carry path parses untrusted `provider:` lines from this file. */
+  const bytes = await readFileBytes(source, MAX_AGENT_FILE_BYTES);
+  if (!Buffer.isBuffer(bytes)) {
+    warn(`tracker: cannot read the Setup agent source (${source}) — ${bytes}`);
     return finish(false, 'unchanged');
   }
+  const stamped = stampAgentTools(bytes.toString('utf-8'), trackerServerTools(opts.servers ?? TRACKER_MCP_SERVERS_DEFAULT));
+  if (!stamped.ok) {
+    warn(`tracker: the Setup agent source could not take the tracker servers (${stamped.error}) — not installed`);
+    return finish(false, 'unchanged');
+  }
+  let wanted = stamped.value.content;
 
   // Carry only from a regular installed file, never from the target of a link.
   const installed = readOwnFileSync(target, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
   if (installed.kind === 'ok') {
-    wanted = carryAgentOverrides(wanted, installed.bytes.toString('utf-8'));
+    const carry = opts.devflowDir === undefined ? {} : await readAgentCarryCatalog(opts.devflowDir);
+    wanted = carryAgentOverrides(wanted, installed.bytes.toString('utf-8'), { ...carry, agent: SETUP_AGENT_NAME, onWarning: warn });
     if (installed.bytes.equals(Buffer.from(wanted))) return finish(true, 'unchanged');
   }
 

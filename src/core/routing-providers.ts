@@ -1,3 +1,6 @@
+import { isDormantExternalModel } from './external-models.js';
+import type { ModelChoice } from './model-choices.js';
+
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
  * It mirrors the runtime provider ids, except Anthropic passthrough. Together
@@ -6,12 +9,21 @@
  * The column excludes Together because its fallback requires metered opt-in.
  */
 export const ROUTING_PROVIDERS = {
-  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login', fallback: true },
-  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login', fallback: true },
-  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy', fallback: false },
-  cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false },
-  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null, fallback: false },
+  codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
+  kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
+  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', signIn: 'agy', fallback: false, billing: 'subscription' },
+  cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
+  together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
 } as const;
+
+export const CLAUDE_PROVIDER_LABEL = 'Claude';
+
+/** D-BILLING-MARK: Price is advisory. The relay owns the request gate. */
+export const PAID_MODEL_HINT = 'Set allowPaidModels: true in the Cursor block to use paid models.';
+
+export function isPaidModelName(choices: readonly ModelChoice[], modelLine: string): boolean {
+  return choices.some(choice => choice.modelLine === modelLine && choice.billing === 'paid-only');
+}
 
 export type RoutingProviderId = keyof typeof ROUTING_PROVIDERS;
 
@@ -110,21 +122,20 @@ export function providerSetupLines(enabled: ReadonlySet<RoutingProviderId>, rows
   });
 }
 
-export const CURSOR_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const QUALIFIED_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 type QualifiedModel = { provider: RoutingProviderId; id: string };
 type QualifiedModelError =
   | { kind: 'unqualified' }
   | { kind: 'unknown-provider' }
-  | { kind: 'invalid-id' }
-  | { kind: 'bare-only'; provider: RoutingProviderId; id: string };
+  | { kind: 'invalid-id' };
 
 type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
 /**
- * D-QUALIFIED-MODEL: Split a model name here only. The exact table id must
- * allow a qualifier. The Cursor id grammar keeps the whole name a plain YAML
- * scalar. A bare-only error carries a scalar-safe id for the CLI hint.
+ * D-QUALIFIED-MODEL: Split a model name here only. Accept the exact qualifier
+ * of an admitted provider. The id grammar keeps the name a plain YAML scalar.
+ * This check does not select the model line to write.
  */
 export function parseQualifiedModel(name: string): Result<QualifiedModel, QualifiedModelError> {
   const separator = name.indexOf(':');
@@ -133,25 +144,38 @@ export function parseQualifiedModel(name: string): Result<QualifiedModel, Qualif
   const provider = name.slice(0, separator);
   if (!isRoutingProviderId(provider)) return { ok: false, error: { kind: 'unknown-provider' } };
   const row = ROUTING_PROVIDERS[provider];
-  if (row.activation === 'never') return { ok: false, error: { kind: 'unknown-provider' } };
+  if (row.activation === 'never' || row.qualifier !== name.slice(0, separator + 1)) {
+    return { ok: false, error: { kind: 'unknown-provider' } };
+  }
 
   const id = name.slice(separator + 1);
-  if (!CURSOR_MODEL_ID_RE.test(id)) return { ok: false, error: { kind: 'invalid-id' } };
-  if (row.qualifier === null) return { ok: false, error: { kind: 'bare-only', provider, id } };
+  if (!QUALIFIED_MODEL_ID_RE.test(id)) return { ok: false, error: { kind: 'invalid-id' } };
   return { ok: true, value: { provider, id } };
 }
 
-/**
- * D-MODEL-STRING-PROVIDER: The model string carries the provider. Bare names
- * keep their existing policy. A qualified name counts as paid unless its
- * provider policy and, for Cursor, the known pool prove otherwise.
- */
-export function isPaidModelName(model: string, pool: readonly string[] | null): boolean {
-  const parsed = parseQualifiedModel(model);
-  if (!parsed.ok) return parsed.error.kind !== 'unqualified';
+export interface ModelLineEntry {
+  readonly model?: string;
+  /** Stored input. Only the pair check can admit a provider. */
+  readonly provider?: unknown;
+}
 
-  const { provider, id } = parsed.value;
-  const { paid } = ROUTING_PROVIDERS[provider];
-  if (paid === 'subscription') return false;
-  return paid !== 'pool' || pool?.includes(id) !== true;
+type ModelLinePair = { kind: 'claude' | 'legacy' | 'mismatch' }
+  | { kind: 'agreed' | 'bare'; provider: RoutingProviderId };
+
+/** D-MODEL-PROVIDER-PAIR: A qualifier proves ownership. A bare external pair needs catalog proof. */
+export function checkModelLinePair({ model, provider }: ModelLineEntry): ModelLinePair {
+  const qualified = parseQualifiedModel(model ?? '');
+  if (provider !== undefined &&
+      (typeof provider !== 'string' || !isRoutingProviderId(provider) || ROUTING_PROVIDERS[provider].activation === 'never')) {
+    return { kind: 'mismatch' };
+  }
+  if (qualified.ok) {
+    return provider === undefined || provider === qualified.value.provider
+      ? { kind: 'agreed', provider: qualified.value.provider } : { kind: 'mismatch' };
+  }
+  if (qualified.error.kind !== 'unqualified') return { kind: 'mismatch' };
+  if (model === '' || !isDormantExternalModel(model, false)) {
+    return { kind: provider === undefined ? 'claude' : 'mismatch' };
+  }
+  return provider === undefined ? { kind: 'legacy' } : { kind: 'bare', provider };
 }

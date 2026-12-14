@@ -315,6 +315,7 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/git.js
 - .devflow/scripts/core/ledger-root.js
 - .devflow/scripts/core/mds-variants.js
+- .devflow/scripts/core/model-choices.js
 - .devflow/scripts/core/model-discovery.js
 - .devflow/scripts/core/observations.js
 - .devflow/scripts/core/paths.js

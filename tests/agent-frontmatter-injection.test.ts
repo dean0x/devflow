@@ -178,6 +178,11 @@ describe('AC-S1 — rewriteAgentFrontmatter rejects injection payloads', () => {
   });
 });
 
+it.each(['together', 'claude', 'constructor', 'cursor\nextra: test'])('rejects invalid provider %j', provider => {
+  expect(rewriteAgentFrontmatter(makeAgent('sonnet'), { model: 'grok', provider, effort: null }))
+    .toEqual({ ok: false, error: 'invalid-provider' });
+});
+
 describe('qualified agent model frontmatter', () => {
   it.each(['cursor:composer-2.5', `cursor:A._-${'b'.repeat(124)}`])(
     'writes %s as one plain scalar and changes only the model',
@@ -196,7 +201,6 @@ describe('qualified agent model frontmatter', () => {
 
   it.each([
     'Cursor:x',
-    'codex:sol',
     'kimee:x',
     'together:x',
     'cursor:',

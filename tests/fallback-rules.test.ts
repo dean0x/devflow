@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { describe, expect, it } from 'vitest';
 import { MODEL_NAME_RE } from '../src/core/agent-frontmatter.js';
 import {
@@ -6,7 +7,7 @@ import {
   removeRulesForProvider, RESERVED_SOURCE_RE, validateFallbackPrimary, validateFallbackTargets,
   type DeriveFallbackRulesInput,
 } from '../src/core/fallback-rules.js';
-import type { ExternalModel, ExternalModelCatalog } from '../src/core/model-discovery.js';
+import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 
 const primary = 'claude-sonnet-4-5';
 const alternate = 'claude-opus-4-5';
@@ -16,16 +17,13 @@ const claudeCatalog = {
   aliasToId: new Map([['sonnet', primary], ['opus', alternate]]),
 } as const;
 
-function catalog(...extra: ExternalModel[]): ExternalModelCatalog {
-  const models: readonly ExternalModel[] = [
-    { id: 'gpt-test', provider: 'codex', aliases: ['sol'] },
-    { id: 'kimi-test', provider: 'kimi', aliases: ['k-test'] },
-    { id: 'gemini-test', provider: 'gemini', aliases: [] },
-    { id: 'together-test', provider: 'together', aliases: [] },
-    ...extra,
-  ];
-  const aliasToId = new Map(models.flatMap(({ id, aliases }) => [id, ...aliases].map(name => [name, id] as const)));
-  return { known: true, source: 'cache', models, aliasToId, selectableNames: [...aliasToId.keys()], cursorPool: null };
+function catalog(...extra: unknown[]): ExternalModelCatalog {
+  return modelCatalog([
+    modelRow('codex', 'sol', { resolvedId: 'gpt-test' }),
+    modelRow('codex', 'gpt-test', { family: null, picker: false }),
+    modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }),
+    modelRow('gemini', 'gemini-test'), modelRow('together', 'together-test'), ...extra,
+  ]);
 }
 
 function inputs(changes: Partial<DeriveFallbackRulesInput> = {}): DeriveFallbackRulesInput {
@@ -48,7 +46,20 @@ describe('fallback input', () => {
     expect(parseTriggers('server_error,limit')).toEqual({ ok: true, value: ['limit', 'server_error'] });
   });
 
-  it.each(['', 'sol,', 'sol,k-test,gpt-test,other', 'sol,sol', 'kimi:other', 'sol\nother'])('refuses the target list %j', raw => {
+  it('keeps routed and bare names in the given order', () => {
+    const names = parseFallbackList('kimi:k-test, sol');
+    expect(names).toEqual({ ok: true, value: ['kimi:k-test', 'sol'] });
+    expect(validateFallbackTargets(['kimi:k-test', 'sol'], catalog())).toEqual({
+      ok: true, value: { targets: ['kimi:k-test', 'codex:sol'], warnings: [] },
+    });
+  });
+
+  it('accepts three maximum-length routed names with separators', () => {
+    const names = ['a', 'b', 'c'].map(char => `codex:${char.repeat(128)}`);
+    expect(parseFallbackList(names.join(', '))).toEqual({ ok: true, value: names });
+  });
+
+  it.each(['', 'sol,', 'sol,k-test,gpt-test,other', 'sol,sol', 'kimi:two:parts', 'sol\nother'])('refuses the target list %j', raw => {
     expect(parseFallbackList(raw)).toMatchObject({ ok: false });
   });
 
@@ -56,7 +67,7 @@ describe('fallback input', () => {
     expect(parseTriggers(raw)).toMatchObject({ ok: false });
   });
 
-  it.each(['cursor:composer', 'gemini-test'])('names supported providers when %s cannot be a fallback', name => {
+  it.each(['cursor:composer', 'gemini-test', 'gemini:gemini-test'])('names supported providers when %s cannot be a fallback', name => {
     expect(validateFallbackTargets([name], catalog())).toMatchObject({
       ok: false, error: expect.stringMatching(/cannot use .* as a fallback.*Codex, Kimi/),
     });
@@ -66,9 +77,14 @@ describe('fallback input', () => {
     expect(validateFallbackTargets(['together-test'], catalog())).toMatchObject({ ok: false, error: expect.stringContaining('not available') });
   });
 
-  it('refuses a warm unknown target and canonical duplicates', () => {
-    expect(validateFallbackTargets(['unknown'], catalog())).toMatchObject({ ok: false });
-    expect(validateFallbackTargets(['sol', 'gpt-test'], catalog())).toMatchObject({ ok: false });
+  it.each(['unknown', 'kimi:sol'])('refuses a target without a row for %s', name => {
+    expect(validateFallbackTargets([name], catalog())).toEqual({ ok: false, error: `Fallback model ${name} is not available.` });
+  });
+
+  it.each(['gpt-test', 'codex:gpt-test', 'codex:sol'])('refuses %s if sol already names the same target', name => {
+    expect(validateFallbackTargets(['sol', name], catalog())).toEqual({
+      ok: false, error: 'Use each fallback model only once, also when it has an alias.',
+    });
   });
 
   it('accepts a valid bare target with a cold catalog warning', () => {
@@ -103,6 +119,17 @@ describe('fallback input', () => {
 });
 
 describe('deriveFallbackRules', () => {
+  it.each(['sonnet', 'custom'])('omits named rules for a rejected pair with model %s', model => {
+    const base = inputs({ mapping: { code: { model: 'sonnet', fallback: ['sol'] } }, agentNames: ['code'] });
+    const good = deriveFallbackRules(base);
+    expect(good.agentSources.get('code')).toBe(source);
+    const rejected = { ...base, mapping: { code: { model, provider: 'cursor', fallback: ['sol'] } },
+      existingRedirects: { [source]: rule }, installedAgentSources: new Map([['code', source]]) };
+    const result = deriveFallbackRules(rejected);
+    expect(result.agentSources.size).toBe(0);
+    expect(result.retainedAgentSources.size).toBe(0);
+    expect(countFallbackRuleSlots({ ...rejected, existingRedirects: {} })).toBe(0);
+  });
   const orderedInput = inputs({
     agentNames: ['plain', 'reverse', 'set'], mapping: {
       plain: { model: 'sonnet', fallback: ['gpt-test', 'k-test'] },
@@ -205,8 +232,8 @@ describe('deriveFallbackRules', () => {
   });
 
   it.each([
-    { externalCatalog: catalog({ id: source, provider: 'codex', aliases: [] }) },
-    { externalCatalog: catalog({ id: 'other', provider: 'codex', aliases: [source] }) },
+    { externalCatalog: catalog(modelRow('codex', source, { family: null, picker: false })) },
+    { externalCatalog: catalog(modelRow('codex', source, { resolvedId: 'other' })) },
     { providerAliases: new Set([source]) }, { codexIngressAliases: new Set([source]) }, { routes: new Set([source]) },
   ])('drops a source that collides with an existing route: %j', changes => {
     const result = deriveFallbackRules(inputs(changes));
@@ -214,8 +241,8 @@ describe('deriveFallbackRules', () => {
     expect(result.dropped.get('code')).toMatch(/collides/);
   });
 
-  it('does not treat Cursor pool membership as a route', () => {
-    const externalCatalog = { ...catalog(), cursorPool: [source] };
+  it('does not treat a catalog user alias as a route', () => {
+    const externalCatalog = catalog(modelRow('cursor', 'grok', { aliases: [{ name: source, source: 'config' }] }));
     expect(deriveFallbackRules(inputs({ externalCatalog })).rules).toEqual({ [source]: rule });
   });
 
@@ -229,7 +256,7 @@ describe('deriveFallbackRules', () => {
   it('keeps the first agent when two different bodies have the same name', () => {
     const early = 'fixture-73571';
     const late = 'fixture-149961';
-    const externalCatalog = catalog(...[early, late].map(id => ({ id, provider: 'codex' as const, aliases: [] })));
+    const externalCatalog = catalog(...[early, late].map(id => modelRow('codex', id)));
     const result = deriveFallbackRules(inputs({
       agentNames: ['z', 'a'], externalCatalog, mapping: { z: { model: primary, fallback: [late] }, a: { model: primary, fallback: [early] } },
     }));

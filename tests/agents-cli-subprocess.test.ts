@@ -81,6 +81,26 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       });
     });
 
+    it.each([
+      [['--provider', 'cursor'], 'only with --set'],
+      [['--list', '--set', 'code', '--provider', 'cursor'], 'only with --set'],
+      [['--reset', '--yes', '--set', 'code', '--provider', 'cursor'], 'only with --set'],
+      [['--set', 'code', '--model', 'opus', '--provider', 'other'], 'Unknown provider'],
+      [['--set', 'code', '--model', 'opus', '--provider', 'claude', '--provider=claude'], 'only once'],
+    ])('refuses provider options before dispatch: %j', async (args, reason) => {
+      await writeMapping(home, { code: { model: 'sonnet' } });
+      const before = await fs.readFile(mappingFile(home), 'utf-8');
+      const result = cli(home, 'agents', ...args);
+      expect(result.status).toBe(1);
+      expect(result.stdout + result.stderr).toContain(reason);
+      expect(await fs.readFile(mappingFile(home), 'utf-8')).toBe(before);
+    });
+
+    it('describes model provider selection separately from proxy provider setup', () => {
+      expect(cli(home, 'agents', '--help').stdout).toMatch(/--provider <id>\s+Select the model provider/);
+      expect(cli(home, 'proxy', '--help').stdout).not.toContain('Select the model provider');
+    });
+
     it('--list prints the memory worker row after the agents', () => {
       const result = cli(home, 'agents', '--list');
 
@@ -88,7 +108,7 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       const lines = result.stdout.split('\n');
       const memoryAt = lines.findIndex(l => l.startsWith('memory'));
       expect(memoryAt).toBeGreaterThan(0);
-      expect(lines[memoryAt]).toMatch(/^memory\s+claude-sonnet-5-5\s+default\s+default \(high\)\s+worker$/);
+      expect(lines[memoryAt]).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
       expect(lines.slice(memoryAt + 1).filter(l => l.startsWith('memory'))).toEqual([]);
     });
 

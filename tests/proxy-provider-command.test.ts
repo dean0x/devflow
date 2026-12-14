@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -70,9 +71,7 @@ beforeEach(() => {
   vi.spyOn(proxy, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture/relay.js', npxWarning: false } });
   vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error: 'absent' });
   vi.spyOn(doctor, 'runDoctorJson').mockResolvedValue(availableDoctor({ codex: 'signed_in', kimi: 'signed_in' }));
-  vi.spyOn(models, 'getExternalModelsCached').mockReturnValue({ known: true, source: 'cache', cursorPool: null,
-    models: [{ id: 'kimi-fixture', provider: 'kimi', aliases: [] }, { id: 'gpt-fixture', provider: 'codex', aliases: [] }],
-    selectableNames: ['kimi-fixture', 'gpt-fixture'], aliasToId: new Map([['kimi-fixture', 'kimi-fixture'], ['gpt-fixture', 'gpt-fixture']]) });
+  vi.spyOn(models, 'getExternalModelsCached').mockReturnValue(modelCatalog([modelRow('kimi', 'kimi-fixture'), modelRow('codex', 'gpt-fixture')]));
   for (const level of ['info', 'success', 'warn', 'error'] as const) vi.spyOn(p.log, level).mockImplementation(() => {});
 });
 
@@ -351,7 +350,7 @@ describe('explicit provider effects', () => {
     pin('cursor:fixture');
     vi.mocked(doctor.runDoctorJson).mockResolvedValue(availableDoctor({ cursor: 'signed_in' }));
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: true,
-      value: { version: '0.15.0', relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
+      value: { version: doctor.PINNED_RELAY_VERSION, relayClass: 'capable', pid: 1, nonce: 'a'.repeat(32) } });
 
     await run('cursor', '--on');
 

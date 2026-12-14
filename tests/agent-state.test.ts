@@ -76,6 +76,10 @@ describe('formatEffortDisplay', () => {
 // ---------------------------------------------------------------------------
 
 describe('classifyAgentState', () => {
+  it.each(['mismatch', 'unproven'] as const)('does not show a %s saved pair as active', kind => {
+    expect(classifyAgentState({ configured: 'opus', proxyEnabled: true, installed: true, inRegistry: true,
+      providerUsable: () => true, pair: { kind } })).toBe('saved-inactive');
+  });
   it('returns "unknown" when not in registry', () => {
     expect(classifyAgentState({ configured: 'sonnet', proxyEnabled: false, installed: true, inRegistry: false })).toBe('unknown');
   });

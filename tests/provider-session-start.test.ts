@@ -70,7 +70,7 @@ afterEach(async () => {
 
 function runningRelay(version: string, hasIdentity = true): identity.RelayProbe {
   return { ok: true, value: {
-    version, relayClass: identity.classifyRelayVersion(version, hasIdentity),
+    version, relayClass: identity.classifyRelayVersion(version, hasIdentity, '0.15.0'),
     ...(hasIdentity ? { pid: 123, nonce: 'a'.repeat(32) } : {}),
   } };
 }

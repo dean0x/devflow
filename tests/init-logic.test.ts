@@ -67,6 +67,7 @@ import type { RunMigrationsResult } from '../src/core/migrations.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { convergeAmbientHooks } from '../src/cli/commands/ambient.js';
 import { sweepLegacySkillFolders } from '../src/targets/claude-code/legacy-sweep.js';
+import * as trackerInstall from '../src/targets/claude-code/tracker-install.js';
 
 vi.mock('@clack/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof p>();
@@ -3299,10 +3300,18 @@ describe('buildTrackerLifecycleIO', () => {
     expect(io.writeManifest).toBe(writeManifest)
     expect(io.rearmInference).toBe(rearmTrackerInference)
     expect(io.applySentinel).toBe(applyTrackerSentinel)
-    // The agent owner is bound through a closure (it takes claudeDir, not
-    // devflowDir), so identity cannot be asserted — its presence and arity can.
-    expect(typeof io.convergeArtifacts).toBe('function')
-    expect(io.convergeArtifacts.length).toBe(3)
+  })
+
+  it('passes the state directory to the Setup agent converge', async () => {
+    const devflowDir = path.resolve('devflow-state');
+    const claudeDir = path.resolve('claude-state');
+    const converge = vi.spyOn(trackerInstall, 'convergeTrackerArtifacts').mockResolvedValue({
+      converged: true, agent: 'installed', replacedLinks: [], refusedFolders: [],
+    });
+
+    await buildTrackerLifecycleIO().convergeArtifacts(claudeDir, [], vi.fn(), devflowDir);
+
+    expect(converge).toHaveBeenCalledWith(expect.objectContaining({ devflowDir }));
   })
 })
 
