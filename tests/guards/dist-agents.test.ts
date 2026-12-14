@@ -33,7 +33,7 @@ import * as path from 'path'
 
 import { agentsDir, compiledAgentsDir } from '../../src/core/assets.js'
 import { getAllAgentNames } from '../../src/core/plugins.js'
-import { resolveAgentSource } from '../helpers.js'
+import { resolveAgentSource, SAFETY_AGENTS, safetyAgentBuilds } from '../helpers.js'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
 
@@ -431,7 +431,7 @@ function collectForbiddenConstructs(
  *
  * D-DESIGN-VARIANTS narrows it in the same way for two more named hosts: `design` and `architect`
  * share their text through `_partials/_design.mds`, so each carries exactly `DESIGN_PARTIAL_IMPORT`.
- * Git imports the safety partial. A host may carry only its own listed import.
+ * Git and Track import the safety partial. A host may carry only its own listed import.
  */
 const LEGALISED_IN_PHASE2: readonly string[] = ['expandVariants(', '(module, op)']
 
@@ -442,13 +442,13 @@ const CODE_PARTIAL_IMPORT = '@import "./_partials/_code.mds" as code'
 const DESIGN_VARIANT_HOSTS: readonly string[] = ['design', 'architect']
 const DESIGN_PARTIAL_IMPORT = '@import "./_partials/_design.mds" as design'
 
-const GIT_SAFETY_IMPORT = '@import "./_partials/_safety.mds" as safety'
+const SAFETY_PARTIAL_IMPORT = '@import "./_partials/_safety.mds" as safety'
 
 /** The only agent hosts that import a partial, each with the one line it may carry. */
 const VARIANT_IMPORTS: ReadonlyArray<readonly [readonly string[], string]> = [
   [CODE_VARIANT_HOSTS, CODE_PARTIAL_IMPORT],
   [DESIGN_VARIANT_HOSTS, DESIGN_PARTIAL_IMPORT],
-  [['git'], GIT_SAFETY_IMPORT],
+  [SAFETY_AGENTS, SAFETY_PARTIAL_IMPORT],
 ]
 
 /** The content the fence scans: a variant host loses its one permitted import line, no other line. */
@@ -536,12 +536,19 @@ describe('AC-1.2 (Phase-2 scope fence): no extra directives or provider-template
     }
   })
 
-  it('Git carries the safety import exactly once and rejects a second import', () => {
-    const raw = readFileSync(path.join(agentsDir(), 'git.mds'), 'utf-8')
-    expect(raw.split('\n').filter(l => l.startsWith('@import'))).toEqual([GIT_SAFETY_IMPORT])
-    const content = scannedContent('git', `${raw}\n${GIT_SAFETY_IMPORT}\n`)
-    expect(collectForbiddenConstructs([{ name: 'git.mds', content }], FORBIDDEN_CONSTRUCTS))
-      .toEqual(["git.mds: contains '@import'"])
+  it.each(SAFETY_AGENTS)('%s imports the safety partial once and rejects a second import', name => {
+    const file = `${name}.mds`
+    const raw = readFileSync(path.join(agentsDir(), file), 'utf-8')
+    expect(raw.split('\n').filter(l => l.startsWith('@import'))).toEqual([SAFETY_PARTIAL_IMPORT])
+    const content = scannedContent(name, `${raw}\n${SAFETY_PARTIAL_IMPORT}\n`)
+    expect(collectForbiddenConstructs([{ name: file, content }], FORBIDDEN_CONSTRUCTS))
+      .toEqual([`${file}: contains '@import'`])
+  })
+
+  it('leaves no MDS import in any compiled safety agent', () => {
+    const builds = safetyAgentBuilds()
+    expect(new Set(builds.map(build => build.agent))).toEqual(new Set(SAFETY_AGENTS))
+    for (const { label, text } of builds) expect(text, label).not.toMatch(/@import\b/)
   })
 
   it('known-bad probe: the Design import in a Code host, the Code import in a Design host and a second Design import are each reported', () => {
