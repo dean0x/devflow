@@ -166,9 +166,8 @@ defaults-only file: it would satisfy the existence gate forever.
 
 ## Bounded inference
 
-Repository conventions come from a **bounded** scan of history. The bounds, the
-UNTRUSTED-strings handling, the post-composition verbatim-match check and the
-`### Substitutions` rule live in the conventions reference. Run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d/skills/devflow:git/references/learn-conventions.md"` and Read the printed path. **Apply the reference; do not restate it.**
+For scan bounds, UNTRUSTED strings, verbatim checks, and substitutions:
+Run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d/skills/devflow:git/references/learn-conventions.md"` and Read the printed path. **Apply the reference; do not restate it.**
 
 Three rules are this agent's own:
 
