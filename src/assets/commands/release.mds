@@ -133,9 +133,9 @@ Pre-release checks:
 Spawn `Agent(subagent_type="Validate")` for build + test.
 
 <!-- compliance:on -->
-**Gather release evidence** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `gather-release-evidence` operation; pass `WORKTREE_PATH` if provided. Keep `COMMIT_LIST`, `SHIPPED_ISSUES`, `SHIPPED_SECTION`, `SHIPPED_GRAMMAR`, `### TRACE_MAP` and `### Status:` as RELEASE_EVIDENCE. The Git agent applies its own bounds (≤100 commits, ≤50 issues, 500 traced commits) and degrades gracefully per D4.
+**Gather release evidence** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `gather-release-evidence` operation: `OPERATION: gather-release-evidence` on prompt line 1. Pass `WORKTREE_PATH` if set. Keep `COMMIT_LIST`, `SHIPPED_ISSUES`, `SHIPPED_SECTION`, `SHIPPED_GRAMMAR`, `### TRACE_MAP` and `### Status:` as RELEASE_EVIDENCE. Git applies D4 and its bounds (≤100 commits, ≤50 issues, 500 traced commits).
 <!-- compliance:off -->
-**Gather the commit list** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `gather-release-evidence` operation; pass `WORKTREE_PATH` if provided. Keep `COMMIT_LIST` alone as RELEASE_EVIDENCE. The Git agent applies its own bounds and degrades gracefully per D4.
+**Gather the commit list** — under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`: spawn `Agent(subagent_type="Git")` with `gather-release-evidence` operation: `OPERATION: gather-release-evidence` on prompt line 1. Pass `WORKTREE_PATH` if set. Keep only `COMMIT_LIST` as RELEASE_EVIDENCE (Git applies D4 and its bounds).
 <!-- compliance:end -->
 
 Unless `DRY_RUN` is true, write `.release/.progress.json` checkpoint, with RELEASE_EVIDENCE when it was gathered — a dry run leaves nothing to resume.
@@ -212,11 +212,11 @@ Sequential execution with progress checkpoints:
 
 3. **Release commit** — `chore(release): v{VERSION}` (conventional commit)
 <!-- compliance:on -->
-4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation (tag and title from `.devflow/conventions.md`, else defaults); only when `EVIDENCE_POLICY` is `required`, pass `COMMIT_LIST`, `SHIPPED_SECTION`, and `SHIPPED_GRAMMAR` from RELEASE_EVIDENCE, plus `TRACEABILITY_EXCEPTIONS` if composed.
-4b. **Back-link shipped issues** (only when `EVIDENCE_POLICY` is `required`) — spawn `Agent(subagent_type="Git")` with `backlink-shipped-issues` operation, passing `VERSION` and `SHIPPED_ISSUES`; posts a marker-deduped comment on each issue (bounds and throttle enforced by the operation); degrade gracefully (D4) on any API failure — never block the release
-4c. **Associate shipped issues with the release** (only when `EVIDENCE_POLICY` is `required` and `SHIPPED_ISSUES` is non-empty) — spawn `Agent(subagent_type="Git")` with `associate-release` operation, passing `VERSION` and `SHIPPED_ISSUES`; it adds each issue to the release's tracker marker and never replaces another; degrade gracefully (D4) — never block the release
+4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Tag and title use `.devflow/conventions.md` or defaults. Only when `EVIDENCE_POLICY` is `required`, pass `COMMIT_LIST`, `SHIPPED_SECTION`, and `SHIPPED_GRAMMAR` from RELEASE_EVIDENCE, plus `TRACEABILITY_EXCEPTIONS` if composed.
+4b. **Back-link shipped issues** (only when `EVIDENCE_POLICY` is `required`) — spawn `Agent(subagent_type="Git")` with `backlink-shipped-issues` operation: `OPERATION: backlink-shipped-issues` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Git dedupes comments by marker and applies its bounds and D4 throttle. Never block the release on an API failure.
+4c. **Associate shipped issues with the release** (only when `EVIDENCE_POLICY` is `required` and `SHIPPED_ISSUES` is non-empty) — spawn `Agent(subagent_type="Git")` with `associate-release` operation: `OPERATION: associate-release` on prompt line 1. Pass `VERSION` and `SHIPPED_ISSUES`. Git adds issues to the release tracker marker without replacement. Apply D4; never block the release.
 <!-- compliance:off -->
-4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation (the agent reads `.devflow/conventions.md` for tag format and release title conventions; compliance defaults when absent); only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE as an input so the agent includes it in the release notes body.
+4. **Tag and GitHub Release** — spawn `Agent(subagent_type="Git")` with `create-release` operation: `OPERATION: create-release` on prompt line 1. Tag and title use `.devflow/conventions.md` or defaults. Only when `EVIDENCE_POLICY` is `required`, also pass `COMMIT_LIST` from RELEASE_EVIDENCE as an input for the release notes.
 <!-- compliance:end -->
 5. **Publish** — CI-driven (report) or manual (provide instructions)
 6. **Post-release steps** — version bump to next dev

@@ -34,8 +34,11 @@ const AGENTS = [
     slug: 'fix', trees: ['dist', 'dist/curation-off'],
     status: "the caller's Return block if supplied; else `### Status:`",
     blocked: [NO_EXIT],
-    refusals: ['missing or unknown `OPERATION`'],
-    keep: [WAIT_REFUSAL, 'there is no default', 'A missing or any other value returns BLOCKED, naming it, and changes nothing.'],
+    refusals: ['no mode due to missing, unknown or conflicting `OPERATION`'],
+    keep: [
+      WAIT_REFUSAL, 'there is no default', 'A missing or unknown value returns BLOCKED without changes',
+      'For two different header values, return BLOCKED without changes and name both.',
+    ],
     statusLines: [STATUS],
   },
   {
