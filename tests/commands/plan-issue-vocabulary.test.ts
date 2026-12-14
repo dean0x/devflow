@@ -121,7 +121,7 @@ const CAPTURED_VALUES = ['ISSUE_CONTENT', 'ACCEPTANCE_CRITERIA'] as const
 
 /** The partial's own lines, which name every value and consume none. */
 const CAPTURE_CONTRACT_PREFIXES = [
-  '**Capture from the Git agent\'s Output block',
+  '**Capture from the Track agent\'s Output block',
   '**Which operation emits which value:**',
   'Note: `ISSUE_CONTENT` stays inside',
 ] as const
@@ -155,11 +155,13 @@ describe('#331 — /plan consumes the issue values it captures', () => {
     expect(collectUnconsumedCaptures(PLAN_MD)).toEqual([])
   })
 
-  it('known-bad probe: a plan that names the values only in the capture contract is reported', () => {
+  it('known-bad probe: the Track capture line does not count as a consumer', () => {
+    const captureLine = "**Capture from the Track agent's Output block, as written:**"
     const deadCapture = PLAN_MD.split('\n')
-      .filter(l => CAPTURE_CONTRACT_PREFIXES.some(p => l.startsWith(p)) || !CAPTURED_VALUES.some(v => l.includes(`\`${v}\``)))
+      .filter(l => l.startsWith(captureLine) || !CAPTURED_VALUES.some(v => l.includes(`\`${v}\``)))
       .join('\n')
     expect(deadCapture, 'the seed must drop the consumers').not.toBe(PLAN_MD)
+    expect(deadCapture, 'the seed must keep the capture line').toContain(captureLine)
     expect(collectUnconsumedCaptures(deadCapture)).toEqual([
       'ISSUE_CONTENT: no Gate 0 consumer',
       'ISSUE_CONTENT: no artifact consumer',
