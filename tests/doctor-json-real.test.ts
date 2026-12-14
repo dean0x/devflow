@@ -7,13 +7,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildPickerAxes, buildRow, renderFrame } from '../src/cli/agents-view/index.js';
 import { runPostSpawnVerification } from '../src/cli/commands/proxy.js';
 import { isCanonicalUtc, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
+import { parseModelsJson } from '../src/core/model-discovery.js';
 import { refreshLocked } from '../src/core/provider-refresh.js';
 import { buildProxyState, readRoutingBase, writeProxyState, writeRoutingConfig, writeRoutingConfigHot } from '../src/core/proxy-state.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import { stripAnsi } from '../src/hud/colors.js';
+import { modelRow } from './fixtures/model-catalog.js';
 import {
   BIN, HOST, VERSION, freeLoopbackPort, installFakeCursor, relayEnvironment, spawnPinnedRelay, stopRelay, waitForPinnedRelay,
 } from './fixtures/pinned-relay.js';
@@ -147,6 +151,30 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       kind: 'models', schemaVersion: 1, subswitchVersion: VERSION,
       cursor: { active: true, allowPaidModels: false, basePool: expect.arrayContaining(['composer-2.5']) },
     });
+  });
+
+  it('marks paid and unclassified Cursor choices, but not composer or grok', async () => {
+    const payload: unknown = JSON.parse(await run('models', '--json', '--schema-version', '4'));
+    assert(payload !== null && typeof payload === 'object' && 'families' in payload && Array.isArray(payload.families));
+    const parsed = parseModelsJson(JSON.stringify({ ...payload, families: [
+      ...payload.families,
+      modelRow('cursor', 'paid-row', { billing: 'paid' }),
+      modelRow('cursor', 'unknown-row', { billing: 'unknown' }),
+      modelRow('cursor', 'missing-row', { billing: undefined }),
+    ] }));
+    assert(parsed.ok);
+    const picker = buildPickerAxes({ known: true, source: 'live', ...parsed.value }, new Set(['cursor']));
+    const labels = ['composer', 'grok', 'paid-row', 'unknown-row', 'missing-row'];
+    expect(picker.models.get('cursor')).toEqual(labels);
+    const rows = labels.map(savedModel => buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel,
+      savedProvider: 'cursor', proxyEnabled: true, installed: true, inRegistry: true }));
+    const frame = renderFrame({ rows, picker, proxyEnabled: true, cursor: 0, activeField: 'effort',
+      viewportOffset: 0, viewportHeight: rows.length, providerHint: [] }, { rows: 24, cols: 100 });
+    const modelCells = frame.map(stripAnsi).flatMap(line => {
+      const match = /\bCode\s+Cursor\s+([\w-]+(?: \(paid\))?)/.exec(line);
+      return match === null ? [] : [match[1]];
+    });
+    expect(modelCells).toEqual(['composer', 'grok', 'paid-row (paid)', 'unknown-row (paid)', 'missing-row (paid)']);
   });
 
   it('reloads Kimi settings and preserves the sign-in error with a fallback (TP-169)', async () => {

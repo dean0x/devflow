@@ -490,7 +490,7 @@ describe('agents TUI saves and provider view', () => {
 
   function runningRelay(version: string, hasIdentity = true): relayIdentity.RelayProbe {
     return { ok: true, value: {
-      version, relayClass: relayIdentity.classifyRelayVersion(version, hasIdentity),
+      version, relayClass: relayIdentity.classifyRelayVersion(version, hasIdentity, '0.15.0'),
       ...(hasIdentity ? relayFields : {}),
     } };
   }

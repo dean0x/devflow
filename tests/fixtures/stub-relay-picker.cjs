@@ -2,7 +2,7 @@ const { createServer } = require('node:http');
 const { readFileSync, realpathSync } = require('node:fs');
 const { resolve } = require('node:path');
 
-const version = '0.15.0';
+const { version } = require('./package.json');
 const argv = process.argv.slice(2);
 const home = resolve(__dirname, '../../../home');
 if (!process.env.HOME || realpathSync(process.env.HOME) !== home) {

@@ -69,7 +69,7 @@ const CACHE_PRUNE_KEEP = 3;
 // A normal catalog has three entries. Do not hold the update lock for an unlimited directory walk.
 const MAX_CACHE_SCAN_ENTRIES = 128;
 
-/** The pinned schema 4 catalog is 11,856 bytes with no user config. */
+/** The pinned schema 4 catalog uses less than 16 KiB with no user config. */
 const STDOUT_CAP = 262_144;
 const MAX_CATALOG_ROWS = 1_024;
 
@@ -445,7 +445,7 @@ function readDiscoveryEntry(cacheDir: string, filename: string): CacheEntry | nu
   return read.kind === 'ok' ? parseDiscoveryFileContent(read.bytes) : null;
 }
 
-function cacheEntries(cacheDir: string, prefix: string): string[] {
+function cacheEntries(cacheDir: string, matchesName: (name: string) => boolean): string[] {
   const dir = fs.opendirSync(cacheDir);
   try {
     const matches: string[] = [];
@@ -453,7 +453,7 @@ function cacheEntries(cacheDir: string, prefix: string): string[] {
       const entry = dir.readSync();
       if (entry === null) return matches;
       if (index === MAX_CACHE_SCAN_ENTRIES) break;
-      if (entry.isFile() && entry.name.startsWith(prefix)) matches.push(entry.name);
+      if (entry.isFile() && matchesName(entry.name)) matches.push(entry.name);
     }
     return [];
   } finally {
@@ -464,7 +464,7 @@ function cacheEntries(cacheDir: string, prefix: string): string[] {
 function newestEntry<T>(cacheDir: string, spec: DiscoverySpec<T>, key?: string): CacheEntry | null {
   if (key !== undefined) return readDiscoveryEntry(cacheDir, `${key}.json`);
   let best: CacheEntry | null = null;
-  for (const filename of cacheEntries(cacheDir, spec.prefix)) {
+  for (const filename of cacheEntries(cacheDir, name => name.startsWith(spec.prefix))) {
     if (!filename.endsWith('.json')) continue;
     const entry = readDiscoveryEntry(cacheDir, filename);
     if (entry !== null && (best === null || entry.timestamp > best.timestamp) && spec.parse(entry.data).ok) best = entry;
@@ -484,9 +484,10 @@ async function pruneOldEntries(cacheDir: string, prefix: string, logPath: string
       await reportCacheFolderError(logPath, folders.error);
       return;
     }
+    const isRetired = (name: string) => prefix === EXTERNAL_SPEC.prefix && name.startsWith('external-models-v1-');
     const candidates: { filename: string; timestamp: number }[] = [];
-    for (const filename of cacheEntries(cacheDir, prefix)) {
-      if (filename.includes('.json.tmp.')) {
+    for (const filename of cacheEntries(cacheDir, name => name.startsWith(prefix) || isRetired(name))) {
+      if (filename.includes('.json.tmp.') || (isRetired(filename) && filename.endsWith('.json'))) {
         await fsAsync.unlink(path.join(cacheDir, filename)).catch(() => undefined);
       } else if (filename.endsWith('.json')) {
         const entry = readDiscoveryEntry(cacheDir, filename);

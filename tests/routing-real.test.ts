@@ -143,7 +143,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(opus).toEqual({ status: 200, body: 'fake Claude reply' });
     expect(await cursorModels()).toEqual(['grok-4.7-high']);
 
-    // Subswitch 0.15.0 requires a version or CLI ID for Cursor Opus, even with paid models on.
+    // The pinned relay requires a version or CLI ID for Cursor Opus, even with paid models on.
     const refused = await request('cursor:opus');
     expect(refused.status, refused.body).toBe(400);
     expect(refused.body).toContain('select a specific version or CLI ID');

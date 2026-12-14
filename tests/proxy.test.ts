@@ -49,7 +49,7 @@ import * as identity from '../src/core/relay-identity.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
-import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
+import { DOCTOR_MARKER_NAME, PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { writeProviderState } from '../src/core/provider-state-file.js';
 import * as upgrade from '../src/core/relay-upgrade.js';
@@ -188,7 +188,7 @@ describe('proxy status fallback rules', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
     for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(p.log, level).mockImplementation(() => {});
     vi.mocked(cpSpawn).mockClear().mockImplementation(() => { throw new Error('Status must not start a child process'); });
-    payload = { name: 'subswitch', version: '0.15.0', pid: 1, nonce: 'a'.repeat(32) };
+    payload = { name: 'subswitch', version: PINNED_RELAY_VERSION, pid: 1, nonce: 'a'.repeat(32) };
     healthGet.mockReset().mockImplementation(async () => ({ ok: true, value: JSON.stringify(payload) }));
     vi.spyOn(identity, 'verifyRelayIdentity').mockImplementation(port => verify(port, { probeTcp: async () => 'connected', httpGet: healthGet }));
     await fsAsync.mkdir(path.join(home, '.devflow'));
@@ -983,7 +983,7 @@ describe('verifyRelayIdentity', () => {
 
   it.each([
     [null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'],
-    ['0.14.0', 'identity'], ['0.15.0', 'capable'],
+    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'capable'],
   ] as const)(
     'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };
@@ -1015,7 +1015,7 @@ describe('verifyRelayIdentity', () => {
         probeTcp: async () => { vi.advanceTimersByTime(3); return 'connected'; },
         httpGet,
       }, 10);
-      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', pid: health.pid, health, nonce } });
+      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'identity', pid: health.pid, health, nonce } });
       expect(httpGet).toHaveBeenCalledExactlyOnceWith(expect.any(String), 7);
     });
 

@@ -535,12 +535,16 @@ describe('getExternalModelsCached', () => {
     expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, rows: [{ modelLine: 'sol' }, { modelLine: 'terra' }] });
   });
 
-  it('ignores a v1 cache entry and leaves it intact after a live v2 write', async () => {
-    const key = 'external-models-v1-0.15.0';
-    const file = path.join(cacheDir, `${key}.json`);
-    await writeCache(cacheDir, key, VALID_PAYLOAD, CACHE_TTL_MS);
-    const original = await fsAsync.readFile(file);
+  it('ignores v1 entries and prunes only retired cache files after a live v2 write', async () => {
+    const keep = ['external-models-v2-0.14.0.json', 'unrelated.json', 'external-models-v1-linked.json'];
+    const unrelated = path.join(cacheDir, 'unrelated.json');
+    await writeCache(cacheDir, 'external-models-v1-0.15.0', VALID_PAYLOAD, CACHE_TTL_MS);
+    await fsAsync.writeFile(path.join(cacheDir, 'external-models-v1-0.14.0.json.tmp.interrupted'), 'partial');
+    await fsAsync.writeFile(unrelated, 'keep');
+    await fsAsync.symlink(unrelated, path.join(cacheDir, 'external-models-v1-linked.json'));
     expect(getExternalModelsCached(cacheDir)).toEqual({ known: false });
+    await writeCache(cacheDir, 'external-models-v2-0.14.0', VALID_PAYLOAD, CACHE_TTL_MS);
+
     const spawnAndCollect = vi.fn(async () => ({ exitCode: 0, stdout: VALID_PAYLOAD, timedOut: false }));
     expect(await discoverExternalModels(cacheDir, logPath, {
       resolveProxyBin: async () => ({ ok: true, value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } }),
@@ -549,8 +553,9 @@ describe('getExternalModelsCached', () => {
     expect(spawnAndCollect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       argv: ['models', '--json', '--schema-version', '4'],
     }));
-    expect(getExternalModelsCached(cacheDir)).toMatchObject({ known: true, source: 'cache' });
-    await expect(fsAsync.readFile(file)).resolves.toEqual(original);
+    expect(getExternalModelsCached(cacheDir, '0.15.0')).toMatchObject({ known: true, source: 'cache' });
+    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([...keep, 'external-models-v2-0.15.0.json'].sort());
+    await expect(fsAsync.readFile(unrelated, 'utf8')).resolves.toBe('keep');
   });
 
   it('returns source:stale-cache for an expired entry', async () => {
@@ -1235,7 +1240,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     if (!result.known) return; // TypeScript narrowing only
     expect(result.source).toBe('live');
 
-    expect(result.subswitchVersion).toBe('0.15.0');
+    expect(result.subswitchVersion).toBe('0.15.1');
     expect([...result.families].map(([provider, names]) => [provider, [...names.keys()]])).toEqual([
       ['codex', ['astra', 'sol', 'terra', 'luna']], ['kimi', ['kimi', 'kimi-highspeed']],
       ['gemini', ['hydrogen', 'neon', 'carbon']], ['cursor', ['composer', 'grok']],
@@ -1245,7 +1250,7 @@ describe('T1: Real-binary — discoverExternalModels with live runtime', () => {
     });
     expect(buildModelChoices(result, 'routable').map(choice => choice.modelLine)).not.toContain('gpt-5.5');
 
-    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.15.0.json`);
+    const cacheFile = path.join(cacheDir, `${CACHE_KEY_PREFIX}0.15.1.json`);
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.statSync(cacheFile).size).toBeLessThanOrEqual(64 * 1024);
     const envelope = parseRawEnvelope(fs.readFileSync(cacheFile, 'utf8'));

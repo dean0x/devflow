@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { stripAnsi } from '../src/core/ansi.js';
+import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { sandboxEnv } from './helpers.js';
 
 const fixture = resolve('tests/fixtures/stub-relay-picker.cjs');
@@ -134,7 +135,9 @@ async function copyInstall(install: string): Promise<void> {
     await symlink(resolve('node_modules', dependency), join(modules, dependency), 'dir');
   }
   await cp(fixture, join(relay, 'picker.cjs'));
-  await writeFile(join(relay, 'package.json'), '{"name":"subswitch","version":"0.15.0",\n"bin":"picker.cjs"}\n');
+  await writeFile(join(relay, 'package.json'), JSON.stringify({
+    name: 'subswitch', version: PINNED_RELAY_VERSION, bin: 'picker.cjs',
+  }, null, 2) + '\n');
   await writeFile(join(install, 'bootstrap.mjs'), bootstrap);
   await writeFile(join(install, 'editor.mjs'), editor);
   if (process.platform === 'darwin') await writeFile(join(install, 'terminal.py'), macTerminal);

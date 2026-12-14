@@ -59,8 +59,8 @@ Devflow adds Cursor as `"cursor": {}` under `providers`. With this empty block, 
 
 ### Known limits
 
-- The relay release this Devflow pins (0.15.0) omits `billing` from schema 4. Devflow marks Cursor `composer` and `grok` as paid even though the plan includes them. If the relay supplies `billing`, Devflow uses it with no code change.
-- On 0.15.0, the relay does not mark Cursor `opus`, `sonnet`, `haiku`, `fable`, `astra`, `carbon`, or `neon` as picker choices. Devflow follows those flags, so the picker does not offer Cursor / Opus. That relay release refuses `cursor:opus`. It needs a specific version and `allowPaidModels: true`.
+- The pinned relay (0.15.1) reports `included` for Cursor `composer` and `grok`. The picker shows no paid mark for these models.
+- On 0.15.1, the relay does not mark Cursor `opus`, `sonnet`, `haiku`, `fable`, `astra`, `carbon`, or `neon` as picker choices. Devflow follows those flags, so the picker does not offer Cursor / Opus. That relay release refuses `cursor:opus`. It needs a specific version and `allowPaidModels: true`.
 
 ### State and checks
 
@@ -121,7 +121,7 @@ For a new external choice, the mapping and agent file hold `model: <modelLine>` 
 | Gemini / Carbon or Neon | `carbon` or `neon` | `gemini` |
 | Cursor copy of Astra, Carbon, or Neon, if selectable | `cursor:astra`, `cursor:carbon`, or `cursor:neon` | `cursor` |
 
-A shared bare name goes to its native provider. The relay gives the Cursor copy a qualified line. The same qualified form lets Cursor use a Claude family without a change to the bare Claude name. See [Known limits](#known-limits) for the choices on 0.15.0.
+A shared bare name goes to its native provider. The relay gives the Cursor copy a qualified line. The same qualified form lets Cursor use a Claude family without a change to the bare Claude name. See [Known limits](#known-limits) for the choices on 0.15.1.
 
 A qualified model line must agree with its provider value. A bare external pair needs a fresh catalog for the current relay version. If a pair disagrees, Devflow uses the shipped default. If the catalog cannot prove it, Devflow leaves the agent file unchanged while the proxy is on. Devflow keeps either saved pair and does not use it for new routes, fallback rules, or route counts.
 

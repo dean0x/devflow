@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { expect, vi } from 'vitest';
 import { verifyRelayIdentity } from '../../src/core/relay-identity.js';
 
-export const VERSION = '0.15.0';
+export const VERSION = '0.15.1';
 export const BIN = join(import.meta.dirname, '../../node_modules/subswitch/dist/cli.js');
 export const HOST = '127.0.0.1';
 

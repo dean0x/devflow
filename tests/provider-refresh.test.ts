@@ -13,7 +13,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DOCTOR_MARKER_NAME, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
+import { DOCTOR_MARKER_NAME, PINNED_RELAY_VERSION, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
 import { cleanupProviderState, refreshLocked, refreshProviderState } from '../src/core/provider-refresh.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState } from '../src/core/provider-state-file.js';
 import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
@@ -32,10 +32,10 @@ let dir: string;
 let marker: string;
 let config: string;
 const deps = {
-  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.15.0' } } as const)),
+  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: PINNED_RELAY_VERSION } } as const)),
   runDoctor: vi.fn<typeof runDoctorJson>(),
   log: vi.fn(async () => {}),
-  verifyIdentity: identity('0.15.0'),
+  verifyIdentity: identity(PINNED_RELAY_VERSION),
 };
 
 async function setEnabled(enabled: boolean, binPath: string | null = fixture) {
@@ -319,8 +319,8 @@ function setOwned(map: Record<string, unknown>) {
 
 it.each([
   ['absent', null, 'signed_in', ['kimi', 'cursor']],
-  ['capable', '0.15.0', 'signed_in', ['kimi', 'cursor']],
-  ['capable with signed-out Cursor', '0.15.0', 'signed_out', ['kimi']],
+  ['capable', PINNED_RELAY_VERSION, 'signed_in', ['kimi', 'cursor']],
+  ['capable with signed-out Cursor', PINNED_RELAY_VERSION, 'signed_out', ['kimi']],
   ['identity only', '0.14.0', 'signed_in', []],
   ['old', '0.13.0', 'signed_in', []],
 ] as const)('commits one hot change for an %s listener', async (_, version, cursor, adds) => {
@@ -512,7 +512,7 @@ it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallbac
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
 });
 
-it.each([[null, '0.15.0'], ['0.15.0', '0.14.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
+it.each([[null, PINNED_RELAY_VERSION], [PINNED_RELAY_VERSION, '0.14.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
   const verifyIdentity = vi.fn<typeof verifyRelayIdentity>(identity(start)).mockImplementationOnce(identity(start)).mockImplementationOnce(identity(end));
   writeFileSync(config, '{"port":60132}');
   deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
@@ -536,11 +536,11 @@ it.each([
   writeFileSync(path, cursorCodeBefore);
   expect((await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'grok', provider: 'cursor', effort: 'high' } } })).ok).toBe(true);
   writeFileSync(config, JSON.stringify({ port, providers: { cursor: {} }, hints: hint }));
-  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }, '0.15.0'));
-  const exact = modelCatalog([modelRow('cursor', 'grok')]);
+  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }, PINNED_RELAY_VERSION));
+  const exact = { ...modelCatalog([modelRow('cursor', 'grok')]), subswitchVersion: PINNED_RELAY_VERSION };
   const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.16.0' };
-  const readCatalog = (_cacheDir: string, version?: string) => version === '0.15.0' ? exact : newer;
-  const verifyIdentity = vi.fn(identity('0.15.0', recheckPid)).mockImplementationOnce(identity('0.15.0'));
+  const readCatalog = (_cacheDir: string, version?: string) => version === PINNED_RELAY_VERSION ? exact : newer;
+  const verifyIdentity = vi.fn(identity(PINNED_RELAY_VERSION, recheckPid)).mockImplementationOnce(identity(PINNED_RELAY_VERSION));
 
   expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
     refreshLocked(handle, { claudeDir }, { ...hotDeps, readCatalog, verifyIdentity }))).toEqual({ ok: true, value: 'ok' });
@@ -756,7 +756,7 @@ function namedHarness(health: (read: number) => unknown = () => ({})) {
   let now = 0;
   const httpGet = vi.fn(async (): Promise<{ ok: true; value: string }> => {
     const body = health(httpGet.mock.calls.length);
-    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: '0.15.0',
+    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: PINNED_RELAY_VERSION,
       nonce: '1'.repeat(32), pid: 12, ...(typeof body === 'object' ? body : {}) }) };
   });
   return { ...hotDeps, httpGet, readClaudeCatalog: vi.fn(() => claudeCatalog),
@@ -872,7 +872,7 @@ it('does not add a rule or promote another provider when authority changes durin
   const base = JSON.stringify({ port, providers: { kimi: {} }, hints: hint });
   writeFileSync(config, base);
   const signedIn = report({ kimi: 'signed_in' });
-  const canRoute = vi.fn(identity('0.15.0'));
+  const canRoute = vi.fn(identity(PINNED_RELAY_VERSION));
   const readCatalog = (): ExternalModelCatalog => modelCatalog([modelRow('kimi', 'kimi-model'), modelRow('codex', 'gpt-fixture')]);
   deps.runDoctor.mockImplementationOnce(async () => {
     canRoute.mockImplementation(identity('0.14.0'));
@@ -1203,7 +1203,7 @@ it.each([false, true])('uses the doctor binary version to repair a removed Claud
   const readClaudeCatalog = vi.fn(() => ({ known: false } as const));
   const discoverClaudeCatalog = vi.fn(async () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }));
   await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog, discoverClaudeCatalog });
-  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.15.0');
+  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), PINNED_RELAY_VERSION);
   expect(discoverClaudeCatalog).toHaveBeenCalledTimes(1);
   expect(routingData()).toStrictEqual({ ...base, modelRedirects: userRules });
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');
