@@ -287,10 +287,10 @@ function report(states: Record<string, DoctorSignInState>, version: string | nul
     .map(([id, state]) => ({ id, state, expiresAt: null, renewable: false })) })), 0);
 }
 
-function identity(version: string | null = null) {
+function identity(version: string | null = null, pid = 12) {
   return (port: number) => verifyRelayIdentity(port, {
     probeTcp: async () => version === null ? 'absent' : 'connected',
-    httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version, pid: 12, nonce: '1'.repeat(32) }) }),
+    httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version, pid, nonce: '1'.repeat(32) }) }),
   });
 }
 
@@ -519,6 +519,33 @@ it.each([[null, '0.15.0'], ['0.15.0', '0.14.0']] as const)('rechecks listener cl
   await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity });
   expect(routingData()).toEqual({ port: 60132 });
   expect(verifyIdentity).toHaveBeenCalledTimes(2);
+});
+
+const cursorCodeBefore = '---\nname: Code\nmodel: sonnet\neffort: low\n---\nCode.\n';
+it.each([
+  { listener: 'same', recheckPid: 12, expected: '---\nname: Code\nmodel: grok\nprovider: cursor\neffort: high\n---\nCode.\n' },
+  { listener: 'replaced at the same version', recheckPid: 13, expected: cursorCodeBefore },
+])('uses the exact Cursor catalog only for the same listener ($listener)', async ({ recheckPid, expected }) => {
+  const claudeDir = join(dir, 'alternate-config');
+  const shipped = join(dir, 'shipped');
+  const installed = join(claudeDir, 'agents', 'devflow');
+  const path = join(installed, 'code.md');
+  mkdirSync(shipped);
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(join(shipped, 'code.md'), cursorCodeBefore);
+  writeFileSync(path, cursorCodeBefore);
+  expect((await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'grok', provider: 'cursor', effort: 'high' } } })).ok).toBe(true);
+  writeFileSync(config, JSON.stringify({ port, providers: { cursor: {} }, hints: hint }));
+  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }, '0.15.0'));
+  const exact = modelCatalog([modelRow('cursor', 'grok')]);
+  const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.16.0' };
+  const readCatalog = (_cacheDir: string, version?: string) => version === '0.15.0' ? exact : newer;
+  const verifyIdentity = vi.fn(identity('0.15.0', recheckPid)).mockImplementationOnce(identity('0.15.0'));
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
+    refreshLocked(handle, { claudeDir }, { ...hotDeps, readCatalog, verifyIdentity }))).toEqual({ ok: true, value: 'ok' });
+
+  expect(readFileSync(path)).toEqual(Buffer.from(expected));
 });
 
 it.each(['rename fails', 'live edit', 'unreadable live edit'] as const)('does not use candidate effects when the %s', async scenario => {
