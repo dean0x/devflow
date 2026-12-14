@@ -39,9 +39,9 @@ Executes a single task through the complete development lifecycle. Accepts plan 
 3. **Refinement** — Polish (code clarity; at `full` only) + Harden (9-pillar quality; reports PASS, FIXED or BLOCKED; at `lean`, SKIPPED on a docs-only diff). Harden never reviews a deleted file or the old path of a rename; with an empty list it reports `no files reviewed`, and the final report shows that line. Alignment-fix commits get no self-review: Phase 6 Validate and `/code-review` check them
 4. **Alignment** — Evaluate verifies implementation matches the original request (at `standard` and `lean`, checked once)
 5. **Validation** — One full build, typecheck, lint, and test run over the branch diff, after the code is final. A full run that passes its Bash timeout moves to the background, and Validate waits for it the same way: it makes no tool call, not even a read, until the end notice, then reads the last `EXIT=` line of the file that the move names (not the capture log), which alone sets the result. Only a run with no `EXIT=` line read is BLOCKED. Devflow stops no run, so a run that never ends holds Validate until you stop it (Esc). At `lean` ([gate level](cli-reference.md#gate-level)), and at no other level, Validate then runs the project's `lint-pack` script last, if it has one, to find faults that a linter does not; matches go to Fix, and an allow glob in `.lint-pack.conf` clears a match that you accept. After a failed test run, Validate re-runs each failed test file alone, once, with verbose output. It re-runs at most 20 files, one at a time. A re-run that passes its Bash timeout moves to the background, and Validate waits for it to end, never polls, and reads its result, so no test process stays running unread. After one re-run passes its timeout and is read, the remaining failed files are REAL and are not re-run. A Validate run can therefore wait for a long full run and for at most one long re-run. This wait was checked in an Agent-tool subagent only; `-p` mode was not probed. Only `/implement`'s own validation, the one given the branch base (at `lean`, the re-validation of step 7 gets it too), labels files; in every other run the re-runs give failure detail and every failure is REAL. In that validation, a file is PASSED-ALONE only if its failure was a timeout, a spawn error or a resource error, neither the branch nor the working tree changed it, and it passes alone with no name filter. Every other failure is REAL and goes to Fix. An assertion failure is REAL, also when its message names a timeout, so a child-process timeout that a test reports as an assertion stays REAL ([issue #332](https://github.com/dean0x/devflow/issues/332) tracks the repair). Validate's report lists the PASSED-ALONE files on one `Passed alone:` line; the `/implement` summary and the PR body do not show it. The gate and its `gate:validate` claim pass only when the PASSED-ALONE files explain every failure. When Validate's report has a Status other than PASS or FAIL, or none, a BLOCKED report included, `/implement` reports it and halts; it never reads that as a pass. The re-validation of step 7 follows the same rule
-6. **QA Testing** — Test executes scenario-based acceptance tests and records one claim per TP line
+6. **QA Tests** — Test runs the acceptance tests and records one claim per TP line. Tests that need the PR record `SKIP` with the reason `needs the PR`.
 7. **Re-validation** — Only if QA fixes committed: a changed-only Validate over what they changed. At `lean`, it also gets the branch base, so it labels passed-alone files and runs the lint pack over the branch; its `Lint pack:` line, or `UNVERIFIED` when it prints none, replaces the one from step 5
-8. **Open PR** — The Git agent opens the PR after the quality gates; its body carries the test-plan block and any `## Evidence Exceptions`
+8. **Open PR** — Git opens the PR with the test-plan block and any `## Evidence Exceptions`. If Test deferred any PR tests, `/implement` runs only those tests once. It records the new claims and reports failures. No Fix loop follows.
 9. **CI Gate** — Push, then wait for CI on the pushed head and fix failures
 10. **Evidence** — Push, then refresh the PR's test-plan block and evidence comment
 
@@ -98,7 +98,7 @@ Each Review agent produces findings with:
 - **Location**: Exact file:line reference
 - **Fix**: Specific code solution
 
-Supports multi-worktree auto-discovery — one command reviews all active branches. After each review cycle, a consolidated summary comment is posted to the PR (marker-deduped — skipped if a comment for the current cycle is already present).
+One command can review several worktrees. `/code-review` checks that `review-summary.md` is a non-empty regular file, not a symbolic link. Only if the check passes does it print the summary path, mark the head as reviewed, or post the summary. The [publication rules](#pr-comment-publication) also apply to each comment. If a comment already exists for the same cycle and timestamp, `/code-review` does not post it again.
 
 ```
 /code-review                 # Review current branch (or all worktrees)
@@ -111,7 +111,11 @@ This section applies only with compliance on: with compliance off, no step posts
 
 ## /resolve
 
-Processes all issues from `/code-review` reports through a validation/fix split:
+`/resolve` looks for review reports on the current branch of each worktree. It uses the newest complete review unless it already has a resolution summary. If no timestamped review folders exist, it can use flat review files. If the list succeeds but gives no report to resolve, it checks for an unresolved `/bug-analysis` report. If the list fails, it reports the reason and stops for that worktree.
+
+Use `--review` to select a specific complete review, even if it has a resolution summary. With several worktrees, also specify `--path`.
+
+The command separates triage from fixes:
 
 1. **Triage** — A single Triage agent (opus) applies the blast-radius disposition matrix to every issue: FIX_NOW / FALSE_POSITIVE / BY_DESIGN / FIX_SEPARATE / TECH_DEBT / ESCALATED / DUPLICATE
 2. **Fix** — Parallel Code agents (sonnet) fix only FIX_NOW issues using the Standard, Careful or prose-only protocol

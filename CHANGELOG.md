@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **External model routing** ([#846](https://github.com/dean0x/devflow/issues/846)). Sign in and turn on the proxy. In auto mode, Devflow adds missing provider blocks after a check confirms sign-in. New routes need a fresh sign-in result and a supported relay. A sign-in change leaves installed routes in place. Proxy status shows provision and authorization separately. After an upgrade, Devflow shows the manual restart command if the relay needs it. Devflow clears a failed restart notice after it verifies recovery. See [Devflow Proxy](docs/reference/proxy.md).
 - **Routing relay pin: 0.15.0.** The relay can hand over the port and let open requests finish. It refuses paid-only Cursor models unless you opt in.
 
+### Fixed
+
+- **Review results** ([#842](https://github.com/dean0x/devflow/issues/842)). Devflow counts and finds reports in the current branch's review folders even when Git ignores them. `/code-review` checks the summary before it shows the path, posts a comment or marks the head as reviewed.
+- **Agent handoffs** ([#851](https://github.com/dean0x/devflow/issues/851)). Agents run build and test commands as written, without extra locks or wrappers. A direct Validate caller can specify one test command. Git and Harden read their installed references. Fix reads its operation from the caller's header and keeps that mode on resume. `/implement` runs deferred checks of the PR title, body or labels once after the PR opens. Eight agents use shared completion rules and keep their own result formats.
+
 ---
 
 ## [3.25.0] - 2026-12-11

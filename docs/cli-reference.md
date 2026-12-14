@@ -576,6 +576,8 @@ All 33 flags by kind and Devflow default:
 
 ³ `bash-max-timeout-ms` raises the ceiling on a foreground Bash command's `timeout` (600000 ms upstream; accepted range 600000–7200000). Agents run builds and tests in the foreground under an explicit timeout. A run that passes it is waited for and read, so the flag is optional: raising it, for example with `devflow flags --set bash-max-timeout-ms=900000`, lets a long run end inside one call, and splitting a long run is also optional. Unsetting the flag deletes `BASH_MAX_TIMEOUT_MS`.
 
+A direct Validate caller can put one `TEST_COMMAND: <executable> [literal arguments]` line in its first message header, before any data. Validate runs it as written in place of the usual test command. Do not use shell operators or wrappers. For long runs, see `bash-max-timeout-ms` above.
+
 ⁴ `auto-compact-window` is opt-in: devflow writes `CLAUDE_CODE_AUTO_COMPACT_WINDOW` only when you set it (accepted range 100000–1000000), `devflow init` never does, and unsetting the flag deletes the key. It is not recommended yet: a smaller window compacts sooner, and the resume directive that follows a compaction has not been checked against a forced mid-`/implement` compaction. devflow does not write or manage the percent-based auto-compact override.
 
 ⁵ `subagent-cache-5m` writes `"5m"`, so subagents write 5-minute prompt-cache entries while the main session keeps the 1-hour TTL of `prompt-caching-1h`. Disabling or uninstalling deletes the key only when it holds `"5m"`. When the key already holds another value (say `"1h"`), `devflow init` and the flags TUI record the flag off and keep your value; `init --reset` writes `"5m"`.
