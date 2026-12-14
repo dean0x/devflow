@@ -116,8 +116,8 @@ Write the `## Test Plan` section: when `COMMAND_INPUT` is a plan document with a
 **Test-plan line (TP).** Write every test-plan entry as one line in exactly this shape.
 
 - **Shape:** `- [ ] TP-<n> (AC-<m>) <scenario> — method:<ci|local|manual>`, optionally followed by ` [files: <glob>[, <glob>…]]` and, on a `local` line only, ` [expect-exit: <k>]`, each optional (the brackets are literal).
-- **Fields:** `<n>` is 1–200, unique and ascending. Each line cites exactly one `AC-<m>`, with `<m>` in 1–999. `<scenario>` is 1–200 printable characters with no leading or trailing space; it contains no `<`, `>`, backtick, `[`, `]`, `#`, `@` or `/`, and never the text ` — method:`. The line reaches the PR body, so a scenario carries no issue reference, mention, link or markup; a path goes in `files:`. Each `<glob>` matches `[A-Za-z0-9._/*?-]{1,120}`, at most 10 per line. `**` crosses `/`, and `**/` may match no directory at all; `*` and `?` do not cross `/`. `<k>` is 1–125.
-- **Methods:** `ci` — the CI suite covers the scenario; `local` — a command whose exit code the Test agent reads: 0, or the expected exit `<k>` its line names; give `<k>` only to a planned failure the criterion states, with the scenario naming the output that shows it, and never add, change or remove it to settle a FAILED or UNVERIFIED TP; `manual` — agent-driven steps, observed.
+- **Fields:** `<n>`: 1–200, unique and ascending. Cite one `AC-<m>` (1–999). `<scenario>`: 1–200 printable characters, no outer space, `<`, `>`, backtick, `[`, `]`, `#`, `@`, `/` or ` — method:`. It reaches the PR body: no issue, mention, link or markup. Put paths in `files:`. Use at most 10 globs that match `[A-Za-z0-9._/*?-]{1,120}`. `**` crosses `/`; `**/` can match zero directories. `*` and `?` do not cross `/`. `<k>`: 1–125.
+- **Methods:** `ci` — CI suite coverage; `local` — a command with exit 0 or the stated `<k>`; `manual` — steps the agent takes and observes. Use `<k>` only for a failure the criterion plans. Name its expected output. Never add, change or remove `<k>` to settle a FAILED or UNVERIFIED TP. A TP that checks this branch's PR title, body or labels runs after the PR opens. A TP about CI checks is `method:ci`. A TP about a comment that a later step posts belongs to that step.
 - **States (closed):** `VERIFIED-CI | ATTESTED-LOCAL | UNVERIFIED | STALE | FAILED | INDETERMINATE`. Only the first two count as verified. Only the evidence scripts assign a state; never write one by hand. They take the first match in the order `UNVERIFIED → INDETERMINATE → STALE → FAILED → VERIFIED-CI → ATTESTED-LOCAL → UNVERIFIED`.
 
 Check the section:
@@ -292,7 +292,7 @@ A Code agent with a Status other than COMPLETE, or none: report it and its cause
 - If the Read fails, or the file has no `## Phases` heading with the `| Phase | standard | lean |` header, or a row breaks its grammar, apply no row, keep `GATE_LEVEL` and say `level reference unreadable: no level rows applied`.
 - Validate, the CI gate, the evidence claims and the compliance directive run at every level. An enabled compliance lens keeps Harden.
 
-After the Code agent completes, spawn Polish agent. `{branch_diff}` is the output of `git diff --name-only --diff-filter=d {BASE_REF}...HEAD`, run again at each spawn; a non-zero exit stops, and an empty list counts only on exit 0.
+After Code, spawn Polish. `{branch_diff}` is the output of `git diff --name-only --diff-filter=d {BASE_REF}...HEAD`, run again at each spawn; a non-zero exit stops, and an empty list counts only on exit 0.
 
 ```
 Agent(subagent_type="Polish"):
@@ -415,7 +415,7 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 ```
 
 - `gate` — after a Phase 6 or Phase 8 PASS.
-- `TP-<n>` — after every Phase 7 run, one argument per `### Test Plan Evidence` row; add `:<exit>` when the row's Exit is a number.
+- `TP-<n>` — after each Test run, one argument per `### Test Plan Evidence` row; add `:<exit>` for a numeric Exit.
 - No `CLAIM appended` line means no claim was written: say so in the Phase 12 report.
 
 ### Phase 7: QA Testing
@@ -425,7 +425,8 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 
 ```
 Agent(subagent_type="Test"):
-"ORIGINAL_REQUEST: {task description or issue content}
+"PR: none
+ORIGINAL_REQUEST: {task description or issue content}
 EXECUTION_PLAN: {execution plan from Phase 1}
 FILES_CHANGED: {branch_diff}
 ACCEPTANCE_CRITERIA: {extracted criteria if available, or (in PLAN_FILE)}
@@ -501,7 +502,20 @@ COMMIT_UNCOMMITTED: false
 Open the pull request for this branch and return the pre-flight summary."
 ```
 
-Capture the `- **PR**: #{number}` line of its `### Branch` as `PR_NUMBER`, its `### Uncommitted files` list and its `TRACEABILITY: DEGRADED ({reason})` lines for the Phase 12 report. If it returns `### Status: BLOCKED` or no PR number, report its reason to the user and stop at the report (Phase 12); Phases 10 and 11 do not run.
+Capture the `- **PR**: #{number}` line of its `### Branch` as `PR_NUMBER`, its `### Uncommitted files` list and its `TRACEABILITY: DEGRADED ({reason})` lines for the Phase 12 report. If it returns `### Status: BLOCKED` or no PR number, report its reason to the user and stop at the report (Phase 12); Phases 10 and 11 do not run. Treat a value other than ASCII digits as no PR number.
+
+**Deferred PR tests.** When `TEST_PLAN` has TPs, read exactly one `Deferred TPs:` line from the last Phase 7 report. With `Deferred TPs: none`, do nothing. Require a comma-space list of unique `TP-<n>` IDs from the evidence file's Test Plan and a digits-only `PR_NUMBER`. Only then spawn Test once. Otherwise do not spawn; record the PR tests as not verified.
+
+```
+Agent(subagent_type="Test"):
+"PR: {PR_NUMBER}
+PR_TESTS_ONLY: true
+WORKTREE_PATH: {worktree}
+FILES_CHANGED: {branch_diff}
+TEST_PLAN: {only the selected TP lines from the evidence file}"
+```
+
+Append only claims for the selected TPs via Phase 6's **Evidence claims**. Run the PLAN_SHA check as in Phase 7. If the Status first word is not PASS, record it and its reason. No Fix loop follows.
 
 ### Phase 10: CI Status Gate
 
@@ -558,6 +572,7 @@ Show the test plan's evidence from Phase 11: `Test plan: {VERIFIED-CI + ATTESTED
 
 If any Git agent output emitted `TRACEABILITY: DEGRADED ({reason})` lines during the run, or the compliance-off line of Phase 1, the fresh base step, Phase 10's push, Phase 11's push or Phase 11's script output carried one, surface them verbatim in the report under a `### Traceability` subsection.
 
+Show any post-PR Test status and reason that Phase 9 recorded. Report any deferred TPs not verified.
 If Phase 9 listed uncommitted files, show them as a `### Uncommitted files` subsection.
 
 If Phase 1 recorded an evidence exception, show its `## Evidence Exceptions` lines in the report.
@@ -603,13 +618,13 @@ Non-blocking: if the Knowledge agent fails, log the failure and continue.
 
 ## Principles
 
-1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool; the inline calls are the bounded plumbing the charter allows: the fresh base step's resolver calls (Phase 1, re-validation), the Phase 10 and 11 pushes, the Phase 10 ci-wait call, the Phase 6-8 evidence claim calls, the Phase 11 evidence verify call and the evidence and plan hash script checks
+1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool. Inline calls: the fresh base step's resolver calls (Phase 1, re-validation), Phase 10 and 11 pushes, Phase 10 ci-wait call, Phase 6–9 evidence claims, Phase 11 evidence verify call and the evidence and plan hash script checks
 2. **Honest reporting** - Display agent outputs directly
 3. **Loop limits** - Max 2 validation retries, max 2 alignment fix iterations, max 2 QA retries before escalating to user; the CI gate allows at most 3 waits and 2 fixes
 4. **CI awareness** - CI status is checked before merge; test-plan evidence (Phase 11) is recorded under every strategy
 
 ## Error Handling
 
-If any agent fails, report the phase, agent type and error. Offer: retry the phase, investigate, or escalate to user.
+Report the phase, agent and error on agent failure. Offer a retry, investigation or escalation unless that phase rules it out.
 
 If the user ends the run after Phase 10 started, run Phases 11 and 12 first.
