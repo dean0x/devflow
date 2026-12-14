@@ -78,15 +78,14 @@ describe('resolve.md — Phase 1 issue exclusion list', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Group 3: resolve.md — blocked message and user guidance
+// Group 3: resolve.md — pre-flight permits bug-analysis-only branches
 // ---------------------------------------------------------------------------
 
-describe('resolve.md — blocked message guidance', () => {
-  it('pre-flight BLOCKED message suggests /code-review or /bug-analysis', () => {
-    // The blocked message in Step 0b must mention both commands
-    const step0b = extractSection(resolveContent, 'Step 0b:', 'Step 0c:');
-    expect(step0b).toContain('/code-review');
-    expect(step0b).toContain('/bug-analysis');
+describe('resolve.md — review absence does not block pre-flight', () => {
+  it('asks Git to check the branch and cleanliness, without requiring reviews', () => {
+    const step0b = extractSection(resolveContent, '#### Step 0b:', '#### Step 0c:');
+    expect(step0b).toContain('Check feature branch, clean working directory.');
+    expect(step0b).not.toMatch(/reviews exist|if no reviews found/i);
   });
 });
 
