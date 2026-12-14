@@ -3299,10 +3299,10 @@ describe('buildTrackerLifecycleIO', () => {
     expect(io.writeManifest).toBe(writeManifest)
     expect(io.rearmInference).toBe(rearmTrackerInference)
     expect(io.applySentinel).toBe(applyTrackerSentinel)
-    // The agent owner is bound through a closure (it takes claudeDir, not
-    // devflowDir), so identity cannot be asserted — its presence and arity can.
+    // The Setup adapter takes the state directory as its fourth argument.
+    // The catalog there proves who owns a bare model line before install preserves it.
     expect(typeof io.convergeArtifacts).toBe('function')
-    expect(io.convergeArtifacts.length).toBe(3)
+    expect(io.convergeArtifacts.length).toBe(4)
   })
 })
 
