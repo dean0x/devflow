@@ -7,7 +7,7 @@ import { verifyRelayIdentity } from './relay-identity.js';
  * All fallible operations return Result, no process.exit().
  *
  * Mapping file: ~/.devflow/agent-models.json
- *   { version: 1, agents: { [name]: { model?, effort? } } }
+ *   { version: 1, agents: { [name]: { model?, provider?, effort?, fallback?, triggers? } } }
  *   Deviations-only: omit an agent to inherit its shipped default (model AND effort).
  *   Unknown agent names are tolerated and preserved on save (plugin may not be installed).
  *   Invalid effort values are dropped with a warning.
@@ -17,7 +17,7 @@ import { verifyRelayIdentity } from './relay-identity.js';
  *   isDormantExternalModel — the complement of isClaudeModelName) materializes
  *   into frontmatter ONLY when proxyEnabled=true. When the proxy is disabled,
  *   the entry stays saved but the SHIPPED DEFAULT model is applied instead.
- *   Effort is orthogonal — it ALWAYS applies regardless of proxy state.
+ *   Valid rows keep their effort independently of proxy state. A rejected pair supplies neither field.
  *
  * Dependency direction:
  *   core/proxy-state ← core/agent-models ← cli commands
@@ -25,9 +25,11 @@ import { verifyRelayIdentity } from './relay-identity.js';
  */
 
 import { lstatSync, opendirSync, promises as fs } from 'fs';
+import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
-import { getExternalModelsCached, providerOfName, type ExternalModelCatalog } from './model-discovery.js';
+import { getExternalModelsCached, providerOfEntry, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
+import { checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
 import { isProxyEnabled, readProxyState } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
@@ -39,6 +41,7 @@ import { isDormantExternalModel, isClaudeModelName, CLAUDE_MODEL_ALIASES } from 
 import {
   rewriteAgentFrontmatter,
   readFrontmatterModel,
+  readFrontmatterProvider,
   readFrontmatterEffort,
   isValidAgentModelName,
   isValidModelName,
@@ -414,8 +417,9 @@ export async function parseAgentMappingEnvelope(filePath: string): Promise<Parse
 // ---------------------------------------------------------------------------
 
 /** D-FALLBACK-SCHEMA: Version 1 keeps the Claude primary in model. A named source is never stored here. */
-export interface AgentMapping {
+export interface AgentMapping extends ModelLineEntry {
   model?: string;
+  provider?: unknown;
   effort?: StoredEffort;
   fallback?: readonly string[];
   triggers?: readonly FallbackTrigger[];
@@ -440,7 +444,7 @@ export interface AgentMappingFile {
  * Pure function — returns a new record, never mutates the mapping.
  */
 export function agentOnlyMapping(mapping: AgentMappingFile): Record<string, AgentMapping> {
-  const agents: Record<string, AgentMapping> = {};
+  const agents: Record<string, AgentMapping> = Object.create(null);
   for (const [name, entry] of Object.entries(mapping.agents)) {
     if (!isWorkerAgent(name)) agents[name] = entry;
   }
@@ -459,6 +463,19 @@ export function hasAgentMappingEntries(mapping: AgentMappingFile): boolean {
 // ---------------------------------------------------------------------------
 // readAgentMapping
 // ---------------------------------------------------------------------------
+
+/** D-WORKER-AGENTS: Reject the whole worker row for a provider or a qualified input, even a malformed one. */
+function hasWorkerRoute(entry: { model?: unknown; provider?: unknown }): boolean {
+  if (entry.provider !== undefined) return true;
+  if (typeof entry.model !== 'string') return false;
+  const qualified = parseQualifiedModel(entry.model);
+  return qualified.ok || qualified.error.kind !== 'unqualified';
+}
+
+// Keep the original value of untouched rows, including fields the runtime does not use.
+const rawMappingRows = new WeakMap<AgentMapping, { readonly value: unknown }>();
+const unknownCatalog = { known: false } as const;
+export { providerOfEntry };
 
 /** Optional callback for warning events during mapping parse. */
 export interface ReadAgentMappingOptions {
@@ -514,21 +531,33 @@ export async function readAgentMapping(
   }
 
   // ok arm: iterate rawAgents and validate per-entry fields.
-  const agents: Record<string, AgentMapping> = {};
+  const agents: Record<string, AgentMapping> = Object.create(null);
   for (const [name, entry] of Object.entries(envelope.rawAgents)) {
-    if (typeof entry !== 'object' || entry === null) continue;
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      const rejected = {};
+      rawMappingRows.set(rejected, { value: entry });
+      agents[name] = rejected;
+      continue;
+    }
     const raw = entry as Record<string, unknown>;
-    const mapping = parseFallbackFields(raw, name, warn);
-
     // D-WORKER-AGENTS: a worker key is held to the worker value domain on read,
     // by the same function the CLI write boundary uses.
     const worker = isWorkerAgent(name);
+    if (worker && hasWorkerRoute(raw)) {
+      warn(`agent-models: invalid model or provider for worker ${JSON.stringify(name)}. Use the shipped defaults.`);
+      const rejected = {};
+      rawMappingRows.set(rejected, { value: raw });
+      agents[name] = rejected;
+      continue;
+    }
+    const mapping = parseFallbackFields(raw, name, warn);
+    if (Object.hasOwn(raw, 'provider')) mapping.provider = raw.provider;
 
     if (typeof raw.model === 'string') {
       // Match the frontmatter grammar for agents. Keep workers on bare names.
       const validateModelName = worker ? isValidModelName : isValidAgentModelName;
       if (!validateModelName(raw.model)) {
-        warn(`agent-models: invalid-model name for agent "${name}" — dropping entry`);
+        if (mapping.provider === undefined) warn(`agent-models: invalid-model name for agent "${name}" — dropping entry`);
       } else {
         const workerCheck = worker ? validateWorkerValue('model', raw.model) : undefined;
         if (workerCheck !== undefined && !workerCheck.ok) {
@@ -553,6 +582,7 @@ export async function readAgentMapping(
       }
     }
 
+    rawMappingRows.set(mapping, { value: raw });
     agents[name] = mapping;
   }
 
@@ -588,7 +618,8 @@ export function readInstalledFallbackSources(installDir: string, sources: Readon
         if (entry === null) return uncertain ? sources : found;
         if (!entry.name.endsWith('.md')) continue;
         const file = readOwnFileSync(path.join(installDir, entry.name), { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
-        const model = file.kind === 'ok' ? readFrontmatterModel(file.bytes.toString('utf8')) : undefined;
+        const content = file.kind === 'ok' ? file.bytes.toString('utf8') : undefined;
+        const model = content === undefined ? undefined : readFrontmatterModel(content);
         // Protect all slots on an uncertain read. Still collect the other installed uses.
         if (!model?.ok || !isValidAgentModelName(model.value)) {
           if (onFound === undefined) return protect(entry.name);
@@ -597,7 +628,10 @@ export function readInstalledFallbackSources(installDir: string, sources: Readon
         }
         if (sources.has(model.value)) {
           found.add(model.value);
-          onFound?.(entry.name.slice(0, -3), model.value);
+          if (content !== undefined) {
+            const provider = readFrontmatterProvider(content);
+            if (provider.ok && provider.value === undefined) onFound?.(entry.name.slice(0, -3), model.value);
+          }
         }
       }
     } finally {
@@ -664,7 +698,23 @@ export async function saveAgentMapping(
   const lockLost = 'Devflow no longer holds the update lock.';
   try {
     if (Object.keys(mapping.agents).length > MAX_MAPPING_ROWS) return Err('Too many agent mapping rows.');
-    const text = JSON.stringify(mapping, null, 2) + '\n';
+    const rows = Object.entries(mapping.agents);
+    const rejected = rows.filter(([name, entry]) => !rawMappingRows.has(entry) &&
+      (isWorkerAgent(name) ? hasWorkerRoute(entry)
+        : entry.provider !== undefined && checkModelLinePair(entry).kind === 'mismatch'));
+    if (rejected.length !== 0) {
+      const prior = await parseAgentMappingEnvelope(filePath);
+      if (prior.kind !== 'ok' || rejected.some(([name, entry]) => {
+        const raw = Object.hasOwn(prior.rawAgents, name) ? prior.rawAgents[name] : undefined;
+        return raw === null || typeof raw !== 'object' || !('provider' in raw) ||
+          !isDeepStrictEqual('model' in raw ? raw.model : undefined, entry.model) || !isDeepStrictEqual(raw.provider, entry.provider);
+      })) return Err('Cannot save a new model and provider mismatch.');
+    }
+    const agents = Object.fromEntries(rows.map(([name, entry]) => {
+      const saved = rawMappingRows.get(entry);
+      return [name, saved === undefined ? entry : saved.value];
+    }));
+    const text = JSON.stringify({ ...mapping, agents }, null, 2) + '\n';
     if (Buffer.byteLength(text) > MAX_MAPPING_BYTES) return Err('The agent mapping is too large.');
     if (handle === undefined) {
       await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
@@ -686,6 +736,7 @@ export async function saveAgentMapping(
 export interface EffectiveConfig {
   /** The model to write to frontmatter. Undefined when no default is available. */
   model: string | undefined;
+  provider?: RoutingProviderId;
   /** The effort to write (or undefined to remove). */
   effort: EffortLevel | undefined;
 }
@@ -704,8 +755,8 @@ export interface EffectiveConfig {
  *      shipped effort;
  *   3. an absent mapping effort falls back to the shipped effort, which is
  *      undefined when the agent ships none.
- *   Effort is ALWAYS applied regardless of proxy state, a dormant external
- *   model included.
+ *   This rule applies to valid rows, even when the external model is dormant.
+ *   A mismatch or an unproven pair supplies no override.
  *
  * Pure function — no I/O.
  *
@@ -721,26 +772,22 @@ export function resolveEffective(
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>,
   proxyEnabled: boolean,
   namedSource?: string,
+  catalog: ExternalModelCatalog = unknownCatalog,
+  relayVersion?: string | null,
 ): EffectiveConfig {
-  const entry = mapping.agents[agentName];
+  const entry = mapping.agents[agentName] ?? {};
   const shipped = shippedDefaults[agentName];
-
-  let model: string | undefined;
-  if (proxyEnabled && namedSource !== undefined) {
-    model = namedSource;
-  } else if (entry?.model !== undefined) {
-    // Dormant: external model configured but proxy is off → fall back to shipped default.
-    model = isDormantExternalModel(entry.model, proxyEnabled)
-      ? shipped?.model
-      : entry.model;
-  } else {
-    // No mapping entry → use shipped default.
-    model = shipped?.model;
+  const pair = providerOfEntry(catalog, entry, relayVersion);
+  // D-MODEL-PROVIDER-PAIR: A rejected row supplies neither a model nor an effort on revert.
+  if (pair.kind === 'mismatch' || pair.kind === 'unproven') return { model: shipped?.model, effort: shipped?.effort };
+  const effort = entry.effort === EFFORT_INHERIT ? undefined : (entry.effort ?? shipped?.effort);
+  if (proxyEnabled && namedSource !== undefined && pair.kind === 'claude') return { model: namedSource, effort };
+  if (entry.model === 'default' || isDormantExternalModel(entry.model, proxyEnabled)) {
+    return { model: shipped?.model, effort };
   }
-
-  const mapped = entry?.effort;
-  const effort = mapped === EFFORT_INHERIT ? undefined : (mapped ?? shipped?.effort);
-  return { model, effort };
+  // Legacy rows keep their single-line form until the user selects a new pair.
+  const provider = pair.kind === 'agreed' && entry.provider !== undefined ? pair.provider : undefined;
+  return { model: entry.model ?? shipped?.model, effort, ...(provider === undefined ? {} : { provider }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -787,10 +834,15 @@ async function readDirDefaults(dir: string): Promise<Record<string, RawShippedDe
       const agentName = mdEntryName(file);
       if (agentName === null) return null;
       try {
-        const content = await fs.readFile(path.join(dir, file), 'utf-8');
+        /** Bound the read before the parser checks untrusted `provider:` lines. */
+        const bytes = await readFileBytes(path.join(dir, file), MAX_AGENT_FILE_BYTES);
+        if (typeof bytes === 'string') return null;
+        const content = bytes.toString('utf8');
         const model = readFrontmatterModel(content);
         const effort = readFrontmatterEffort(content);
-        if (model.ok && model.value && effort.ok) {
+        const provider = readFrontmatterProvider(content);
+        if (model.ok && isValidModelName(model.value) && isClaudeModelName(model.value) &&
+            effort.ok && provider.ok && provider.value === undefined) {
           return [agentName, { model: model.value, effort: effort.value }] as const;
         }
       } catch {
@@ -895,22 +947,16 @@ export async function loadShippedAgentDefaults(
 
 /**
  * D-AGENT-OVERRIDE-CARRY: the text a prompt converge installs for an agent is the
- * variant `source` wearing the installed copy's `model:` and `effort:`.
+ * variant `source` with the installed copy's `model:`, `provider:`, and `effort:`.
  *
- * Those two lines are the only frontmatter keys reapplyAgentMapping manages, and
- * `devflow agents` and the proxy put their values there. A converge that installed
- * the bare variant would write every overridden agent back to its shipped model
- * and effort and leave reapplyAgentMapping to restore it: a window with default
- * models, and a no-op converge that rewrites everything. Carrying the two lines
- * keeps that window shut, so a copy already holding the right variant and its
- * overrides compares byte-equal and is not touched.
+ * These are the only frontmatter keys reapplyAgentMapping manages. Keep them
+ * across a converge so it does not reset the model before reapply. If the variant
+ * and overrides already match, a converge does not write the file.
  *
- * The carry is an optimisation, never the authority: reapplyAgentMapping reads
- * agent-models.json and decides what the installed frontmatter must say. It
- * agrees with the carry whenever the installed copy was last written by it, and
- * where they disagree the later reapply wins. Both go through
- * rewriteAgentFrontmatter, so the model-name charset guard, the first-block scope
- * and the EOL handling are the ones the reapply uses.
+ * D-MODEL-PROVIDER-PAIR: A mismatch uses the shipped source and emits a warning.
+ * Without current proof, keep the installed values. This does not authorize a
+ * new route. reapplyAgentMapping still decides which saved values to apply.
+ * Both use rewriteAgentFrontmatter to validate and write the fields.
  *
  * `source` is returned unchanged when there is nothing safe to carry: either side
  * has no well-formed frontmatter, the installed copy has no model, its model
@@ -920,14 +966,41 @@ export async function loadShippedAgentDefaults(
  *
  * Pure function — no I/O.
  */
-export function carryAgentOverrides(source: string, installed: string): string {
+export interface AgentCarryOptions {
+  catalog?: ExternalModelCatalog;
+  relayVersion?: string | null;
+  onWarning?: (message: string) => void;
+  agent?: string;
+}
+
+export async function readAgentCarryCatalog(devflowDir: string): Promise<AgentCarryOptions> {
+  const relayVersion = (await readAgentRelayProof(devflowDir))?.version;
+  if (relayVersion == null) return {};
+  return { relayVersion, catalog: getExternalModelsCached(modelCacheDir(devflowDir), relayVersion) };
+}
+
+function pairWarning(agent: string, entry: ModelLineEntry): string {
+  const describe = (value: unknown) => typeof value === 'string' ? JSON.stringify(value.slice(0, 160))
+    : value === undefined ? '(absent)' : '(invalid value)';
+  return `agent-models: model/provider mismatch for ${describe(agent)}: model ${describe(entry.model)}, provider ${describe(entry.provider)}.`;
+}
+
+export function carryAgentOverrides(source: string, installed: string, options: AgentCarryOptions = {}): string {
   const model = readFrontmatterModel(installed);
   const effort = readFrontmatterEffort(installed);
-  if (!model.ok || !effort.ok || model.value === '') return source;
+  const provider = readFrontmatterProvider(installed);
+  if (!model.ok || !effort.ok || !provider.ok || model.value === '') return source;
+  const entry = { model: model.value, provider: provider.value };
+  const pair = providerOfEntry(options.catalog ?? unknownCatalog, entry, options.relayVersion);
+  if (pair.kind === 'mismatch') {
+    options.onWarning?.(pairWarning(options.agent ?? 'installed agent', entry));
+    return source;
+  }
   if (effort.value !== '' && !isEffortLevel(effort.value)) return source;
 
   const carried = rewriteAgentFrontmatter(source, {
     model: model.value,
+    provider: provider.value,
     effort: effort.value === '' ? null : effort.value,
   });
   return carried.ok ? carried.value.content : source;
@@ -961,6 +1034,8 @@ export interface LockedReapplyOptions extends ReapplyOptions {
   /** Provider view and catalog from the caller's locked read, if available. */
   view?: ProviderView;
   catalog?: ExternalModelCatalog;
+  /** Version proved for the listener, or for its verified start path if absent. */
+  relayVersion?: string | null;
   /** Refresh gate for saved external models only. */
   agentGate?: (agentName: string, model: string) => FrontmatterGate;
   /** D-FALLBACK-SCHEMA: The locked refresh supplies only confirmed live sources. */
@@ -1050,17 +1125,19 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
   const proxyEnabled = opts.proxyEnabled && await isProxyEnabled(opts.devflowDir);
   const useView = proxyEnabled && opts.agentGate === undefined;
   const reader = useView && opts.view === undefined ? await readProviderView(opts.devflowDir) : undefined;
-  const hasAuthority = useView && ((opts.view ?? reader)?.authorized.size ?? 0) > 0;
-  const currentRelayCapable = opts.currentRelayCapable ?? (hasAuthority && (await readAgentRelayProof(opts.devflowDir))?.relayClass === 'capable');
+  const proof = useView && opts.relayVersion === undefined && opts.currentRelayCapable === undefined
+    ? await readAgentRelayProof(opts.devflowDir) : undefined;
+  const relayVersion = opts.relayVersion ?? proof?.version;
+  const currentRelayCapable = opts.currentRelayCapable ?? (proof?.relayClass === 'capable');
   const view = opts.view ?? reader?.at(Date.now());
-  const catalog = view === undefined ? undefined : (opts.catalog ?? getExternalModelsCached(modelCacheDir(opts.devflowDir)));
-  const gate = (agentName: string, model: string): FrontmatterGate => {
-    if (!proxyEnabled) return 'default';
+  const catalog = opts.catalog ?? (view === undefined ? unknownCatalog
+    : getExternalModelsCached(modelCacheDir(opts.devflowDir), relayVersion ?? undefined, { displayFallback: true }));
+  const gate = (agentName: string, model: string, pair: EntryProvider): FrontmatterGate => {
+    if (!proxyEnabled || pair.kind === 'mismatch') return 'default';
+    if (pair.kind === 'unproven') return 'keep';
     if (opts.agentGate !== undefined) return opts.agentGate(agentName, model);
-    if (view === undefined || catalog === undefined) return 'keep';
-    const provider = providerOfName(catalog, model);
-    if (provider === null) return 'keep';
-    const { gate } = view.providers[provider];
+    if (view === undefined || !('provider' in pair) || pair.provider === null) return 'keep';
+    const { gate } = view.providers[pair.provider];
     return gate === 'external' && !currentRelayCapable ? 'keep' : gate;
   };
   const warnings: string[] = [];
@@ -1147,18 +1224,26 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
         return fail(`reapplyAgentMapping: cannot read ${agentName}.md — ${(err as Error).message}`);
       }
 
-      const saved = mapping.agents[agentName]?.model;
-      const modelGate = saved !== undefined && isDormantExternalModel(saved, false) ? gate(agentName, saved) : 'external';
-      const namedSource = proxyEnabled ? opts.namedSources?.get(agentName) : undefined;
-      const keptSource = proxyEnabled ? opts.retainedAgentSources?.get(agentName) : undefined;
+      const entry = mapping.agents[agentName] ?? {};
+      const pair = providerOfEntry(catalog, entry, relayVersion);
+      if (pair.kind === 'mismatch') localWarn(pairWarning(agentName, entry));
+      if (proxyEnabled && pair.kind === 'unproven') return { bucket: 'unchanged', localWarnings };
+      const modelGate = pair.kind === 'mismatch' ? 'default' : entry.model !== undefined && isDormantExternalModel(entry.model, false)
+        ? gate(agentName, entry.model, pair) : 'external';
+      const allowNamed = proxyEnabled && pair.kind === 'claude';
+      const namedSource = allowNamed ? opts.namedSources?.get(agentName) : undefined;
+      const keptSource = allowNamed ? opts.retainedAgentSources?.get(agentName) : undefined;
       const installedModel = keptSource === undefined ? undefined : readFrontmatterModel(currentContent);
-      const keepNamed = installedModel?.ok === true && installedModel.value === keptSource;
+      const installedProvider = readFrontmatterProvider(currentContent);
+      const keepNamed = installedModel?.ok === true && installedModel.value === keptSource &&
+        installedProvider.ok && installedProvider.value === undefined;
       const keepModel = namedSource === undefined && (keepNamed || modelGate === 'keep' || modelGate === 'n/a');
-      const effective = resolveEffective(agentName, mapping, shippedDefaults, namedSource !== undefined || modelGate === 'external', namedSource);
+      const effective = resolveEffective(agentName, mapping, shippedDefaults, namedSource !== undefined || modelGate === 'external', namedSource, catalog, relayVersion);
       if (effective.model === undefined && !keepModel) return { bucket: 'unchanged', localWarnings };
 
       const model = keepModel ? undefined : effective.model;
-      const rewriteResult = rewriteAgentFrontmatter(currentContent, { model, effort: effective.effort ?? null });
+      const provider = keepModel ? undefined : effective.provider;
+      const rewriteResult = rewriteAgentFrontmatter(currentContent, { model, provider, effort: effective.effort ?? null });
 
       if (!rewriteResult.ok) {
         if (rewriteResult.error === 'invalid-model') {
@@ -1181,7 +1266,8 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
           handle.stillHeld() && lstatSync(opts.installDir).isDirectory() && (!skipLinks || lstatSync(installPath).isFile()));
         if (!written) return fail(`Cannot commit the update to ${agentName}.md.`);
         const original = readFrontmatterModel(currentContent);
-        const modelChanged = model !== undefined && original.ok && original.value !== model;
+        const modelChanged = model !== undefined && original.ok &&
+          (original.value !== model || (installedProvider.ok && installedProvider.value !== provider));
         return { bucket: 'updated', localWarnings, replacedLinks: links.replacedLinks, modelChanged };
       } catch (err: unknown) {
         return fail(`reapplyAgentMapping: failed to write ${agentName}.md — ${(err as Error).message}`);
@@ -1268,12 +1354,13 @@ export async function revertExternalAgents(opts: RevertOptions): Promise<Reapply
  * An optional authority check limits the count to models proved by the reader.
  * Pure function — no I/O.
  */
-export function countExternalMappedAgents(mapping: AgentMappingFile, authorized?: (model: string) => boolean): number {
+export function countExternalMappedAgents(mapping: AgentMappingFile, authorized?: (model: string, provider: RoutingProviderId | null) => boolean,
+  catalog: ExternalModelCatalog = unknownCatalog, relayVersion?: string | null): number {
   let count = 0;
   for (const entry of Object.values(agentOnlyMapping(mapping))) {
-    if (entry.model !== undefined && isDormantExternalModel(entry.model, false) && (authorized?.(entry.model) ?? true)) {
-      count++;
-    }
+    if (entry.model === undefined || !isDormantExternalModel(entry.model, false)) continue;
+    const pair = providerOfEntry(catalog, entry, relayVersion);
+    if ('provider' in pair && (authorized?.(entry.model, pair.provider) ?? true)) count++;
   }
   return count;
 }

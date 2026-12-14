@@ -522,6 +522,7 @@ export interface TrackerLifecycleIO {
     claudeDir: string,
     servers: readonly string[],
     warn: (msg: string) => void,
+    devflowDir: string,
   ): Promise<ConvergeTrackerArtifactsResult>;
   rearmInference(devflowDir: string): Promise<TrackerResult<void>>;
   applySentinel(devflowDir: string, provider: TrackerProvider): Promise<TrackerResult<void>>;
@@ -531,7 +532,7 @@ export interface TrackerLifecycleIO {
 export function buildTrackerLifecycleIO(): TrackerLifecycleIO {
   return {
     writeManifest,
-    convergeArtifacts: (claudeDir, servers, warn) => convergeTrackerArtifacts({ claudeDir, servers, warn }),
+    convergeArtifacts: (claudeDir, servers, warn, devflowDir) => convergeTrackerArtifacts({ devflowDir, claudeDir, servers, warn }),
     rearmInference: rearmTrackerInference,
     applySentinel: applyTrackerSentinel,
   };
@@ -607,6 +608,7 @@ export async function persistManifestThenConvergeTracker(opts: {
     claudeDir,
     effectiveTrackerServers(manifestData.features.tracker),
     (msg) => agentWarnings.push(msg),
+    devflowDir,
   );
   for (const text of agentWarnings) messages.push({ level: 'warn', text });
 

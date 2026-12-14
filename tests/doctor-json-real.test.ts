@@ -1,80 +1,29 @@
 import { strict as assert } from 'node:assert';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildPickerAxes, buildRow, renderFrame } from '../src/cli/agents-view/index.js';
 import { runPostSpawnVerification } from '../src/cli/commands/proxy.js';
 import { isCanonicalUtc, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
+import { parseModelsJson } from '../src/core/model-discovery.js';
 import { refreshLocked } from '../src/core/provider-refresh.js';
 import { buildProxyState, readRoutingBase, writeProxyState, writeRoutingConfig, writeRoutingConfigHot } from '../src/core/proxy-state.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { verifyRelayIdentity } from '../src/core/relay-identity.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
+import { stripAnsi } from '../src/hud/colors.js';
+import { modelRow } from './fixtures/model-catalog.js';
+import {
+  BIN, HOST, VERSION, freeLoopbackPort, installFakeCursor, relayEnvironment, spawnPinnedRelay, stopRelay, waitForPinnedRelay,
+} from './fixtures/pinned-relay.js';
 
-const VERSION = '0.15.0';
-const BIN = join(import.meta.dirname, '../node_modules/subswitch/dist/cli.js');
-const HOST = '127.0.0.1';
 const exec = promisify(execFile);
 const SIGNED_OUT = { valid: true, state: 'signed_out', expiresAt: null, renewable: false };
-
-async function freeLoopbackPort(): Promise<number> {
-  const socket = createServer();
-  socket.listen(0, HOST);
-  await once(socket, 'listening');
-  const address = socket.address();
-  socket.close();
-  await once(socket, 'close');
-  if (address === null || typeof address === 'string') throw new Error('No loopback port');
-  return address.port;
-}
-
-async function stopRelay(child: ChildProcess): Promise<void> {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = once(child, 'exit');
-  child.kill('SIGTERM');
-  try {
-    await onceOrDeadline(exited);
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGKILL');
-      await onceOrDeadline(exited);
-    }
-  }
-}
-
-async function onceOrDeadline(exit: Promise<unknown>): Promise<void> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
-  try {
-    await Promise.race([exit, once(controller.signal, 'abort')]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function installFakeCursor(home: string, calls: string, status: 'Logged in' | 'Not logged in' = 'Logged in'): Promise<void> {
-  const sample = '00000000-0000-4000-8000-000000000001';
-  await writeFile(join(home, 'agent'), `#!${process.execPath}
-const { appendFileSync } = require('node:fs');
-const [form, action] = process.argv.slice(2);
-const target = form === '-p' ? process.argv[process.argv.indexOf('--model') + 1] : form;
-appendFileSync(${JSON.stringify(calls)}, target + '\\n');
-if (form === 'mcp' && ['list', 'enable'].includes(action)) process.exit(0);
-if (form === 'status') { console.log(${JSON.stringify(status)}); process.exit(0); }
-if (form !== '-p') process.exit(2);
-process.stdin.resume();
-for (const event of ${JSON.stringify([
-    { type: 'system', subtype: 'init', session_id: sample, apiKeySource: 'login' },
-    { type: 'assistant', timestamp_ms: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'fake reply' }] } },
-    { type: 'result', subtype: 'success', is_error: false, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } },
-  ])}) console.log(JSON.stringify(event));
-`, { mode: 0o700 });
-}
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('published routing runtime', () => {
   let home: string;
@@ -99,13 +48,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   });
 
-  function environment(): NodeJS.ProcessEnv {
-    return { HOME: home, PATH: `${home}:/usr/bin:/bin`, SUBSWITCH_CONFIG: configPath };
-  }
-
   async function runWithConfig(path: string, ...args: string[]): Promise<string> {
     const { stdout } = await exec(process.execPath, [BIN, ...args], {
-      cwd: home, env: { ...environment(), SUBSWITCH_CONFIG: path },
+      cwd: home, env: relayEnvironment(home, path),
     });
     return stdout;
   }
@@ -115,13 +60,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   }
 
   async function startRelay(port: number): Promise<void> {
-    relay = spawn(process.execPath, [BIN, 'serve'], { cwd: home, env: environment(), stdio: ['ignore', 'ignore', 'ignore'] });
-    relay.on('error', () => { /* The health check below must still fail. */ });
-    await vi.waitFor(async () => {
-      expect(relay?.exitCode).toBeNull();
-      expect(await verifyRelayIdentity(port)).toEqual({ ok: true, value: { version: VERSION, relayClass: 'capable', pid: relay?.pid, nonce: expect.stringMatching(/^[a-f0-9]{32}$/),
-        health: expect.objectContaining({ name: 'subswitch', version: VERSION }) } });
-    }, { timeout: 6000 });
+    relay = spawnPinnedRelay(home, configPath);
+    await waitForPinnedRelay(relay, port);
   }
 
   it('parses one schema-1 doctor line without a running relay (TP-88)', async () => {
@@ -211,6 +151,30 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       kind: 'models', schemaVersion: 1, subswitchVersion: VERSION,
       cursor: { active: true, allowPaidModels: false, basePool: expect.arrayContaining(['composer-2.5']) },
     });
+  });
+
+  it('marks paid and unclassified Cursor choices, but not composer or grok', async () => {
+    const payload: unknown = JSON.parse(await run('models', '--json', '--schema-version', '4'));
+    assert(payload !== null && typeof payload === 'object' && 'families' in payload && Array.isArray(payload.families));
+    const parsed = parseModelsJson(JSON.stringify({ ...payload, families: [
+      ...payload.families,
+      modelRow('cursor', 'paid-row', { billing: 'paid' }),
+      modelRow('cursor', 'unknown-row', { billing: 'unknown' }),
+      modelRow('cursor', 'missing-row', { billing: undefined }),
+    ] }));
+    assert(parsed.ok);
+    const picker = buildPickerAxes({ known: true, source: 'live', ...parsed.value }, new Set(['cursor']));
+    const labels = ['composer', 'grok', 'paid-row', 'unknown-row', 'missing-row'];
+    expect(picker.models.get('cursor')).toEqual(labels);
+    const rows = labels.map(savedModel => buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel,
+      savedProvider: 'cursor', proxyEnabled: true, installed: true, inRegistry: true }));
+    const frame = renderFrame({ rows, picker, proxyEnabled: true, cursor: 0, activeField: 'effort',
+      viewportOffset: 0, viewportHeight: rows.length, providerHint: [] }, { rows: 24, cols: 100 });
+    const modelCells = frame.map(stripAnsi).flatMap(line => {
+      const match = /\bCode\s+Cursor\s+([\w-]+(?: \(paid\))?)/.exec(line);
+      return match === null ? [] : [match[1]];
+    });
+    expect(modelCells).toEqual(['composer', 'grok', 'paid-row (paid)', 'unknown-row (paid)', 'missing-row (paid)']);
   });
 
   it('reloads Kimi settings and preserves the sign-in error with a fallback (TP-169)', async () => {

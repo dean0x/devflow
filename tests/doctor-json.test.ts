@@ -132,6 +132,19 @@ describe('doctor admission and child collection', () => {
     expect(fs.existsSync(join(devflowDir, 'cache'))).toBe(false);
   });
 
+  it('collects a view-only result without a marker or a log', async () => {
+    fs.writeFileSync(configPath, JSON.stringify({ mode: 'inspect' }));
+    const markerPath = join(devflowDir, doctor.DOCTOR_MARKER_NAME);
+
+    const pending = doctor.readDoctorView({ binPath, configPath, devflowDir });
+    const during = fs.existsSync(markerPath);
+    const result = await pending;
+
+    expect(result).toMatchObject({ ok: true, value: { versionOk: true } });
+    expect({ during, after: fs.existsSync(markerPath), log: fs.existsSync(join(devflowDir, 'logs', 'proxy.log')) })
+      .toEqual({ during: false, after: false, log: false });
+  });
+
   it('drains beyond the stdout cap and only logs capped plain stderr', async () => {
     fs.writeFileSync(configPath, JSON.stringify({ mode: 'overflow' }));
     expect(await run()).toEqual({ ok: true, value: { ok: false, error: 'overflow' } });

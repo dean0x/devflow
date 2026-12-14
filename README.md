@@ -54,7 +54,7 @@ This is the **orchestrated flow** — you stay in the loop between every step. W
 
 **Ambient orchestration.** Your main session becomes the tech lead: a charter injected at session start turns it into an orchestrator that delegates work to specialized agents and keeps judgment mainline, with one bounded inline exception for a single short git, gh or script command. Init and forget.
 
-**A staffed agent roster.** 20 specialized agents with explicit model assignments — Opus for analysis, Sonnet for execution, Haiku for I/O. Reassign any agent's model with `devflow agents`, including GPT models through external model routing (`devflow proxy`).
+**A staffed agent roster.** 20 specialized agents have model assignments: Opus for analysis, Sonnet for execution, and Haiku for I/O. Use `devflow agents` to change an agent's provider, model, or effort. Turn on `devflow proxy` to use external models.
 
 **Up to 20 parallel Review agents.** Security, architecture, performance, complexity, consistency, regression, testing, and more. Each produces findings with severity, confidence scoring, and concrete fixes. Conditional Review agents activate when relevant (language focuses such as TypeScript for `.ts` files, database for schema changes, compliance when regulated surface detected in the diff). The gate level narrows these sets: the default `standard` level drops the TypeScript focus, and `lean` runs fewer focuses still. Every finding gets validated and resolved automatically.
 
@@ -290,8 +290,9 @@ npx devflow-kit proxy --enable          # Turn on external model routing with a 
 npx devflow-kit proxy --disable         # Turn off routing and restore shipped agent models
 npx devflow-kit proxy --status          # Show provider modes and cached sign-in states
 npx devflow-kit proxy --provider cursor --off # Keep Cursor off
-npx devflow-kit agents                  # Configure per-agent model assignments (TUI)
-npx devflow-kit agents --list           # List agents with current model assignments
+npx devflow-kit agents                  # Select a provider, model, and effort per agent
+npx devflow-kit agents --list           # Show each agent's provider and model
+npx devflow-kit agents --set review --provider codex --model sol # Select the Codex sol family
 npx devflow-kit uninstall               # Remove Devflow
 ```
 

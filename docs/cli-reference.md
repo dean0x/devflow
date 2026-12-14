@@ -627,7 +627,8 @@ Configure which AI model each Devflow agent uses. Changes persist across reinsta
 ```bash
 npx devflow-kit agents                                      # Open interactive TUI (requires TTY)
 npx devflow-kit agents --list                               # List all agents with current model assignment
-npx devflow-kit agents --set <agent> --model <model>        # Assign a model to one agent (alias e.g. sol, terra, luna)
+npx devflow-kit agents --set <agent> --model <model>        # Select a Claude model or an exact catalog name
+npx devflow-kit agents --set review --provider codex --model sol # Select the Codex sol family
 npx devflow-kit agents --set <agent> --effort <level>       # Assign an effort level to one agent (low, medium, high, xhigh, max)
 npx devflow-kit agents --set <agent> --effort inherit       # Drop the agent's effort line so it follows your session
 npx devflow-kit agents --set <agent> --effort default       # Clear effort override (restores the shipped effort, if any)
@@ -642,7 +643,7 @@ npx devflow-kit agents --reset --yes                        # Skip confirmation 
 | Key | Action |
 |-----|--------|
 | `↑` / `↓` or `k` / `j` | Navigate agents |
-| `Tab` | Switch between model and effort fields |
+| `Tab` | Move between provider, model, and effort fields |
 | `←` / `→` or `Space` | Cycle value of active field (← backward, →/Space forward) |
 | `d` | Reset active field to default |
 | `Enter` | Confirm and save all changes |
@@ -652,7 +653,9 @@ npx devflow-kit agents --reset --yes                        # Skip confirmation 
 
 **Old slugs.** `--set <old slug>` still works after an agent rename. It prints an info line (`Agent '<old slug>' has been renamed to '<new slug>' — using canonical name.`), writes the new slug and leaves no old key in `~/.devflow/agent-models.json`. An old key that is already in that file is mapped to its new slug when the file is read. If the old key and the new key both exist, the new key wins. The CHANGELOG lists each old slug and its new slug.
 
-**Effort.** An agent's effort has three states. `default` is no override: the agent keeps the effort it ships, and the EFFORT column reads `default (<shipped effort>)` when it ships one, plain `default` when it does not. A level (`low` to `max`) replaces the shipped effort. `inherit` drops the agent's `effort:` line altogether, so the agent follows your session's effort even when it ships one. `--effort default` removes an override or an `inherit` and restores the shipped effort on the next reapply. Effort applies whether or not external model routing is enabled.
+**Effort.** `default` restores the shipped effort, if any. A level from `low` to `max` replaces the shipped effort. `inherit` removes the agent's `effort:` line so the agent uses the session effort. For a catalog choice, the picker shows `default`, the levels that the row supports, then `inherit`. The CLI can save a level outside that list and warns if the catalog says the model does not accept it.
+
+External effort has an effect only if Claude Code sends it. Claude Code 2.1.346 sent `low` and `high` for `grok` and `cursor:opus` in a local check. That check did not verify how the relay or provider uses the value. See [Platform assumptions](reference/platform-assumptions.md#external-model-routing).
 
 **The memory entry.** `--list` shows `memory` after the agents with state `worker`. Devflow does not write an agent file for this worker or include it in agent counts. Its defaults are `claude-sonnet-5-5` and `high` effort.
 
@@ -660,11 +663,26 @@ Use Claude aliases or full `claude-` IDs for `memory`. Use an effort level, not 
 
 The worker reads `agents.memory` at run time. If a field has an invalid value, the worker uses the shipped default for that field. With Claude Code 2.1.286 or later, the worker sets both model and effort. With an older CLI, it sets only the model.
 
-**External models.** Use bare IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor, for example `cursor:composer-2.5`. `--set` uses the local cache and does not start model discovery. It saves a valid choice even if the provider is signed out or the sign-in has expired. It can show a sign-in or setup hint.
+**Picker.** When the proxy is on, the picker reads the current relay model list and sign-in state at open. It offers family names per provider and uses the model ID if there is no family. It does not offer user aliases or version pins. The model hint shows the exact line that Devflow saves. See [Agent model lines](reference/proxy.md#agent-model-lines) for shared names and [Known limits](reference/proxy.md#known-limits) for the pinned release.
 
-The picker uses the cached sign-in result and a live relay check. New choices need a fresh, valid sign-in result, a route set up for the provider, and a relay at the pinned version or later. New Cursor choices come from the base pool in the catalog. With a fresh cached pool, `--set` marks IDs outside it. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
+**`--set` model inputs.** Devflow checks the input once and saves the catalog's exact model line with its provider. This command uses the cache and does not start discovery. It can save a valid choice when a provider is signed out. A sign-in or setup hint does not confirm activation.
 
-**Saved routes.** If the proxy or provider is off, Devflow keeps external assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A sign-in change alone leaves both the saved choice and the installed route in place. The picker keeps saved choices outside the model cycle. For a known provider without authorization, the picker and `--list` show a sign-in label on the saved row.
+| Input with `--set` | Result |
+|---|---|
+| No `--model` or `--provider` | Keep the saved model and provider as-is. Use `--effort`, `--fallback`, or `--triggers` to edit another field. |
+| `--provider` without `--model` | Refuse the input. `--provider` is valid only with `--set` and `--model`. |
+| `--provider claude --model opus` | Save `opus` with no provider value. A Claude name or valid `claude-*` ID works without a cache. Refuse an external name with `--provider claude`. |
+| `--provider codex --model astra` or `--model codex:astra` | Look up `astra` among the selectable Codex names. Save the catalog line `astra` and the provider `codex`. |
+| `--provider cursor --model codex:astra` | Refuse the input because the provider and qualifier disagree. |
+| `--model default` with any `--provider` | Refuse the input. Omit `--provider` to restore the shipped model. |
+| A repeated or unknown provider, `together`, or a non-Claude provider on `memory` | Refuse the input. |
+| `--model opus` | Save the bare Claude name with no provider value. |
+| `--model carbon` | Use the exact bare catalog line. `carbon` belongs to Gemini. Use a provider or qualifier to select a different copy, if the relay offers it. |
+| A name with no match, or an external name with no cache | Refuse the input. To fill the cache, run `devflow proxy --enable`. Then open `devflow agents`. |
+
+A fresh catalog can mark an exact Cursor line as paid. The mark does not prevent a save. See [Cursor models and charges](reference/proxy.md#cursor-models-and-charges).
+
+**Saved routes.** If the proxy or provider is off, Devflow keeps external assignments in `~/.devflow/agent-models.json`. Agents use their shipped models. A sign-in change alone leaves both the saved choice and the installed route in place. The picker keeps saved choices outside the model cycle. The `--list` output shows the saved provider and model in separate columns. It shows the sign-in state for each verified external pair. If the model is not a catalog choice, the list shows the saved model line. The picker shows a sign-in label for a known provider without authorization.
 
 ### Named agent fallbacks
 
@@ -678,7 +696,7 @@ npx devflow-kit agents --set review --fallback default
 
 | Option | Effect |
 |---|---|
-| `--fallback <models>` | Set one to three distinct, bare model names in order, with commas between them. Only Codex and Kimi can be fallback targets. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
+| `--fallback <models>` | Set one to three distinct bare or routed model names in order, with commas between them. Only Codex and Kimi can be fallback targets. The primary must be a Claude alias or catalog ID, not `inherit`. If you omit `--model`, Devflow uses the saved model or the shipped default. |
 | `--triggers <triggers>` | Use with a saved or new fallback. Include `limit`. Add `overload` or `server_error`, or both, with commas between them. Do not repeat a trigger. Use `default` to clear the override and use `limit` only. |
 | `--fallback default` | Clear both the fallback and its triggers. Do not pass `--triggers` in the same command. `--reset` clears all agent choices, which include fallbacks. |
 
@@ -692,7 +710,7 @@ A successful `--set` with `--fallback` prints these facts:
 
 Saves use cached model catalogs. If a catalog is absent, Devflow can save a valid name with a warning. The refresh checks the name later. A new fallback target needs fresh sign-in evidence and a capable relay. A sign-in change alone does not remove an enabled rule or its installed uses. When the proxy is on and a save changes a rule's inputs, Devflow requests one background refresh. This does not confirm activation.
 
-`devflow agents --list` shows `Fallbacks` only if an agent has a saved fallback. It shows the targets, any trigger override, and the state. It does not check the listener.
+`devflow agents --list` shows eligible saved fallbacks, their targets, trigger overrides, and rule states. It checks listener identity when the proxy is on. It does not start model discovery or run a sign-in check.
 
 | State | Meaning |
 |---|---|

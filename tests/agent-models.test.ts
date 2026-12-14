@@ -1,3 +1,5 @@
+import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/core/agent-models.ts
@@ -44,9 +46,8 @@ import { resolveAgentSource } from './helpers.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
-import { buildModelCycle } from '../src/cli/agents-view/state.js';
+import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { readProviderView } from '../src/core/provider-fallback.js';
-import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -156,7 +157,7 @@ describe('readAgentMapping', () => {
 
   it.each([
     [{ fallback: ['sol', 'sol'], triggers: ['limit'] }, {}],
-    [{ fallback: ['codex:sol'] }, {}],
+    [{ fallback: ['gemini:neon'] }, {}],
     [{ fallback: Array(4).fill('sol') }, {}],
     [{ fallback: ['sol,other'] }, {}],
     [{ fallback: [' sol'] }, {}],
@@ -188,12 +189,14 @@ describe('readAgentMapping', () => {
   it('keeps a qualified agent model and warns when the same name is used for memory', async () => {
     const model = 'cursor:composer-2.5';
     const warnings: string[] = [];
-    await saveAgentMapping(dir, { version: 1, agents: { code: { model }, memory: { model, effort: 'low' } } });
+    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({
+      version: 1, agents: { code: { model }, memory: { model, effort: 'low' } },
+    }));
 
     const result = await readAgentMapping(dir, { onWarning: (warning) => warnings.push(warning) });
 
-    expect(result.ok && result.value.agents).toEqual({ code: { model }, memory: { effort: 'low' } });
-    expect(warnings).toEqual([expect.stringContaining('invalid-model name for agent "memory"')]);
+    expect(result.ok && result.value.agents).toEqual({ code: { model }, memory: {} });
+    expect(warnings).toEqual([expect.stringContaining('worker "memory"')]);
   });
 
   it('returns error for bad JSON', async () => {
@@ -303,6 +306,28 @@ describe('saveAgentMapping', () => {
     const readResult = await readAgentMapping(nested);
     expect(readResult.ok).toBe(true);
   });
+
+  it.each([
+    ['a mismatched agent pair', 'code', 'opus'],
+    ['a mismatched worker pair', 'memory', 'sonnet'],
+    ['an agreeing external worker pair', 'memory', 'cursor:grok'],
+  ])('refuses %s and keeps the prior mapping bytes', async (_case, agent, model) => {
+    const file = path.join(dir, 'agent-models.json');
+    const prior = Buffer.from('{"agents": {"code": {"model": "haiku"}}, "version": 1}\n');
+    await fs.writeFile(file, prior);
+
+    const result = await saveAgentMapping(dir, { version: 1, agents: { [agent]: { model, provider: 'cursor' } } });
+
+    expect(result).toEqual({ ok: false, error: 'Cannot save a new model and provider mismatch.' });
+    expect(await fs.readFile(file)).toEqual(prior);
+  });
+
+  it('does not create a mapping file for a new mismatched pair', async () => {
+    const result = await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'opus', provider: 'cursor' } } });
+
+    expect(result).toEqual({ ok: false, error: 'Cannot save a new model and provider mismatch.' });
+    await expect(fs.lstat(path.join(dir, 'agent-models.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -371,7 +396,12 @@ describe('resolveEffective', () => {
     expect(result.model).toBeUndefined();
   });
 
-  // Effort is orthogonal to proxy state — always applies
+  it('restores both shipped values when a disabled proxy cannot prove a bare pair', () => {
+    const mapping = makeMapping({ code: { model: 'grok', provider: 'cursor', effort: 'low' } });
+    const shipped = { model: 'sonnet', effort: 'high' } as const;
+    expect(resolveEffective('code', mapping, { code: shipped }, false)).toEqual(shipped);
+  });
+
   it('effort from mapping is returned regardless of proxy state (OFF)', () => {
     const mapping = makeMapping({ code: { model: 'sonnet', effort: 'high' } });
     const result = resolveEffective('code', mapping, defaults, false);
@@ -631,6 +661,7 @@ describe('reapplyAgentMapping', async () => {
       expect(result).toMatchObject({ ok: true, value: { updatedModel: ['code'] } });
       const content = await fs.readFile(codeFile(), 'utf8');
       expect(content).toContain(`model: ${enabled && confirmed ? named : primary}\n`);
+      expect(content).not.toMatch(/^provider:/m);
       expect(content).toContain('effort: high\n');
       expect(await fs.readFile(savedFile(), 'utf8')).not.toContain(named);
     });
@@ -688,9 +719,7 @@ describe('reapplyAgentMapping', async () => {
 
   it.each(['unknown', 'stale'] as const)('hides Codex families, preserves an installed line, and skips new promotion with %s evidence', async evidence => {
     const model = 'gpt-5.6-sol';
-    const catalog: ExternalModelCatalog = { known: true, source: 'cache', cursorPool: null,
-      models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: ['sol'] };
+    const catalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: model })]);
     const original = Buffer.from(codeShippedFrontmatter.replace(`model: ${codeShippedDefault}`, 'model:   sol'));
     const reviewFile = path.join(tmpInstallDir, 'review.md');
     const review = `---\nname: Review\nmodel: ${reviewShippedDefault}\n---\n`;
@@ -708,8 +737,8 @@ describe('reapplyAgentMapping', async () => {
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), currentRelayCapable: true, catalog }));
 
-    expect(buildModelCycle(catalog, new Set(['codex']))).toContain('sol');
-    expect(buildModelCycle(catalog, view.usable)).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
+    expect(buildPickerAxes(catalog, new Set(['codex'])).models.get('codex')).toContain('sol');
+    expect(buildPickerAxes(catalog, view.usable).providers).toEqual(['claude']);
     expect(result).toMatchObject({ ok: true, value: { failed: [], updatedModel: [] } });
     expect(await fs.readFile(codeFile())).toEqual(original);
     expect(await fs.readFile(reviewFile, 'utf8')).toContain(`\nmodel: ${reviewShippedDefault}\n`);
@@ -781,12 +810,12 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it('applies and carries a qualified model with the proxy on and restores the shipped model with it off', async () => {
-    const model = 'cursor:composer-2.5';
+    const model = 'cursor:opus';
     const agentPath = path.join(tmpInstallDir, 'code.md');
     const mappingPath = path.join(tmpDevflowDir, 'agent-models.json');
     const dirs = { installDir: tmpInstallDir, devflowDir: tmpDevflowDir };
     await fs.writeFile(agentPath, codeShippedFrontmatter);
-    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model } } });
+    await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { code: { model, provider: 'cursor' } } });
     const saved = await fs.readFile(mappingPath);
 
     await seedCursor('signed_in');
@@ -796,12 +825,69 @@ describe('reapplyAgentMapping', async () => {
     finally { proof.mockRestore(); }
     const applied = await fs.readFile(agentPath, 'utf-8');
     const variant = codeShippedFrontmatter.replace('body', 'variant body');
-    expect(applied).toContain(`model: ${model}\n`);
-    expect(carryAgentOverrides(variant, applied)).toBe(variant.replace(codeShippedDefault, model));
+    expect(applied).toContain(`model: ${model}\nprovider: cursor\n`);
+    expect(carryAgentOverrides(variant, applied)).toBe(variant.replace(codeShippedDefault, `${model}\nprovider: cursor`));
 
     await reapplyAgentMapping({ ...dirs, proxyEnabled: false });
     expect(await fs.readFile(agentPath, 'utf-8')).toBe(codeShippedFrontmatter);
     expect(await fs.readFile(mappingPath)).toEqual(saved);
+  });
+
+  it.each([
+    ['cursor:opus', 'codex'], ['opus', 'cursor'], ['carbon', 'cursor'],
+  ])('defaults on a mismatch: %s with %s', async (model, provider) => {
+    await seedCursor('signed_in');
+    const file = path.join(tmpDevflowDir, 'agent-models.json');
+    const saved = JSON.stringify({ version: 1, agents: { code: { model, provider, effort: 'low' } } });
+    await fs.writeFile(file, saved);
+    await fs.writeFile(codeFile(), routed());
+    const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'external',
+        namedSources: new Map([['code', 'devflow-sonnet-test']]),
+        catalog: modelCatalog([modelRow('gemini', 'carbon')]), relayVersion: PINNED_RELAY_VERSION }));
+    expect(result).toMatchObject({ ok: true, value: { warnings: [expect.stringContaining('mismatch')] } });
+    if (result.ok) expect(result.value.warnings[0]).toContain(`"${model}"`);
+    if (result.ok) expect(result.value.warnings[0]).toContain(`"${provider}"`);
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(codeShippedFrontmatter);
+    expect(await fs.readFile(file, 'utf8')).toBe(saved);
+  });
+
+  it.each(['cold', 'stale', 'changed', 'missing', 'warm'] as const)('checks bare ownership with a %s catalog', async mode => {
+    await seedCursor('signed_in');
+    const original = routed().replace(`model: ${cursorModel}`, 'model: other\nprovider: cursor');
+    await fs.writeFile(codeFile(), original);
+    const file = path.join(tmpDevflowDir, 'agent-models.json');
+    const saved = JSON.stringify({ version: 1, agents: { code: { model: 'grok', provider: 'cursor', effort: 'low' } } });
+    await fs.writeFile(file, saved);
+    const warm = modelCatalog([modelRow('cursor', mode === 'missing' ? 'composer' : 'grok')]);
+    const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'external',
+        catalog: mode === 'cold' ? { known: false } : { ...warm, source: mode === 'stale' ? 'stale-cache' : 'cache' },
+        relayVersion: mode === 'changed' ? '0.16.0' : PINNED_RELAY_VERSION }));
+    expect(result).toMatchObject({ ok: true, value: { updatedModel: mode === 'warm' ? ['code'] : [] } });
+    const content = await fs.readFile(codeFile(), 'utf8');
+    if (mode === 'warm') expect(content).toContain('model: grok\nprovider: cursor\n');
+    else expect(content).toBe(original);
+    await revertExternalAgents(reapplyOpts());
+    expect(await fs.readFile(codeFile(), 'utf8')).toContain(`model: ${codeShippedDefault}\n`);
+    expect(await fs.readFile(codeFile(), 'utf8')).not.toContain('provider:');
+    expect(await fs.readFile(file, 'utf8')).toBe(saved);
+  });
+
+  it('preserves the bytes of an untouched rejected row on a second row save', async () => {
+    const file = path.join(tmpDevflowDir, 'agent-models.json');
+    const code = { model: 'opus', provider: 'cursor', effort: 'someday', extra: { retained: true } };
+    const before = `${JSON.stringify({ version: 1, agents: { code } }, null, 2)}\n`;
+    await fs.writeFile(file, before);
+    const read = await readAgentMapping(tmpDevflowDir);
+    expect(read).toMatchObject({ ok: true, value: { agents: { code: { model: 'opus', provider: 'cursor' } } } });
+    if (!read.ok) return;
+    expect(await saveAgentMapping(tmpDevflowDir, { version: 1, agents: { ...read.value.agents, review: { model: 'haiku' } } })).toEqual({ ok: true, value: undefined });
+    const after = await fs.readFile(file, 'utf8');
+    const codeRow = (text: string) => /^    "code": \{\n[\s\S]*?^    \}/m.exec(text)?.[0];
+    expect(codeRow(before)).toContain('"retained": true');
+    expect(codeRow(after)).toBe(codeRow(before));
+    expect(JSON.parse(after).agents).toEqual({ code, review: { model: 'haiku' } });
   });
 
   it('missing installed agent file → skipped silently', async () => {
@@ -1876,6 +1962,19 @@ describe('carryAgentOverrides', () => {
     const installed = '---\nname: Code\nmodel: opus\neffort: low\n---\n\nbody ON\n';
 
     expect(carryAgentOverrides(variant, installed)).toBe('---\nname: Code\nmodel: opus\neffort: low\n---\n\nbody OFF\n');
+  });
+
+  it('carries a bare pair unless the running catalog proves a mismatch', () => {
+    const source = '---\nmodel: sonnet\n---\nSource.\n';
+    const installed = '---\nmodel: grok\nprovider: cursor\neffort: low\n---\nInstalled.\n';
+    const carried = installed.replace('Installed.', 'Source.');
+    const warnings: string[] = [];
+    const catalog = modelCatalog([modelRow('cursor', 'grok')]);
+    const options = { catalog, agent: 'code', onWarning: (message: string) => warnings.push(message) };
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(carried);
+    expect(carryAgentOverrides(source, installed.replace('provider: cursor', 'provider: codex'), { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(source);
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.16.0' })).toBe(carried);
+    expect(warnings).toEqual([expect.stringContaining('mismatch for "code"')]);
   });
 
   it('returns the source unchanged when the installed copy already holds the shipped values', () => {

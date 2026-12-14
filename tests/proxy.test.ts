@@ -7,6 +7,7 @@
  * so every branch is exercised without real TCP/HTTP/spawn.
  */
 
+import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { once } from 'node:events';
 import { promises as fsAsync } from 'fs';
@@ -40,8 +41,7 @@ import {
   saveAgentMapping,
   type AgentMappingFile,
 } from '../src/core/agent-models.js';
-import { writeCache } from '../src/core/cache.js';
-import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
@@ -49,7 +49,7 @@ import * as identity from '../src/core/relay-identity.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
-import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
+import { DOCTOR_MARKER_NAME, PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { writeProviderState } from '../src/core/provider-state-file.js';
 import * as upgrade from '../src/core/relay-upgrade.js';
@@ -92,6 +92,38 @@ it.each([true, false])('disable removes the snapshot and preserves only a live d
     if (alive) expect(await fsAsync.readFile(marker, 'utf8')).toBe(record);
     else await expect(fsAsync.access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
+    process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  }
+});
+
+it.each(['cold', 'missing'])('proxy disable restores the shipped model and keeps the saved bare pair with a %s catalog', async mode => {
+  const home = await fsAsync.realpath(await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+  assertTempHome(home);
+  const dir = path.join(home, '.devflow');
+  const claudeDir = path.join(home, '.claude');
+  const agent = path.join(claudeDir, 'agents', 'devflow', 'code.md');
+  const mapping = path.join(dir, 'agent-models.json');
+  const saved = '{"version":1,"agents":{"code":{"model":"grok","provider":"cursor"}}}\n';
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', claudeDir);
+  const exitCode = process.exitCode;
+  try {
+    await fsAsync.mkdir(dir);
+    await fsAsync.mkdir(path.dirname(agent), { recursive: true });
+    await fsAsync.writeFile(agent, '---\nname: Code\nmodel: grok\nprovider: cursor\n---\n');
+    await fsAsync.writeFile(mapping, saved);
+    await fsAsync.writeFile(path.join(dir, 'proxy.json'), '{"enabled":true,"port":49123}');
+    if (mode === 'missing') await writeCache(modelCacheDir(dir), `external-models-v2-${PINNED_RELAY_VERSION}`,
+      JSON.stringify(modelPayload([modelRow('cursor', 'composer')])), 60_000);
+    await proxyCommand.parseAsync(['--disable'], { from: 'user' });
+    expect(process.exitCode).toBe(exitCode);
+    expect(await fsAsync.readFile(agent, 'utf8')).toBe('---\nname: Code\nmodel: sonnet\neffort: high\n---\n');
+    expect(await fsAsync.readFile(mapping, 'utf8')).toBe(saved);
+  } finally {
+    proxyCommand.setOptionValue('disable', undefined);
     process.exitCode = exitCode;
     vi.unstubAllEnvs();
     await fsAsync.rm(home, { recursive: true, force: true });
@@ -156,7 +188,7 @@ describe('proxy status fallback rules', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
     for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(p.log, level).mockImplementation(() => {});
     vi.mocked(cpSpawn).mockClear().mockImplementation(() => { throw new Error('Status must not start a child process'); });
-    payload = { name: 'subswitch', version: '0.15.0', pid: 1, nonce: 'a'.repeat(32) };
+    payload = { name: 'subswitch', version: PINNED_RELAY_VERSION, pid: 1, nonce: 'a'.repeat(32) };
     healthGet.mockReset().mockImplementation(async () => ({ ok: true, value: JSON.stringify(payload) }));
     vi.spyOn(identity, 'verifyRelayIdentity').mockImplementation(port => verify(port, { probeTcp: async () => 'connected', httpGet: healthGet }));
     await fsAsync.mkdir(path.join(home, '.devflow'));
@@ -187,15 +219,14 @@ describe('proxy status fallback rules', () => {
     const dir = path.join(home, '.devflow');
     await fsAsync.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
       explore: { fallback: ['sol'] }, plan: { fallback: ['k-test'] }, code: { model: 'sol' }, debug: { model: 'k-test' },
+      review: { model: 'cursor:grok', provider: 'codex', fallback: ['sol'] },
+      design: { model: 'unlisted', provider: 'codex', fallback: ['sol'] },
     } }), { mode: 0o600 });
     await fsAsync.writeFile(path.join(dir, PROVIDER_STATE_FILE), JSON.stringify({
       schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
       providers: ['codex', 'kimi'].map(id => ({ id, state: id === 'codex' ? 'signed_in' : 'signed_out', active: true, expiresAt: null, renewable: false })),
     }), { mode: 0o600 });
-    vi.spyOn(discovery, 'getExternalModelsCached').mockReturnValue({ known: true, source: 'cache',
-      models: [{ provider: 'codex', id: 'sol', aliases: [] }, { provider: 'kimi', id: 'k-test', aliases: [] }],
-      aliasToId: new Map([['sol', 'sol'], ['k-test', 'k-test']]), selectableNames: ['sol', 'k-test'], cursorPool: [],
-    });
+    vi.spyOn(discovery, 'getExternalModelsCached').mockReturnValue(modelCatalog([modelRow('codex', 'sol'), modelRow('kimi', 'k-test')]));
     await routing({ providers: { kimi: {} }, modelRedirects: { [source]: managed,
       'devflow-retired': { ...managed, enabled: false },
       opus: { target: 'codex:sol' }, 'user-plan': managed, 'user-kimi': { ...managed, fallbacks: [{ target: 'kimi:k-test' }] } } });
@@ -952,7 +983,7 @@ describe('verifyRelayIdentity', () => {
 
   it.each([
     [null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'],
-    ['0.14.0', 'identity'], ['0.15.0', 'capable'],
+    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'capable'],
   ] as const)(
     'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };
@@ -984,7 +1015,7 @@ describe('verifyRelayIdentity', () => {
         probeTcp: async () => { vi.advanceTimersByTime(3); return 'connected'; },
         httpGet,
       }, 10);
-      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'capable', pid: health.pid, health, nonce } });
+      expect(result).toStrictEqual({ ok: true, value: { version: health.version, relayClass: 'identity', pid: health.pid, health, nonce } });
       expect(httpGet).toHaveBeenCalledExactlyOnceWith(expect.any(String), 7);
     });
 
@@ -1281,12 +1312,8 @@ describe('T7 / AC-F8: disable full post-state — whole-end-state assertion', ()
       name: 'cache-hit',
       setupCache: async (cacheDir) => {
         await fsAsync.mkdir(cacheDir, { recursive: true, mode: 0o700 });
-        const stub = JSON.stringify({
-          schemaVersion: 1, kind: 'models',
-          providers: [{ id: 'codex', routing: 'direct' }],
-          models: [{ id: 'gpt-5.6-sol', provider: 'codex', routable: true, retired: false, aliases: [] }],
-        });
-        await writeCache(cacheDir, 'external-models-v1-0.2.0', stub, 24 * 60 * 60 * 1_000);
+        const stub = JSON.stringify(modelPayload([modelRow('codex', 'gpt-5.6-sol')]));
+        await writeCache(cacheDir, 'external-models-v2-0.2.0', stub, 24 * 60 * 60 * 1_000);
       },
     },
     {
@@ -1345,55 +1372,41 @@ describe('formatExternalModelsLine (AC-F6)', () => {
     expect(stripped).toContain(LOG_PATH);
   });
 
-  const mixedCatalog: ExternalModelCatalog = {
-    known: true,
-    cursorPool: ['composer-2.5'],
-    source: 'cache',
-    models: [
-      { id: 'gpt-5.6', provider: 'codex', aliases: ['sol', 'terra'] },
-      { id: 'kimi-k2', provider: 'kimi', aliases: ['kimi'] },
-      { id: 'gemini-3', provider: 'gemini', aliases: ['gemini'] },
-      { id: 'gpt-5.5', provider: 'codex', aliases: [] },
-    ],
-    selectableNames: ['sol', 'terra', 'kimi', 'gemini', 'gpt-5.6', 'kimi-k2', 'gemini-3', 'gpt-5.5'],
-    aliasToId: new Map([
-      ['sol', 'gpt-5.6'], ['terra', 'gpt-5.6'], ['kimi', 'kimi-k2'], ['gemini', 'gemini-3'],
-      ['gpt-5.6', 'gpt-5.6'], ['kimi-k2', 'kimi-k2'], ['gemini-3', 'gemini-3'], ['gpt-5.5', 'gpt-5.5'],
-    ]),
-  };
+  const mixedCatalog = modelCatalog([
+    modelRow('codex', 'sol'), modelRow('codex', 'terra'), modelRow('kimi', 'kimi'), modelRow('gemini', 'gemini'),
+    modelRow('cursor', 'composer', { resolvedId: 'composer-2.5' }),
+  ]);
 
-  it('keeps the default Codex-only line byte-identical with a mixed catalog', () => {
+  it('shows only Codex lines if Codex alone is enabled', () => {
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, codexOnly))
-      .toBe(`External models: ${color.cyan('sol, terra, gpt-5.6, gpt-5.5')}`);
+      .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
-  it('lists Gemini names and qualified Cursor pool ids without names from Kimi when it is off', () => {
+  it('lists Gemini and Cursor lines but no Kimi lines when Kimi is off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'gemini', 'cursor']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, gemini, gpt-5.6, gemini-3, gpt-5.5, cursor:composer-2.5')}`);
+      .toBe(`External models: ${color.cyan('sol, terra, gemini, composer')}`);
   });
 
   it('lists Kimi names but no Gemini or Cursor names when those providers are off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'kimi']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, kimi, gpt-5.6, kimi-k2, gpt-5.5')}`);
+      .toBe(`External models: ${color.cyan('sol, terra, kimi')}`);
   });
 
-  it('adds no Cursor names when its block is on but the pool is unknown', () => {
-    const enabled = new Set<RoutingProviderId>(['codex', 'cursor']);
-    expect(formatExternalModelsLine({ ...mixedCatalog, cursorPool: null }, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, gpt-5.6, gpt-5.5')}`);
+  it('reports only selectable choices, in provider order, with exact model lines', () => {
+    const catalog = modelCatalog([
+      modelRow('cursor', 'astra', { bareName: null, modelLine: 'cursor:astra', resolvedId: 'gpt-astra' }),
+      modelRow('codex', 'astra', { resolvedId: 'gpt-astra' }),
+      modelRow('codex', 'specific-version', { family: null, picker: false }),
+      modelRow('cursor', 'composer', { picker: false }),
+    ]);
+    expect(formatExternalModelsLine(catalog, LOG_PATH, new Set(['codex', 'cursor'])))
+      .toBe(`External models: ${color.cyan('astra, cursor:astra')}`);
   });
 
-  it('known catalog with empty model list → no names shown, no log path', () => {
-    const catalog = {
-      known: true as const,
-      cursorPool: null,
-      source: 'live' as const,
-      models: [],
-      selectableNames: [] as string[],
-      aliasToId: new Map<string, string>(),
-    };
+  it('known catalog with no lines for the enabled provider → no names shown, no log path', () => {
+    const catalog = modelCatalog([modelRow('gemini', 'gemini')]);
     const result = formatExternalModelsLine(catalog, LOG_PATH, codexOnly);
     const stripped = result.replace(/\x1b\[[0-9;]*m/g, '');
     expect(stripped).toContain('External models:');

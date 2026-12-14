@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import * as identity from '../src/core/relay-identity.js';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,12 +7,10 @@ import { expect, it, vi } from 'vitest';
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
 import { OVERRIDE_FILE, readOverride } from '../src/core/proxy-providers-override.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
-import { buildModelCycle } from '../src/cli/agents-view/state.js';
-import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
+import { buildPickerAxes } from '../src/cli/agents-view/state.js';
 import { deriveFallbackRules } from '../src/core/fallback-rules.js';
-import type { ExternalModelCatalog } from '../src/core/model-discovery.js';
 import { PROVIDER_STATE_FILE, readProviderState } from '../src/core/provider-state-file.js';
-import { parseDoctorJson } from '../src/core/doctor-json.js';
+import { PINNED_RELAY_VERSION, parseDoctorJson } from '../src/core/doctor-json.js';
 import {
   buildAuthFallbacks, buildNoticeItems, buildProviderView, decideAdd, decideDelivery, decideMode, decideOutputs,
   normalizeEvidence, readProviderView, renderNotice, type Evidence, type ProviderContext, type ProviderView,
@@ -230,10 +229,19 @@ it('grants no authority from a malformed state file', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-const kimiCatalog: ExternalModelCatalog = {
-  known: true, source: 'cache', cursorPool: null, models: [{ id: 'kimi-test', provider: 'kimi', aliases: [] }],
-  aliasToId: new Map([['kimi-test', 'kimi-test']]), selectableNames: ['kimi-test'],
-};
+it('adds no auth fallback for a mismatched or unproven pair', () => {
+  const catalog = modelCatalog([modelRow('cursor', 'grok')]);
+  const providers = new Set<RoutingProviderId>(['cursor']);
+  const rows = [
+    { model: 'cursor:opus', provider: 'kimi', shippedDefault: 'opus' },
+    { model: 'custom', provider: 'cursor', shippedDefault: 'opus' },
+    { model: 'grok', provider: 'cursor', shippedDefault: 'haiku' },
+  ];
+  expect(buildAuthFallbacks(providers, rows, catalog, absent)).toEqual({});
+  expect(buildAuthFallbacks(providers, rows, catalog, absent, PINNED_RELAY_VERSION)).toEqual({ grok: { claudeModel: 'haiku' } });
+});
+
+const kimiCatalog = modelCatalog([modelRow('kimi', 'kimi-test')]);
 
 const port = 49152;
 const installedReview = '---\nname: Review\nmodel: sonnet\n---\nReview.\n';
@@ -242,7 +250,7 @@ function probeRelay(tcp: 'connected' | 'absent') {
   return identity.verifyRelayIdentity(port, {
     probeTcp: async () => tcp,
     httpGet: async () => ({ ok: true, value: JSON.stringify({
-      name: 'subswitch', version: '0.15.0', pid: 42, nonce: 'a'.repeat(32),
+      name: 'subswitch', version: PINNED_RELAY_VERSION, pid: 42, nonce: 'a'.repeat(32),
     }) }),
   });
 }
@@ -283,13 +291,13 @@ it.each(['auto', 'on'] as const)('hides families, prevents promotion, and reject
     expect(readFileSync(file, 'utf8')).toBe(installedReview);
     expect(attempt).toMatchObject({ ok: true, value: { unchanged: ['review'], failed: [] } });
     expect(denied.providers.kimi).toMatchObject({ mode, active: true, evidence: { kind: 'unknown', validRow: true }, gate: 'keep' });
-    expect(buildModelCycle(kimiCatalog, denied.usable)).toEqual(['default', ...CLAUDE_MODEL_ALIASES]);
+    expect(buildPickerAxes(kimiCatalog, denied.usable).providers).toEqual(['claude']);
     expect(rules(denied.authorized)).toEqual(expect.objectContaining({ rules: {}, agentSources: new Map() }));
 
     const allowed = view('signed_in');
     expect(await apply(allowed)).toMatchObject({ ok: true, value: { updatedModel: ['review'], failed: [] } });
     expect(readFileSync(file, 'utf8')).toBe(installedReview.replace('model: sonnet', 'model: kimi-test'));
-    expect(buildModelCycle(kimiCatalog, allowed.usable)).toContain('kimi-test');
+    expect(buildPickerAxes(kimiCatalog, allowed.usable).models.get('kimi')).toContain('kimi-test');
     const planned = rules(allowed.authorized);
     expect(planned.rules[planned.agentSources.get('review') ?? '']?.fallbacks).toEqual([{ target: 'kimi:kimi-test' }]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -347,8 +355,7 @@ it('reads the committed blocks and stored choices without a write', async () => 
 });
 
 it('uses the exact saved name and the highest shipped default for all agents on it', () => {
-  const catalog = { known: true, source: 'cache', models: [{ id: 'kimi-id', provider: 'kimi', aliases: ['saved-kimi'] }],
-    aliasToId: new Map([['saved-kimi', 'kimi-id']]), selectableNames: ['saved-kimi'], cursorPool: null } as const;
+  const catalog = modelCatalog([modelRow('kimi', 'saved-kimi', { resolvedId: 'kimi-id' })]);
   const rows = [{ model: 'saved-kimi', shippedDefault: 'sonnet' }, { model: 'saved-kimi', shippedDefault: 'opus' },
     { model: 'cursor:example', shippedDefault: 'haiku' }, { model: 'cursor:unranked', shippedDefault: 'fable' },
     { model: 'uncached', shippedDefault: 'opus' }] as const;

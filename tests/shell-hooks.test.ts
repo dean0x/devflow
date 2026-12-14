@@ -11,7 +11,8 @@ import { requireBuiltCli } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { buildRoutingConfigJson, resolveProxyBin } from '../src/core/proxy-state.js';
 import { withProxySpawnLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
-import { CURSOR_MODEL_ID_RE } from '../src/core/routing-providers.js';
+import { QUALIFIED_MODEL_ID_RE } from '../src/core/routing-providers.js';
+import { isValidAgentModelName } from '../src/core/agent-frontmatter.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { CURATION_DIR_NAME, LEGACY_NAMES, curationMoveMarkerKey } from '../src/core/project-paths.js';
 import { getCurationMoveMarkerPath } from '../src/core/curation-move-notice.js';
@@ -4530,48 +4531,44 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
       expect(line).not.toContain('sonnet');
     });
 
+    const qualifiedProbes = ['codex', 'kimi', 'gemini', 'cursor'].flatMap(prefix => [
+      { model: `${prefix}:A0._-${'x'.repeat(123)}`, valid: true },
+      { model: `${prefix}:${'x'.repeat(129)}`, valid: false },
+    ]);
+
     it.each([
-      ['a pool id', 'cursor:composer-2.5'],
-      ['a 128-character id', `cursor:A0._-${'x'.repeat(123)}`],
-    ])('layer 2: a Cursor mapping with %s wins without adding its value to the directive', (_label, model) => {
+      { model: 'grok', valid: true },
+      { model: 'x'.repeat(64), valid: true },
+      { model: 'x'.repeat(65), valid: false },
+      { model: 'cursor:opus', valid: true },
+      { model: 'cursor:', valid: false },
+      { model: 'Cursor:composer-2.5', valid: false },
+      { model: 'together:example', valid: false },
+      { model: 'other:example', valid: false },
+      { model: 'codex:sol:extra', valid: false },
+      { model: 'kimi:-k2', valid: false },
+      { model: 'gemini:café', valid: false },
+      { model: 'cursor:composer\n', valid: false },
+      ...qualifiedProbes,
+    ])('layer 2: model $model takes precedence only if the TypeScript grammar accepts it ($valid)', ({ model, valid }) => {
       setMapping({ curate: { model } });
       setGlobal('sonnet');
 
-      seedQueue(tmpDir);
-      const { stdout, exitCode } = runHook(CONTEXT_HOOK, { cwd: tmpDir }, homeDir);
-      expect(exitCode).toBe(0);
-      const ctx = contextOf(stdout);
-      expect(ctx).toContain('Agent(subagent_type="Curate", run_in_background: true,');
-      expect(ctx).not.toContain(model);
+      const line = spawnLine();
+      expect(line.includes('model="sonnet"')).toBe(!valid);
+      expect(line.includes('model=')).toBe(!valid);
+      expect(isValidAgentModelName(model)).toBe(valid);
+      expect(line).not.toContain(model);
     });
 
-    it.each([
-      ['an empty id', 'cursor:'],
-      ['a differently cased prefix', 'Cursor:composer-2.5'],
-      ['a bare-only provider', 'kimi:k2'],
-      ['a leading hyphen', 'cursor:-composer'],
-      ['an accented letter', 'cursor:café'],
-      ['a trailing newline', 'cursor:composer\n'],
-      ['a 129-character id', `cursor:${'x'.repeat(129)}`],
-    ])('layer 2: a qualified name with %s falls through to the global file', (_label, model) => {
-      setMapping({ curate: { model } });
-      setGlobal('sonnet');
-
-      expect(spawnLine()).toContain('model="sonnet"');
-    });
-
-    it('pins the hook Cursor id character sets and length to the TypeScript grammar', () => {
+    it('pins the hook character sets to the TypeScript grammar', () => {
       const hook = fs.readFileSync(CONTEXT_HOOK, 'utf8');
       const head = /^ +_SC_NAME_HEAD='([^']+)'$/m.exec(hook)?.[1] ?? '';
       const tailExtra = /^ +_SC_NAME_TAIL="\$\{_SC_NAME_HEAD\}([^"]*)"$/m.exec(hook)?.[1] ?? '';
-      const max = /^ +cursor:\*\).*_SC_NAME_MAX_LEN=(\d+) ;;$/m.exec(hook)?.[1];
-      const tailLimit = /\{0,(\d+)\}\$$/.exec(CURSOR_MODEL_ID_RE.source)?.[1];
       const ascii = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code));
 
-      expect([...head].sort()).toEqual(ascii.filter(char => CURSOR_MODEL_ID_RE.test(char)));
-      expect([...(head + tailExtra)].sort()).toEqual(ascii.filter(char => CURSOR_MODEL_ID_RE.test(`a${char}`)));
-      expect(tailLimit).toBeDefined();
-      expect(Number(max)).toBe(Number(tailLimit) + 1);
+      expect([...head].sort()).toEqual(ascii.filter(char => QUALIFIED_MODEL_ID_RE.test(char)));
+      expect([...(head + tailExtra)].sort()).toEqual(ascii.filter(char => QUALIFIED_MODEL_ID_RE.test(`a${char}`)));
     });
 
     // The hook is bash and never runs the TypeScript key canonicalisation, so a mapping

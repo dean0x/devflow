@@ -48,7 +48,7 @@ When an agent only needs a subset of tools, prefer platform-enforced restriction
 - **Allowlist (`tools:`)** — the agent holds exactly the tools named. This is the default for an agent that needs no user-environment MCP or web access. A whole-server entry `mcp__<server>` grants every tool that server exposes, deferred behind `ToolSearch`; an entry for a server that is not connected grants nothing and does not block launch. Git and Tracker list only built-in tools in source, and the installer appends one `mcp__<name>` per configured tracker server.
 - **Denylist (`disallowedTools:`)** — the agent keeps every tool except the ones named, MCP and web tools included. Use it where the agent must keep that access (Code, Fix, Refactor, Research). Code, Fix, Refactor, Research, Harden and Polish also deny `Monitor`, `TaskStop`, `Workflow`, `Artifact`, `ListAgents` and `ReportFindings`, because no path of these agents uses them, and each start pays tokens for every tool it lists. They start, stop and message no agent and publish no page. None of them starts a background run: Harden runs only the test files it changed, and Polish runs no build, test or lint command. The end notice re-invokes a spawned subagent whose foreground call passes its timeout, so none needs `Monitor`. None of them reports findings with `ReportFindings`: Harden reports in its final message and Research writes its findings to `OUTPUT_PATH`. Harden and Polish also deny `mcp__*`, which drops every MCP tool and keeps web access, so code scanning runs in Code alone. Spell every other name out: a wildcard removes every name it matches.
 
-Add a new key as a YAML block list, one name per line. Neither key is touched by `devflow agents --set` or by the reapply on `devflow init`, which rewrite only the `model:` and `effort:` lines; the tracker-server stamp is the one installer edit to a `tools:` line.
+Add a new key as a YAML block list, with one name per line. Agent overrides change only `model:`, `provider:`, and `effort:`. The tracker-server stamp is the only installer edit to a `tools:` line.
 
 An allowlist silently constrains how an agent can act, so the body must not direct a tool its frontmatter removes. That covers a call, "the X tool", a skill load and a `ToolSearch` `select:` load, and also every verb: update, refresh, amend, append and patch imply `Edit`, and loading a skill implies `Skill`. `tests/guards/agent-config.test.ts` holds the shipped table and checks the body and each preloaded skill against it.
 
@@ -112,18 +112,18 @@ Devflow ships with explicit model assignments in agent frontmatter (Opus for ana
 
 **Management:**
 ```bash
-npx devflow-kit agents               # Interactive TUI — navigate, cycle model, save
-npx devflow-kit agents --list        # Print all agents with current assignments
-npx devflow-kit agents --set review --model sol          # Assign one agent via CLI (alias auto-tracks current generation)
+npx devflow-kit agents                                  # Select a provider, model, and effort
+npx devflow-kit agents --list                           # Show current assignments
+npx devflow-kit agents --set review --provider codex --model sol # Select the Codex sol family
 npx devflow-kit agents --reset                          # Reset all agents to shipped defaults (prompts)
 npx devflow-kit agents --reset --yes                    # Skip confirmation prompt
 ```
 
 **Convergence:** `reapplyAgentMapping` runs after every `devflow init` (post-install). It reads `agent-models.json` and rewrites the matching agent frontmatter so your assignments survive reinstalls and plugin updates.
 
-**External model names:** Use bare model IDs or aliases for Codex, Kimi, and Gemini. Use `cursor:<model-id>` for Cursor. Devflow writes this value as a plain YAML scalar, for example `model: cursor:composer-2.5`. The memory worker accepts only Claude model names. See [provider setup](proxy.md#provider-setup).
+**External model pair:** For a new external choice, Devflow saves the exact schema 4 `modelLine` and provider ID in the mapping. It writes both values to agent frontmatter, for example `model: grok` with `provider: cursor`. Claude models have no `provider:` line. Claude Code sends the model line as-is and does not use `provider:` to select the route. See [Agent model lines](proxy.md#agent-model-lines).
 
-**Dormancy:** When external model routing is off, agents use their shipped model instead of a saved external model. The TUI shows the saved value with a dim note, for example `sol saved`. `devflow proxy --enable` applies the saved model. `devflow proxy --disable` restores the shipped model but keeps the saved choice. Codex aliases such as `sol`, `terra`, and `luna` follow the current model generation.
+**Dormancy:** If the proxy or provider is off, agents use their shipped models. Devflow keeps the saved pair. A sign-in change alone leaves an installed route in place. For a mismatch, reapply uses the shipped default. For an unproven pair, reapply leaves the installed file unchanged while the proxy is on.
 
 **Named fallback rules:** `agent-models.json` keeps the Claude primary choice, ordered `fallback` targets, and any `triggers` override. It does not store the generated `devflow-` name. Agents with the same Claude model ID, ordered targets, and triggers share one rule, its provider choices, and its cooldown.
 
