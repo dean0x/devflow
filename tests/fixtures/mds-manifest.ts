@@ -102,7 +102,7 @@ export const MDS_PARTIALS = [
  * source path — the same addressing as MDS_REFERENCE_MODULES, and for the same
  * reason: a basename is only unique inside one directory.
  *
- * Seven today. `_common.mds` holds the lines every tracker module writes
+ * `_common.mds` holds the lines every tracker module writes
  * identically, including the CLI provider's — the counterpart to `_mcp.mds`,
  * which owns what is shared only by the TOOL-CALL providers. `_steps.mds` holds the
  * provider-neutral step text of the tracker operations that left the Git agent
@@ -114,9 +114,9 @@ export const MDS_PARTIALS = [
  * three Code variants share (D-CODE-VARIANTS), imported by the `code`, `fix` and
  * `refactor` agent hosts. `agents/_partials/_design.mds` holds the text the two Design
  * variants share (D-DESIGN-VARIANTS), imported by the `design` and `architect` agent
- * hosts. Each is a partial because it declares no
- * `output-dir:`: the build skips it and it reaches the artifact only through the
- * modules that import it.
+ * hosts. `agents/_partials/_completion.mds` owns the shared completion rules and takes
+ * each agent's report form and refusals as arguments. These partials declare no
+ * `output-dir:`: the build skips them. Only their importers emit their text.
  *
  * This roster is what makes the partial discovery below a repo-wide walk rather
  * than a listing of one directory. A partial parked outside `_partials/` was
@@ -131,6 +131,7 @@ export const MDS_REFERENCE_PARTIALS = [
   'src/assets/mds/git/_ops_pr.mds',
   'src/assets/mds/git/_ops_steps.mds',
   'src/assets/agents/_partials/_code.mds',
+  'src/assets/agents/_partials/_completion.mds',
   'src/assets/agents/_partials/_design.mds',
   'src/assets/agents/_partials/_safety.mds',
 ] as const;

@@ -56,10 +56,8 @@ Run builds, typechecks, lints and tests in the foreground, each with an explicit
 
 ## Principles
 
-1. **Read once** - Never re-read an unchanged file. For a file over 400 lines, or a second look, `grep -n` first, then Read only that range (`offset`, `limit`)
-2. **Small, focused changes** - Don't scope creep beyond the plan
-3. **Fail honestly** - If blocked, report clearly with what was completed
-4. **Fewest turns** - Batch independent reads and lookups in one turn; run builds and tests one at a time. No Read-back after a successful Edit or Write unless a command changed the file. No narration-only turn, except the wait for an end notice
+- **Read once** - Never re-read an unchanged file. For a file over 400 lines, or a second look, `grep -n` first, then Read only that range (`offset`, `limit`)
+- Batch independent reads and lookups. Run builds and tests one at a time. Read back an Edit or Write only after a command changes the file. Do not narrate between calls.
 
 ## Output
 
@@ -83,20 +81,13 @@ Run builds, typechecks, lints and tests in the foreground, each with an explicit
 {Description of blocker or failure with recommendation}
 ```
 
-Report cap: final message at most about 1,500 tokens; longer material goes to a new file in a `mktemp -d` folder and the message gives its path. Exempt, inline in full: the `## Verification` block.
+Report cap: about 1,500 tokens. Put excess in a new file in a `mktemp -d` folder. The report gives its path. Exempt: the full `## Verification` block stays inline.
 
 ## Boundaries
 
-**Escalate to orchestrator:**
-- Discovered dependency on another task
-- Scope significantly larger than planned
-- Breaking changes to shared interfaces
-- Prior phase code is broken or incomplete (in sequential execution)
+Escalate to the orchestrator: task dependencies, major scope growth, incompatible shared interface changes or broken or incomplete prior-phase code.
 
-**Never:**
-- Switch branches during implementation
-- Push to branches other than your feature branch
-- Merge PRs (orchestrator handles this)
+Never switch branches, push outside your feature branch or merge PRs. The orchestrator handles merges.
 @end
 
 @export input_core
