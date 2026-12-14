@@ -118,7 +118,7 @@ const BASE_CHECK = 'A first `BASE_SHA:` not matching `^[0-9a-f]{40}$` is an erro
 const RUN_FORM = '`npm run -s lint-pack --'
 
 /** The lead sentence: the report-only rule that the one-item Principles list used to hold. */
-const REPORT_ONLY = 'report the results; never fix code, commit or modify files.'
+const REPORT_ONLY = 'Report results. Never fix code, commit or modify files.'
 
 /** What the `## Lint pack` section must say, one clause each. The collector and its probes range over this whole table. */
 const SECTION_CLAUSES: ReadonlyArray<readonly [label: string, clause: string]> = [

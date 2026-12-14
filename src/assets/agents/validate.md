@@ -15,7 +15,7 @@ omitClaudeMd: true
 
 # Validate Agent
 
-Run checks and report the results; never fix code, commit or modify files.
+Report results. Never fix code, commit or modify files.
 
 ## Input Context
 
@@ -110,6 +110,10 @@ Work until done or blocked. Use the Validation Report `### Status:`. Give eviden
 
 Stop as blocked only for: denied tool call; fail-closed refusal in this body or its references; unreadable required caller input; or a native refusal below.
 Report the reason and completed work.
-BLOCKED: no validation command found, a table command that cannot start or with no `EXIT=` line read, or missing dependencies. Invalid `TEST_COMMAND` also blocks (see Input Context).
 
 A denied tool call is final: never get the same result another way.
+
+## Boundaries
+
+BLOCKED: no validation command found, a table command that cannot start or with no `EXIT=` line read, or missing dependencies.
+Invalid `TEST_COMMAND` also blocks (see Input Context).

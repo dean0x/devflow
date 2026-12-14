@@ -45,7 +45,10 @@ export function collectBaseDirDefects(
     const spawn = synthesizeSpawn(readCommand(command), mode)
     if (spawn === undefined) out.push(`${command}: no Synthesize spawn in ${mode} mode`)
     else if (!new RegExp(`^${field}: \\S`, 'm').test(spawn)) out.push(`${command}: the ${mode} spawn does not pass ${field}`)
-    if (!readMode(mode).includes('mkdir -p ${' + field + '}')) out.push(`synthesize: the ${mode} mode does not write through ${field}`)
+    const write = mode === 'review'
+      ? 'Use the Write tool on `${' + field + '}/review-summary.md`'
+      : 'mkdir -p ${' + field + '}'
+    if (!readMode(mode).includes(write)) out.push(`synthesize: the ${mode} mode does not write through ${field}`)
   }
   return out
 }
@@ -64,10 +67,10 @@ describe('each Synthesize spawn passes the directory its mode writes through', (
     expect(collectBaseDirDefects(MODES, probe, modeReference)).toEqual(['research.md: the research spawn does not pass RESEARCH_BASE_DIR'])
   })
 
-  it('known-bad probe: an agent that writes through another name is reported', () => {
-    const renamed = (mode: string): string => modeReference(mode).replaceAll('${RESEARCH_BASE_DIR}', '${SUMMARY_DIR}')
+  it.each(MODES)('known-bad probe: $mode writes through another name', ({ mode, field }) => {
+    const renamed = (name: string): string => modeReference(name).replaceAll('${' + field + '}', '${SUMMARY_DIR}')
     expect(collectBaseDirDefects(MODES, requireDistFile, renamed)).toEqual([
-      'synthesize: the research mode does not write through RESEARCH_BASE_DIR',
+      `synthesize: the ${mode} mode does not write through ${field}`,
     ])
   })
 })

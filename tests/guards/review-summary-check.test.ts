@@ -57,7 +57,7 @@ function collectCheckDefects(body: string, complianceOn: boolean): string[] {
   if (complianceOn && !inOrder(phase3, [CHECK, `${POST} per worktree. ${PASSED}:`, '"OPERATION: post-review-summary', 'REVIEW_SUMMARY_PATH:'])) {
     defects.push('Step 3b reads the file only after the check passes')
   }
-  if (!inOrder(phase4, [`1. ${PASSED}: ${MARKER_WRITE}`, '2. Always report', 'On a failed Step 3a check, report its failure.',
+  if (!inOrder(phase4, [`1. ${PASSED}: ${MARKER_WRITE}`, '2. Always report', 'Report a failed Step 3a check.',
     PASSED + ':', 'Review summary: `']) || countOf(phase4, 'Review summary: `') !== 1) {
     defects.push('Phase 4 reports either the checked path or the failure and writes the marker only on pass')
   }

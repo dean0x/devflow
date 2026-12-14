@@ -18,7 +18,7 @@ Run a code review of the current branch by spawning parallel review agents, then
 
 ## Usage
 
-`/code-review` (the current branch, or every reviewable worktree), `/code-review #42` (one PR), `--full` (ignore the previous review state), `--path <worktree>` (one worktree only).
+`/code-review` (reviewable worktrees), `/code-review #42` (one PR), `--full` (ignore prior review state), `--path <worktree>` (one worktree).
 
 ## Phases
 
@@ -28,10 +28,10 @@ Run a code review of the current branch by spawning parallel review agents, then
 
 **Produces:** WORKTREES
 
-1. Run `git worktree list --porcelain` and count the worktrees it lists.
+1. Count worktrees from `git worktree list --porcelain`.
    - **More than one listed:** Invoke the `devflow:worktree-support` skill, then Read its `references/discovery.md` from the skill's base directory. Apply it.
    - **Exactly one listed:** load neither the skill nor the reference.
-2. With `--path`, skip discovery and use only that listed directory. If absent, stop and report why.
+2. With `--path`, skip discovery. Stop if absent; else use only that listed path.
 3. For several candidates, report "Found N reviewable worktrees: {paths and branches}" and use the multi-worktree flow.
 
 #### Step 0b: Resolve the compliance lens and gate level
@@ -124,7 +124,7 @@ F='{REVIEW_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body'
 
 For each worktree, also with `--full`:
 1. After Step 0d item 1 passes, run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews resolved; echo "exit=$?"`.
-2. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line. Require canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`. DIR must be `none` for COUNT=0, else a plain absolute path below `{worktree}/.devflow/docs/reviews/` without quotes, controls, empty, `.` or `..` parts. On any other result, stop and report the script's reason or the invalid result.
+2. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line. Require canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`. For COUNT=0 require DIR `none`; else require an absolute path below `{worktree}/.devflow/docs/reviews/`, with no quotes, controls, or empty, `.` or `..` parts. Else stop with the reason.
 3. Set PRIOR_DIR = DIR and count = COUNT. If COUNT=0, set CYCLE_NUMBER=1 and both PRIOR_RESOLUTIONS and `prior_resolutions_path` to `(none)`. Skip item 4 in that case.
 4. Otherwise: set CYCLE_NUMBER = count + 1. Read `{PRIOR_DIR}/resolution-summary.md` as PRIOR_RESOLUTIONS minus each section from a heading line (fenced or not) with the word `Private` (any case) not followed by a letter or digit, to the next unfenced heading with as many `#` as its start or fewer, else at end of file. Close any fence it leaves open. When unsure, cut more; if the cut fails, PRIOR_RESOLUTIONS=(none). Write the cut text with the Write tool to `{REVIEW_DIR}/prior-resolutions.txt`; never copy, `cat`, redirect or filter the source file into it. `prior_resolutions_path` is that path; if the cut or the Write fails it is `(none)`.
 
@@ -226,7 +226,7 @@ When `DIFF_CLASS` is `code`, use `paths.txt` to choose conditional reviews:
 | Docs or significant code | documentation |
 | COMPLIANCE_ACTIVE AND diff touches regulated surface | compliance |
 
-Regulated surfaces: data models, auth flows, logging/observability, payments, IaC, retention.
+If `COMPLIANCE_ACTIVE` AND the diff touches regulated surface (data models, auth flows, logging/observability, payments, IaC, retention): on a `code` diff, add `compliance`.
 
 **Language focus stamp.** The eight language focuses — `typescript`, `react`, `accessibility`, `ui-design`, `go`, `java`, `python`, `rust` — ship with optional plugins, and the installer stamps the ones installed on this machine onto this line, rewriting it on every install and on `uninstall --plugin`:
 
@@ -290,6 +290,9 @@ The core, database, dependencies, documentation and compliance focuses, and ever
 <!-- curation:end -->
 
 {{decisions_load()}}
+<!-- curation:on -->
+Pass `DECISIONS_CONTEXT` to all Review agents as one shared slice for the diff.
+<!-- curation:end -->
 {{knowledge_load()}}
 
 ### Phase 2: Run Reviews (Parallel)
@@ -412,12 +415,13 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 
 1. Only if the Step 3a check passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
 2. Always report per worktree:
-   - Merge recommendation, counts by category and other artifact paths.
-   - On a failed Step 3a check, report its failure.
+   - Recommendation, category counts and artifact paths.
+   - Report a failed Step 3a check.
    - Only if the Step 3a check passed:
 <!-- compliance:on -->
      - Review summary: `{REVIEW_DIR}/review-summary.md`
-     - Review comment status and Publication status, as returned by Git.
+     - Review comment status.
+     - Publication status: FULL (private repo) | FULL (config override) | STUB (public repository) | OFF (publication disabled by config) | STUB (visibility undeterminable) | STUB (evidence policy) (from Git agent)
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned
 <!-- compliance:off -->
      - Review summary: `.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md` (local; not posted)
@@ -429,9 +433,9 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 ```
 /code-review
 <!-- compliance:on -->
-├─ Phase 0: Worktree Discovery & Pre-flight, Steps 0a-0f (Git agent per worktree, parallel)
+├─ Phase 0: Worktree Discovery & Pre-flight, Steps 0a-0f (parallel Git agents)
 <!-- compliance:off -->
-├─ Phase 0: Worktree Discovery & Pre-flight, Steps 0a-0e (Git agent per worktree, parallel)
+├─ Phase 0: Worktree Discovery & Pre-flight, Steps 0a-0e (parallel Git agents)
 <!-- compliance:end -->
 └─ Per worktree:
    ├─ Phase 1: Classify the diff, choose focuses, write diff.patch and diff-{focus}.patch

@@ -876,7 +876,7 @@ describe('the command carries the gate-level block, outside the curation arms (A
     }
     expect(defects(seed(ON, '#### Step 0b: Resolve the compliance lens and gate level', '#### Step 0b: Resolve the compliance lens')))
       .toContain('a Step 0b title names the compliance lens alone, but the step also yields GATE_LEVEL')
-    expect(defects(seed(ON, '├─ Step 0b: Resolve the compliance lens and gate level', '├─ Step 0b: Resolve the compliance lens')))
+    expect(defects(seed(ON, '└─ Per worktree:', '├─ Step 0b: Resolve the compliance lens\n└─ Per worktree:')))
       .toContain('a Step 0b title names the compliance lens alone, but the step also yields GATE_LEVEL')
     const unconditional = seed(ON, 'REVIEW_FOCUS_LIST starts with the eight core focuses', 'the eight core focuses are unconditional; REVIEW_FOCUS_LIST holds the language focuses')
     expect(defects(unconditional)).toContain('Step 1.2 calls the core focuses unconditional, but Step 1.2b narrows them')

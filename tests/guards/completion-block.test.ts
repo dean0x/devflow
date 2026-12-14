@@ -141,7 +141,8 @@ function collectCompletionDefects(body: string, agent: Agent): string[] {
   if (/\bDEGRADED\b/.test(block)) defects.push('completion adds DEGRADED to the stop rules')
   if (MISSING_OPERATION.test(block) !== (agent.slug === 'fix')) defects.push('only Fix blocks on a missing OPERATION')
   for (const rule of agent.refusals) {
-    if (!block.includes(rule)) defects.push(`missing native refusal: ${rule}`)
+    const source = agent.slug === 'validate' ? sectionsNamed(body, '## Boundaries')[0] ?? '' : block
+    if (!source.includes(rule)) defects.push(`missing native refusal: ${rule}`)
   }
   return defects
 }
@@ -180,7 +181,7 @@ describe('agent completion contract', () => {
   })
 
   it('registers the completion source as a non-emitting MDS partial', () => {
-    expect(MDS_REFERENCE_PARTIALS).toContain('src/assets/agents/_partials/_completion.mds')
+    expect(MDS_REFERENCE_PARTIALS).toContain(['src', 'assets', 'agents', '_partials', '_completion.mds'].join('/'))
   })
 
   it.each([

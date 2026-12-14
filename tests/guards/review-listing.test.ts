@@ -64,8 +64,11 @@ function collectReviewListingDefects(caller: Caller, body: string): string[] {
     if (!/Else exclude it and report why\./.test(step) || !/Keep DIR `none` for the bug-analysis check/.test(step)) {
       defects.push('discovery must report and exclude bad results, not empty results');
     }
-  } else if (!check.includes('On any other result, stop and report the script\'s reason or the invalid result.')) {
-    defects.push('bad result must stop with its reason');
+  } else {
+    const stopRule = stamped
+      ? 'On any other result, stop and report the script\'s reason or the invalid result.'
+      : 'Else stop with the reason.';
+    if (!check.includes(stopRule)) defects.push('bad result must stop with its reason');
   }
   if (stamped) {
     const legacy = step.indexOf('**Legacy fallback:**');
