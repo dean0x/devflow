@@ -738,7 +738,7 @@
       "pattern": "const VALIDATE_BODY_MAX_BYTES = 7_202",
       "occurrences": 1,
       "sourceFile": "tests/guards/validate-lint-pack.test.ts",
-      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 6,916. New value: 7,202, the measured size with no headroom. Reason: Validate adds the shared completion rules and keeps its command, exit and input refusal rules. Cuts to the lead, validation order and report cap pay for part of the addition."
+      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 7,202, the measured size with no headroom. Reason: The TEST_COMMAND header grammar and refusal rules add 1,050 bytes. The shared completion rules add a net 286 bytes after cuts to the lead, validation order and report cap."
     },
     {
       "id": "review-body-max",
