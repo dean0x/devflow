@@ -425,7 +425,7 @@ describe('schema 4 catalog', () => {
     expect(result).toMatchObject({ ok: true, value: { rows: [{ modelLine: `cursor:${name}` }], droppedRows: 2 } });
   });
 
-  it('keeps non-picker bare ownership, but excludes non-picker and inactive rows from families', () => {
+  it('proves bare pairs for non-picker, retired and unroutable rows without offering their families', () => {
     const result = parseModelsJson(JSON.stringify(modelPayload([
       modelRow('kimi', 'k3', { family: null, picker: false }),
       modelRow('kimi', 'retired', { retired: true }), modelRow('kimi', 'blocked', { routable: false }),
@@ -435,6 +435,13 @@ describe('schema 4 catalog', () => {
     expect([...result.value.families.get('kimi') ?? []]).toEqual([['kimi', expect.objectContaining({
       modelLine: 'kimi', contextWindow: null, billing: 'subscription', efforts: ['low', 'max'],
     })]]);
+    const catalog = { known: true, source: 'cache', ...result.value } as const;
+    expect(['k3', 'retired', 'blocked'].map(model => providerOfEntry(catalog, { model, provider: 'kimi' }, '0.15.0')))
+      .toEqual([
+        { kind: 'agreed', provider: 'kimi' },
+        { kind: 'agreed', provider: 'kimi' },
+        { kind: 'agreed', provider: 'kimi' },
+      ]);
     expect(result.value.bareLines.get('k3')).toMatchObject({ family: null, resolvedId: 'k3' });
   });
 
