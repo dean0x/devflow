@@ -43,7 +43,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { requireBuiltCli, sandboxEnv } from '../helpers.js';
-import { stampAgentTools } from '../../src/core/agent-frontmatter.js';
+import { readStampedTools, stampAgentTools } from '../../src/core/agent-frontmatter.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../src/core/tracker.js';
 import { tarballInstallCommand } from './npm-install.js';
 
@@ -302,55 +302,33 @@ describe('Clause (ii) file-residue: tarball install into scratch HOME → devflo
     expect(SCRATCH_HOME).not.toBe(os.homedir());
   });
 
-  // ── Step 9: the installed Git agent came from dist/compliance-off/agents/ (AC-1.9) ──
+  // ── Step 9: init installs the compiled agent variants from the tarball ──
 
-  it('the installed Git agent is dist/compliance-off/agents/git.md plus the tracker-server stamp and nothing else (AC-1.9)', async () => {
-    // The Git agent ships only as compiled artifacts now. The installer resolves
-    // agents dist-first, but nothing observed that end to end: this compares the
-    // file `devflow init` wrote under the scratch HOME against the compiled
-    // artifact inside the installed tarball. A src-first installer, or a publish
-    // built with `npm run build:cli` alone, fails here.
-    //
-    // The scratch HOME is a fresh machine, where the compliance switch is off. The
-    // Git agent has no both-off build, so the compliance-off file is its variant
-    // whatever the curation switch is, and that file is the one to compare with.
-    //
-    // The install appends the default tracker servers to the installed `tools:` line
-    // of the Git agent, so the two files differ by that stamp alone: removing it from
-    // the installed copy gives the compiled artifact back, byte for byte.
+  it('installs the compliance-off Git agent byte for byte and stamps the Track agent (AC-1.9, AC-29)', async () => {
+    // A fresh HOME selects the compliance-off variants. Read the compiled files
+    // from the installed tarball to check both the package and the installer.
     const installedDist = path.join(INSTALL_DIR, 'node_modules', 'devflow-kit', 'dist');
-    const compiled = path.join(installedDist, 'compliance-off', 'agents', 'git.md');
-    const allOn = path.join(installedDist, 'agents', 'git.md');
-    const installed = path.join(SCRATCH_HOME, '.claude', 'agents', 'devflow', 'git.md');
+    const compiledAgents = path.join(installedDist, 'compliance-off', 'agents');
+    const installedAgents = path.join(SCRATCH_HOME, '.claude', 'agents', 'devflow');
 
-    const compiledContent = await fs.readFile(compiled, 'utf-8');
-    const allOnContent = await fs.readFile(allOn, 'utf-8');
-    const installedContent = await fs.readFile(installed, 'utf-8');
+    const compiledGit = await fs.readFile(path.join(compiledAgents, 'git.md'), 'utf-8');
+    const allOnGit = await fs.readFile(path.join(installedDist, 'agents', 'git.md'), 'utf-8');
+    const installedGit = await fs.readFile(path.join(installedAgents, 'git.md'), 'utf-8');
 
-    expect(
-      compiledContent.length,
-      'compiled agent is empty — the guard would compare nothing',
-    ).toBeGreaterThan(0);
-    // Non-vacuity: the two builds differ, so a match with the compliance-off file
-    // proves which variant the installer chose.
-    expect(
-      compiledContent,
-      'the compliance-off Git agent equals the all-on build — the guard cannot tell the variants apart',
-    ).not.toBe(allOnContent);
-    // Non-vacuity: the installed copy wears the default stamp, so the comparison
-    // below is between two files that really did differ before the stamp came off.
-    const stampedTools = trackerServerTools(TRACKER_MCP_SERVERS_DEFAULT).map(t => `"${t}"`).join(', ');
-    expect(installedContent, 'the installed Git agent carries no tracker-server stamp').toContain(stampedTools);
-    expect(compiledContent, 'the compiled Git agent must carry no stamp').not.toContain(stampedTools);
+    expect(compiledGit, 'the two Git variants must differ').not.toBe(allOnGit);
+    expect(installedGit, 'Git must match the compiled compliance-off variant').toBe(compiledGit);
+    expect(readStampedTools(installedGit), 'Git must have no tracker-server stamp').toEqual({ ok: true, value: [] });
 
-    const unstamped = stampAgentTools(installedContent, []);
-    expect(unstamped.ok, 'the installed Git agent has no stampable tools line').toBe(true);
-    expect(
-      unstamped.ok && unstamped.value.content,
-      `The installed Git agent must be the compiled artifact bar the tracker-server stamp.\n` +
-      `  compiled: ${compiled}\n  installed: ${installed}\n` +
-      `A mismatch means the installer resolved a source file instead, or the tarball\n` +
-      `was built without \`npm run build:mds\`.`,
-    ).toBe(compiledContent);
+    const compiledTrack = await fs.readFile(path.join(compiledAgents, 'track.md'), 'utf-8');
+    const installedTrack = await fs.readFile(path.join(installedAgents, 'track.md'), 'utf-8');
+
+    expect(readStampedTools(installedTrack), 'Track must carry the default tracker-server stamp').toEqual({
+      ok: true,
+      value: trackerServerTools(TRACKER_MCP_SERVERS_DEFAULT),
+    });
+    expect(stampAgentTools(installedTrack, []), 'Track must match the compiled variant apart from the stamp').toEqual({
+      ok: true,
+      value: { content: compiledTrack, changed: true },
+    });
   });
 });
