@@ -26,7 +26,7 @@ import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, 
 import { classifyLiveRelay, classifyRelayVersion, relayRestartDecision, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
 import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from '../../core/relay-upgrade.js';
 import { wrapProviderHints } from '../agents-view/render.js';
-import { readDoctorView } from '../../core/doctor-json.js';
+import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -1201,6 +1201,7 @@ export const agentsCommand = new Command('agents')
       installedRelay,
       installedRelay?.then(runtime => {
         if (!runtime.ok || !inspectRoutingBase(readRoutingBase(devflowDir)).ok) return undefined;
+        if (peekDoctorMarker(devflowDir) !== 'free') return undefined;
         return readDoctorView({ binPath: runtime.value.binPath, configPath: path.join(devflowDir, 'proxy-routing.json'), devflowDir });
       }),
     ]);

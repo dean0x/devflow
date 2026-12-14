@@ -981,6 +981,32 @@ describe('agents TUI saves and provider view', () => {
     expect(seen.mock.calls.flat().flat()).not.toContain(restartLine);
   });
 
+  it.each([
+    { status: 'busy', phase: 'reserved', pid: process.pid, reads: 0, models: ['kimi-test'] },
+    { status: 'unknown', phase: 'reserved', pid: 987654321, reads: 0, models: ['kimi-test'] },
+    { status: 'free', phase: 'running', pid: 987654321, reads: 1, models: undefined },
+  ])('uses the correct sign-in evidence and keeps the $status marker', async ({ phase, pid, reads, models }) => {
+    await signIn('signed_in');
+    const marker = path.join(devflowDir(), doctor.DOCTOR_MARKER_NAME);
+    const record = JSON.stringify({ v: 1, token: 'a'.repeat(32), phase, ownerPid: pid,
+      childPid: phase === 'running' ? pid : null, at: 0 });
+    await fs.writeFile(marker, record, { mode: 0o600 });
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
+    const viewRead = vi.mocked(doctor.readDoctorView).mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({
+      schema: 1, version: '0.15.0', providers: [{ id: 'kimi', state: 'signed_out', expiresAt: null, renewable: false }],
+    })), 0));
+    const picker = vi.fn(async (state: AgentsViewState): Promise<terminal.TuiResult> => ({ action: 'cancel', state }));
+
+    const result = await runTui(picker);
+
+    expect(result.exitCode).toBeUndefined();
+    expect(picker).toHaveBeenCalledOnce();
+    expect({ reads: viewRead.mock.calls.length, models: picker.mock.lastCall?.[0].picker.models.get('kimi') })
+      .toEqual({ reads, models });
+    expect(await fs.readFile(marker, 'utf8')).toBe(record);
+  });
+
   it('shows a new sign-in without writing state and saves a new provider before one refresh', async () => {
     await signIn('unknown');
     const base = '{"port":49123}\n';

@@ -270,7 +270,11 @@ export async function runDoctorJson(
   });
 }
 
-/** D-PROVIDER-AUTHORITY: Picker evidence is transient. Only a writer claims a marker or logs doctor output. */
+/**
+ * D-PROVIDER-AUTHORITY: Picker evidence is transient. Only a writer claims a marker or logs doctor output.
+ * The picker peeks at the marker first. The peek does not grant exclusive admission.
+ * The picker does not track a child that runs past the poll deadline.
+ */
 export function readDoctorView(paths: DoctorPaths): Promise<Result<DoctorResult, DoctorError>> {
   return collectDoctor(paths, {});
 }
