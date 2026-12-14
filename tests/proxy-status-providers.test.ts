@@ -115,10 +115,10 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
       code: { model: 'cursor:opus', provider: 'cursor' },
       review: { model: 'cursor:grok', provider: 'codex', fallback: ['cursor:composer'] },
     } }));
-    const output = (await statusInfo({ cursor: {} })).join('\n');
+    const output = stripVTControlCharacters((await statusInfo({ cursor: {} })).join('\n'));
     expect(output).toContain('Cursor: routing on');
-    expect(output).toContain('External-mapped agents: 1');
-    expect(output).not.toContain('External-mapped agents: 2');
+    expect(output.split('\n').filter(line => line.startsWith('External-mapped agents:')))
+      .toEqual(['External-mapped agents: 1']);
   });
 
   it('shows Kimi off after the provider command saves off and removes its block', async () => {
