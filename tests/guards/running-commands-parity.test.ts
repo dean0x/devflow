@@ -185,7 +185,7 @@ function collectTestAddendumDefects(test: string): string[] {
   const start = test.indexOf('## Dev server (test.md only)')
   const next = collectUnfencedH2(test).find(h => h.index > start)
   const section = start === -1 ? '' : test.slice(start, next?.index ?? test.length)
-  for (const needle of ['browser-testing.md', 'background', 'bounded loop', 'kill', 'Never report while it runs']) {
+  for (const needle of ['browser-testing.md', 'background', 'bounded loop', 'Stop the server before the report.']) {
     if (!section.includes(needle)) defects.push(`test.md: dev-server addendum lacks "${needle}"`)
   }
   const outsideBlock = collectBlocks(test).reduce((rest, b) => rest.replace(b, ''), test)
