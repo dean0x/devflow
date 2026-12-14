@@ -23,9 +23,10 @@
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
-import { relayRestartDecision, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
+import { classifyLiveRelay, classifyRelayVersion, relayRestartDecision, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
 import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from '../../core/relay-upgrade.js';
 import { wrapProviderHints } from '../agents-view/render.js';
+import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -60,7 +61,7 @@ import {
   type ShippedAgentDefault,
 } from '../../core/agent-models.js';
 import {
-  CLAUDE_MODEL_ALIASES,
+  isClaudeModelName,
   isDormantExternalModel,
 } from '../../core/external-models.js';
 import {
@@ -70,15 +71,21 @@ import {
   type AgentState,
 } from '../../core/agent-state.js';
 import { isValidModelName } from '../../core/agent-frontmatter.js';
-import { providerSignInLabel, readProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
+import { providerSignInLabel, readProviderView, type PickerProviderView, type ProviderSignInLabel, type ProviderView } from '../../core/provider-fallback.js';
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
+  CLAUDE_PROVIDER_LABEL,
+  isOptInProviderId,
   isPaidModelName,
+  isRoutingProviderId,
   OLD_RELAY_NOTICE,
+  PAID_MODEL_HINT,
+  QUALIFIED_MODEL_ID_RE,
   parseQualifiedModel,
   providerSetupLine,
   providerSetupLines,
   ROUTING_PROVIDERS,
+  type RoutingProviderId,
 } from '../../core/routing-providers.js';
 import { getAllAgentNames } from '../../core/plugins.js';
 import {
@@ -87,13 +94,12 @@ import {
 } from '../../targets/claude-code/claude-paths.js';
 import {
   buildRow,
-  buildModelCycle,
-  buildModelProviderLabels,
-  buildPickerNameMap,
+  buildPickerAxes,
   computeViewportHeight,
   isDirtyModel,
   isDirtyEffort,
   persistedModelFor,
+  persistedProviderFor,
   persistedEffortFor,
   type AgentsViewState,
   type AgentRow,
@@ -104,10 +110,12 @@ import {
   getClaudeModelsCached,
   getExternalModelsCached,
   type ClaudeFallbackCatalog,
+  providerOfEntry,
   providerOfName,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
 import { modelCacheDir } from '../../core/cache.js';
+import { buildModelChoices } from '../../core/model-choices.js';
 
 // ---------------------------------------------------------------------------
 // Result type (local pattern)
@@ -129,28 +137,33 @@ function Err<E>(error: E): Result<never, E> {
 
 export interface SetArgs {
   model?: string;
+  provider?: string;
   effort?: string;
   fallback?: string;
   triggers?: string;
 }
 
-type ParsedSetArgs = Pick<SetArgs, 'model' | 'effort'> & {
+type SetModel = { readonly model?: string; readonly provider?: RoutingProviderId };
+type ParsedSetArgs = SetModel & Pick<SetArgs, 'effort'> & {
   fallback?: readonly string[] | 'default';
   triggers?: readonly FallbackTrigger[] | 'default';
   warnings?: readonly string[];
 };
 
-interface FallbackSetContext {
+interface SetContext {
   readonly entry?: AgentMapping;
+  readonly relayVersion?: string | null;
   readonly shippedModel?: string;
-  readonly claudeCatalog: ClaudeFallbackCatalog;
-  readonly view: ReaderView;
+  readonly claudeCatalog?: ClaudeFallbackCatalog;
+  readonly view?: ReaderView;
 }
 
 /** D-FALLBACK-SAVE: Parse only the edited fields. Keep independent model and effort edits. */
-function parseSetFallback(args: SetArgs, context: FallbackSetContext | undefined, catalog: ExternalModelCatalog): Result<ParsedSetArgs> {
-  const { model, effort, fallback, triggers } = args;
-  const patch: ParsedSetArgs = { model, effort };
+function parseSetFallback(args: SetArgs, selection: SetModel, context: SetContext | undefined,
+  catalog: ExternalModelCatalog, relayVersion: string | null): Result<ParsedSetArgs> {
+  const { effort, fallback, triggers } = args;
+  const { model } = selection;
+  const patch: ParsedSetArgs = { ...selection, effort };
   if (fallback === 'default') {
     if (triggers !== undefined) return Err('Do not set --triggers when you clear the fallback.');
     return Ok({ ...patch, fallback });
@@ -159,6 +172,12 @@ function parseSetFallback(args: SetArgs, context: FallbackSetContext | undefined
   if (triggers !== undefined && fallback === undefined && saved === undefined) return Err('Set a fallback before you set --triggers.');
   if (fallback === undefined && (saved === undefined || (model === undefined && triggers === undefined))) return Ok(patch);
   if (fallback === undefined && model === undefined && triggers === 'default') return Ok({ ...patch, triggers });
+  if (model === undefined && context?.entry !== undefined) {
+    const pair = providerOfEntry(catalog, context.entry, relayVersion);
+    if (pair.kind === 'mismatch' || pair.kind === 'unproven') {
+      return Err('Set a Claude model before you edit the fallback. Devflow cannot verify the saved model and provider.');
+    }
+  }
   const primary = model === 'default' ? context?.shippedModel : model ?? context?.entry?.model ?? context?.shippedModel;
   if (isDormantExternalModel(model, false)) return Err('Set a Claude model or clear the fallback with --fallback default.');
   const check = validateFallbackPrimary(primary, context?.claudeCatalog ?? { known: false });
@@ -184,37 +203,66 @@ function parseSetFallback(args: SetArgs, context: FallbackSetContext | undefined
 const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with an alphanumeric character ' +
   'and contain only alphanumeric, dot, underscore, or hyphen characters (max 64 chars).';
 
-function validateAgentSetModel(model: string, catalog: ExternalModelCatalog): Result<void> {
+const SET_PROVIDERS = ['claude', ...Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)
+  .filter(id => ROUTING_PROVIDERS[id].activation !== 'never')].join(', ');
+const FILL_MODEL_CACHE = 'To fill the model list, run `devflow proxy --enable`, then open `devflow agents`.';
+
+function validateAgentSetModel(selection: SetModel, catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
+  const owner = providerOfEntry(catalog, selection, relayVersion);
+  if (owner.kind === 'claude' || owner.kind === 'agreed') return Ok(selection);
+  return Err(`Cannot verify the model provider. ${FILL_MODEL_CACHE}`);
+}
+
+/** D-MODEL-PROVIDER-PAIR: Resolve the input once. Persist only the catalog's exact line. */
+function normalizeSetModel({ model, provider }: SetArgs, worker: boolean,
+  catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
+  if (model === undefined) {
+    return provider === undefined ? Ok({}) : Err('Use --model with --provider.');
+  }
+  if (provider !== undefined && model === 'default') return Err('Do not use --provider with --model default.');
   const qualified = parseQualifiedModel(model);
   if (!qualified.ok) {
-    const error = qualified.error;
-    switch (error.kind) {
-      case 'bare-only':
-        return Err(`${ROUTING_PROVIDERS[error.provider].label} does not use a qualifier. Use the bare model id "${error.id}".`);
-      case 'unknown-provider':
-        return Err(`Unknown model provider. Use a bare model id or the ${ROUTING_PROVIDERS.cursor.qualifier} qualifier.`);
-      case 'invalid-id':
-        return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
-      case 'unqualified':
-        if (!isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
-        break;
-      default: {
-        const exhaustive: never = error;
-        return exhaustive;
-      }
+    if (qualified.error.kind === 'unknown-provider') {
+      return Err(`Unknown model provider. Valid providers: ${SET_PROVIDERS}.`);
     }
+    if (qualified.error.kind === 'invalid-id') {
+      return Err('Invalid qualified model id. Use 1–128 letters, digits, dots, underscores, or hyphens. Start with a letter or digit.');
+    }
+    const scoped = provider !== undefined && provider !== 'claude' && !worker;
+    if (scoped && !QUALIFIED_MODEL_ID_RE.test(model)) return Err('Invalid provider model name. Use a valid ID of up to 128 characters.');
+    if (!scoped && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
   }
 
-  if (!qualified.ok && catalog.known) {
-    const valid = ['default', ...CLAUDE_MODEL_ALIASES, ...catalog.selectableNames];
-    if (!valid.includes(model)) return Err(`Unknown model "${model}". Valid: ${valid.join(', ')}`);
+  if (worker) {
+    if (provider !== undefined && provider !== 'claude') return Err('The memory worker only supports the claude provider.');
+    const check = validateWorkerValue('model', model);
+    return check.ok ? Ok({ model }) : check;
   }
-  return Ok(undefined);
+  const claude = !qualified.ok && isClaudeModelName(model) && model !== 'inherit' && model !== 'claude-';
+  if (provider === 'claude' && !claude) return Err('Set a Claude model with --provider claude.');
+  if (model === 'default' || claude && (provider === undefined || provider === 'claude')) return Ok({ model });
+  if (model === 'inherit') return Err('Set a Claude model or an external model from the model list.');
+  if (provider !== undefined && (!isRoutingProviderId(provider) || ROUTING_PROVIDERS[provider].activation === 'never')) {
+    return Err(`Provider ${stripAnsi(provider)} is not available. Valid providers: ${SET_PROVIDERS}.`);
+  }
+  if (qualified.ok && provider !== undefined && provider !== qualified.value.provider) {
+    return Err('Use the same provider in --provider and the model qualifier.');
+  }
+  if (!catalog.known) return Err(FILL_MODEL_CACHE);
+
+  const scope = qualified.ok ? qualified.value.provider : provider;
+  const localName = qualified.ok ? qualified.value.id : model;
+  const row = scope === undefined
+    ? buildModelChoices(catalog, 'routable').find(choice => choice.modelLine === model)
+    : buildModelChoices(catalog).find(choice => choice.provider === scope && choice.name === localName);
+  if (row === undefined) {
+    return Err(`Unknown model "${model}". Valid providers: ${SET_PROVIDERS}. Use --provider to select a provider's model.`);
+  }
+  return validateAgentSetModel({ model: row.modelLine, provider: row.provider }, catalog, relayVersion);
 }
 
 /**
- * Validate --set without discovery. Only check bare agent names against a warm
- * catalog. Accept a valid bare name on a cache miss so users can set it first.
+ * Validate --set without discovery. An external edit requires a cached row.
  *
  * D-WORKER-AGENTS: Check workers against the worker domain, not the catalog.
  * D-SHIPPED-EFFORT: Agent effort `inherit` follows the session. `default`
@@ -224,24 +272,21 @@ export function validateSetArgs(
   args: SetArgs,
   catalog: ExternalModelCatalog = { known: false },
   agentName?: string,
-  fallbackContext?: FallbackSetContext,
+  context?: SetContext,
 ): Result<ParsedSetArgs> {
-  const { model, effort, fallback, triggers } = args;
-  if (model === undefined && effort === undefined && fallback === undefined && triggers === undefined) {
+  const { model, provider, effort, fallback, triggers } = args;
+  if (model === undefined && provider === undefined && effort === undefined && fallback === undefined && triggers === undefined) {
     return Err('Specify at least one of --model, --effort, --fallback or --triggers');
   }
 
   const worker = agentName !== undefined && isWorkerAgent(agentName);
   if (worker && (fallback !== undefined || triggers !== undefined)) return Err('The memory worker does not support fallbacks or triggers.');
-  const parsed = parseSetFallback(args, fallbackContext, catalog);
+  const relayVersion = context?.relayVersion === undefined
+    ? (catalog.known ? catalog.subswitchVersion : null) : context.relayVersion;
+  const selection = normalizeSetModel(args, worker, catalog, relayVersion);
+  if (!selection.ok) return selection;
+  const parsed = parseSetFallback(args, selection.value, context, catalog, relayVersion);
   if (!parsed.ok) return parsed;
-
-  const primaryChecked = parsed.value.warnings !== undefined;
-  if (model !== undefined && !primaryChecked) {
-    if (worker && !isValidModelName(model)) return Err(INVALID_BARE_MODEL_NAME);
-    const check = worker ? validateWorkerValue('model', model) : validateAgentSetModel(model, catalog);
-    if (!check.ok) return Err(check.error);
-  }
 
   if (effort !== undefined) {
     if (worker) {
@@ -257,25 +302,33 @@ export function validateSetArgs(
     }
   }
 
+  const entry = model === undefined ? context?.entry : selection.value;
+  if (!worker && effort !== undefined && isEffortLevel(effort) && catalog.known && entry?.model !== undefined) {
+    const owner = providerOfEntry(catalog, entry, relayVersion);
+    if (owner.kind === 'agreed' || owner.kind === 'legacy') {
+      const row = buildModelChoices(catalog, 'routable').find(choice => choice.modelLine === entry.model && choice.provider === owner.provider);
+      if (row !== undefined && !row.efforts.includes(effort)) {
+        const warning = `${row.modelLine} does not accept effort ${effort}. The relay uses its default.`;
+        return Ok({ ...parsed.value, warnings: [...parsed.value.warnings ?? [], warning] });
+      }
+    }
+  }
   return parsed;
 }
 
 type ReaderView = Awaited<ReturnType<typeof readProviderView>>;
 
 /** Report the first reason from the shared provider view. */
-function buildSetWarnings(model: string, catalog: ExternalModelCatalog, view: ReaderView): string[] {
-  if (!isDormantExternalModel(model, false)) return [];
+function buildSetWarnings(selection: SetModel, catalog: ExternalModelCatalog, view: ReaderView, relayVersion: string | null): string[] {
+  const owner = providerOfEntry(catalog, selection, relayVersion);
+  if (owner.kind !== 'agreed') return [];
 
   const warnings: string[] = [];
   if (view.phase === 'disabled') {
-    warnings.push(catalog.known
-      ? 'External model saved — inactive until you run devflow proxy --enable'
-      : 'Model saved but not yet verified against the external catalog (cache cold or proxy off). ' +
-        'Run devflow proxy --enable then devflow agents --list to confirm the model is recognised.');
+    warnings.push('External model saved — inactive until you run devflow proxy --enable');
   }
 
-  const provider = providerOfName(catalog, model);
-  if (provider === null) return warnings;
+  const { provider } = owner;
   const row = view.providers[provider];
   if (row.usable || row.mode === 'never') return warnings;
   const { label, activation, signIn } = ROUTING_PROVIDERS[provider];
@@ -290,18 +343,10 @@ function buildSetWarnings(model: string, catalog: ExternalModelCatalog, view: Re
   return warnings;
 }
 
-function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (model: string) => boolean {
-  return model => {
-    const provider = providerOfName(catalog, model);
+function providerUsability(view: ProviderView, catalog: ExternalModelCatalog): (model: string, provider?: RoutingProviderId) => boolean {
+  return (model, savedProvider) => {
+    const provider = savedProvider ?? providerOfName(catalog, model);
     return provider === null || view.usable.has(provider);
-  };
-}
-
-function externalSignIn(view: ProviderView, catalog: ExternalModelCatalog): (model: string) => ProviderSignInLabel | undefined {
-  return model => {
-    if (!isDormantExternalModel(model, false)) return undefined;
-    const provider = providerOfName(catalog, model);
-    return provider !== null && !view.authorized.has(provider) ? providerSignInLabel(view.providers[provider].evidence) : undefined;
   };
 }
 
@@ -322,6 +367,8 @@ export function applySetMapping(
   const existing: AgentMapping = { ...mapping.agents[agentName] };
 
   if (args.model !== undefined) {
+    if (args.provider === undefined) delete existing.provider;
+    else existing.provider = args.provider;
     if (args.model === 'default') {
       delete existing.model;
     } else {
@@ -358,11 +405,14 @@ export interface ListRow {
   name: string;
   defaultModel: string;
   configured: string;
+  provider?: RoutingProviderId | 'claude';
+  modelName?: string;
   /** The configured effort: a level, `inherit`, or 'default' when unset. */
   effort: string;
   /** The effort the shipped source carries, if any; shown as `default (<effort>)` when `effort` is 'default'. */
   shippedEffort?: EffortLevel;
   state: AgentState;
+  mismatch?: true;
   signIn?: ProviderSignInLabel;
   fallback?: readonly string[];
   triggers?: readonly FallbackTrigger[];
@@ -375,8 +425,10 @@ export interface BuildListRowsInput {
   installDir: string;
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>;
   proxyEnabled: boolean;
-  providerUsable?: (model: string) => boolean;
-  providerSignIn?: (model: string) => ProviderSignInLabel | undefined;
+  providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
+  catalog?: ExternalModelCatalog;
+  relayVersion?: string | null;
+  providerSignIn?: (provider: RoutingProviderId) => ProviderSignInLabel;
   fallbackStates?: ReadonlyMap<string, FallbackRuleState>;
 }
 
@@ -391,6 +443,8 @@ export async function buildListRows(
 
   // Foundation B: one readdir replaces N fs.access calls.
   const installedNames = await readInstalledAgentNames(installDir);
+  const catalog = input.catalog ?? { known: false };
+  const byLine = new Map(buildModelChoices(catalog).map(choice => [choice.modelLine, choice]));
 
   const rows: ListRow[] = agentNames.map((name): ListRow => {
     const entry = mapping.agents[name];
@@ -400,11 +454,19 @@ export async function buildListRows(
     const shippedEffort = shippedDefaults[name]?.effort;
     const installed = installedNames.has(name);
     // inRegistry is always true here — agentNames comes from the registry.
-    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true });
-    const signIn = providerSignIn?.(configured);
-    return { name, defaultModel, configured, effort, shippedEffort, state,
+    const pair = providerOfEntry(catalog, entry ?? {}, input.relayVersion);
+    const rejected = pair.kind === 'mismatch' || pair.kind === 'unproven';
+    const state = classifyAgentState({ configured, proxyEnabled, providerUsable, installed, inRegistry: true, pair });
+    const external = 'provider' in pair ? pair.provider ?? undefined : undefined;
+    const savedProvider = entry?.provider;
+    const provider = pair.kind === 'claude' ? 'claude' : external ??
+      (rejected && typeof savedProvider === 'string' && isRoutingProviderId(savedProvider) ? savedProvider : undefined);
+    const choice = external === undefined ? undefined : byLine.get(configured);
+    const signIn = external === undefined ? undefined : providerSignIn?.(external);
+    return { name, defaultModel, configured, provider, modelName: choice?.name, effort, shippedEffort, state,
+      ...(pair.kind === 'mismatch' ? { mismatch: true } : {}),
       ...(signIn === undefined ? {} : { signIn }),
-      ...(entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
+      ...(rejected || entry?.fallback === undefined ? {} : { fallback: entry.fallback, triggers: entry.triggers,
         fallbackState: input.fallbackStates?.get(name) ?? { kind: proxyEnabled ? 'saved' : 'proxy off' } }),
     };
   });
@@ -431,6 +493,7 @@ export function buildWorkerListRows(mapping: AgentMappingFile): ListRow[] {
       name,
       defaultModel: shipped.model,
       configured: entry?.model ?? 'default',
+      provider: 'claude',
       effort: entry?.effort ?? 'default',
       shippedEffort: shipped.effort,
       state: 'worker',
@@ -454,18 +517,25 @@ const EFFORT_COLUMN_WIDTH = Math.max(
 /** Narrowest the DEFAULT column of `--list` renders; it widens to fit a longer shipped default. */
 const DEFAULT_COLUMN_MIN_WIDTH = 10;
 
-/** Narrowest the CONFIGURED column of `--list` renders; it widens to fit a longer configured model. */
-const CONFIGURED_COLUMN_MIN_WIDTH = 16;
+/** Narrowest the MODEL column of `--list` renders; it widens to fit a longer model. */
+const MODEL_COLUMN_MIN_WIDTH = 16;
+const PROVIDER_COLUMN_WIDTH = Math.max('PROVIDER'.length, ...Object.values(ROUTING_PROVIDERS).map(({ label }) => label.length));
 
-function configuredLabel(row: ListRow): string {
-  const model = stripAnsi(row.configured);
+function providerLabel(provider: ListRow['provider']): string {
+  if (provider === undefined) return '—';
+  return provider === 'claude' ? CLAUDE_PROVIDER_LABEL : ROUTING_PROVIDERS[provider].label;
+}
+
+function listModelLabel(row: ListRow): string {
+  const model = stripAnsi(row.modelName ?? row.configured);
+  if (row.mismatch) return `${model} (mismatch)`;
   return row.signIn === undefined ? model : `${model} (${row.signIn})`;
 }
 
 export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string {
   const lines: string[] = [];
   const AGENT_W = 20;
-  // DEFAULT and CONFIGURED grow to the longest value in their column, so a full
+  // DEFAULT and MODEL grow to the longest value in their column, so a full
   // model identifier (the memory worker ships claude-sonnet-5-5; a user maps
   // claude-sonnet-4-6) is shown whole, not cut to a fixed width and read as a
   // different model.
@@ -473,9 +543,9 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     DEFAULT_COLUMN_MIN_WIDTH,
     ...rows.map(row => stripAnsi(row.defaultModel).length),
   );
-  const CONFIGURED_W = Math.max(
-    CONFIGURED_COLUMN_MIN_WIDTH,
-    ...rows.map(row => configuredLabel(row).length),
+  const MODEL_W = Math.max(
+    MODEL_COLUMN_MIN_WIDTH,
+    ...rows.map(row => listModelLabel(row).length),
   );
   const EFFORT_W = EFFORT_COLUMN_WIDTH;
 
@@ -484,7 +554,8 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
     [
       color.gray('AGENT'.padEnd(AGENT_W)),
       color.gray('DEFAULT'.padEnd(DEFAULT_W)),
-      color.gray('CONFIGURED'.padEnd(CONFIGURED_W)),
+      color.gray('PROVIDER'.padEnd(PROVIDER_COLUMN_WIDTH)),
+      color.gray('MODEL'.padEnd(MODEL_W)),
       color.gray('EFFORT'.padEnd(EFFORT_W)),
       color.gray('STATE'),
     ].join('  ')
@@ -524,7 +595,8 @@ export function formatListOutput(rows: ListRow[], proxyEnabled: boolean): string
       [
         stripAnsi(row.name).padEnd(AGENT_W).slice(0, AGENT_W),
         stripAnsi(row.defaultModel).padEnd(DEFAULT_W).slice(0, DEFAULT_W),
-        configuredLabel(row).padEnd(CONFIGURED_W),
+        providerLabel(row.provider).padEnd(PROVIDER_COLUMN_WIDTH),
+        listModelLabel(row).padEnd(MODEL_W),
         stripAnsi(formatEffortDisplay(row.effort, row.shippedEffort)).padEnd(EFFORT_W).slice(0, EFFORT_W),
         stateStr,
       ].join('  ')
@@ -577,29 +649,23 @@ export function selectCatalog(view: Pick<ProviderView, 'phase'>, cacheDir: strin
 // TUI state builder
 // ---------------------------------------------------------------------------
 
-/**
- * Build the initial AgentsViewState for the interactive TUI.
- *
- * Builds modelCycle ONCE from the catalog and stores it in state.
- * The pure reducer reads state.modelCycle directly — never reallocates per
- * keypress (AC-P6).
- */
+/** Build picker axes once before the pure keypress loop. */
 async function buildTuiState(
   agentNames: string[],
   mapping: AgentMappingFile,
   shippedDefaults: Readonly<Record<string, ShippedAgentDefault>>,
-  view: ReaderView,
+  view: PickerProviderView,
   catalog: ExternalModelCatalog,
   installDir: string,
   restartHint: string | undefined,
+  relayVersion?: string | null,
 ): Promise<AgentsViewState> {
-  // Build the cycle, its labels and the picker-name map once — shared across all rows and all keypresses.
   const proxyEnabled = view.phase !== 'disabled';
-  const modelCycle = buildModelCycle(catalog, view.usable);
-  const modelProviders = buildModelProviderLabels(catalog, view.usable);
-  const setupHints = providerSetupLines(view.configured, view.providers);
-  const providerHint = restartHint === undefined ? setupHints : [restartHint, ...setupHints];
-  const pickerNameMap = buildPickerNameMap(catalog);
+  const picker = buildPickerAxes(catalog, view.offered);
+  const providerHint = [
+    ...(restartHint === undefined ? [] : [restartHint]),
+    ...providerSetupLines(view.configured, view.providers),
+  ];
 
   // Foundation B: one readdir for install state of all agents.
   const installedNames = await readInstalledAgentNames(installDir);
@@ -613,10 +679,10 @@ async function buildTuiState(
       shippedDefault: shippedDefaults[name]?.model ?? 'unknown',
       shippedEffort: shippedDefaults[name]?.effort,
       savedModel: entry?.model,
+      savedPair: providerOfEntry(catalog, entry ?? {}, relayVersion),
+      savedProvider: typeof entry?.provider === 'string' && isRoutingProviderId(entry.provider) ? entry.provider : undefined,
       savedEffort: entry?.effort,
       proxyEnabled,
-      modelCycle,
-      pickerNameMap,
       installed: installedNames.has(name),
       inRegistry: true,
     });
@@ -651,10 +717,10 @@ async function buildTuiState(
       name: orphanKey,
       shippedDefault: 'unknown',
       savedModel: entry?.model,
+      savedPair: providerOfEntry(catalog, entry ?? {}, relayVersion),
+      savedProvider: typeof entry?.provider === 'string' && isRoutingProviderId(entry.provider) ? entry.provider : undefined,
       savedEffort: entry?.effort,
       proxyEnabled,
-      modelCycle,
-      pickerNameMap,
       installed: installedNames.has(orphanKey),
       inRegistry: false,
     }));
@@ -663,14 +729,13 @@ async function buildTuiState(
   return {
     rows,
     cursor: 0,
-    activeField: 'model',
+    activeField: 'provider',
     viewportOffset: 0,
     viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, wrapProviderHints(providerHint, process.stdout.columns ?? 80).length),
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
-    providerSignIn: externalSignIn(view, catalog),
-    modelCycle,
-    modelProviders,
+    providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+    picker,
     providerHint,
   };
 }
@@ -705,11 +770,14 @@ export function mergeTuiRowsIntoMapping(
     const entry: AgentMapping = { ...live };
 
     if (modelDirty) {
+      delete entry.provider;
       const persistedModel = persistedModelFor(row);
       if (persistedModel === 'default') {
         delete entry.model;
       } else {
         entry.model = persistedModel;
+        const provider = persistedProviderFor(row);
+        if (provider !== undefined) entry.provider = provider;
       }
       /** D-FALLBACK-TUI: Only an edited external primary clears the fallback fields. */
       if (entry.fallback !== undefined && isDormantExternalModel(entry.model, false)) {
@@ -771,6 +839,7 @@ function ruleDeriveInput(context: FallbackContext, mapping: AgentMappingFile, vi
 
 interface AgentUpdate {
   readonly handle: ProxyUpdateLock;
+  readonly listener: RelayIdentity | undefined;
   readonly mapping: AgentMappingFile;
   readonly view: ReaderView;
   readonly catalog: ExternalModelCatalog;
@@ -799,12 +868,13 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
     if (!mapping.ok) return Err(`Failed to read agent mapping: ${mapping.error}`);
     const view = await readProviderView(devflowDir);
     const cacheDir = modelCacheDir(devflowDir);
-    const catalog = getExternalModelsCached(cacheDir);
+    const listener = view.phase === 'disabled' ? undefined : await readAgentRelayProof(devflowDir);
+    const catalog = getExternalModelsCached(cacheDir, listener?.version ?? undefined, { displayFallback: true });
     const agentNames = getAllAgentNames();
     let fallbackContext: Promise<FallbackContext> | undefined;
     const getFallbackContext = () => fallbackContext ??= loadShippedAgentDefaults(undefined, { onWarning: p.log.warn })
       .then(shippedDefaults => ({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) }));
-    return edit({ handle, mapping: mapping.value, view, catalog, agentNames, getFallbackContext });
+    return edit({ handle, listener, mapping: mapping.value, view, catalog, agentNames, getFallbackContext });
   });
   if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
   if (!result.value.ok) return result.value;
@@ -831,15 +901,16 @@ function readSavedNamedSources(proof: RelayIdentity | undefined, candidates: Rea
 
 async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: AgentMappingFile,
   admissionAgent?: string): Promise<Result<SavedAgentUpdate>> {
-  const { handle, catalog, agentNames } = update;
+  const { handle, catalog, agentNames, listener } = update;
+  const relayVersion = listener?.version;
   const proxyEnabled = update.view.phase !== 'disabled';
   const hasFallback = hasAgentFallback(mapping, agentNames);
   const context = hasFallback || hasAgentFallback(update.mapping, agentNames) ? await update.getFallbackContext() : undefined;
   const changed = context === undefined ? [] : agentNames.filter(name => {
     const { shippedDefaults, claudeCatalog } = context;
     const shippedModel = shippedDefaults[name]?.model;
-    return !isDeepStrictEqual(fallbackRuleInput(update.mapping.agents[name], shippedModel, claudeCatalog),
-      fallbackRuleInput(mapping.agents[name], shippedModel, claudeCatalog));
+    return !isDeepStrictEqual(fallbackRuleInput(update.mapping.agents[name], shippedModel, claudeCatalog, catalog, relayVersion),
+      fallbackRuleInput(mapping.agents[name], shippedModel, claudeCatalog, catalog, relayVersion));
   });
   let proof: {
     base: ReturnType<typeof readRoutingBase>;
@@ -849,11 +920,11 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   } | undefined;
   const checkCap = admissionAgent !== undefined && changed.includes(admissionAgent) && mapping.agents[admissionAgent]?.fallback !== undefined;
   const routing = context !== undefined && hasFallback && (checkCap || proxyEnabled) ? readFallbackRouting(handle.devflowDir, installDir) : undefined;
-  const listener = proxyEnabled ? await readAgentRelayProof(handle.devflowDir) : undefined;
+
   const currentRelayCapable = listener?.relayClass === 'capable' && listener.nonce !== undefined;
   const view = { ...update.view, ...update.view.at(Date.now()) };
   if (routing !== undefined && context !== undefined) {
-    const inputs = ruleDeriveInput(context, mapping, view, catalog, routing);
+    const inputs = { ...ruleDeriveInput(context, mapping, view, catalog, routing), relayVersion };
     if (checkCap) {
       if (!routing.rules.ok) return Err('Cannot read the routing rules to check the fallback limit.');
       const count = countFallbackRuleSlots(inputs);
@@ -876,7 +947,7 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
   const currentRules = proof !== undefined && sameRoutingEntry(proof.base, readRoutingBase(handle.devflowDir)) ? proof : undefined;
   const namedSources = currentRules?.named;
   const result = await reapplyAgentMappingLocked(handle, {
-    devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, mapping, namedSources, currentRelayCapable, retainedAgentSources: currentRules?.retained,
+    devflowDir: handle.devflowDir, installDir, proxyEnabled, view, catalog, relayVersion, mapping, namedSources, currentRelayCapable, retainedAgentSources: currentRules?.retained,
     shippedDefaults: context?.shippedDefaults,
   });
   for (const warning of result.warnings) p.log.warn(warning);
@@ -884,11 +955,14 @@ async function saveAndReapply(update: AgentUpdate, installDir: string, mapping: 
     ? Err('Devflow could not apply the saved mapping.') : Ok(result);
   // Recover only if the save rewrote a model that had an installed candidate but no current proof.
   const demoted = result.updatedModel.some(name => proof?.installedCandidates.has(name) === true && !namedSources?.has(name));
-  const externalEdit = agentNames.some(name => {
-    const model = mapping.agents[name]?.model;
-    return model !== undefined && model !== update.mapping.agents[name]?.model && isDormantExternalModel(model, false);
+  const missingProviderBlock = agentNames.some(name => {
+    const next = mapping.agents[name];
+    const prior = update.mapping.agents[name];
+    if (next === undefined || (next.model === prior?.model && next.provider === prior?.provider)) return false;
+    const pair = providerOfEntry(catalog, next, relayVersion);
+    return 'provider' in pair && pair.provider !== null && isOptInProviderId(pair.provider) && !view.configured.has(pair.provider);
   });
-  return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted || externalEdit) });
+  return Ok({ reapply, refresh: proxyEnabled && (changed.length > 0 || demoted || missingProviderBlock) });
 }
 
 function reportUpdate(result: AgentUpdateResult<ReapplyResult>, reset = false): void {
@@ -929,11 +1003,21 @@ function applyTuiSave(
 // Command
 // ---------------------------------------------------------------------------
 
-interface AgentsOptions extends SetArgs {
+interface AgentsOptions extends Omit<SetArgs, 'provider'> {
   list?: boolean;
   set?: string;
   reset?: boolean;
   yes?: boolean;
+  /** False means the flag occurred more than once. */
+  provider?: string | false;
+}
+
+function checkSetProvider({ provider, set, reset, list }: AgentsOptions): Result<string | undefined> {
+  if (provider === undefined) return Ok(undefined);
+  if (provider === false) return Err('Use --provider only once.');
+  if (!set || reset || list) return Err('Use --provider only with --set.');
+  if (provider !== 'claude' && !isRoutingProviderId(provider)) return Err(`Unknown provider. Valid providers: ${SET_PROVIDERS}.`);
+  return Ok(provider);
 }
 
 export const agentsCommand = new Command('agents')
@@ -942,9 +1026,11 @@ export const agentsCommand = new Command('agents')
   )
   .option('--list', 'List all agents with their current configuration')
   .option('--set <agent>', 'Set options for a specific agent')
-  .option('--fallback <models>', 'Set 1 to 3 bare fallback models, or default to clear (use with --set)')
+  .option('--fallback <models>', 'Set 1 to 3 bare or routed fallback model names, or default to clear (use with --set)')
   .option('--triggers <triggers>', 'Set limit with optional overload and server_error, or default to clear (use with --set)')
   .option('--model <model>', 'Model to assign (use with --set)')
+  .option('--provider <id>', `Select the model provider (use with --set): ${SET_PROVIDERS}`,
+    (value: string, previous: string | false | undefined) => previous === undefined ? value : false)
   .addOption(new Option('--allow-paid').hideHelp())
   .option(
     '--effort <level>',
@@ -954,6 +1040,12 @@ export const agentsCommand = new Command('agents')
   .option('--reset', 'Clear all agent customisations and restore defaults')
   .option('--yes', 'Skip confirmation prompt (use with --reset)')
   .action(async (options: AgentsOptions) => {
+    const setProvider = checkSetProvider(options);
+    if (!setProvider.ok) {
+      p.log.error(setProvider.error);
+      process.exitCode = 1;
+      return;
+    }
     const claudeDir = getClaudeDirectory();
     const devflowDir = getDevFlowDirectory();
     const installDir = path.join(claudeDir, 'agents', 'devflow');
@@ -1017,10 +1109,18 @@ export const agentsCommand = new Command('agents')
           return Err(`Unknown agent "${stripAnsi(agentName)}". Valid: ${[...allKnown].sort().join(', ')}`);
         }
         const entry = mapping.agents[agentName];
-        const fallback = !isWorkerAgent(agentName) && (options.fallback !== undefined && options.fallback !== 'default' || entry?.fallback !== undefined)
+        const worker = isWorkerAgent(agentName);
+        const fallback = !worker && (options.fallback !== undefined && options.fallback !== 'default' || entry?.fallback !== undefined)
           ? await update.getFallbackContext() : undefined;
-        const validation = validateSetArgs(options, catalog, agentName, fallback === undefined ? undefined : {
-          entry, shippedModel: fallback.shippedDefaults[agentName]?.model, claudeCatalog: fallback.claudeCatalog, view,
+        let relayVersion = update.listener?.version ?? null;
+        if (relayVersion === null && catalog.known && !worker
+          && (options.model !== undefined || options.effort !== undefined && entry?.model !== undefined)) {
+          // Without a listener, compare against the installed relay. This reads package metadata only.
+          const runtime = await resolveProxyBin();
+          if (runtime.ok) relayVersion = runtime.value.version ?? null;
+        }
+        const validation = validateSetArgs({ ...options, provider: setProvider.value }, catalog, agentName, {
+          entry, relayVersion, shippedModel: fallback?.shippedDefaults[agentName]?.model, claudeCatalog: fallback?.claudeCatalog, view,
         });
         if (!validation.ok) return validation;
 
@@ -1029,10 +1129,10 @@ export const agentsCommand = new Command('agents')
         const { model, warnings } = validation.value;
         for (const warning of warnings ?? []) p.log.warn(warning);
         if (model !== undefined && !isWorkerAgent(agentName)) {
-          for (const warning of buildSetWarnings(model, catalog, view)) p.log.warn(warning);
-          /** @D-CURSOR-POOL-MARK A fresh known pool reports membership. It cannot block a save. */
-          if (catalog.known && catalog.source === 'cache' && catalog.cursorPool !== null && isPaidModelName(model, catalog.cursorPool)) {
-            p.log.info('Outside the cached Cursor base pool.');
+          for (const warning of buildSetWarnings(validation.value, catalog, view, relayVersion)) p.log.warn(warning);
+          /** D-BILLING-MARK: Do not use a stale price or block a save. */
+          if (catalog.known && catalog.source === 'cache' && isPaidModelName(buildModelChoices(catalog, 'routable'), model)) {
+            p.log.info(`This Cursor model can incur charges. The relay refuses it by default. ${PAID_MODEL_HINT}`);
           }
         }
         /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */
@@ -1064,13 +1164,15 @@ export const agentsCommand = new Command('agents')
     const isInteractive = process.stdin.isTTY && process.stdout.isTTY;
 
     if (options.list || !isInteractive) {
-      const catalog = getExternalModelsCached(cacheDir);
+      const relayVersion = proxyEnabled ? (await readAgentRelayProof(devflowDir))?.version : undefined;
+      const catalog = getExternalModelsCached(cacheDir, relayVersion ?? undefined, { displayFallback: true });
       const fallbackStates = proxyEnabled && hasAgentFallback(mapping, agentNames)
-        ? describeFallbackRules(ruleDeriveInput({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) },
-          mapping, view, catalog, readFallbackRouting(devflowDir, installDir))) : undefined;
+        ? describeFallbackRules({ ...ruleDeriveInput({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) },
+          mapping, view, catalog, readFallbackRouting(devflowDir, installDir)), relayVersion }) : undefined;
       const rows = await buildListRows({
         agentNames, mapping, installDir, shippedDefaults, proxyEnabled, providerUsable: providerUsability(view, catalog),
-        providerSignIn: externalSignIn(view, catalog), fallbackStates,
+        providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+        catalog, relayVersion, fallbackStates,
       });
       process.stdout.write(formatListOutput([...rows, ...buildWorkerListRows(mapping)], proxyEnabled) + '\n');
       if (view.fallbackRuleWarning !== undefined) process.stdout.write(`${view.fallbackRuleWarning}\n`);
@@ -1084,14 +1186,12 @@ export const agentsCommand = new Command('agents')
 
     // Interactive TUI
     //
-    // Start discovery without awaiting — overlaps with TUI initialization work.
-    // Only in the interactive path: --list, --set, --reset never discover (AC-P4).
-    // Proxy-off: cache-only via selectCatalog (0 spawns, same source as --set).
-    // Proxy-on: live async discovery via discoverExternalModels.
+    // D-MODEL-CHOICES: Read the catalog, listener and sign-in in parallel.
+    // Only the interactive picker does live discovery. Proxy off reads the cache only.
     const installedRelay = proxyEnabled ? resolveProxyBin() : undefined;
     const pickerRead = Promise.all([
       installedRelay !== undefined
-        ? discoverExternalModels(cacheDir, logPath, { resolveProxyBin: () => installedRelay })
+        ? discoverExternalModels(cacheDir, logPath, { resolveProxyBin: () => installedRelay, bypassCache: true })
         : selectCatalog(view, cacheDir),
       proxyEnabled ? readProxyState(devflowDir).then(async proxy => {
         if (!proxy.ok || !proxy.value.enabled) return undefined;
@@ -1099,12 +1199,16 @@ export const agentsCommand = new Command('agents')
         return { binPath, proof: await verifyRelayIdentity(port, undefined, 2_000) };
       }) : undefined,
       installedRelay,
+      installedRelay?.then(runtime => {
+        if (!runtime.ok || !inspectRoutingBase(readRoutingBase(devflowDir)).ok) return undefined;
+        if (peekDoctorMarker(devflowDir) !== 'free') return undefined;
+        return readDoctorView({ binPath: runtime.value.binPath, configPath: path.join(devflowDir, 'proxy-routing.json'), devflowDir });
+      }),
     ]);
 
     p.intro(color.bgCyan(color.black(' Devflow Agents ')));
 
-    // Await the catalog. Show a spinner only if discovery exceeds 250 ms so the
-    // TUI never sits silently. On fast cache hits (typical) no spinner appears.
+    // Show a spinner only if the reads take more than 250 ms.
     const DISCOVERY_SPINNER_DELAY_MS = 250;
     let opened: Awaited<typeof pickerRead>;
     type RaceResult =
@@ -1136,15 +1240,17 @@ export const agentsCommand = new Command('agents')
       }
     }
 
-    const [catalog, listener, installed] = opened;
-    const canPromote = listener?.proof.ok === true && listener.proof.value.relayClass === 'capable';
+    const [discovered, listener, installed, doctor] = opened;
     const runtime = installed?.ok ? installed.value : undefined;
     const skew = listener === undefined ? 'none' : relayRestartDecision(
       listener.proof, listener.binPath, runtime, readRelayUpgradeAttempt(devflowDir, listener.proof, runtime),
     );
     const restartHint = skew === 'hint' || (skew === 'restart' && !canLaunchRelayUpgrade(devflowDir)) ? OLD_RELAY_NOTICE : undefined;
-    const currentView = { ...view, ...view.at(Date.now()) };
-    const pickerView = canPromote ? currentView : { ...currentView, usable: new Set<never>(), authorized: new Set<never>() };
+    const relay = listener === undefined ? 'unreadable' : classifyLiveRelay(listener.proof, listener.binPath, runtime?.binPath);
+    const coldCapable = relay === 'absent' && classifyRelayVersion(runtime?.version ?? null, true) === 'capable';
+    const relayVersion = listener?.proof.ok === true ? listener.proof.value.version : coldCapable ? runtime?.version : undefined;
+    const catalog = discovered.known || !proxyEnabled ? discovered : getExternalModelsCached(cacheDir, relayVersion ?? undefined, { displayFallback: true });
+    const pickerView = view.forPicker(Date.now(), relay === 'capable' || coldCapable, doctor?.ok ? doctor.value : undefined);
     const tuiState = await buildTuiState(
       agentNames,
       mapping,
@@ -1153,6 +1259,7 @@ export const agentsCommand = new Command('agents')
       catalog,
       installDir,
       restartHint,
+      relayVersion,
     );
 
     // Lazy-import terminal to avoid loading readline/tty in non-TTY paths

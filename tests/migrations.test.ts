@@ -13,7 +13,10 @@ import {
   type RunMigrationsResult,
 } from '../src/core/migrations.js';
 import { LEGACY_AGENT_KEYS } from '../src/core/agent-models.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
+import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 
 describe('readAppliedMigrations', () => {
   let tmpDir: string;
@@ -947,6 +950,55 @@ describe('copy-git-override-to-track-v1 migration', () => {
     const before = (await fs.stat(file)).mtimeMs;
     expect((await run()).newlyApplied).not.toContain(id);
     expect((await fs.stat(file)).mtimeMs).toBe(before);
+  });
+
+  it('copies a Git subscription model with its provider but without unrelated fields', async () => {
+    const git = { model: 'astra', provider: 'codex', effort: 'high', extra: 'keep' };
+    await seed({ git });
+
+    expect((await run()).warnings).toEqual([]);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: { model: 'astra', provider: 'codex', effort: 'high' } } });
+    expect((await run()).newlyApplied).not.toContain(id);
+  });
+
+  it('warns once and copies only effort for a bare Cursor model with a provider', async () => {
+    const git = { model: 'grok', provider: 'cursor', effort: 'high' };
+    await seed({ git });
+
+    expect((await run()).warnings).toEqual([
+      expect.stringContaining('because it can incur charges. To set it, run `devflow agents --set track --model grok`.'),
+    ]);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
+    expect((await run()).warnings).toEqual([]);
+  });
+
+  it.each([
+    ['codex', 'subscription', { model: 'grok', provider: 'codex', effort: 'high' }],
+    ['cursor', 'paid-only', { effort: 'high' }],
+  ] as const)('uses the cached owner of a legacy bare model: %s', async (provider, billing, track) => {
+    const git = { model: 'grok', effort: 'high' };
+    const payload = JSON.stringify(modelPayload([modelRow(provider, git.model, { billing })]));
+    await writeCache(modelCacheDir(devflowDir), `external-models-v2-${PINNED_RELAY_VERSION}`, payload, 60_000);
+    await seed({ git });
+
+    expect((await run()).warnings).toEqual(billing === 'subscription' ? [] : [expect.stringContaining('can incur charges')]);
+    expect(await read()).toEqual({ version: 1, agents: { git, track } });
+  });
+
+  it('copies only effort when a legacy bare name has no fresh catalog owner', async () => {
+    const git = { model: 'grok', effort: 'high' };
+    await seed({ git });
+
+    expect((await run()).warnings).toEqual([expect.stringContaining('can incur charges')]);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
+  });
+
+  it('does not copy a model with a contradictory qualifier and provider', async () => {
+    const git = { model: 'codex:astra', provider: 'cursor', effort: 'high' };
+    await seed({ git });
+
+    expect((await run()).newlyApplied).toContain(id);
+    expect(await read()).toEqual({ version: 1, agents: { git, track: { effort: 'high' } } });
   });
 
   it('keeps the existing Track effort without filling in its model', async () => {

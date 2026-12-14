@@ -15,7 +15,16 @@
  * output preserves the file's original line-ending style byte-for-byte.
  */
 
-import { parseQualifiedModel } from './routing-providers.js';
+import { checkModelLinePair, parseQualifiedModel } from './routing-providers.js';
+
+const MODEL_RE = /^model:[ \t]*(.*?)[ \t]*$/m;
+const PROVIDER_RE = /(?:^|(?<=\n))provider:([^\r\n]*)(?=\r?(?:\n|$))/;
+const EFFORT_RE = /^effort:[ \t]*(.*?)[ \t]*$/m;
+
+/** Trim only YAML inline spaces. Leave all other characters for the pair check. */
+function providerValue(raw: string): string {
+  return /^[\t -~]*$/.test(raw) ? raw.trim() : raw;
+}
 
 // ---------------------------------------------------------------------------
 // Result type (local; matches codebase per-module pattern)
@@ -25,6 +34,7 @@ export type FrontmatterError =
   | 'no-frontmatter'
   | 'unterminated-frontmatter'
   | 'invalid-model'
+  | 'invalid-provider'
   | 'invalid-effort';
 
 // ---------------------------------------------------------------------------
@@ -163,9 +173,18 @@ export function readFrontmatterModel(content: string): Result<string, Frontmatte
   const parts = parseFrontmatter(content);
   if (!parts.ok) return Err(parts.error);
 
-  const MODEL_RE = /^model:[ \t]*(.*?)[ \t]*$/m;
-  const m = MODEL_RE.exec(parts.value.fmBody);
-  return Ok(m ? m[1] : '');
+  return Ok(MODEL_RE.exec(parts.value.fmBody)?.[1] ?? '');
+}
+
+/** An absent provider differs from an explicit empty or duplicate value. */
+export function readFrontmatterProvider(content: string): Result<string | undefined, FrontmatterError> {
+  const parts = parseFrontmatter(content);
+  if (!parts.ok) return Err(parts.error);
+  const { fmBody } = parts.value;
+  const provider = PROVIDER_RE.exec(fmBody);
+  if (provider === null) return Ok(undefined);
+  const duplicate = PROVIDER_RE.test(fmBody.slice(provider.index + provider[0].length));
+  return Ok(duplicate ? '' : providerValue(provider[1]));
 }
 
 // ---------------------------------------------------------------------------
@@ -190,9 +209,7 @@ export function readFrontmatterEffort(content: string): Result<string, Frontmatt
   const parts = parseFrontmatter(content);
   if (!parts.ok) return Err(parts.error);
 
-  const EFFORT_RE = /^effort:[ \t]*(.*?)[ \t]*$/m;
-  const m = EFFORT_RE.exec(parts.value.fmBody);
-  return Ok(m ? m[1] : '');
+  return Ok(EFFORT_RE.exec(parts.value.fmBody)?.[1] ?? '');
 }
 
 // ---------------------------------------------------------------------------
@@ -202,6 +219,8 @@ export function readFrontmatterEffort(content: string): Result<string, Frontmatt
 export interface RewriteOptions {
   /** New model identifier. Omit it to keep the model line. */
   model?: string;
+  /** Provider to place after the model. Omit it to remove the line on a model write. */
+  provider?: string;
   /**
    * Effort level to set, or null to remove the effort line.
    * Use null, not the stored `inherit` value, to follow session effort.
@@ -219,8 +238,34 @@ export interface RewriteResult {
   changed: boolean;
 }
 
+/** D-EFR-1: Remove one line and one adjacent EOL. Preserve all other blanks. */
+function removeFrontmatterLine(body: string, match: RegExpExecArray | RegExpMatchArray): string {
+  const start = match.index ?? 0;
+  const end = start + match[0].length;
+  if (end < body.length) return body.slice(0, start) + body.slice(end + (body[end] === '\r' ? 2 : 1));
+  if (start === 0) return '';
+  return body.slice(0, start - (body[start - 2] === '\r' ? 2 : 1));
+}
+
+/** D-MODEL-PROVIDER-PAIR: Remove duplicate lines in one pass, not one copy of the file per line. */
+function pairProviderLine(body: string, provider: string | undefined, eol: string): string {
+  const first = PROVIDER_RE.exec(body);
+  if (first === null && provider === undefined) return body;
+  if (first !== null && providerValue(first[1]) === provider) {
+    const model = MODEL_RE.exec(body);
+    if (model !== null && first.index === model.index + model[0].length + eol.length &&
+        !PROVIDER_RE.test(body.slice(first.index + first[0].length))) return body;
+  }
+  // Only a last provider line needs its preceding EOL instead of its following EOL.
+  const rest = body.replace(/(?:^|(?<=\n))provider:[^\r\n]*\r?\n/g, '');
+  const last = PROVIDER_RE.exec(rest);
+  const clean = last === null ? rest : removeFrontmatterLine(rest, last);
+  if (provider === undefined) return clean;
+  return clean.replace(MODEL_RE, match => `${match}${eol}provider: ${provider}`);
+}
+
 /**
- * Rewrite the `model:` and optionally `effort:` lines in the first
+ * Rewrite the `model:`, `provider:` and `effort:` lines in the first
  * frontmatter block of `content`.
  *
  * Rules:
@@ -236,6 +281,7 @@ export interface RewriteResult {
  *  - `no-frontmatter`: content does not begin with `---<EOL>`.
  *  - `unterminated-frontmatter`: opening `---` has no closing `---`.
  *  - `invalid-model`: the model name fails the bare and qualified grammars.
+ *  - `invalid-provider`: the supplied provider is not admitted or disagrees with the model.
  *  - `invalid-effort`: the effort is neither a level nor null.
  */
 export function rewriteAgentFrontmatter(
@@ -255,82 +301,31 @@ export function rewriteAgentFrontmatter(
 
   const { fmBody, openDelim, closeDelim, afterClose, eol } = partsResult.value;
 
-  // -------------------------------------------------------------------------
-  // 1. Update model line
-  // -------------------------------------------------------------------------
-  const MODEL_RE = /^model:[ \t]*(.*?)[ \t]*$/m;
-  const modelMatch = MODEL_RE.exec(fmBody);
-  const currentModel = modelMatch ? modelMatch[1] : '';
+  if (opts.provider !== undefined && (opts.model === undefined || checkModelLinePair(opts).kind === 'mismatch')) {
+    return Err('invalid-provider');
+  }
 
   let newBody = fmBody;
+  if (opts.model !== undefined) {
+    const modelMatch = MODEL_RE.exec(newBody);
+    if (modelMatch === null) newBody = `model: ${opts.model}${eol}${newBody}`;
+    else if (modelMatch[1] !== opts.model) newBody = newBody.replace(MODEL_RE, () => `model: ${opts.model}`);
 
-  if (opts.model !== undefined && currentModel !== opts.model) {
-    if (modelMatch) {
-      // Replace the first model line (only)
-      newBody = newBody.replace(MODEL_RE, `model: ${opts.model}`);
-    } else {
-      // No model line — insert before the first key-value line as a fallback.
-      // (All real agent files have a model line, so this path exists for robustness.)
-      newBody = `model: ${opts.model}${eol}${newBody}`;
-    }
+    newBody = pairProviderLine(newBody, opts.provider, eol);
   }
 
-  // -------------------------------------------------------------------------
-  // 2. Update effort line
-  // -------------------------------------------------------------------------
-  const EFFORT_RE = /^effort:[ \t]*(.*?)[ \t]*$/m;
   const effortMatch = EFFORT_RE.exec(newBody);
-  const currentEffort = effortMatch ? effortMatch[1] : null;
-
-  if (opts.effort !== null) {
-    // Add or replace
-    if (effortMatch) {
-      if (currentEffort !== opts.effort) {
-        newBody = newBody.replace(EFFORT_RE, () => `effort: ${opts.effort}`);
-      }
-    } else {
-      // Insert immediately after the model line
-      const MODEL_RE2 = /^model:[ \t]*.*$/m;
-      newBody = MODEL_RE2.test(newBody)
-        ? newBody.replace(MODEL_RE2, (match) => `${match}${eol}effort: ${opts.effort}`)
-        : `effort: ${opts.effort}${eol}${newBody}`;
-    }
+  if (opts.effort === null) {
+    if (effortMatch !== null) newBody = removeFrontmatterLine(newBody, effortMatch);
+  } else if (effortMatch !== null) {
+    if (effortMatch[1] !== opts.effort) newBody = newBody.replace(EFFORT_RE, () => `effort: ${opts.effort}`);
   } else {
-    // effort: null — remove effort line if present.
-    //
-    // D-EFR-1: Remove ONLY the matched effort line plus exactly one adjacent
-    // EOL. Never run a global \n{2,} collapse — that would silently corrupt
-    // any multi-line YAML value that legitimately contains a blank line.
-    //
-    // EOL consumed:
-    //   • effort is last line  → consume the PRECEDING \r?\n (no trailing EOL
-    //     exists in fmBody), so reassembly doesn't produce a stray blank line.
-    //   • effort is mid-body   → consume the TRAILING \r?\n after the line.
-    //   • effort is first+only → clear the body entirely.
-    if (effortMatch) {
-      const effortStart = effortMatch.index;
-      const effortEnd = effortStart + effortMatch[0].length;
-
-      if (effortEnd < newBody.length) {
-        // Not the last line: swallow the trailing EOL (\r?\n) after the line.
-        const trailingEolLen = newBody[effortEnd] === '\r' ? 2 : 1;
-        newBody = newBody.slice(0, effortStart) + newBody.slice(effortEnd + trailingEolLen);
-      } else if (effortStart > 0) {
-        // Last line: swallow the preceding EOL (\r?\n) before the line.
-        const eolStart = (effortStart >= 2 && newBody[effortStart - 2] === '\r')
-          ? effortStart - 2
-          : effortStart - 1;
-        newBody = newBody.slice(0, eolStart) + newBody.slice(effortEnd);
-      } else {
-        // effort is the first and only line — clear the body.
-        newBody = '';
-      }
-    }
+    const anchor = opts.provider !== undefined || (opts.model === undefined && PROVIDER_RE.test(newBody)) ? PROVIDER_RE : MODEL_RE;
+    newBody = anchor.test(newBody)
+      ? newBody.replace(anchor, match => `${match}${eol}effort: ${opts.effort}`)
+      : `effort: ${opts.effort}${eol}${newBody}`;
   }
 
-  // -------------------------------------------------------------------------
-  // 3. Reassemble and check for changes
-  // -------------------------------------------------------------------------
   const newContent = openDelim + newBody + eol + closeDelim + afterClose;
   const changed = newContent !== content;
 
@@ -343,7 +338,7 @@ export function rewriteAgentFrontmatter(
 
 /**
  * Why stamping is NOT part of rewriteAgentFrontmatter: the rewriter manages the
- * `model:` and `effort:` lines and nothing else (it never reads or writes `tools:`,
+ * `model:`, `provider:` and `effort:` lines and nothing else (it never reads or writes `tools:`,
  * `disallowedTools:`, `omitClaudeMd:` or `skills:`), so `devflow agents` and the proxy
  * can reapply a mapping to any installed agent without ever touching its tool policy.
  * The functions below are the one place a `tools:` line is edited after the build, and

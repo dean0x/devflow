@@ -6,10 +6,11 @@
  * row / minimal edge cases.
  */
 
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect } from 'vitest';
 import {
   renderFrame,
-  buildModelCycle,
+  buildPickerAxes,
   computeViewportHeight,
   formatAgentName,
   FIXED_ROWS,
@@ -36,7 +37,6 @@ function makeRow(overrides: Partial<AgentRow> = {}): AgentRow {
     originalEffort: 'default',
     shippedEffort: undefined,
     dormantModel: null,
-    offCyclePin: null,
     installed: true,
     inRegistry: true,
     worker: false,
@@ -50,10 +50,6 @@ function makeState(
   const { catalog: catalogOverride, ...stateOverrides } = overrides;
   const proxyEnabled = stateOverrides.proxyEnabled ?? true;
   const catalog: ExternalModelCatalog = catalogOverride ?? UNKNOWN_CATALOG;
-  const modelCycle: readonly string[] =
-    'modelCycle' in stateOverrides
-      ? (stateOverrides.modelCycle as readonly string[])
-      : buildModelCycle(catalog, CODEX_ONLY);
   const rows = stateOverrides.rows ?? [
     makeRow({ name: 'debug', shippedDefault: 'opus' }),
     makeRow({ name: 'code', shippedDefault: 'sonnet' }),
@@ -66,8 +62,7 @@ function makeState(
     viewportOffset: 0,
     viewportHeight: 10,
     proxyEnabled,
-    modelCycle,
-    modelProviders: new Map(),
+    picker: buildPickerAxes(catalog, CODEX_ONLY),
     providerHint: [],
     ...stateOverrides,
   };
@@ -85,6 +80,19 @@ function renderStripped(
 // ---------------------------------------------------------------------------
 
 describe('renderFrame — structure', () => {
+  it('shows the mismatch, but does not add a mark to an unproven line', () => {
+    const rows = [
+      makeRow({ configuredModel: 'opus', originalModel: 'opus', savedPair: { kind: 'mismatch' } }),
+      makeRow({ configuredModel: 'custom', originalModel: 'custom', savedPair: { kind: 'unproven' },
+        configuredProvider: 'cursor', originalProvider: 'cursor' }),
+      makeRow({ savedPair: { kind: 'mismatch' }, configuredProvider: 'kimi', originalProvider: 'kimi' }),
+    ];
+    const text = renderStripped(makeState({ rows, providerSignIn: () => 'signed in' })).join('\n');
+    expect(text).toContain('opus (mismatch)');
+    expect(text).toContain('default (mismatch)');
+    expect(text).toContain('custom');
+    expect(text).not.toMatch(/unavailable|signed in/);
+  });
   it('returns an array of strings', () => {
     const lines = renderFrame(makeState(), { rows: 24, cols: 80 });
     expect(Array.isArray(lines)).toBe(true);
@@ -326,7 +334,7 @@ describe('proxy-on with dirty row', () => {
 // ---------------------------------------------------------------------------
 
 describe('proxy-off with dormant row', () => {
-  it('shows dormant annotation "gpt-5.5 saved" for dormant row', () => {
+  it('shows the exact saved model for a dormant row', () => {
     const state = makeState({
       proxyEnabled: false,
       cursor: 0,
@@ -395,30 +403,38 @@ describe('provider hint and labels', () => {
     expect(computeViewportHeight(10, OFF_HINT.length)).toBe(1);
   });
 
-  it('shows the provider label after a bare external model, on and off the cursor', () => {
-    const modelCycle = ['default', 'opus', 'k3', 'sol'];
-    const state = makeState({
-      modelCycle,
-      modelProviders: new Map([['k3', 'Kimi'], ['sol', 'Codex']]),
-      rows: [
-        makeRow({ name: 'code', configuredModel: 'k3', originalModel: 'k3' }),
-        makeRow({ name: 'debug', configuredModel: 'sol', originalModel: 'default' }),
-      ],
-      cursor: 1,
-    });
-    const text = renderStripped(state).join('\n');
-
-    expect(text).toContain('k3 (Kimi)');
-    expect(text).toContain('‹ sol (Codex) ● ›');
+  it('shows the Cursor family in the table and the exact routed line and ID in the hint', () => {
+    const catalog = modelCatalog([modelRow('cursor', 'opus', { bareName: null, modelLine: 'cursor:opus', resolvedId: 'claude-opus-test', billing: 'included' })]);
+    const row = makeRow({ configuredModel: 'cursor:opus', originalModel: 'cursor:opus', configuredProvider: 'cursor', originalProvider: 'cursor' });
+    const frame = renderStripped(makeState({ rows: [row], cursor: 0, activeField: 'effort', picker: buildPickerAxes(catalog, new Set(['cursor'])) }));
+    const line = frame.find(line => line.includes('Code')) ?? '';
+    expect(line.slice(14, 23).trim()).toBe('Cursor');
+    expect(line.slice(23, 44).trim()).toBe('opus');
+    expect(frame.join('\n')).toContain('Model line: cursor:opus · ID: claude-opus-test');
   });
 
-  it.each(['signed out', 'sign-in unknown', 'sign-in stale'] as const)('shows (%s) beside an off-cycle external model', stateLabel => {
+  it('shows the relay price gate only in the selected paid row hint', () => {
+    const model = 'cursor:opus';
+    const catalog = modelCatalog([modelRow('cursor', 'opus', { bareName: null, modelLine: model,
+      resolvedId: 'claude-opus-test', billing: 'paid-only' })]);
+    const paid = makeRow({ configuredModel: model, originalModel: model, configuredProvider: 'cursor', originalProvider: 'cursor' });
+    const state = makeState({ rows: [paid, makeRow({ name: 'debug' })], cursor: 0,
+      picker: buildPickerAxes(catalog, new Set(['cursor'])) });
+    const notice = 'The relay refuses it until you set allowPaidModels: true in the Cursor block.';
+    const frame = renderStripped(state);
+    const hint = frame.findIndex(line => line.includes('Model line: cursor:opus · ID: claude-opus-test'));
+    expect(frame[hint + 1]?.trim()).toBe(notice);
+    expect(frame.filter(line => line.includes('allowPaidModels'))).toHaveLength(1);
+    expect(renderStripped({ ...state, cursor: 1 }).join('\n')).not.toContain('allowPaidModels');
+  });
+
+  it.each(['signed out', 'sign-in unknown', 'sign-in stale'] as const)('shows %s for a saved provider', stateLabel => {
     const lines = renderStripped(makeState({
-      cursor: 0,
-      rows: [makeRow({ configuredModel: 'k3', originalModel: 'k3' })],
-      providerSignIn: model => model === 'k3' ? stateLabel : undefined,
+      cursor: 0, rows: [makeRow({ configuredModel: 'k3', originalModel: 'k3', configuredProvider: 'kimi', originalProvider: 'kimi' })],
+      providerSignIn: provider => provider === 'kimi' ? stateLabel : undefined,
+      providerUsable: () => false,
     }));
-    expect(lines.join('\n')).toContain(`k3 (${stateLabel})`);
+    expect(lines.join('\n')).toContain(`Model line: k3 · ${stateLabel}`);
     expect(lines.join('\n')).not.toContain('(unavailable)');
   });
 
@@ -430,23 +446,7 @@ describe('provider hint and labels', () => {
     expect(notice.every(line => line.length <= 80)).toBe(true);
   });
 
-  it('drops a label that does not fit whole, and never labels a Claude model', () => {
-    const longName = 'gemini-4-hydrogen-medium';
-    const state = makeState({
-      modelCycle: ['default', 'opus', longName],
-      modelProviders: new Map([[longName, 'Gemini']]),
-      rows: [
-        makeRow({ name: 'code', configuredModel: longName, originalModel: longName }),
-        makeRow({ name: 'debug', configuredModel: 'opus', originalModel: 'opus' }),
-      ],
-      cursor: 0,
-    });
-    const text = renderStripped(state).join('\n');
 
-    expect(text).toContain(longName);
-    expect(text).not.toContain('(Gem');
-    expect(text).not.toMatch(/opus \(/);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -630,7 +630,7 @@ describe('AC-P3-WIDTH: no line exceeds terminal width', () => {
 
 describe('viewportHeight ownership', () => {
   it('renders exactly state.viewportHeight data rows regardless of dims.rows', () => {
-    // dims.rows=24 would give 24-FIXED_ROWS(9)=15 rows, but state says 2.
+    // The state limits the viewport to two rows, even if the terminal has more space.
     // After the ARCH-M5 fix, renderFrame reads state.viewportHeight directly.
     const rows = [
       makeRow({ name: 'code', shippedDefault: 'sonnet' }),
@@ -681,25 +681,17 @@ describe('alias rendering', () => {
   //
   // Falsification record (T14):
   //   GREEN before Fix 1: renderModelCell showed "sol (gpt-5.6-sol)" via aliasToId.
-  //   RED  after rewrite, before code fix: catalog has populated models, buildModelCycle
+  //   RED  after rewrite, before code fix: catalog has populated models, buildPickerAxes
   //        puts 'sol' in cycle; old render code showed "(gpt-5.6-sol)" annotation.
   //        New assertion `not.toContain('(gpt-5.6-sol)')` → FAIL (exit code 1).
   //   GREEN after code fix: annotation branch deleted; row renders bare "sol" → PASS.
   it('T14/T4: alias renders bare — no canonical-id annotation (sol not "sol (gpt-5.6-sol)")', () => {
-    // Populated catalog — models array is non-empty so pickerNames returns ['sol'].
-    // buildModelCycle puts 'sol' in the cycle; renderModelCell renders it bare.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      source: 'live',
-      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
-      selectableNames: ['sol', 'gpt-5.6-sol'],
-      aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
-    };
+    // buildPickerAxes puts 'sol' in the cycle; renderModelCell renders it bare.
+    const catalog = { ...modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]), source: 'live' } as const;
     const state = makeState({
       proxyEnabled: true,
       catalog,
-      modelCycle: buildModelCycle(catalog, CODEX_ONLY),
+      picker: buildPickerAxes(catalog, CODEX_ONLY),
       rows: [makeRow({ name: 'code', shippedDefault: 'sonnet', configuredModel: 'sol', originalModel: 'sol' })],
       cursor: 0,
       activeField: 'effort', // model not active — no ‹ › brackets
@@ -721,7 +713,7 @@ describe('alias rendering', () => {
     const state = makeState({
       proxyEnabled: true,
       catalog: UNKNOWN_CATALOG,
-      modelCycle: buildModelCycle(UNKNOWN_CATALOG, CODEX_ONLY),
+      picker: buildPickerAxes(UNKNOWN_CATALOG, CODEX_ONLY),
       rows: [makeRow({ name: 'review', shippedDefault: 'opus', configuredModel: 'default' })],
       cursor: 0,
       activeField: 'effort',
@@ -732,17 +724,14 @@ describe('alias rendering', () => {
     expect(rowLine).toContain('default (opus)');
   });
 
-  it('T4: "(unavailable)" parenthetical SURVIVES alias-annotation removal', () => {
-    // Off-cycle pins still render as "model (unavailable)".
+  it('shows the unmarked saved model line', () => {
     const state = makeState({
       proxyEnabled: true,
       catalog: UNKNOWN_CATALOG,
-      modelCycle: ['default', 'sonnet', 'opus'],
       rows: [makeRow({
         name: 'code',
         configuredModel: 'retired-model',
         originalModel: 'retired-model',
-        offCyclePin: 'retired-model',
       })],
       cursor: 0,
       activeField: 'effort',
@@ -750,24 +739,17 @@ describe('alias rendering', () => {
     const lines = renderStripped(state);
     const rowLine = lines.find(l => l.includes('Code'));
     expect(rowLine).toBeDefined();
-    expect(rowLine).toContain('retired-model (unavailable)');
+    expect(rowLine?.slice(23, 44).trim()).toBe('retired-model');
   });
 
   it('in-cycle canonical id (no alias) renders bare', () => {
     // A canonical id that IS in the picker cycle (because it has no aliases)
     // renders bare. 'gpt-5.5' has no aliases → it IS the picker name.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      source: 'live',
-      models: [{ id: 'gpt-5.5', provider: 'codex', aliases: [] }],
-      selectableNames: ['gpt-5.5'],
-      aliasToId: new Map([['gpt-5.5', 'gpt-5.5']]),
-    };
+    const catalog = { ...modelCatalog([modelRow('codex', 'gpt-5.5')]), source: 'live' } as const;
     const state = makeState({
       proxyEnabled: true,
       catalog,
-      modelCycle: buildModelCycle(catalog, CODEX_ONLY), // includes 'gpt-5.5'
+      picker: buildPickerAxes(catalog, CODEX_ONLY),
       rows: [makeRow({ name: 'code', configuredModel: 'gpt-5.5', originalModel: 'gpt-5.5' })],
       cursor: 0,
       activeField: 'effort',
@@ -891,14 +873,34 @@ describe('STATE column (Fix 3)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// (unavailable) — off-cycle pin (AC-F4)
 // ---------------------------------------------------------------------------
 
-describe('(unavailable) off-cycle pin', () => {
+describe('billing mark', () => {
+  it.each([
+    ['included', 'opus'],
+    ['included-quota', 'opus'],
+    ['subscription', 'opus'],
+    ['paid-only', 'opus (paid)'],
+    [undefined, 'opus (paid)'],
+  ])('shows the correct mark for Cursor Opus with billing %s', (billing, label) => {
+    const model = 'cursor:opus';
+    const catalog = modelCatalog([modelRow('cursor', 'opus', {
+      bareName: null, modelLine: model, resolvedId: 'claude-opus-test', billing, verified: false,
+    })]);
+    const enabled = new Set(['cursor'] as const);
+    const frame = renderStripped(makeState({
+      rows: [makeRow({ configuredModel: model, originalModel: model, configuredProvider: 'cursor', originalProvider: 'cursor' })], cursor: 0, activeField: 'effort',
+      picker: buildPickerAxes(catalog, enabled),
+    }));
+    expect(frame.find(line => line.includes('Code'))?.slice(23, 44).trim()).toBe(label);
+  });
+});
+
+describe('saved model outside the picker', () => {
   it('renders a saved Cursor name bare when there is no catalog', () => {
     const model = 'cursor:paid';
     const state = makeState({
-      rows: [makeRow({ configuredModel: model, originalModel: model, offCyclePin: model })],
+      rows: [makeRow({ configuredModel: model, originalModel: model })],
       cursor: 0,
       activeField: 'effort',
     });
@@ -909,19 +911,15 @@ describe('(unavailable) off-cycle pin', () => {
     expect(frame.join('\n')).not.toMatch(/subswitch/i);
   });
 
-  it('renders "model (unavailable)" when configuredModel is absent from modelCycle', () => {
+  it('shows the unmarked saved model line', () => {
     // A previously saved model that has since been retired is not in the current
-    // modelCycle. The cell must show "<model> (unavailable)" so the user notices.
     const state = makeState({
       proxyEnabled: true,
       catalog: UNKNOWN_CATALOG,
-      // modelCycle does NOT include 'retired-model'
-      modelCycle: ['default', 'sonnet', 'opus'],
       rows: [makeRow({
         name: 'code',
         configuredModel: 'retired-model',
         originalModel: 'retired-model',
-        offCyclePin: 'retired-model',
       })],
       cursor: 0,
       activeField: 'effort',
@@ -929,7 +927,7 @@ describe('(unavailable) off-cycle pin', () => {
     const lines = renderStripped(state);
     const rowLine = lines.find(l => l.includes('Code'));
     expect(rowLine).toBeDefined();
-    expect(rowLine).toContain('retired-model (unavailable)');
+    expect(rowLine?.slice(23, 44).trim()).toBe('retired-model');
   });
 });
 
@@ -986,8 +984,6 @@ describe('escape sequence injection safety', () => {
     const nulModel = 'sol\x00evil';
     const state = makeState({
       rows: [makeRow({ name: 'code', configuredModel: nulModel, originalModel: nulModel })],
-      // Put nulModel in modelCycle so it doesn't trigger (unavailable) path
-      modelCycle: ['default', nulModel],
       catalog: UNKNOWN_CATALOG,
       cursor: 0,
     });
@@ -1013,8 +1009,6 @@ describe('escape sequence injection safety', () => {
     const osc8Model = '\x1b]8;;https://evil.com\x07gpt-5.5\x1b]8;;\x07';
     const state = makeState({
       rows: [makeRow({ name: 'code', configuredModel: osc8Model, originalModel: osc8Model })],
-      // Include the raw model in the cycle so it does NOT trigger (unavailable)
-      modelCycle: ['default', osc8Model],
       catalog: UNKNOWN_CATALOG,
       cursor: 0,
       activeField: 'effort',
@@ -1046,7 +1040,7 @@ describe('escape sequence injection safety', () => {
   });
 
   it('C2-SEC-3: OSC-8 hyperlink in dormantModel is stripped from raw TUI output', () => {
-    // dormantModel annotation is rendered as "gpt-5.5 saved" dim text.
+    // dormantModel annotation is rendered as "gpt-5.5" dim text.
     const osc8Dormant = '\x1b]8;;https://evil.com\x07gpt-5.5\x1b]8;;\x07';
     const state = makeState({
       proxyEnabled: false,
@@ -1226,6 +1220,18 @@ describe('EFFORT cell — shipped effort and inherit', () => {
     expect(line).not.toContain('default (medium)');
   });
 
+  it('marks a saved effort that the model family does not offer', () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol', { efforts: ['low'] })]);
+    const rows = [makeRow({
+      configuredProvider: 'codex', originalProvider: 'codex',
+      configuredModel: 'sol', originalModel: 'sol',
+      configuredEffort: 'high', originalEffort: 'high',
+    })];
+    const state = makeState({ catalog, rows, cursor: 0, activeField: 'effort' });
+
+    expect(dataRow(renderStripped(state), 'code')).toContain('high *');
+  });
+
   it('renders a configured inherit', () => {
     const state = makeState({
       rows: [
@@ -1271,11 +1277,11 @@ describe('worker row', () => {
       ...overrides,
     });
 
-  it('renders MODEL default (claude-sonnet-5-5), EFFORT default (high) and STATE worker', () => {
+  it('clips the worker model cell and keeps effort and state visible', () => {
     const state = makeState({ rows: [makeRow({ name: 'code' }), memoryRow()], cursor: 0 });
     const line = renderStripped(state).find(l => l.includes('Memory'));
     expect(line).toBeDefined();
-    expect(line).toContain('default (claude-sonnet-5-5)');
+    expect(line).toContain('default (claude-sonn…');
     expect(line).toContain('default (high)');
     expect(line!.slice(66)).toBe('worker');
   });
@@ -1304,19 +1310,9 @@ describe('worker row', () => {
       cursor: 0,
     });
     const line = renderStripped(state).find(l => l.includes('Memory'));
-    // The MODEL cell is columns 14..44 (PREFIX 2 + AGENT 12). Compared whole, since a
-    // 30-wide cell would clip "(unavailable)" and a substring check could pass on it.
-    expect(line?.slice(14, 44).trim()).toBe('claude-sonnet-4-6');
+    expect(line?.slice(23, 44).trim()).toBe('claude-sonnet-4-6');
   });
 
-  it('still marks an off-catalog model on an agent row as unavailable', () => {
-    const state = makeState({
-      rows: [makeRow({ name: 'code', configuredModel: 'retired-model', originalModel: 'retired-model' }), memoryRow()],
-      cursor: 1,
-    });
-    const line = renderStripped(state).find(l => l.includes('Code'));
-    expect(line).toContain('retired-model (unavailable)');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1334,8 +1330,7 @@ describe('focused MODEL cell fits its column', () => {
       inRegistry: false,
       ...overrides,
     });
-  // PREFIX 2 + AGENT 12 = 14; MODEL is 30 wide, so EFFORT starts at 44 and STATE at 66.
-  const modelCellOf = (line: string): string => line.slice(14, 44);
+  const modelCellOf = (line: string): string => line.slice(23, 44);
   const focusedLine = (row: AgentRow): string => {
     const state = makeState({ rows: [makeRow({ name: 'code' }), row], cursor: 1, activeField: 'model' });
     const line = renderStripped(state).find(l => l.includes(formatAgentName(row.name)));
@@ -1343,24 +1338,24 @@ describe('focused MODEL cell fits its column', () => {
     return line;
   };
 
-  it('memory row, MODEL focused, unsaved: the full model name, the unsaved mark and both arrows survive', () => {
+  it('memory row, MODEL focused, unsaved: the unsaved mark and both arrows survive', () => {
     const line = focusedLine(memoryRow({ configuredModel: 'default', originalModel: 'sonnet' }));
     const cell = modelCellOf(line).trim();
     expect(cell.startsWith('‹')).toBe(true);
     expect(cell.endsWith('›')).toBe(true);
-    expect(cell).toContain('default (claude-sonnet-5-5)');
-    expect(cell.indexOf('●')).toBeGreaterThan(cell.indexOf('claude-sonnet-5-5)'));
+    expect(cell).toContain('default (claude');
+    expect(cell.indexOf('●')).toBeGreaterThan(cell.indexOf('claude'));
     expect(cell.indexOf('●')).toBeLessThan(cell.lastIndexOf('›'));
-    expect(cell).not.toContain('…');
+    expect(cell).toContain('…');
   });
 
-  it('memory row, MODEL focused, saved: the full model name and both arrows survive', () => {
+  it('memory row, MODEL focused, saved: both arrows survive', () => {
     const line = focusedLine(memoryRow());
     const cell = modelCellOf(line).trim();
     expect(cell.startsWith('‹')).toBe(true);
     expect(cell.endsWith('›')).toBe(true);
-    expect(cell).toContain('default (claude-sonnet-5-5)');
-    expect(cell).not.toContain('…');
+    expect(cell).toContain('default (claude');
+    expect(cell).toContain('…');
   });
 
   it('the memory row keeps EFFORT and STATE in their columns and the line inside 80 columns', () => {
@@ -1392,4 +1387,9 @@ describe('focused MODEL cell fits its column', () => {
       originalModel: 'sonnet',
     }))).trim()).toBe('‹ opus ● ›');
   });
+});
+
+it('has a nine-column provider field and a 21-column model field', () => {
+  const header = renderStripped(makeState()).find(line => line.includes('AGENT')) ?? '';
+  expect(header).toMatch(/PROVIDER MODEL {16}EFFORT/);
 });

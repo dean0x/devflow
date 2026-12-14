@@ -1,3 +1,4 @@
+import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/cli/commands/agents.ts
@@ -10,6 +11,8 @@ import * as relayIdentity from '../src/core/relay-identity.js';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { promises as fs } from 'fs';
 import { PassThrough } from 'node:stream';
+import * as childProcess from 'node:child_process';
+import { formatExternalModelsLine } from '../src/cli/commands/proxy.js';
 import * as path from 'path';
 import * as os from 'os';
 import * as prompts from '@clack/prompts';
@@ -25,14 +28,15 @@ import {
   mergeTuiRowsIntoMapping,
   type ListRow,
 } from '../src/cli/commands/agents.js';
-import { buildModelCycle, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
-import { rowState } from '../src/cli/agents-view/state.js';
+import { buildPickerAxes, buildRow, type AgentsViewState } from '../src/cli/agents-view/index.js';
+import { reduce, rowState } from '../src/cli/agents-view/state.js';
 import * as fallbackRules from '../src/core/fallback-rules.js';
 import * as proxyLock from '../src/core/proxy-update-lock.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState, writeProviderState } from '../src/core/provider-state-file.js';
 import * as sessionStart from '../src/provider-session-start.js';
 import { parseDoctorJson } from '../src/core/doctor-json.js';
+import * as doctor from '../src/core/doctor-json.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { restartOwnedRelay, RELAY_UPGRADE_FILE } from '../src/core/relay-upgrade.js';
 import { readOwnFileSync } from '../src/core/read-own-file.js';
@@ -49,6 +53,7 @@ import * as terminal from '../src/cli/agents-view/terminal.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
 
 vi.mock('@clack/prompts', { spy: true });
+vi.mock('node:child_process', { spy: true });
 
 // ---------------------------------------------------------------------------
 // validateSetArgs
@@ -81,38 +86,22 @@ describe('validateSetArgs', () => {
   });
 
   it('accepts GPT model IDs when catalog is known', () => {
-    // When the catalog is known, validateSetArgs validates against selectableNames.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [
-        { id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] },
-        { id: 'gpt-5.5', provider: 'codex', aliases: [] },
-      ],
-      aliasToId: new Map([
-        ['sol', 'gpt-5.6-sol'],
-        ['gpt-5.6-sol', 'gpt-5.6-sol'],
-        ['gpt-5.5', 'gpt-5.5'],
-      ]),
-      selectableNames: ['sol', 'gpt-5.6-sol', 'gpt-5.5'],
-      source: 'cache',
-    };
-    for (const name of catalog.selectableNames) {
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' }), modelRow('codex', 'gpt-5.5', { family: null, picker: false })]);
+    for (const name of ['sol', 'gpt-5.5']) {
       const result = validateSetArgs({ model: name }, catalog);
       expect(result.ok).toBe(true);
     }
   });
 
+  it('does not add a fallback to a saved primary with a mismatched provider', () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol')]);
+    expect(validateSetArgs({ fallback: 'sol' }, catalog, 'code', {
+      entry: { model: 'opus', provider: 'codex' },
+    })).toMatchObject({ ok: false, error: expect.stringContaining('model and provider') });
+  });
+
   it('rejects unknown model when catalog is known', () => {
-    // When catalog is known, models not in 'default' | CLAUDE_MODEL_ALIASES | selectableNames are rejected.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
-      selectableNames: ['sol', 'gpt-5.6-sol'],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]);
     const result = validateSetArgs({ model: 'turbo-3000' }, catalog);
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -120,13 +109,19 @@ describe('validateSetArgs', () => {
     }
   });
 
-  it('accepts unknown model when catalog is unknown (cache miss) — dormancy warning fires at call site', () => {
-    // AC-P9: --set is cache-only (0 spawns). If the cache is cold, catalog is {known:false}
-    // and any model is accepted. The dormancy warning fires at the agents.ts call site.
-    const result = validateSetArgs({ model: 'turbo-3000' });
-    // default catalog is {known:false} — no validation
-    expect(result.ok).toBe(true);
+  it('refuses an external model on a cache miss and gives a fill hint', () => {
+    expect(validateSetArgs({ model: 'turbo-3000' })).toMatchObject({
+      ok: false, error: expect.stringContaining('open `devflow agents`'),
+    });
   });
+
+  it.each([{ known: false } as const, modelCatalog([modelRow('codex', 'sol')])])(
+    'accepts a full Claude ID with catalog %j', catalog => {
+      expect(validateSetArgs({ model: 'claude-opus-5-6' }, catalog)).toMatchObject({
+        ok: true, value: { model: 'claude-opus-5-6' },
+      });
+    },
+  );
 
   it('rejects hostile model string on cache miss (charset validation)', () => {
     // C2-SEC-2: A string containing injection characters (newlines, YAML metacharacters)
@@ -141,27 +136,56 @@ describe('validateSetArgs', () => {
     }
   });
 
-  describe('qualified Cursor models', () => {
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: ['cursor-free'],
-      models: [{ id: 'gpt-test', provider: 'codex', aliases: ['cursor-paid'] }],
-      aliasToId: new Map([['gpt-test', 'gpt-test'], ['cursor-paid', 'gpt-test']]),
-      selectableNames: ['gpt-test', 'cursor-paid'],
-      source: 'cache',
-    };
+  describe('qualified models', () => {
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'cursor-paid', { resolvedId: 'gpt-test' }), modelRow('cursor', 'cursor-free', { bareName: null, modelLine: 'cursor:cursor-free', billing: 'included' })]);
 
-    it('accepts a free Cursor id outside the row catalog', () => {
+    it.each([
+      [{ provider: 'cursor', model: 'cursor-free' }, 'cursor:cursor-free', 'cursor'],
+      [{ model: 'codex:cursor-paid' }, 'cursor-paid', 'codex'],
+      [{ provider: 'claude', model: 'opus' }, 'opus', undefined],
+    ] as const)('normalizes %j to the stored pair', (args, model, provider) => {
+      const result = validateSetArgs(args, catalog);
+      expect(result.ok && [result.value.model, result.value.provider]).toEqual([model, provider]);
+    });
+
+    it.each([
+      [{ provider: 'cursor', effort: 'high' }, '--model'],
+      [{ provider: 'claude', model: 'cursor-free' }, 'Claude model'],
+      [{ provider: 'cursor', model: 'default' }, 'default'],
+      [{ provider: 'cursor', model: 'codex:cursor-paid' }, 'qualifier'],
+      [{ provider: 'together', model: 'anything' }, 'together'],
+      [{ model: 'cursor-free' }, 'claude, codex, kimi, gemini, cursor'],
+    ] as const)('refuses %j with a useful reason', (args, hint) => {
+      expect(validateSetArgs(args, catalog)).toMatchObject({ ok: false, error: expect.stringContaining(hint) });
+    });
+
+    it('uses the qualified ID limit for a provider-local family, not the bare line limit', () => {
+      const model = 'x'.repeat(128);
+      const scoped = modelCatalog([modelRow('cursor', model, { bareName: null, modelLine: `cursor:${model}` })]);
+      const result = validateSetArgs({ provider: 'cursor', model }, scoped);
+      expect(result).toMatchObject({ ok: true, value: { provider: 'cursor', model: `cursor:${model}` } });
+      expect(validateSetArgs({ model }, scoped).ok).toBe(false);
+      expect(validateSetArgs({ provider: 'cursor', model: `${model}x` }, scoped).ok).toBe(false);
+    });
+
+    it('refuses a bare catalog pair from a different relay version', () => {
+      expect(validateSetArgs({ model: 'cursor-paid' }, catalog, 'code', { relayVersion: '0.16.0' }))
+        .toMatchObject({ ok: false, error: expect.stringContaining('open `devflow agents`') });
+    });
+
+    it('accepts a free Cursor id in the row catalog', () => {
       expect(validateSetArgs({ model: 'cursor:cursor-free' }, catalog)).toMatchObject({ ok: true });
     });
 
-    it('accepts a qualified name outside the pool, independently of the bare alias', () => {
+    it('does not use another provider’s bare alias for a routed input', () => {
       expect(validateSetArgs({ model: 'cursor-paid' }, catalog)).toMatchObject({ ok: true });
-      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({ ok: true });
+      expect(validateSetArgs({ model: 'cursor:cursor-paid' }, catalog)).toMatchObject({ ok: false });
     });
 
-    it('accepts a qualified name when a warm cache has no Cursor pool', () => {
-      expect(validateSetArgs({ model: 'cursor:cursor-free' }, { ...catalog, cursorPool: null })).toMatchObject({ ok: true });
+    it('refuses a qualified Cursor name on a cache miss', () => {
+      expect(validateSetArgs({ model: 'cursor:cursor-free' })).toMatchObject({
+        ok: false, error: expect.stringContaining('open `devflow agents`'),
+      });
     });
 
     it('omits the compatibility flag from help', () => {
@@ -185,7 +209,7 @@ describe('validateSetArgs', () => {
 
   it('offers per-agent fallback options but no main-session option', () => {
     const help = agentsCommand.helpInformation();
-    expect(help).toContain('--fallback <models>');
+    expect(help).toMatch(/--fallback <models>\s+Set 1 to 3 bare or routed/);
     expect(help).toContain('--triggers <triggers>');
     expect(help).not.toMatch(/--(?:allow-paid|main-session|redirect|source)|subswitch|restart/i);
   });
@@ -211,6 +235,12 @@ describe('validateSetArgs', () => {
 
 describe('applySetMapping', () => {
   const emptyMapping: AgentMappingFile = { version: 1, agents: {} };
+
+  it('keeps the saved pair on an effort edit and clears its provider on a model edit', () => {
+    const mapping: AgentMappingFile = { version: 1, agents: { code: { model: 'opus', provider: 'cursor' } } };
+    expect(applySetMapping(mapping, 'code', { effort: 'low' }).agents.code).toEqual({ model: 'opus', provider: 'cursor', effort: 'low' });
+    expect(applySetMapping(mapping, 'code', { model: 'sonnet' }).agents.code).toEqual({ model: 'sonnet' });
+  });
 
   it('adds model entry for agent', () => {
     const result = applySetMapping(emptyMapping, 'code', { model: 'opus' });
@@ -296,6 +326,34 @@ describe('buildListRows', () => {
 
   afterEach(async () => {
     await fs.rm(path.dirname(installDir), { recursive: true, force: true });
+  });
+
+  it('marks a mismatch and shows an unproven line without a mark', async () => {
+    const rows = await buildListRows({ agentNames: ['code', 'review'], installDir, shippedDefaults: {}, proxyEnabled: true,
+      providerSignIn: () => 'signed in', mapping: { version: 1, agents: {
+        code: { model: 'opus', provider: 'cursor' }, review: { model: 'custom', provider: 'cursor' },
+      } } });
+    const output = formatListOutput(rows, true);
+    expect(output).toContain('opus (mismatch)');
+    expect(output).toContain('custom');
+    expect(output).not.toContain('signed in');
+  });
+
+  it('shows the chosen provider and local model name, with sign-in on the saved route', async () => {
+    const catalog = modelCatalog([
+      modelRow('gemini', 'carbon', { resolvedId: 'gemini-carbon' }),
+      modelRow('cursor', 'carbon', { bareName: null, modelLine: 'cursor:carbon', resolvedId: 'gemini-carbon' }),
+    ]);
+    const rows = await buildListRows({ agentNames: ['code', 'review', 'git'], installDir, shippedDefaults: {}, proxyEnabled: true,
+      catalog, relayVersion: doctor.PINNED_RELAY_VERSION, providerSignIn: provider => provider === 'cursor' ? 'signed out' : 'signed in',
+      mapping: { version: 1, agents: {
+        code: { model: 'cursor:carbon', provider: 'cursor' }, review: { model: 'carbon', provider: 'gemini' }, git: { model: 'opus' },
+      } } });
+    const output = stripAnsi(formatListOutput(rows, true));
+    expect(output).toMatch(/^AGENT\s+DEFAULT\s+PROVIDER\s+MODEL\s+EFFORT\s+STATE$/m);
+    expect(output).toMatch(/^code\s+unknown\s+Cursor\s+carbon \(signed out\)/m);
+    expect(output).toMatch(/^review\s+unknown\s+Gemini\s+carbon \(signed in\)/m);
+    expect(output).toMatch(/^git\s+unknown\s+Claude\s+opus\s+default/m);
   });
 
   it('returns a row for each agent name', async () => {
@@ -419,11 +477,7 @@ describe('agents TUI saves and provider view', () => {
   const routingFile = () => path.join(devflowDir(), 'proxy-routing.json');
   const proxyFile = () => path.join(devflowDir(), 'proxy.json');
   const routing = '{"providers":{"kimi":{},"gemini":{},"cursor":{}},"authFallbacks":{"kimi-test":"sonnet"}}\n';
-  const catalog: ExternalModelCatalog = {
-    known: true, source: 'cache', cursorPool: ['auto'],
-    models: [{ id: 'kimi-test', provider: 'kimi', aliases: [] }],
-    aliasToId: new Map([['kimi-test', 'kimi-test']]), selectableNames: ['kimi-test'],
-  };
+  const catalog: ExternalModelCatalog = modelCatalog([modelRow('kimi', 'kimi-test'), modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' })]);
   const writeMapping = (code: string, review: string) => fs.writeFile(mappingFile(), JSON.stringify({
     version: 1, agents: { code: { model: code }, review: { model: review } },
   }));
@@ -436,7 +490,7 @@ describe('agents TUI saves and provider view', () => {
 
   function runningRelay(version: string, hasIdentity = true): relayIdentity.RelayProbe {
     return { ok: true, value: {
-      version, relayClass: relayIdentity.classifyRelayVersion(version, hasIdentity),
+      version, relayClass: relayIdentity.classifyRelayVersion(version, hasIdentity, '0.15.0'),
       ...(hasIdentity ? relayFields : {}),
     } };
   }
@@ -449,6 +503,7 @@ describe('agents TUI saves and provider view', () => {
     const tty = streams.map(stream => stream.isTTY);
     const chunks: string[] = [];
     const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { chunks.push(String(chunk)); return true; });
+    if (!vi.isMockFunction(doctor.readDoctorView)) vi.spyOn(doctor, 'readDoctorView').mockResolvedValue({ ok: false, error: 'spawn-failed' });
     vi.spyOn(terminal, 'runAgentsTui').mockImplementation(edit);
     vi.spyOn(modelDiscovery, 'discoverExternalModels').mockImplementation(discover);
     try {
@@ -470,7 +525,53 @@ describe('agents TUI saves and provider view', () => {
     await fs.writeFile(proxyFile(), '{"enabled":true,"port":49123}\n');
     await fs.writeFile(routingFile(), routing);
     await writeMapping('sonnet', 'opus');
-    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
+    vi.spyOn(doctor, 'readDoctorView').mockResolvedValue({ ok: false, error: 'spawn-failed' });
+    vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
+  });
+
+  it.each([['cursor', 'grok', ['right']], ['codex', 'sol', ['right']], ['cursor', 'cursor:opus', ['right', 'tab', 'right']]] as const)(
+    'saves the picker pair %s / %s in both stores', async (provider, model, keys) => {
+      const models = modelCatalog([modelRow('cursor', 'grok'), modelRow('codex', 'sol'),
+        modelRow('cursor', 'opus', { bareName: null, modelLine: 'cursor:opus' })]);
+      await fs.writeFile(path.join(devflowDir(), PROVIDER_STATE_FILE), JSON.stringify({
+        schema: 1, relayCapable: true, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
+        providers: [{ id: provider, state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+      }), { mode: 0o600 });
+      vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(models);
+      const result = await runTui(async state => {
+        const cursor = state.rows.findIndex(row => row.name === 'code');
+        return { action: 'save', state: keys.reduce<AgentsViewState>((current, key) => reduce(current, key).state,
+          { ...state, cursor, activeField: 'provider' }) };
+      }, async () => models);
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code).toEqual({ model, provider });
+      expect(await fs.readFile(agentFile(), 'utf8')).toContain(`model: ${model}\nprovider: ${provider}\n`);
+    });
+
+  it('uses the same catalog pair for picker, set, list, status and fallback validation', async () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol'), modelRow('codex', 'retired', { retired: true })]);
+    const pair = { model: 'sol', provider: 'codex' } as const;
+    const enabled = new Set(['codex'] as const);
+    expect(buildPickerAxes(catalog, enabled).models.get('codex')).toEqual(['sol']);
+    expect(validateSetArgs({ model: 'codex:sol' }, catalog)).toMatchObject({ ok: true, value: pair });
+    const rows = await buildListRows({ agentNames: ['code'], mapping: { version: 1, agents: { code: pair } },
+      installDir: path.dirname(agentFile()), shippedDefaults: { code: { model: 'sonnet' } },
+      proxyEnabled: true, catalog, relayVersion: doctor.PINNED_RELAY_VERSION });
+    expect(rows).toMatchObject([{ name: 'code', provider: 'codex', configured: 'sol', modelName: 'sol' }]);
+    expect(stripAnsi(formatExternalModelsLine(catalog, '/fixture/log', enabled))).toBe('External models: sol');
+    expect(fallbackRules.validateFallbackTargets(['sol'], catalog)).toEqual({ ok: true, value: { targets: ['codex:sol'], warnings: [] } });
+  });
+
+  it('keeps the exact mapping bytes on untouched saves of both pinned models', async () => {
+    const agents = { code: { model: 'cursor:cursor-grok-4.6-high', provider: 'cursor' },
+      review: { model: 'gpt-6.2-astra', provider: 'codex' } };
+    const bytes = Buffer.from(`${JSON.stringify({ version: 1, agents })}\n`);
+    await fs.writeFile(mappingFile(), bytes);
+    const catalog = modelCatalog([modelRow('codex', 'gpt-6.2-astra', { family: null, picker: false }),
+      modelRow('cursor', 'grok'), modelRow('codex', 'astra')]);
+    const result = await runTui(async state => ({ action: 'save', state }), async () => catalog);
+    expect(result.exitCode, result.out).toBeUndefined();
+    expect(await fs.readFile(mappingFile())).toEqual(bytes);
   });
 
   it.each([false, true])('keeps concurrent edits and skips a conflicting row (conflict: %s)', async conflict => {
@@ -526,12 +627,12 @@ describe('agents TUI saves and provider view', () => {
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
     proof.mockImplementation(async () => {
       if (proof.mock.calls.length === (stage === 'open' ? 1 : 2)) now.mockReturnValue(expires);
-      return runningRelay('0.15.0');
+      return runningRelay(doctor.PINNED_RELAY_VERSION);
     });
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     const offered = vi.fn();
     await runTui(async state => {
-      offered(state.modelCycle.includes('kimi-test'));
+      offered(state.picker.providers.includes('kimi'));
       if (stage === 'open') return { action: 'cancel', state };
       return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
     });
@@ -540,10 +641,11 @@ describe('agents TUI saves and provider view', () => {
     expect(await fs.readFile(agentFile(), 'utf8')).toMatch(/^model: sonnet$/m);
   });
 
-  it('offers provider models only from fresh sign-in on a relay-capable snapshot', async () => {
+  it.each([true, false])('requires a capable snapshot after a failed picker check (block present: %s)', async active => {
+    if (!active) await fs.writeFile(routingFile(), '{}');
     const snapshot = {
       schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
-      providers: [{ id: 'kimi', state: 'signed_in', active: true, expiresAt: null, renewable: false }],
+      providers: [{ id: 'kimi', state: 'signed_in', active, expiresAt: null, renewable: false }],
     } as const;
     const cycles: string[][] = [];
     for (const capability of [{ relayCapable: true }, {}] as const) {
@@ -552,9 +654,9 @@ describe('agents TUI saves and provider view', () => {
       expect(await proxyLock.withProxyUpdateLock(dir, { wait: 'none' }, handle => writeProviderState(handle, value)))
         .toEqual({ ok: true, value: { ok: true, value: undefined } });
       expect(readProviderState(dir)).toMatchObject({ kind: 'valid', value });
-      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay('0.15.0'));
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
       await runTui(async state => {
-        cycles.push(state.modelCycle.filter(name => catalog.selectableNames.includes(name)));
+        cycles.push(state.picker.models.get('kimi') ?? []);
         return { action: 'cancel', state };
       });
     }
@@ -571,7 +673,7 @@ describe('agents TUI saves and provider view', () => {
     });
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     await runTui(async state => {
-      expect(state.modelCycle).not.toContain('kimi-test');
+      expect(state.picker.providers).not.toContain('kimi');
       return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
     });
     expect(lockStates).toEqual(['free', 'busy']);
@@ -591,14 +693,14 @@ describe('agents TUI saves and provider view', () => {
     await resetAgents();
     await fs.writeFile(mappingFile(), JSON.stringify({ version: 1,
       agents: Object.fromEntries(seeds.map(([name, , model]) => [name, { model }])) }));
-    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [
+    const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [
       { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
       { id: 'cursor', state: 'unknown', expiresAt: null, renewable: false },
     ] })), 0);
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
-    proof.mockResolvedValue(runningRelay('0.15.0'));
+    proof.mockResolvedValue(runningRelay(doctor.PINNED_RELAY_VERSION));
     const runtime = vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
-      value: { binPath: '/fixture', version: '0.15.0', npxWarning: false } });
+      value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } });
     const claudeDir = path.join(os.homedir(), '.claude');
     expect(await refreshProviderState(devflowDir(), { claudeDir }, { agentSourceDirs: [shipped],
       resolveBin: runtime, verifyIdentity: proof, runDoctor: async () => report, readCatalog: () => catalog })).toBe('ok');
@@ -610,7 +712,7 @@ describe('agents TUI saves and provider view', () => {
     const lockStates: string[] = [];
     proof.mockImplementation(async () => {
       lockStates.push(proxyLock.peekProxyUpdateLock(devflowDir()));
-      return runningRelay('0.15.0');
+      return runningRelay(doctor.PINNED_RELAY_VERSION);
     });
     const result = await runTui(async state => ({ action: 'save', state }));
 
@@ -651,7 +753,7 @@ describe('agents TUI saves and provider view', () => {
   it('uses the disabled proxy flag on save even when the picker could offer an external model', async () => {
     await signIn('signed_in');
     const result = await runTui(async state => {
-      expect(state.modelCycle).toContain('kimi-test');
+      expect(state.picker.providers).toContain('kimi');
       await fs.writeFile(proxyFile(), '{"enabled":false}\n');
       return { action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'kimi-test' } : row) } };
     });
@@ -765,14 +867,7 @@ describe('agents TUI saves and provider view', () => {
     vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
     vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath: '/fixture/cli.js' });
     const report = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: '0.15.0', providers: [cursor] })), 0);
-    // Run the requested refresh in this process, after the save, instead of starting a child.
-    const refreshes: (() => ReturnType<typeof refreshProviderState>)[] = [];
-    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((_cli, cwd, claudeDir, ifStale) => {
-      refreshes.push(() => refreshProviderState(cwd, { claudeDir, ifStale }, {
-        resolveBin: async () => runtime, verifyIdentity: async () => listener,
-        runDoctor: async () => report, readCatalog: () => catalog,
-      }));
-    });
+    const launch = vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation(() => {});
 
     const hints: string[] = [];
     const result = await runTui(async state => {
@@ -786,8 +881,12 @@ describe('agents TUI saves and provider view', () => {
     expect(JSON.parse(await fs.readFile(mappingFile(), 'utf8')).agents.code.model).toBe(model);
     const savedRouting = await fs.readFile(routingFile(), 'utf8');
     const savedAgent = await fs.readFile(agentFile(), 'utf8');
-    expect(refreshes).toHaveLength(1);
-    expect(await Promise.all(refreshes.map(run => run()))).toEqual(['ok']);
+    expect(launch).toHaveBeenCalledTimes(block === 'absent' ? 1 : 0);
+    // Run the refresh in this process, including the later session check for an existing block.
+    expect(await refreshProviderState(dir, { claudeDir: path.join(os.homedir(), '.claude') }, {
+      resolveBin: async () => runtime, verifyIdentity: async () => listener,
+      runDoctor: async () => report, readCatalog: () => catalog,
+    })).toBe('ok');
     expect.soft([savedRouting, await fs.readFile(routingFile(), 'utf8')], 'routing bytes').toEqual([base, base]);
     expect.soft([savedAgent, await fs.readFile(agentFile(), 'utf8')], 'agent bytes').toEqual([installed, installed]);
     expect.soft([...hints, ...result.out.split('\n')].filter(line => line.includes('Restart external model routing:')))
@@ -905,7 +1004,7 @@ describe('agents TUI saves and provider view', () => {
     vi.mocked(relayIdentity.verifyRelayIdentity).mockImplementation(async () => {
       events.push('probe');
       finishDiscovery(catalog);
-      return runningRelay('0.15.0');
+      return runningRelay(doctor.PINNED_RELAY_VERSION);
     });
     await runTui(async state => {
       events.push('picker');
@@ -917,17 +1016,105 @@ describe('agents TUI saves and provider view', () => {
     expect(events).toEqual(['discovery', 'probe', 'picker']);
   });
 
-  it('opens without a probe or a restart line with the proxy off', async () => {
+  it('opens with the proxy off from v2 cache only, without a probe or spawn', async () => {
     await fs.writeFile(proxyFile(), '{"enabled":false}');
+    const cache = modelCacheDir(devflowDir());
+    await fs.mkdir(cache, { recursive: true, mode: 0o700 });
+    for (const [version, model] of [['v2', 'sol'], ['v1', 'old-sol']]) {
+      await fs.writeFile(path.join(cache, `external-models-${version}-${doctor.PINNED_RELAY_VERSION}.json`), JSON.stringify({
+        data: JSON.stringify(modelPayload([modelRow('codex', model)])), timestamp: Date.now(), ttl: MAX_TTL_MS,
+      }));
+    }
+    await writeMapping('sol', 'old-sol');
     const proof = vi.mocked(relayIdentity.verifyRelayIdentity);
+    const discover = vi.fn(modelDiscovery.discoverExternalModels);
+    const spawn = vi.mocked(childProcess.spawn).mockClear();
     const seen = vi.fn();
     await runTui(async state => {
-      seen(state.providerHint);
+      seen(state.providerHint, state.rows.find(row => row.name === 'code')?.originalProvider,
+        state.rows.find(row => row.name === 'review')?.originalProvider);
       return { action: 'cancel', state };
-    });
+    }, discover);
     expect(proof).not.toHaveBeenCalled();
-    expect(seen).toHaveBeenCalledOnce();
-    expect(seen.mock.calls.flat().flat()).not.toContain(restartLine);
+    expect(discover).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(seen).toHaveBeenCalledExactlyOnceWith(expect.not.arrayContaining([restartLine]), 'codex', undefined);
+  });
+
+  it.each([
+    { status: 'busy', phase: 'reserved', pid: process.pid, reads: 0, models: ['kimi-test'] },
+    { status: 'unknown', phase: 'reserved', pid: 987654321, reads: 0, models: ['kimi-test'] },
+    { status: 'free', phase: 'running', pid: 987654321, reads: 1, models: undefined },
+  ])('uses the correct sign-in evidence and keeps the $status marker', async ({ phase, pid, reads, models }) => {
+    await signIn('signed_in');
+    const marker = path.join(devflowDir(), doctor.DOCTOR_MARKER_NAME);
+    const record = JSON.stringify({ v: 1, token: 'a'.repeat(32), phase, ownerPid: pid,
+      childPid: phase === 'running' ? pid : null, at: 0 });
+    await fs.writeFile(marker, record, { mode: 0o600 });
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } });
+    const viewRead = vi.mocked(doctor.readDoctorView).mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({
+      schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [{ id: 'kimi', state: 'signed_out', expiresAt: null, renewable: false }],
+    })), 0));
+    const picker = vi.fn(async (state: AgentsViewState): Promise<terminal.TuiResult> => ({ action: 'cancel', state }));
+
+    const result = await runTui(picker);
+
+    expect(result.exitCode).toBeUndefined();
+    expect(picker).toHaveBeenCalledOnce();
+    expect({ reads: viewRead.mock.calls.length, models: picker.mock.lastCall?.[0].picker.models.get('kimi') })
+      .toEqual({ reads, models });
+    expect(await fs.readFile(marker, 'utf8')).toBe(record);
+  });
+
+  it('shows a new sign-in without writing state and saves a new provider before one refresh', async () => {
+    await signIn('unknown');
+    const base = '{"port":49123}\n';
+    await fs.writeFile(routingFile(), base, { mode: 0o600 });
+    const snapshotPath = path.join(devflowDir(), PROVIDER_STATE_FILE);
+    const before = await fs.readFile(snapshotPath, 'utf8');
+    const result = parseDoctorJson(Buffer.from(JSON.stringify({ schema: 1, version: doctor.PINNED_RELAY_VERSION, providers: [
+      { id: 'kimi', state: 'signed_in', expiresAt: null, renewable: false },
+    ] })), 0);
+    const viewRead = vi.mocked(doctor.readDoctorView).mockResolvedValue(result);
+    vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } });
+    vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath: '/fixture/cli.js' });
+    vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+    const launchRefresh = sessionStart.launchProviderRefresh;
+    let refresh: ReturnType<typeof refreshProviderState> | undefined;
+    const preRefresh = vi.fn(async () => Promise.all([fs.readFile(mappingFile(), 'utf8'),
+      fs.readFile(agentFile(), 'utf8'), fs.readFile(routingFile(), 'utf8')]));
+    const spawnRefresh = vi.fn((_file: string, args: readonly string[]) => {
+      refresh = refreshProviderState(devflowDir(), {
+        claudeDir: args[args.indexOf('--claude-config-dir') + 1], ifStale: args.includes('--if-stale'), beforeRefresh: preRefresh,
+      }, { resolveBin: async () => ({ ok: true, value: { binPath: '/fixture', version: doctor.PINNED_RELAY_VERSION, npxWarning: false } }),
+        verifyIdentity: async () => runningRelay(doctor.PINNED_RELAY_VERSION), runDoctor: async () => result, readCatalog: () => catalog });
+      return { once: vi.fn(), unref: vi.fn() };
+    });
+    vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((cli, dir, claudeDir, ifStale, onError) =>
+      launchRefresh(cli, dir, claudeDir, ifStale, onError, spawnRefresh));
+    await runTui(async state => {
+      expect(viewRead).toHaveBeenCalledExactlyOnceWith({ binPath: '/fixture', configPath: routingFile(), devflowDir: devflowDir() });
+      expect(vi.mocked(modelDiscovery.discoverExternalModels).mock.calls[0]?.[2]).toMatchObject({ bypassCache: true });
+      expect(state.picker.models.get('kimi')).toEqual(['kimi-test']);
+      expect(await fs.readFile(snapshotPath, 'utf8')).toBe(before);
+      expect(await fs.readFile(routingFile(), 'utf8')).toBe(base);
+      const cursor = state.rows.findIndex(row => row.name === 'code');
+      return { action: 'save', state: reduce({ ...state, cursor, activeField: 'provider' }, 'right').state };
+    });
+    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath,
+      ['/fixture/cli.js', 'proxy', '--refresh-state', '--background-refresh', '--claude-config-dir', path.join(os.homedir(), '.claude')],
+      expect.objectContaining({ cwd: devflowDir() }));
+    expect(await refresh).toBe('ok');
+    expect(preRefresh).toHaveBeenCalledOnce();
+    const [mapping, installed, preRouting] = await preRefresh.mock.results[0]?.value ?? [];
+    expect(mapping).toBe(await fs.readFile(mappingFile(), 'utf8'));
+    expect(JSON.parse(mapping ?? '{}').agents?.code).toEqual({ model: 'kimi-test', provider: 'kimi' });
+    expect(installed).toMatch(/^model: sonnet$/m);
+    expect(preRouting).toBe(base);
+    expect(JSON.parse(await fs.readFile(routingFile(), 'utf8'))).toMatchObject({ providers: { kimi: {} } });
+    expect(await fs.readFile(agentFile(), 'utf8')).toContain('model: kimi-test\nprovider: kimi\n');
   });
 
   it('shows sign-in state beside the configured model in --list without changing files', async () => {
@@ -950,10 +1137,8 @@ describe('agents TUI saves and provider view', () => {
 
   it.each(['unknown', 'stale'] as const)('omits Codex families and does not promote a saved Codex model with %s evidence', async evidence => {
     const model = 'gpt-5.6-sol';
-    const codexCatalog: ExternalModelCatalog = {
-      known: true, source: 'cache', cursorPool: null, models: [{ id: model, provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([[model, model], ['sol', model]]), selectableNames: [model, 'sol'],
-    };
+    const codexCatalog: ExternalModelCatalog = modelCatalog([modelRow('codex', model)]);
+    expect(buildPickerAxes(codexCatalog, new Set(['codex'])).models.get('codex')).toEqual([model]);
     await writeMapping(model, 'opus');
     await fs.writeFile(path.join(devflowDir(), PROVIDER_STATE_FILE), JSON.stringify({
       schema: 1, relayCapable: true, checkStatus: 'ok', pendingSince: null,
@@ -967,9 +1152,9 @@ describe('agents TUI saves and provider view', () => {
 
     expect(result.exitCode).toBeUndefined();
     expect({
-      modelCycle: save.mock.lastCall?.[0].modelCycle,
+      providers: save.mock.lastCall?.[0].picker.providers,
       installedModelLine: /^model:.*$/m.exec(await fs.readFile(agentFile(), 'utf8'))?.[0],
-    }).toEqual({ modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], installedModelLine: 'model: sonnet' });
+    }).toEqual({ providers: ['claude'], installedModelLine: 'model: sonnet' });
   });
 
   it('omits a signed-out model from the picker and marks its saved row inactive', async () => {
@@ -978,31 +1163,16 @@ describe('agents TUI saves and provider view', () => {
     const seen = vi.fn();
     await runTui(async state => {
       const row = state.rows.find(row => row.name === 'code');
-      seen(state.modelCycle, row && rowState(row, state), row && state.providerSignIn?.(row.configuredModel));
+      seen(state.picker.providers, row && rowState(row, state), state.providerSignIn?.('kimi'));
       return { action: 'cancel', state };
     });
 
-    expect(seen).toHaveBeenCalledWith(['default', ...CLAUDE_MODEL_ALIASES], 'saved-inactive', 'signed out');
+    expect(seen).toHaveBeenCalledWith(['claude'], 'saved-inactive', 'signed out');
   });
 });
 
 describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:false}', () => {
-  // Raw JSON that parseModelsJson accepts: schemaVersion=1, kind="models",
-  // one routable non-retired codex model with a short alias.
-  const STUB_MODELS_JSON = JSON.stringify({
-    schemaVersion: 1,
-    kind: 'models',
-    models: [
-      {
-        id: 'gpt-test-1',
-        provider: 'codex',
-        aliases: [{ name: 'test1' }],
-        routable: true,
-        retired: false,
-      },
-    ],
-    providers: [{ id: 'codex', routing: 'direct' }],
-  });
+  const STUB_MODELS_JSON = JSON.stringify(modelPayload([modelRow('codex', 'test1', { resolvedId: 'gpt-test-1' })]));
 
   let cacheDir: string;
 
@@ -1011,13 +1181,13 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     cacheDir = path.join(tmpBase, 'models');
     await fs.mkdir(cacheDir, { mode: 0o700 });
 
-    // Write a valid cache entry — key must start with "external-models-v1-"
+    // Write a valid cache entry — key must start with "external-models-v2-"
     const envelope = JSON.stringify({
       data: STUB_MODELS_JSON,
       timestamp: Date.now(),
       ttl: MAX_TTL_MS,
     });
-    await fs.writeFile(path.join(cacheDir, 'external-models-v1-test.json'), envelope, 'utf-8');
+    await fs.writeFile(path.join(cacheDir, 'external-models-v2-test.json'), envelope, 'utf-8');
   });
 
   afterEach(async () => {
@@ -1028,22 +1198,16 @@ describe('selectCatalog — proxy-off reads from cache, not hard-coded {known:fa
     const catalog = selectCatalog({ phase: 'disabled' }, cacheDir);
     expect(catalog.known).toBe(true);
     if (!catalog.known) return; // never reached — type narrowing
-    expect(catalog.selectableNames).toContain('test1');
-    expect(catalog.selectableNames).toContain('gpt-test-1');
+    expect(catalog.rows.map(row => row.modelLine)).toContain('test1');
+    expect(catalog.rows.map(row => row.modelLine)).not.toContain('gpt-test-1');
   });
 
-  it('proxy off + populated cache → buildModelCycle includes the alias (not canonical id) — Fix 1', () => {
-    // Fix 1: cycle uses pickerNames(catalog.models) — aliases only.
-    // 'gpt-test-1' has alias 'test1', so 'test1' appears; 'gpt-test-1' does NOT.
+  it('proxy off + populated cache → buildPickerAxes includes the alias (not canonical id) — Fix 1', () => {
     const catalog = selectCatalog({ phase: 'disabled' }, cacheDir);
-    const cycle = buildModelCycle(catalog, new Set(['codex']));
+    const cycle = buildPickerAxes(catalog, new Set(['codex'])).models.get('codex');
     expect(cycle).toContain('test1');
-    // gpt-test-1 is NOT in the cycle — it has an alias 'test1' that takes its slot
     expect(cycle).not.toContain('gpt-test-1');
-    // Claude aliases still present
-    for (const alias of CLAUDE_MODEL_ALIASES) {
-      expect(cycle).toContain(alias);
-    }
+    expect(buildPickerAxes(catalog, new Set()).providers).toEqual(['claude']);
   });
 
   it('proxy on → selectCatalog returns {known:false} (async discovery is the on-path)', () => {
@@ -1235,7 +1399,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       originalEffort: (overrides.originalEffort ?? 'default') as 'default',
       shippedEffort: undefined,
       dormantModel: null,
-      offCyclePin: null,
       installed: true,
       inRegistry: true,
       worker: false,
@@ -1261,7 +1424,7 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
     const mapping: AgentMappingFile = { version: 1, agents: { code: { model: savedModel, effort: 'high' } } };
     const row = buildRow({
       name: 'code', shippedDefault: 'sonnet', savedModel, savedEffort: 'high',
-      modelCycle: ['default', ...CLAUDE_MODEL_ALIASES], proxyEnabled, installed: true, inRegistry: true,
+      proxyEnabled, installed: true, inRegistry: true,
     });
 
     expect(JSON.stringify(mergeEditedRows([row], mapping))).toBe(JSON.stringify(mapping));
@@ -1325,7 +1488,6 @@ describe('T12: mergeTuiRowsIntoMapping', () => {
       originalEffort: 'default',
       shippedEffort: undefined,
       dormantModel: 'gpt-5.5',     // the saved GPT model
-      offCyclePin: null,
       installed: true,
       inRegistry: true,
       worker: false,
@@ -1467,14 +1629,7 @@ describe('validateSetArgs — effort inherit', () => {
   it('does not make inherit a valid MODEL (model-side inherit is a separate decision)', () => {
     // Cache miss: the charset gate admits it, as it always has; with a known catalog
     // it is rejected because CLAUDE_MODEL_ALIASES does not list it. Neither is changed here.
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [],
-      aliasToId: new Map(),
-      selectableNames: [],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol')]);
     expect(validateSetArgs({ model: 'inherit' }, catalog, 'code').ok).toBe(false);
   });
 });
@@ -1528,14 +1683,7 @@ describe('validateSetArgs — worker agents (memory)', () => {
   });
 
   it('rejects an external model even when the catalog lists it (no catalog lookup)', () => {
-    const catalog: ExternalModelCatalog = {
-      known: true,
-      cursorPool: null,
-      models: [{ id: 'gpt-5.6-sol', provider: 'codex', aliases: ['sol'] }],
-      aliasToId: new Map([['sol', 'gpt-5.6-sol'], ['gpt-5.6-sol', 'gpt-5.6-sol']]),
-      selectableNames: ['sol', 'gpt-5.6-sol'],
-      source: 'cache',
-    };
+    const catalog: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'gpt-5.6-sol' })]);
     expect(validateSetArgs({ model: 'sol' }, catalog, MEMORY).ok).toBe(false);
     expect(validateSetArgs({ model: 'gpt-5.6-sol' }, catalog, MEMORY).ok).toBe(false);
   });
@@ -1558,7 +1706,7 @@ describe('validateSetArgs — worker agents (memory)', () => {
   });
 
   it('leaves the ordinary-agent rules alone: an external model is fine for code', () => {
-    expect(validateSetArgs({ model: 'gpt-5' }, { known: false }, 'code').ok).toBe(true);
+    expect(validateSetArgs({ model: 'gpt-5' }, modelCatalog([modelRow('codex', 'gpt-5')]), 'code').ok).toBe(true);
   });
 });
 
@@ -1626,6 +1774,7 @@ describe('buildWorkerListRows', () => {
         name: 'memory',
         defaultModel: 'claude-sonnet-5-5',
         configured: 'default',
+        provider: 'claude',
         effort: 'default',
         shippedEffort: 'high',
         state: 'worker',
@@ -1662,6 +1811,7 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     configured: 'default',
     effort: 'default',
     shippedEffort: 'high',
+    provider: 'claude',
     state: 'worker',
     ...overrides,
   });
@@ -1703,13 +1853,13 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
 
   it('renders the worker row: DEFAULT claude-sonnet-5-5, EFFORT default (high), STATE worker', () => {
     const line = lineFor(formatListOutput([agentRow(), workerRow()], false), 'memory');
-    expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+default\s+default \(high\)\s+worker$/);
+    expect(line).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
   });
 
   it('widens DEFAULT to the longest shipped default: a full model identifier is not cut and every column stays aligned', () => {
     const lines = strip(formatListOutput([agentRow(), workerRow()], false)).split('\n');
     const header = lines[0];
-    const configuredAt = header.indexOf('CONFIGURED');
+    const configuredAt = header.indexOf('MODEL');
     expect(configuredAt).toBeGreaterThan(0);
     for (const name of ['code', 'memory']) {
       const line = lines.find(l => l.startsWith(name));
@@ -1719,7 +1869,7 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     expect(lines.find(l => l.startsWith('memory'))).toContain(' claude-sonnet-5-5 ');
   });
 
-  it('widens CONFIGURED to the longest configured model: a 17-character identifier is not cut and the EFFORT column stays aligned', () => {
+  it('widens MODEL to the longest configured model: a 17-character identifier is not cut and the EFFORT column stays aligned', () => {
     const lines = strip(formatListOutput(
       [agentRow({ configured: 'claude-sonnet-4-6' }), workerRow({ configured: 'claude-opus-4-1-20250805' })],
       false,
@@ -1734,10 +1884,10 @@ describe('formatListOutput — EFFORT cell and the worker row', () => {
     }
   });
 
-  it('keeps CONFIGURED at 16 characters when every configured value is shorter', () => {
+  it('keeps MODEL at 16 characters when every configured value is shorter', () => {
     const lines = strip(formatListOutput([agentRow()], false)).split('\n');
-    // AGENT 20 + 2, DEFAULT 10 + 2, CONFIGURED 16 + 2 => EFFORT starts at 52.
-    expect(lines[0].indexOf('EFFORT')).toBe(52);
+    // AGENT 20 + 2, DEFAULT 10 + 2, PROVIDER 8 + 2, MODEL 16 + 2.
+    expect(lines[0].indexOf('EFFORT')).toBe(62);
   });
 
   it('the footer counts agent rows only: totals are the same with and without a configured memory entry', () => {
@@ -1777,7 +1927,6 @@ describe('mergeTuiRowsIntoMapping — inherit and the worker row', () => {
     configuredEffort: 'default',
     originalEffort: 'default',
     dormantModel: null,
-    offCyclePin: null,
     installed: true,
     inRegistry: true,
     worker: false,

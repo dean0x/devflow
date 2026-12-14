@@ -287,6 +287,21 @@ describe('readAgentMapping — inherit and worker entries', () => {
     expect(warnings.some(w => w.includes('default'))).toBe(true);
   });
 
+  it.each([
+    { model: 'sonnet', provider: 'cursor' }, { model: 'cursor:opus' }, { model: 'codex:sol' },
+    { model: 'kimi:' }, { model: 'other:opus' },
+  ])('uses both worker defaults for %j and keeps the row', async pair => {
+    const memory = { ...pair, effort: 'low', fallback: ['sol'] };
+    await writeRaw({ memory });
+    const warnings: string[] = [];
+    const result = await readAgentMapping(dir, { onWarning: message => warnings.push(message) });
+    expect(result.ok && result.value.agents.memory).toEqual({});
+    expect(warnings).toEqual([expect.stringContaining('worker "memory"')]);
+    if (!result.ok) return;
+    await saveAgentMapping(dir, file({ ...result.value.agents, code: { model: 'opus' } }));
+    expect(JSON.parse(await fs.readFile(path.join(dir, 'agent-models.json'), 'utf8')).agents.memory).toEqual(memory);
+  });
+
   it('keeps an in-domain memory entry', async () => {
     await writeRaw({ memory: { model: 'sonnet', effort: 'medium' } });
     const warnings: string[] = [];

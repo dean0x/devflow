@@ -18,8 +18,10 @@ import {
   EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, parseAgentMappingEnvelope, saveAgentMappingEnvelope,
 } from './agent-models.js';
 import { isEffortLevel, isValidAgentModelName } from './agent-frontmatter.js';
+import { modelCacheDir } from './cache.js';
+import { getExternalModelsCached } from './model-discovery.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock } from './proxy-update-lock.js';
-import { isPaidModelName } from './routing-providers.js';
+import { checkModelLinePair, ROUTING_PROVIDERS, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
 import { TRACK_AGENT_NAME, migrateLegacyTrackerConventions } from './tracker.js';
 
 export type MigrationScope = 'global' | 'per-project';
@@ -143,6 +145,23 @@ function canonicaliseAgentKeysRun(migrationId: string): (ctx: GlobalMigrationCon
 
 const COPY_GIT_OVERRIDE = 'copy-git-override-to-track-v1';
 
+type TrackModelCopy = { kind: 'skip' | 'warn' } | { kind: 'copy'; provider?: RoutingProviderId };
+
+/** Copy only Claude or subscription routes. Pin a bare legacy name to its fresh catalog owner. */
+function trackModelCopyPolicy(entry: ModelLineEntry & { model: string }, devflowDir: string): TrackModelCopy {
+  const pair = checkModelLinePair(entry);
+  if (pair.kind === 'mismatch') return { kind: 'skip' };
+  if (pair.kind === 'claude') return { kind: 'copy' };
+  if ('provider' in pair) {
+    const policy = ROUTING_PROVIDERS[pair.provider];
+    if (!('billing' in policy) || policy.billing !== 'subscription') return { kind: 'warn' };
+    return { kind: 'copy', provider: entry.provider === undefined ? undefined : pair.provider };
+  }
+  const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
+  const row = catalog.known && catalog.source === 'cache' ? catalog.bareLines.get(entry.model) : undefined;
+  return row?.billing === 'subscription' ? { kind: 'copy', provider: row.provider } : { kind: 'warn' };
+}
+
 /** D-PAID: A model that can incur charges needs an explicit choice for Track. */
 async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): Promise<MigrationRunResult> {
   const retry = (message: string): MigrationRunResult => ({
@@ -165,14 +184,16 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
 
     const git = parsed.rawAgents.git;
     if (typeof git !== 'object' || git === null || Array.isArray(git)) return { infos, warnings };
-    const { model, effort } = git as Record<string, unknown>;
-    const track: { model?: string; effort?: string } = {};
+    const { model, provider, effort } = git as Record<string, unknown>;
+    const track: { model?: string; provider?: RoutingProviderId; effort?: string } = {};
     if (typeof model === 'string' && isValidAgentModelName(model)) {
-      if (isPaidModelName(model, null)) {
+      const decision = trackModelCopyPolicy({ model, provider }, devflowDir);
+      if (decision.kind === 'warn') {
         warnings.push(`Did not copy the Git model override \`${model}\` to Track because it can incur charges. ` +
           `To set it, run \`devflow agents --set track --model ${model}\`.`);
-      } else {
+      } else if (decision.kind === 'copy') {
         track.model = model;
+        if (decision.provider !== undefined) track.provider = decision.provider;
       }
     }
     if (typeof effort === 'string' && (isEffortLevel(effort) || effort === EFFORT_INHERIT)) track.effort = effort;

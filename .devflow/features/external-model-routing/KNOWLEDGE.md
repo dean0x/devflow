@@ -162,7 +162,7 @@ Hard failures at any step set `process.exitCode = 1` and return (KB-INV-7). Enab
 | `applyDisableToSettings`, `applyProxyTeardownToSettings` | Both-operations invariant; unified teardown (D-STRIP-1) |
 | `addProxyHooks`, `removeProxyHooks`, `hasProxyHooks` | Hook mutation helpers |
 | `readProxyEnvState` | Re-exported from `proxy-state.ts` (where it and `classifyProxyBaseUrl` are defined, so `code-mode.ts` can use them without importing the CLI); one of `ours`, `ours-other-port`, `foreign`, `absent`. Invalid settings JSON still raises, so callers parse first and report malformed settings themselves, as check ④ does |
-| `formatExternalModelsLine(catalog, logPath, enabled)` | Selectable names of authorized providers (Cursor as `cursor:<id>` from its pool), or `unavailable` with the log path. `runStatus` passes `view.usable`. |
+| `formatExternalModelsLine(catalog, logPath, enabled)` | Exact `modelLine` values from `buildModelChoices` for authorized providers, or `unavailable` with the log path for an unknown catalog. `runStatus` passes `view.usable`. |
 | `realHttpGet(url, timeoutMs)` (`relay-identity.ts`) | Bounded HTTP GET |
 
 ### Sign-in check and snapshot

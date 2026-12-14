@@ -1,35 +1,4 @@
-/**
- * Pure keypress reducer for the devflow agents TUI.
- *
- * CLI-layer view module; consumes src/core/ imports only.
- * Pure functions only — no process.exit(), no I/O.
- *
- * Model cycle: default → Claude aliases → enabled provider choices → default.
- * Each bare external choice has a provider label in modelProviders.
- * Catalog rows offer aliases, or the canonical id if there are no aliases.
- * Cursor offers only qualified ids from the catalog's base pool.
- * Effort cycle:            default → low → medium → high → xhigh → max → inherit → default
- * Worker rows (D-WORKER-AGENTS) cycle only what a worker accepts: the model
- * cycle is default and the Claude aliases, the effort cycle has no inherit.
- *
- * Dormancy semantics (plan D5 / Phase 1):
- *   When proxy is off and a row's saved model is a GPT model, configuredModel
- *   starts as 'default' and the saved GPT name is kept in dormantModel for
- *   display annotation and untouched-preservation on save.
- *
- * Off-cycle pin semantics (Phase D):
- *   When proxy is on and a row's saved model is absent from the discovered
- *   selectableNames (retired model), offCyclePin holds the saved model.
- *   The per-row effective cycle is [...modelCycle, offCyclePin], so the
- *   pin is always reachable after a full cycle without pressing 'd'.
- *
- * Dirty detection: current !== original (touch-then-revert → not dirty).
- *
- * Performance (AC-P6): modelCycle is built ONCE in buildTuiState and stored
- * on the state — never reallocated per keypress. The reducer receives it as
- * state.modelCycle and threads it through without reconstructing.
- */
-
+/** Pure row state and keypress reducer for the agents editor. */
 import {
   EFFORT_INHERIT,
   EFFORT_LEVELS,
@@ -44,9 +13,10 @@ import {
   classifyAgentState,
   type AgentState,
 } from '../../core/agent-state.js';
-import { type ExternalModel, type ExternalModelCatalog } from '../../core/model-discovery.js';
+import { buildModelChoices, type ModelChoice } from '../../core/model-choices.js';
+import type { EntryProvider, ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
-import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import type { RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -63,6 +33,9 @@ export interface AgentRow {
   readonly configuredModel: string;
   /** Model value at state init — used for dirty detection. */
   readonly originalModel: string;
+  readonly savedPair?: EntryProvider;
+  readonly configuredProvider?: RoutingProviderId;
+  readonly originalProvider?: RoutingProviderId;
   /** Current session effort value: 'default' | effort level | 'inherit'. */
   readonly configuredEffort: StoredEffort | 'default';
   /** Effort value at state init — used for dirty detection. */
@@ -73,12 +46,6 @@ export interface AgentRow {
    * byte-identical preservation on save if the field was not touched.
    */
   readonly dormantModel: string | null;
-  /**
-   * Non-null only when: proxy is on AND the saved model is absent from the
-   * main modelCycle (e.g. a retired canonical id). The pin stays reachable
-   * as the last choice on this row only.
-   */
-  readonly offCyclePin: string | null;
   /** True when the agent's .md file is present in the install directory. */
   readonly installed: boolean;
   /** True when the agent name exists in the plugin registry. False for orphan rows. */
@@ -95,22 +62,15 @@ export interface AgentRow {
 export interface AgentsViewState {
   readonly rows: readonly AgentRow[];
   readonly cursor: number;
-  readonly activeField: 'model' | 'effort';
+  readonly activeField: ActiveField;
   /** Index of the first visible row in the viewport. */
   readonly viewportOffset: number;
   /** Number of rows the terminal viewport can display. */
   readonly viewportHeight: number;
   readonly proxyEnabled: boolean;
-  readonly providerUsable?: (model: string) => boolean;
-  readonly providerSignIn?: (model: string) => ProviderSignInLabel | undefined;
-  /**
-   * Prebuilt flat cycle for all rows: ['default', ...claude, ...external].
-   * Built once in buildTuiState; never reallocated per keypress (AC-P6).
-   * A non-null offCyclePin adds a final choice on its row only.
-   */
-  readonly modelCycle: readonly string[];
-  /** Provider label of each bare external name in modelCycle. Built once with it. */
-  readonly modelProviders: ReadonlyMap<string, string>;
+  readonly providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
+  readonly providerSignIn?: (provider: RoutingProviderId) => ProviderSignInLabel | undefined;
+  readonly picker: PickerAxes;
   /** Footer lines that name each opt-in provider that is off (D-PROVIDER-SETUP-HINT). */
   readonly providerHint: readonly string[];
 }
@@ -126,174 +86,78 @@ export interface ReduceResult {
 // Cycle builders (pure)
 // ---------------------------------------------------------------------------
 
-/**
- * The picker names for a single model: all aliases when the model has any,
- * or the canonical id when it has none. This is the single alias-selection
- * site — both `pickerNames` (cycle builder) and `buildPickerNameMap` (id→alias
- * normaliser) call it so the two can never drift.
- *
- * Module-private: callers consume the public wrappers below.
- * Pure function, no I/O.
- */
-function pickerNamesFor(model: ExternalModel): readonly string[] {
-  return model.aliases.length > 0 ? model.aliases : [model.id];
+type ActiveField = 'provider' | 'model' | 'effort';
+type EffortStop = StoredEffort | 'default';
+type PickerProvider = 'claude' | RoutingProviderId;
+
+export interface PickerAxes {
+  readonly providers: readonly PickerProvider[];
+  readonly models: ReadonlyMap<PickerProvider, readonly string[]>;
+  readonly efforts: ReadonlyMap<string, readonly EffortStop[]>;
+  readonly choices: ReadonlyMap<string, ModelChoice>;
 }
 
-/**
- * Extract the picker name list from a model list.
- *
- * Zero-maintenance rule (Fix 1):
- *   - For each model IN REGISTRY ORDER: contribute ALL of its aliases.
- *   - Contribute the canonical ID if and only if the model has NO aliases.
- *
- * This means:
- *   gpt-6.2-sol   [aliases: ['sol']]   → 'sol'
- *   gpt-6.1-terra [aliases: []]        → 'gpt-6.1-terra'
- *   gpt-x         [aliases: ['a','b']] → 'a', 'b'
- *
- * If a model gains an alias, the picker uses that alias with no code change.
- *
- * NOTE: catalog.selectableNames is NOT used here — it doubles as the --set
- * validation allowlist (includes both aliases and canonical ids). Narrowing
- * it would reject `devflow agents --set code --model gpt-6.2-sol`.
- *
- * Pure function, no I/O.
- */
-export function pickerNames(models: readonly ExternalModel[]): readonly string[] {
-  return models.flatMap(pickerNamesFor);
-}
+export const EFFORT_CYCLE: readonly EffortStop[] = ['default', ...EFFORT_LEVELS, EFFORT_INHERIT];
+const CLAUDE_MODEL_CYCLE: readonly string[] = ['default', ...CLAUDE_MODEL_ALIASES];
+const WORKER_EFFORT_CYCLE: readonly EffortStop[] = ['default', ...EFFORT_LEVELS];
 
-/**
- * Build a map from every stored identifier (alias or canonical id) to the
- * picker name that represents it in the TUI cycle.
- *
- * Used by buildRow to normalize a stored canonical id to its alias on read,
- * e.g. 'gpt-6.2-sol' → 'sol', so the value stays in-cycle and does not
- * appear as an off-cycle pin. NEVER rewrites the value on disk — only for
- * display.
- *
- * Returns an empty map when the catalog is unknown.
- *
- * Pure function, no I/O.
- */
-export function buildPickerNameMap(
-  catalog: ExternalModelCatalog,
-): ReadonlyMap<string, string> {
-  if (!catalog.known) return new Map<string, string>();
-  const map = new Map<string, string>();
-  for (const model of catalog.models) {
-    const names = pickerNamesFor(model);
-    const [representative] = names;
-    // Canonical id → first picker name (first alias if any, else canonical id)
-    map.set(model.id, representative);
-    // Each picker name → itself (identity, already a picker name)
-    for (const name of names) {
-      map.set(name, name);
-    }
+/** D-MODEL-CHOICES: Build the axes once. Keep unavailable families for display only. */
+export function buildPickerAxes(catalog: ExternalModelCatalog, offered: ReadonlySet<RoutingProviderId>): PickerAxes {
+  const models = new Map<PickerProvider, string[]>();
+  const efforts = new Map<string, readonly EffortStop[]>();
+  const choices = new Map<string, ModelChoice>();
+  for (const choice of buildModelChoices(catalog)) {
+    const { modelLine, provider } = choice;
+    choices.set(modelLine, choice);
+    efforts.set(modelLine, ['default', ...EFFORT_LEVELS.filter(level => choice.efforts.includes(level)), EFFORT_INHERIT]);
+    if (!offered.has(provider)) continue;
+    const cycle = models.get(provider) ?? [];
+    cycle.push(modelLine);
+    models.set(provider, cycle);
   }
-  return map;
+  return { providers: ['claude', ...models.keys()], models: new Map([['claude', CLAUDE_MODEL_CYCLE], ...models]), efforts, choices };
 }
 
-/**
- * Build one flat cycle at startup. After the Claude aliases, follow provider
- * table order and preserve registry order within each authorized provider.
- * A saved model outside the cycle stays on its own row.
- */
-export function buildModelCycle(
-  catalog: ExternalModelCatalog,
-  enabled: ReadonlySet<RoutingProviderId>,
-): readonly string[] {
-  return ['default', ...CLAUDE_MODEL_ALIASES, ...externalChoices(catalog, enabled).map(choice => choice.name)];
-}
-
-/**
- * D-PICKER-PROVIDER-LABEL: Map each bare external picker name to its provider
- * label. A qualified name already carries its provider, so it gets no entry.
- * Uses the same choices as buildModelCycle, so a name and its label cannot drift.
- */
-export function buildModelProviderLabels(
-  catalog: ExternalModelCatalog,
-  enabled: ReadonlySet<RoutingProviderId>,
-): ReadonlyMap<string, string> {
-  const labels = new Map<string, string>();
-  for (const { name, provider } of externalChoices(catalog, enabled)) {
-    // The first provider wins, as in providerOfName.
-    if (ROUTING_PROVIDERS[provider].qualifier === null && !labels.has(name)) {
-      labels.set(name, ROUTING_PROVIDERS[provider].label);
-    }
-  }
-  return labels;
-}
-
-/** The external picker choices in provider table order, each with its provider. */
-function externalChoices(
-  catalog: ExternalModelCatalog,
-  enabled: ReadonlySet<RoutingProviderId>,
-): readonly { name: string; provider: RoutingProviderId }[] {
-  if (!catalog.known) return [];
-
-  const choices: { name: string; provider: RoutingProviderId }[] = [];
-  for (const provider of Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)) {
-    if (!enabled.has(provider)) continue;
-    const policy = ROUTING_PROVIDERS[provider];
-    if (policy.catalog === 'rows') {
-      for (const name of pickerNames(catalog.models.filter(model => model.provider === provider))) {
-        choices.push({ name, provider });
-      }
-    } else if (policy.catalog === 'pool' && catalog.cursorPool !== null) {
-      for (const id of catalog.cursorPool) choices.push({ name: `${policy.qualifier}${id}`, provider });
-    }
-  }
-  return choices;
-}
-
-/**
- * The effort cycle of an agent row: default, the levels in order, then the
- * `inherit` sentinel (D-SHIPPED-EFFORT). `inherit` sits after the levels so the
- * forward order of the levels is unchanged.
- */
-export const EFFORT_CYCLE: readonly string[] = ['default', ...EFFORT_LEVELS, EFFORT_INHERIT];
-
-/**
- * The cycles of a worker row (D-WORKER-AGENTS). A worker takes only Claude
- * models and has no session effort to inherit, so neither the catalog's external
- * models nor `inherit` is a stop. Built once at load, never per keypress.
- */
-const WORKER_MODEL_CYCLE: readonly string[] = ['default', ...CLAUDE_MODEL_ALIASES];
-const WORKER_EFFORT_CYCLE: readonly string[] = ['default', ...EFFORT_LEVELS];
-
-// Treat the off-cycle pin as a final stop without copying the cycle.
-export function cycleNext(cycle: readonly string[], current: string, pin: string | null = null): string {
+export function cycleNext<T>(cycle: readonly T[], current: NoInfer<T>, pin?: NoInfer<T>): T {
   const idx = cycle.indexOf(current);
   if (idx === -1) return cycle[0];
   return cycle[idx + 1] ?? pin ?? cycle[0];
 }
 
-export function cyclePrev(cycle: readonly string[], current: string, pin: string | null = null): string {
+export function cyclePrev<T>(cycle: readonly T[], current: NoInfer<T>, pin?: NoInfer<T>): T {
   const idx = cycle.indexOf(current);
   if (idx > 0) return cycle[idx - 1];
   const last = cycle[cycle.length - 1];
-  if (current === pin) return last;
-  return pin ?? last;
+  return current === pin ? last : pin ?? last;
 }
 
-/**
- * True when `model` is not present in `cycle`.
- * Named predicate for intent visibility at every call site.
- */
-export function isOffCycle(cycle: readonly string[], model: string): boolean {
-  return !cycle.includes(model);
+export function persistedProviderFor(row: AgentRow): RoutingProviderId | undefined {
+  return isDirtyModel(row) ? row.configuredProvider : row.originalProvider;
+}
+
+export function choiceFor(row: AgentRow, picker: PickerAxes): ModelChoice | undefined {
+  if (row.worker || (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven'))) return undefined;
+  const choice = picker.choices.get(persistedModelFor(row));
+  return choice?.provider === persistedProviderFor(row) ? choice : undefined;
+}
+
+export function effortCycleFor(row: AgentRow, picker: PickerAxes): readonly EffortStop[] {
+  if (row.worker) return WORKER_EFFORT_CYCLE;
+  const choice = choiceFor(row, picker);
+  return choice === undefined ? EFFORT_CYCLE : picker.efforts.get(choice.modelLine) ?? EFFORT_CYCLE;
 }
 
 // ---------------------------------------------------------------------------
 // Dirty helpers (pure, exported for render and tests)
 // ---------------------------------------------------------------------------
 
+/** D-MODEL-PROVIDER-PAIR: A provider and its model form one edit. */
 export function isDirtyModel(row: AgentRow): boolean {
-  // Suppress dirty when the selected model matches the saved dormant GPT model —
-  // cycling back to that value is not a change from the persisted mapping entry.
-  if (row.dormantModel !== null && row.configuredModel === row.dormantModel) return false;
-  return row.configuredModel !== row.originalModel;
+  if (row.dormantModel !== null) {
+    if (row.configuredModel === 'default') return row.configuredProvider !== undefined;
+    if (row.configuredModel === row.dormantModel) return row.configuredProvider !== row.originalProvider;
+  }
+  return row.configuredModel !== row.originalModel || row.configuredProvider !== row.originalProvider;
 }
 
 export function isDirtyEffort(row: AgentRow): boolean {
@@ -368,6 +232,9 @@ export function rowState(row: AgentRow, view: Pick<AgentsViewState, 'proxyEnable
     configured: persistedModelFor(row),
     proxyEnabled: view.proxyEnabled,
     providerUsable: view.providerUsable,
+    pair: isDirtyModel(row)
+      ? (row.configuredProvider === undefined ? undefined : { kind: 'agreed', provider: row.configuredProvider })
+      : row.savedPair,
     installed: row.installed,
     inRegistry: row.inRegistry,
   });
@@ -389,40 +256,26 @@ function replaceRow(
   return rows.map((r, i) => (i === cursor ? newRow : r));
 }
 
-/**
- * Return a new AgentRow with the named field cycled one step in the given direction.
- *
- * Reuse the prebuilt cycle. The saved off-cycle pin stays reachable on its
- * row without a second cycle array (AC-F4, AC-P6).
- *
- * Pure: no I/O, no side effects.
- */
-function cycleField(
-  row: AgentRow,
-  field: 'model' | 'effort',
-  dir: 'forward' | 'backward',
-  modelCycle: readonly string[],
-): AgentRow {
-  if (field === 'model') {
-    // A worker row cycles its own Claude-only stops, not the catalog cycle.
-    const baseCycle = row.worker ? WORKER_MODEL_CYCLE : modelCycle;
-    const next =
-      dir === 'forward'
-        ? cycleNext(baseCycle, row.configuredModel, row.offCyclePin)
-        : cyclePrev(baseCycle, row.configuredModel, row.offCyclePin);
-    return { ...row, configuredModel: next };
-  } else {
-    const effortCycle = row.worker ? WORKER_EFFORT_CYCLE : EFFORT_CYCLE;
-    const next =
-      dir === 'forward'
-        ? cycleNext(effortCycle, row.configuredEffort)
-        : cyclePrev(effortCycle, row.configuredEffort);
-    // Sound narrowing: both effort cycles are built from 'default', EFFORT_LEVELS
-    // and (agents only) the inherit sentinel, so next is always StoredEffort | 'default'.
-    // cycleNext/cyclePrev return string because their signature is intentionally
-    // generic (also used for model cycles).
-    return { ...row, configuredEffort: next as StoredEffort | 'default' };
+/** Change the selected axis without rebuilding any cycle. */
+function cycleField(row: AgentRow, field: ActiveField, forward: boolean, picker: PickerAxes): AgentRow {
+  const cycle = forward ? cycleNext : cyclePrev;
+  if (field === 'effort') return { ...row, configuredEffort: cycle(effortCycleFor(row, picker), row.configuredEffort) };
+  const current = row.configuredProvider ?? 'claude';
+  if (field === 'provider') {
+    if (row.worker) return row;
+    const next = cycle(picker.providers, current);
+    if (next === current) return row;
+    const model = next === 'claude' ? CLAUDE_MODEL_ALIASES[0] : picker.models.get(next)?.[0];
+    if (model === undefined) return row;
+    return { ...row, configuredProvider: next === 'claude' ? undefined : next, configuredModel: model };
   }
+  const models = picker.models.get(current);
+  // No choices for a saved provider. Keep the line until a deliberate provider change or reset.
+  if (models === undefined) return row;
+  const sameProvider = row.originalProvider === row.configuredProvider;
+  const pin = sameProvider && !row.worker && row.dormantModel === null && !models.includes(row.originalModel)
+    ? row.originalModel : undefined;
+  return { ...row, configuredModel: cycle(models, row.configuredModel, pin) };
 }
 
 // ---------------------------------------------------------------------------
@@ -454,27 +307,13 @@ export interface InitRowInput {
   shippedDefault: string;
   /** Saved model from mapping file (undefined = no entry). */
   savedModel?: string;
+  savedPair?: EntryProvider;
+  savedProvider?: RoutingProviderId;
   /** Saved effort from mapping file (undefined = no entry). */
   savedEffort?: StoredEffort;
   /** Effort the shipped source carries (undefined = ships none). */
   shippedEffort?: EffortLevel;
   proxyEnabled: boolean;
-  /**
-   * Prebuilt model cycle for off-cycle pin detection.
-   * Optional: omit (or pass []) to disable off-cycle detection.
-   */
-  modelCycle?: readonly string[];
-  /**
-   * Map from stored identifier (alias or canonical id) to picker name.
-   * Built by buildPickerNameMap(catalog). When provided, normalizes a stored
-   * canonical id (e.g. 'gpt-6.2-sol') to its alias ('sol') so the configured
-   * model stays in-cycle and does not appear as an off-cycle pin.
-   * NEVER writes the normalized value back to disk.
-   * Optional: omit on the proxy-off / cache-miss path where normalization
-   * has no effect (canonical ids not in the picker cycle become off-cycle pins
-   * which is the correct behavior when the catalog is unknown).
-   */
-  pickerNameMap?: ReadonlyMap<string, string>;
   /**
    * Whether the agent .md file is present in the install directory.
    * Required — tsc enumerates every construction site so each caller must decide
@@ -491,60 +330,34 @@ export interface InitRowInput {
   inRegistry: boolean;
   /**
    * True for the row of a background worker (D-WORKER-AGENTS). Optional: omitted
-   * means an ordinary agent row. A worker's off-cycle pin is judged against the
-   * worker model cycle, not the catalog cycle.
+   * means an ordinary agent row.
    */
   worker?: boolean;
 }
 
-/**
- * Build an AgentRow from initial mapping state.
- *
- * Handles dormancy: if savedModel is an external model and proxy is off,
- * configuredModel starts as 'default' and dormantModel holds the saved model.
- *
- * Handles off-cycle pin: if proxy is on, savedModel is configured, but is
- * absent from modelCycle (retired/unavailable model), offCyclePin is set so
- * the model remains reachable in the per-row effective cycle.
- */
+/** D-MODEL-PROVIDER-PAIR: Preserve the exact saved line; never turn an ID into a family. */
 export function buildRow(input: InitRowInput): AgentRow {
   const worker = input.worker === true;
-  const dormant = isDormantExternalModel(input.savedModel, input.proxyEnabled);
-  const cycle = worker ? WORKER_MODEL_CYCLE : (input.modelCycle ?? []);
-
-  // Normalize stored canonical id to picker name (Fix 1: in-memory only, never
-  // written back to disk). E.g. 'gpt-6.2-sol' → 'sol' when pickerNameMap is known.
-  // This keeps the value in-cycle so it does not become a spurious off-cycle pin.
-  const normalizedSavedModel =
-    input.savedModel !== undefined && input.pickerNameMap !== undefined
-      ? (input.pickerNameMap.get(input.savedModel) ?? input.savedModel)
-      : input.savedModel;
-
-  const configuredModel = dormant ? 'default' : (normalizedSavedModel ?? 'default');
+  const pair = input.savedPair;
+  const inferred = pair?.kind === 'agreed' || pair?.kind === 'legacy' ? pair.provider ?? undefined : undefined;
+  const provider = input.savedProvider ?? inferred;
+  const rejected = pair?.kind === 'mismatch' || pair?.kind === 'unproven';
+  const dormant = !worker && !rejected && isDormantExternalModel(input.savedModel, input.proxyEnabled);
+  const configuredModel = dormant ? 'default' : input.savedModel ?? 'default';
   const configuredEffort = input.savedEffort ?? 'default';
-
-  // Off-cycle pin detection: proxy on, model configured but absent from cycle.
-  // Use the normalized model for cycle lookup — the saved model (pre-norm) for
-  // the pin value so the original identifier is preserved on display.
-  const offCyclePin =
-    !dormant &&
-    normalizedSavedModel !== undefined &&
-    normalizedSavedModel !== 'default' &&
-    cycle.length > 0 &&
-    isOffCycle(cycle, normalizedSavedModel)
-      ? normalizedSavedModel
-      : null;
 
   return {
     name: input.name,
     shippedDefault: input.shippedDefault,
     shippedEffort: input.shippedEffort,
     configuredModel,
-    originalModel: configuredModel,
+    originalModel: input.savedModel ?? 'default',
+    originalProvider: provider,
+    configuredProvider: dormant ? undefined : provider,
+    ...(input.savedPair === undefined ? {} : { savedPair: input.savedPair }),
     configuredEffort,
     originalEffort: configuredEffort,
     dormantModel: dormant ? (input.savedModel ?? null) : null,
-    offCyclePin,
     installed: input.installed,
     inRegistry: input.inRegistry,
     worker,
@@ -564,13 +377,10 @@ export function buildRow(input: InitRowInput): AgentRow {
  *
  * Unknown keys → intent 'none', state unchanged (same reference).
  *
- * Performance: modelCycle is read from state (prebuilt, startup-constant);
- * the modelCycle reference is threaded unchanged through every
- * non-cycle reduce path (AC-P6: Object.is(s1.modelCycle, s2.modelCycle)).
+ * Reuse the prebuilt picker axes on every keypress.
  */
 export function reduce(state: AgentsViewState, key: string): ReduceResult {
-  const { rows, cursor, activeField, viewportOffset, viewportHeight, modelCycle } =
-    state;
+  const { rows, cursor, activeField, viewportOffset, viewportHeight, picker } = state;
   const n = rows.length;
 
   switch (key) {
@@ -581,7 +391,8 @@ export function reduce(state: AgentsViewState, key: string): ReduceResult {
       const newOffset = adjustViewport(newCursor, viewportOffset, viewportHeight, n);
       if (newCursor === cursor && newOffset === viewportOffset) return { state, intent: 'none' };
       return {
-        state: { ...state, cursor: newCursor, viewportOffset: newOffset },
+        state: { ...state, cursor: newCursor, viewportOffset: newOffset,
+          activeField: activeField === 'provider' && rows[newCursor].worker ? 'model' : activeField },
         intent: 'none',
       };
     }
@@ -593,43 +404,35 @@ export function reduce(state: AgentsViewState, key: string): ReduceResult {
       const newOffset = adjustViewport(newCursor, viewportOffset, viewportHeight, n);
       if (newCursor === cursor && newOffset === viewportOffset) return { state, intent: 'none' };
       return {
-        state: { ...state, cursor: newCursor, viewportOffset: newOffset },
+        state: { ...state, cursor: newCursor, viewportOffset: newOffset,
+          activeField: activeField === 'provider' && rows[newCursor].worker ? 'model' : activeField },
         intent: 'none',
       };
     }
 
     case 'tab': {
-      const newField: 'model' | 'effort' =
-        activeField === 'model' ? 'effort' : 'model';
+      let newField: ActiveField = 'model';
+      if (activeField === 'model') newField = 'effort';
+      if (activeField === 'effort' && !rows[cursor]?.worker) newField = 'provider';
       return { state: { ...state, activeField: newField }, intent: 'none' };
     }
 
     case 'right':
-    case 'space': {
-      if (n === 0) return { state, intent: 'none' };
-      const newRow = cycleField(rows[cursor], activeField, 'forward', modelCycle);
-      return {
-        state: { ...state, rows: replaceRow(rows, cursor, newRow) },
-        intent: 'none',
-      };
-    }
-
+    case 'space':
     case 'left': {
-      if (n === 0) return { state, intent: 'none' };
-      const newRow = cycleField(rows[cursor], activeField, 'backward', modelCycle);
-      return {
-        state: { ...state, rows: replaceRow(rows, cursor, newRow) },
-        intent: 'none',
-      };
+      const row = rows[cursor];
+      if (row === undefined) return { state, intent: 'none' };
+      const newRow = cycleField(row, activeField, key !== 'left', picker);
+      return { state: { ...state, rows: replaceRow(rows, cursor, newRow) }, intent: 'none' };
     }
 
     case 'd': {
       if (n === 0) return { state, intent: 'none' };
       const row = rows[cursor];
       const newRow: AgentRow =
-        activeField === 'model'
-          ? { ...row, configuredModel: 'default' }
-          : { ...row, configuredEffort: 'default' };
+        activeField === 'effort'
+          ? { ...row, configuredEffort: 'default' }
+          : { ...row, configuredModel: 'default', configuredProvider: undefined, dormantModel: null };
       return {
         state: { ...state, rows: replaceRow(rows, cursor, newRow) },
         intent: 'none',

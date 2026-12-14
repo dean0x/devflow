@@ -18,7 +18,7 @@ import { describe, it, expect } from 'vitest';
 import { PassThrough } from 'stream';
 import * as readline from 'readline';
 import { runAgentsTui, MAX_KEYPRESSES } from '../src/cli/agents-view/terminal.js';
-import type { AgentsViewState, AgentRow } from '../src/cli/agents-view/state.js';
+import { buildPickerAxes, type AgentsViewState, type AgentRow } from '../src/cli/agents-view/state.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -33,7 +33,6 @@ function makeRow(name = 'code'): AgentRow {
     configuredEffort: 'default',
     originalEffort: 'default',
     dormantModel: null,
-    offCyclePin: null,
   };
 }
 
@@ -45,8 +44,7 @@ function makeInitialState(): AgentsViewState {
     viewportOffset: 0,
     viewportHeight: 10,
     proxyEnabled: false,
-    modelCycle: [],
-    modelProviders: new Map(),
+    picker: buildPickerAxes({ known: false }, new Set()),
     providerHint: [],
   };
 }

@@ -6,7 +6,6 @@ import * as routing from '../src/core/routing-providers.js';
 import { isValidAgentModelName, isValidModelName, isValidQualifiedModelName } from '../src/core/agent-frontmatter.js';
 import {
   ROUTING_PROVIDERS,
-  isPaidModelName,
   isRoutingProviderId,
   parseQualifiedModel,
   providerSetupLines,
@@ -15,11 +14,11 @@ import {
 describe('routing provider table', () => {
   it('defines the full row for every provider', () => {
     expect(ROUTING_PROVIDERS).toEqual({
-      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'codex login', fallback: true },
-      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'kimi login', fallback: true },
-      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: null, paid: 'subscription', signIn: 'agy', fallback: false },
-      cursor: { label: 'Cursor', activation: 'block', catalog: 'pool', qualifier: 'cursor:', paid: 'pool', signIn: 'agent login', fallback: false },
-      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, paid: 'unclassified', signIn: null, fallback: false },
+      codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
+      kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
+      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', signIn: 'agy', fallback: false, billing: 'subscription' },
+      cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
+      together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
     });
   });
 
@@ -96,13 +95,12 @@ describe('qualified model names', () => {
     expect(isValidAgentModelName('sonnet')).toBe(true);
   });
 
-  it.each(['codex', 'kimi', 'gemini'])('rejects %s qualification and supplies the bare name', (provider) => {
-    const name = `${provider}:example-model`;
-    expect(parseQualifiedModel(name)).toEqual({
-      ok: false,
-      error: { kind: 'bare-only', provider, id: 'example-model' },
-    });
-    expect(isValidQualifiedModelName(name)).toBe(false);
+  it.each(['codex', 'kimi', 'gemini'])('accepts the %s qualifier without changing the id', (provider) => {
+    const id = `A._-${'b'.repeat(124)}`;
+    const name = `${provider}:${id}`;
+    expect(parseQualifiedModel(name)).toEqual({ ok: true, value: { provider, id } });
+    expect(isValidAgentModelName(name)).toBe(true);
+    expect(isValidModelName(name)).toBe(false);
   });
 
   it.each(['Cursor', 'kimee', 'together', '__proto__'])('rejects the %s prefix as unknown', (prefix) => {
@@ -120,29 +118,5 @@ describe('qualified model names', () => {
 
   it('does not return an invalid id as a bare-name hint', () => {
     expect(parseQualifiedModel('gemini:x\n')).toEqual({ ok: false, error: { kind: 'invalid-id' } });
-  });
-});
-
-describe('paid model names', () => {
-  const pool = ['composer-2.5'];
-
-  it('does not count a qualified Cursor id in the known pool as paid', () => {
-    expect(isPaidModelName('cursor:composer-2.5', pool)).toBe(false);
-  });
-
-  it.each([
-    ['cursor:other-model', pool],
-    ['cursor:Composer-2.5', pool],
-    ['cursor:composer-2.5', null],
-    ['cursor:composer-2.5', []],
-    ['cursor:', pool],
-    ['kimee:composer-2.5', pool],
-    ['together:composer-2.5', pool],
-  ] as const)('counts %s as paid unless the pool confirms the exact Cursor id', (name, models) => {
-    expect(isPaidModelName(name, models)).toBe(true);
-  });
-
-  it.each(['sonnet', 'sol', 'configure-first-model'])('does not change the paid policy for bare %s', (name) => {
-    expect(isPaidModelName(name, null)).toBe(false);
   });
 });

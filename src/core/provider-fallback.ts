@@ -1,7 +1,7 @@
 import { isValidAgentModelName } from './agent-frontmatter.js';
 import type { DoctorProviderRow, DoctorResult } from './doctor-json.js';
 import { isDormantExternalModel } from './external-models.js';
-import { providerOfName, type ExternalModelCatalog } from './model-discovery.js';
+import { providerOfEntry, type ExternalModelCatalog } from './model-discovery.js';
 import { PROVIDER_STATE_MAX_AGE_MS, MAX_NOTICE_AGENTS, MAX_NOTICE_ITEMS, readProviderState, type ProviderStateRead } from './provider-state-file.js';
 import type { DoctorSignInState } from './provider-sign-in.js';
 import { readOverride, type OverrideRead } from './proxy-providers-override.js';
@@ -20,6 +20,7 @@ export function fallbackRuleWarning(snapshot: ProviderStateRead): string | undef
 export type LiveRelayClass = 'absent' | 'capable' | 'identity' | 'old' | 'foreign' | 'unreadable';
 export type ProviderContext =
   | { readonly kind: 'reader'; readonly snapshot: ProviderStateRead }
+  | { readonly kind: 'picker'; readonly snapshot: ProviderStateRead; readonly result?: DoctorResult; readonly relayCapable: boolean }
   | { readonly kind: 'refresh' | 'explicit'; readonly result: DoctorResult | null; readonly relay: LiveRelayClass };
 type SignInEvidence =
   | { readonly kind: 'ok' | 'problem' | 'not_checked'; readonly validRow: true }
@@ -43,11 +44,11 @@ function classifyEvidence(row: Omit<DoctorProviderRow, 'valid'> | undefined, now
 
 /** @D-PROVIDER-DECISION-ORDER E1–E8. Keep bad-row provenance separate from a reported unknown. */
 export function normalizeEvidence(id: RoutingProviderId, context: ProviderContext, now: number): EvidenceDetail {
-  if (context.kind !== 'reader') {
-    if (context.result?.versionOk !== true) return { kind: 'norun', state: 'unknown', ageMs: null }; // E1
+  if (context.kind !== 'reader' && context.result?.versionOk === true) {
     const row = context.result.providers[id];
     return classifyEvidence(row.valid ? row : undefined, now, null);
   }
+  if (!('snapshot' in context)) return { kind: 'norun', state: 'unknown', ageMs: null }; // E1
   const { snapshot } = context;
   if (snapshot.kind !== 'valid') return { kind: 'nodata', state: 'unknown', ageMs: null, segment: 'hidden' }; // E2
   const row = snapshot.value.providers.find(provider => provider.id === id);
@@ -138,22 +139,29 @@ function isActive(id: RoutingProviderId, blocks: ReadonlySet<RoutingProviderId>)
   return activation === 'always' || (activation === 'block' && blocks.has(id));
 }
 
+/** D-PROVIDER-AUTHORITY: Apply the same proof to existing and prospective picker blocks. */
+function pickerCapable(context: Extract<ProviderContext, { kind: 'picker' }>): boolean {
+  const { relayCapable, result, snapshot } = context;
+  return relayCapable && (result?.versionOk === true || (snapshot.kind === 'valid' && snapshot.value.relayCapable === true));
+}
+
 /** @D-PROVIDER-DECISION-ORDER P1/P2, M, R, X, D, O. A reader never proposes a routing change. */
 export function buildProviderView(
   proxyEnabled: boolean, override: OverrideRead, committedBlocks: ReadonlySet<RoutingProviderId>, context: ProviderContext, now: number,
 ): ProviderView {
   const phase = !proxyEnabled ? 'disabled' : context.kind === 'refresh' && context.result?.versionOk !== true ? 'pending' : 'ready';
   const inputs = providerIds.map(id => ({ id, mode: decideMode(id, override), evidence: normalizeEvidence(id, context, now) }));
-  const adds = phase === 'ready' && context.kind !== 'reader' ? inputs.flatMap(({ id, mode, evidence }) => {
+  const writer = context.kind === 'refresh' || context.kind === 'explicit';
+  const adds = phase === 'ready' && writer ? inputs.flatMap(({ id, mode, evidence }) => {
     const added = decideAdd(id, committedBlocks.has(id), mode.mode, evidence);
     return added === null ? [] : [added];
   }) : [];
-  const delivery = phase === 'ready' && context.kind !== 'reader' && context.result?.versionOk === true
+  const delivery = phase === 'ready' && writer && context.result?.versionOk === true
     ? decideDelivery(context.relay, adds) : { kind: 'none' } as const;
   /** D-PROVIDER-AUTHORITY: Only fresh sign-in and a capable relay permit new use. */
-  const relayCapable = context.kind === 'reader'
-    ? context.snapshot.kind === 'valid' && context.snapshot.value.relayCapable === true
-    : delivery.kind === 'propose';
+  let relayCapable = delivery.kind === 'propose';
+  if (context.kind === 'reader') relayCapable = context.snapshot.kind === 'valid' && context.snapshot.value.relayCapable === true;
+  if (context.kind === 'picker') relayCapable = pickerCapable(context);
   const authorized = new Set<RoutingProviderId>();
   const providers = Object.fromEntries(inputs.map(({ id, mode, evidence }): [RoutingProviderId, ProviderViewRow] => {
     const active = proxyEnabled && isActive(id, committedBlocks);
@@ -164,6 +172,11 @@ export function buildProviderView(
   return { phase, delivery, providers, authorized, usable: authorized };
 }
 
+export interface PickerProviderView extends ProviderView {
+  readonly offered: ReadonlySet<RoutingProviderId>;
+  readonly configured: ReadonlySet<RoutingProviderId>;
+}
+
 /** @D-PROVIDER-DECISION-ORDER Read the current provider view. Never write or run a check. */
 export async function readProviderView(devflowDir: string, now = Date.now()): Promise<ProviderView & {
   readonly checkPending: boolean;
@@ -172,34 +185,52 @@ export async function readProviderView(devflowDir: string, now = Date.now()): Pr
   readonly configured: ReadonlySet<RoutingProviderId>;
   /** Recheck expiry on the same inputs after a listener or catalog wait. */
   readonly at: (time: number) => ProviderView;
+  readonly forPicker: (time: number, relayCapable: boolean, result?: DoctorResult) => PickerProviderView;
 }> {
   const proxyEnabled = await isProxyEnabled(devflowDir);
   const { enabled: configured } = await readRoutingProviders(devflowDir);
   const snapshot = readProviderState(devflowDir, now);
   const override = readOverride(devflowDir);
   const at = (time: number) => buildProviderView(proxyEnabled, override, configured, { kind: 'reader', snapshot }, time);
+  const forPicker = (time: number, relayCapable: boolean, result?: DoctorResult): PickerProviderView => {
+    const context = { kind: 'picker', snapshot, relayCapable, result } as const;
+    const view = buildProviderView(proxyEnabled, override, configured, context, time);
+    const offered = new Set(view.authorized);
+    /** D-PROVIDER-AUTHORITY: Eligible adds give picker choices, not promotion or delivery authority. */
+    if (proxyEnabled && pickerCapable(context)) {
+      for (const id of providerIds) {
+        const { mode, evidence } = view.providers[id];
+        if (decideAdd(id, configured.has(id), mode, evidence) !== null) offered.add(id);
+      }
+    }
+    return { ...view, configured, offered };
+  };
   const state = snapshot.kind === 'valid' ? snapshot.value : undefined;
   const pending = state?.checkStatus === 'pending' ? state : undefined;
   const warning = proxyEnabled ? fallbackRuleWarning(snapshot) : undefined;
-  return { ...at(now), at, configured, checkPending: pending !== undefined,
+  return { ...at(now), at, forPicker, configured, checkPending: pending !== undefined,
     ...(pending?.ruleRepairRejected ? { ruleRepairRejected: true } : {}),
     ...(warning === undefined ? {} : { fallbackRuleWarning: warning }) };
 }
 
 export interface AgentFallbackChoice {
   readonly model: string | undefined;
+  readonly provider?: unknown;
   readonly shippedDefault: string;
 }
 
 /** @D-FALLBACK-OWNER Use proposed blocks for relay keys and committed blocks for agent effects. */
 export function buildAuthFallbacks(
   proposedBlocks: ReadonlySet<RoutingProviderId>, choices: readonly AgentFallbackChoice[], catalog: ExternalModelCatalog, override: OverrideRead,
+  relayVersion?: string | null,
 ): FallbackMap {
   const selected = new Map<string, FallbackValue>();
-  for (const { model, shippedDefault } of choices) {
+  for (const choice of choices) {
+    const { model, shippedDefault } = choice;
     if (model === undefined || !isDormantExternalModel(model, false) || !isValidAgentModelName(model)) continue;
-    const provider = providerOfName(catalog, model);
-    if (provider === null || !isActive(provider, proposedBlocks)) continue;
+    const pair = providerOfEntry(catalog, choice, relayVersion);
+    if (!('provider' in pair) || pair.provider === null || !isActive(pair.provider, proposedBlocks)) continue;
+    const provider = pair.provider;
     const { mode } = decideMode(provider, override);
     if (mode !== 'auto' && mode !== 'on') continue;
     const target = FALLBACK_RANK.find(alias => alias === shippedDefault);

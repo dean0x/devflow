@@ -464,9 +464,9 @@ ${CURATION_PAUSED_SECTION}"
     # value with newlines or quotes must never inject text into the SessionStart
     # context). Layer 2 only decides precedence and the value is never read into
     # the directive. It counts only for a JSON string that readAgentMapping accepts:
-    # a bare name (MODEL_NAME_RE) or an exact cursor: prefix and id (CURSOR_MODEL_ID_RE).
+    # a bare name (MODEL_NAME_RE) or an admitted qualifier and id (parseQualifiedModel).
     # Both use the same character sets. A bare name has at most 64 characters;
-    # a Cursor id has at most 128, not counting the prefix. An invalid value
+    # a routed id has at most 128, not counting the prefix. An invalid value
     # supplies no model, so the lookup falls through to the global file. The type
     # is read by json_string_field_file, which keeps the number 42 apart from the string "42"
     # on both the jq and the node backend. An entry with an effort alone supplies
@@ -496,7 +496,7 @@ ${CURATION_PAUSED_SECTION}"
         _SC_CM=${_SC_CM%x}
         _SC_NAME_MAX_LEN=64
         case "$_SC_CM" in
-          cursor:*) _SC_CM=${_SC_CM#cursor:}; _SC_NAME_MAX_LEN=128 ;;
+          codex:*|kimi:*|gemini:*|cursor:*) _SC_CM=${_SC_CM#*:}; _SC_NAME_MAX_LEN=128 ;;
         esac
         case "$_SC_CM" in
           ''|[!$_SC_NAME_HEAD]*|*[!$_SC_NAME_TAIL]*) ;;

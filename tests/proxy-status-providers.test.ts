@@ -1,3 +1,4 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'net';
@@ -106,6 +107,20 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(output).toContain('devflow proxy --provider kimi --on');
   });
 
+  it('counts an authorized route but not a mismatched row', async () => {
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(),
+      checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'cursor', state: 'signed_in', expiresAt: null, renewable: false, active: true }] }));
+    seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
+      code: { model: 'cursor:opus', provider: 'cursor' },
+      review: { model: 'cursor:grok', provider: 'codex', fallback: ['cursor:composer'] },
+    } }));
+    const output = stripVTControlCharacters((await statusInfo({ cursor: {} })).join('\n'));
+    expect(output).toContain('Cursor: routing on');
+    expect(output.split('\n').filter(line => line.startsWith('External-mapped agents:')))
+      .toEqual(['External-mapped agents: 1']);
+  });
+
   it('shows Kimi off after the provider command saves off and removes its block', async () => {
     await statusInfo({ kimi: {} });
     const { proxyCommand } = await import('../src/cli/commands/proxy.js');
@@ -191,12 +206,9 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
 
   it('excludes a signed-out catalog model and fallback despite a different provider label', async () => {
     const models = await import('../src/core/model-discovery.js');
-    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue({
-      known: true, source: 'cache', cursorPool: null,
-      models: [{ id: 'kimi-model', provider: 'kimi', aliases: [] }, { id: 'gemini-model', provider: 'gemini', aliases: [] }],
-      aliasToId: new Map([['kimi-model', 'kimi-model'], ['gemini-model', 'gemini-model']]),
-      selectableNames: ['kimi-model', 'gemini-model'],
-    });
+    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue(
+      modelCatalog([modelRow('kimi', 'kimi-model'), modelRow('gemini', 'gemini-model')]),
+    );
     seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
       explore: { model: 'kimi-model' }, review: { provider: 'kimi', model: 'gemini-model', fallback: ['gemini-model'] },
     } }));
@@ -212,6 +224,22 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
       expect(output).toContain('Kimi: routing on, mode auto (default), provisioned yes, authorized yes, signed in');
       expect(output).toContain('Gemini: routing off, mode auto (default), provisioned yes, authorized no, signed out');
       expect(output).not.toContain('Fallbacks:');
+    } finally { catalog.mockRestore(); }
+  });
+
+  it('counts a Claude fallback only if its target is in the catalog and authorized', async () => {
+    const models = await import('../src/core/model-discovery.js');
+    const catalog = vi.spyOn(models, 'getExternalModelsCached').mockReturnValue(modelCatalog([modelRow('codex', 'sol')]));
+    seedFile('.devflow/agent-models.json', JSON.stringify({ version: 1, agents: {
+      code: { model: 'sonnet', fallback: ['codex:sol'] }, docs: { fallback: ['codex:unknown'] },
+    } }));
+    seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, relayCapable: true, resultAt: Date.now(),
+      checkStatus: 'ok', pendingSince: null,
+      providers: [{ id: 'codex', state: 'signed_in', active: true, expiresAt: null, renewable: false }] }));
+
+    try {
+      const output = stripVTControlCharacters((await statusInfo({})).join('\n'));
+      expect(output).toContain('Fallbacks: 1 agent, 0 Devflow rules, 0 user rules.');
     } finally { catalog.mockRestore(); }
   });
 

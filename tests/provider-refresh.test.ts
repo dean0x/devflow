@@ -1,8 +1,9 @@
+import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { spawn } from 'node:child_process';
 import { constants, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { saveAgentMapping } from '../src/core/agent-models.js';
 import type { ClaudeModelsCatalog, ExternalModelCatalog } from '../src/core/model-discovery.js';
-import { deriveFallbackRules } from '../src/core/fallback-rules.js';
+import { countFallbackRuleSlots, deriveFallbackRules } from '../src/core/fallback-rules.js';
 import type { DoctorSignInState } from '../src/core/provider-sign-in.js';
 import { readOwned, ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { HINT_NOT_ENABLED } from '../src/core/routing-providers.js';
@@ -12,7 +13,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DOCTOR_MARKER_NAME, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
+import { DOCTOR_MARKER_NAME, PINNED_RELAY_VERSION, parseDoctorJson, runDoctorJson } from '../src/core/doctor-json.js';
 import { cleanupProviderState, refreshLocked, refreshProviderState } from '../src/core/provider-refresh.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState } from '../src/core/provider-state-file.js';
 import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
@@ -31,10 +32,10 @@ let dir: string;
 let marker: string;
 let config: string;
 const deps = {
-  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: '0.15.0' } } as const)),
+  resolveBin: vi.fn(async () => ({ ok: true, value: { binPath: fixture, npxWarning: false, version: PINNED_RELAY_VERSION } } as const)),
   runDoctor: vi.fn<typeof runDoctorJson>(),
   log: vi.fn(async () => {}),
-  verifyIdentity: identity('0.15.0'),
+  verifyIdentity: identity(PINNED_RELAY_VERSION),
 };
 
 async function setEnabled(enabled: boolean, binPath: string | null = fixture) {
@@ -286,15 +287,14 @@ function report(states: Record<string, DoctorSignInState>, version: string | nul
     .map(([id, state]) => ({ id, state, expiresAt: null, renewable: false })) })), 0);
 }
 
-function identity(version: string | null = null) {
+function identity(version: string | null = null, pid = 12) {
   return (port: number) => verifyRelayIdentity(port, {
     probeTcp: async () => version === null ? 'absent' : 'connected',
-    httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version, pid: 12, nonce: '1'.repeat(32) }) }),
+    httpGet: async () => ({ ok: true, value: JSON.stringify({ name: 'subswitch', version, pid, nonce: '1'.repeat(32) }) }),
   });
 }
 
-const catalog: ExternalModelCatalog = { known: true, source: 'cache', models: [{ id: 'kimi-model', provider: 'kimi', aliases: [] }],
-  aliasToId: new Map([['kimi-model', 'kimi-model']]), selectableNames: ['kimi-model'], cursorPool: null };
+const catalog = modelCatalog([modelRow('kimi', 'kimi-model')]);
 const hotDeps = { ...deps, readCatalog: () => catalog,
   get agentSourceDirs(): readonly [string] { return [join(dir, 'shipped')]; } };
 const kimiFallback = { claudeModel: 'sonnet' };
@@ -319,8 +319,8 @@ function setOwned(map: Record<string, unknown>) {
 
 it.each([
   ['absent', null, 'signed_in', ['kimi', 'cursor']],
-  ['capable', '0.15.0', 'signed_in', ['kimi', 'cursor']],
-  ['capable with signed-out Cursor', '0.15.0', 'signed_out', ['kimi']],
+  ['capable', PINNED_RELAY_VERSION, 'signed_in', ['kimi', 'cursor']],
+  ['capable with signed-out Cursor', PINNED_RELAY_VERSION, 'signed_out', ['kimi']],
   ['identity only', '0.14.0', 'signed_in', []],
   ['old', '0.13.0', 'signed_in', []],
 ] as const)('commits one hot change for an %s listener', async (_, version, cursor, adds) => {
@@ -512,13 +512,40 @@ it.each(['foreign', 'unreadable', 'old'] as const)('blocks hint-only and fallbac
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
 });
 
-it.each([[null, '0.15.0'], ['0.15.0', '0.14.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
+it.each([[null, PINNED_RELAY_VERSION], [PINNED_RELAY_VERSION, '0.14.0']] as const)('rechecks listener class from %s to %s before commit', async (start, end) => {
   const verifyIdentity = vi.fn<typeof verifyRelayIdentity>(identity(start)).mockImplementationOnce(identity(start)).mockImplementationOnce(identity(end));
   writeFileSync(config, '{"port":60132}');
   deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }));
   await refreshProviderState(dir, {}, { ...hotDeps, verifyIdentity });
   expect(routingData()).toEqual({ port: 60132 });
   expect(verifyIdentity).toHaveBeenCalledTimes(2);
+});
+
+const cursorCodeBefore = '---\nname: Code\nmodel: sonnet\neffort: low\n---\nCode.\n';
+it.each([
+  { listener: 'same', recheckPid: 12, expected: '---\nname: Code\nmodel: grok\nprovider: cursor\neffort: high\n---\nCode.\n' },
+  { listener: 'replaced at the same version', recheckPid: 13, expected: cursorCodeBefore },
+])('uses the exact Cursor catalog only for the same listener ($listener)', async ({ recheckPid, expected }) => {
+  const claudeDir = join(dir, 'alternate-config');
+  const shipped = join(dir, 'shipped');
+  const installed = join(claudeDir, 'agents', 'devflow');
+  const path = join(installed, 'code.md');
+  mkdirSync(shipped);
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(join(shipped, 'code.md'), cursorCodeBefore);
+  writeFileSync(path, cursorCodeBefore);
+  expect((await saveAgentMapping(dir, { version: 1, agents: { code: { model: 'grok', provider: 'cursor', effort: 'high' } } })).ok).toBe(true);
+  writeFileSync(config, JSON.stringify({ port, providers: { cursor: {} }, hints: hint }));
+  deps.runDoctor.mockResolvedValue(report({ cursor: 'signed_in' }, PINNED_RELAY_VERSION));
+  const exact = { ...modelCatalog([modelRow('cursor', 'grok')]), subswitchVersion: PINNED_RELAY_VERSION };
+  const newer = { ...modelCatalog([modelRow('cursor', 'other-model')]), subswitchVersion: '0.16.0' };
+  const readCatalog = (_cacheDir: string, version?: string) => version === PINNED_RELAY_VERSION ? exact : newer;
+  const verifyIdentity = vi.fn(identity(PINNED_RELAY_VERSION, recheckPid)).mockImplementationOnce(identity(PINNED_RELAY_VERSION));
+
+  expect(await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
+    refreshLocked(handle, { claudeDir }, { ...hotDeps, readCatalog, verifyIdentity }))).toEqual({ ok: true, value: 'ok' });
+
+  expect(readFileSync(path)).toEqual(Buffer.from(expected));
 });
 
 it.each(['rename fails', 'live edit', 'unreadable live edit'] as const)('does not use candidate effects when the %s', async scenario => {
@@ -729,7 +756,7 @@ function namedHarness(health: (read: number) => unknown = () => ({})) {
   let now = 0;
   const httpGet = vi.fn(async (): Promise<{ ok: true; value: string }> => {
     const body = health(httpGet.mock.calls.length);
-    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: '0.15.0',
+    return { ok: true, value: typeof body === 'string' ? body : JSON.stringify({ name: 'subswitch', version: PINNED_RELAY_VERSION,
       nonce: '1'.repeat(32), pid: 12, ...(typeof body === 'object' ? body : {}) }) };
   });
   return { ...hotDeps, httpGet, readClaudeCatalog: vi.fn(() => claudeCatalog),
@@ -741,8 +768,13 @@ function namedHarness(health: (read: number) => unknown = () => ({})) {
   };
 }
 
-it('checks one candidate with both a Kimi block and a named rule, then waits for the live rule', async () => {
-  const { claudeDir, path } = await namedAgent();
+it.each([{}, { model: 'sonnet' }])('saves, counts and promotes a Kimi fallback with primary %j', async primary => {
+  const { claudeDir, path } = await agent('sonnet');
+  const mapping = { review: { ...primary, fallback: ['kimi-model'] } };
+  expect(await saveAgentMapping(dir, { version: 1, agents: mapping })).toEqual({ ok: true, value: undefined });
+  expect(JSON.parse(readFileSync(join(dir, 'agent-models.json'), 'utf8')).agents).toEqual(mapping);
+  expect(countFallbackRuleSlots({ mapping, agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },
+    claudeCatalog, externalCatalog: catalog, existingRedirects: userRules, installedSources: new Set() })).toBe(3);
   writeFileSync(config, JSON.stringify({ port: 60132, modelRedirects: userRules }));
   const harness = namedHarness(read => read < 4 ? {} : { modelRedirects: [liveRow] });
   let candidate: unknown;
@@ -840,11 +872,8 @@ it('does not add a rule or promote another provider when authority changes durin
   const base = JSON.stringify({ port, providers: { kimi: {} }, hints: hint });
   writeFileSync(config, base);
   const signedIn = report({ kimi: 'signed_in' });
-  const canRoute = vi.fn(identity('0.15.0'));
-  const readCatalog = (): ExternalModelCatalog => ({ ...catalog,
-    models: [...catalog.models, { id: 'gpt-fixture', provider: 'codex', aliases: [] }],
-    aliasToId: new Map([...catalog.aliasToId, ['gpt-fixture', 'gpt-fixture']]), selectableNames: ['kimi-model', 'gpt-fixture'],
-  });
+  const canRoute = vi.fn(identity(PINNED_RELAY_VERSION));
+  const readCatalog = (): ExternalModelCatalog => modelCatalog([modelRow('kimi', 'kimi-model'), modelRow('codex', 'gpt-fixture')]);
   deps.runDoctor.mockImplementationOnce(async () => {
     canRoute.mockImplementation(identity('0.14.0'));
     return signedIn;
@@ -1046,8 +1075,7 @@ it('keeps an installed Codex model but does not add a second use without fresh e
   const codePath = join(claudeDir, 'agents', 'devflow', 'code.md');
   writeFileSync(join(dir, 'shipped', 'code.md'), code);
   writeFileSync(codePath, code);
-  const external: ExternalModelCatalog = { ...catalog, models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
-    aliasToId: new Map([['codex-model', 'codex-model'], ['sol', 'codex-model']]) };
+  const external: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'codex-model' })]);
   const harness = { ...hotDeps, readCatalog: () => external };
   expect((await saveAgentMapping(dir, { version: 1, agents: { review: { model: 'sol' }, code: { model: 'sol' } } })).ok).toBe(true);
   deps.runDoctor.mockResolvedValue(report({ codex: 'unknown' }));
@@ -1063,8 +1091,7 @@ it('keeps an installed Codex model but does not add a second use without fresh e
 it('retires a Codex rule under off and reenables the same source under auto', async () => {
   deps.runDoctor.mockResolvedValue(report({ codex: 'signed_in' }));
   const { claudeDir, path } = await agent('sonnet');
-  const external: ExternalModelCatalog = { ...catalog, models: [{ id: 'codex-model', provider: 'codex', aliases: ['sol'] }],
-    aliasToId: new Map([['codex-model', 'codex-model'], ['sol', 'codex-model']]) };
+  const external: ExternalModelCatalog = modelCatalog([modelRow('codex', 'sol', { resolvedId: 'codex-model' })]);
   const mapping = { review: { fallback: ['sol'] } };
   await saveAgentMapping(dir, { version: 1, agents: mapping });
   const { rules, agentSources } = deriveFallbackRules({ mapping, agentNames: ['review'], shippedDefaults: { review: { model: 'sonnet' } },
@@ -1176,7 +1203,7 @@ it.each([false, true])('uses the doctor binary version to repair a removed Claud
   const readClaudeCatalog = vi.fn(() => ({ known: false } as const));
   const discoverClaudeCatalog = vi.fn(async () => ({ ...claudeCatalog, ids: new Set(['claude-current']) }));
   await refreshProviderState(dir, { claudeDir }, { ...harness, readClaudeCatalog, discoverClaudeCatalog });
-  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), '0.15.0');
+  expect(readClaudeCatalog).toHaveBeenCalledWith(expect.any(String), PINNED_RELAY_VERSION);
   expect(discoverClaudeCatalog).toHaveBeenCalledTimes(1);
   expect(routingData()).toStrictEqual({ ...base, modelRedirects: userRules });
   expect(readFileSync(path, 'utf8')).toContain('model: sonnet\n');

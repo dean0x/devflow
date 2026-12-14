@@ -66,7 +66,8 @@ import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProvi
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
-import { describeRoutingRules } from '../../core/fallback-rules.js';
+import { describeRoutingRules, fallbackTargetsAuthorized } from '../../core/fallback-rules.js';
+import { buildModelChoices } from '../../core/model-choices.js';
 import {
   reapplyAgentMappingLocked,
   agentOnlyMapping,
@@ -75,7 +76,7 @@ import {
 } from '../../core/agent-models.js';
 import {
   getExternalModelsCached,
-  providerOfName,
+  providerOfEntry,
   type ExternalModelCatalog,
 } from '../../core/model-discovery.js';
 import { isOptInProviderId, isRoutingProviderId, OLD_RELAY_NOTICE, providerSetupLines, ROUTING_PROVIDERS,
@@ -1012,13 +1013,7 @@ export function formatExternalModelsLine(
 ): string {
   if (!catalog.known) return `External models: ${color.dim('unavailable')} — see ${logPath}`;
 
-  const names = catalog.selectableNames.filter(name => {
-    const provider = providerOfName(catalog, name);
-    return provider !== null && enabled.has(provider);
-  });
-  if (enabled.has('cursor') && catalog.cursorPool !== null) {
-    for (const id of catalog.cursorPool) names.push(`${ROUTING_PROVIDERS.cursor.qualifier}${id}`);
-  }
+  const names = buildModelChoices(catalog).filter(choice => enabled.has(choice.provider)).map(choice => choice.modelLine);
   return `External models: ${color.cyan(names.join(', '))}`;
 }
 
@@ -1216,15 +1211,13 @@ async function runStatus(): Promise<void> {
   })) p.log.warn(line);
 
   // Cache-only: status never runs discovery or a sign-in check.
-  const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
+  const relayVersion = identity.ok ? identity.value.version : undefined;
+  const catalog = getExternalModelsCached(modelCacheDir(devflowDir), relayVersion ?? undefined, { displayFallback: true });
   const view = await readProviderView(devflowDir);
-  const modelAuthorized = (model: string): boolean => {
-    const provider = providerOfName(catalog, model);
-    return provider !== null && view.authorized.has(provider);
-  };
   const mappingResult = await readAgentMapping(devflowDir);
   if (mappingResult.ok) {
-    const count = countExternalMappedAgents(mappingResult.value, modelAuthorized);
+    const count = countExternalMappedAgents(mappingResult.value, (_, provider) =>
+      provider !== null && view.authorized.has(provider), catalog, relayVersion);
     if (count > 0) {
       p.log.info(`External-mapped agents: ${color.cyan(String(count))}`);
     } else {
@@ -1232,8 +1225,10 @@ async function runStatus(): Promise<void> {
     }
   }
 
+  const choices = buildModelChoices(catalog, 'routable');
   const count = mappingResult.ok ? Object.values(agentOnlyMapping(mappingResult.value))
-    .filter(entry => entry.fallback !== undefined && entry.fallback.every(modelAuthorized)).length : 0;
+    .filter(entry => entry.fallback !== undefined && providerOfEntry(catalog, entry, relayVersion).kind === 'claude' &&
+      fallbackTargetsAuthorized(entry.fallback, choices, view.authorized)).length : 0;
   const health = identity.ok && identity.value.relayClass === 'capable' ? identity.value.health : undefined;
   reportFallbackStatus(count, describeRoutingRules(rules.ok ? rules.value : undefined, view.configured, health, view.authorized), view.ruleRepairRejected);
   p.log.info(formatExternalModelsLine(catalog, logPath, view.usable));
