@@ -104,6 +104,13 @@
  *                        This commit spends the authorisation on all 14 lines:
  *                        four changes and ten deletions; 17,334 to 17,100 bytes.
  *                        The other 218 lines are byte-identical.
+ *   2026-12-14  (#660 PR3; founder)  the thirteenth re-capture, explicitly
+ *                        authorised for line 143 only and spent on it: step 2
+ *                        of gather-release-evidence now runs the commit list
+ *                        only with a tag that passed step 1a, as one quoted
+ *                        range. The sampler anchor for that line is now
+ *                        `2. Collect commit list:`. 17,100 to 17,152 bytes; the
+ *                        other 221 lines are byte-identical.
  *
  * THE AUTHORISATION IS SPENT. Any further change to this fixture requires a new
  * explicit authorisation; none is outstanding.
@@ -202,7 +209,7 @@ export const TOTAL_CHARS = 15_721
 export const TOTAL_LINES = 349
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
-export const FIXTURE_BYTES = 17_100
+export const FIXTURE_BYTES = 17_152
 export const FIXTURE_NEWLINES = 222
 
 describe('golden: github-status-lines frozen fixture (AC-0.9)', () => {

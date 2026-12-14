@@ -1935,7 +1935,7 @@ export function extractStatusLines(gitContent?: string): string {
     '',
     [
       singleLine(ref('tracker/github/gather-release-evidence.md'), '1. Find last tag: `git describe'),
-      singleLine(ref('tracker/github/gather-release-evidence.md'), '2. Collect commit list: `git log'),
+      singleLine(ref('tracker/github/gather-release-evidence.md'), '2. Collect commit list:'),
       singleLine(ref('tracker/github/gather-release-evidence.md'), '3. Extract CANDIDATE issue references'),
       singleLine(ref('tracker/github/gather-release-evidence.md'), "5. Gate each candidate against that provider's grammar"),
     ].join('\n'),
