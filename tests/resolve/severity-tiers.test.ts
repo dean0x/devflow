@@ -333,7 +333,7 @@ const PHASE_7_PASS = '**If PASS:** set VERIFICATION_STATUS = PASS, Final gate `P
 /** The Phase 7 sentence that sends a Validate report with any Status but PASS or FAIL to the FAILED path: its own paragraph after the PASS line. */
 const PHASE_7_OTHER_STATUS = 'Any other or missing Status: FAILED, Final gate `FAILED (no Validate status)`, exit the loop; never PASS.'
 const ROUTE_PUSH = '**Route after push:** VERIFICATION_STATUS = PASS → continue to Phase 8 (CI gate). FAILED or SKIPPED → skip Phase 8 and continue with Phase 9 and the later phases in order.'
-const MANAGE_DEBT_GATE = 'If any issues are FIX_SEPARATE or TECH_DEBT, spawn Git agent.'
+const MANAGE_DEBT_GATE = 'If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent.'
 const BACKFILL = 'backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item'
 const SUMMARY_HEADINGS = ['Fixed Issues', 'False Positives', 'By Design', 'Fix Separately', 'Escalations', 'Blocked', 'Duplicates'] as const
 const FIX_SEPARATELY_HEADER = '| Issue | File:Line | Reason | Tracked |'
@@ -797,7 +797,7 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
   it.each(RESOLVE_BUILDS)('$label: known-bad probes on the unchanged lines: the SKIPPED line, the route after push, the manage-debt gate, the backfill, a summary heading, the Fix Separately columns and the header are each reported', ({ body }) => {
     expect(collectResolveSideDefects(seedOnce(body, 'skipping Verification Gate."', 'continuing."'), REFERENCE)).toEqual(['Phase 7 lacks the pinned SKIPPED line'])
     expect(collectResolveSideDefects(seedOnce(body, 'FAILED or SKIPPED → skip Phase 8', 'FAILED → skip Phase 8'), REFERENCE)).toEqual(['the route after push is not the pinned line'])
-    expect(collectResolveSideDefects(seedOnce(body, MANAGE_DEBT_GATE, 'If any issues are FIX_SEPARATE, spawn Git agent.'), REFERENCE)).toEqual(['Phase 9 lacks the manage-debt gate for FIX_SEPARATE and TECH_DEBT'])
+    expect(collectResolveSideDefects(seedOnce(body, MANAGE_DEBT_GATE, 'If any issues are FIX_SEPARATE, spawn Track agent.'), REFERENCE)).toEqual(['Phase 9 lacks the manage-debt gate for FIX_SEPARATE and TECH_DEBT'])
     expect(collectResolveSideDefects(seedOnce(body, BACKFILL, 'backfill `Tracked = {ISSUE_REF}` for each deferred item'), REFERENCE)).toEqual(['Phase 9 lacks the Tracked backfill line'])
     expect(collectResolveSideDefects(seedOnce(body, '\n## Fix Separately\n', '\n## Fix Separate\n'), REFERENCE)).toEqual(['the summary template holds 0 "## Fix Separately" headings, expected 1'])
     expect(collectResolveSideDefects(seedOnce(body, `\n${FIX_SEPARATELY_HEADER}\n`, '\n| Issue | File:Line | Reason |\n'), REFERENCE)).toEqual(['the Fix Separately table lost its Reason and Tracked columns'])

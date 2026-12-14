@@ -46,7 +46,8 @@ const FILES: ReadonlyArray<{ readonly label: string; readonly text: string }> = 
 /** The fence table of the four compiled files as last pinned, from the parser below. */
 const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/implement.md': [
-    ['Phase 1: Setup', 'Git', 1, '033d80248ba18ac74cff5a6ced902d0d04ebdf935379ae0ca3af85a89082354d'],
+    ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
+    ['Phase 1: Setup', 'Git', 1, 'fe04ed6f7e1827877920b597da0144de9f36cafa6f7b696f761bda7652698777'],
     ['Phase 2: Implement', 'Code', 1, '10c7d623a418463037ec7c263e6176f961d580ce3732242796bf8b5dda4cd3be'],
     ['Phase 2: Implement', 'Code', 2, '32fe218c735f493e560258a47cd38ca90a1c0df7a1e1926e66cb3654182c84b7'],
     ['Phase 2: Implement', 'Code', 3, 'c7c5e406487300fa427613c300c5d3b465b4918994c34406fac503f9205a77c9'],
@@ -71,14 +72,15 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 6: Polish', 'Polish', 1, '91b9fa0a27affb8358861e0571be27ff2ee4e59b4ba8379814d860ed95329da3'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, 'e1fe8256d1d5b2d473356cbd502b08e1b50d02ba83ca865d0f90f7d7defd9e75'],
-    ['Phase 9: Manage Debt (Sequential)', 'Git', 1, '38b86ec3b8fa43f83f87545a75cbbba072e742cd29b17fbf3065e6512afd8a73'],
+    ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'fedf9a009670631fb236f269914a2822637ff687fdb9b82fa4aac609b78f5ddf'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, '267256e3fc1b92c572e969abaac3275184020f0508c95ffe25bc53fde28d4e2a'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
     ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, 'bed1e6fbe97f0d1ecd213afb7ee577f985531e7651f7aafadb7adfeba4761d37'],
   ],
   'dist/curation-off/commands/implement.md': [
-    ['Phase 1: Setup', 'Git', 1, '033d80248ba18ac74cff5a6ced902d0d04ebdf935379ae0ca3af85a89082354d'],
+    ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
+    ['Phase 1: Setup', 'Git', 1, 'fe04ed6f7e1827877920b597da0144de9f36cafa6f7b696f761bda7652698777'],
     ['Phase 2: Implement', 'Code', 1, 'b37f9a2a32092161ccac12b35ffe09b5d5a2969b2cb7142b2119ffe065a1eb40'],
     ['Phase 2: Implement', 'Code', 2, '57edb261da474f2c9e084b400b3e948ed44b8d38c98d86f4a0c17b67e70b51b9'],
     ['Phase 2: Implement', 'Code', 3, '70b938db21cc6ea52c752d4df80856342b4a2de08310bcea7148eba4f81889a8'],
@@ -103,7 +105,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 6: Polish', 'Polish', 1, '91b9fa0a27affb8358861e0571be27ff2ee4e59b4ba8379814d860ed95329da3'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, 'bbd779426a35c58b4a736587a137408a1ebb1f19ed4061855cc5ffa74488f63c'],
-    ['Phase 9: Manage Debt (Sequential)', 'Git', 1, '38b86ec3b8fa43f83f87545a75cbbba072e742cd29b17fbf3065e6512afd8a73'],
+    ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'fedf9a009670631fb236f269914a2822637ff687fdb9b82fa4aac609b78f5ddf'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, '267256e3fc1b92c572e969abaac3275184020f0508c95ffe25bc53fde28d4e2a'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],

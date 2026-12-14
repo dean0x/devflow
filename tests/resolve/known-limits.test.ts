@@ -278,7 +278,7 @@ function collectRequiresDefects({ label, text, curationOn }: ResolveBuild): stri
   return requires.length === 1 && requires[0] === want ? [] : [`${label}: Phase 4 Requires is ${JSON.stringify(requires)}, expected ["${want}"]`]
 }
 
-const TICKET_STEP = 'If any issues are FIX_SEPARATE or TECH_DEBT, spawn Git agent.'
+const TICKET_STEP = 'If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent.'
 const TICKET_BULLET = '- **FIX_SEPARATE**: Valid but out of blast-radius scope (must become manage-debt ticket)'
 
 /** With compliance on, every FIX_SEPARATE reaches the ticket step: the step and the bullet stay, and no line names the stated-limit Reason, so none can exempt it. */
@@ -404,7 +404,7 @@ describe('/resolve hands the PR body Known limits to Triage and to the issue-fix
     const [on] = resolveBuilds()
     const { label } = on
     const probe = (text: string): string[] => collectResolveKnownLimitsDefects({ ...on, text })
-    expect(probe(seedOnce(on.text, TICKET_STEP, 'If any issues are TECH_DEBT, spawn Git agent.'))).toEqual([`${label}: 0 ticket step lines, expected 1 ("${TICKET_STEP}")`])
+    expect(probe(seedOnce(on.text, TICKET_STEP, 'If any issues are TECH_DEBT, spawn Track agent.'))).toEqual([`${label}: 0 ticket step lines, expected 1 ("${TICKET_STEP}")`])
     expect(probe(seedOnce(on.text, '(must become manage-debt ticket)', '(recorded in the resolution summary)'))).toEqual([`${label}: 0 FIX_SEPARATE ticket bullets, expected 1`])
     const exempt = 'A FIX_SEPARATE issue with Reason `stated limit` needs no ticket.'
     expect(probe(seedOnce(on.text, TICKET_STEP, `${exempt}\n${TICKET_STEP}`))).toEqual([
