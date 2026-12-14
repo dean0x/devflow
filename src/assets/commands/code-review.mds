@@ -28,10 +28,10 @@ Run a code review of the current branch by spawning parallel review agents, then
 
 **Produces:** WORKTREES
 
-1. Count worktrees from `git worktree list --porcelain`.
+1. Run `git worktree list --porcelain` and count the worktrees it lists.
    - **More than one listed:** Invoke the `devflow:worktree-support` skill, then Read its `references/discovery.md` from the skill's base directory. Apply it.
    - **Exactly one listed:** load neither the skill nor the reference.
-2. With `--path`, skip discovery. Stop if absent; else use only that listed path.
+2. With `--path`, skip discovery. Stop if unlisted. Use it alone.
 3. For several candidates, report "Found N reviewable worktrees: {paths and branches}" and use the multi-worktree flow.
 
 #### Step 0b: Resolve the compliance lens and gate level
