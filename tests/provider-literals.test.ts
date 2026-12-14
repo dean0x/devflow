@@ -1498,13 +1498,13 @@ export function collectRowVerdictDrift(row: string, contract: string): string[] 
   return drift;
 }
 
-/** The `manage-debt` line of the Git agent operations table. */
-function manageDebtRow(): string {
-  const row = resolveAgentSource('git').content
+/** The `manage-debt` line of the Track agent operations table. */
+function trackManageDebtRow(): string {
+  const row = resolveAgentSource('track').content
     .split('\n')
     .find(line => line.startsWith('| `manage-debt` |'));
   if (row === undefined) {
-    throw new Error('the Git agent has no `manage-debt` row in its operations table');
+    throw new Error('the Track agent has no `manage-debt` row in its operations table');
   }
   return row;
 }
@@ -1573,8 +1573,8 @@ describe('manage-debt item sources', () => {
     }
   });
 
-  it("the Git agent's manage-debt row and the contract name the same two verdicts", () => {
-    const drift = collectRowVerdictDrift(manageDebtRow(), manageDebtContract());
+  it("the Track agent's manage-debt row and the contract name the same two verdicts", () => {
+    const drift = collectRowVerdictDrift(trackManageDebtRow(), manageDebtContract());
     expect(
       drift,
       `the row and the contract must each name FIX_SEPARATE and TECH_DEBT:\n  ${drift.join('\n  ')}`,
@@ -1597,7 +1597,7 @@ describe('manage-debt item sources', () => {
       return files.map(f => (f.label === file.label ? { ...f, text } : f));
     };
 
-    it('the collectors are silent on the shipped tree, so a reported line comes from the probe', () => {
+    it("the shipped references and Track agent's manage-debt row report no drift", () => {
       expectEveryProviderScanned();
       expect(
         [
@@ -1609,7 +1609,7 @@ describe('manage-debt item sources', () => {
         'the collectors must be silent on the shipped tree, or the probes below prove nothing',
       ).toEqual([]);
       expect(
-        collectRowVerdictDrift(manageDebtRow(), manageDebtContract()),
+        collectRowVerdictDrift(trackManageDebtRow(), manageDebtContract()),
         'the row collector must be silent on the shipped tree, or the probes below prove nothing',
       ).toEqual([]);
     });
@@ -1669,16 +1669,16 @@ describe('manage-debt item sources', () => {
       ).toEqual([`${github.label}: names a review source other than resolution-summary.md: ${readsReport}`]);
     });
 
-    it('a Git agent row that names neither verdict is reported', () => {
+    it("the Track agent's manage-debt row fails without either verdict", () => {
       expect(
         collectRowVerdictDrift('| `manage-debt` | Update the backlog |', manageDebtContract()),
         'a row that names neither verdict must be reported',
       ).toEqual(['row: names no FIX_SEPARATE', 'row: names no TECH_DEBT']);
     });
 
-    it('a contract without the FIX_SEPARATE name is reported', () => {
+    it("the Track agent's manage-debt row requires FIX_SEPARATE in the contract", () => {
       expect(
-        collectRowVerdictDrift(manageDebtRow(), manageDebtContract().split('FIX_SEPARATE').join('')),
+        collectRowVerdictDrift(trackManageDebtRow(), manageDebtContract().split('FIX_SEPARATE').join('')),
         'a contract without the FIX_SEPARATE name must be reported',
       ).toEqual(['contract: names no FIX_SEPARATE']);
     });
