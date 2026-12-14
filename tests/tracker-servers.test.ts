@@ -341,13 +341,22 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
       expect(toolsOf(await read('track'))).toEqual([...TRACK_CORE, 'mcp__c']);
     });
 
-    it.each([false, true])('strips an old Git stamp (partial: %s)', async partial => {
+    it.each([false, true])('keeps the stamp on Track only (partial: %s)', async partial => {
       await fs.mkdir(path.dirname(installed('git')), { recursive: true });
       await fs.writeFile(installed('git'), stamped(resolveAgentSource('git').content, ['mcp__old']));
 
-      await install([partial ? 'devflow-explore' : 'devflow-implement'], { partial });
+      await install([partial ? 'devflow-plan' : 'devflow-implement'], { partial });
 
       expect(toolsOf(await read('git'))).toEqual(GIT_CORE);
+      expect(toolsOf(await read('track'))).toEqual([...TRACK_CORE, ...DEFAULT_TOOLS]);
+      expect(await exists(installed('setup'))).toBe(false);
+      const others = (await fs.readdir(path.dirname(installed('track'))))
+        .filter(file => file.endsWith('.md') && file !== 'git.md' && file !== 'track.md');
+      expect(others.length).toBeGreaterThan(0);
+      for (const file of others) {
+        const name = path.basename(file, '.md');
+        expect(await read(name), name).toBe(resolveAgentSource(name).content);
+      }
     });
 
     it('does not stamp any agent but Track and Setup', async () => {
