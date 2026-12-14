@@ -89,11 +89,11 @@ Run builds, typechecks, lints and tests in the foreground, each with an explicit
 
 - Capture, then tail, in one Bash call: `LOG=$(mktemp); echo "LOG=$LOG"; <command> >"$LOG" 2>&1; rc=$?; tail -n 40 "$LOG"; printf '\nEXIT=%s\n' "$rc"`. The last `EXIT=` line is the result; never decide one from a grep count.
 - Never background a build or test, and never poll across turns: no `sleep` or `true` turns, no sentinel-file checks, no Monitor.
-- Prefer the scoped command for the change; for the whole set, one workspace command over per-package loops.
+- Prefer the scoped command for the change, or one workspace command for the whole set.
 - A run past its timeout moves to the background: no tool call, even a Read, until its end notice, then Read the last `EXIT=` line of the file the move names, not `$LOG`; it alone sets the label, not the notice. With none read it is BLOCKED: report its duration and log path. Report only after the end notice.
 - A run expected to exceed the ceiling may be split into parts, run in sequence.
 - Never re-run a command when nothing it reads has changed.
-- Never wrap a build or test command in `sh -c`, `bash -c`, `python3 -c` or `node -e`: permission rules deny wrapped commands they allow directly.
+- Never wrap a build or test command. Run it as written. Add no lock, lock timeout, retry loop or wrapper. A wait on a busy resource is part of the run.
 
 ## Dev server (test.md only)
 

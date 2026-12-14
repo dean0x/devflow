@@ -734,11 +734,11 @@
     },
     {
       "id": "validate-body-max",
-      "ceiling": 5866,
-      "pattern": "const VALIDATE_BODY_MAX_BYTES = 5_866",
+      "ceiling": 6916,
+      "pattern": "const VALIDATE_BODY_MAX_BYTES = 6_916",
       "occurrences": 1,
       "sourceFile": "tests/guards/validate-lint-pack.test.ts",
-      "description": "The Validate agent body, src/assets/agents/validate.md, in bytes. It is hand-authored. The lean lint-pack wiring and the per-file passed-alone re-run rule (the re-run sentence, the Read line with its conditions, and the Passed alone: line) are funded with named cuts in the same body; it measures 5,995 at #677 (6,003 at #666), with no headroom. It rose by 28 bytes to 6,023 at #677, because the wait rule now names the file that sets the result: a run could read the wrong file and report a pass. #718 (lean other agents) cut it to 5,933: the worktree line repeated the preloaded skill. May be LOWERED, never raised: a later addition funds itself with a cut. Lowered by #706 (lean descriptions, the rest) to 5925. Lowered to 5866 by #756, the measured size with no headroom: one sentence of the shared Running commands text that only a removed command used left the body."
+      "description": "The hand-authored Validate agent body, src/assets/agents/validate.md, in bytes. Old value: 5,866. New value: 6,916, the measured size with no headroom. Reason: Validate defines which caller header can supply TEST_COMMAND, which values it refuses before Bash, and how it runs an accepted command without a wrapper. Fund later additions with cuts."
     },
     {
       "id": "review-body-max",

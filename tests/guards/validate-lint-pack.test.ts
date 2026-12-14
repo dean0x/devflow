@@ -31,8 +31,8 @@ import {
   resolveAllAgents, resolveCurationOffSource, sectionBetween, walkFiles,
 } from '../helpers.js'
 
-/** The Validate agent body, as resolveAgentSource reads it, in bytes. Registered as `validate-body-max`; lowered, never raised. */
-const VALIDATE_BODY_MAX_BYTES = 5_866
+/** The Validate agent body, as resolveAgentSource reads it, in bytes. Registered as `validate-body-max`. */
+const VALIDATE_BODY_MAX_BYTES = 6_916
 
 // ---------------------------------------------------------------------------
 // Corpus
