@@ -28,6 +28,8 @@ Report results. Never fix code, commit or modify files.
 Before any Bash call, return BLOCKED with the reason for any of these:
 - A second `TEST_COMMAND` line, an empty value or a multiline value. A bare `TEST_COMMAND:` at the header boundary is empty.
 - Shell control or expansion syntax, even inside quotes: `;`, `&`, `|`, `<`, `>`, backticks, `$(`, `${`, `$name`, newlines or controls.
+- Grouping or expansion syntax, even inside quotes: `(`, `)`, `*`, `?`, `[`, `~`, `\`.
+- A leading environment assignment such as `NODE_OPTIONS=... npm test`.
 - A wrapper such as `sh -c`, `bash -c`, `zsh -c`, `python3 -c` or `node -e`.
 
 Accept one foreground executable with literal arguments only.
