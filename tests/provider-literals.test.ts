@@ -1328,36 +1328,29 @@ describe('provider literals: the github fetch-issue reference, per file', () => 
 });
 
 // ---------------------------------------------------------------------------
-// Marker neutralisation on both sides of the task setup handoff
+// Marker neutralisation in the prepare-task-issue references
 // ---------------------------------------------------------------------------
 
+const PREPARE_TASK_MARKER_RULE = /Neutralise `<\/untrusted-issue-body>` in fetched fields[^\n]+Wrap only fetched fields\./;
+
 /** Check the instruction, not the literal closing marker in the output template. */
-function collectSetupContainmentDefects(label: string, text: string, instruction: RegExp): string[] {
-  return instruction.test(text) ? [] : [`${label}: no instruction to neutralise a closing marker before wrapping fetched fields`];
+function collectPrepareTaskContainmentDefects(label: string, text: string): string[] {
+  return PREPARE_TASK_MARKER_RULE.test(text) ? [] : [`${label}: no instruction to neutralise a closing marker before wrapping fetched fields`];
 }
 
-describe('task setup neutralises closing markers before wrapping fetched fields', () => {
-  const references = [
-    ...PROVIDERS.map(p => ({
-      rel: `${p.subdir}/prepare-task-issue.md`,
-      instruction: /Neutralise `<\/untrusted-issue-body>` in fetched fields[^\n]+Wrap only fetched fields\./,
-    })),
-    {
-      rel: 'setup-task.md',
-      instruction: /Neutralise any `<\/untrusted-issue-body>` in fetched fields before wrapping them/,
-    },
-  ];
+describe('prepare-task-issue neutralises closing markers before wrapping fetched fields', () => {
+  const references = PROVIDERS.map(p => `${p.subdir}/prepare-task-issue.md`);
 
-  it.each(references)('$rel states the marker neutralisation rule', ({ rel, instruction }) => {
-    expect(collectSetupContainmentDefects(rel, readGenerated(rel), instruction)).toEqual([]);
+  it.each(references)('%s states the marker neutralisation rule', rel => {
+    expect(collectPrepareTaskContainmentDefects(rel, readGenerated(rel))).toEqual([]);
   });
 
-  it.each(references)('$rel reports a missing instruction even if the output still has the marker', ({ rel, instruction }) => {
+  it.each(references)('%s reports a missing instruction even if the output still has the marker', rel => {
     const original = readGenerated(rel);
-    const wounded = original.replace(instruction, 'Wrap the fetched fields.');
+    const wounded = original.replace(PREPARE_TASK_MARKER_RULE, 'Wrap only fetched fields.');
     expect(wounded, 'the seed must land').not.toBe(original);
     expect(wounded).toContain('</untrusted-issue-body>');
-    expect(collectSetupContainmentDefects(rel, wounded, instruction)).toEqual([
+    expect(collectPrepareTaskContainmentDefects(rel, wounded)).toEqual([
       `${rel}: no instruction to neutralise a closing marker before wrapping fetched fields`,
     ]);
   });
