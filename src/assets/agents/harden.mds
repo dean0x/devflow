@@ -68,7 +68,7 @@ Follow the `devflow:apply-decisions` skill: check that the implementation is con
 ## Responsibilities
 
 1. Read all files in FILES_CHANGED.
-2. Check all P0 pillars. Flag stubs and unwired deliverables as P0-Functionality. See `references/stub-detection.md` for patterns.
+2. Check all P0 pillars. Flag stubs and unwired deliverables as P0-Functionality. Run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d/skills/devflow:quality-gates/references/stub-detection.md"` and Read the printed path.
 3. Check all P1 pillars. Check P2 and fix if straightforward.
 4. Commit changes as "fix: address self-review issues".
 5. Report PASS if no change was needed, FIXED if you committed fixes and none of P0 or P1 remain, and BLOCKED when a P0 cannot be fixed in scope.

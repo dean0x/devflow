@@ -76,7 +76,7 @@ function collectStatusDefects(f: StatusFiles): string[] {
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(what) }
   need('harden.md: Output does not declare `### Status: PASS | FIXED | BLOCKED`', f.harden.includes('### Status: PASS | FIXED | BLOCKED'))
   need('harden.md: the exempt field is not the Status line', /Exempt, inline in full: the `### Status` line \(commands read the status from it\)\./.test(f.harden))
-  need('harden.md: the three statuses are not defined', /PASS when no change was needed, FIXED when you committed fixes and every P0 and P1 is fixed, and BLOCKED when a P0 cannot be fixed in scope/.test(f.harden))
+  need('harden.md: the three statuses are not defined', /PASS if no change was needed, FIXED if you committed fixes and none of P0 or P1 remain, and BLOCKED when a P0 cannot be fixed in scope/.test(f.harden))
   need('quality-gates SKILL.md: the overall status is not PASS / FIXED / BLOCKED', f.skillMd.includes('Status: PASS / FIXED / BLOCKED'))
   need('report-template.md: the overall status is not PASS / FIXED / BLOCKED', f.template.includes('**Status**: PASS / FIXED / BLOCKED'))
   const definitions = f.template.slice(f.template.indexOf('## Status Definitions'), f.template.indexOf('## Report Checklist'))
@@ -129,7 +129,7 @@ type Body = 'harden' | 'evaluate' | 'polish'
 /** One duty: the phrases that state it, and the one body that may hold them. */
 const DUTIES: ReadonlyArray<{ readonly label: string; readonly owner: Body; readonly phrase: RegExp }> = [
   { label: 'stub and wiring detection', owner: 'harden', phrase: /\bstubs?\b|\bwir(?:ed|ing)\b|Artifact Depth/i },
-  { label: 'FEATURE_KNOWLEDGE pattern and anti-pattern judgment', owner: 'harden', phrase: /anti-patterns?\b/i },
+  { label: 'FEATURE_KNOWLEDGE pattern and anti-pattern judgment', owner: 'harden', phrase: /anti-patterns?\b|\*\*FEATURE_KNOWLEDGE\*\*.*Check each bullet against the changes/i },
   { label: 'the naming and consistency standard', owner: 'polish', phrase: /consistent naming conventions/i },
 ]
 
@@ -169,9 +169,10 @@ describe('D-GATE-DUTY-OWNERSHIP (#421 AC-25): each duty has one owner among Hard
     const stubbed = bodies.evaluate.replace('| intent_drift |', '| stub | {placeholder, not real logic} | {file paths} | {what real implementation needs} |\n| intent_drift |')
     expect(stubbed, 'the seed must land').not.toBe(bodies.evaluate)
     expect(collectDutyOwnershipDefects({ ...bodies, evaluate: stubbed })).toEqual(['stub and wiring detection: held by harden, evaluate, owned by harden'])
-    const patterned = bodies.evaluate.replace('Check completeness', 'Check the code against documented anti-patterns and completeness')
+    const patterned = `${bodies.evaluate}\nCheck the code against documented anti-patterns.\n`
     expect(collectDutyOwnershipDefects({ ...bodies, evaluate: patterned })).toEqual(['FEATURE_KNOWLEDGE pattern and anti-pattern judgment: held by harden, evaluate, owned by harden'])
-    const orphan = bodies.harden.replace('**Detect stubs and wiring gaps**', '**Detect gaps**').replace('See `references/stub-detection.md` for patterns. ', '').replace('placeholder implementations', 'placeholders').replace('not wired into the running app', 'not connected')
+    const orphan = bodies.harden.replace(/^2\. Check all P0 pillars\..*$/m, '2. Check all P0 pillars.')
+    expect(orphan, 'the seed must land').not.toBe(bodies.harden)
     expect(collectDutyOwnershipDefects({ ...bodies, harden: orphan })).toEqual(['stub and wiring detection: no body states it'])
     expect(collectDutyOwnershipDefects({ ...bodies, harden: `${bodies.harden}\nfix issues before handoff to Polish agent` })).toEqual(['harden.md still says it hands off to Polish'])
   })
@@ -354,7 +355,7 @@ describe('D-CI-WAIT-INLINE (#421): /resolve no longer claims a single push path'
 
   it('known-bad probes: the single-push claim, a missing gate push and a narrowed Report line are each reported', () => {
     const md = requireDistFile('resolve.md')
-    const single = md.replace("Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate — and a PR is known;", "Run this step only when this run's Phase 7 push succeeded — the one way /resolve moves the PR head — and a PR is known;")
+    const single = md.replace("Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate", "Run this step only when this run's Phase 7 push succeeded — the one way /resolve moves the PR head")
     expect(single, 'the seed must land').not.toBe(md)
     expect(collectResolvePushDefects(single)).toEqual([
       '9b-0 still claims Phase 7\'s push is the one way /resolve moves the PR head',

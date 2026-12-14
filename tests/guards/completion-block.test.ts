@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MDS_REFERENCE_PARTIALS } from '../fixtures/mds-manifest.js'
-import { collectUnfencedH2, loadFile } from '../helpers.js'
+import { collectUnfencedH2, loadFile, sectionBetween } from '../helpers.js'
 
 const HEADING = '## Completion'
 const DENIAL = 'A denied tool call is final: never get the same result another way.'
@@ -103,6 +103,20 @@ const AGENTS = [
     ],
     statusLines: ['### Status: PASS | PASS ({n} BLOCKING scenario(s) skipped: {reasons}) | FAIL | BLOCKED'],
   },
+  {
+    slug: 'git', trees: ['dist', 'dist/compliance-off'],
+    status: 'the Output block of the operation you ran',
+    blocked: [],
+    refusals: ['a missing PR (suggest creating one)', 'rate limit exhaustion (report and wait)', 'an authentication failure'],
+    keep: [
+      'emit `TRACEABILITY: DEGRADED ({reason})`, warn in output, and continue — never abort the caller\'s workflow.',
+      'STOP the current fan-out operation immediately; report remaining items as `THROTTLED ({n} not processed)`; emit `TRACEABILITY: DEGRADED (rate limited)`.',
+      'Other 4xx on a traceability op (deleted issue, closed PR, permissions error) → DEGRADED for that item, continue.',
+      '5xx → 1 retry; if still 5xx → DEGRADED for that item, continue.',
+      '**DO NOT POST**; emit `TRACEABILITY: DEGRADED (redaction unavailable)` for that item and continue per D4.',
+    ],
+    statusLines: [],
+  },
 ] as const
 
 type Agent = typeof AGENTS[number]
@@ -147,7 +161,7 @@ describe('agent completion contract', () => {
       it(`${tree}: ${agent.slug} preserves its defaults, refusal rules and status lines`, () => {
         const body = agentBody(tree, agent)
         for (const rule of agent.keep) expect(body).toContain(rule)
-        expect(body.match(/^(?:### |- )Status: .+$/gm)).toEqual(agent.statusLines)
+        expect(body.match(/^(?:### |- |\*\*)?Status(?:\*\*)?: .+$/gm) ?? []).toEqual(agent.statusLines)
         for (const digest of sectionsNamed(body, '## Core rules')) {
           expect(digest).not.toContain(WORK)
           expect(digest).not.toContain(DENIAL)
@@ -155,6 +169,15 @@ describe('agent completion contract', () => {
       })
     }
   }
+
+  it('Git accepts an operation Output block with no status line', () => {
+    const git = AGENTS[7]
+    const reference = loadFile('dist/skills/git/references/tracker/github/fetch-issue.md')
+    const output = sectionBetween(reference, '**Output:**', '### Process')
+    expect(output).toContain('## Issue {ISSUE_REF}:')
+    expect(output).not.toMatch(/^(?:### |- |\*\*)?Status(?:\*\*)?:/m)
+    expect(collectCompletionDefects(agentBody('dist', git), git)).toEqual([])
+  })
 
   it('registers the completion source as a non-emitting MDS partial', () => {
     expect(MDS_REFERENCE_PARTIALS).toContain('src/assets/agents/_partials/_completion.mds')

@@ -657,7 +657,7 @@ const PROVIDER_DETECTORS: readonly ProviderDetector[] = [
  * `## Operation:` section. The agent body declares no operation (D-OP-ONE-REF), so
  * that is the whole file: the text every spawn loads whatever provider it resolved —
  * the D4 block, the loading table, the D11 section, the operations table, the marker
- * legend, `## Output`, `## Principles`, `## Core rules` and `## Boundaries`.
+ * legend, `## Output`, `## Principles`, `## Core rules` and `## Completion`.
  *
  * The section starts come from `collectUnfencedH2` rather than a raw
  * `/^## (.+)$/gm` split. A `## ` line inside an operation's fenced Output template
@@ -1397,7 +1397,7 @@ describe('git agent — static content guards', () => {
   // ── Guard 4b: P2-S4 — invariants stay, detectors leave (GAP-03) ────────────
   //
   // The D4 and D11 blocks, the Decision Marker Legend, `## Principles` and
-  // `## Boundaries` are CROSS-CUTTING: every Git spawn loads them whatever provider
+  // `## Completion` are CROSS-CUTTING: every Git spawn loads them whatever provider
   // it resolved. A provider DETECTOR there (`gh`, an `X-RateLimit-…` header name) is
   // a second authority on a provider fact, loaded even when that provider is not the
   // one in play — the two-authorities defect GAP-03 names. The invariants stay; the
@@ -1414,7 +1414,7 @@ describe('git agent — static content guards', () => {
     // cross-cutting and each is named: the input contract with D4, the loading table, D11,
     // the operations table with the marker legend, `## Output` (the report cap, #425),
     // `## Principles`, `## Core rules` (the digest of the core rules the agent keeps now
-    // that it omits the rule files) and `## Boundaries` (the narrower corpus is
+    // that it omits the rule files) and `## Completion` (the narrower corpus is
     // reclassified here, not accommodated by loosening the assertion).
     expect(
       sections.map(s => s.label),
@@ -1430,7 +1430,7 @@ describe('git agent — static content guards', () => {
       'Output',
       'Principles',
       'Core rules',
-      'Boundaries',
+      'Completion',
     ]);
     expect(
       collectProviderDetectors(sections),
