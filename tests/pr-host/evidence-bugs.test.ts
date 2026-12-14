@@ -594,7 +594,7 @@ describe('summary paths reach a PR repo-relative (§3.4, AC-4)', () => {
 
   it('/resolve derives TARGET_DIR_REL, and the posted summary names it rather than TARGET_DIR', () => {
     const resolve = requireDistFile('resolve.md')
-    expect(resolve).toMatch(/`TARGET_DIR_REL` to the same directory relative to the worktree root/)
+    expect(resolve).toMatch(/`TARGET_DIR_REL` to `TARGET_DIR` relative to the worktree root/)
     expect(resolve, 'resolution-summary.md is posted whole in FULL mode').toContain('**Review**: {TARGET_DIR_REL}')
     expect(resolve).not.toContain('**Review**: {TARGET_DIR}\n')
   })

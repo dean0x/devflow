@@ -220,7 +220,7 @@ const IMPLEMENT: LevelSpec = {
   regionTo: '### Phase 4:',
   outsideMessage: 'the block is outside Phase 3: the re-validation path skips Phase 1',
   prevHas: '**Requires:**',
-  nextParagraph: 'After the Code agent completes',
+  nextParagraph: 'After Code, spawn Polish.',
   moveBefore: '### Phase 2: Implement',
   sampleRow: '4 Self-Review',
   neverSkip: [],

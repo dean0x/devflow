@@ -56,7 +56,7 @@ const STEP3 = '**Step 9b-3: Verify the test-plan evidence locally**'
 const STALE_RUN = '--evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out'
 const RESULT_RUN = 'verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --comment-out'
 const READINESS_RUN = 'verify-evidence.cjs" readiness --pr {pr_number}'
-const TEST_SPAWN = 'Agent(subagent_type="Test"):\n"TEST_PLAN: <untrusted-test-plan>'
+const TEST_SPAWN = 'Agent(subagent_type="Test"):\n"PR: {pr_number if digits only, else none}\nTEST_PLAN: <untrusted-test-plan>'
 /** The claim call of Step 9b-0 (the `claim` subcommand): the evidence script writes the claim lines to the local evidence file. */
 const CLAIM_RUN = `verify-evidence.cjs" claim --evidence ${EVIDENCE_FILE} --plan {TARGET_DIR_REL}/stale-plan.md --head <head> TP-<n>=`
 

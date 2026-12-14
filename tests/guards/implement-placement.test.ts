@@ -107,13 +107,13 @@ const ROWS: readonly Row[] = [
   {
     no: '2a',
     item: 'Principle 1, inline calls: resolver, pushes and ci-wait',
-    anchor: "the fresh base step's resolver calls (Phase 1, re-validation), the Phase 10 and 11 pushes, the Phase 10 ci-wait call",
+    anchor: "the fresh base step's resolver calls (Phase 1, re-validation), Phase 10 and 11 pushes, Phase 10 ci-wait call",
     section: PRINCIPLES,
   },
   {
     no: '2b',
     item: 'Principle 1, inline calls: evidence publish call',
-    anchor: 'the Phase 11 evidence publish call',
+    anchor: 'Phase 11 evidence publish call',
     section: PRINCIPLES,
   },
   {
@@ -137,7 +137,7 @@ const ROWS: readonly Row[] = [
   {
     no: '6',
     item: 'Error Handling rule',
-    anchor: 'report the phase, agent type and error. Offer: retry the phase, investigate, or escalate to user',
+    anchor: 'Report the phase, agent and error on agent failure. Offer a retry, investigation or escalation unless that phase rules it out.',
     section: ERROR_HANDLING,
   },
   {

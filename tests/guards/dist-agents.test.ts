@@ -444,18 +444,21 @@ const DESIGN_PARTIAL_IMPORT = '@import "./_partials/_design.mds" as design'
 
 const GIT_SAFETY_IMPORT = '@import "./_partials/_safety.mds" as safety'
 
-/** The only agent hosts that import a partial, each with the one line it may carry. */
+const COMPLETION_IMPORT = '@import "./_partials/_completion.mds" as completion'
+const COMPLETION_HOSTS = [...CODE_VARIANT_HOSTS, 'evaluate', 'git', 'harden']
+
+/** The only partial imports an agent host may carry. */
 const VARIANT_IMPORTS: ReadonlyArray<readonly [readonly string[], string]> = [
   [CODE_VARIANT_HOSTS, CODE_PARTIAL_IMPORT],
   [DESIGN_VARIANT_HOSTS, DESIGN_PARTIAL_IMPORT],
   [['git'], GIT_SAFETY_IMPORT],
+  [COMPLETION_HOSTS, COMPLETION_IMPORT],
 ]
 
-/** The content the fence scans: a variant host loses its one permitted import line, no other line. */
+/** Strip each permitted import once. Leave duplicates and unlisted imports for the scan. */
 function scannedContent(name: string, content: string): string {
   const host = name.replace(/\.mds$/, '')
-  const family = VARIANT_IMPORTS.find(([hosts]) => hosts.includes(host))
-  return family === undefined ? content : content.replace(`${family[1]}\n`, '')
+  return VARIANT_IMPORTS.reduce((text, [hosts, line]) => hosts.includes(host) ? text.replace(`${line}\n`, '') : text, content)
 }
 
 const HOST_DIRECTIVE_PROBES = {
@@ -514,16 +517,16 @@ describe('AC-1.2 (Phase-2 scope fence): no extra directives or provider-template
     expect(
       violations,
       `Forbidden construct(s) found:\n  ${violations.join('\n  ')}\n` +
-      `An agent host may use only its permitted import, if any.\n` +
+      `An agent host may use only its permitted imports, if any.\n` +
       `Conditional arms and provider-templated file naming are out of scope in every phase;\n` +
       `the generated tree is tracker/{provider}/{op}.md, driven by a typed registry.`,
     ).toHaveLength(0)
   })
 
-  it('each Code variant host carries the one permitted import and no other directive (D-CODE-VARIANTS)', () => {
+  it('each Code variant host carries the two permitted imports and no other directive (D-CODE-VARIANTS)', () => {
     for (const name of CODE_VARIANT_HOSTS) {
       const raw = readFileSync(path.join(agentsDir(), `${name}.mds`), 'utf-8')
-      expect(raw.split('\n').filter(l => l.startsWith('@import')), `${name}.mds imports`).toEqual([CODE_PARTIAL_IMPORT])
+      expect(raw.split('\n').filter(l => l.startsWith('@import')), `${name}.mds imports`).toEqual([CODE_PARTIAL_IMPORT, COMPLETION_IMPORT])
       expect(collectForbiddenConstructs([{ name: `${name}.mds`, content: scannedContent(name, raw) }], FORBIDDEN_CONSTRUCTS)).toEqual([])
     }
   })
@@ -536,9 +539,9 @@ describe('AC-1.2 (Phase-2 scope fence): no extra directives or provider-template
     }
   })
 
-  it('Git carries the safety import exactly once and rejects a second import', () => {
+  it('Git carries both permitted imports exactly once and rejects duplicates', () => {
     const raw = readFileSync(path.join(agentsDir(), 'git.mds'), 'utf-8')
-    expect(raw.split('\n').filter(l => l.startsWith('@import'))).toEqual([GIT_SAFETY_IMPORT])
+    expect(raw.split('\n').filter(l => l.startsWith('@import'))).toEqual([GIT_SAFETY_IMPORT, COMPLETION_IMPORT])
     const content = scannedContent('git', `${raw}\n${GIT_SAFETY_IMPORT}\n`)
     expect(collectForbiddenConstructs([{ name: 'git.mds', content }], FORBIDDEN_CONSTRUCTS))
       .toEqual(["git.mds: contains '@import'"])

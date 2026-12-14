@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compiledBuilds, extractSection, isAgentBlock, loadFile, parseFences, sectionBetween } from '../helpers.js'
+import { compiledBuilds, extractSection, isAgentBlock, loadFile, parseFences, resolveAgentSource, sectionBetween } from '../helpers.js'
 
 const PHASE_7 = '### Phase 7: QA Testing'
 const PHASE_9 = '### Phase 9: Open PR'
@@ -60,7 +60,7 @@ function probe(text: string, before: string, after: string): string {
   return text.replace(before, after)
 }
 
-const testBody = loadFile('src/assets/agents/test.md')
+const testBody = resolveAgentSource('test').content
 const implement = compiledBuilds('commands', 'implement')
 const plan = compiledBuilds('commands', 'plan')
 const resolve = compiledBuilds('commands', 'resolve')
