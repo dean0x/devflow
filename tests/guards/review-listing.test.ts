@@ -11,6 +11,7 @@ const PREFIX = '{worktree}/.devflow/docs/reviews/';
 const OUTPUT = 'one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line';
 const BOUNDS = '`0 <= COUNT <= STAMPS <= 1000`';
 const LEGACY = 'Only if DIR is `none` and `STAMPS=0`';
+const OLD_SHELL_LISTING = '`ls -1d {worktree}/.devflow/docs/reviews/{branch-slug}/20* 2>/dev/null | sort -r`';
 
 function section(text: string, start: string, end: string): string {
   const from = text.indexOf(start);
@@ -117,6 +118,12 @@ describe('compiled review-listing callers', () => {
       }
       const earlyUse = change(body, caller.start, `${caller.start}\n${caller.use}\n`);
       expect(collectReviewListingDefects(caller, earlyUse)).toContain('check the result before use');
+    });
+
+    it(`${caller.step} reports the old shell listing of reviews`, () => {
+      const body = readBuild('', caller.file);
+      const seeded = change(body, caller.start, `${caller.start}\n${OLD_SHELL_LISTING}\n`);
+      expect(collectReviewListingDefects(caller, seeded)).toEqual(['shell listing of reviews']);
     });
   }
 
