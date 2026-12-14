@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.26.0] - 2026-12-14
+
 ### Changed
 
 - **External model routing** ([#846](https://github.com/dean0x/devflow/issues/846)). Sign in and turn on the proxy. In auto mode, Devflow adds missing provider blocks after a check confirms sign-in. New routes need a fresh sign-in result and a supported relay. A sign-in change leaves installed routes in place. Proxy status shows provision and authorization separately. After an upgrade, Devflow shows the manual restart command if the relay needs it. Devflow clears a failed restart notice after it verifies recovery. See [Devflow Proxy](docs/reference/proxy.md).
@@ -2710,7 +2714,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.25.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.26.0...HEAD
+[3.26.0]: https://github.com/dean0x/devflow/compare/v3.25.0...v3.26.0
 [3.25.0]: https://github.com/dean0x/devflow/compare/v3.24.0...v3.25.0
 [3.24.0]: https://github.com/dean0x/devflow/compare/v3.23.1...v3.24.0
 [3.23.1]: https://github.com/dean0x/devflow/compare/v3.23.0...v3.23.1
