@@ -447,9 +447,21 @@ describe('schema 4 catalog', () => {
     expect(result.value.rows.map(row => row.modelLine)).toEqual(['grok']);
   });
 
-  it('caps the row count and byte count before parsing rows', () => {
-    expect(parseModelsJson(JSON.stringify(modelPayload(Array(1025).fill(null)))).ok).toBe(false);
-    expect(parseModelsJson(`${VALID_PAYLOAD}${' '.repeat(262144)}`).ok).toBe(false);
+  it('rejects a catalog with 1,025 rows even if one row is valid', () => {
+    const rows = [...Array<null>(1_024).fill(null), modelRow('codex', 'sol')];
+    expect(parseModelsJson(JSON.stringify(modelPayload(rows))))
+      .toEqual({ ok: false, error: 'unexpected model catalog' });
+  });
+
+  it('accepts a catalog with 1,024 rows and drops the 1,023 invalid rows', () => {
+    const rows = [...Array<null>(1_023).fill(null), modelRow('codex', 'sol')];
+    expect(parseModelsJson(JSON.stringify(modelPayload(rows))))
+      .toMatchObject({ ok: true, value: { rows: [{ modelLine: 'sol' }], droppedRows: 1_023 } });
+  });
+
+  it('rejects a catalog over the byte limit', () => {
+    expect(parseModelsJson(`${VALID_PAYLOAD}${' '.repeat(262_144)}`))
+      .toEqual({ ok: false, error: 'catalog is too large' });
   });
 
   it('resolves a qualifier first, then a bare line, then a unique provider-local name', () => {
