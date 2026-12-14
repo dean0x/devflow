@@ -82,7 +82,11 @@ export async function skipsForUserOwnedType(
     warn(`Could not remove devflow's earlier ${agentType} agent — ${String(err)}`);
   }
   if (agentName === TRACK_AGENT_NAME) {
-    warn(`Skipped devflow's Track agent: ${scan.value} already defines Track. Commands still spawn Track by name, so your agent receives the tracker operations.`);
+    warn(
+      `Skipped devflow's Track agent: ${scan.value} already defines Track. ` +
+      `Commands still spawn Track by name, so your agent receives the tracker operations. ` +
+      `Your Track agent then handles issue text and the text it posts. Devflow does not check that agent.`,
+    );
     return true;
   }
   warn(

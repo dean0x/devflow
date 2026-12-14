@@ -359,6 +359,23 @@ describe('the installed agents wear the stamp, whichever path wrote them', () =>
       }
     });
 
+    it('leaves the Track and Setup stamps alone on a partial run that installs no Track', async () => {
+      const servers = ['corp'];
+      await install(['devflow-implement'], { trackerServers: servers });
+      await convergeTrackerArtifacts({ claudeDir, warn: msg => { warnings.push(msg); }, servers });
+      await fs.writeFile(installed('git'), stamped(resolveAgentSource('git').content, ['mcp__old']));
+      const track = await read('track');
+      const setup = await read('setup');
+      expect(toolsOf(track)).toEqual([...TRACK_CORE, 'mcp__corp']);
+      expect(toolsOf(setup)).toEqual([...TRACKER_CORE, 'mcp__corp']);
+
+      await install(['devflow-code-review'], { partial: true });
+
+      expect(await read('track')).toBe(track);
+      expect(await read('setup')).toBe(setup);
+      expect(toolsOf(await read('git'))).toEqual(GIT_CORE);
+    });
+
     it('does not stamp any agent but Track and Setup', async () => {
       await install(['devflow-implement']);
       for (const name of ['git', 'code', 'validate', 'knowledge', 'test']) {
