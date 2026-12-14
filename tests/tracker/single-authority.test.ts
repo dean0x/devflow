@@ -1126,7 +1126,8 @@ export const NEUTRAL_STEPS: readonly NeutralStep[] = [
   { define: 'fetch_issue_neutralise', op: 'fetch-issue', conditions: [] },
   { define: 'batch_extract_steps', op: 'fetch-issues-batch', conditions: [] },
   { define: 'release_evidence_tag_step', op: 'gather-release-evidence', conditions: ['If no tags exist, use the initial commit'] },
-  { define: 'release_evidence_range_steps', op: 'gather-release-evidence', conditions: ['bounded at 200 candidates'] },
+  { define: 'release_commit_list_step', op: 'gather-release-evidence', conditions: ['take the first ≤100 entries'] },
+  { define: 'release_evidence_candidates_step', op: 'gather-release-evidence', conditions: ['bounded at 200 candidates'] },
   {
     define: 'release_evidence_gate_step',
     op: 'gather-release-evidence',
@@ -1221,7 +1222,7 @@ describe('D-NEUTRAL-STEP-MOVE: moved step text is authored once and identical in
   });
 
   it('known-bad probe: a copy edited in place, in one provider, is reported by the same collector', () => {
-    const step = NEUTRAL_STEPS.find(s => s.define === 'release_evidence_range_steps')!;
+    const step = NEUTRAL_STEPS.find(s => s.define === 'release_evidence_candidates_step')!;
     const refs = referencesFor(step.op);
     const jira = refs.get('jira')!;
     const body = bodyOf(step)!;
@@ -1231,11 +1232,13 @@ describe('D-NEUTRAL-STEP-MOVE: moved step text is authored once and identical in
     expect(collectDivergentCopies(step, body, edited)).toEqual([`jira/${step.op}: lacks the ${step.define} text`]);
   });
 
-  it('the text that moved is no longer in the always-loaded agent', () => {
-    const agent = requireFile('agent', path.join(REFS_DIR, '..', '..', '..', 'agents', 'git.md'));
-    for (const step of NEUTRAL_STEPS) {
-      const firstLine = bodyOf(step)!.split('\n')[0];
-      expect(agent.includes(firstLine), `${step.define} is still spelled in git.md`).toBe(false);
+  it('neither agent repeats the shared step text', () => {
+    for (const name of ['git', 'track']) {
+      const agent = requireFile('agent', path.join(REFS_DIR, '..', '..', '..', 'agents', `${name}.md`));
+      for (const step of NEUTRAL_STEPS) {
+        const firstLine = bodyOf(step)!.split('\n')[0];
+        expect(agent.includes(firstLine), `${step.define} is spelled in ${name}.md`).toBe(false);
+      }
     }
   });
 

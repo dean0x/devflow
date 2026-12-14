@@ -673,7 +673,11 @@ describe('code-host release notes', () => {
 
   it('passes the section and grammar to release creation, and the raw list only to tracker operations', () => {
     const release = readFileSync(path.join(ROOT, 'dist/commands/release.md'), 'utf8')
-    const step = (op: string) => release.split('\n').find(line => line.includes(`with \`${op}\` operation`))
+    const step = (op: string) => release.split('\n').find(line => line.includes(
+      op === 'create-release'
+        ? 'Agent(subagent_type="Git")` with `create-release` operation'
+        : `Agent(subagent_type="Track")\` with \`OPERATION: ${op}\``,
+    ))
     for (const op of ['gather-release-evidence', 'create-release']) {
       expect(step(op), op).toContain('`SHIPPED_SECTION`')
       expect(step(op), op).toContain('`SHIPPED_GRAMMAR`')

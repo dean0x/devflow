@@ -71,6 +71,7 @@ import {
 // ---------------------------------------------------------------------------
 
 const GIT_AGENT = resolveAgentSource('git');
+const AGENT_LEGACY_EMITTERS = [GIT_AGENT, resolveAgentSource('track')];
 const GIT_MD = GIT_AGENT.content;
 
 /**
@@ -974,7 +975,7 @@ const GITHUB_ONLY_REASONS: readonly string[] = [
 ];
 
 /**
- * DEGRADED reasons the always-loaded agent emits for its pre-Phase-3 GitHub
+ * DEGRADED reasons the two agents emit through their shared D4 text for pre-Phase-3 GitHub
  * operations, which §14.2's table does not range over.
  *
  * WHY THIS LIST EXISTS AT ALL. The reverse arm below used to drop `git.md` from
@@ -1002,7 +1003,7 @@ const GITHUB_ONLY_REASONS: readonly string[] = [
  * ACTION FOR THE PHASE: these rows belong in §14.2 or in a github-scoped table of
  * their own. Either is an appendix decision, not this subtask's.
  */
-const GIT_AGENT_LEGACY_REASONS: readonly string[] = [
+const AGENT_LEGACY_REASONS: readonly string[] = [
   'rate limited',
 ];
 
@@ -1014,7 +1015,7 @@ const GIT_AGENT_LEGACY_REASONS: readonly string[] = [
  * `git.md` and into `references/pr/{op}.md`. The literals are byte-identical and
  * owe §14.2 exactly what they owed before; what changed is the file that emits
  * them, and the scope is the whole point of both registries. Folding these two
- * rows back into `GIT_AGENT_LEGACY_REASONS` would exempt the wording ANYWHERE the
+ * rows back into `AGENT_LEGACY_REASONS` would exempt the wording ANYWHERE the
  * agent file appears, and vice versa — the shipped property is narrower: each
  * legacy literal is excused in the one tree that emits it and reported everywhere
  * else (the classification is per literal, per site).
@@ -1070,6 +1071,7 @@ const SCOPED_REASONS = [
   ['shipped-issues', (file: string) => SHIPPED_ISSUES_REFERENCE_PATH.test(file), SHIPPED_ISSUES_LEGACY_REASONS, TRACKER_PROVIDERS.map(provider => provider.id)],
   ['host-composed', (file: string) => isPrHostEntryPath(file, 'ensure-pr-ready'), HOST_COMPOSED_REASONS, ['pr']],
   ['shipped-paste', (file: string) => isPrHostEntryPath(file, 'create-release'), SHIPPED_PASTE_REASONS, ['pr']],
+  ['commit-list', (file: string) => isPrHostEntryPath(file, 'gather-commit-list'), ['commit list unavailable'], ['pr']],
 ] as const;
 
 /**
@@ -1202,7 +1204,7 @@ const REASON_PLACEHOLDERS: readonly string[] = ['{reason}'];
  * the rule and its exceptions are one authority instead of a rule in an
  * `it` and an exception buried in a corpus `.filter`.
  *
- * `GIT_AGENT_LEGACY_REASONS` is scoped to the agent file itself rather than
+ * `AGENT_LEGACY_REASONS` is scoped to the two agent files rather than
  * applied corpus-wide: those literals are github-op wording that predates §14.2,
  * and a generated provider reference reaching for one of them is a new reason in
  * an old spelling — which is exactly what the arm exists to report.
@@ -1228,7 +1230,7 @@ export function collectUnregisteredReasons(corpus: readonly CorpusEntry[]): stri
       if (REASON_PLACEHOLDERS.includes(reason)) continue;
       if (CANONICAL_REASONS.some(canonical => reasonSpellings(canonical).includes(reason))) continue;
       if (GITHUB_ONLY_REASONS.includes(reason)) continue;
-      if (entry.path === GIT_AGENT.path && GIT_AGENT_LEGACY_REASONS.includes(reason)) continue;
+      if (AGENT_LEGACY_EMITTERS.some(agent => agent.path === entry.path) && AGENT_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_LEGACY_REASONS.includes(reason)) continue;
       if (isPrHostEntryPath(entry.path) && PR_HOST_REASONS.includes(reason)) continue;
       if (SCOPED_REASONS.some(([, matches, reasons]) => matches(entry.path) && reasons.includes(reason))) continue;
@@ -1444,16 +1446,20 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
     // permanently-open hole that reads as documentation, and an exemption that
     // applied corpus-wide would let a generated reference adopt a legacy spelling
     // silently — so both properties are asserted, not assumed.
-    const gitOnly = gitAgentSinkCorpus().filter(e => e.path === GIT_AGENT.path);
-    const emitted = new Set(gitOnly.flatMap(e => collectDegradedReasons(e.content)));
-    const unemitted = GIT_AGENT_LEGACY_REASONS.filter(reason => !emitted.has(reason));
+    const corpus = gitAgentSinkCorpus();
+    const unemitted = AGENT_LEGACY_EMITTERS.flatMap(agent => {
+      const entry = corpus.find(e => e.path === agent.path);
+      expect(entry, `${agent.path} is in the corpus`).toBeDefined();
+      const emitted = new Set(collectDegradedReasons(entry!.content));
+      return AGENT_LEGACY_REASONS.filter(reason => !emitted.has(reason)).map(reason => `${agent.path}: ${reason}`);
+    });
     expect(
       unemitted,
       `legacy exemption(s) the agent no longer emits. Delete the entry — an exemption for a reason ` +
       `nothing writes is a hole held open for nothing:\n  ${unemitted.join('\n  ')}`,
     ).toEqual([]);
     expect(
-      GIT_AGENT_LEGACY_REASONS.length,
+      AGENT_LEGACY_REASONS.length,
       'the legacy list is empty — then the exemption branch below is dead and the probe proves ' +
       'nothing',
     ).toBeGreaterThan(0);
@@ -1461,13 +1467,13 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
     // Scope probe: the same literal, in a generated reference, IS reported.
     const seeded: CorpusEntry = {
       path: 'dist/skills/git/references/tracker/jira/comment.md',
-      content: `On failure emit \`TRACEABILITY: DEGRADED (${GIT_AGENT_LEGACY_REASONS[0]})\`.`,
+      content: `On failure emit \`TRACEABILITY: DEGRADED (${AGENT_LEGACY_REASONS[0]})\`.`,
     };
     expect(
       collectUnregisteredReasons([seeded]),
-      'the legacy exemption is scoped to the agent file; a provider reference reaching for the ' +
+      'the legacy exemption is scoped to the two agent files; a provider reference that uses the ' +
       'same wording is a new reason in an old spelling',
-    ).toEqual([`${seeded.path}: "${GIT_AGENT_LEGACY_REASONS[0]}"`]);
+    ).toEqual([`${seeded.path}: "${AGENT_LEGACY_REASONS[0]}"`]);
   });
 
   it('every PR-host exemption is really emitted, and is really scoped to the pr/ tree', () => {
@@ -1512,7 +1518,7 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
     // Named by value, and required to be agent-only: a literal on both lists would
     // be excused in pr/ by the PR-host exemption and prove nothing about this one.
     const AGENT_ONLY_REASON = 'rate limited';
-    expect(GIT_AGENT_LEGACY_REASONS).toContain(AGENT_ONLY_REASON);
+    expect(AGENT_LEGACY_REASONS).toContain(AGENT_ONLY_REASON);
     expect(PR_HOST_LEGACY_REASONS).not.toContain(AGENT_ONLY_REASON);
     const crossed: CorpusEntry = {
       path: `dist/skills/git/references/${prHostRel('check-ci-status')}`,
