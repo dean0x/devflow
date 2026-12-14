@@ -430,6 +430,9 @@ export const TRACKER_OPS = [
   'ensure-traceable-issue',
 ] as const;
 
+/** The Track agent routes the same operations every tracker provider emits. */
+export const TRACK_OPERATIONS = TRACKER_OPS;
+
 /**
  * The GitHub provider's operation set — the SAME list, under the name that reads
  * correctly at a GitHub-scoped call site.
@@ -503,13 +506,13 @@ export const PR_HOST_OPS = [
 export const PR_HOST_DESTINATION_ROOT = 'pr';
 
 /** Code-host operations with separate load budgets. */
-export const CODE_HOST_OPS = ['ensure-pr-ready', 'create-release'] as const;
+export const CODE_HOST_OPS = ['ensure-pr-ready', 'create-release', 'gather-commit-list'] as const;
 
 /** All operations emitted in the provider-independent pr/ tree. */
 export const PR_REFERENCE_OPS = [...PR_HOST_OPS, ...CODE_HOST_OPS] as const;
 
 /**
- * The seven Git operations that post to GitHub or to a tracker: the one roster of
+ * The seven Git and Track operations that post to GitHub or to a tracker: the one roster of
  * them. Posting steps are a compile-time variant keyed on the machine compliance
  * switch alone, and this list says which reference files that variant drops.
  *
@@ -634,10 +637,9 @@ export const COMPLIANCE_OFF_OMITTED_DOCS =
 
 /**
  * The Git operations whose one operation reference is a cross-cutting document
- * rather than a per-op file in `pr/` or `tracker/{provider}/` (D-OP-ONE-REF).
+ * rather than a per-op file in `pr/` (D-OP-ONE-REF).
  *
  * These operations start from a named document at the references root.
- * setup-task delegates its tracker work to prepare-task-issue in the same spawn.
  */
 export const DOC_BACKED_OPS = ['learn-conventions', 'setup-task'] as const satisfies readonly (typeof GIT_CROSS_CUTTING_DOCS)[number][];
 
@@ -646,16 +648,16 @@ export const DOC_BACKED_OPS = ['learn-conventions', 'setup-task'] as const satis
  * reference — never retyped. Each one loads exactly one operation reference
  * ({@link operationReferenceRel}).
  */
-export const GIT_OPERATIONS = [...PR_REFERENCE_OPS, ...TRACKER_OPS, ...DOC_BACKED_OPS] as const;
+export const GIT_OPERATIONS = [...PR_REFERENCE_OPS, ...DOC_BACKED_OPS] as const;
 
 /**
  * The skill-relative path (under `references/`) of the one reference an operation
- * loads, or `null` for a name that is not a Git operation.
+ * loads, or `null` for an unknown operation.
  *
  * D-OP-ONE-REF. A PR-host or code-host op is `pr/{op}.md`, the same file under every
  * provider; a tracker operation is `tracker/{provider}/{op}.md` for the resolved
- * provider; a doc-backed operation is its named document. The Git agent's
- * `## Loading the mechanics` table states these paths in prose, and
+ * provider; a doc-backed operation is its named document. The Git and Track agents
+ * state these paths in their loading rules, and
  * `tests/tracker/reference-reachability.test.ts` holds the table to this function.
  *
  * Total and pure: an unknown operation is `null`, never a throw.
@@ -1074,7 +1076,7 @@ export function generatedReferenceManifest(): readonly string[] {
  * the cross-cutting documents and `tracker/_mcp.md`, whatever the machine selected.
  * The provider is no longer a property of the install. A repository selects its
  * own tracker in its committed `.devflow/project.json`, so one machine meets more
- * than one provider and a Git spawn must find the mechanics of whichever one the
+ * than one provider and a Track spawn must find the mechanics of whichever one the
  * repository resolves — an install scoped to the machine's selection would leave
  * every such repository degraded until someone re-ran init for a provider that is
  * not theirs. The trees are INERT until a spawn resolves a provider and names

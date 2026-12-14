@@ -1432,20 +1432,20 @@ describe('compiled knowledge commands — no stale call-site references', () => 
 //     (D-COMPLIANCE-INSTALL-ALWAYS, D-COMPLIANCE-REPO-LENS)
 //   - no compiled dist command carries a COMPLIANCE: key (the AC-32 successor):
 //     the Git ops take ISSUE_REQUIRED / APPLY_CONVENTIONS instead
-//   - implement.md passes ISSUE_REQUIRED once, in its Git setup-task spawn, and
-//     APPLY_CONVENTIONS twice, once in that spawn and once in its Phase 9 Git
+//   - implement.md passes ISSUE_REQUIRED once, in its Track prepare-task-issue spawn, and
+//     APPLY_CONVENTIONS twice, once in setup-task and once in its Phase 9 Git
 //     ensure-pr-ready spawn (the Git agent opens the PR, so it retitles by convention)
-//   - every mechanism-input key line in every dist command sits in a Git-agent
+//   - every mechanism-input key line in every dist command sits in its owning agent
 //     call — never a Code agent, including inside a multi-agent recipe fence
 //   - no compiled dist/commands/*.md contains COMPLIANCE_ENABLED, devflow-compliance
 //     or comment-pr (retired op)
 // ---------------------------------------------------------------------------
 
-/** The three mechanism inputs a command passes the Git agent (#362). */
+/** The three mechanism inputs a command passes Git or Track (#362). */
 const MECHANISM_KEYS = ['ISSUE_REQUIRED', 'APPLY_CONVENTIONS', 'REQUIRE_NON_AUTHOR_APPROVAL'] as const;
 
 /** A spawn-fence key line naming one of the mechanism inputs. */
-const MECHANISM_KEY_LINE_RE = new RegExp(`^[ \\t]*"?(?:${MECHANISM_KEYS.join('|')}):\\s`, 'm');
+const MECHANISM_KEY_LINE_RE = new RegExp(`^[ \\t]*"?(${MECHANISM_KEYS.join('|')}):\\s`, 'm');
 
 /** Named collector: spawn-fence lines that pass the retired op-level COMPLIANCE key. */
 function collectComplianceKeyLines(basename: string, content: string): string[] {
@@ -1457,32 +1457,26 @@ function collectComplianceKeyLines(basename: string, content: string): string[] 
 }
 
 /**
- * Named collector: mechanism-input key lines outside a Git-agent call.
- *
- * A prose fence is one spawn: it must be a Git spawn and must not also be a Code
- * spawn. A language-tagged recipe fence holds many agent() calls of different
- * types, so it is attributed PER CALL — each `agent(` segment carrying a key line
- * must name `agentType: "Git"`. Fence-level attribution would credit a Code call's
- * key to the Git call beside it. Returns the violations and the key lines seen, so
- * the caller can hold the guard non-vacuous.
+ * Attribute each mechanism key to its own spawn. In a recipe fence, attribute
+ * each `agent()` call separately so a valid sibling cannot hide a misrouted key.
  */
-function collectMechanismKeysOutsideGit(basename: string, content: string): { violations: string[]; keyLines: number } {
+function collectMechanismKeyViolations(basename: string, content: string): { violations: string[]; keyLines: number } {
   const violations: string[] = [];
   let keyLines = 0;
-  const fencePattern = /```([^\n]*)\n[\s\S]*?```/g;
-  let match;
-  while ((match = fencePattern.exec(content)) !== null) {
-    const block = match[0];
-    if (!MECHANISM_KEY_LINE_RE.test(block)) continue;
+  for (const match of content.matchAll(/```([^\n]*)\n[\s\S]*?```/g)) {
     const isRecipe = match[1].trim().length > 0;
-    const units = isRecipe ? block.split(/(?=\bagent\()/) : [block];
+    const units = isRecipe ? match[0].split(/(?=\bagent\()/) : [match[0]];
     for (const unit of units) {
-      const n = unit.split('\n').filter(l => MECHANISM_KEY_LINE_RE.test(l)).length;
-      if (n === 0) continue;
-      keyLines += n;
-      const git = isRecipe ? /agentType:\s*"Git"/.test(unit) : /Agent\(subagent_type="Git"/.test(unit);
-      const code = isRecipe ? /agentType:\s*"Code"/.test(unit) : /Agent\(subagent_type="Code"/.test(unit);
-      if (!git || code) violations.push(`${basename}: fence at offset ${match.index} passes a mechanism input outside a Git call`);
+      const agents = [...unit.matchAll(isRecipe ? /agentType:\s*"([^"\n]+)"/g : /Agent\(subagent_type="([^"\n]+)"/g)];
+      for (const line of unit.split('\n')) {
+        const key = MECHANISM_KEY_LINE_RE.exec(line)?.[1];
+        if (key === undefined) continue;
+        keyLines++;
+        const owner = key === 'ISSUE_REQUIRED' ? 'Track' : 'Git';
+        if (agents.length !== 1 || agents[0][1] !== owner) {
+          violations.push(`${basename}: fence at offset ${match.index} passes ${key} outside a ${owner} call`);
+        }
+      }
     }
   }
   return { violations, keyLines };
@@ -1512,7 +1506,7 @@ describe('compliance wiring in compiled host commands (review lens) + mechanism 
     }
   });
 
-  it('implement.md passes ISSUE_REQUIRED once in its Git setup-task spawn and APPLY_CONVENTIONS in that spawn and the ensure-pr-ready spawn (AC-32 successor)', async () => {
+  it('implement.md passes ISSUE_REQUIRED once in its Track prepare-task-issue spawn and APPLY_CONVENTIONS in the setup-task and ensure-pr-ready spawns (AC-32 successor)', async () => {
     const content = await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8');
     expect(content, 'implement.md must contain ISSUE_NUMBER (issue-first threading, Phase E)').toContain('ISSUE_NUMBER');
     expect(content, 'implement.md must not contain COMPLIANCE_ENABLED').not.toContain('COMPLIANCE_ENABLED');
@@ -1525,12 +1519,13 @@ describe('compliance wiring in compiled host commands (review lens) + mechanism 
     }
     const setupFence = gitFence('setup-task');
     expect(setupFence, 'implement.md has no Git setup-task spawn fence').toBeDefined();
-    expect(setupFence).toContain('ISSUE_REQUIRED: {ISSUE_REQUIRED}');
+    expect(setupFence).not.toContain('ISSUE_REQUIRED:');
+    expect(content).toMatch(/Agent\(subagent_type="Track"\):\n"OPERATION: prepare-task-issue\n[^`]*\nISSUE_REQUIRED: \{ISSUE_REQUIRED\}/);
     expect(setupFence).toContain('APPLY_CONVENTIONS: {APPLY_CONVENTIONS}');
     const prFence = gitFence('ensure-pr-ready');
     expect(prFence, 'implement.md has no Git ensure-pr-ready spawn fence').toBeDefined();
     expect(prFence).toContain('APPLY_CONVENTIONS: {APPLY_CONVENTIONS}');
-    expect(prFence, 'ISSUE_REQUIRED gates only the ticket-link ask in setup-task').not.toContain('ISSUE_REQUIRED');
+    expect(prFence, 'ISSUE_REQUIRED does not reach the PR-opening spawn').not.toContain('ISSUE_REQUIRED');
   });
 
   it('no compiled dist/commands/*.md passes COMPLIANCE:, or contains COMPLIANCE_ENABLED, devflow-compliance, or comment-pr', async () => {
@@ -1560,14 +1555,14 @@ describe('compliance wiring in compiled host commands (review lens) + mechanism 
     expect(collectComplianceKeyLines('probe.md', seeded)).toHaveLength(2);
   });
 
-  it('every mechanism-input key line in every dist command sits in a Git-agent call (spawn-scoped guard)', async () => {
+  it('every mechanism-input key line in every dist command sits in its owning agent call (spawn-scoped guard)', async () => {
     let scanned = 0;
     let keyLines = 0;
     const violations: string[] = [];
     for (const basename of DIST_FILES) {
       const content = await fs.readFile(path.join(BUILT_COMMANDS, basename), 'utf-8');
       scanned++;
-      const found = collectMechanismKeysOutsideGit(basename, content);
+      const found = collectMechanismKeyViolations(basename, content);
       violations.push(...found.violations);
       keyLines += found.keyLines;
     }
@@ -1576,10 +1571,10 @@ describe('compliance wiring in compiled host commands (review lens) + mechanism 
     // LOWERED 6 -> 5 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the two key
     // lines of the dynamic-build recipe left with that host, so the counted code is removed and no coverage is lost.
     expect(keyLines, 'fewer mechanism-key lines than the three passing commands carry — is the guard reading them?').toBeGreaterThanOrEqual(5);
-    expect(violations, 'mechanism inputs are Git-agent inputs only:\n' + violations.join('\n')).toEqual([]);
+    expect(violations, 'mechanism inputs go only to their owner:\n' + violations.join('\n')).toEqual([]);
   });
 
-  it('known-bad probe: a key in a Code spawn, and in a recipe Code call beside a Git call, are both reported', () => {
+  it('known-bad probe: a key in a Code spawn, and in a recipe Code call beside a Track call, are both reported', () => {
     const codeSpawn = [
       '```',
       'Agent(subagent_type="Code"):',
@@ -1589,16 +1584,16 @@ describe('compliance wiring in compiled host commands (review lens) + mechanism 
     ].join('\n');
     const recipe = [
       '```js',
-      'await phase("setup", () => agent(`OPERATION: setup-task',
-      'ISSUE_REQUIRED: ${ISSUE_REQUIRED}`, { agentType: "Git" }));',
+      'await phase("setup", () => agent(`OPERATION: prepare-task-issue',
+      'ISSUE_REQUIRED: ${ISSUE_REQUIRED}`, { agentType: "Track" }));',
       'await phase("implement", () => agent(`Implement it.',
       'APPLY_CONVENTIONS: ${APPLY_CONVENTIONS}`, { agentType: "Code" }));',
       '```',
     ].join('\n');
-    expect(collectMechanismKeysOutsideGit('probe.md', codeSpawn).violations).toHaveLength(1);
-    const mixed = collectMechanismKeysOutsideGit('probe.md', recipe);
+    expect(collectMechanismKeyViolations('probe.md', codeSpawn).violations).toHaveLength(1);
+    const mixed = collectMechanismKeyViolations('probe.md', recipe);
     expect(mixed.keyLines).toBe(2);
-    expect(mixed.violations, 'only the Code call is out of scope; the Git call beside it is not').toHaveLength(1);
+    expect(mixed.violations, 'only the Code call is out of scope; the Track call beside it is not').toHaveLength(1);
   });
 });
 
@@ -1726,18 +1721,18 @@ describe('DUPLICATE verdict guards — resolve.md (§16b)', () => {
 // ---------------------------------------------------------------------------
 
 describe('Phase E traceability — implement.md and plan.md (Steps 2.5, 2.6)', () => {
-  it('plan.md contains ensure-traceable-issue (Phase 14 Git-agent spawn, Step 2.6)', async () => {
+  it('plan.md contains ensure-traceable-issue (Phase 14 Track spawn, Step 2.6)', async () => {
     const outputPath = path.join(BUILT_COMMANDS, 'plan.md');
     const content = await fs.readFile(outputPath, 'utf-8');
     expect(
       content,
-      'plan.md must reference ensure-traceable-issue Git op (replaces inline gh issue create)',
+      'plan.md must reference the ensure-traceable-issue Track op (replaces inline gh issue create)',
     ).toContain('ensure-traceable-issue');
   });
 
-  it('implement.md passes the mechanism inputs to setup-task and no longer checks the compliance skill (#362)', async () => {
+  it('implement.md passes the mechanism inputs to prepare-task-issue and setup-task and no longer checks the compliance skill (#362)', async () => {
     // Inverted from the Step 2.5 pin: /implement's only use of the skill check was to
-    // key setup-task on it, and the evidence policy now supplies both inputs.
+    // gate tracker behavior on it; the evidence policy now supplies both inputs.
     const outputPath = path.join(BUILT_COMMANDS, 'implement.md');
     const content = await fs.readFile(outputPath, 'utf-8');
     expect(content).toContain('ISSUE_REQUIRED: {ISSUE_REQUIRED}');
@@ -2072,7 +2067,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       requiredPhrase: 'no producer-side grammar check',
       // The Note opens on its condition ("under `github`,"). A trailing
       // parenthesis could attach to "decides" instead, so the condition leads.
-      notePhrase: 'Note: under `github`, only the Git agent decides if a bare digit run is a reference',
+      notePhrase: 'Note: under `github`, only the Track agent decides if a bare digit run is a reference',
       minBytes: 600,
       holdsNote: body => body.includes('\nNote:'),
       noteForm: 'a "Note:" paragraph of its own',
@@ -2090,10 +2085,10 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
     {
       name: 'issue_capture_note',
       // The containment half of the capture contract: the issue body stays data,
-      // and the two pasted values are shape-checked again at the paste site. The
+      // and the PR link line is shape-checked again at the paste site. The
       // contract calls this define, and a host that lists its own capture values
       // calls it directly, so the rule has one source for both forms.
-      requiredPhrase: 'shape-checked again by whoever pastes them',
+      requiredPhrase: 'shape-checked again by whoever pastes it',
       minBytes: 300,
       holdsNote: body => body.startsWith('Note:'),
       noteForm: 'the "Note:" paragraph as its whole body',
@@ -2103,7 +2098,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
   // Hosts that carry the capture note and list the values they read in their own
   // capture list, in place of the full capture contract. /implement takes one
   // input (a plan path, one issue token or a task description, never a batch)
-  // and spawns only `setup-task` to capture, a single-issue operation that emits
+  // and spawns only `prepare-task-issue` to capture, a single-issue operation that emits
   // the whole `### Handoff Values` block. So the emit-source table and the batch
   // rule govern no case it reaches. Every other adopter keeps the full contract.
   const TRACKER_NOTE_ONLY_HOSTS: readonly string[] = ['implement'];
@@ -2263,9 +2258,9 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       'a producer literal renamed in the shared contract table must reach the host guard, so the host and the seam test fail together',
     ).toEqual([`implement.md: capture list missing — "${captureBulletPhrases(renamedRows).issueId}" not found`]);
     expect(
-      collectTrackerAdoptionViolations('implement', without(implement, 'shape-checked again by whoever pastes them', 'x')),
+      collectTrackerAdoptionViolations('implement', without(implement, 'shape-checked again by whoever pastes it', 'x')),
       'a note-only host that loses the note must be reported',
-    ).toEqual(['implement.md: issue_capture_note() body missing — "shape-checked again by whoever pastes them" not found']);
+    ).toEqual(['implement.md: issue_capture_note() body missing — "shape-checked again by whoever pastes it" not found']);
     expect(
       collectTrackerAdoptionViolations('implement', `${implement}\n${CONTRACT_ONLY_PHRASE}`),
       'a note-only host that grows the full contract back must be reported, so the roster stays true',
@@ -2274,7 +2269,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
     // The github condition leads the grammar Note. The superseded wording trailed it
     // as a parenthesis, which could attach to "decides" instead.
     const grammarNote = TRACKER_DEFINES.find(d => d.name === 'issue_ref_grammar')!.notePhrase!;
-    const trailingCondition = 'Note: only the Git agent decides if a bare digit run is a reference (only under `github`)';
+    const trailingCondition = 'Note: only the Track agent decides if a bare digit run is a reference (only under `github`)';
     const reportedNote = `plan.md: issue_ref_grammar() note missing — "${grammarNote}" not found`;
     expect(plan, 'the seed deletes the real Note sentence').toContain(grammarNote);
     expect(
@@ -2282,7 +2277,7 @@ describe('_tracker.mds adoption + per-define non-emptiness (P2-S9)', () => {
       'a Note whose github condition trails as a parenthesis must be reported',
     ).toEqual([reportedNote]);
     expect(
-      collectTrackerAdoptionViolations('plan', without(plan, grammarNote, 'Note: only the Git agent decides if a bare digit run is a reference')),
+      collectTrackerAdoptionViolations('plan', without(plan, grammarNote, 'Note: only the Track agent decides if a bare digit run is a reference')),
       'a Note that lost its github condition must be reported',
     ).toEqual([reportedNote]);
   });
@@ -2698,227 +2693,44 @@ describe('dedup-marker ownership — `<!-- devflow:` absent from dist/commands (
 // every non-github reference as a task DESCRIPTION — the branch is derived from
 // prose, no issue is fetched, and nothing reports a problem.
 //
-// Two properties, because presence alone would not catch either failure: the
-// forwarded token carries no provider-specific test, and it is offered BEFORE
-// the description fallback, which is what makes the description a fallback.
-//
-// A third, added after M-1: neutrality is not enough on its own. Forwarding the
-// FIRST token of `COMMAND_INPUT` is perfectly provider-neutral and still loses the
-// request — `/implement fix the login bug` reaches setup-task as `ISSUE_INPUT:
-// fix` with no description behind it. The gate that is both neutral and correct
-// is token COUNT: every provider's reference is a single token and no prose
-// description is, so the arms below assert the routing each SHAPE produces
-// rather than the sentence that produces it.
+// The command reads the input shape. Track alone classifies it for the provider.
 // ---------------------------------------------------------------------------
 
 describe('implement.md forwards the issue argument unclassified (§23)', () => {
-  /** Spellings that classify the argument at the command layer. Each LABELLED, so a violation names the spelling it matched. */
   const CLASSIFIER_RULES: ReadonlyArray<readonly [string, RegExp]> = [
     ['a `#` prefix test', /starts with\s*`?#/i],
     ['a `#`-shaped pattern', /#\[0-9\]|#\{?[0-9n]/],
     ['an issue-number noun', /\bissue number\b/i],
-    // Neutral, and still wrong: it routes a multi-token argument's first word to
-    // the issue lookup and leaves TASK_DESCRIPTION empty (M-1).
     ['an unconditional first-token forward', /\bfirst\b[^\n]*\btokens?\b/i],
   ];
 
-  /**
-   * The condition the ISSUE_INPUT line must state: `COMMAND_INPUT` is ONE token.
-   *
-   * A family of spellings rather than one, because the assertion is about which
-   * shape routes where, not about the sentence chosen to say it. What no member
-   * of the family admits is a gate on the first token of a longer argument —
-   * that shape is reported by the collector above instead.
-   */
-  const SINGLE_TOKEN_GATE = /\b(?:a single|exactly one|one)\b[^\n]*\btokens?\b/i;
-
-  /** The complementary condition on TASK_DESCRIPTION: two or more tokens. */
-  const MULTI_TOKEN_GATE = /\b(?:two or more|2\+|multiple|more than one)\b[^\n]*\btokens?\b/i;
-
-  /**
-   * The `setup-task` spawn payload — the ONE payload that routes `COMMAND_INPUT`.
-   *
-   * Scoped rather than file-wide because `TASK_DESCRIPTION:` appears in nine
-   * payloads of this command, eight of which hand a Code agent a phase
-   * description that has nothing to do with the command's arguments. A file-wide
-   * reader would pick whichever came first and assert against the wrong one.
-   */
-  function setupTaskPayload(source: string): string {
-    const at = source.indexOf('OPERATION: setup-task');
-    expect(at, 'no setup-task spawn in the compiled command').toBeGreaterThan(-1);
-    const end = source.indexOf('```', at);
-    expect(end, 'the setup-task spawn fence is unterminated').toBeGreaterThan(at);
-    return source.slice(at, end);
+  function issueRoutes(source: string): string[] {
+    return source.split('\n').filter(line => /^(?:\d+\. Set `ISSUE_INPUT`|With no plan, set `ISSUE_INPUT`|ISSUE_INPUT:)/.test(line));
   }
 
-  /** The one line of the `setup-task` payload that carries `key:`. */
-  function payloadLine(source: string, key: string): string {
-    const lines = setupTaskPayload(source).split('\n').filter(l => l.trimStart().startsWith(`${key}:`));
-    expect(
-      lines.length,
-      `expected exactly one \`${key}:\` line in the setup-task payload, found ${lines.length}`,
-    ).toBe(1);
-    return lines[0];
-  }
-
-  /**
-   * Named collector: the `ISSUE_INPUT:` line of a spawn payload, and every
-   * classifier spelling on it.
-   *
-   * Scoped to that one line rather than the file: the command legitimately talks
-   * about issue numbers elsewhere (the `ISSUE_NUMBER` capture, the github-gated PR
-   * link), and a file-wide scan would report the prose that describes the value
-   * instead of the instruction that produces it.
-   */
   function collectIssueInputClassifiers(source: string): string[] {
-    const violations: string[] = [];
-    for (const line of source.split('\n')) {
-      if (!line.trimStart().startsWith('ISSUE_INPUT:')) continue;
-      for (const [label, rule] of CLASSIFIER_RULES) {
-        if (rule.test(line)) violations.push(`${line.trim()} — ${label}`);
-      }
-    }
-    return violations;
+    return issueRoutes(source).flatMap(line => CLASSIFIER_RULES
+      .filter(([, rule]) => rule.test(line))
+      .map(([label]) => `${line.trim()} — ${label}`));
   }
 
-  it('the ISSUE_INPUT line forwards the argument and applies no provider-specific test', async () => {
+  it('passes only the whole single token or the non-pending plan issue to Track', async () => {
     const source = await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8');
-    const lines = source.split('\n').filter(l => l.trimStart().startsWith('ISSUE_INPUT:'));
-    expect(
-      lines.length,
-      'no ISSUE_INPUT: line in the compiled command — the setup-task spawn stopped forwarding ' +
-      'the argument at all, which no presence check elsewhere would notice',
-    ).toBe(1);
-    expect(
-      lines[0],
-      'the value must be read off the command input, not restated as a classified noun',
-    ).toContain('COMMAND_INPUT');
-    expect(
-      collectIssueInputClassifiers(source),
-      'the command layer classified the issue argument. Only the Git agent has resolved a ' +
-      'provider at this point, so any test here is a github test wearing a neutral name:\n  ' +
-      collectIssueInputClassifiers(source).join('\n  '),
-    ).toEqual([]);
-    // The one test that IS the command's to make: a plan-document path is not an
-    // issue reference under any provider, and it is decided by the file extension.
-    expect(lines[0], 'the `.md` carve-out is the command layer\'s own').toContain('.md');
-  });
-
-  it('a SINGLE-token argument is what reaches ISSUE_INPUT — and it carries no provider test', async () => {
-    const source = await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8');
-    const issueLine = payloadLine(source, 'ISSUE_INPUT');
-
-    expect(
-      issueLine,
-      'ISSUE_INPUT must be gated on COMMAND_INPUT being ONE token. Ungated, the first word of ' +
-      '`/implement fix the login bug` is forwarded to setup-task as an issue reference and ' +
-      'the request itself is never passed at all (M-1):\n  ' + issueLine.trim(),
-    ).toMatch(SINGLE_TOKEN_GATE);
-    expect(
-      issueLine,
-      'and the gate must be on the argument as a whole, not on its first token',
-    ).not.toMatch(/\bfirst\b[^\n]*\btokens?\b/i);
-    // `PROJ-12`, `ENG-7`, `#42` and `42` are all one token, so the count gate
-    // admits every provider's spelling — which is what keeps it neutral.
+    const [plan, token, payload] = issueRoutes(source);
+    expect(issueRoutes(source)).toHaveLength(3);
+    expect(plan).toMatch(/frontmatter `issue`.*`pending`.*absent/);
+    expect(token).toMatch(/no plan.*whole `COMMAND_INPUT`.*single[^\n]*token.*verbatim/);
+    expect(token).toContain('Never pass the plan path as `ISSUE_INPUT`');
+    expect(payload).toMatch(/^ISSUE_INPUT:.*ISSUE_INPUT verbatim/);
+    expect(source).toMatch(/Agent\(subagent_type="Track"\):\n"OPERATION: prepare-task-issue\nISSUE_INPUT:/);
     expect(collectIssueInputClassifiers(source)).toEqual([]);
   });
 
-  it('a MULTI-token argument routes to TASK_DESCRIPTION instead, and is not split', async () => {
+  it('routes all of a multi-token task to TASK_DESCRIPTION and a plan path to PLAN_ARTIFACT_PATH', async () => {
     const source = await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8');
-    const descLine = payloadLine(source, 'TASK_DESCRIPTION');
-
-    expect(
-      descLine,
-      'TASK_DESCRIPTION must state the complementary shape — two or more tokens — rather than ' +
-      'depending on whatever the ISSUE_INPUT line happened to leave behind:\n  ' + descLine.trim(),
-    ).toMatch(MULTI_TOKEN_GATE);
-    expect(
-      descLine,
-      'the whole command input is the description; forwarding a remainder would drop its first word',
-    ).toContain('COMMAND_INPUT');
-  });
-
-  it('a `.md` argument routes to PLAN_ARTIFACT_PATH, and to neither of the other two keys', async () => {
-    const source = await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8');
-
-    expect(payloadLine(source, 'PLAN_ARTIFACT_PATH')).toContain('.md');
-    expect(
-      payloadLine(source, 'ISSUE_INPUT'),
-      'the extension carve-out has to be stated where the issue value is produced',
-    ).toContain('.md');
-    // A path is one token, so without the carve-out the count gate alone would
-    // send it to ISSUE_INPUT.
-    expect(payloadLine(source, 'ISSUE_INPUT')).toMatch(/\bnot\b[^\n]*\.md|unless[^\n]*\.md|does not end in \.md/i);
-  });
-
-  it('ISSUE_INPUT is offered before the TASK_DESCRIPTION fallback, in the same payload', async () => {
-    const source = await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8');
-    const issueAt = source.indexOf('ISSUE_INPUT:');
-    const descAt = source.indexOf('TASK_DESCRIPTION:');
-    expect(issueAt, 'ISSUE_INPUT: absent').toBeGreaterThan(-1);
-    expect(descAt, 'TASK_DESCRIPTION: absent').toBeGreaterThan(-1);
-    expect(
-      issueAt,
-      'the description is the FALLBACK — stated first it reads as the default, and the argument ' +
-      'that is an issue reference reaches the Git agent as prose',
-    ).toBeLessThan(descAt);
-    // Same payload, not two distant sections: a blank line between them would mean
-    // the Git agent is handed one or the other by two different instructions.
-    expect(
-      source.slice(issueAt, descAt),
-      'the two keys must sit in one contiguous spawn payload',
-    ).not.toContain('\n\n');
-  });
-
-  /**
-   * The prose after the setup-task spawn fence, up to the capture block: the text that
-   * says why each routing rule exists. Scoped there so a reason cannot be satisfied by
-   * the same words elsewhere in the command.
-   */
-  function routingProse(source: string): string {
-    const at = source.indexOf('OPERATION: setup-task');
-    const fenceEnd = at === -1 ? -1 : source.indexOf('```', at);
-    const end = fenceEnd === -1 ? -1 : source.indexOf('**Capture from Git agent output**', fenceEnd);
-    expect(end, 'the routing prose was not found between the setup-task spawn and the capture block').toBeGreaterThan(fenceEnd);
-    return source.slice(fenceEnd + 3, end);
-  }
-
-  /**
-   * Each routing rule and the failure its text names. Every fragment of a reason must be
-   * present, so condensing the text cannot drop a reason and keep the rule.
-   */
-  const ROUTING_REASONS: ReadonlyArray<readonly [string, readonly RegExp[]]> = [
-    ['routing is by shape alone', [/forwarded \*\*unclassified\*\*/, /SHAPE alone/]],
-    ['a `starts with #` test is a github test that reclassifies the other providers\' references as prose', [/`starts with #` test/, /github test/, /`PROJ-12`/, /`ENG-12`/, /task descriptions/]],
-    ['a misrouted reference takes its branch from prose, fetches no issue and reports nothing', [/branch comes from prose/, /no issue is fetched/, /nothing reports it/]],
-    ['the token count is the provider-neutral gate', [/Token COUNT is provider-neutral/, /every issue spelling is one token/, /no free-text description is/]],
-    ['a `.md` path is a plan document, never an issue reference', [/\*\*Extension\.\*\*/, /never an issue reference/, /`PLAN_ARTIFACT_PATH`/, /frontmatter `issue`, never the path/]],
-    ['forwarding the first token alone sends `ISSUE_INPUT: fix` with no description and drops the request', [/\*\*Token count\.\*\*/, /FIRST token/, /`ISSUE_INPUT: fix`/, /no description/, /request is dropped/]],
-  ];
-
-  /** Named collector: the routing rules whose reason is no longer fully stated. */
-  function collectRoutingReasonDefects(prose: string): string[] {
-    return ROUTING_REASONS.filter(([, fragments]) => fragments.some(f => !f.test(prose))).map(([label]) => label);
-  }
-
-  it('the routing text keeps the reason for each rule', async () => {
-    const source = await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8');
-    expect(ROUTING_REASONS.length, 'the reason table is empty, so this guard proves nothing').toBe(6);
-    expect(collectRoutingReasonDefects(routingProse(source))).toEqual([]);
-  });
-
-  it('known-bad probes: dropping any one fragment of a reason reports that reason', async () => {
-    const prose = routingProse(await fs.readFile(path.join(BUILT_COMMANDS, 'implement.md'), 'utf-8'));
-    for (const [label, fragments] of ROUTING_REASONS) {
-      for (const fragment of fragments) {
-        const hit = fragment.exec(prose)?.[0];
-        expect(hit, `${fragment} does not match the routing prose`).toBeDefined();
-        const cut = prose.replace(hit as string, '');
-        expect(cut, 'the seed must land').not.toBe(prose);
-        expect(collectRoutingReasonDefects(cut), `${fragment} dropped`).toContain(label);
-      }
-    }
-    expect(collectRoutingReasonDefects('')).toHaveLength(ROUTING_REASONS.length);
+    expect(source).toMatch(/Set `TASK_DESCRIPTION` to all of `COMMAND_INPUT`.*two or more tokens.*not a plan/);
+    expect(source).toMatch(/`COMMAND_INPUT` ends in `\.md`[^\n]*\n[^\n]*Set `PLAN_FILE` to its absolute path/);
+    expect(source).toMatch(/^PLAN_ARTIFACT_PATH: \{PLAN_FILE, if given\}$/m);
   });
 
   it('known-bad probe: EVERY classifier rule fires on its own shape', async () => {

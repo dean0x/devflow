@@ -86,7 +86,7 @@ When the repository's evidence policy resolves `required` — `evidence` in `.de
 
 **Last release tag** — `release-trace.cjs last-tag` picks the highest merged tag matching `^v?X.Y.Z$`, compared numerically, so a marker tag (such as `sdlc-baseline-2026-09-24`) or a prerelease tag never counts as the last release. Version analysis uses the same tag under either policy.
 
-**Trace map** — at the end of pre-release checks, before the confirm, the Git `gather-release-evidence` operation collects the commit list and the shipped issues and runs `release-trace.cjs map`: a git-only, first-parent scan of at most 500 commits since the last tag. Each commit's full message is read (`git log --format=%B`), so a reference on a wrapped second line counts. Every commit is classified, first match wins:
+**Trace map** — at the end of pre-release checks, before the confirm, the Track `gather-release-evidence` operation collects the commit list and the shipped issues and runs `release-trace.cjs map`: a git-only, first-parent scan of at most 500 commits since the last tag. Each commit's full message is read (`git log --format=%B`), so a reference on a wrapped second line counts. Every commit is classified, first match wins:
 
 | Class | Rule |
 |-------|------|
@@ -98,11 +98,11 @@ When the repository's evidence policy resolves `required` — `evidence` in `.de
 
 **Exceptions or halt** — untraced commits, or unknown coverage (the 500-commit bound hit, the trace unavailable, or the gather indeterminate), trigger one question: record self-attested traceability exceptions, or halt before anything is committed or tagged. Recorded exceptions are appended last to the release notes under `## Traceability exceptions`, scrubbed (D11) with them, and never dropped by the size cap. Exempt commits are always listed there, since an exemption is self-asserted. Jira and Linear have no closing-reference capability, so their gather never reports `READY`: it lands on the partial arm, which warns and never blocks on its own.
 
-**Commit list in release notes** — the release notes body includes a `## Commits` section with the first 100 commits since the last tag. Notes over 60,000 characters drop `## Commits` first, then cut the changelog at a line boundary ending `…truncated`; the size is re-checked after the secret scrub.
+**Commit list in release notes** — the release notes body includes a `## Commits` section with the first 100 commits since the last tag. With compliance off, `/release` uses the Git `gather-commit-list` operation for the commit list. Notes over 60,000 characters drop `## Commits` first, then cut the changelog at a line boundary ending `…truncated`; the size is re-checked after the secret scrub.
 
-**Shipped-issue back-links** — after the release is created, the Git `backlink-shipped-issues` operation posts a marker-deduped comment on each shipped issue (≤50 issues, 1s throttle). Running the release again for the same version is safe — the marker prevents duplicate comments.
+**Shipped-issue back-links** — after the release is created, the Track `backlink-shipped-issues` operation posts a marker-deduped comment on each shipped issue (≤50 issues, 1s throttle). Running the release again for the same version is safe — the marker prevents duplicate comments.
 
-**Release association** — the Git `associate-release` operation then adds each shipped issue to the release's tracker marker named `v{VERSION}`: a GitHub milestone, a Jira fixVersion or a Linear label. It adds and never replaces: on GitHub, an issue already on another milestone keeps it.
+**Release association** — the Track `associate-release` operation then adds each shipped issue to the release's tracker marker named `v{VERSION}`: a GitHub milestone, a Jira fixVersion or a Linear label. It adds and never replaces: on GitHub, an issue already on another milestone keeps it.
 
 **Conventions naming authority** — `.devflow/conventions.md` is the canonical source for version/tag/version-PR title conventions. It is written by the Git `learn-conventions` operation (which scans branch/tag/PR history to infer the project's naming patterns) when a `required` policy first needs it, and GIT-TRACKED so the team shares a single naming source. The `/release` command consults it, when present, for the tag and GitHub release names. Re-learn conventions by deleting `.devflow/conventions.md` — the next Git `learn-conventions` call rewrites it from history.
 

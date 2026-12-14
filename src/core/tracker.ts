@@ -116,7 +116,7 @@ export type TrackerProvider = (typeof TRACKER_PROVIDERS)[number]['id'];
  * conventions file — so `{enabled:false, provider:'jira'}` would be an
  * incoherent state the rest of the feature would have to keep interpreting.
  *
- * `servers` is the one other field: the tracker tool servers the Git and Setup agents are
+ * `servers` is the one other field: the tracker tool servers the Track and Setup agents are
  * allowed to call (D-TRACKER-SERVER-ALLOWLIST). ABSENT means {@link TRACKER_MCP_SERVERS_DEFAULT},
  * so every manifest written before the field existed reads as the default, and
  * `devflow tracker --servers default` removes the key rather than writing the default out.
@@ -139,12 +139,16 @@ export const TRACKER_PROVIDER_IDS: readonly TrackerProvider[] =
  */
 export const DEFAULT_TRACKER_PROVIDER: TrackerProvider = 'github';
 
+/** The registry name of the tracker-operation agent. */
+export const TRACK_AGENT_NAME = 'track';
+
+
 // ---------------------------------------------------------------------------
-// Tracker tool servers — the allowlist half of the Git and Setup agents
+// Tracker tool servers — the allowlist half of the Track and Setup agents
 // ---------------------------------------------------------------------------
 
 /**
- * D-TRACKER-SERVER-ALLOWLIST: the Git and Setup agents hold a tool ALLOWLIST, and the
+ * D-TRACKER-SERVER-ALLOWLIST: the Track and Setup agents hold a tool ALLOWLIST, and the
  * tracker tool servers a user has connected differ per machine, so the shipped allowlist
  * names no server (the agent sources stay vendor-neutral). The installer stamps one
  * whole-server entry per name below onto the INSTALLED `tools:` line of those two agents
@@ -159,7 +163,7 @@ export const DEFAULT_TRACKER_PROVIDER: TrackerProvider = 'github';
  * does not fail silently: the agent finds no tool for the capability it needs and reports
  * `TRACEABILITY: DEGRADED (no tracker tool for {capability})`.
  *
- * The default leaves `github` out. Under the github provider the Git agent uses `gh` and
+ * The default leaves `github` out. Under the github provider the Track agent uses `gh` and
  * never reads `_mcp.md`, so a stamped `github` server is never used by a tracker operation;
  * under jira or linear, a connected GitHub server that also advertises issue creation would
  * make the `_mcp.md` capability selection ambiguous, which is a degraded run. A user who

@@ -52,10 +52,12 @@ const MOVED_PARAGRAPHS: readonly MovedParagraph[] = [
   { lead: 'Model Strategy', bytes: 639, sha256: 'f29f51ca87748d2bc9e161dfcfa20786b5c471508073656a1beedbe0309faedf' },
   { lead: 'Review publication', bytes: 1420, sha256: '494c9c9fbbc36dd1d93610630d34f58aa474922a189540432a959801d84fe775' },
   { lead: 'Evidence policy', bytes: 1419, sha256: 'e8f0f7b9d8cb829e070e2f2d8c83c88e1a8009c85f4687a342372f7117c63052' },
-  { lead: 'Tracker', bytes: 938, sha256: '75e5680b4d6171d324f9690d6ee06a92c099f25a959411b5ce427894914571a7' },
-  // Moves from 1557 to 1390 bytes: the shorter text states the split contracts and when tracker calls stop.
-  { lead: 'Tracker operations', bytes: 1390, sha256: '1141b2c29f025f60fcc33aeafca54249ea9ea179e30551969a1a4a1ba8b34d82' },
-  { lead: 'Tracker lifecycle', bytes: 917, sha256: '239e7ce8a33e3200b446987dce1d3254edee4977cfc20b462742db874e25d151' },
+  // Moves from 938 to 665 bytes: concise provider, Setup and skill-closure rules.
+  { lead: 'Tracker', bytes: 665, sha256: '896eacd17b6169452fd174d6bdc222011e949cfbaa2b9e8c2271834d06bdc9e5' },
+  // Moves from 1390 to 1431 bytes: name the owners and state when Track makes no call.
+  { lead: 'Tracker operations', bytes: 1431, sha256: '51b723bb5c98a930594f1c198ccc14d85875409c451fe8241f43dda4e3ff630b' },
+  // Moves from 917 to 899 bytes: name Track and Setup in the server rule.
+  { lead: 'Tracker lifecycle', bytes: 899, sha256: '2e639b85328fb60c8552f8f3ba722af7995e8dbe70a2a45cd1a4423bdd2ab9b1' },
 ];
 
 /** Characters of a paragraph's opening that must not survive in CLAUDE.md. */

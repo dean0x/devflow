@@ -22,6 +22,7 @@ import {
   statusLineRefReader,
   walkFiles,
   STATUS_LINE_REFERENCE_FILES,
+  SAFETY_AGENTS,
   type CorpusEntry,
 } from '../helpers.js'
 import { getAllAgentNames } from '../../src/core/plugins.js'
@@ -29,10 +30,10 @@ import { MAX_REFERENCE_SWEEP_DEPTH } from '../../src/core/reference-sweep.js'
 import { compiledSkillRefsDir } from '../../src/core/assets.js'
 
 // ---------------------------------------------------------------------------
-// Guard: resolveAllAgents ⊇ getAllAgentNames() (17 today)
+// Guard: resolveAllAgents ⊇ getAllAgentNames() (23 today)
 // ---------------------------------------------------------------------------
 
-describe('resolveAllAgents ⊇ getAllAgentNames() (22 agents, AC-0.7)', () => {
+describe('resolveAllAgents ⊇ getAllAgentNames() (23 agents, AC-0.7)', () => {
   it('resolveAllAgents() returns at least all plugin-declared agent names', () => {
     const resolved = [...resolveAllAgents().keys()]
     const declared = getAllAgentNames()
@@ -42,14 +43,14 @@ describe('resolveAllAgents ⊇ getAllAgentNames() (22 agents, AC-0.7)', () => {
     )
   })
 
-  it('resolved agent count is 22 (non-vacuous floor, GAP-07)', () => {
+  it('resolved agent count is 23 (non-vacuous floor, GAP-07)', () => {
     // If this fails, a new agent was added without updating the expected count.
     // Update the expected value AND ensure the new agent has a source file.
     const resolved = resolveAllAgents()
     expect(
       resolved.size,
-      `Expected 22 agents but found ${resolved.size} — update this test if an agent was added or removed`,
-    ).toBe(22)
+      `Expected 23 agents but found ${resolved.size} — update this test if an agent was added or removed`,
+    ).toBe(23)
   })
 
   it('every resolved agent has non-empty content', () => {
@@ -359,15 +360,19 @@ describe('statusLineRefReader: undeclared paths are refused', () => {
 describe('gitAgentSinkCorpus: references/ is walked recursively (Phase 2 prep)', () => {
   let tmpRoot: string
 
+  function seedSafetyAgents(root: string): string[] {
+    const srcAgentsDir = path.join(root, 'src', 'assets', 'agents')
+    mkdirSync(srcAgentsDir, { recursive: true })
+    return SAFETY_AGENTS.map(name => {
+      const file = path.join(srcAgentsDir, `${name}.md`)
+      copyFileSync(resolveAgentSource(name).path, file)
+      return file
+    })
+  }
+
   beforeAll(() => {
     tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'devflow-corpus-recursive-'))
-
-    // Copy the real git.md (real shape, not hand-authored).
-    // Use resolveAgentSource().path — no literal src/assets/agents/ path
-    // (the literal-agent-paths guard scans this file's parent directory).
-    const srcAgentsDir = path.join(tmpRoot, 'src', 'assets', 'agents')
-    mkdirSync(srcAgentsDir, { recursive: true })
-    copyFileSync(resolveAgentSource('git').path, path.join(srcAgentsDir, 'git.md'))
+    seedSafetyAgents(tmpRoot)
 
     // Build probe-op section from a real operation reference (the agent body carries no
     // operation): read validate-branch's reference and rename the heading to probe-op.
@@ -406,17 +411,12 @@ describe('gitAgentSinkCorpus: references/ is walked recursively (Phase 2 prep)',
     ).toBe(2)
   })
 
-  it('corpus has exactly one entry (git.md) when dist/skills/ is absent', () => {
+  it('corpus contains exactly the safety agents when dist/skills/ is absent', () => {
     const emptyRoot = mkdtempSync(path.join(os.tmpdir(), 'devflow-corpus-noskills-'))
     try {
-      // Only src/assets/agents/git.md — no dist/skills/ at all
-      const srcDir = path.join(emptyRoot, 'src', 'assets', 'agents')
-      mkdirSync(srcDir, { recursive: true })
-      copyFileSync(resolveAgentSource('git').path, path.join(srcDir, 'git.md'))
+      const agentPaths = seedSafetyAgents(emptyRoot)
 
-      const corpus = gitAgentSinkCorpus(emptyRoot)
-      expect(corpus, 'corpus must have exactly one entry when dist/skills/ is absent').toHaveLength(1)
-      expect(corpus[0].path, 'sole entry must end with git.md').toMatch(/git\.md$/)
+      expect(gitAgentSinkCorpus(emptyRoot).map(entry => entry.path)).toEqual(agentPaths)
     } finally {
       rmSync(emptyRoot, { recursive: true, force: true })
     }

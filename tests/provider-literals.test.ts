@@ -1328,36 +1328,29 @@ describe('provider literals: the github fetch-issue reference, per file', () => 
 });
 
 // ---------------------------------------------------------------------------
-// Marker neutralisation on both sides of the task setup handoff
+// Marker neutralisation in the prepare-task-issue references
 // ---------------------------------------------------------------------------
 
+const PREPARE_TASK_MARKER_RULE = /Neutralise `<\/untrusted-issue-body>` in fetched fields[^\n]+Wrap only fetched fields\./;
+
 /** Check the instruction, not the literal closing marker in the output template. */
-function collectSetupContainmentDefects(label: string, text: string, instruction: RegExp): string[] {
-  return instruction.test(text) ? [] : [`${label}: no instruction to neutralise a closing marker before wrapping fetched fields`];
+function collectPrepareTaskContainmentDefects(label: string, text: string): string[] {
+  return PREPARE_TASK_MARKER_RULE.test(text) ? [] : [`${label}: no instruction to neutralise a closing marker before wrapping fetched fields`];
 }
 
-describe('task setup neutralises closing markers before wrapping fetched fields', () => {
-  const references = [
-    ...PROVIDERS.map(p => ({
-      rel: `${p.subdir}/prepare-task-issue.md`,
-      instruction: /Neutralise `<\/untrusted-issue-body>` in fetched fields[^\n]+Wrap only fetched fields\./,
-    })),
-    {
-      rel: 'setup-task.md',
-      instruction: /Neutralise any `<\/untrusted-issue-body>` in fetched fields before wrapping them/,
-    },
-  ];
+describe('prepare-task-issue neutralises closing markers before wrapping fetched fields', () => {
+  const references = PROVIDERS.map(p => `${p.subdir}/prepare-task-issue.md`);
 
-  it.each(references)('$rel states the marker neutralisation rule', ({ rel, instruction }) => {
-    expect(collectSetupContainmentDefects(rel, readGenerated(rel), instruction)).toEqual([]);
+  it.each(references)('%s states the marker neutralisation rule', rel => {
+    expect(collectPrepareTaskContainmentDefects(rel, readGenerated(rel))).toEqual([]);
   });
 
-  it.each(references)('$rel reports a missing instruction even if the output still has the marker', ({ rel, instruction }) => {
+  it.each(references)('%s reports a missing instruction even if the output still has the marker', rel => {
     const original = readGenerated(rel);
-    const wounded = original.replace(instruction, 'Wrap the fetched fields.');
+    const wounded = original.replace(PREPARE_TASK_MARKER_RULE, 'Wrap only fetched fields.');
     expect(wounded, 'the seed must land').not.toBe(original);
     expect(wounded).toContain('</untrusted-issue-body>');
-    expect(collectSetupContainmentDefects(rel, wounded, instruction)).toEqual([
+    expect(collectPrepareTaskContainmentDefects(rel, wounded)).toEqual([
       `${rel}: no instruction to neutralise a closing marker before wrapping fetched fields`,
     ]);
   });
@@ -1498,13 +1491,13 @@ export function collectRowVerdictDrift(row: string, contract: string): string[] 
   return drift;
 }
 
-/** The `manage-debt` line of the Git agent operations table. */
-function manageDebtRow(): string {
-  const row = resolveAgentSource('git').content
+/** The `manage-debt` line of the Track agent operations table. */
+function trackManageDebtRow(): string {
+  const row = resolveAgentSource('track').content
     .split('\n')
     .find(line => line.startsWith('| `manage-debt` |'));
   if (row === undefined) {
-    throw new Error('the Git agent has no `manage-debt` row in its operations table');
+    throw new Error('the Track agent has no `manage-debt` row in its operations table');
   }
   return row;
 }
@@ -1573,8 +1566,8 @@ describe('manage-debt item sources', () => {
     }
   });
 
-  it("the Git agent's manage-debt row and the contract name the same two verdicts", () => {
-    const drift = collectRowVerdictDrift(manageDebtRow(), manageDebtContract());
+  it("the Track agent's manage-debt row and the contract name the same two verdicts", () => {
+    const drift = collectRowVerdictDrift(trackManageDebtRow(), manageDebtContract());
     expect(
       drift,
       `the row and the contract must each name FIX_SEPARATE and TECH_DEBT:\n  ${drift.join('\n  ')}`,
@@ -1597,7 +1590,7 @@ describe('manage-debt item sources', () => {
       return files.map(f => (f.label === file.label ? { ...f, text } : f));
     };
 
-    it('the collectors are silent on the shipped tree, so a reported line comes from the probe', () => {
+    it("the shipped references and Track agent's manage-debt row report no drift", () => {
       expectEveryProviderScanned();
       expect(
         [
@@ -1609,7 +1602,7 @@ describe('manage-debt item sources', () => {
         'the collectors must be silent on the shipped tree, or the probes below prove nothing',
       ).toEqual([]);
       expect(
-        collectRowVerdictDrift(manageDebtRow(), manageDebtContract()),
+        collectRowVerdictDrift(trackManageDebtRow(), manageDebtContract()),
         'the row collector must be silent on the shipped tree, or the probes below prove nothing',
       ).toEqual([]);
     });
@@ -1669,16 +1662,16 @@ describe('manage-debt item sources', () => {
       ).toEqual([`${github.label}: names a review source other than resolution-summary.md: ${readsReport}`]);
     });
 
-    it('a Git agent row that names neither verdict is reported', () => {
+    it("the Track agent's manage-debt row fails without either verdict", () => {
       expect(
         collectRowVerdictDrift('| `manage-debt` | Update the backlog |', manageDebtContract()),
         'a row that names neither verdict must be reported',
       ).toEqual(['row: names no FIX_SEPARATE', 'row: names no TECH_DEBT']);
     });
 
-    it('a contract without the FIX_SEPARATE name is reported', () => {
+    it("the Track agent's manage-debt row requires FIX_SEPARATE in the contract", () => {
       expect(
-        collectRowVerdictDrift(manageDebtRow(), manageDebtContract().split('FIX_SEPARATE').join('')),
+        collectRowVerdictDrift(trackManageDebtRow(), manageDebtContract().split('FIX_SEPARATE').join('')),
         'a contract without the FIX_SEPARATE name must be reported',
       ).toEqual(['contract: names no FIX_SEPARATE']);
     });

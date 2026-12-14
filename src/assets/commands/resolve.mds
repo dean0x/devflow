@@ -449,10 +449,10 @@ git -C {worktree} push; echo "exit=$?"
 
 Run it one worktree at a time, never in parallel, to avoid GitHub API conflicts.
 
-If any issues are FIX_SEPARATE or TECH_DEBT, spawn Git agent. **DUPLICATE issues never create their own debt tickets** — a duplicate of a deferred primary is covered by the primary's ticket:
+If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent. **DUPLICATE issues never create their own debt tickets** — a duplicate of a deferred primary uses the primary's ticket:
 
 ```
-Agent(subagent_type="Git"):
+Agent(subagent_type="Track"):
 "OPERATION: manage-debt
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
 REVIEW_DIR: {TARGET_DIR}
@@ -463,7 +463,7 @@ under ## Fix Separately and ## Deferred to Tech Debt."
 
 After manage-debt completes:
 - **Success**: backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item, using the backlog issue's provider-canonical rendered reference. Under `github` an `{ISSUE_REF}` is `#`-prefixed, so the field renders `Tracked = #{n}`.
-- **DEGRADED**: if Git agent returns `TRACEABILITY: DEGRADED ({reason})`, warn and record in resolution-summary.md; `Tracked` stays `(pending — TRACEABILITY: DEGRADED ({reason}))` for each affected item.
+- **DEGRADED**: if Track agent returns `TRACEABILITY: DEGRADED ({reason})`, warn and record in resolution-summary.md; `Tracked` stays `(pending — TRACEABILITY: DEGRADED ({reason}))` for each affected item.
 
 <!-- compliance:end -->
 <!-- compliance:on -->
@@ -730,7 +730,7 @@ Compliance steps:
 
 ```
 ├─ Phase 5: Write resolution-summary.md (compaction safety; Tracked = "(pending)" or "(pending — TRACEABILITY: DEGRADED)" if manage-debt degrades)
-├─ Phase 9: Git agent (manage-debt) — FIX_SEPARATE + TECH_DEBT → backfill Tracked={ISSUE_REF} (or TRACEABILITY: DEGRADED on failure)
+├─ Phase 9: Track agent (manage-debt) — FIX_SEPARATE + TECH_DEBT → backfill Tracked={ISSUE_REF} (or TRACEABILITY: DEGRADED on failure)
 ├─ Phase 9b: 9b-0 Test agent (stale TPs), 9b-1/9b-2 Git agent (threads, resolution comment)
 │  └─ Step 9b-3: verify-evidence.cjs publish (inline, no Git spawn) — only when the head moved
 ├─ Phase 9c: verify-evidence.cjs readiness (inline, no Git spawn) — non-author approval required, report-only

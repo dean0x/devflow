@@ -290,7 +290,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
   }, SINGLE_INIT_TIMEOUT_MS);
 
   it('does not copy another agent model to Setup or create a Setup mapping', async () => {
-    const saved = JSON.stringify({ version: 1, agents: { git: { model: 'cursor:paid-test', effort: 'high' } } });
+    const saved = JSON.stringify({ version: 1, agents: { code: { model: 'cursor:paid-test', effort: 'high' } } });
     await fs.writeFile(mappingFile, saved);
 
     await initSetup('sonnet', '');

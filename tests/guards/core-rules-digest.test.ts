@@ -230,9 +230,9 @@ describe('the set of omitting agents is derived from the rows', () => {
     }
   });
 
-  it('is the thirteen agents D-OMIT-CLAUDEMD-SET names, and never Code, Harden or Polish', () => {
+  it('is the fourteen agents D-OMIT-CLAUDEMD-SET names, and never Code, Harden or Polish', () => {
     expect([...OMIT_CLAUDE_MD_DIGESTS.keys()].sort()).toEqual(
-      ['curate', 'evaluate', 'explore', 'git', 'knowledge', 'plan', 'research', 'setup', 'skim', 'synthesize', 'test', 'triage', 'validate'],
+      ['curate', 'evaluate', 'explore', 'git', 'knowledge', 'plan', 'research', 'setup', 'skim', 'synthesize', 'test', 'track', 'triage', 'validate'],
     );
     for (const name of ['code', 'harden', 'polish']) expect(OMIT_CLAUDE_MD_DIGESTS.has(name), name).toBe(false);
   });

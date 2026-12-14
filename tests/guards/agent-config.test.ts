@@ -66,7 +66,7 @@ import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
 
 import { getAllAgentNames } from '../../src/core/plugins.js';
-import { CODE_AGENT_TYPES, ROOT, codeSlugOf, resolveAgentSource, splitFrontmatter, walkFiles } from '../helpers.js';
+import { CODE_AGENT_TYPES, ROOT, codeSlugOf, compiledBuilds, resolveAgentSource, splitFrontmatter, walkFiles } from '../helpers.js';
 import { loadShippedAgentDefaults } from '../../src/core/agent-models.js';
 import {
   AGENT_CONFIG,
@@ -604,9 +604,28 @@ describe('completeness: every registered agent has a row', () => {
   });
 });
 
-describe('Git and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW, D-TRACKER-SERVER-ALLOWLIST)', () => {
+const TRACK_READ_ROOT = 'Use the Read tool with absolute paths under the printed directory. ';
+
+function trackReadsUsePrintedDirectory(body: string): boolean {
+  const loader = body.split('\n## Loading the mechanics\n')[1]?.split('\n## ')[0] ?? '';
+  const reads = loader.split(TRACK_READ_ROOT)[1]?.split('\n\n')[0] ?? '';
+  return ['_contract.md', '_contract_offgithub.md', '_mcp.md', '{provider}/{op}.md']
+    .every(ref => reads.includes(`\`tracker/${ref}\``));
+}
+
+it('rejects bare relative reference reads in both compiled Track builds', () => {
+  const builds = compiledBuilds('agents', 'track');
+  expect(builds.map(build => build.key)).toContain('compliance-off');
+  for (const { label, text } of builds) {
+    expect(trackReadsUsePrintedDirectory(text), label).toBe(true);
+    const relativeReads = text.replace(TRACK_READ_ROOT, '');
+    expect(trackReadsUsePrintedDirectory(relativeReads), label).toBe(false);
+  }
+});
+
+describe('Track and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW, D-TRACKER-SERVER-ALLOWLIST)', () => {
   it('both are allowlist agents, and the shipped list names no tool server and no wildcard', () => {
-    for (const name of ['git', 'setup']) {
+    for (const name of ['track', 'setup']) {
       const tools = agent(name).fm.tools;
       expect(tools, `${name}.md must hold a tools: allowlist`).not.toBeNull();
       expect(agent(name).fm.disallowedTools, `${name}.md must not also deny`).toBeNull();
@@ -615,11 +634,11 @@ describe('Git and Setup hold vendor-neutral allowlists (D-GIT-ROW, D-TRACKER-ROW
   });
 
   it('both grant ToolSearch, which loads a connected server\'s deferred tool schemas', () => {
-    for (const name of ['git', 'setup']) expect(agent(name).fm.tools, name).toContain('ToolSearch');
+    for (const name of ['track', 'setup']) expect(agent(name).fm.tools, name).toContain('ToolSearch');
   });
 
   it('neither holds Grep or Glob, which Claude Code never offers to an agent that has Bash', () => {
-    for (const name of ['git', 'setup']) {
+    for (const name of ['track', 'setup']) {
       expect(agent(name).fm.tools, name).toContain('Bash');
       expect(agent(name).fm.tools, name).not.toContain('Grep');
       expect(agent(name).fm.tools, name).not.toContain('Glob');

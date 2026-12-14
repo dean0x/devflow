@@ -164,7 +164,7 @@ interface AllowlistedRegion {
  */
 /** The bounds of the PR-link paste gate: from its table header to the start of the paragraph after the checks. */
 const PASTE_GATE_FROM = '| Tracker grammar | `ISSUE_PR_LINK` must match |';
-const PASTE_GATE_TO = 'This re-check is the only gate on that value';
+const PASTE_GATE_TO = 'Re-check at this paste even if the producer checked the line.';
 const PASTE_GATE_JUSTIFICATION =
   'The PR body is a GitHub-visible sink and ensure-pr-ready is the last hand the rendered link ' +
   'line passes through — no operation checks its shape before returning it. The gate is a ' +

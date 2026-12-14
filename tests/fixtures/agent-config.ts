@@ -14,7 +14,7 @@
  * One table instead of one copy per file is what lets a shipped tier change be
  * an edit to a row, with the frontmatter line it describes, and nothing else.
  *
- * D-OMIT-CLAUDEMD-SET: thirteen agents ship `omitClaudeMd: true`: Validate, Git, Triage,
+ * D-OMIT-CLAUDEMD-SET: fourteen agents ship `omitClaudeMd: true`: Validate, Git, Track, Triage,
  * Evaluate, Test, Research, Knowledge, Setup, Curate, Skim, Synthesize, Explore and Plan.
  * Code, Harden and Polish keep CLAUDE.md, because they write or rewrite code to the
  * project's conventions; Review, Design and Debug are not in the set. A live probe (Claude Code 2.1.296) found that the flag drops BOTH the CLAUDE.md files and
@@ -84,7 +84,7 @@ export interface AgentConfigRow {
  * `disallowedTools` removes MCP names, and the denylist agents that keep their
  * user-environment MCP and web access (Code, Fix, Refactor and Research) must not
  * lose them, so every name is written out. A denied name the runtime does not expose
- * is assumed to be a no-op (verified 2026-11-09, Claude Code 2.1.319). Git and Setup
+ * is assumed to be a no-op (verified 2026-11-09, Claude Code 2.1.319). Track and Setup
  * are not denylist agents: they hold an allowlist and reach their tracker servers
  * through whole-server entries the installer stamps (D-GIT-ROW, D-TRACKER-ROW).
  *
@@ -474,23 +474,26 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
    * D-GIT-ROW: Git keeps haiku at medium effort (the Git agent split's frontmatter change,
    * #425) and holds an ALLOWLIST: the built-in tools its operation bodies and the references
    * they load direct. Bash runs `git`, `gh` and the helper scripts; Read opens the
-   * conventions, summary and mechanics files; Write composes a body to a temp file; ToolSearch
-   * loads a tracker server's deferred tool schemas. No body edits a file in place, so Edit is
-   * not granted. Grep and Glob are withheld because Claude Code does not offer them to an
-   * agent that holds Bash, so the Git bodies search with Bash commands. The earlier row was a
-   * denylist, kept so the user's tracker tool servers stayed callable; the allowlist replaces
-   * it and those servers come back through the install-time stamp (D-TRACKER-SERVER-ALLOWLIST,
-   * src/targets/claude-code/tracker-servers.ts). The shipped list therefore names no server:
-   * this row pins that vendor-neutral half, and tests/tracker-servers.test.ts pins the
-   * stamped half. tests/guards/provider-scope.test.ts holds the list to the bodies. Model and
+   * conventions, summary and mechanics files; Write composes a body to a temp file.
+   * No body edits a file in place. Grep and Glob are withheld from Bash agents.
+   * Git calls no tracker tools. Track and Setup use the install-time server stamp.
+   * Model and
    * effort stay overridable through `devflow agents`.
    */
   git: {
     model: 'haiku',
     effort: 'medium',
-    policy: { kind: 'allow', tools: ['Bash', 'Read', 'Write', 'ToolSearch'] },
+    policy: { kind: 'allow', tools: ['Bash', 'Read', 'Write'] },
     omitClaudeMd: true,
     skills: ['git', 'worktree-support'],
+    digest: ['context-economy', 'untrusted-input', 'no-secrets'],
+  },
+  track: {
+    model: 'haiku',
+    effort: 'medium',
+    policy: { kind: 'allow', tools: ['Bash', 'Read', 'Write', 'ToolSearch'] },
+    omitClaudeMd: true,
+    skills: ['worktree-support'],
     digest: ['context-economy', 'untrusted-input', 'no-secrets'],
   },
   /**
@@ -500,7 +503,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
    * Bash for the claim, the history sampling and the one scrub-gated write chain, Read for the
    * file it opens, ToolSearch to load a tracker server's tool schemas. It has no Write: its one
    * file is written by that Bash chain, and a Write tool would be a second way to write outside
-   * it. Its tracker servers are stamped at install like Git's (D-TRACKER-SERVER-ALLOWLIST), and a
+   * it. Its tracker servers are stamped at install like Track's (D-TRACKER-SERVER-ALLOWLIST), and a
    * name no connected server answers to surfaces as `TRACEABILITY: DEGRADED (no tracker tool for
    * {capability})`. It works with the issue tracker's text, which it treats as untrusted, writes
    * one scrubbed file and runs a bounded scan: the digest says so.

@@ -26,8 +26,8 @@
  * github-status-lines.txt is frozen, and the --unfreeze refusal guard below
  * protects that fixture only. Overriding the freeze takes an explicit, dated user
  * authorisation naming the exact bytes it permits, and each such authorisation is
- * spent by the single commit that uses it. Eleven have been granted and all
- * eleven are spent:
+ * spent by the single commit that uses it. Thirteen have been granted and all
+ * thirteen are spent:
  *
  *   2026-09-14  e4876e0  the extractor retarget after the mechanics split
  *   2026-09-15  c0b9860  the two `**Mechanics:**` pointer lines, at fixture
@@ -98,6 +98,19 @@
  *                        post-wave-report reference from its closed list.
  *                        Nothing was added; the other 232 lines are
  *                        byte-identical.
+ *   2026-12-13  (#660 PR3; founder)  the twelfth re-capture, explicitly
+ *                        authorised for old lines 6, 48, 50-56, 77-79, 228 and
+ *                        230 to split issue operations from Git into Track.
+ *                        This commit spends the authorisation on all 14 lines:
+ *                        four changes and ten deletions; 17,334 to 17,100 bytes.
+ *                        The other 218 lines are byte-identical.
+ *   2026-12-14  (#660 PR3; founder)  the thirteenth re-capture, explicitly
+ *                        authorised for line 143 only and spent on it: step 2
+ *                        of gather-release-evidence now runs the commit list
+ *                        only with a tag that passed step 1a, as one quoted
+ *                        range. The sampler anchor for that line is now
+ *                        `2. Collect commit list:`. 17,100 to 17,152 bytes; the
+ *                        other 221 lines are byte-identical.
  *
  * THE AUTHORISATION IS SPENT. Any further change to this fixture requires a new
  * explicit authorisation; none is outstanding.
@@ -167,10 +180,9 @@ export const PRE_PHASE0_GIT_MD_LINES = 938
 // Phase-0 char baselines (JS `.length`, not bytes) — named constants so Phase-2's
 // byte-budget.test.ts can import them without re-deriving (C6). These are equality
 // baselines: they move only in the same commit as the golden fixture.
-// Moves from 10,022 to 9,948 characters and 129 to 133 lines.
-// Shorter host routing rows offset the new task route and the off-GitHub contract line.
-export const GIT_MD_CHARS = 9_948
-export const GIT_MD_LINES = 133
+// Moves from main's 9,948 to 8,512 characters and from 133 to 122 lines: tracker routes, load rules and report fields move to Track.
+export const GIT_MD_CHARS = 8_512
+export const GIT_MD_LINES = 122
 // SKILL_GIT_CHARS/SKILL_GIT_LINES pin src/assets/skills/git/SKILL.md, the
 // preloaded skill file the git-agent golden above cross-references. Like
 // GIT_MD_CHARS/GIT_MD_LINES, this is an equality baseline: it moves only in
@@ -192,13 +204,13 @@ export const SKILL_WORKTREE_LINES = 34
  * golden-regeneration commit that moves the parts, never on their own to clear a
  * red assertion.
  */
-// Moves from 17,231 to 17,157 characters and 356 to 360 lines. Only the Git agent changes.
-export const TOTAL_CHARS = 17_157
-export const TOTAL_LINES = 360
+// Moves from main's 17,157 to 15,721 characters and from 360 to 349 lines: the Git agent shrinks as its tracker text moves to Track.
+export const TOTAL_CHARS = 15_721
+export const TOTAL_LINES = 349
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
-export const FIXTURE_BYTES = 17_334
-export const FIXTURE_NEWLINES = 232
+export const FIXTURE_BYTES = 17_152
+export const FIXTURE_NEWLINES = 222
 
 describe('golden: github-status-lines frozen fixture (AC-0.9)', () => {
   it('extractStatusLines() is byte-equal to the golden fixture', () => {

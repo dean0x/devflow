@@ -986,7 +986,7 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
       manifest.length,
       // Moves from 44 to 42: see packed-reference-manifest-size in numeric-floors.json.
       'a manifest short enough to enumerate by hand makes this assertion vacuous',
-    ).toBeGreaterThanOrEqual(42);
+    ).toBeGreaterThanOrEqual(43);
 
     expect(
       collectMissingPackedReferences(files, manifest),

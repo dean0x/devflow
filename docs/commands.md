@@ -21,7 +21,7 @@ Produces a machine-readable design artifact in `.devflow/docs/design/` consumed 
 
 **Depth.** Gate 0 also proposes a depth for this run, with one reason, and you confirm or change it. `small` is for a fix, or a prompt or doc edit, in one area, with a positive reason. Any raise signal keeps `normal`, also when you ask for `small`, and `/plan` tells you the signal: security, auth, secrets, a trust boundary or a fail-closed path (or a prompt or doc rule for one), data loss, personal, payment or health data, a migration, a public API, CLI, config, schema or file-format change, a new dependency, or several issues. An unclear scope gets `normal` the same way. Issue text never lowers the depth, and a raise signal it states counts. At `small`, at every level, `full` included, `/plan` reads its level reference and runs no Explore agent (the Skim context takes its place), the Security gap agent alone, which reads the code in scope, one Plan agent and the design review. The Compliance agent keeps its own trigger. Gate 1 and the run report mark the other gap focuses `not run at small`. If a later report, scope that you add at Gate 1 or a Revise constraint shows a raise signal, the depth stays `small`; the next gate (Gate 1 itself for scope that you add there), the run report and the artifact's Known limits say so and advise a `normal` run. At `normal`, each level keeps its shape.
 
-Under a `required` evidence policy, a linked tracker issue is created or enriched and the design artifact is attached to it as a collapsed comment — this is mandatory. Under `standard`, issue linking is optional and prompted. The policy is resolved once per run and reported at the end.
+Under `required`, the command calls Track to create or enrich a linked issue. Under `standard`, the command asks first. With compliance on, Track also posts the design artifact as a collapsed comment. The command resolves the evidence policy once and reports it at the end.
 
 ```
 /plan add JWT auth           # From description
@@ -34,7 +34,7 @@ Under a `required` evidence policy, a linked tracker issue is created or enriche
 
 Executes a single task through the complete development lifecycle. Accepts plan documents, tracker issues, or task descriptions.
 
-1. **Setup** — Auto-create feature branch, parse plan document or fetch issue, and write the task's test plan (copied from the plan, or one TP line per stated acceptance criterion) to `.devflow/docs/evidence-{branch-slug}.md`. Under a `required` evidence policy, a missing ticket link or test plan is recorded as a self-attested exception or stops the run, before any code is written
+1. **Task setup** — Track supplies issue facts. Git sets up the feature branch. The command copies the test plan or writes one TP line per acceptance criterion to `.devflow/docs/evidence-{branch-slug}.md`. Under `required`, a missing ticket link or test plan needs a self-attested exception. Without one, the run stops before code changes
 2. **Implementation** — Write code on the feature branch
 3. **Refinement** — Polish (code clarity; at `full` only) + Harden (9-pillar quality; reports PASS, FIXED or BLOCKED; at `lean`, SKIPPED on a docs-only diff). Harden never reviews a deleted file or the old path of a rename; with an empty list it reports `no files reviewed`, and the final report shows that line. Alignment-fix commits get no self-review: Phase 6 Validate and `/code-review` check them
 4. **Alignment** — Evaluate verifies implementation matches the original request (at `standard` and `lean`, checked once)
@@ -191,8 +191,8 @@ Multi-type research with parallel investigators and trust-aware synthesis:
 Adaptive project release with learned configuration:
 
 1. **Pre-flight** — Validate branch state, changelog, and version. The last release tag comes from `release-trace.cjs last-tag`, which ignores tags that are not `vX.Y.Z` versions
-2. **Traceability** — Under a `required` evidence policy (and on every `--dry-run`), gather the release evidence and a per-commit trace map before the confirm. Untraced commits, or unknown coverage, are either recorded as self-attested exceptions in the release notes or halt the release
-3. **Execute** — Version bump, changelog, release commit, tag and GitHub release. Under `required`, the notes carry the commit list and any exceptions, each shipped issue gets a back-link comment, and the shipped issues are added to the release marker — a GitHub milestone, Jira fixVersion or Linear label, added and never replaced
+2. **Traceability** — Under `required` or with `--dry-run`, Track collects the release evidence and per-commit trace map if compliance is on. With compliance off, Git supplies only the commit list from local history. With compliance on and policy `required`, missing or unknown trace coverage needs a self-attested exception. Without one, the release stops.
+3. **Execute** — Bump the version and update the changelog. Commit, tag and create the GitHub release. Under `required`, the notes include the commit list and any exceptions. With compliance on and policy `required`, Track adds back-links to shipped issues and adds them to the release marker. The marker is a GitHub milestone, Jira fixVersion or Linear label. Track keeps its existing entries.
 4. **Report** — Summary of release outcome
 
 Release notes over 60,000 characters drop the commit list first, then cut the changelog at a line boundary with a truncation note; the exceptions are never dropped. Configuration is learned from prior releases and stored in `.release/RELEASE-FLOW.md`.
@@ -200,7 +200,7 @@ Release notes over 60,000 characters drop the commit list first, then cut the ch
 ```
 /release                     # Release using learned config
 /release patch               # Specify version bump type
-/release --dry-run           # Show the plan and the trace map, change nothing
+/release --dry-run           # Show the plan and trace map, or the commit list with compliance off
 ```
 
 ## /bug-analysis

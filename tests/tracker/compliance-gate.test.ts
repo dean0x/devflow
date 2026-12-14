@@ -76,13 +76,13 @@ const GATE = 'only when `EVIDENCE_POLICY` is `required`';
 const GATHER_GATE = 'under either policy when `DRY_RUN` is true, otherwise only when `EVIDENCE_POLICY` is `required`';
 
 /**
- * Named collector: the release command's lines that spawn `op` through the Git
+ * Named collector: the release command's lines that spawn `op` through the Track
  * agent — the call sites AC-17 counts. Driven by the live arm and by the probes.
  */
 function collectSpawnSteps(release: string, op: string): string[] {
   return release
     .split('\n')
-    .filter(line => line.includes(`\`${op}\``) && line.includes('Agent(subagent_type="Git")'));
+    .filter(line => line.includes(`Agent(subagent_type="Track")\` with \`OPERATION: ${op}\``));
 }
 
 /**
@@ -205,7 +205,7 @@ describe('AC-17: the release writes to shipped issues are gated by the caller an
       const others = OPS.filter(o => o.op !== op).map(o => o.op);
       for (const line of collectSpawnSteps(release, op)) {
         for (const other of others) {
-          expect(line, `the ${op} spawn also names ${other}`).not.toContain(`\`${other}\``);
+          expect(line, `the ${op} spawn also names ${other}`).not.toMatch(new RegExp(`\`(?:OPERATION: )?${other}\``));
         }
       }
     }
@@ -218,7 +218,7 @@ describe('AC-17: the release writes to shipped issues are gated by the caller an
     const doubled = `${release}\n${gated[0]}`;
     expect(collectSpawnSteps(doubled, associate.op), 'a pasted second 4c is a second call site').toHaveLength(2);
 
-    const ungated = '4c. **Associate shipped issues with the release** — spawn `Agent(subagent_type="Git")` with `associate-release` operation.';
+    const ungated = '4c. **Associate shipped issues with the release** — spawn `Agent(subagent_type="Track")` with `OPERATION: associate-release`.';
     const [seeded] = collectSpawnSteps(ungated, associate.op);
     expect(seeded, 'the collector must pick up the seeded spawn').toBeDefined();
     expect(seeded).not.toContain(GATE);
@@ -233,9 +233,7 @@ describe('AC-17: the release writes to shipped issues are gated by the caller an
 
   it('the evidence it consumes is gated on the same condition, so the pair cannot diverge', () => {
     expect(GATHER_GATE.includes(GATE), 'the gather condition must hold the back-link GATE verbatim').toBe(true);
-    const evidenceSteps = release
-      .split('\n')
-      .filter(line => line.includes('gather-release-evidence') && line.includes('Agent(subagent_type="Git")'));
+    const evidenceSteps = collectSpawnSteps(release, 'gather-release-evidence');
 
     expect(evidenceSteps, 'exactly one gather-release-evidence spawn in the release command').toHaveLength(1);
     expect(
@@ -247,9 +245,11 @@ describe('AC-17: the release writes to shipped issues are gated by the caller an
   });
 
   it('known-bad probe: a gather line that dropped the real-release arm is not GATHER_GATE', () => {
-    const ungated = '**Gather release evidence** — under either policy: spawn `Agent(subagent_type="Git")` with `gather-release-evidence` operation.';
-    expect(ungated).not.toContain(GATHER_GATE);
-    expect(ungated).not.toContain(GATE);
+    const ungated = '**Gather release evidence** — under either policy: spawn `Agent(subagent_type="Track")` with `OPERATION: gather-release-evidence`.';
+    const steps = collectSpawnSteps(ungated, 'gather-release-evidence');
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).not.toContain(GATHER_GATE);
+    expect(steps[0]).not.toContain(GATE);
   });
 
   for (const { op: OP, step } of OPS) for (const provider of PROVIDERS) {

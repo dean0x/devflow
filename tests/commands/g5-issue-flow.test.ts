@@ -8,7 +8,7 @@
  * agent" step was unreachable, and under compliance setup-task step 1c created a
  * DUPLICATE issue. The fix orders both commands: /plan writes `issue: pending`,
  * spawns, then patches that one line in place; /implement reads the frontmatter
- * first and forwards a non-`pending` value as the setup-task `ISSUE_INPUT`.
+ * first and forwards a non-`pending` value as the Track `ISSUE_INPUT`.
  *
  * PR timing: the CI gate skipped SEQUENTIAL because the PR was "not yet created",
  * while Phase 2 had the last sequential Code agent create it; #360 made SINGLE and
@@ -230,20 +230,20 @@ describe('/plan writes the artifact with `issue: pending`, then patches that lin
 })
 
 // ---------------------------------------------------------------------------
-// 2. /implement — read the frontmatter before setup-task; `pending` is absent (§3.9, AC-9)
+// 2. /implement — read the frontmatter before prepare-task-issue; `pending` is absent (§3.9, AC-9)
 // ---------------------------------------------------------------------------
 
 const IMPLEMENT_ORDER: readonly OrderRule[] = [
   {
-    label: 'the plan frontmatter is read before the setup-task spawn it feeds',
+    label: 'the plan frontmatter is read before the prepare-task-issue spawn it feeds',
     before: '**Plan Document Handling**',
-    after: 'OPERATION: setup-task',
+    after: 'OPERATION: prepare-task-issue',
   },
 ]
 
-/** The setup-task payload's `ISSUE_INPUT:` line, or null when there is not exactly one. */
-function setupTaskIssueInputLine(implement: string): string | null {
-  const payload = sliceBetween(implement, 'OPERATION: setup-task', '```')
+/** The prepare-task-issue payload's `ISSUE_INPUT:` line, or null when there is not exactly one. */
+function prepareTaskIssueInputLine(implement: string): string | null {
+  const payload = sliceBetween(implement, 'OPERATION: prepare-task-issue', '```')
   if (payload === null) return null
   const lines = payload.split('\n').filter(l => l.trimStart().startsWith('ISSUE_INPUT:'))
   return lines.length === 1 ? lines[0] : null
@@ -261,8 +261,8 @@ function planHandlingIssueStep(implement: string): string | null {
  * Named collector: the /implement sites that would forward a `pending` issue.
  *
  * Two sites, because the value crosses two: the Plan Document Handling step that
- * extracts it, and the setup-task payload line that carries it. `pending` is
- * /plan's marker for "no issue was created" — forwarded, it reaches setup-task
+ * extracts it, and the prepare-task-issue payload line that carries it. `pending` is
+ * /plan's marker for "no issue was created" — forwarded, it reaches prepare-task-issue
  * step 1 as a reference, fails the provider grammar, and the task runs with no
  * issue at all rather than letting step 1c create one.
  */
@@ -274,11 +274,11 @@ export function collectPendingForwarded(implement: string): string[] {
   } else if (!step.includes('`pending`') || !/treat it as absent/.test(step)) {
     out.push(`Plan Document Handling: the issue step does not treat \`pending\` as absent — "${step.trim()}"`)
   }
-  const line = setupTaskIssueInputLine(implement)
+  const line = prepareTaskIssueInputLine(implement)
   if (line === null) {
-    out.push('setup-task payload: no single ISSUE_INPUT: line')
-  } else if (!line.includes('frontmatter') || !line.includes('pending')) {
-    out.push(`setup-task payload: ISSUE_INPUT does not carry the frontmatter issue minus pending — "${line.trim()}"`)
+    out.push('prepare-task-issue payload: no single ISSUE_INPUT: line')
+  } else if (!line.includes('ISSUE_INPUT verbatim, if given')) {
+    out.push(`prepare-task-issue payload: ISSUE_INPUT does not carry the frontmatter issue minus pending — "${line.trim()}"`)
   }
   return out
 }
@@ -304,8 +304,8 @@ const D09DA34_IMPLEMENT_PHASE1 = [
   '',
 ].join('\n')
 
-describe('/implement reads the plan frontmatter before setup-task and treats `pending` as absent (§3.9, AC-9)', () => {
-  it('Plan Document Handling precedes the setup-task spawn', () => {
+describe('/implement reads the plan frontmatter before prepare-task-issue and treats `pending` as absent (§3.9, AC-9)', () => {
+  it('Plan Document Handling precedes the prepare-task-issue spawn', () => {
     expect(collectOrderViolations('implement.md', requireDistFile('implement.md'), IMPLEMENT_ORDER)).toEqual([])
   })
 
@@ -317,7 +317,7 @@ describe('/implement reads the plan frontmatter before setup-task and treats `pe
     const implement = requireDistFile('implement.md')
     // Non-vacuity: both sites resolve to exactly one line.
     expect(planHandlingIssueStep(implement)).not.toBeNull()
-    expect(setupTaskIssueInputLine(implement)).not.toBeNull()
+    expect(prepareTaskIssueInputLine(implement)).not.toBeNull()
     expect(collectPendingForwarded(implement)).toEqual([])
   })
 
@@ -325,18 +325,18 @@ describe('/implement reads the plan frontmatter before setup-task and treats `pe
     const violations = collectPendingForwarded(D09DA34_IMPLEMENT_PHASE1)
     expect(violations).toHaveLength(2)
     expect(violations[0]).toContain('Plan Document Handling')
-    expect(violations[1]).toContain('setup-task payload')
+    expect(violations[1]).toContain('prepare-task-issue payload')
   })
 
   it('known-bad probe: each site, reverted alone in the shipped file, is reported alone', () => {
     const implement = requireDistFile('implement.md')
     const step = planHandlingIssueStep(implement)
-    const line = setupTaskIssueInputLine(implement)
+    const line = prepareTaskIssueInputLine(implement)
     expect(step).not.toBeNull()
     expect(line).not.toBeNull()
     const seeds: ReadonlyArray<readonly [string, string, string]> = [
       ['Plan Document Handling', step as string, D09DA34_ISSUE_STEP],
-      ['setup-task payload', line as string, D09DA34_ISSUE_INPUT],
+      ['prepare-task-issue payload', line as string, D09DA34_ISSUE_INPUT],
     ]
     for (const [site, current, historical] of seeds) {
       const violations = collectPendingForwarded(replaceWholeLine(implement, current, historical))

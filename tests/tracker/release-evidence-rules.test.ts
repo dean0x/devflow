@@ -444,6 +444,63 @@ describe('#364: steps 1a and 6 are _common.mds text in every gather reference (A
 })
 
 // ---------------------------------------------------------------------------
+// The last tag is checked before it reaches a shell. Step 1's `git describe`
+// tag is repository text, and step 1a keeps it when `release-trace.cjs last-tag`
+// fails. So step 1a keeps it only in the release shape, and step 2 passes the
+// range as one quoted argument. Every reference that carries step 2 is read:
+// the Git `gather-commit-list` op and the three gather-release-evidence ops.
+// ---------------------------------------------------------------------------
+
+const RELEASE_TAG_SHAPE = '^v?[0-9]+\\.[0-9]+\\.[0-9]+$'
+
+/** The built references that carry the shared tag steps: the Git op, then each provider's gather. */
+function tagStepReferences(): ReadonlyArray<readonly [string, string]> {
+  const gitOp = extractOpSectionFromCorpus(gitOperationReferenceCorpus(), 'gather-commit-list', { mode: 'sole' }).content
+  return [['git gather-commit-list', gitOp], ...PROVIDERS.map(p => [`${p} gather-release-evidence`, gatherRef(p)] as const)]
+}
+
+/** Named collector: every `{last_tag}..` range in a reference that is not wrapped in single quotes. */
+export function collectUnquotedLastTagRanges(text: string): string[] {
+  return text.split('\n').filter(line => /(?<!')\{last_tag\}\.\./.test(line))
+}
+
+/** Named collector: every quoted `git log` range argument over `{last_tag}` in a reference. */
+export function collectQuotedLastTagRanges(text: string): string[] {
+  return [...text.matchAll(/git log --oneline '\{last_tag\}\.\.HEAD'/g)].map(m => m[0])
+}
+
+describe('the last tag is checked before it reaches a shell', () => {
+  it('step 1a keeps step 1\'s tag only in the release shape, else the initial-commit rule', () => {
+    for (const [name, text] of tagStepReferences()) {
+      const step = collectGatherStep(text, STEP_1A)
+      expect(step, `${name}: exactly one step 1a`).not.toBeNull()
+      expect(step, `${name}: the shape check`).toContain(
+        `keep step 1's tag only if it matches \`${RELEASE_TAG_SHAPE}\`, else use step 1's initial-commit rule; report status \`INDETERMINATE (last release tag unresolved)\``,
+      )
+    }
+  })
+
+  it('step 2 runs only with a checked tag and passes the range as one quoted argument after the options', () => {
+    for (const [name, text] of tagStepReferences()) {
+      expect(collectGatherStep(text, '2. Collect commit list:'), `${name}: step 2 states its own condition`).toContain(
+        "only with a `{last_tag}` that passed step 1a, run `git log --oneline '{last_tag}..HEAD'`",
+      )
+      expect(collectQuotedLastTagRanges(text), `${name}: the quoted range`).toHaveLength(1)
+      expect(collectUnquotedLastTagRanges(text), `${name}: no bare range`).toEqual([])
+    }
+  })
+
+  it('known-bad probe: the collectors report the bare range and clear the quoted one', () => {
+    const bare = '2. Collect commit list: `git log {last_tag}..HEAD --oneline` — take the first ≤100 entries'
+    const quoted = "2. Collect commit list: `git log --oneline '{last_tag}..HEAD'` — take the first ≤100 entries"
+    expect(collectUnquotedLastTagRanges(bare)).toHaveLength(1)
+    expect(collectQuotedLastTagRanges(bare)).toEqual([])
+    expect(collectUnquotedLastTagRanges(quoted)).toEqual([])
+    expect(collectQuotedLastTagRanges(quoted)).toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Every status a gather reference reports is a value of the domain the
 // agent's Output declares. Jira and Linear reported PARTIAL and TRUNCATED for a
 // year under a three-value declaration; /release classifies by that declaration.
@@ -673,7 +730,11 @@ describe('code-host release notes', () => {
 
   it('passes the section and grammar to release creation, and the raw list only to tracker operations', () => {
     const release = readFileSync(path.join(ROOT, 'dist/commands/release.md'), 'utf8')
-    const step = (op: string) => release.split('\n').find(line => line.includes(`with \`${op}\` operation`))
+    const step = (op: string) => release.split('\n').find(line => line.includes(
+      op === 'create-release'
+        ? 'Agent(subagent_type="Git")` with `create-release` operation'
+        : `Agent(subagent_type="Track")\` with \`OPERATION: ${op}\``,
+    ))
     for (const op of ['gather-release-evidence', 'create-release']) {
       expect(step(op), op).toContain('`SHIPPED_SECTION`')
       expect(step(op), op).toContain('`SHIPPED_GRAMMAR`')

@@ -25,7 +25,8 @@ import { describe, it, expect } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { DEVFLOW_PLUGINS, getAllSkillNames, getAllAgentNames, getAllRuleNames, getAllCommandNames } from '../src/core/plugins.js';
-import { BUILT_IN_SPAWN_TYPES, resolveAgentSource } from './helpers.js';
+import { BUILT_IN_SPAWN_TYPES, collectOperationNames, compiledBuilds, compiledCommandTrees, resolveAgentSource } from './helpers.js';
+import { GIT_OPERATIONS, TRACK_OPERATIONS } from '../src/core/mds-variants.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ASSETS_DIR = path.join(ROOT, 'src', 'assets');
@@ -421,6 +422,15 @@ describe('Guard 5 (build-gated): spawned agents ↔ plugin agent declarations', 
     ).toHaveLength(0);
   });
 
+  it('declares the Git and Track charter routes in ambient and retains Setup in core skills', () => {
+    const ambient = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-ambient');
+    const missingRoutes = (agents: readonly string[]): string[] =>
+      ['git', 'track'].filter(agent => !agents.includes(agent));
+    expect(missingRoutes(ambient?.agents ?? [])).toEqual([]);
+    expect(missingRoutes(ambient?.agents.filter(agent => agent !== 'track') ?? [])).toEqual(['track']);
+    expect(DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-core-skills')?.agents).toContain('setup');
+  });
+
   it('known-bad probes: every spawn type is harvested, Plan and general-purpose included, because no built-in is exempt', () => {
     // devflow ships an agent for Explore and for Plan, so the closed set of exempt built-ins is empty.
     expect(BUILT_IN_SPAWN_TYPES).toEqual([]);
@@ -441,130 +451,162 @@ describe('Guard 5 (build-gated): spawned agents ↔ plugin agent declarations', 
   });
 });
 
-// ---------------------------------------------------------------------------
-// Guard 6: Build-gated operation contract — OPERATION: values in Git-agent
-//   spawn blocks ↔ the `## Operations` routing table in git.md
-//
-// Forward:  every OPERATION: X inside a Git-agent spawn block in a compiled
-//           command is routed by the `## Operations` table in git.md.
-// Reverse:  every operation the table routes is referenced by name in at
-//           least one compiled command, OR is listed in INTERNAL_OPS.
-//
-// INTERNAL_OPS: operations that are invoked by other git.md operations rather
-// than directly from a compiled command. Each entry must have a comment
-// explaining why it is exempt from the reverse caller check.
-// ---------------------------------------------------------------------------
+// Guard 6: each call must route in the build it uses. Every route must have a
+// caller somewhere across the on and off trees, or a named internal caller.
+const ROUTED_OPS = { Git: GIT_OPERATIONS, Track: TRACK_OPERATIONS } as const;
+type RoutedAgent = keyof typeof ROUTED_OPS;
+type RouteMap = ReadonlyMap<RoutedAgent, ReadonlySet<string>>;
+const ROUTED_AGENTS = ['Git', 'Track'] as const satisfies readonly RoutedAgent[];
+const isRoutedAgent = (agent: string | undefined): agent is RoutedAgent => agent === 'Git' || agent === 'Track';
+const ROUTED_OP_MENTION = new RegExp(String.raw`(?<![\w-])(?:${Object.values(ROUTED_OPS).flat().join('|')})(?![\w-])`, 'g');
+const ROUTED_OP_SET = new Set<string>(Object.values(ROUTED_OPS).flat());
+const OPERATION_VALUE = /\bOPERATION:[ \t]+([a-z][a-z0-9-]*)\b/g;
 
-describe('Guard 6 (build-gated): OPERATION: values ↔ git.md ## Operations routing table', () => {
-  const distCommandsDir = path.join(ROOT, 'dist', 'commands');
-  // Dist-preferred resolver — zero test edits needed in Phase 1 when git.md → git.mds (AC-0.7)
-  const gitAgentPath = resolveAgentSource('git').path;
+const INLINE_OPERATIONS = [
+  { file: 'resolve.md', pattern: /Run the script inline — it is the whole `update-pr-evidence` operation, with no Git agent spawn(?: —|:)/, op: 'update-pr-evidence', reason: 'Bash refreshes evidence inline.' },
+  { file: 'resolve.md', pattern: /Run the script inline — it is the whole `check-merge-readiness` operation, with no Git agent spawn(?: —|:)/, op: 'check-merge-readiness', reason: 'Bash checks merge readiness inline.' },
+] as const;
 
-  // Operations that are not directly invoked from compiled commands.
-  // Each entry must have a comment explaining the exemption.
-  const INTERNAL_OPS = new Set([
-    // Invoked by setup-task step 1b when .devflow/conventions.md is absent — internal
-    // to the Git agent; no compiled command calls it directly.
-    'learn-conventions',
-    // Task setup runs this operation in the same Git spawn.
-    'prepare-task-issue',
-    // Run as step 3 of check-merge-readiness ("Fetch CI status (same logic as
-    // `check-ci-status`)"), which loads references/pr/check-ci-status.md and applies it to its
-    // own PR_NUMBER in the same spawn. The commands that used to spawn it directly now wait on
-    // CI through ci-wait.cjs, so only the merge-readiness op still invokes it; ci-wait's
-    // classifier stays parity-tested against that reference's step 5.
-    'check-ci-status',
-    // SG-11: fetch-issues-batch is now wired live from plan.mds Gate 0 (multi-issue path) —
-    // it is no longer internal-only. Removed from INTERNAL_OPS; added to REQUIRED_OPS in
-    // git-agent.test.ts (AC-0.11).
+interface OperationCall {
+  readonly agent: RoutedAgent | undefined;
+  readonly op: string;
+  readonly location: string;
+  readonly inline?: true;
+}
+
+function collectOperationCalls(file: string, text: string): OperationCall[] {
+  const calls: OperationCall[] = [];
+  let fenced = false;
+  let header: string | undefined;
+  for (const [index, line] of text.split('\n').entries()) {
+    if (/^\s*```/.test(line)) {
+      fenced = !fenced;
+      header = undefined;
+      continue;
+    }
+    const location = `${file}:${index + 1}`;
+    if (fenced) {
+      header = /^\s*Agent\(subagent_type="([^"]+)"/.exec(line)?.[1] ?? /\bagentType:\s*"([^"]+)"/.exec(line)?.[1] ?? header;
+      const op = /^[ \t]*"?OPERATION:[ \t]+([a-z][a-z0-9-]*)\b/.exec(line)?.[1];
+      if (op !== undefined && (isRoutedAgent(header) || ROUTED_OP_SET.has(op))) {
+        calls.push({ agent: isRoutedAgent(header) ? header : undefined, op, location });
+      }
+      continue;
+    }
+    const agent = /\bsubagent_type\s*=\s*"([^"]+)"/.exec(line)?.[1];
+    const explicit = [...line.matchAll(OPERATION_VALUE)].map(match => match[1]);
+    const inline = INLINE_OPERATIONS.find(row => path.basename(file) === row.file && row.pattern.test(line));
+    if (inline !== undefined && agent === undefined && explicit.length === 0) {
+      calls.push({ agent: 'Git', op: inline.op, location, inline: true });
+      continue;
+    }
+    // A reference to a previous spawn, or a prohibition on a second spawn, is not a call.
+    const positiveSpawn = /\bspawns?\s+(?:`|[A-Za-z])/i.test(line) && !/\bspawn\s+(?:returned|nothing)\b/i.test(line) && !/\b(?:never|do not) spawn\b/i.test(line);
+    const mentioned = positiveSpawn ? [...line.matchAll(ROUTED_OP_MENTION)].map(match => match[0]) : [];
+    for (const op of new Set([...explicit, ...mentioned])) {
+      if (isRoutedAgent(agent) || ROUTED_OP_SET.has(op)) {
+        calls.push({ agent: isRoutedAgent(agent) ? agent : undefined, op, location });
+      }
+    }
+  }
+  return calls;
+}
+
+function invalidCalls(routes: RouteMap, calls: readonly OperationCall[]): string[] {
+  return calls.flatMap(({ agent, op, location, inline }) => {
+    if (inline) return [];
+    if (agent === undefined) return [`${location}: OPERATION: ${op} has no Git or Track agent type`];
+    return routes.get(agent)?.has(op) ? [] : [`${location}: ${agent} does not route ${op}`];
+  });
+}
+
+const INTERNAL_GIT_OPS = new Set([
+  'learn-conventions', // setup-task loads it if conventions are absent.
+  'check-ci-status', // check-merge-readiness loads it for its PR.
+]);
+
+function uncalledRoutes(routes: RouteMap, calls: readonly OperationCall[]): string[] {
+  const called = new Set(calls.map(({ agent, op }) => `${agent}/${op}`));
+  return [...routes].flatMap(([agent, ops]) => [...ops]
+    .filter(op => !called.has(`${agent}/${op}`) && !(agent === 'Git' && INTERNAL_GIT_OPS.has(op)))
+    .map(op => `${agent} routes ${op} but no compiled command calls it`));
+}
+
+function builtRoutes(complianceOff: boolean): RouteMap {
+  return new Map(ROUTED_AGENTS.map(agent => {
+    const key = complianceOff ? 'compliance-off' : 'on';
+    const build = compiledBuilds('agents', agent.toLowerCase()).find(candidate => candidate.key === key);
+    expect(build, `${agent} must have a ${key} build`).toBeDefined();
+    const ops = collectOperationNames(build?.text ?? '');
+    expect(ops.length, `${agent} must route operations in its ${key} build`).toBeGreaterThan(0);
+    return [agent, new Set(ops)];
+  }));
+}
+
+describe('Guard 6: Git and Track operation calls match their routing tables', () => {
+  it('checks calls per build and reverse reach across every command tree', async () => {
+    const on = builtRoutes(false);
+    const off = builtRoutes(true);
+    const allCalls: OperationCall[] = [];
+    const violations: string[] = [];
+    for (const tree of compiledCommandTrees(ROOT)) {
+      const files = (await fs.readdir(path.join(ROOT, tree))).filter(file => file.endsWith('.md'));
+      expect(files.length, tree).toBeGreaterThan(0);
+      const calls = (await Promise.all(files.map(async file => {
+        const rel = `${tree}/${file}`;
+        return collectOperationCalls(rel, await fs.readFile(path.join(ROOT, rel), 'utf-8'));
+      }))).flat();
+      violations.push(...invalidCalls(tree.includes('compliance') ? off : on, calls));
+      allCalls.push(...calls);
+    }
+    expect(new Set(allCalls.flatMap(call => call.agent === undefined || call.inline ? [] : [call.agent])).size).toBeGreaterThanOrEqual(2);
+    expect(violations).toEqual([]);
+    expect(uncalledRoutes(on, allCalls)).toEqual([]);
+    expect(uncalledRoutes(off, allCalls)).toEqual([]);
+  });
+
+  const routes: RouteMap = new Map([
+    ['Git', new Set(['gather-commit-list'])], ['Track', new Set(['fetch-issue'])],
   ]);
 
-  it('spawned OPERATION: values match git.md declarations (fail-loud when dist absent)', async () => {
-    const distExists = await fs.access(distCommandsDir).then(() => true).catch(() => false);
-    // FAIL-LOUD: a guard that silently skips on a missing build artifact is not a guard.
-    expect(
-      distExists,
-      'dist/commands/ is absent — run `npm run build:mds` first (Guard 6 cannot verify without compiled files)',
-    ).toBe(true);
+  it('uses the nearest header in a fence and rejects a Track op sent to Git', () => {
+    const calls = collectOperationCalls('probe.md', [
+      '```text', 'Agent(subagent_type="Git"):', '"OPERATION: fetch-issue',
+      'Agent(subagent_type="Track"):', '"OPERATION: fetch-issue', '```',
+    ].join('\n'));
+    expect(calls.map(call => call.agent)).toEqual(['Git', 'Track']);
+    expect(invalidCalls(routes, calls)).toEqual(['probe.md:3: Git does not route fetch-issue']);
+  });
 
-    // --- Parse declared operations from git.md ---
-    // The agent body routes operations through its `## Operations` table (each operation's
-    // text lives in its own reference), so a declaration is a first-cell row under that heading.
-    const gitContent = await fs.readFile(gitAgentPath, 'utf-8');
-    const declaredOps = new Set<string>();
-    const operationsAt = gitContent.search(/^## Operations\s*$/m);
-    for (const line of operationsAt === -1 ? [] : gitContent.slice(operationsAt).split('\n').slice(1)) {
-      if (/^## /.test(line)) break;
-      const row = /^\|\s*`([a-z][a-z0-9-]*)`\s*\|/.exec(line);
-      if (row !== null) declaredOps.add(row[1]);
-    }
-    expect(
-      declaredOps.size,
-      'git.md must route at least one operation in its ## Operations table — is the file empty or renamed?',
-    ).toBeGreaterThan(0);
+  it('checks prose, including a lead-in with an op but no explicit agent type', () => {
+    const calls = collectOperationCalls('probe.md', [
+      'Spawn `Agent(subagent_type="Track")` with `OPERATION: fetch-issue`.',
+      'Spawn `Agent(subagent_type="Git")` with `fetch-issue`.',
+      'Spawn the Track agent with `OPERATION: fetch-issue`:',
+      'Never spawn `fetch-issue` again.',
+      'If the spawn returned an issue, use its fetch-issue result.',
+    ].join('\n'));
+    expect(calls.map(call => call.agent)).toEqual(['Track', 'Git', undefined]);
+    expect(invalidCalls(routes, calls)).toEqual([
+      'probe.md:2: Git does not route fetch-issue',
+      'probe.md:3: OPERATION: fetch-issue has no Git or Track agent type',
+    ]);
+  });
 
-    // --- Scan compiled commands ---
-    const distFiles = await fs.readdir(distCommandsDir);
-    const violations: string[] = [];
+  it('requires the correct agent for whole operation names, even beside inline work', () => {
+    const calls = collectOperationCalls('resolve.md', [
+      'Use `Agent(subagent_type="Code")` with `OPERATION: fetch-issue`.',
+      'The command spawns the Git agent for `fetch-issue`.',
+      'Run the script inline — it is the whole `update-pr-evidence` operation, with no Git agent spawn: `OPERATION: fetch-issue`.',
+      'Spawn the Code agent with `prefetch-issue` or `fetch-issue_extra`.',
+    ].join('\n'));
+    expect(invalidCalls(routes, calls)).toEqual([1, 2, 3].map(line =>
+      `resolve.md:${line}: OPERATION: fetch-issue has no Git or Track agent type`));
+  });
 
-    // Forward check state: ops seen in Git-agent spawn blocks across all compiled commands.
-    const calledOpsInGitBlocks = new Set<string>();
-
-    // Reverse check state: op names found anywhere in compiled command content.
-    // This catches both OPERATION: block calls and prose references (e.g. "spawn Git with
-    // `gather-release-evidence` operation"). Operations that genuinely have NO reference
-    // in any compiled command must be in INTERNAL_OPS.
-    const opNameFoundInAnyFile = new Map<string, boolean>();
-    for (const op of declaredOps) opNameFoundInAnyFile.set(op, false);
-
-    for (const file of distFiles.filter(f => f.endsWith('.md'))) {
-      const content = await fs.readFile(path.join(distCommandsDir, file), 'utf-8');
-
-      // Reverse check: mark any declared op whose name appears anywhere in this file.
-      for (const op of declaredOps) {
-        if (content.includes(op)) opNameFoundInAnyFile.set(op, true);
-      }
-
-      // Forward check: scan code fence blocks for Git-agent spawns.
-      // A fence is a Git-agent block if it contains Agent(subagent_type="Git") or agentType: "Git".
-      const fencePattern = /```[^\n]*\n([\s\S]*?)```/g;
-      let match;
-      while ((match = fencePattern.exec(content)) !== null) {
-        const block = match[0];
-        const isGitBlock =
-          /Agent\(subagent_type="Git"/.test(block) ||
-          /agentType:\s*"Git"/.test(block);
-        if (!isGitBlock) continue;
-
-        // Parse OPERATION: lines within the fence.
-        // Compiled MDS fences emit OPERATION: inside a JSON string literal, so lines start
-        // with optional whitespace and an optional double-quote before OPERATION: (Guard 6 fix).
-        for (const opMatch of block.matchAll(/^[ \t]*"?OPERATION: (\S+)/gm)) {
-          const opName = opMatch[1];
-          calledOpsInGitBlocks.add(opName);
-          if (!declaredOps.has(opName)) {
-            violations.push(
-              `${file}: Git-agent spawn calls OPERATION: ${opName} but git.md's ## Operations table has no row for ${opName}`,
-            );
-          }
-        }
-      }
-    }
-
-    // Reverse check: every declared op must be referenced in at least one compiled
-    // command (by name, in any context) or be explicitly internal.
-    for (const op of declaredOps) {
-      if (!opNameFoundInAnyFile.get(op) && !INTERNAL_OPS.has(op)) {
-        violations.push(
-          `git.md's ## Operations table routes ${op} but no compiled command references it ` +
-          `(add to INTERNAL_OPS if this op is invoked internally by another git.md operation)`,
-        );
-      }
-    }
-
-    expect(
-      violations,
-      `Operation contract violations (fix src/assets/agents/git.mds or caller commands):\n  ${violations.join('\n  ')}`,
-    ).toHaveLength(0);
+  it('counts an off-only call but rejects an uncalled Track route', () => {
+    const calls = collectOperationCalls('dist/compliance-off/commands/release.md',
+      'Spawn `Agent(subagent_type="Git")` with `OPERATION: gather-commit-list`.');
+    expect(uncalledRoutes(routes, calls)).toEqual(['Track routes fetch-issue but no compiled command calls it']);
   });
 });

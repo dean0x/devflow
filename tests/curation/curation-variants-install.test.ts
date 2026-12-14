@@ -22,6 +22,7 @@ import * as path from 'path';
 import { installViaFileCopy, type Spinner } from '../../src/targets/claude-code/installer.js';
 import {
   applyVariantToggle,
+  convergePromptVariants,
   convergeVariantAxes,
   describeCurationConverge,
   curationToggleSkew,
@@ -527,6 +528,29 @@ describe('convergeVariantAxes on the curation axis: agent model and effort overr
 
       expect(await read(installedAgent('code'))).toBe(keepsPair ? routedAgentText('OFF') : agentText('OFF'));
       expect(warnings).toEqual(keepsPair ? [] : [expect.stringContaining('mismatch for "code.md"')]);
+    },
+  );
+
+  it.each([['unproven', false, true], ['agreed', true, true], ['mismatch', true, false]] as const)(
+    'preserves the Track MCP stamp when its installed pair is %s', async (kind, listener, keepsPair) => {
+      const shipped = '---\nname: Track\nmodel: haiku\neffort: medium\ntools: ["Bash", "Read", "Write", "ToolSearch"]\n---\n';
+      const routed = shipped.replace('model: haiku\neffort: medium', 'model: grok\nprovider: cursor\neffort: low');
+      const stamp = (text: string) => text.replace('"ToolSearch"]', '"ToolSearch", "mcp__linear"]');
+      await write(path.join(pkg, 'dist', 'variant-axes.json'), JSON.stringify({ version: 1, hosts: {
+        'agents/track': { compliance: true, curation: false, tdd: false, design: false },
+      } }));
+      await write(path.join(variantOffDir('compliance-off', 'agents', pkg), 'track.md'), shipped + 'OFF\n');
+      await seedCarryCatalog(kind === 'agreed' ? 'cursor' : 'gemini');
+      vi.spyOn(relayIdentity, 'verifyRelayIdentity').mockResolvedValue(listener ? relayProof : { ok: false, error: 'absent' });
+      await write(installedAgent('track'), stamp(routed) + 'ON\n');
+
+      const result = await convergePromptVariants({ claudeDir, devflowDir, packageRoot: pkg, warn, plugins: FULL_SELECTION,
+        switches: { ...ALL_SWITCHES_ON, compliance: false } });
+
+      expect(result.converged).toBe(true);
+      expect(result.agentsRewritten).toEqual(['track.md']);
+      expect(await read(installedAgent('track'))).toBe(stamp(keepsPair ? routed : shipped) + 'OFF\n');
+      expect(warnings).toEqual(keepsPair ? [] : [expect.stringContaining('mismatch for "track.md"')]);
     },
   );
 

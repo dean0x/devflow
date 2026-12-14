@@ -112,6 +112,7 @@ export const RELEASED_SHIPPED_NAMES: ReleasedShippedNames = Object.freeze({
     'synthesizer',
     'tech-debt',
     'test',
+    'track', // not yet in a release
     'tracker',
     'triage',
     'validate',
@@ -415,6 +416,7 @@ export const RELEASED_SHIPPED_NAMES: ReleasedShippedNames = Object.freeze({
       'references/pr/create-release.md',
       'references/pr/ensure-pr-ready.md',
       'references/pr/fetch-review-threads.md',
+      'references/pr/gather-commit-list.md', // not yet in a release
       'references/pr/post-resolution-summary.md',
       'references/pr/post-review-summary.md',
       'references/pr/resolve-review-threads.md',

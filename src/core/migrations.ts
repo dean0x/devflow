@@ -14,8 +14,16 @@ import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { pooled } from './pool.js';
 import { getMemoryDir } from './project-paths.js';
-import { LEGACY_AGENT_KEYS, canonicaliseAgentKeys, parseAgentMappingEnvelope } from './agent-models.js';
-import { migrateLegacyTrackerConventions } from './tracker.js';
+import {
+  EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, isMappingLimit, parseAgentMappingEnvelope, saveAgentMappingEnvelope,
+  type ParseEnvelopeResult,
+} from './agent-models.js';
+import { isEffortLevel, isValidAgentModelName } from './agent-frontmatter.js';
+import { modelCacheDir } from './cache.js';
+import { getExternalModelsCached } from './model-discovery.js';
+import { proxyUpdateLockMessage, withProxyUpdateLock } from './proxy-update-lock.js';
+import { checkModelLinePair, ROUTING_PROVIDERS, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
+import { TRACK_AGENT_NAME, migrateLegacyTrackerConventions } from './tracker.js';
 
 export type MigrationScope = 'global' | 'per-project';
 
@@ -49,6 +57,8 @@ export type PerProjectMigrationContext = {
 export interface MigrationRunResult {
   infos: string[];
   warnings: string[];
+  /** Report the warning but leave this migration off the applied list until the next init. */
+  retry?: true;
 }
 
 /**
@@ -134,6 +144,84 @@ function canonicaliseAgentKeysRun(migrationId: string): (ctx: GlobalMigrationCon
   }
 }
 
+const COPY_GIT_OVERRIDE = 'copy-git-override-to-track-v1';
+
+type TrackModelCopy = { kind: 'skip' | 'warn' } | { kind: 'copy'; provider?: RoutingProviderId };
+
+/** Copy only Claude or subscription routes. Pin a bare legacy name to its fresh catalog owner. */
+function trackModelCopyPolicy(entry: ModelLineEntry & { model: string }, devflowDir: string): TrackModelCopy {
+  const pair = checkModelLinePair(entry);
+  if (pair.kind === 'mismatch') return { kind: 'skip' };
+  if (pair.kind === 'claude') return { kind: 'copy' };
+  if ('provider' in pair) {
+    const policy = ROUTING_PROVIDERS[pair.provider];
+    if (!('billing' in policy) || policy.billing !== 'subscription') return { kind: 'warn' };
+    return { kind: 'copy', provider: entry.provider === undefined ? undefined : pair.provider };
+  }
+  const catalog = getExternalModelsCached(modelCacheDir(devflowDir));
+  const row = catalog.known && catalog.source === 'cache' ? catalog.bareLines.get(entry.model) : undefined;
+  return row?.billing === 'subscription' ? { kind: 'copy', provider: row.provider } : { kind: 'warn' };
+}
+
+/**
+ * D-PAID: A model that can incur charges needs an explicit choice for Track.
+ *
+ * A failure that can pass leaves the migration pending for the next init: a busy, unverified or
+ * unusable update lock, an unwritable folder, a read error, invalid JSON, a failed write or a lost lock.
+ * A limit that the file itself breaks never passes, so the migration is applied with one warning
+ * that names the manual command.
+ */
+async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): Promise<MigrationRunResult> {
+  const retry = (message: string): MigrationRunResult => ({
+    infos: [], warnings: [`${COPY_GIT_OVERRIDE}: ${message}`], retry: true,
+  });
+  const giveUp = (warnings: readonly string[], cause: string, model?: string): MigrationRunResult => ({
+    infos: [],
+    warnings: [...warnings, `${COPY_GIT_OVERRIDE}: ${cause.replace(/\.$/, '')}. Did not copy the Git override to Track. ` +
+      `To set it, run \`devflow agents --set track${model === undefined ? '' : ` --model ${model}`}\`.`],
+  });
+  const onUnreadable = (warn: Extract<ParseEnvelopeResult, { kind: 'warn' }>): MigrationRunResult =>
+    isMappingLimit(warn.cause) ? giveUp([], warn.message) : retry(warn.message);
+  const filePath = path.join(devflowDir, 'agent-models.json');
+  const snapshot = await parseAgentMappingEnvelope(filePath);
+  if (snapshot.kind === 'warn') return onUnreadable(snapshot);
+  if (snapshot.kind === 'skip' || !Object.hasOwn(snapshot.rawAgents, 'git') ||
+      Object.hasOwn(snapshot.rawAgents, TRACK_AGENT_NAME)) return { infos: [], warnings: [] };
+
+  const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async lock => {
+    const infos: string[] = [];
+    const warnings: string[] = [];
+    // Read again under the lock so an intervening override takes precedence.
+    const parsed = await parseAgentMappingEnvelope(filePath);
+    if (parsed.kind === 'warn') return onUnreadable(parsed);
+    if (parsed.kind === 'skip' || !Object.hasOwn(parsed.rawAgents, 'git') ||
+        Object.hasOwn(parsed.rawAgents, TRACK_AGENT_NAME)) return { infos, warnings };
+
+    const git = parsed.rawAgents.git;
+    if (typeof git !== 'object' || git === null || Array.isArray(git)) return { infos, warnings };
+    const { model, provider, effort } = git as Record<string, unknown>;
+    const track: { model?: string; provider?: RoutingProviderId; effort?: string } = {};
+    if (typeof model === 'string' && isValidAgentModelName(model)) {
+      const decision = trackModelCopyPolicy({ model, provider }, devflowDir);
+      if (decision.kind === 'warn') {
+        warnings.push(`Did not copy the Git model override \`${model}\` to Track because it can incur charges. ` +
+          `To set it, run \`devflow agents --set track --model ${model}\`.`);
+      } else if (decision.kind === 'copy') {
+        track.model = model;
+        if (decision.provider !== undefined) track.provider = decision.provider;
+      }
+    }
+    if (typeof effort === 'string' && (isEffortLevel(effort) || effort === EFFORT_INHERIT)) track.effort = effort;
+    if (track.model === undefined && track.effort === undefined) return { infos, warnings };
+
+    const updated = { ...parsed.envelope, agents: { ...parsed.rawAgents, [TRACK_AGENT_NAME]: track } };
+    const saved = await saveAgentMappingEnvelope(devflowDir, updated, lock);
+    if (saved.ok) return { infos, warnings };
+    return isMappingLimit(saved.error.kind) ? giveUp(warnings, saved.error.message, track.model) : retry(saved.error.message);
+  });
+  return result.ok ? result.value : retry(proxyUpdateLockMessage(result.error));
+}
+
 /**
  * D31: Registry pattern over scattered `if (!applied.includes(...))` conditionals.
  *
@@ -153,19 +241,13 @@ function canonicaliseAgentKeysRun(migrationId: string): (ctx: GlobalMigrationCon
  * This was acceptable with an empty MIGRATIONS registry (D37: the vacuous-truth
  * case); this registry's first real entry is added below. Fix deferred.
  *
- * Note how that interacts with the `canonicalise-agent-keys-vN` entries: runGlobalMigration
- * marks a migration applied for ANY non-throwing return, and those entries never
- * throw — it catches every I/O and parse failure and returns it as a *warning*.
- * So it does NOT hit the unbounded-retry path. It hits the opposite one: a
- * transient EACCES or a failed write records the migration as applied and it
- * never runs again, leaving legacy keys on disk permanently.
- *
- * That is survivable by design rather than by luck: `readAgentMapping` applies
- * canonicaliseAgentKeys on EVERY read, so a user whose disk migration silently
- * failed still resolves their overrides correctly, and the next write persists
- * the canonical keys. The disk file self-heals; only the one-time rewrite is
- * lost. A future fix should make genuine I/O failure (as distinct from
- * "malformed file, skip it") throw so the runner retries it.
+ * A warning alone counts as success. The `canonicalise-agent-keys-vN` entries
+ * use this rule because `readAgentMapping` applies the same key map on each
+ * read. The Track copy has no such fallback. It returns `retry: true` with
+ * a warning if a failure can pass: a lock or read error, invalid JSON, or a
+ * failed write. The next init checks the file again, so a Track override that
+ * the user added takes precedence. A limit that the file itself breaks never
+ * passes, so the copy is applied with one warning that names the manual command.
  */
 export const MIGRATIONS: readonly AnyMigration[] = [
   {
@@ -223,6 +305,12 @@ export const MIGRATIONS: readonly AnyMigration[] = [
         }
       }
     },
+  },
+  {
+    id: COPY_GIT_OVERRIDE,
+    description: 'Copy Git model and effort overrides to Track without copying paid models',
+    scope: 'global',
+    run: copyGitOverrideToTrack,
   },
 ];
 
@@ -349,7 +437,7 @@ async function runGlobalMigration(
 }> {
   try {
     const runResult = await migration.run(ctx);
-    return { applied: true, failure: null, infos: runResult.infos, warnings: runResult.warnings };
+    return { applied: !runResult.retry, failure: null, infos: runResult.infos, warnings: runResult.warnings };
   } catch (error) {
     return {
       applied: false,
@@ -429,7 +517,7 @@ async function runPerProjectMigration(
     }
   }
 
-  const applied = results.every(r => r.status === 'fulfilled');
+  const applied = results.every(r => r.status === 'fulfilled' && !r.value.retry);
   return { applied, failures, infos, warnings };
 }
 
@@ -472,13 +560,10 @@ export async function runMigrations(
         devflowDir: ctx.devflowDir,
       };
       const outcome = await runGlobalMigration(migration, globalCtx);
-      if (outcome.applied) {
-        newlyApplied.push(migration.id);
-        infos.push(...outcome.infos);
-        warnings.push(...outcome.warnings);
-      } else if (outcome.failure) {
-        failures.push(outcome.failure);
-      }
+      infos.push(...outcome.infos);
+      warnings.push(...outcome.warnings);
+      if (outcome.applied) newlyApplied.push(migration.id);
+      if (outcome.failure) failures.push(outcome.failure);
     } else if (migration.scope === 'per-project') {
       const outcome = await runPerProjectMigration(migration, ctx, discoveredProjects);
       failures.push(...outcome.failures);

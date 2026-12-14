@@ -622,9 +622,9 @@ describe('expandVariants', () => {
   });
 
   it('emits each code-host op once and keeps the tracker roster at or above the floor', () => {
-    const ops = ['ensure-pr-ready', 'create-release'];
+    const ops = ['ensure-pr-ready', 'create-release', 'gather-commit-list'];
     const pairs = valueOf(expandVariants());
-    expect(pairs.filter(pair => pair.relPath.startsWith('pr/'))).toHaveLength(10);
+    expect(pairs.filter(pair => pair.relPath.startsWith('pr/'))).toHaveLength(11);
     for (const op of ops) {
       expect(pairs.filter(pair => pair.op === op).map(pair => pair.relPath)).toEqual([`pr/${op}.md`]);
       for (const provider of ['github', 'jira', 'linear']) {
@@ -1715,11 +1715,11 @@ describe('the build id (D-BUILD-ID)', () => {
 // Every compliance-on install gets 24 provider, 10 host, 5 root and 3 tracker contract files.
 // Moves from 44 to 42: three shared references replace nine provider copies.
 // Three prepare-task-issue files and the off-GitHub contract join the manifest.
-const INSTALLED_REFS = 42;
+const INSTALLED_REFS = 43;
 
 // The compliance-off manifest omits 13 operation files and the publication gate.
 // Moves from 30 to 28: it has the same net loss of two files as the compliance-on manifest.
-const INSTALLED_REFS_COMPLIANCE_OFF = 28;
+const INSTALLED_REFS_COMPLIANCE_OFF = 29;
 
 describe('installedReferenceManifest — every provider, whatever the machine selected', () => {
   const generated = generatedReferenceManifest();
@@ -1894,7 +1894,7 @@ describe('POSTING_OPS and the compliance-off reference manifest (TP-56)', () => 
   });
 
   it('keeps check-merge-readiness and every other document the posting steps do not own', () => {
-    expect(off).toEqual(expect.arrayContaining(['pr/check-merge-readiness.md', 'pr/ensure-pr-ready.md', 'pr/create-release.md']));
+    expect(off).toEqual(expect.arrayContaining(['pr/check-merge-readiness.md', 'pr/ensure-pr-ready.md', 'pr/create-release.md', 'pr/gather-commit-list.md']));
     for (const keep of ['trust-rule.md', 'decision-markers.md', 'learn-conventions.md', 'tracker/_mcp.md']) {
       expect(off, `${keep} is not a posting reference`).toContain(keep);
     }

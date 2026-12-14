@@ -71,8 +71,8 @@ describe('buildAssetMaps', () => {
     // 'accessibility' first appears in devflow-accessibility (optional plugin)
     expect(skillsMap.get('accessibility')).toBe('devflow-accessibility');
 
-    // 'git' first appears in devflow-plan (plan.mds spawns Git for ensure-traceable-issue)
-    expect(agentsMap.get('git')).toBe('devflow-plan');
+    expect(agentsMap.get('git')).toBe('devflow-implement');
+    expect(agentsMap.get('track')).toBe('devflow-plan');
 
     // 'synthesize' first appears in devflow-plan
     expect(agentsMap.get('synthesize')).toBe('devflow-plan');
@@ -418,6 +418,15 @@ describe('optional plugin flag', () => {
     expect(ambient!.agents).toContain('git');
     expect(ambient!.agents).toContain('synthesize');
     expect(ambient!.agents).toContain('triage');
+  });
+
+  it.each([
+    ['plan', false], ['debug', false], ['implement', true],
+    ['resolve', true], ['release', true], ['ambient', true],
+  ] as const)('devflow-%s declares the agents its tracker and Git steps need', (name, needsGit) => {
+    const plugin = DEVFLOW_PLUGINS.find(p => p.name === `devflow-${name}`);
+    expect(plugin?.agents).toContain('track');
+    expect(plugin?.agents.includes('git')).toBe(needsGit);
   });
 
   it('devflow-resolve declares triage, code, and validate agents (no resolver)', () => {

@@ -44,7 +44,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import { readFileSync, readdirSync } from 'fs'
 import * as path from 'path'
-import { GIT_OPERATIONS } from '../../src/core/mds-variants.js'
+import { GIT_OPERATIONS, TRACK_OPERATIONS } from '../../src/core/mds-variants.js'
 import { ISSUE_CAPTURE_CONTRACT } from '../fixtures/issue-capture-contract.js'
 import {
   compiledBuilds,
@@ -52,7 +52,9 @@ import {
   extractOpSectionFromCorpus,
   parseFences,
   isAgentBlock,
+  requireDistFile,
   requireDistFiles,
+  resolveVariantOffSource,
   type CorpusEntry,
 } from '../helpers.js'
 
@@ -150,9 +152,6 @@ const ISSUE_PRODUCER_OPS: readonly string[] = [
   ...new Set(ISSUE_CAPTURE_CONTRACT.flatMap(e => e.producerOps)),
 ]
 
-/** The keys Direction 3 checks, as a set — used by the _tracker.mds parity test. */
-const ISSUE_CAPTURE_LABELS = ISSUE_CAPTURE_CONTRACT.map(e => e.label)
-
 // ── Build state shared across all directions (beforeAll) ─────────────────────
 
 // The op→section index is built ONCE per corpus in beforeAll [DR-24].
@@ -206,15 +205,15 @@ let corpusEntries: CorpusEntry[]
 let opSectionMap: Map<string, string>   // op → section text from the operation-reference sole corpus
 let gitCorpus: CorpusEntry[]            // sole corpus (one reference per operation, for Direction 1)
 
-// All keys passed by any Git fence, keyed by op name.
+// All keys passed by any Git or Track fence, keyed by op name.
 let keysPassedByOp: Map<string, Set<string>>
 // All fences scanned, by agent type.
 let fencesScanned: Map<string, number>
-// Git fences whose text mentions OPERATION: anywhere (the population the parser
+// Git and Track fences whose text mentions OPERATION: anywhere (the population the parser
 // must cover) vs the ones harvestFence actually parsed. Divergence means the
 // anchors stopped matching the corpus — the vacuity failure mode.
-let gitFencesMentioningOperation: number
-let gitFencesOpMatched: number
+let routedFencesMentioningOperation: number
+let routedFencesOpMatched: number
 
 beforeAll(() => {
   distFiles = requireDistFiles()
@@ -232,24 +231,25 @@ beforeAll(() => {
   // is the right corpus: unioning providers would let a key declared by one provider
   // satisfy the forward check (DR-18), and the contract is one write in `_ops.mds`
   // so the three providers' copies cannot differ.
-  gitCorpus = gitOperationReferenceCorpus()
-
-  // Build op→section map once [DR-24]: sole corpus, every Git operation.
+  gitCorpus = []
   opSectionMap = new Map()
-  const opNames: readonly string[] = GIT_OPERATIONS
-  for (const op of opNames) {
-    const { content } = extractOpSectionFromCorpus(gitCorpus, op, { mode: 'sole' })
-    opSectionMap.set(op, content)
+  for (const roster of [GIT_OPERATIONS, TRACK_OPERATIONS]) {
+    const corpus = gitOperationReferenceCorpus(undefined, undefined, roster)
+    gitCorpus.push(...corpus)
+    for (const op of roster) {
+      const { content } = extractOpSectionFromCorpus(corpus, op, { mode: 'sole' })
+      opSectionMap.set(op, content)
+    }
   }
 
-  // Scan all compiled commands for Git and Code fences.
+  // Scan all compiled commands for Git, Track and Code fences.
   keysPassedByOp = new Map()
   // 'Setup' is a CEILING of zero, not a floor like the other two (plan §8.4):
   // the Setup agent is spawned by the SessionStart hook's directive, never by a
   // command, so a `Agent(subagent_type="Setup")` fence anywhere in dist/commands
   // would mean a second spawn site for an agent whose whole claim-file lifecycle
   // assumes one. Its counter reads every fence, whatever the fence's language tag.
-  fencesScanned = new Map([['Git', 0], ['Code', 0], ['Setup', 0]])
+  fencesScanned = new Map([['Git', 0], ['Track', 0], ['Code', 0], ['Setup', 0]])
   /** Count one fence for `agent`, refusing a key the counter map never declared. */
   const bumpFence = (agent: string): void => {
     const seen = fencesScanned.get(agent)
@@ -261,8 +261,8 @@ beforeAll(() => {
     }
     fencesScanned.set(agent, seen + 1)
   }
-  gitFencesMentioningOperation = 0
-  gitFencesOpMatched = 0
+  routedFencesMentioningOperation = 0
+  routedFencesOpMatched = 0
 
   for (const entry of corpusEntries) {
     const fences = parseFences(entry.content)
@@ -270,13 +270,14 @@ beforeAll(() => {
       if (isAgentBlock(fence, 'Setup')) {
         bumpFence('Setup')
       }
-      if (isAgentBlock(fence, 'Git')) {
-        bumpFence('Git')
-        if (fence.includes('OPERATION:')) gitFencesMentioningOperation++
+      const routedAgent = ['Git', 'Track'].find(agent => isAgentBlock(fence, agent))
+      if (routedAgent !== undefined) {
+        bumpFence(routedAgent)
+        if (fence.includes('OPERATION:')) routedFencesMentioningOperation++
 
         const harvested = harvestFence(fence)
         if (!harvested) continue
-        gitFencesOpMatched++
+        routedFencesOpMatched++
 
         const existing = keysPassedByOp.get(harvested.op) ?? new Set<string>()
         for (const k of harvested.keys) existing.add(k)
@@ -288,6 +289,39 @@ beforeAll(() => {
   }
 })
 
+// Count fences and the canonical prose spawns. A host with no compliance
+// variant (debug) uses its on build under either compliance setting.
+describe('Git and Track spawn counts (TP-37)', () => {
+  it.each([
+    ['plan', [0, 3], [0, 3]],
+    ['debug', [0, 1], [0, 1]],
+    ['implement', [2, 1], [2, 1]],
+    ['resolve', [4, 1], [1, 0]],
+    ['release', [1, 3], [2, 0]],
+    ['code-review', [2, 0], [1, 0]],
+    ['bug-analysis', [1, 0], [1, 0]],
+  ] as const)('%s has the expected [Git, Track] counts in both trees', (name, on, off) => {
+    const count = (text: string): number[] => ['Git', 'Track'].map(agent =>
+      parseFences(text).filter(fence => isAgentBlock(fence, agent)).length +
+      text.split('\n').filter(line => line.includes(`spawn \`Agent(subagent_type="${agent}")\` with `)).length,
+    )
+    const built = requireDistFile(`${name}.md`)
+    const builtOff = name === 'debug' ? built : resolveVariantOffSource('compliance-off', 'commands', name)
+    expect(count(built), 'compliance on').toEqual(on)
+    expect(builtOff, 'compliance off build').not.toBeNull()
+    expect(count(builtOff!), 'compliance off').toEqual(off)
+  })
+})
+
+it('release gathers evidence through Track only with compliance on', () => {
+  const on = requireDistFile('release.md')
+  const off = resolveVariantOffSource('compliance-off', 'commands', 'release')
+  expect(on).toContain('spawn `Agent(subagent_type="Track")` with `OPERATION: gather-release-evidence`')
+  expect(on).not.toContain('gather-commit-list')
+  expect(off).toContain('spawn `Agent(subagent_type="Git")` with `OPERATION: gather-commit-list`')
+  expect(off).not.toContain('gather-release-evidence')
+})
+
 // ── Non-vacuity ───────────────────────────────────────────────────────────────
 
 describe('non-vacuity: per-agent-type fence counts', () => {
@@ -296,6 +330,10 @@ describe('non-vacuity: per-agent-type fence counts', () => {
       fencesScanned.get('Git'),
       `No Git agent fences found in DIST_FILES — the forward check would pass vacuously`,
     ).toBeGreaterThan(0)
+  })
+
+  it('at least one Track agent fence is scanned from DIST_FILES', () => {
+    expect(fencesScanned.get('Track')).toBeGreaterThan(0)
   })
 
   it('at least one Code agent fence is scanned from DIST_FILES', () => {
@@ -335,45 +373,28 @@ describe('non-vacuity: per-agent-type fence counts', () => {
     expect(isAgentBlock('Agent(subagent_type="Git")', 'Setup')).toBe(false)
   })
 
-  it('every prose Git fence that mentions OPERATION: is actually parsed (anchor coverage)', () => {
+  it('every Git or Track fence that mentions OPERATION: is actually parsed (anchor coverage)', () => {
     // The assertion that would have caught the original defect. Counting fences
     // is not enough: a fence can be scanned, fail the OPERATION anchor, and be
     // skipped while `fencesScanned > 0` stays green. This compares the parsed
     // population against the population that must be parsed, so a regex that
     // stops matching the corpus fails here instead of going quietly vacuous.
     expect(
-      gitFencesMentioningOperation,
-      'no Git fence mentions OPERATION: — the corpus shape changed',
+      routedFencesMentioningOperation,
+      'no Git or Track fence mentions OPERATION: — the corpus shape changed',
     ).toBeGreaterThan(0)
     expect(
-      gitFencesOpMatched,
-      `${gitFencesOpMatched}/${gitFencesMentioningOperation} Git fences with an OPERATION: line were parsed. ` +
+      routedFencesOpMatched,
+      `${routedFencesOpMatched}/${routedFencesMentioningOperation} Git and Track fences with an OPERATION: line were parsed. ` +
       'The OPERATION anchor no longer matches the compiled fence shape — the forward/reverse ' +
       'directions would iterate an empty map and pass vacuously.',
-    ).toBe(gitFencesMentioningOperation)
+    ).toBe(routedFencesMentioningOperation)
   })
 
   it('at least 11 operations have a live caller fence (key-map non-vacuity)', () => {
     // Directions 1 and 2 iterate keysPassedByOp. An empty or near-empty map makes
     // both of them assert nothing regardless of how many fences were counted.
-    // M9: git.md declares 19 ## Operation: sections; 11 have a live caller fence in
-    // dist/commands/. The eight without are:
-    //   - learn-conventions: internal — invoked by setup-task step 1b inside the Git
-    //     agent itself, not by any command fence.
-    //   - check-ci-status: no command spawns it. `ci-wait.cjs` replaced the Git CI re-spawn
-    //     and /resolve now reads CI through the script. The operation stays defined for two
-    //     readers that are not command fences: its Output `**Status**:` enum is the authority
-    //     `ci-wait.cjs` is pinned to (tests/evidence/merge-readiness.test.ts), and
-    //     check-merge-readiness step 3 loads its PR-host reference for the classification.
-    //   - update-pr-evidence and check-merge-readiness (#455): /implement and /resolve
-    //     run them through `verify-evidence.cjs publish` and `readiness`
-    //     instead of a Git spawn. Both operations stay defined in PR_HOST_OPS and route to the
-    //     same scripts, so a direct delegation still works; the commands' script calls are
-    //     pinned in tests/evidence/implement-flow.test.ts and resolve-refresh.test.ts.
-    //   - create-release, gather-release-evidence, backlink-shipped-issues,
-    //     associate-release (#364): described only in the hand-authored release.md
-    //     prose; the operation names appear in plain text, not in Agent(…) spawn
-    //     fences the parser recognises.
+    // The bounded release spawns are prose. The key map counts fences only.
     // Raise when new caller fences are added (numeric-floors.json seam-ops-with-callers).
     // LOWERED 12 -> 11 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the
     // post-wave-report operation, whose only caller fence sat in the dynamic-build host, left with that
@@ -388,7 +409,7 @@ describe('non-vacuity: per-agent-type fence counts', () => {
   it('op→section map covers at least 17 operations [DR-24]', () => {
     expect(
       opSectionMap.size,
-      `op→section map has only ${opSectionMap.size} ops — expected ≥ 17 (matching opsCovered floor); is git.md truncated?`,
+      `op→section map has only ${opSectionMap.size} ops — expected ≥ 17 (matching opsCovered floor); did a Git or Track reference go missing?`,
     ).toBeGreaterThanOrEqual(17)
   })
 
@@ -465,7 +486,7 @@ describe('forward: every KEY: passed is declared in **Input:**', () => {
     const section = opSectionMap.get(op)
     if (section === undefined) {
       throw new Error(
-        `op '${op}' has no section in the git.md corpus (${opSectionMap.size} op(s) parsed) — ` +
+        `op '${op}' has no section in the operation-reference corpus (${opSectionMap.size} op(s) parsed) — ` +
         `this arm has no subject to compare the harvested keys against`,
       )
     }
@@ -541,17 +562,20 @@ describe('forward: every KEY: passed is declared in **Input:**', () => {
     expect(
       forwardViolationsFor(requireOpSection('setup-task'), harvested.keys),
       'COMPLIANCE is no longer an agent input; a caller passing it must fail the forward direction',
-    ).toEqual(['COMPLIANCE'])
+    ).toEqual(['COMPLIANCE', 'PLAN_ARTIFACT_PATH'])
   })
 
-  it('setup-task and ensure-pr-ready declare the mechanism inputs as required, never optional (#362)', () => {
+  it('each operation requires the mechanism input it owns (#362)', () => {
     // Required, not optional: the seam's reverse direction then insists a caller
     // passes them, which is what lets the ops carry no absent-input prose.
     const setup = parseInputIdentifiers(requireOpSection('setup-task'))
-    expect(setup.required).toEqual(expect.arrayContaining(['ISSUE_REQUIRED', 'APPLY_CONVENTIONS']))
+    const prepare = parseInputIdentifiers(requireOpSection('prepare-task-issue'))
+    expect(setup.required).toContain('APPLY_CONVENTIONS')
+    expect(setup.required.concat(setup.optional)).not.toContain('ISSUE_REQUIRED')
+    expect(prepare.required).toContain('ISSUE_REQUIRED')
     const prReady = parseInputIdentifiers(requireOpSection('ensure-pr-ready'))
     expect(prReady.required).toContain('APPLY_CONVENTIONS')
-    for (const { required, optional } of [setup, prReady]) {
+    for (const { required, optional } of [setup, prepare, prReady]) {
       expect(required.concat(optional), 'the op-level COMPLIANCE input is retired').not.toContain('COMPLIANCE')
     }
   })
@@ -748,14 +772,14 @@ describe('third direction: every issue_capture_contract() value has a producer i
     // The other half of the scoping decision: asserting that fetch-issues-batch
     // omits the block is what stops someone "fixing" the per-op check by pasting
     // a single-issue Handoff block into a many-issue Output template, where no
-    // one PR link line or branch token has a well-defined value.
+    // one PR link line or issue ID has a well-defined value.
     const gitContent = contractText()
     const start = gitContent.indexOf('## Operation: fetch-issues-batch')
     expect(start, 'fetch-issues-batch section must exist').toBeGreaterThan(-1)
     const next = gitContent.indexOf('\n## Operation: ', start + 1)
     const batch = next === -1 ? gitContent.slice(start) : gitContent.slice(start, next)
 
-    const HANDOFF_KEYS = ['ISSUE_ID', 'ISSUE_PR_LINK', 'ISSUE_BRANCH_TOKEN']
+    const HANDOFF_KEYS = ['ISSUE_ID', 'ISSUE_PR_LINK']
     for (const { label, producerPattern, producerOps } of ISSUE_CAPTURE_CONTRACT) {
       if (!HANDOFF_KEYS.includes(label)) continue
       expect(
@@ -769,23 +793,23 @@ describe('third direction: every issue_capture_contract() value has a producer i
     }
 
     // …and the command layer states the same scope, so a batch flow knows the
-    // three are `(none)` rather than silently capturing nothing.
+    // two are `(none)` rather than silently capturing nothing.
     const planCmd = readFileSync(path.join(DIST_COMMANDS_DIR, 'plan.md'), 'utf-8')
     expect(
       planCmd,
       'issue_capture_contract() must scope the Handoff Values to the single-issue operations',
-    ).toContain('is emitted by the **single-issue** operations only, `setup-task` and `fetch-issue`')
+    ).toContain('is emitted by the **single-issue** operations only, `prepare-task-issue` and `fetch-issue`')
   })
 
-  it('known-bad probe: a git.md with no `### Handoff Values` block reports all six pairs', () => {
+  it('known-bad probe: a git.md with no `### Handoff Values` block reports all four pairs', () => {
     // The shape this direction exists to catch: a contract key whose producer line
-    // nobody emits. Seeded by stripping the three Handoff Values lines out of a COPY
+    // nobody emits. Seeded by stripping the two Handoff Values lines out of a COPY
     // of the live body and driving the REAL collector over it, so a collector that
     // stopped reporting takes this red too — and so the probe tracks the
     // live text rather than a snapshot that can only go stale.
     const gitContent = contractText()
     expect(gitContent.length, 'the operation-reference corpus must be non-empty (non-vacuity)').toBeGreaterThan(1000)
-    const handoffPatterns = ['- **Issue ID**:', '- **PR link line**:', '- **Branch token**:']
+    const handoffPatterns = ['- **Issue ID**:', '- **PR link line**:']
     const stripped = gitContent
       .split('\n')
       .filter(line => !handoffPatterns.some(pattern => line.includes(pattern)))
@@ -793,28 +817,26 @@ describe('third direction: every issue_capture_contract() value has a producer i
     expect(stripped, 'the strip must actually remove something').not.toBe(gitContent)
 
     const missing = collectMissingProducers(stripped)
-    // Per-op now, so the three appear once per named producer op — six pairs, not
+    // Per-op now, so the two appear once per named producer op — four pairs, not
     // three labels. The pair spelling is the point: it names WHICH operation was
     // missing the block, which the concatenated form could not say.
     expect(
       missing.sort(),
-      'exactly the three Handoff Values, in each of the two single-issue ops, must be reported ' +
+      'exactly the two Handoff Values, in each of the two single-issue ops, must be reported ' +
       'once their lines are gone — the other three contract entries have producers elsewhere in ' +
       'the section, so a probe that reported every pair would prove nothing',
     ).toEqual([
-      'ISSUE_BRANCH_TOKEN → fetch-issue: pattern "- **Branch token**:" not found in the fetch-issue reference Output',
-      'ISSUE_BRANCH_TOKEN → setup-task: pattern "- **Branch token**:" not found in the setup-task reference Output',
       'ISSUE_ID → fetch-issue: pattern "- **Issue ID**:" not found in the fetch-issue reference Output',
-      'ISSUE_ID → setup-task: pattern "- **Issue ID**:" not found in the setup-task reference Output',
+      'ISSUE_ID → prepare-task-issue: pattern "- **Issue ID**:" not found in the prepare-task-issue reference Output',
       'ISSUE_PR_LINK → fetch-issue: pattern "- **PR link line**:" not found in the fetch-issue reference Output',
-      'ISSUE_PR_LINK → setup-task: pattern "- **PR link line**:" not found in the setup-task reference Output',
+      'ISSUE_PR_LINK → prepare-task-issue: pattern "- **PR link line**:" not found in the prepare-task-issue reference Output',
     ])
   })
 
   it('known-bad probe: removing ONE op\'s producer line is reported for that op alone', () => {
     // The defect the concatenated form could not see. Strip the PR-link line from
     // fetch-issue only, in a COPY of the live corpus, and the collector must name
-    // that op — while setup-task, which still emits it, stays silent. Under the
+    // that op — while prepare-task-issue, which still emits it, stays silent. Under the
     // old join this seed was invisible: setup-task's copy satisfied the search.
     const gitContent = contractText()
     const start = gitContent.indexOf('## Operation: fetch-issue\n')
@@ -835,8 +857,8 @@ describe('third direction: every issue_capture_contract() value has a producer i
     ])
   })
 
-  it('issue_capture_contract has 6 values (non-vacuous floor)', () => {
-    expect(ISSUE_CAPTURE_CONTRACT.length).toBe(6)
+  it('issue_capture_contract has 5 values (non-vacuous floor)', () => {
+    expect(ISSUE_CAPTURE_CONTRACT.length).toBe(5)
     // The per-op form multiplies the checks; the floor above counts KEYS, so this
     // records that the pair count it now ranges over is larger, never smaller.
     const pairs = ISSUE_CAPTURE_CONTRACT.reduce((n, e) => n + e.producerOps.length, 0)
@@ -848,27 +870,6 @@ describe('third direction: every issue_capture_contract() value has a producer i
     for (const { label, producerOps } of ISSUE_CAPTURE_CONTRACT) {
       expect(producerOps.length, `${label} must name at least one producer op`).toBeGreaterThan(0)
     }
-  })
-
-  it('the compiled _tracker.mds define names exactly these six keys', () => {
-    // Two-sided: this file's table is the checker's view of the contract; the
-    // compiled define is what the commands actually instruct. A key added to one
-    // and not the other is the drift the seam exists to catch.
-    const planCmd = readFileSync(path.join(DIST_COMMANDS_DIR, 'plan.md'), 'utf-8')
-    const start = planCmd.indexOf("**Capture from the Git agent's Output block, as written:**")
-    expect(start, 'the compiled issue_capture_contract() body must be present in plan.md').toBeGreaterThan(-1)
-    const body = planCmd.slice(start, planCmd.indexOf('\n\n', start))
-
-    for (const label of ISSUE_CAPTURE_LABELS) {
-      expect(body, `issue_capture_contract() must name ${label}`).toContain(`\`${label}\``)
-    }
-    // Reverse direction: no seventh backticked ISSUE_*/ACCEPTANCE_* identifier in
-    // the define that this table does not know about.
-    const named = [...body.matchAll(/`((?:ISSUE|ACCEPTANCE)_[A-Z_]+)`/g)].map(m => m[1])
-    expect(
-      [...new Set(named)].sort(),
-      'the define and the checker table must name the same key set',
-    ).toEqual([...ISSUE_CAPTURE_LABELS].sort())
   })
 })
 

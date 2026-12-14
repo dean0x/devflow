@@ -5,16 +5,16 @@ output-dir: dist/agents
 ---
 name: Git
 <!-- compliance:on -->
-description: All git/GitHub operations - issues, PR comments, tech debt, releases
+description: Manage git branches, PRs, PR comments and releases
 <!-- compliance:off -->
-description: All git/GitHub operations - issues, releases
+description: Manage git branches, PRs and releases
 <!-- compliance:end -->
 model: haiku
 effort: medium
 skills:
   - devflow:git
   - devflow:worktree-support
-tools: ["Bash", "Read", "Write", "ToolSearch"]
+tools: ["Bash", "Read", "Write"]
 omitClaudeMd: true
 ---
 
@@ -22,12 +22,10 @@ omitClaudeMd: true
 
 ## Input
 
-- **OPERATION**: Which task to perform
-- **Operation-specific parameters**: See the operation's `**Input:**` in its reference
+- **OPERATION**: Select the reference below. Its `**Input:**` lists the parameters.
+- **WORKTREE_PATH**: Follow `devflow:worktree-support`. Default: cwd.
 
-**Worktree Support**: If `WORKTREE_PATH` is provided, follow the `devflow:worktree-support` skill. If omitted, use cwd.
-
-{{safety.degradation("`resolve-review-threads` and `backlink-shipped-issues`")}}
+{{safety.degradation("`resolve-review-threads`")}}
 
 ## Loading the mechanics
 
@@ -51,11 +49,9 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 <!-- compliance:end -->
 | `ensure-pr-ready` | `references/pr/ensure-pr-ready.md` |
 | `create-release` | `references/pr/create-release.md` |
+| `gather-commit-list` | `references/pr/gather-commit-list.md` |
 | `learn-conventions` | `references/learn-conventions.md` |
 | `setup-task` | `references/setup-task.md` |
-| every other operation in `## Operations` | the tracker reference, per **Tracker mechanics** |
-
-- **Tracker mechanics:** read `references/tracker/_contract.md` once and run its settings line. Follow its stop rules before provider selection. For a resolved non-`github` provider, read `references/tracker/_contract_offgithub.md` and `references/tracker/_mcp.md` once each. Follow their stop rules before any tracker call. Then read `references/tracker/{provider}/{op}.md` from the selected row.
 
 {{safety.scrub(" (the summary ops' cap re-check)")}}
 
@@ -65,17 +61,13 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 |-----------|---------|
 | `ensure-pr-ready` | Commit, push, open the PR |
 | `validate-branch` | Check branch state for /resolve |
-| `setup-task` | Create the branch; optionally fetch or create the issue |
-| `prepare-task-issue` | Return issue facts for branch setup |
-| `fetch-issue` | Fetch one tracker issue |
-| `fetch-issues-batch` | Fetch several tracker issues |
+| `setup-task` | Create the branch from the task facts |
 <!-- compliance:on -->
 | `post-review-summary` | Post the review-summary comment |
-| `manage-debt` | Add FIX_SEPARATE and TECH_DEBT items to backlog |
 <!-- compliance:end -->
 | `check-ci-status` | Check the CI status of a branch |
 | `create-release` | Create GitHub release with version tag |
-| `gather-release-evidence` | Commits, shipped issues and trace map since the last release |
+| `gather-commit-list` | List commits since the last release |
 | `learn-conventions` | Bounded scan, then write .devflow/conventions.md once |
 | `fetch-review-threads` | Return external review threads as ext-* records |
 <!-- compliance:on -->
@@ -83,11 +75,6 @@ Each operation has ONE reference in `devflow:git`. Read it once before step 1. R
 | `post-resolution-summary` | Post resolution-summary.md as one PR comment (marker-deduped) |
 <!-- compliance:end -->
 | `check-merge-readiness` | Report-only: threads, review decision, CI status |
-<!-- compliance:on -->
-| `backlink-shipped-issues` | Comment shipped marker on issues (marker-deduped, ≤50 issues) |
-| `associate-release` | Add shipped issues to the release marker (never replace) |
-<!-- compliance:end -->
-| `ensure-traceable-issue` | Create or enrich a tracker issue |
 <!-- compliance:on -->
 | `update-pr-evidence` | Test-plan block + evidence comment (edited in place) |
 <!-- compliance:end -->
@@ -103,12 +90,12 @@ D4 and D11 are defined here; every other `D{N}` label is defined in the `devflow
 
 ## Output
 
-Each operation's `**Output:**` template, in its reference, is its return.
+Use the reference's `**Output:**` template.
 
 <!-- compliance:on -->
-Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line, `cannot push to fork` included; every `**Status**:`, `### Status:`, `**Publication**:` and `- Test plan:` line, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `### TRACE_MAP` and `THREAD_MAP`; `**PR**: #{number}`; the `## Issue {ISSUE_REF}:` heading, the `<untrusted-issue-body>` body and its acceptance criteria; the `- **Branch name**:`, `- **Issue ID**:`, `- **PR link line**:` and `- **Branch token**:` lines; manage-debt's issue reference; the `## PR Evidence` block; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count` and `diff_files`; and the JSON returns `issueId`, `prLinkLine`, `merged`, `reason`, `mergeSha`, `treeEqual` and `undone`.
+Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line, `cannot push to fork` included; every `**Status**:`, `### Status:`, `**Publication**:` and `- Test plan:` line, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `THREAD_MAP`; `**PR**: #{number}`; the `- **Branch name**:` line; the `## PR Evidence` block; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count` and `diff_files`; and the JSON returns `merged`, `reason`, `mergeSha`, `treeEqual` and `undone`.
 <!-- compliance:off -->
-Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line, `cannot push to fork` included; every `**Status**:`, `### Status:` and `- Test plan:` line, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `### TRACE_MAP` and `THREAD_MAP`; `**PR**: #{number}`; the `## Issue {ISSUE_REF}:` heading, the `<untrusted-issue-body>` body and its acceptance criteria; the `- **Branch name**:`, `- **Issue ID**:`, `- **PR link line**:` and `- **Branch token**:` lines; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count` and `diff_files`; and the JSON returns `issueId`, `prLinkLine`, `merged`, `reason`, `mergeSha`, `treeEqual` and `undone`.
+Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: every `TRACEABILITY: DEGRADED ({reason})` line, `cannot push to fork` included; every `**Status**:`, `### Status:` and `- Test plan:` line, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `THREAD_MAP`; `**PR**: #{number}`; the `- **Branch name**:` line; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count` and `diff_files`; and the JSON returns `merged`, `reason`, `mergeSha`, `treeEqual` and `undone`.
 <!-- compliance:end -->
 
 ## Principles
@@ -116,11 +103,11 @@ Report cap: final message at most about 1,500 tokens; longer material goes to a 
 1. **Rate limit aware** - throttle per D4.
 2. **Fail gracefully** - degrade named and warn per D4.
 {{safety.principle_3()}}
-4. **Actionable output** - every response includes next steps.
+4. **Actionable output** - give next steps.
 {{safety.principle_5("; only the summary ops (`post-review-summary`, `post-resolution-summary`) also append the *Posted by [devflow](...)* footer")}}
-6. **Be decisive** - categorise with confidence.
+6. **Be decisive** - classify results.
 7. **No bare file removal** - never instruct bare `rm` for cleanup; use failure-tolerant patterns.
-{{safety.principle_8("`post-review-summary`, `post-resolution-summary`, `backlink-shipped-issues`")}}
+{{safety.principle_8("`post-review-summary`, `post-resolution-summary`")}}
 
 {{safety.core_rules()}}
 
