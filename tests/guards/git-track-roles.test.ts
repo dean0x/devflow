@@ -11,12 +11,13 @@ const TRACK_TERM = new RegExp(`(?<![\\w-])(?:${[
   ...TRACK_OPERATIONS.map(op => op.replaceAll('-', '[- ]')),
   'back[- ]link(?:s|ed|ing)?', 'associat(?:e|es|ing|ion)', 'tracker', 'issue[- ]first', 'fetch issue', 'issue content',
 ].join('|')})(?![\\w-])`, 'i')
+const GIT_TRACK_OPERATION = new RegExp('\\bGit[ \\t]+`(?:' + TRACK_OPERATIONS.join('|') + ')`', 'i')
 
 const ROLE_EXCEPTIONS: readonly { file: string; pattern: RegExp; reason: string }[] = [
   { file: 'implement.md', pattern: /^Spawn Git agent:$/, reason: 'Track returns issue facts first; Git then sets up the branch.' },
 ]
 
-function roleViolations(file: string, content: string): string[] {
+function roleViolations(file: string, content: string, corpus: 'command' | 'docs' = 'command'): string[] {
   const defects: string[] = []
   let nearestSpawn: string | undefined
   for (const [index, line] of content.split('\n').entries()) {
@@ -24,11 +25,13 @@ function roleViolations(file: string, content: string): string[] {
     // Fences are deliberately not stripped: the commands also describe routes in diagrams.
     const spawn = /\bAgent\(subagent_type\s*=\s*"([^"]+)"/.exec(line)?.[1]
     if (spawn !== undefined) nearestSpawn = spawn
-    if (!GIT_AGENT.test(line)) continue
+    const gitAgent = GIT_AGENT.test(line)
+    const gitTrackOperation = corpus === 'docs' && GIT_TRACK_OPERATION.test(line)
+    if (!gitAgent && !gitTrackOperation) continue
     if (ROLE_EXCEPTIONS.some(row => (row.file === path.basename(file) && file.startsWith('dist/')) && row.pattern.test(line))) continue
     const location = `${file}:${index + 1}`
-    if (TRACK_TERM.test(line)) defects.push(`${location}: term: ${line.trim()}`)
-    if (nearestSpawn === 'Track') defects.push(`${location}: section: ${line.trim()}`)
+    if (gitTrackOperation || TRACK_TERM.test(line)) defects.push(`${location}: term: ${line.trim()}`)
+    if (gitAgent && nearestSpawn === 'Track') defects.push(`${location}: section: ${line.trim()}`)
   }
   return defects
 }
@@ -104,7 +107,16 @@ describe('Git and Track roles (AC-27)', () => {
     const docs = walkFiles(path.join(ROOT, 'docs'), file => file.endsWith('.md'))
     expect(docs.length).toBeGreaterThan(0)
     const files = [...docs.map(file => path.relative(ROOT, file)), 'README.md', 'CLAUDE.md']
-    expect(files.flatMap(file => roleViolations(file, read(file)))).toEqual([])
+    expect(files.flatMap(file => roleViolations(file, read(file), 'docs'))).toEqual([])
+  })
+
+  it('reports docs that assign a Track operation to Git', () => {
+    const file = 'docs/probe.md'
+    for (const op of TRACK_OPERATIONS) {
+      const line = `Use the Git \`${op}\` operation.`
+      expect(roleViolations(file, line, 'docs')).toEqual([`${file}:1: term: ${line}`])
+    }
+    expect(roleViolations(file, 'Use the Track `associate-release` operation.\nUse the Git `gather-commit-list` operation.', 'docs')).toEqual([])
   })
 
   it('reports a tracker term on a Git-agent line inside a diagram', () => {
