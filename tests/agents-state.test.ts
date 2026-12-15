@@ -8,6 +8,7 @@ import {
   buildRow,
   buildPickerAxes,
   persistedModelFor,
+  persistedProviderFor,
   EFFORT_CYCLE,
   cycleNext,
   cyclePrev,
@@ -18,7 +19,8 @@ import {
   type AgentRow,
   type AgentsViewState,
 } from '../src/cli/agents-view/state.js';
-import { EFFORT_LEVELS } from '../src/core/agent-models.js';
+import { EFFORT_LEVELS, type AgentMappingFile } from '../src/core/agent-models.js';
+import { mergeTuiRowsIntoMapping } from '../src/cli/commands/agents.js';
 import { providerOfName } from '../src/core/model-discovery.js';
 import { buildProviderView } from '../src/core/provider-fallback.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
@@ -234,6 +236,48 @@ describe('provider cycle', () => {
     const back = reduce({ ...state, activeField: 'provider' }, 'right').state.rows[0];
     expect(back).toMatchObject({ configuredProvider: 'codex', configuredModel: 'terra' });
     expect(reduce({ ...state, rows: [back], activeField: 'model' }, 'right').state.rows[0]).toBe(back);
+  });
+
+  it('moves a clean dormant row from its shown saved provider on the first press, in both directions', () => {
+    const claudeOnly = buildPickerAxes({ known: false }, new Set());
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'gpt-5.5', savedProvider: 'codex',
+      savedPair: { kind: 'agreed', provider: 'codex' }, proxyEnabled: false, installed: true, inRegistry: true });
+    expect(row.dormantModel).toBe('gpt-5.5');
+    expect(persistedProviderFor(row)).toBe('codex');
+    for (const key of ['right', 'left'] as const) {
+      let state = makeState({ proxyEnabled: false, picker: claudeOnly, rows: [row], cursor: 0, activeField: 'provider' });
+      for (let i = 0; i < 2; i++) {
+        state = reduce(state, key).state;
+        expect(persistedProviderFor(state.rows[0])).toBeUndefined();
+        expect(persistedModelFor(state.rows[0])).toBe('haiku');
+        state = reduce(state, key).state;
+        expect(persistedProviderFor(state.rows[0])).toBe('codex');
+        expect(persistedModelFor(state.rows[0])).toBe('gpt-5.5');
+        expect(isDirtyModel(state.rows[0])).toBe(false);
+      }
+    }
+  });
+
+  it('keeps the saved provider of a rejected pair as a stop in table order', () => {
+    const picker = buildPickerAxes(PROVIDER_CATALOG, CODEX_ONLY);
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'gpt-5.5', savedProvider: 'kimi',
+      savedPair: { kind: 'mismatch' }, proxyEnabled: true, installed: true, inRegistry: true });
+    let state = makeState({ picker, rows: [row], cursor: 0, activeField: 'provider' });
+    const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      state = reduce(state, 'right').state;
+      seen.push(`${persistedProviderFor(state.rows[0]) ?? 'claude'}/${state.rows[0].configuredModel}`);
+    }
+    expect(seen).toEqual(['claude/haiku', 'codex/sol', 'kimi/gpt-5.5']);
+    expect(isDirtyModel(state.rows[0])).toBe(false);
+  });
+
+  it('saves nothing for a row that returns to its saved provider', () => {
+    const claudeOnly = buildPickerAxes({ known: false }, new Set());
+    const mapping: AgentMappingFile = { version: 1, agents: { code: { model: 'terra', provider: 'codex' } } };
+    let state = makeState({ picker: claudeOnly, rows: [savedRow('codex')], cursor: 0, activeField: 'provider' });
+    state = reduce(reduce(state, 'right').state, 'right').state;
+    expect(mergeTuiRowsIntoMapping(state.rows, mapping, mapping).mapping).toEqual(mapping);
   });
 
   it('keeps a Claude row on Claude when no other provider has a route', () => {

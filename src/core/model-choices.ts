@@ -13,7 +13,8 @@ export interface ModelChoice {
   readonly routedName: string;
 }
 
-const PROVIDER_ORDER = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
+/** Provider table order. The picker shows providers and their choices in this order. */
+export const PROVIDER_ORDER: readonly RoutingProviderId[] = Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId);
 
 /** D-MODEL-CHOICES: Follow provider table order and preserve relay order within each provider. */
 export function buildModelChoices(catalog: ExternalModelCatalog, scope: 'picker' | 'routable' = 'picker'): readonly ModelChoice[] {
