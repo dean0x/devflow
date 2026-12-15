@@ -68,7 +68,7 @@ describe('cold swap record and messages', () => {
   ] as const)('names the reason %s in the failed message and blocks a second attempt', (reason, text) => {
     saveState('failed', now - 1_000, reason);
     expect(relayFailedNotice(reason)).toBe(text);
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now)).toEqual({ decision: 'hint', notice: text });
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now)).toEqual({ decision: 'hint', notice: text, reason });
   });
 
   it('keeps the manual restart text for a failed record without a reason', () => {

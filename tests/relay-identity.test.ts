@@ -1,3 +1,6 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import * as identity from '../src/core/relay-identity.js';
 
@@ -37,6 +40,21 @@ describe('relay class', () => {
   it('classifies a proved listener between the identity floor and a later pin as identity only', () => {
     expect(identity.classifyRelayVersion('0.14.9', true, '0.15.0')).toBe('identity');
   });
+});
+
+it('asks the relay to close the health connection, so a probe leaves nothing open for the idle count', async () => {
+  const seen: Array<string | undefined> = [];
+  const server = createServer((req, res) => { seen.push(req.headers.connection); res.end('{}'); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const { port } = server.address() as AddressInfo;
+    expect(await identity.realHttpGet(`http://127.0.0.1:${port}/__subswitch/health`, 2_000)).toEqual({ ok: true, value: '{}' });
+    expect(seen).toEqual(['close']);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });
 
 it('omits the restart line for an absent relay with the installed path', () => {

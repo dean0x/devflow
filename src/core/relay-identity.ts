@@ -153,7 +153,8 @@ export async function realHttpGet(url: string, timeoutMs: number): Promise<Resul
     const wallClock = setTimeout(() => { req.destroy(); fail('deadline exceeded'); }, timeoutMs);
     wallClock.unref();
 
-    const req = mod.get(url, { timeout: timeoutMs }, res => {
+    // @D-RELAY-COLD-SWAP A probe must leave no keep-alive connection behind. The idle gate counts open connections.
+    const req = mod.get(url, { timeout: timeoutMs, headers: { connection: 'close' } }, res => {
       let bodyBytes = 0;
       let body = '';
       res.on('data', (chunk: Buffer) => {

@@ -53,8 +53,12 @@ const COLD_SWAP_REASON_TEXT: Readonly<Record<ColdSwapReason, string>> = {
   'pid-unsaved': 'Devflow cannot save the new relay PID',
 };
 
+export function relayFailedReason(reason: ColdSwapReason): string {
+  return `${RELAY_FAILED_PREFIX}${COLD_SWAP_REASON_TEXT[reason]}.`;
+}
+
 export function relayFailedNotice(reason: ColdSwapReason): string {
-  return `${RELAY_FAILED_PREFIX}${COLD_SWAP_REASON_TEXT[reason]}. Run devflow proxy --status.`;
+  return `${relayFailedReason(reason)} Run devflow proxy --status.`;
 }
 
 function isColdSwapReason(value: unknown): value is ColdSwapReason {
@@ -128,18 +132,34 @@ export function readRelayUpgradeAttempt(dir: string, probe: RelayProbe, installe
 
 /** @D-RELAY-COLD-SWAP One owner for the decision and its text. The picker, session start and status all read it. */
 export function describeRelayUpgrade(dir: string, probe: RelayProbe, savedBinPath: string | null,
-  installed: InstalledRelay | undefined, now = Date.now()): { readonly decision: RelayRestartDecision; readonly notice: string | undefined } {
+  installed: InstalledRelay | undefined, now = Date.now()): {
+  readonly decision: RelayRestartDecision; readonly notice: string | undefined; readonly reason?: ColdSwapReason;
+} {
   const record = parseRecord(readOwnFileSync(join(dir, RELAY_UPGRADE_FILE), RECORD_POLICY), now);
   const attempt = attemptFor(record, probe.ok ? probe.value.version : undefined, installed?.version, now);
   const decision = relayRestartDecision(probe, savedBinPath, installed, attempt);
   const reason = attempt === 'failed' && typeof record === 'object' ? record.reason : undefined;
   switch (decision) {
-    case 'hint': return { decision, notice: reason === undefined ? OLD_RELAY_NOTICE : relayFailedNotice(reason) };
+    case 'hint': return reason === undefined ? { decision, notice: OLD_RELAY_NOTICE } : { decision, notice: relayFailedNotice(reason), reason };
     case 'restart': return { decision, notice: OLD_RELAY_NOTICE };
     case 'cold':
     case 'wait': return { decision, notice: RELAY_WAIT_NOTICE };
     case 'none': return { decision, notice: undefined };
   }
+}
+
+/**
+ * @D-RELAY-COLD-SWAP Status reads the record alone. It must not resolve the installed relay, because that starts a process.
+ * The record names the installed version of its own pair, so the pair check uses that version.
+ */
+export function recordedRelayUpgrade(dir: string, probe: RelayProbe, now = Date.now()):
+  { readonly kind: 'waiting' } | { readonly kind: 'failed'; readonly reason: ColdSwapReason } | undefined {
+  if (!probe.ok) return undefined;
+  const record = parseRecord(readOwnFileSync(join(dir, RELAY_UPGRADE_FILE), RECORD_POLICY), now);
+  if (typeof record !== 'object') return undefined;
+  const attempt = attemptFor(record, probe.value.version, record.pair.installed, now);
+  if (record.pair.running === probe.value.version && (record.state === 'waiting' || record.state === 'busy')) return { kind: 'waiting' };
+  return attempt === 'failed' && record.reason !== undefined ? { kind: 'failed', reason: record.reason } : undefined;
 }
 
 export function relayUpgradeRecordText(pair: UpgradeRecord['pair'], state: UpgradeState, at: number, reason?: ColdSwapReason): string {
