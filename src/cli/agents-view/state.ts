@@ -13,7 +13,7 @@ import {
   classifyAgentState,
   type AgentState,
 } from '../../core/agent-state.js';
-import { buildModelChoices, type ModelChoice } from '../../core/model-choices.js';
+import { buildModelChoices, PROVIDER_ORDER, type ModelChoice } from '../../core/model-choices.js';
 import type { EntryProvider, ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
 import type { RoutingProviderId } from '../../core/routing-providers.js';
@@ -256,19 +256,35 @@ function replaceRow(
   return rows.map((r, i) => (i === cursor ? newRow : r));
 }
 
-/** Change the selected axis without rebuilding any cycle. */
+/**
+ * D-SAVED-PROVIDER-STOP: The saved provider stays a stop on its own row, in provider table order.
+ * The picker can offer no route to it (for example, an old relay). A provider move must still be reversible.
+ */
+function providerCycleFor(row: AgentRow, picker: PickerAxes): readonly PickerProvider[] {
+  const saved = row.originalProvider;
+  if (saved === undefined || picker.providers.includes(saved)) return picker.providers;
+  const order: readonly PickerProvider[] = ['claude', ...PROVIDER_ORDER];
+  return order.filter(provider => provider === saved || picker.providers.includes(provider));
+}
+
+/**
+ * Change the selected axis without rebuilding any cycle. A return to the saved provider restores the saved model.
+ * The provider axis starts from the provider that the row shows: a clean dormant row shows its saved provider.
+ */
 function cycleField(row: AgentRow, field: ActiveField, forward: boolean, picker: PickerAxes): AgentRow {
   const cycle = forward ? cycleNext : cyclePrev;
   if (field === 'effort') return { ...row, configuredEffort: cycle(effortCycleFor(row, picker), row.configuredEffort) };
-  const current = row.configuredProvider ?? 'claude';
   if (field === 'provider') {
     if (row.worker) return row;
-    const next = cycle(picker.providers, current);
+    const current = persistedProviderFor(row) ?? 'claude';
+    const next = cycle(providerCycleFor(row, picker), current);
     if (next === current) return row;
-    const model = next === 'claude' ? CLAUDE_MODEL_ALIASES[0] : picker.models.get(next)?.[0];
+    const first = next === 'claude' ? CLAUDE_MODEL_ALIASES[0] : picker.models.get(next)?.[0];
+    const model = next === (row.originalProvider ?? 'claude') ? row.originalModel : first;
     if (model === undefined) return row;
     return { ...row, configuredProvider: next === 'claude' ? undefined : next, configuredModel: model };
   }
+  const current = row.configuredProvider ?? 'claude';
   const models = picker.models.get(current);
   // No choices for a saved provider. Keep the line until a deliberate provider change or reset.
   if (models === undefined) return row;

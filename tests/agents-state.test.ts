@@ -8,6 +8,7 @@ import {
   buildRow,
   buildPickerAxes,
   persistedModelFor,
+  persistedProviderFor,
   EFFORT_CYCLE,
   cycleNext,
   cyclePrev,
@@ -18,7 +19,8 @@ import {
   type AgentRow,
   type AgentsViewState,
 } from '../src/cli/agents-view/state.js';
-import { EFFORT_LEVELS } from '../src/core/agent-models.js';
+import { EFFORT_LEVELS, type AgentMappingFile } from '../src/core/agent-models.js';
+import { mergeTuiRowsIntoMapping } from '../src/cli/commands/agents.js';
 import { providerOfName } from '../src/core/model-discovery.js';
 import { buildProviderView } from '../src/core/provider-fallback.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
@@ -161,6 +163,131 @@ describe('buildRow', () => {
   });
 });
 
+describe('provider cycle', () => {
+  const CYCLE_CATALOG = modelCatalog([
+    modelRow('codex', 'sol'), modelRow('codex', 'terra'), modelRow('kimi', 'kimi'), modelRow('kimi', 'kimi-fast'),
+    modelRow('gemini', 'neon'), modelRow('gemini', 'carbon'),
+    modelRow('cursor', 'auto', { bareName: null, modelLine: 'cursor:auto' }),
+    modelRow('cursor', 'composer', { bareName: null, modelLine: 'cursor:composer' }),
+  ]);
+  const picker = buildPickerAxes(CYCLE_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
+  // Each saved model is not the first model of its provider, so a return must restore it.
+  const SAVED = { claude: 'sonnet', codex: 'terra', kimi: 'kimi-fast', gemini: 'carbon', cursor: 'cursor:composer' } as const;
+  type Start = keyof typeof SAVED;
+
+  function savedRow(start: Start): AgentRow {
+    const provider = start === 'claude' ? undefined : start;
+    return makeRow({ configuredProvider: provider, originalProvider: provider, configuredModel: SAVED[start], originalModel: SAVED[start] });
+  }
+
+  it('offers every provider in table order', () => {
+    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'gemini', 'cursor']);
+  });
+
+  it.each(Object.keys(SAVED) as Start[])('cycles right and left through every provider from %s', start => {
+    const n = picker.providers.length;
+    const from = picker.providers.indexOf(start);
+    for (const [key, step] of [['right', 1], ['left', -1]] as const) {
+      let state = makeState({ picker, rows: [savedRow(start)], cursor: 0, activeField: 'provider' });
+      const seen: string[] = [];
+      for (let i = 1; i <= n; i++) {
+        state = reduce(state, key).state;
+        const row = state.rows[0];
+        const provider = row.configuredProvider ?? 'claude';
+        seen.push(provider);
+        if (provider === start) {
+          expect(row.configuredModel).toBe(SAVED[start]);
+          expect(isDirtyModel(row)).toBe(false);
+        } else {
+          expect(picker.models.get(provider)).toContain(row.configuredModel);
+          expect(isDirtyModel(row)).toBe(true);
+        }
+      }
+      expect(seen).toEqual(Array.from({ length: n }, (_, i) => picker.providers[(from + step * (i + 1) + n * 2) % n]));
+    }
+  });
+
+  it('moves a row on a provider with no route to Claude and back, in both directions', () => {
+    const claudeOnly = buildPickerAxes({ known: false }, new Set());
+    const row = savedRow('codex');
+    for (const key of ['right', 'left'] as const) {
+      let state = makeState({ picker: claudeOnly, rows: [row], cursor: 0, activeField: 'provider' });
+      for (let i = 0; i < 3; i++) {
+        state = reduce(state, key).state;
+        expect(state.rows[0]).toMatchObject({ configuredProvider: undefined, configuredModel: 'haiku' });
+        state = reduce(state, key).state;
+        expect(state.rows[0]).toMatchObject({ configuredProvider: 'codex', configuredModel: 'terra' });
+        expect(isDirtyModel(state.rows[0])).toBe(false);
+      }
+    }
+  });
+
+  it('cycles the Claude models after a move to Claude and keeps the saved line on its own provider', () => {
+    const claudeOnly = buildPickerAxes({ known: false }, new Set());
+    let state = makeState({ picker: claudeOnly, rows: [savedRow('codex')], cursor: 0, activeField: 'provider' });
+    state = reduce(state, 'right').state;
+    state = { ...state, activeField: 'model' };
+    const models: string[] = [];
+    for (let i = 0; i < CLAUDE_MODEL_ALIASES.length + 1; i++) {
+      state = reduce(state, 'right').state;
+      models.push(state.rows[0].configuredModel);
+    }
+    expect(models).toEqual([...CLAUDE_MODEL_ALIASES.slice(1), 'default', CLAUDE_MODEL_ALIASES[0]]);
+    const back = reduce({ ...state, activeField: 'provider' }, 'right').state.rows[0];
+    expect(back).toMatchObject({ configuredProvider: 'codex', configuredModel: 'terra' });
+    expect(reduce({ ...state, rows: [back], activeField: 'model' }, 'right').state.rows[0]).toBe(back);
+  });
+
+  it('moves a clean dormant row from its shown saved provider on the first press, in both directions', () => {
+    const claudeOnly = buildPickerAxes({ known: false }, new Set());
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'gpt-5.5', savedProvider: 'codex',
+      savedPair: { kind: 'agreed', provider: 'codex' }, proxyEnabled: false, installed: true, inRegistry: true });
+    expect(row.dormantModel).toBe('gpt-5.5');
+    expect(persistedProviderFor(row)).toBe('codex');
+    for (const key of ['right', 'left'] as const) {
+      let state = makeState({ proxyEnabled: false, picker: claudeOnly, rows: [row], cursor: 0, activeField: 'provider' });
+      for (let i = 0; i < 2; i++) {
+        state = reduce(state, key).state;
+        expect(persistedProviderFor(state.rows[0])).toBeUndefined();
+        expect(persistedModelFor(state.rows[0])).toBe('haiku');
+        state = reduce(state, key).state;
+        expect(persistedProviderFor(state.rows[0])).toBe('codex');
+        expect(persistedModelFor(state.rows[0])).toBe('gpt-5.5');
+        expect(isDirtyModel(state.rows[0])).toBe(false);
+      }
+    }
+  });
+
+  it('keeps the saved provider of a rejected pair as a stop in table order', () => {
+    const picker = buildPickerAxes(PROVIDER_CATALOG, CODEX_ONLY);
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'gpt-5.5', savedProvider: 'kimi',
+      savedPair: { kind: 'mismatch' }, proxyEnabled: true, installed: true, inRegistry: true });
+    let state = makeState({ picker, rows: [row], cursor: 0, activeField: 'provider' });
+    const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      state = reduce(state, 'right').state;
+      seen.push(`${persistedProviderFor(state.rows[0]) ?? 'claude'}/${state.rows[0].configuredModel}`);
+    }
+    expect(seen).toEqual(['claude/haiku', 'codex/sol', 'kimi/gpt-5.5']);
+    expect(isDirtyModel(state.rows[0])).toBe(false);
+  });
+
+  it('saves nothing for a row that returns to its saved provider', () => {
+    const claudeOnly = buildPickerAxes({ known: false }, new Set());
+    const mapping: AgentMappingFile = { version: 1, agents: { code: { model: 'terra', provider: 'codex' } } };
+    let state = makeState({ picker: claudeOnly, rows: [savedRow('codex')], cursor: 0, activeField: 'provider' });
+    state = reduce(reduce(state, 'right').state, 'right').state;
+    expect(mergeTuiRowsIntoMapping(state.rows, mapping, mapping).mapping).toEqual(mapping);
+  });
+
+  it('keeps a Claude row on Claude when no other provider has a route', () => {
+    const claudeOnly = buildPickerAxes({ known: false }, new Set());
+    const state = makeState({ picker: claudeOnly, rows: [savedRow('claude')], cursor: 0, activeField: 'provider' });
+    expect(reduce(state, 'right').state.rows[0]).toBe(state.rows[0]);
+    expect(reduce(state, 'left').state.rows[0]).toBe(state.rows[0]);
+  });
+});
+
 describe('picker axes', () => {
   it('groups selectable families in provider order and skips an empty provider', () => {
     const picker = buildPickerAxes(PROVIDER_CATALOG, new Set(['codex', 'kimi', 'cursor', 'together']));
@@ -215,6 +342,17 @@ describe('picker axes', () => {
     const restored = reduce(moved, 'right').state.rows[0];
     expect(restored.configuredModel).toBe('gpt-6.2-astra');
     expect(isDirtyModel(restored)).toBe(false);
+  });
+
+  it('returns to the saved provider and model after a provider move', () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol'), modelRow('codex', 'terra')]);
+    const picker = buildPickerAxes(catalog, CODEX_ONLY);
+    const row = makeRow({ configuredProvider: 'codex', originalProvider: 'codex', configuredModel: 'terra', originalModel: 'terra' });
+    const moved = reduce(makeState({ picker, rows: [row], cursor: 0, activeField: 'provider' }), 'right').state;
+    expect(moved.rows[0]).toMatchObject({ configuredProvider: undefined, configuredModel: 'haiku' });
+    const back = reduce(moved, 'left').state.rows[0];
+    expect(back).toMatchObject({ configuredProvider: 'codex', configuredModel: 'terra' });
+    expect(isDirtyModel(back)).toBe(false);
   });
 
   it('offers only Claude with an empty catalog', () => {
