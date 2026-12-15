@@ -58,24 +58,24 @@ describe('compiled Git spawns place a known OPERATION on prompt line 1', () => {
     const sites = requireDistFiles().flatMap(file => compiledBuilds('commands', file.slice(0, -3))
       .flatMap(({ label, text }) => collectGitSpawns(label, text)))
     expect([...new Set(sites.map(site => site.file))]).toEqual(expect.arrayContaining([
-      'bug-analysis (on)', 'code-review (on)', 'debug (on)', 'implement (on)', 'plan (on)', 'release (on)', 'resolve (on)',
+      'bug-analysis (on)', 'code-review (on)', 'implement (on)', 'release (on)', 'resolve (on)',
       'release (curation-off)', 'release (compliance-off)', 'release (both-off)',
     ]))
     expect(collectGitOperationDefects(sites)).toEqual([])
   })
 
   it('rejects a known operation on a later fenced prompt line', () => {
-    expect(seeded('debug.md', '"OPERATION: fetch-issue\n', '"Read the issue.\nOPERATION: fetch-issue\n'))
-      .toEqual([expect.stringMatching(/^debug\.md:\d+: .*found Read the issue\.$/)])
+    expect(seeded('implement.md', '"OPERATION: setup-task\n', '"Read the task.\nOPERATION: setup-task\n'))
+      .toEqual([expect.stringMatching(/^implement\.md:\d+: .*found Read the task\.$/)])
   })
 
   it('rejects an unknown operation on the first fenced prompt line', () => {
-    expect(seeded('debug.md', '"OPERATION: fetch-issue\n', '"OPERATION: not-a-git-operation\n'))
-      .toEqual([expect.stringMatching(/^debug\.md:\d+: .*found OPERATION: not-a-git-operation$/)])
+    expect(seeded('implement.md', '"OPERATION: setup-task\n', '"OPERATION: not-a-git-operation\n'))
+      .toEqual([expect.stringMatching(/^implement\.md:\d+: .*found OPERATION: not-a-git-operation$/)])
   })
 
   it('rejects a prose spawn that names the operation but loses its first-line instruction', () => {
-    expect(seeded('release.md', '`OPERATION: gather-release-evidence` on prompt line 1', '`OPERATION: gather-release-evidence`'))
+    expect(seeded('release.md', '`OPERATION: create-release` on prompt line 1', '`OPERATION: create-release`'))
       .toEqual([expect.stringMatching(/^release\.md:\d+: .*found no first-line instruction$/)])
   })
 })

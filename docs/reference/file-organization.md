@@ -52,8 +52,8 @@ devflow/
 │   │   ├── hooks.ts                  # Hook registration helpers
 │   │   ├── post-install.ts           # Post-install setup
 │   │   ├── legacy.ts                 # Legacy hook cleanup
-│   │   ├── tracker-servers.ts        # Adds the configured tracker servers to the installed Git and Setup agents
-│   │   ├── agent-type-owner.ts       # Explore and Plan overrides: skips the install of each when the user owns an agent of that type
+│   │   ├── tracker-servers.ts        # Adds the configured tracker servers to Track and Setup
+│   │   ├── agent-type-owner.ts       # Skips Explore, Plan, Setup or Track when the user owns an agent of that type
 │   │   └── templates/                # Settings and config templates
 │   └── assets/                       # SINGLE SOURCE OF TRUTH for all installable assets
 │       ├── skills/                   # 42 skills
@@ -64,9 +64,11 @@ devflow/
 │       │   │   └── references/       # synthesize/, curate/, validate/, triage/, commands/ (rare command branches)
 │       │   ├── software-design/
 │       │   └── ...
-│       ├── agents/                   # 20 agents — hand-authored .md, plus MDS generator hosts (.mds → dist/agents/)
-│       │   ├── git.mds                 # MDS generator host → dist/agents/git.md
-│       │   ├── code.mds                # MDS generator host → dist/agents/code.md (eleven agents are hosts besides git; fix.mds and refactor.mds are the other Code variants)
+│       ├── agents/                   # 23 agents: .md files and .mds generator hosts
+│       │   ├── git.mds                 # Branches, PRs and releases
+│       │   ├── track.mds               # Issue tracker operations
+│       │   ├── setup.md                # Background tracker conventions
+│       │   ├── code.mds                # Code host; fix.mds and refactor.mds are the other variants
 │       │   ├── _partials/_code.mds     # Partial the three Code hosts import (no output-dir:, never compiled directly)
 │       │   ├── synthesize.md
 │       │   └── ...
@@ -82,7 +84,7 @@ devflow/
 │       │   ├── tracker/_jira.mds       # One file per Jira tracker operation
 │       │   ├── tracker/_linear.mds     # One file per Linear tracker operation
 │       │   ├── tracker/_mcp.mds        # Provider-independent tool-call contract (emitted as tracker/_mcp.md)
-│       │   ├── tracker/_contract.mds   # Common tracker contract, read once by tracker spawns
+│       │   ├── tracker/_contract.mds   # Common tracker contract; Track reads it once per spawn
 │       │   ├── tracker/_contract_offgithub.mds # Conventions contract, read once by Jira and Linear spawns
 │       │   ├── tracker/_common.mds     # Partial: lines the tracker modules share (no output-dir:, never compiled directly)
 │       │   ├── tracker/_steps.mds      # Partial: provider-neutral step text of the tracker operations (no output-dir:, never compiled directly)
@@ -274,7 +276,7 @@ The markers are interim. Native conditionals in the MDS compiler replace them la
 
 ### Agents
 
-All agent sources live in `src/assets/agents/`. Eight (`synthesize`, `polish`, `test`, `validate`, `curate`, `tracker`, `explore`, `plan`) are hand-authored `.md` files that install verbatim. The other fourteen (`git`, `code`, `fix`, `refactor`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`, `evaluate`) are `.mds` generator hosts. `npm run build:mds` compiles them to `dist/agents/{name}.md`. The three Code hosts import `_partials/_code.mds`. Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:`. The build does not compile it directly.
+All agent sources live in `src/assets/agents/`. Eight (`synthesize`, `polish`, `test`, `validate`, `curate`, `setup`, `explore`, `plan`) are hand-authored `.md` files. The other fifteen (`git`, `track`, `code`, `fix`, `refactor`, `design`, `architect`, `debug`, `knowledge`, `research`, `review`, `harden`, `triage`, `skim`, `evaluate`) are `.mds` generator hosts. `npm run build:mds` compiles them to `dist/agents/{name}.md`. The three Code hosts import `_partials/_code.mds`. Design and Architect import `_partials/_design.mds`. A partial declares no `output-dir:`. The build does not compile it directly.
 
 The installer resolves each declared agent over `agentSourceDirs()` in `src/core/assets.ts` — `dist/agents/`, then `src/assets/agents/` — and copies the first hit, so a compiled artifact supersedes a hand-authored file of the same name. When neither directory has the agent, the install throws naming both candidate paths and `npm run build:mds` rather than silently skipping it. `npm run build:cli` alone (TypeScript) does not produce installable agents; `npm run build` runs both steps.
 

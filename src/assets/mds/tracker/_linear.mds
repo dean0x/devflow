@@ -7,7 +7,7 @@ output-dir: dist/skills/git/references
 @import "../git/_ops.mds" as ops
 @import "../git/_ops_steps.mds" as opsteps
 
-Linear tracker mechanics for the `devflow:git` skill.
+Linear tracker mechanics for Track.
 
 One section per tracker operation. The build emits each section as its own file
 under `tracker/linear/` inside the skill's `references/` directory; the op roster
@@ -247,7 +247,8 @@ Load when the resolved tracker provider is `linear` and the operation is `gather
 
 {{steps.release_evidence_tag_step()}}
 {{common.last_release_tag_step()}}
-{{steps.release_evidence_range_steps()}}
+{{steps.release_commit_list_step()}}
+{{steps.release_evidence_candidates_step()}}
 {{common.closing_keyword_rule()}}
 4. Resolve which issues the commit range closes:
    - **There is no closing-reference capability on this provider.** Emit `TRACEABILITY: DEGRADED (unsupported by linear)` once for the whole step and fall back to the commit-message set alone — the references parsed out of the candidate references the agent extracted from the range's commit messages. The magic words this provider recognises in a pull-request body are the SERVER's own behaviour and are not a capability this operation can read back: a body that closed an issue leaves no signal here, which is precisely why this step degrades instead of guessing.

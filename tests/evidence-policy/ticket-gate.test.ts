@@ -117,7 +117,8 @@ function exceptionGrammar(): string {
 const IMPLEMENT_ORDER: readonly OrderRule[] = [
   { label: 'the policy resolves before setup-task', before: 'resolve-evidence-policy.cjs', after: 'OPERATION: setup-task' },
   { label: 'setup-task runs before the ask', before: 'OPERATION: setup-task', after: TICKET_ASK },
-  { label: 'the ask reads the setup-task capture', before: '**Capture from Git agent output**', after: TICKET_ASK },
+  { label: 'the ask follows the Track capture', before: '**Capture from Track agent output**', after: TICKET_ASK },
+  { label: 'the ask follows the Git capture', before: '**Capture from Git agent output**', after: TICKET_ASK },
   { label: 'the exception is recorded after the ask', before: TICKET_ASK, after: RECORD },
   { label: 'the record precedes Phase 2', before: RECORD, after: '### Phase 2: Implement' },
 ]
@@ -613,7 +614,7 @@ const FROZEN_ANCHORS = [
 ] as const
 
 const PASTE_ORDER: readonly OrderRule[] = [
-  { label: 'the exception gate follows the link gate', before: 'This re-check is the only gate on that value', after: '**Pasting `PR_EXCEPTIONS`.**' },
+  { label: 'the exception gate follows the link gate', before: 'Re-check at this paste even if the producer checked the line.', after: '**Pasting `PR_EXCEPTIONS`.**' },
   { label: 'the exception gate precedes the D11 scrub', before: '**Pasting `PR_EXCEPTIONS`.**', after: FROZEN_ANCHORS[2] },
 ]
 

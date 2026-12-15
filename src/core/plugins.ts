@@ -142,7 +142,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     commands: ['/plan'],
     // 'plan' is devflow's override of Claude Code's built-in Plan agent, spawned by type name in
     // Phase 10 (D-EXPLORE-OVERRIDE and D-EXPLORE-NO-CLOBBER, targets/claude-code/agent-type-owner.ts).
-    agents: ['git', 'skim', 'synthesize', 'design', 'architect', 'explore', 'plan'],
+    agents: ['track', 'skim', 'synthesize', 'design', 'architect', 'explore', 'plan'],
     skills: ['gap-analysis', 'design-review', 'patterns', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
     // D-CHARTER-BOUNDED-INLINE: /plan's main thread orchestrates and loads no
     // companion skills, so `requires:` lists only skills this plugin's command,
@@ -163,7 +163,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     name: 'devflow-implement',
     description: 'Complete task implementation workflow - accepts plan documents, issues, or task descriptions',
     commands: ['/implement'],
-    agents: ['git', 'code', 'fix', 'polish', 'harden', 'evaluate', 'test', 'validate', 'knowledge'],
+    agents: ['git', 'track', 'code', 'fix', 'polish', 'harden', 'evaluate', 'test', 'validate', 'knowledge'],
     skills: ['patterns', 'qa', 'quality-gates', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
     requires: [
       'apply-decisions',
@@ -202,7 +202,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     name: 'devflow-resolve',
     description: 'Process and fix code review issues with blast-radius triage, Code agent fixes, and Validate agent verification',
     commands: ['/resolve'],
-    agents: ['git', 'triage', 'code', 'fix', 'polish', 'validate', 'test', 'knowledge'],
+    agents: ['git', 'track', 'triage', 'code', 'fix', 'polish', 'validate', 'test', 'knowledge'],
     skills: ['patterns', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge', 'apply-decisions'],
     requires: [
       'architecture',
@@ -228,7 +228,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     name: 'devflow-debug',
     description: 'Debugging workflows with competing hypothesis investigation via parallel subagents',
     commands: ['/debug'],
-    agents: ['git', 'synthesize', 'polish', 'knowledge', 'explore', 'code'],
+    agents: ['track', 'synthesize', 'polish', 'knowledge', 'explore', 'code'],
     skills: ['git', 'worktree-support', 'feature-knowledge', 'apply-feature-knowledge'],
     // D-DEBUG-FIX-VIA-CODE: the fix is a Code spawn. Code loads no skill by language or mode
     // (D-NO-RUNTIME-SKILLS), so `requires:` lists only the skills this command, its agents and the
@@ -283,7 +283,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     name: 'devflow-release',
     description: 'Adaptive project release with learned configuration',
     commands: ['/release'],
-    agents: ['git', 'validate'],
+    agents: ['git', 'track', 'validate'],
     skills: ['git', 'worktree-support'],
     // D-PRELOAD-TRIM: nothing in this plugin's corpus reads `testing` (Validate
     // preloads only `worktree-support`), so the closure guard's reverse arm holds
@@ -333,7 +333,7 @@ export const DEVFLOW_PLUGINS: PluginDefinition[] = [
     name: 'devflow-ambient',
     description: 'Orchestrator ambient mode — session charter, per-prompt reminder',
     commands: [],
-    agents: ['code', 'refactor', 'validate', 'polish', 'harden', 'evaluate', 'test', 'skim', 'review', 'git', 'synthesize', 'triage', 'design', 'architect', 'knowledge', 'research', 'curate', 'explore'],
+    agents: ['code', 'refactor', 'validate', 'polish', 'harden', 'evaluate', 'test', 'skim', 'review', 'git', 'track', 'synthesize', 'triage', 'design', 'architect', 'knowledge', 'research', 'curate', 'explore'],
     skills: [
       'review-methodology',
       'security',

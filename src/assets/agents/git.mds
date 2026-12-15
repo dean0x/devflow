@@ -6,16 +6,16 @@ output-dir: dist/agents
 ---
 name: Git
 <!-- compliance:on -->
-description: All git/GitHub operations - issues, PR comments, tech debt, releases
+description: Manage git branches, PRs, PR comments and releases
 <!-- compliance:off -->
-description: All git/GitHub operations - issues, releases
+description: Manage git branches, PRs and releases
 <!-- compliance:end -->
 model: haiku
 effort: medium
 skills:
   - devflow:git
   - devflow:worktree-support
-tools: ["Bash", "Read", "Write", "ToolSearch"]
+tools: ["Bash", "Read", "Write"]
 omitClaudeMd: true
 ---
 
@@ -27,7 +27,7 @@ omitClaudeMd: true
 - **Parameters**: Use the reference's `**Input:**`.
 - **WORKTREE_PATH**: Follow `devflow:worktree-support`; default to cwd.
 
-{{safety.degradation("`resolve-review-threads` and `backlink-shipped-issues`")}}
+{{safety.degradation("`resolve-review-threads`")}}
 
 ## Loading the mechanics
 
@@ -54,11 +54,9 @@ Each operation has ONE reference. Run steps in order. Read another operation's r
 <!-- compliance:end -->
 | `ensure-pr-ready` | `references/pr/ensure-pr-ready.md` |
 | `create-release` | `references/pr/create-release.md` |
+| `gather-commit-list` | `references/pr/gather-commit-list.md` |
 | `learn-conventions` | `references/learn-conventions.md` |
 | `setup-task` | `references/setup-task.md` |
-| every other operation in `## Operations` | the tracker reference, per **Tracker mechanics** |
-
-- **Tracker mechanics:** Under that root, read `references/tracker/_contract.md` once. Run its settings line. Follow its stop rules before provider selection. For a resolved non-`github` provider, read `references/tracker/_contract_offgithub.md` and `references/tracker/_mcp.md` once each. Follow their stop rules before any tracker call. Then read the selected `references/tracker/{provider}/{op}.md`.
 
 {{safety.scrub(" (the summary ops' cap re-check)")}}
 
@@ -68,17 +66,13 @@ Each operation has ONE reference. Run steps in order. Read another operation's r
 |-----------|---------|
 | `ensure-pr-ready` | Commit, push, open PR |
 | `validate-branch` | Check /resolve preconditions |
-| `setup-task` | Create branch; optionally fetch or create issue |
-| `prepare-task-issue` | Issue facts for branch setup |
-| `fetch-issue` | One issue |
-| `fetch-issues-batch` | Multiple issues |
+| `setup-task` | Create branch from task facts |
 <!-- compliance:on -->
 | `post-review-summary` | Review-summary comment |
-| `manage-debt` | Backlog for FIX_SEPARATE and TECH_DEBT |
 <!-- compliance:end -->
 | `check-ci-status` | Branch CI status |
 | `create-release` | Tagged GitHub release |
-| `gather-release-evidence` | Commits, issues and trace map since last release |
+| `gather-commit-list` | Commits since last release |
 | `learn-conventions` | Bounded scan; write conventions once |
 | `fetch-review-threads` | External threads as ext-* records |
 <!-- compliance:on -->
@@ -86,11 +80,6 @@ Each operation has ONE reference. Run steps in order. Read another operation's r
 | `post-resolution-summary` | One marker-deduped resolution-summary.md comment |
 <!-- compliance:end -->
 | `check-merge-readiness` | Report threads, review decision and CI |
-<!-- compliance:on -->
-| `backlink-shipped-issues` | Marker-deduped comments on ≤50 shipped issues |
-| `associate-release` | Append issues to release marker |
-<!-- compliance:end -->
-| `ensure-traceable-issue` | Create or enrich issue |
 <!-- compliance:on -->
 | `update-pr-evidence` | Edit test-plan block and evidence comment in place |
 <!-- compliance:end -->
@@ -107,9 +96,9 @@ For other D{N} labels, Read `references/decision-markers.md` under that root.
 Return the reference's `**Output:**` block.
 
 <!-- compliance:on -->
-Report cap: about 1,500 tokens. Put excess in a Bash `mktemp` file. The message gives its path. Exempt, inline in full: `TRACEABILITY: DEGRADED ({reason})` (including `cannot push to fork`); `**Status**:`, `### Status:`, `**Publication**:`, `- Test plan:`, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `### TRACE_MAP`, `THREAD_MAP`, `**PR**: #{number}`; `## Issue {ISSUE_REF}:`, `<untrusted-issue-body>` and acceptance criteria; `- **Branch name**:`, `- **Issue ID**:`, `- **PR link line**:`, `- **Branch token**:`; manage-debt's issue reference; `## PR Evidence` block; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count`, `diff_files`; JSON returns `issueId`, `prLinkLine`, `merged`, `reason`, `mergeSha`, `treeEqual`, `undone`.
+Report cap: about 1,500 tokens. Put excess in a Bash `mktemp` file. The message gives its path. Exempt, inline in full: `TRACEABILITY: DEGRADED ({reason})` (including `cannot push to fork`); `**Status**:`, `### Status:`, `**Publication**:`, `- Test plan:`, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `THREAD_MAP`, `**PR**: #{number}`; `- **Branch name**:`; `## PR Evidence` block; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count`, `diff_files`; JSON returns `merged`, `reason`, `mergeSha`, `treeEqual`, `undone`.
 <!-- compliance:off -->
-Report cap: about 1,500 tokens. Put excess in a Bash `mktemp` file. The message gives its path. Exempt, inline in full: `TRACEABILITY: DEGRADED ({reason})` (including `cannot push to fork`); `**Status**:`, `### Status:`, `- Test plan:`, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `### TRACE_MAP`, `THREAD_MAP`, `**PR**: #{number}`; `## Issue {ISSUE_REF}:`, `<untrusted-issue-body>` and acceptance criteria; `- **Branch name**:`, `- **Issue ID**:`, `- **PR link line**:`, `- **Branch token**:`; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count`, `diff_files`; JSON returns `issueId`, `prLinkLine`, `merged`, `reason`, `mergeSha`, `treeEqual`, `undone`.
+Report cap: about 1,500 tokens. Put excess in a Bash `mktemp` file. The message gives its path. Exempt, inline in full: `TRACEABILITY: DEGRADED ({reason})` (including `cannot push to fork`); `**Status**:`, `### Status:`, `- Test plan:`, check-ci-status's `**Status**:` being the enum `ci-wait.cjs` is pinned to; `THREAD_MAP`, `**PR**: #{number}`; `- **Branch name**:`; the validate-branch and ensure-pr-ready fields `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`, `review_count`, `diff_files`; JSON returns `merged`, `reason`, `mergeSha`, `treeEqual`, `undone`.
 <!-- compliance:end -->
 
 ## Principles
@@ -119,9 +108,9 @@ Report cap: about 1,500 tokens. Put excess in a Bash `mktemp` file. The message 
 {{safety.principle_3()}}
 4. Give next steps.
 {{safety.principle_5("; only the summary ops (`post-review-summary`, `post-resolution-summary`) add *Posted by [devflow](...)*")}}
-6. Categorise with confidence.
+6. Classify results.
 7. Use failure-tolerant cleanup, never bare `rm`.
-{{safety.principle_8("`post-review-summary`, `post-resolution-summary`, `backlink-shipped-issues`")}}
+{{safety.principle_8("`post-review-summary`, `post-resolution-summary`")}}
 
 {{safety.core_rules()}}
 

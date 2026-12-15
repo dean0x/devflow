@@ -166,11 +166,11 @@ async function firstExistingAgentSource(name: string): Promise<string | undefine
   return undefined;
 }
 
-async function readRefs(files: readonly string[]): Promise<RawRef[]> {
+async function readRefs(files: readonly string[], bodies?: ReadonlyMap<string, string>): Promise<RawRef[]> {
   const refs: RawRef[] = [];
   for (const file of files) {
     let body: string;
-    try { body = await fs.readFile(file, 'utf-8'); } catch { continue; }
+    try { body = bodies?.get(file) ?? await fs.readFile(file, 'utf-8'); } catch { continue; }
     refs.push(...collectSkillRefs(body, path.relative(ROOT, file)));
   }
   return refs;
@@ -183,7 +183,7 @@ async function readRefs(files: readonly string[]): Promise<RawRef[]> {
  * Bounded: each skill body is scanned at most once, so the loop runs at most
  * `getAllSkillNames().length + 1` times.
  */
-async function collectPluginRefs(plugin: PluginDefinition): Promise<RawRef[]> {
+async function collectPluginRefs(plugin: PluginDefinition, bodies?: ReadonlyMap<string, string>): Promise<RawRef[]> {
   const scope = skillsOf([plugin]);
   const seen: RawRef[] = [];
   const scanned = new Set<string>();
@@ -199,7 +199,7 @@ async function collectPluginRefs(plugin: PluginDefinition): Promise<RawRef[]> {
 
   const bound = getAllSkillNames().length + 2;
   for (let round = 0; round < bound && frontier.length > 0; round++) {
-    seen.push(...await readRefs(frontier));
+    seen.push(...await readRefs(frontier, bodies));
     const next: string[] = [];
     for (const skill of scope) {
       if (scanned.has(skill)) continue;
@@ -265,9 +265,9 @@ describe('requires closure (forward): every skill reference resolves in scope', 
  * never constructed a violation, and never exercised the loop or its
  * `requires.length === 0` skip.
  */
-async function collectDeadRequires(plugin: PluginDefinition): Promise<string[]> {
+async function collectDeadRequires(plugin: PluginDefinition, bodies?: ReadonlyMap<string, string>): Promise<string[]> {
   if (plugin.requires.length === 0) return [];
-  const referenced = new Set((await collectPluginRefs(plugin)).map(r => r.token));
+  const referenced = new Set((await collectPluginRefs(plugin, bodies)).map(r => r.token));
   return plugin.requires
     .filter(required => !referenced.has(required))
     .map(required => `${plugin.name}: requires '${required}' but nothing in its corpus references it`);
@@ -306,6 +306,19 @@ describe('requires closure (reverse): no requires entry is dead weight', () => {
       await collectDeadRequires(synthetic),
       `exactly the unreferenced entry is reported; the ${base!.requires.length} referenced ones are not`,
     ).toEqual([`${base!.name}: requires '${dead}' but nothing in its corpus references it`]);
+  });
+
+  it('reports the plan git requirement as unread when Track no longer names it', async () => {
+    const plan = DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-plan');
+    if (plan === undefined) throw new Error('The plan plugin is absent');
+    const trackPath = path.join(ROOT, 'dist', 'agents', 'track.md');
+    const track = await fs.readFile(trackPath, 'utf-8');
+    const bodies = new Map([[trackPath, track.replaceAll(`${NS}git`, 'git')]]);
+
+    expect(await collectDeadRequires(plan)).toEqual([]);
+    expect(await collectDeadRequires(plan, bodies)).toEqual([
+      "devflow-plan: requires 'git' but nothing in its corpus references it",
+    ]);
   });
 
   it('known-bad probe: a requires entry with NO corpus to reach it is reported', async () => {

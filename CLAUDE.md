@@ -49,15 +49,15 @@ Invariants:
 31. Operations see only `ISSUE_REQUIRED`, `APPLY_CONVENTIONS` and `REQUIRE_NON_AUTHOR_APPROVAL`. No prompt restates the mapping.
 32. Only `pr-evidence.cjs` and `verify-evidence.cjs` assign test-plan states.
 33. `/code-review` and `/bug-analysis` carry no ticket gate.
-34. Every install carries every tracker provider. `session-start-context` Section 3 always installs and gates at runtime.
+34. Every install carries every tracker provider. `session-start-context` Section 3 always installs and gates Setup at runtime.
 35. `requires:` lists used, unowned skills. The closure guard has one exception: Review's focus reference.
 36. Tracker settings come from the settings line. `config.json` only narrows them.
-37. A tracker spawn reads `_contract.md` once; off GitHub it also reads the off-GitHub part and `_mcp.md` once. A PR-host or code-host spawn reads neither.
+37. A Track spawn reads `_contract.md` once. Off GitHub it also reads the off-GitHub part and `_mcp.md` once each. A PR-host or code-host spawn reads none of these.
 38. Two or more qualifying servers: degraded run, no call.
 39. Release evidence matches the project key, never a bare number.
 40. A refusal reports `TRACEABILITY: DEGRADED (<reason>)`. On Linear, post the back-link with the dedup warning.
 41. `tracker --set` changes only the machine default.
-42. The Setup agent claims first, then writes its conventions file once or not at all, scrub-gated.
+42. Setup claims first. It writes the provider's conventions file once or not at all, scrub-gated.
 43. The manifest keeps the curation switch in `curation` and `learning`. Every write sets both. False wins.
 44. When git tracks the curation or memory folder, or does not answer, that feature reads and writes no file there.
 45. The machine switch alone picks the posting variant; a repo key never restores it. One converge, `convergeVariantAxes`, serves init, `curation` and `compliance`. With compliance off it fails closed unless the installed files are proved free of posting.
@@ -107,7 +107,7 @@ The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rathe
 - Reference skills via frontmatter, don't duplicate skill content
 - Use `tools` frontmatter to platform-restrict agent tool access (prefer over prompt-level prohibitions)
 - An agent is either a hand-authored `src/assets/agents/{name}.md` or an MDS generator host `{name}.mds` that declares `output-dir: dist/agents` in a leading steering block and compiles to `dist/agents/{name}.md`; an agent never has both
-- Two agents are **hook-spawned, never workflow roster members** — `curate` (the session-start curation directive) and `setup` (the session-start tracker-setup directive). No command spawns either.
+- Workflows use Track for issues and Git for branches, PRs and releases. Only session-start hooks spawn `curate` and `setup`.
 - An agent with `omitClaudeMd: true` loads neither CLAUDE.md nor `~/.claude/rules/**`, so its body carries a `## Core rules` digest of exactly the lines its `CORE_RULES_DIGEST` row declares (`tests/fixtures/agent-config.ts`); Curate reads CLAUDE.md and the rule files itself
 - `explore` and `plan` ship `name: Explore` and `name: Plan`, which replace the built-ins machine-wide, plan mode included (exact-name match). Install skips one the user already has; uninstall restores the built-in.
 - Code ships as three compiled variants from `src/assets/agents/_partials/_code.mds`: `Code` (implement, issue-fix), `Fix` (validation-fix, alignment-fix, qa-fix, ci-fix) and `Refactor` (edit). A mode lives in exactly one variant, each variant has its own preload and its own `devflow agents` slug, and no variant selects a skill at run time

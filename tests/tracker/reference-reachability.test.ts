@@ -47,6 +47,7 @@ import {
   TRACKER_GITHUB_OPS,
   GIT_CROSS_CUTTING_DOCS,
   GIT_OPERATIONS,
+  TRACK_OPERATIONS,
   MIN_VARIANT_PAIRS,
   PR_HOST_DESTINATION_ROOT,
   PR_REFERENCE_OPS,
@@ -173,6 +174,18 @@ const PER_COMMIT_FANOUT_SAMPLE =
   'merged PRs that include that commit and collect their `closingIssuesReferences` via `gh api`; ' +
   'merge with the commit-message set.';
 
+describe('gather-commit-list runs without a tracker', () => {
+  it('keeps the tag fallback, commit bound and status in one code-host reference', () => {
+    const { content } = extractOpSectionFromCorpus(gitOperationReferenceCorpus(), 'gather-commit-list', { mode: 'sole' });
+    expect(content).toMatch(/^1\. Find last tag:.*git describe.*initial commit/m);
+    expect(content).toMatch(/^1a\. .*release-trace\.cjs" last-tag.*keep step 1's tag.*INDETERMINATE/m);
+    expect(content).toMatch(/^2\. Collect commit list:.*≤100 entries.*more commits/m);
+    expect(content).toMatch(/^COMMIT_LIST:.*\n### Status:/m);
+    expect(content).toContain('**Degradation (D4):**');
+    expect(content).not.toMatch(/_contract\.md|conventions\.md|\bgh\b|SHIPPED_ISSUES|TRACE_MAP/);
+  });
+});
+
 describe('gather-release-evidence: batch-first, never one call per commit [DR-17]', () => {
   const RELEASE_EVIDENCE = path.join(REFS_DIR, 'tracker', 'github', 'gather-release-evidence.md');
 
@@ -241,15 +254,15 @@ describe('gather-release-evidence: batch-first, never one call per commit [DR-17
 // restating it would let the two drift and still pass.
 
 /** The `{provider}` / `{op}` template the preamble's one load instruction composes. */
-const LOAD_INSTRUCTION_TEMPLATE = 'references/tracker/{provider}/{op}.md';
+const LOAD_INSTRUCTION_TEMPLATE = 'tracker/{provider}/{op}.md';
+const track = resolveAgentSource('track');
 
 /**
  * Named collector: the relative paths the load instruction can reach for a
  * provider, given a roster of ops. Derived from the template, never hand-listed.
  */
 function reachablePaths(template: string, provider: string, ops: readonly string[]): string[] {
-  return ops.map(op => template.replace('{provider}', provider).replace('{op}', op)
-    .replace('references/', ''));
+  return ops.map(op => template.replace('{provider}', provider).replace('{op}', op));
 }
 
 /**
@@ -318,7 +331,7 @@ function contractsNamedByTheLoadingSection(content: string): string[] {
   const naming = collectTrackerNamingLines(content);
   if (naming.length !== 1) return [];
   const manifest = generatedReferenceManifest();
-  return CONTRACT_RELS.filter(rel => manifest.includes(rel) && naming[0].includes(`references/${rel}`));
+  return CONTRACT_RELS.filter(rel => manifest.includes(rel) && naming[0].includes(`\`${rel}\``));
 }
 
 /** Named collector: generated op files that name a contract — must always be empty. */
@@ -478,6 +491,7 @@ function readEmittedPrBody(rel: string): string | null {
 function reachableSetFrom(
   content: string,
   readPrBody: (rel: string) => string | null = readEmittedPrBody,
+  trackBody: string = track.content,
 ): Set<string> {
   const prNames = collectPrHostNames(content);
   const hopNames = prNames.flatMap(rel => {
@@ -485,12 +499,13 @@ function reachableSetFrom(
     return body === null ? [] : [...collectLiteralReferenceNames(body)];
   });
   return new Set([
-    ...providerReachablePaths(LOAD_INSTRUCTION_TEMPLATE),
+    ...(collectTrackerNamingLines(trackBody).some(line => line.includes(`\`${LOAD_INSTRUCTION_TEMPLATE}\``))
+      ? providerReachablePaths(LOAD_INSTRUCTION_TEMPLATE) : []),
     ...[...collectLiteralReferenceNames(content), ...hopNames].filter(rel =>
       (GIT_CROSS_CUTTING_DOCS as readonly string[]).includes(path.basename(rel, '.md')),
     ),
     ...prNames,
-    ...contractsNamedByTheLoadingSection(content),
+    ...contractsNamedByTheLoadingSection(trackBody),
   ]);
 }
 
@@ -498,17 +513,17 @@ describe('generated references: every reference is reachable from the agent (AC-
   const agent = resolveAgentSource('git');
 
   it('the loading section states exactly one load instruction, and it is the template', () => {
-    const naming = collectTrackerNamingLines(agent.content);
+    const naming = collectTrackerNamingLines(track.content);
     expect(
       naming.length,
-      `expected exactly one line naming a references/tracker/ path, found ${naming.length}:\n  ` +
+      `expected exactly one line naming a tracker reference path, found ${naming.length}:\n  ` +
       naming.join('\n  '),
     ).toBe(1);
     expect(
       naming[0],
       'the single load instruction must compose the path from BOTH placeholders — an instruction ' +
       'that hard-codes either one cannot reach the tree the registry emits',
-    ).toContain(LOAD_INSTRUCTION_TEMPLATE);
+    ).toContain(`\`${LOAD_INSTRUCTION_TEMPLATE}\``);
   });
 
   it('every op in the registry is reachable, and every emitted file is reachable (both directions)', () => {
@@ -566,7 +581,7 @@ describe('generated references: every reference is reachable from the agent (AC-
     // AND the loading section names it. Either half alone would let an unreachable
     // contract ship or a named one go missing.
     expect(
-      contractsNamedByTheLoadingSection(agent.content),
+      contractsNamedByTheLoadingSection(track.content),
       'a contract is in the manifest but the loading section does not name it — it would be ' +
       'installed on every machine and read by nothing',
     ).toEqual(CONTRACT_RELS.filter(rel => generatedReferenceManifest().includes(rel)));
@@ -647,12 +662,13 @@ describe('generated references: every reference is reachable from the agent (AC-
 
   it('AC-519: neither the agent nor the tracker contract carries a stop or DEGRADED rule for a missing contract', () => {
     const contract = requireFile('tracker contract', path.join(REFS_DIR, ...TRACKER_CONTRACT_REL.split('/')));
-    expect(collectMissingContractRules(agent.content), 'git.md').toEqual([]);
+    expect(collectMissingContractRules(track.content), 'track.md').toEqual([]);
+    expect(collectTrackerNamingLines(agent.content), 'Git does not load tracker references').toEqual([]);
     expect(collectMissingContractRules(contract), '_contract.md').toEqual([]);
     const offGithub = requireFile('off-GitHub contract', path.join(REFS_DIR, OFFGITHUB_CONTRACT_REL));
     expect(collectMissingContractRules(offGithub), OFFGITHUB_CONTRACT_REL).toEqual([]);
     expect(
-      agent.content.split('\n').filter(l => /_contract\.md/.test(l)).length,
+      track.content.split('\n').filter(l => /_contract\.md/.test(l)).length,
       'the agent names the contract on exactly one line, so the absence above is not vacuous',
     ).toBe(1);
   });
@@ -894,13 +910,13 @@ describe('PR-host references: the merged step list is executable from what one s
       if (row !== null) named.set(row[1], row[2]);
     }
     const offenders: string[] = [];
-    for (const op of GIT_OPERATIONS) {
+    for (const op of [...GIT_OPERATIONS, ...TRACK_OPERATIONS]) {
       for (const subdir of PROVIDER_SUBDIRS) {
         const provider = subdir.slice('tracker/'.length);
         const expected = operationReferenceRel(op, provider);
         const viaTable = named.get(op);
         const viaTemplate = (TRACKER_GITHUB_OPS as readonly string[]).includes(op)
-          ? LOAD_INSTRUCTION_TEMPLATE.replace('{provider}', provider).replace('{op}', op).replace('references/', '')
+          ? LOAD_INSTRUCTION_TEMPLATE.replace('{provider}', provider).replace('{op}', op)
           : undefined;
         const routed = [viaTable, viaTemplate].filter((rel): rel is string => rel !== undefined);
         if (routed.length !== 1) offenders.push(`${op} (${provider}): routed ${routed.length} way(s), expected exactly one`);
@@ -913,13 +929,13 @@ describe('PR-host references: the merged step list is executable from what one s
       'an operation reaches no reference, two references, or a reference other than the registry\'s:\n  ' + offenders.join('\n  '),
     ).toEqual([]);
     expect(named.size, 'the table names one reference per non-tracker operation').toBe(
-      GIT_OPERATIONS.length - TRACKER_GITHUB_OPS.length,
+      GIT_OPERATIONS.length,
     );
   });
 
   it('AC-102: each operation reference declares its own operation once and no other', () => {
     const offenders: string[] = [];
-    for (const op of GIT_OPERATIONS) {
+    for (const op of [...GIT_OPERATIONS, ...TRACK_OPERATIONS]) {
       for (const subdir of PROVIDER_SUBDIRS) {
         const rel = operationReferenceRel(op, subdir.slice('tracker/'.length)) ?? '';
         const body = requireFile('operation reference', path.join(REFS_DIR, ...rel.split('/')));
@@ -1033,7 +1049,7 @@ function namesOperation(text: string, op: string): boolean {
 /**
  * Named collector: what a set of compliance-off prompts names that the compliance-off manifest does not carry,
  * one entry per prompt and item, in scan order. Two kinds of item:
- *   - an operation (any `GIT_OPERATIONS` entry) whose reference, under any provider, is not in the manifest;
+ *   - an operation (Git or Track) whose reference, under any provider, is not in the manifest;
  *   - a literal `references/...` path of a file the install omits or removes.
  */
 export function collectOffReachabilityDefects(files: readonly OffPrompt[], offManifest: ReadonlySet<string>): string[] {
@@ -1041,7 +1057,7 @@ export function collectOffReachabilityDefects(files: readonly OffPrompt[], offMa
   const omittedPaths = omittedReferencePaths();
   const defects: string[] = [];
   for (const file of files) {
-    for (const op of GIT_OPERATIONS) {
+    for (const op of [...GIT_OPERATIONS, ...TRACK_OPERATIONS]) {
       if (!namesOperation(file.text, op)) continue;
       const rels = [...new Set(providers.map(provider => operationReferenceRel(op, provider)))];
       for (const rel of rels) {
@@ -1088,10 +1104,10 @@ describe('compliance-off prompts: every operation and reference they name is in 
     expect(collectOffReachabilityDefects(files, offManifest)).toEqual([]);
   });
 
-  it('non-vacuity: the compliance-on Git agent names all eight posting operations and the compliance-on commands name an omitted reference, and the same collector reports both', () => {
-    const agent = collectOffReachabilityDefects(readOffPrompts(ROOT, ['dist/agents/git.md']), offManifest);
+  it('non-vacuity: the compliance-on agents name every posting operation and the compliance-on commands name an omitted reference, and the same collector reports both', () => {
+    const agent = collectOffReachabilityDefects(readOffPrompts(ROOT, ['dist/agents/git.md', 'dist/agents/track.md']), offManifest);
     for (const op of POSTING_OPERATIONS) {
-      expect(agent.some(defect => defect.includes(` names ${op},`)), `the on Git agent names ${op}, so the collector must report it`).toBe(true);
+      expect(agent.some(defect => defect.includes(` names ${op},`)), `the on agents name ${op}, so the collector must report it`).toBe(true);
     }
     const commandsDir = path.join(ROOT, 'dist', 'commands');
     const commands = readOffPrompts(ROOT, walkFiles(commandsDir, f => f.endsWith('.md')).map(f => path.relative(ROOT, f).split(path.sep).join('/')));

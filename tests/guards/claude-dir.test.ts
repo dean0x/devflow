@@ -290,6 +290,7 @@ const CURATE_FILE = agentFile('curate')
 const VALIDATE_FILE = agentFile('validate')
 const TRIAGE_FILE = agentFile('triage')
 const ARCHITECT_FILE = agentFile('architect')
+const TRACK_FILE = agentFile('track')
 const SETUP_FILE = agentFile('setup')
 const GIT_BUILDS = ['dist/agents/git.md', 'dist/compliance-off/agents/git.md'] as const
 const HARDEN_BUILDS = ['dist/agents/harden.md', 'dist/curation-off/agents/harden.md'] as const
@@ -309,18 +310,12 @@ function collectGitReferenceReadDefects(body: string): string[] {
     line.includes('Use the printed root for every `devflow:git` reference Read in this spawn, even from another reference.') &&
     line.includes('Replace the `references/` prefix with that root.'))
   const operationAt = lines.findIndex(line => line.startsWith('Read the reference the operation names below under that root'))
-  const trackerNames = ['_contract', '_contract_offgithub', '_mcp', '{provider}/{op}']
-    .map(name => `\`references/tracker/${name}.md\``)
-  const trackerAt = lines.findIndex(line => line.startsWith('- **Tracker mechanics:** Under that root, read ') &&
-    trackerNames.every(name => line.includes(name)))
   const defects: string[] = []
   if (rootAt < 0) defects.push('no sanctioned Git reference root in Loading')
   if (operationAt === -1 || operationAt <= rootAt) defects.push('the operation Read does not use the Git reference root')
-  if (trackerAt === -1 || trackerAt <= rootAt) defects.push('the tracker reads do not use the Git reference root')
 
   const routeRow = /^\| `[^`]+` \| `references\/[^`]+\.md` \|$/
-  const loadingResidue = lines.filter(line => !routeRow.test(line)).map(line =>
-    line === lines[trackerAt] ? trackerNames.reduce((rest, name) => rest.replace(name, ''), line) : line).join('\n')
+  const loadingResidue = lines.filter(line => !routeRow.test(line)).join('\n')
   const residue = body.replace(loading, loadingResidue)
     .replace('For other D{N} labels, Read `references/decision-markers.md` under that root.', '')
   if (/references\/[^\s`"']+\.md/.test(residue)) defects.push('an unrooted Git reference path')
@@ -352,6 +347,7 @@ export const SITE_ROWS: SiteRows = {
   [VALIDATE_FILE]: 1,
   [TRIAGE_FILE]: 1,
   [ARCHITECT_FILE]: 1,
+  [TRACK_FILE]: 1,
   [SETUP_FILE]: 1,
   [GIT_BUILDS[0]]: 1,
   [GIT_BUILDS[1]]: 1,
@@ -359,6 +355,7 @@ export const SITE_ROWS: SiteRows = {
   [HARDEN_BUILDS[1]]: 1,
   'dist/curation-off/agents/architect.md': 1,
   'dist/curation-off/agents/triage.md': 1,
+  'dist/compliance-off/agents/track.md': 1,
   'dist/compliance-off/agents/triage.md': 1,
   'dist/compliance-off/commands/code-review.md': 1,
   'dist/compliance-off/commands/implement.md': 1,
@@ -651,7 +648,7 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
     expect(collectSiteRowDefects(wholeCorpus())).toEqual([])
   })
 
-  it.each(GIT_BUILDS)('%s roots the operation and tracker reads through one Loading line', file => {
+  it.each(GIT_BUILDS)('%s roots the operation reads through one Loading line', file => {
     expect(collectGitReferenceReadDefects(corpusFile(file).content)).toEqual([])
   })
 
@@ -667,13 +664,10 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
     ])
   })
 
-  it('reports tracker reads that skip the root even when the Loading line stays', () => {
+  it('reports a marker-legend read that skips the root even when the Loading line stays', () => {
     const body = corpusFile(GIT_BUILDS[0]).content
-    const seeded = seedOnce(body, '**Tracker mechanics:** Under that root, read', '**Tracker mechanics:** Read')
-    expect(collectGitReferenceReadDefects(seeded)).toEqual([
-      'the tracker reads do not use the Git reference root',
-      'an unrooted Git reference path',
-    ])
+    const seeded = seedOnce(body, '`references/decision-markers.md` under that root.', '`references/decision-markers.md`.')
+    expect(collectGitReferenceReadDefects(seeded)).toEqual(['an unrooted Git reference path'])
   })
 
   it.each([

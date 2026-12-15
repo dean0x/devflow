@@ -36,8 +36,8 @@ import { loadGolden, resolveAgentSource, resolveVariantOffSource } from '../help
  * never on its own to clear a red assertion: a baseline edited to match what the
  * artifact happens to be today pins nothing.
  */
-// From 9,992 to 9,973 bytes: shorter routing and report text pay for the root and completion rules.
-const GIT_AGENT_BYTES = 9_973
+// Merge of #859 with #856: from 8,554 (main) and 9,973 (branch) to 8,801 bytes. Track takes the tracker text; Git keeps the root and completion rules.
+const GIT_AGENT_BYTES = 8_801
 
 describe('golden: git agent source equality', () => {
   it('the resolved git agent is byte-equal to the golden fixture (AC-0.2)', () => {
@@ -105,8 +105,8 @@ describe('golden: git agent source equality', () => {
  * re-derives it from that fixture. It moves only in the fixture-only commit that
  * regenerates the golden. The on and off byte counts are independent.
  */
-// From 8,511 to 8,607 bytes: the off build also has the root and completion rules.
-const GIT_AGENT_COMPLIANCE_OFF_BYTES = 8_607
+// Merge of #859 with #856: from 7,419 (main) and 8,607 (branch) to 7,731 bytes. Track takes the tracker text; the off build keeps the root and completion rules.
+const GIT_AGENT_COMPLIANCE_OFF_BYTES = 7_731
 
 describe('golden: compliance-off git agent source equality (AC-16)', () => {
   const offText = resolveVariantOffSource('compliance-off', 'agents', 'git')

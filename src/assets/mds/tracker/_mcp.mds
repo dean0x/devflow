@@ -1,7 +1,7 @@
 ---
 output-dir: dist/skills/git/references
 ---
-The provider-independent tool-call contract for the `devflow:git` skill.
+The provider-independent tool-call contract for Track.
 
 ONE section, emitted as `tracker/_mcp.md` — at the `tracker/` root, beside the
 provider directories rather than inside one, because every rule here is the same

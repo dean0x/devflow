@@ -143,7 +143,7 @@ const ROWS: readonly Row[] = [
   {
     no: '7',
     item: 'Empty-input rule',
-    anchor: "Write the description yourself: one line, taken from the plan's title or, with no plan, from the conversation. Send it as the setup-task `TASK_DESCRIPTION` below.",
+    anchor: "**Empty input:** Use one line from the plan title or conversation.",
     section: PHASE_1,
   },
   {

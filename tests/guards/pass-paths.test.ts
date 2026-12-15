@@ -82,15 +82,15 @@ import {
 /** The builds of a command, as many as its manifest names: for /implement, /plan and /code-review, curation and compliance on, then each switch off, then both. */
 const commandBuilds = (name: string): Build[] => compiledBuilds('commands', name)
 
-const RESOLVE = 'Resolve and normalize a relative path against `{worktree}`;'
-const PATH_STOP = " stop on `'` or a control character in it."
-const READ = 'Read the plan document.'
+const RESOLVE = 'Resolve and normalize the path against `{worktree}`.'
+const PATH_STOP = " Stop on `'` or a control character in the path."
+const READ = 'Read it and take `execution-strategy` from its frontmatter.'
 const SECTIONS =
   'PLAN_SECTIONS: Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria'
-const EXECUTION_PLAN_LINES = `\`EXECUTION_PLAN\` to two lines: \`PLAN_FILE: {PLAN_FILE}\` and \`${SECTIONS}\``
+const EXECUTION_PLAN_LINES = `\`EXECUTION_PLAN\` to \`PLAN_FILE: {PLAN_FILE}\` and \`${SECTIONS}\`, on separate lines.`
 const HASH_CALL = `node "$HOME/.devflow/scripts/plan-files.cjs" hash '{PLAN_FILE}'`
-const RECORD = 'and record `PLAN_SHA`, the digest after `SHA256=`.'
-const STOP = 'The PLAN_SHA check runs it again. Other output or a changed digest stops the run, naming the cause.'
+const RECORD = 'Set `PLAN_SHA` from `SHA256=`.'
+const STOP = 'Run it again at the PLAN_SHA check. Other output or a changed digest stops the run. Name the cause.'
 const PHASE_LINE =
   'With `PLAN_FILE`, each phase or subtask `EXECUTION_PLAN` is the `PLAN_FILE:` line plus its own `PLAN_SECTIONS:` line, which names Patterns to Follow, Known limits and its step and criterion numbers, never their text.'
 const CRITERIA = 'ACCEPTANCE_CRITERIA: {extracted criteria if available, or (in PLAN_FILE)}'
@@ -128,6 +128,7 @@ const CLAIMS: ReadonlyArray<readonly [name: string, anchor: string]> = [
 /** The order of the claims: the path is settled before it is read, the hash before Phase 2, each check after its spawn and before the fix spawn that acts on its verdict. */
 const ORDER_RULES: readonly OrderRule[] = [
   { label: 'the path is resolved before the plan is read', before: RESOLVE, after: READ },
+  { label: 'the unsafe path check precedes the plan read', before: PATH_STOP, after: READ },
   { label: 'EXECUTION_PLAN is set after the plan is read', before: READ, after: EXECUTION_PLAN_LINES },
   { label: 'the hash is taken after EXECUTION_PLAN is set', before: EXECUTION_PLAN_LINES, after: HASH_CALL },
   { label: 'PLAN_SHA is recorded before Phase 2', before: STOP, after: PHASE_2 },
@@ -181,7 +182,7 @@ describe('/implement passes the plan file path and the section names in every bu
 
   it('known-bad probes: the wording before the review fixes is reported by the name of its claim, in each build', () => {
     const before: ReadonlyArray<readonly [anchor: string, wording: string]> = [
-      [RESOLVE, 'Resolve a relative path against `{worktree}`;'],
+      [RESOLVE, 'Resolve the path against `{worktree}`.'],
       [
         PHASE_LINE,
         'With `PLAN_FILE`, each phase or subtask `EXECUTION_PLAN` is the `PLAN_FILE:` line plus its own `PLAN_SECTIONS:` line, which names its step and criterion numbers, never their text.',
@@ -234,13 +235,21 @@ describe('/implement passes the plan file path and the section names in every bu
     expect(collectImplementDefects('i', testEarly)).toEqual([expect.stringContaining('[the Test check follows the Test spawn]')])
   })
 
-  it('known-bad probes: a hash taken after Phase 2 starts, and a path read before it is resolved, are each reported once', () => {
+  it('known-bad probes: a late hash and a premature plan read are reported', () => {
     const { text } = builds[0]
-    const step = `4. Run \`${HASH_CALL}\` ${RECORD} ${STOP}`
+    const step = `3. Run \`${HASH_CALL}\`. ${RECORD} ${STOP}`
     const lateHash = seedOnce(seedOnce(text, `${step}\n`, ''), `${PHASE_2}\n`, `${PHASE_2}\n${step}\n`)
     expect(collectImplementDefects('i', lateHash)).toEqual([expect.stringContaining('[PLAN_SHA is recorded before Phase 2]')])
-    const lateResolve = seedOnce(seedOnce(text, `${RESOLVE}${PATH_STOP} ${READ}`, READ), 'Captured values override', `${RESOLVE}${PATH_STOP} Captured values override`)
-    expect(collectImplementDefects('i', lateResolve)).toEqual([expect.stringContaining('[the path is resolved before the plan is read]')])
+    const absolutePath = 'Set `PLAN_FILE` to its absolute path.'
+    const lateResolve = seedOnce(
+      seedOnce(text, `${RESOLVE}${PATH_STOP} ${READ}`, READ),
+      absolutePath,
+      `${RESOLVE}${PATH_STOP} ${absolutePath}`,
+    )
+    expect(collectImplementDefects('i', lateResolve)).toEqual([
+      expect.stringContaining('[the path is resolved before the plan is read]'),
+      expect.stringContaining('[the unsafe path check precedes the plan read]'),
+    ])
   })
 
   it('known-bad probes: a criteria placeholder that stays text-only, in either spawn, is reported once', () => {

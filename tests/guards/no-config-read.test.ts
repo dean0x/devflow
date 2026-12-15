@@ -70,11 +70,10 @@
  * modules. An edit to a partial that agents share, without a rebuild, is not
  * detected.
  *
- * NO EXEMPTIONS (TP-42). The Git agent, the last reader, resolves its tracker
+ * NO EXEMPTIONS (TP-42). The Track agent resolves its tracker
  * provider, site and key from the settings line like every other prompt. The
  * list stays declared and asserted empty, so re-admitting a reader is a visible
- * edit to this file rather than a quiet filter, and a git.md carrying the
- * settings line is asserted positively below, so an empty result is not an
+ * edit to this file rather than a quiet filter, and the Track settings line is checked below, so an empty result is not an
  * agent that stopped resolving its tracker at all.
  */
 
@@ -272,7 +271,7 @@ function promptSurface(): CorpusClass[] {
 /** The Git agent's generator host, for the hermetic currency probe. */
 const GIT_HOST = `${AGENT_HOSTS_DIR}/git.mds`
 
-/** Files excused from the rule, with the reason. Empty since the Git agent moved onto the settings line (TP-42). */
+/** Files excused from the rule, with the reason. Empty since tracker resolution moved onto the settings line (TP-42). */
 const EXEMPT: ReadonlyMap<string, string> = new Map()
 
 // ---------------------------------------------------------------------------
@@ -382,22 +381,22 @@ describe('no compiled prompt reads .devflow/project.json or .devflow/config.json
     expect([...EXEMPT.keys()]).toEqual([])
   })
 
-  it('the Git agent resolves its tracker from the settings line, and reads neither file', () => {
+  it('the Track agent resolves its tracker from the settings line, and reads neither file', () => {
     // The positive half of the empty exemption list. The resolver invocation moved with the rest
     // of the provider resolution from git.md into the tracker contract (D-TRACKER-CONTRACT-ON-DEMAND),
     // which a tracker spawn reads once: both files are in the corpus, the contract carries the
-    // invocation and git.md names the contract, so a clean result is a prompt that moved, not one
+    // invocation and track.md names the contract, so a clean result is a prompt that moved, not one
     // that stopped resolving its tracker.
     const surface = promptSurface()
-    const git = surface.find(c => c.label === 'agents')!.files.find(f => f.name === 'dist/agents/git.md')!
-    expect(git, 'dist/agents/git.md is not in the agents class').toBeDefined()
+    const track = surface.find(c => c.label === 'agents')!.files.find(f => f.name === 'dist/agents/track.md')!
+    expect(track, 'dist/agents/track.md is not in the agents class').toBeDefined()
     const contract = surface.find(c => c.label === 'references')!.files
       .find(f => f.name === 'dist/skills/git/references/tracker/_contract.md')!
     expect(contract, 'the tracker contract is not in the references class').toBeDefined()
     expect(contract.content).toContain('node "$HOME/.devflow/scripts/resolve-settings.cjs" "{root}" 2>/dev/null; echo "exit=$?"')
-    expect(git.content, 'git.md names the contract that runs the resolver').toContain('references/tracker/_contract.md')
-    expect(git.content, 'and no longer runs it itself').not.toContain('resolve-settings.cjs')
-    expect(collectConfigReads([git, contract])).toEqual([])
+    expect(track.content, 'track.md names the contract that runs the resolver').toContain('Read `tracker/_contract.md` once')
+    expect(track.content, 'and no longer runs it itself').not.toContain('resolve-settings.cjs')
+    expect(collectConfigReads([track, contract])).toEqual([])
   })
 
   it('red probe: a seeded config read in a real compiled command is reported by the same collector', () => {

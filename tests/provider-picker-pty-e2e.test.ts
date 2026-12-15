@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { stripAnsi } from '../src/core/ansi.js';
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
+import { getAllAgentNames } from '../src/core/plugins.js';
 import { sandboxEnv } from './helpers.js';
 
 const fixture = resolve('tests/fixtures/stub-relay-picker.cjs');
@@ -194,11 +195,8 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     const env = sandboxEnv(home, { XDG_CONFIG_HOME: xdg, TMPDIR: temp });
     console.info(`Picker test: HOME=${home} XDG_CONFIG_HOME=${xdg} TMPDIR=${temp} port=${port}`);
     await copyInstall(install);
-    const { getAllAgentNames } = await import('../src/core/plugins.js');
-    const agent = getAllAgentNames().sort()[0];
-    expect(agent).toBeTruthy();
-    const agentFile = join(agentDir, `${agent}.md`);
-    await writeFile(agentFile, `---\nname: ${agent}\nmodel: sonnet\n---\n`);
+    const agentFile = join(agentDir, 'track.md');
+    await writeFile(agentFile, '---\nname: Track\nmodel: haiku\neffort: medium\n---\n');
 
     launcher = spawn(process.execPath, ['bootstrap.mjs', String(port), install], { cwd: install, env, detached: true });
     await track(launcher).exited();
@@ -216,8 +214,13 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
       pty = child;
       return { ...track(child), key: (key: string) => child.stdin?.write(key) };
     };
+    const selectTrack = async (terminal: ReturnType<typeof open>) => {
+      await terminal.wait(/PROVIDER\s+MODEL/);
+      terminal.key('j'.repeat(getAllAgentNames().sort().indexOf('track')));
+      await terminal.wait(/❯ Track\s/);
+    };
     let terminal = open('picker-1.pid');
-    await terminal.wait(/PROVIDER\s+MODEL/);
+    await selectTrack(terminal);
     terminal.key(right);
     await terminal.wait(/‹Kimi●›[\s●]*kimi-k2\.6/);
     terminal.key(right);
@@ -227,6 +230,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     expect(await readFile(agentFile, 'utf8')).toMatch(/^model: cursor:opus\nprovider: cursor$/m);
 
     terminal = open('picker-2.pid');
+    await selectTrack(terminal);
     await terminal.wait(/‹Cursor›\s+opus/);
     terminal.reset();
     terminal.key('\t' + right);

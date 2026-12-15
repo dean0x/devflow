@@ -89,6 +89,7 @@ import {
 import { carryStampedTools } from '../../core/agent-frontmatter.js';
 import { carryAgentOverrides, MAX_AGENT_FILE_BYTES, readAgentCarryCatalog, reapplyAgentMapping, type AgentCarryOptions } from '../../core/agent-models.js';
 import { readFileBytes } from '../../core/read-file-bytes.js';
+import { isTrackerStampedAgent } from './tracker-servers.js';
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import {
@@ -358,17 +359,15 @@ async function firstReadable(candidates: readonly string[]): Promise<{ file: str
  *
  * D-AGENT-OVERRIDE-CARRY, composition: an installed agent carries the `model:`, `provider:` and `effort:`
  * that `devflow agents` and the proxy put there, and the source carries the shipped ones.
- * Carrying them keeps the override window shut (no write ever leaves an agent on its shipped
- * model while reapplyAgentMapping has yet to restore it) and keeps a no-op converge
- * write-free, so "N agent(s) rewritten" counts only real variant switches. reapplyAgentMapping
- * stays the authority: it reads agent-models.json after the converge and the carry only agrees
- * with it (see carryAgentOverrides).
+ * Carry the installed values, even without current catalog proof. A model/provider mismatch
+ * uses the shipped values and warns. A no-op converge does not write the file. The later
+ * reapplyAgentMapping still decides which saved values to apply (see carryAgentOverrides).
  *
- * D-TRACKER-SERVER-ALLOWLIST, composition: the installed Git agent carries the tracker-server
+ * D-TRACKER-SERVER-ALLOWLIST, composition: the installed Track agent carries the tracker-server
  * entries the install stamped onto its `tools:` line, and the variant source carries none.
  * The stamp is carried the same way (carryStampedTools), so a variant switch keeps the list
  * and a copy already holding the right variant and its stamp compares byte-equal. Install
- * and `devflow tracker --servers` are the only writers of the list; a converge never changes it.
+ * and `devflow tracker --servers` set the list. A converge never carries it onto other agents.
  *
  * Pure.
  */
@@ -383,7 +382,9 @@ function withInstalledState(
   if (kind === 'agents') {
     const sourceText = source.toString('utf-8');
     const installedText = installed.toString('utf-8');
-    const carried = carryStampedTools(carryAgentOverrides(sourceText, installedText, carry), installedText);
+    const carried = carryStampedTools(
+      carryAgentOverrides(sourceText, installedText, carry), installedText, isTrackerStampedAgent(fileName.slice(0, -3)),
+    );
     return carried === sourceText ? source : Buffer.from(carried, 'utf-8');
   }
   return LANGUAGE_STAMPED_COMMANDS.includes(fileName.replace(/\.md$/, ''))

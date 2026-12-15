@@ -4,6 +4,8 @@ output-dir: dist/skills/git/references
 @import "./_ops_pr.mds" as props
 @import "./_ops.mds" as ops
 @import "./_ops_steps.mds" as opsteps
+@import "../tracker/_steps.mds" as steps
+@import "../tracker/_common.mds" as common
 
 PR-host mechanics for the `devflow:git` skill.
 
@@ -315,7 +317,7 @@ Load for `ensure-pr-ready` under every tracker provider.
 
 {{opsteps.ensure_pr_ready_steps_to_4a()}}
 
-4b. (ALWAYS-ON) Keep `Closes #{n}` or `Refs #{n}` as given. When `ISSUE_PR_LINK` is absent, use only the `PR link line` of the `### Handoff Values` block that `setup-task` or `fetch-issue` returned for this branch. Do not infer a line from the issue number or branch name. If no line exists, skip. Apply step 4a's same whole-line gate. On mismatch, use step 4a's refusal and publish nothing. If the PR lacks `## Related Issues`, publish the admitted line through step 4b's PR-host half. If the update fails, emit `TRACEABILITY: DEGRADED ({reason})` and continue.
+4b. (ALWAYS-ON) Keep `Closes #{n}` or `Refs #{n}` as given. When `ISSUE_PR_LINK` is absent, use only the `PR link line` of the `### Handoff Values` block that `prepare-task-issue` or `fetch-issue` returned for this branch. Do not infer a line from the issue number or branch name. If no line exists, skip. Apply step 4a's same whole-line gate. On mismatch, use step 4a's refusal and publish nothing. If the PR lacks `## Related Issues`, publish the admitted line through step 4b's PR-host half. If the update fails, emit `TRACEABILITY: DEGRADED ({reason})` and continue.
 {{opsteps.ensure_pr_ready_steps_from_4c()}}
 
 {{opsteps.ensure_pr_ready_pr_edit()}}
@@ -333,6 +335,18 @@ Load for `create-release` under every tracker provider.
 ### Process
 
 {{opsteps.create_release_steps()}}
+@end
+
+@define gather_commit_list():
+## Operation: gather-commit-list
+
+{{ops.gather_commit_list_contract()}}
+
+### Process
+
+{{steps.release_evidence_tag_step()}}
+{{common.last_release_tag_step()}}
+{{steps.release_commit_list_step()}}
 @end
 
 <!-- op: validate-branch -->
@@ -365,3 +379,6 @@ Load for `create-release` under every tracker provider.
 
 <!-- op: create-release -->
 {{create_release()}}
+
+<!-- op: gather-commit-list -->
+{{gather_commit_list()}}

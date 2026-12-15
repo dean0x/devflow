@@ -42,7 +42,7 @@
  * with the file on disk.
  */
 
-import { POSTING_OPS } from '../../src/core/mds-variants.js';
+import { GIT_OPERATIONS, POSTING_OPS, TRACK_OPERATIONS } from '../../src/core/mds-variants.js';
 
 /** The 9 knowledge-workflow command hosts (src/assets/commands/<name>.mds). */
 export const KNOWLEDGE_COMMAND_HOSTS = [
@@ -248,6 +248,7 @@ export const MDS_GENERATOR_HOSTS = [
   'research',
   'review',
   'skim',
+  'track',
   'triage',
 ] as const;
 
@@ -302,6 +303,7 @@ export const CURATION_OFF_FILES: readonly string[] = CURATION_VARIANT_HOSTS.map(
  */
 export const COMPLIANCE_VARIANT_HOSTS: readonly string[] = [
   'agents/git',
+  'agents/track',
   'agents/triage',
   'commands/implement',
   'commands/resolve',
@@ -373,7 +375,6 @@ export const DESIGN_OFF_TREES = [
  * its first compliance arm.
  */
 export const COMPLIANCE_ARMED_REFERENCES: readonly string[] = [
-  'setup-task.md',
   'decision-markers.md',
   'pr/create-release.md',
   'pr/ensure-pr-ready.md',
@@ -403,6 +404,14 @@ export const COMPLIANCE_ARMED_REFERENCES: readonly string[] = [
  * drift from it. This is the same array, under the name the tests use.
  */
 export const POSTING_OPERATIONS: readonly string[] = POSTING_OPS;
+const postingOperationsFor = (roster: readonly string[]): readonly string[] =>
+  POSTING_OPERATIONS.filter(op => roster.includes(op));
+
+export const POSTING_OPERATIONS_BY_AGENT = {
+  git: postingOperationsFor(GIT_OPERATIONS),
+  track: postingOperationsFor(TRACK_OPERATIONS),
+} as const;
+
 
 /**
  * Reference modules: .mds sources under src/assets/mds/ that the build COMPILES,

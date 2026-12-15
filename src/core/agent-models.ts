@@ -356,10 +356,30 @@ const MAX_MAPPING_BYTES = 256 * 1024;
 const MAX_MAPPING_ROWS = 1024;
 const MAX_INSTALLED_AGENT_ENTRIES = 1024;
 
+/** A limit that the mapping file itself breaks. Only a change to the file clears it. */
+export type MappingLimit = 'too-many-rows' | 'too-large';
+
+export function isMappingLimit(kind: string): kind is MappingLimit {
+  return kind === 'too-many-rows' || kind === 'too-large';
+}
+
+/** Why the envelope could not be read: a limit, a read error, or content that is not a mapping. */
+export type EnvelopeWarnCause = MappingLimit | 'unreadable' | 'invalid';
+
 export type ParseEnvelopeResult =
   | { kind: 'skip' }
-  | { kind: 'warn'; message: string }
+  | { kind: 'warn'; message: string; cause: EnvelopeWarnCause }
   | { kind: 'ok'; envelope: Record<string, unknown>; rawAgents: Record<string, unknown> };
+
+/** After a failed read: an oversized file stays oversized, but a read error can pass. */
+async function isOverByteLimit(filePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(filePath);
+    return stat.isFile() && stat.size > MAX_MAPPING_BYTES;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Read and validate the agent-models.json envelope for migration purposes.
@@ -368,6 +388,7 @@ export type ParseEnvelopeResult =
  *   skip — file absent, empty, or agents field absent; caller is a no-op.
  *   warn — IO error, JSON parse failure, or structural violation; caller
  *           pushes the message to its warnings array (no migration prefix here).
+ *           `cause` names the failure so a caller can tell a limit from a read error.
  *   ok   — envelope and rawAgents are validated and ready for canonicalisation.
  *
  * Does NOT apply canonicaliseAgentKeys — that is the migration's responsibility.
@@ -379,7 +400,11 @@ export type ParseEnvelopeResult =
 export async function parseAgentMappingEnvelope(filePath: string): Promise<ParseEnvelopeResult> {
   const bytes = await readFileBytes(filePath, MAX_MAPPING_BYTES);
   if (bytes === 'absent') return { kind: 'skip' };
-  if (typeof bytes === 'string') return { kind: 'warn', message: `cannot read ${filePath}: ${bytes}` };
+  if (typeof bytes === 'string') {
+    return await isOverByteLimit(filePath)
+      ? { kind: 'warn', cause: 'too-large', message: `${filePath} is too large — skipping` }
+      : { kind: 'warn', cause: 'unreadable', message: `cannot read ${filePath}: ${bytes}` };
+  }
   const raw = bytes.toString('utf8');
 
   // Strip BOM (U+FEFF) — some Windows editors prepend it to JSON files.
@@ -390,11 +415,11 @@ export async function parseAgentMappingEnvelope(filePath: string): Promise<Parse
   try {
     parsed = JSON.parse(content);
   } catch {
-    return { kind: 'warn', message: `${filePath} contains invalid JSON — skipping` };
+    return { kind: 'warn', cause: 'invalid', message: `${filePath} contains invalid JSON — skipping` };
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return { kind: 'warn', message: `${filePath} is not a JSON object — skipping` };
+    return { kind: 'warn', cause: 'invalid', message: `${filePath} is not a JSON object — skipping` };
   }
   const envelope = parsed as Record<string, unknown>;
 
@@ -403,11 +428,11 @@ export async function parseAgentMappingEnvelope(filePath: string): Promise<Parse
     return { kind: 'skip' }; // no agents field → nothing to migrate
   }
   if (typeof rawAgents !== 'object' || Array.isArray(rawAgents)) {
-    return { kind: 'warn', message: `${filePath} has non-object agents field — skipping` };
+    return { kind: 'warn', cause: 'invalid', message: `${filePath} has non-object agents field — skipping` };
   }
 
   if (Object.keys(rawAgents).length > MAX_MAPPING_ROWS) {
-    return { kind: 'warn', message: `${filePath} has too many agent rows — skipping` };
+    return { kind: 'warn', cause: 'too-many-rows', message: `${filePath} has too many agent rows — skipping` };
   }
   return { kind: 'ok', envelope, rawAgents: rawAgents as Record<string, unknown> };
 }
@@ -694,16 +719,14 @@ export async function saveAgentMapping(
   mapping: AgentMappingFile,
   handle?: ProxyUpdateLock,
 ): Promise<Result<void, string>> {
-  const filePath = path.join(devflowDir, 'agent-models.json');
-  const lockLost = 'Devflow no longer holds the update lock.';
   try {
-    if (Object.keys(mapping.agents).length > MAX_MAPPING_ROWS) return Err('Too many agent mapping rows.');
     const rows = Object.entries(mapping.agents);
+    if (rows.length > MAX_MAPPING_ROWS) return Err('Too many agent mapping rows.');
     const rejected = rows.filter(([name, entry]) => !rawMappingRows.has(entry) &&
       (isWorkerAgent(name) ? hasWorkerRoute(entry)
         : entry.provider !== undefined && checkModelLinePair(entry).kind === 'mismatch'));
     if (rejected.length !== 0) {
-      const prior = await parseAgentMappingEnvelope(filePath);
+      const prior = await parseAgentMappingEnvelope(path.join(devflowDir, 'agent-models.json'));
       if (prior.kind !== 'ok' || rejected.some(([name, entry]) => {
         const raw = Object.hasOwn(prior.rawAgents, name) ? prior.rawAgents[name] : undefined;
         return raw === null || typeof raw !== 'object' || !('provider' in raw) ||
@@ -714,8 +737,30 @@ export async function saveAgentMapping(
       const saved = rawMappingRows.get(entry);
       return [name, saved === undefined ? entry : saved.value];
     }));
-    const text = JSON.stringify({ ...mapping, agents }, null, 2) + '\n';
-    if (Buffer.byteLength(text) > MAX_MAPPING_BYTES) return Err('The agent mapping is too large.');
+    const saved = await saveAgentMappingEnvelope(devflowDir, { ...mapping, agents }, handle);
+    return saved.ok ? saved : Err(saved.error.message);
+  } catch (err: unknown) {
+    return Err(`Failed to write agent-models.json: ${(err as Error).message}`);
+  }
+}
+
+/** A failed envelope save. A limit stays; a lost lock or a failed write can pass on a later try. */
+export type SaveEnvelopeError = { readonly kind: MappingLimit | 'lock-lost' | 'write-failed'; readonly message: string };
+
+/** Write a parsed envelope without changing existing rows. Migrations validate the rows they add. */
+export async function saveAgentMappingEnvelope(
+  devflowDir: string,
+  mapping: { readonly agents: Readonly<Record<string, unknown>> },
+  handle?: ProxyUpdateLock,
+): Promise<Result<void, SaveEnvelopeError>> {
+  const filePath = path.join(devflowDir, 'agent-models.json');
+  const lockLost: SaveEnvelopeError = { kind: 'lock-lost', message: 'Devflow no longer holds the update lock.' };
+  try {
+    if (Object.keys(mapping.agents).length > MAX_MAPPING_ROWS) {
+      return Err({ kind: 'too-many-rows', message: 'Too many agent mapping rows.' });
+    }
+    const text = JSON.stringify(mapping, null, 2) + '\n';
+    if (Buffer.byteLength(text) > MAX_MAPPING_BYTES) return Err({ kind: 'too-large', message: 'The agent mapping is too large.' });
     if (handle === undefined) {
       await fs.mkdir(devflowDir, { recursive: true, mode: 0o700 });
       await writeFileAtomicExclusive(filePath, text);
@@ -725,7 +770,7 @@ export async function saveAgentMapping(
     }
     return Ok(undefined);
   } catch (err: unknown) {
-    return Err(`Failed to write agent-models.json: ${(err as Error).message}`);
+    return Err({ kind: 'write-failed', message: `Failed to write agent-models.json: ${(err as Error).message}` });
   }
 }
 

@@ -89,7 +89,7 @@ const INPUT_ROWS: ReadonlyArray<readonly [string, readonly string[]]> = [
 ]
 
 /** The seven agent types the command spawns, sorted. The floor of the typed-spawn arm: types, never sites. */
-const SPAWN_TYPES: readonly string[] = ['Architect', 'Design', 'Explore', 'Git', 'Plan', 'Skim', 'Synthesize']
+const SPAWN_TYPES: readonly string[] = ['Architect', 'Design', 'Explore', 'Plan', 'Skim', 'Synthesize', 'Track']
 
 /** The focus groups at `full`, one spawn each, and what several issues add. */
 const FULL_GAP_FOCUSES = ['completeness', 'architecture', 'security', 'performance'] as const
@@ -154,7 +154,7 @@ interface SpawnSite {
 /**
  * Every spawn site of a compiled command, in order. An instruction line names its type on its own line or in
  * the next `Agent(` fence of the SAME `#### ` section, so a later phase's fence never types an earlier line.
- * A fence counts when its first line starts `Agent(`; the Phase 1 Git fences are indented, so the fence line
+ * A fence counts when its first line starts `Agent(`; the Phase 1 Track fences are indented, so the fence line
  * accepts leading white space.
  */
 export function scanSpawns(body: string): SpawnSite[] {
@@ -971,7 +971,7 @@ describe('the corpus is real', () => {
     expect(SCENARIOS.length, 'one or several issues, compliance, research').toBe(8)
     expect(SMALL_SCENARIOS.length, 'one issue only, compliance, research').toBe(4)
     expect(DEPTH_BUILDS.map(build => build.label), 'the four builds of the command').toEqual(['curation on', 'curation off', 'compliance off', 'curation and compliance off'])
-    expect(ROSTER_FORM_B, 'the roster names the agents the command spawns').toEqual(expect.arrayContaining(['Git', 'Skim', 'Explore', 'Synthesize', 'Design', 'Architect', 'Plan']))
+    expect(ROSTER_FORM_B, 'the roster names the agents the command spawns').toEqual(expect.arrayContaining(['Track', 'Skim', 'Explore', 'Synthesize', 'Design', 'Architect', 'Plan']))
     expect(BUILT_IN_SPAWN_TYPES, 'devflow ships an agent for every type the command spawns').toEqual([])
     expect(ALLOWED).toContain('Plan')
   })
@@ -1007,7 +1007,7 @@ describe('every spawn names its type (AC-1)', () => {
     const openFence = defects(seed(ON, 'Agent(subagent_type="Skim"):', 'Agent():'))
     expect(openFence).toContain('Phase 2: the fence "Agent():" names no subagent_type')
     expect(openFence.some(d => d.startsWith('Phase 2: the spawn line names no subagent_type')), 'the Skim line is not typed by an untyped fence').toBe(true)
-    expect(defects(seed(ON, 'Agent(subagent_type="Git"):', 'Agent():')), 'an indented Phase 1 fence is found').toContain('Phase 1: the fence "Agent():" names no subagent_type')
+    expect(defects(seed(ON, 'Agent(subagent_type="Track"):', 'Agent():')), 'an indented Phase 1 fence is found').toContain('Phase 1: the fence "Agent():" names no subagent_type')
     expect(defects(seed(ON, 'Agent(subagent_type="Synthesize"):', 'Agent(subagent_type="Synthesise"):')))
       .toEqual(['Phase 4: subagent_type "Synthesise" is not a roster name or a built-in type'])
   })

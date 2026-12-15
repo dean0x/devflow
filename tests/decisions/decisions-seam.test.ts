@@ -129,8 +129,8 @@ interface Classified {
  */
 const CLASSIFIED: readonly Classified[] = [
   {
-    sentence: 'Pass `DECISIONS_CONTEXT` and `FEATURE_KNOWLEDGE` only to agents whose contract declares them; the Validate and Git agents this command spawns do not.',
-    why: 'release: the universal declared-only rule; the Validate and Git agents are named as non-receivers',
+    sentence: 'Pass `DECISIONS_CONTEXT` and `FEATURE_KNOWLEDGE` only to agents whose contract declares them; the agents this command spawns do not.',
+    why: 'release: the universal declared-only rule; all agents this command spawns are non-receivers',
   },
   {
     sentence: '**Do NOT pass `DECISIONS_CONTEXT` to Explore investigators** — decisions context stays in the orchestrator; investigators examine code directly.',
@@ -222,7 +222,7 @@ describe('the declared set is computed from the agent sources', () => {
 
   it('does not declare the agents that never take the index', () => {
     const declared = collectDeclaredTypes()
-    for (const type of ['Validate', 'Git', 'Evaluate', 'Synthesize', 'Polish', 'Test', 'Skim']) {
+    for (const type of ['Validate', 'Git', 'Track', 'Evaluate', 'Synthesize', 'Polish', 'Test', 'Skim']) {
       expect(declared.has(type), type).toBe(false)
     }
   })
@@ -319,9 +319,9 @@ describe('rule 2: a site that passes the key names a declared type', () => {
     }
   })
 
-  it('the plan\'s Explore and Plan phases and its Git spawns carry no decisions', () => {
+  it('the plan\'s Explore and Plan phases and its Track spawns carry no decisions', () => {
     const text = requireDistFile('plan.md')
-    for (const type of ['Explore', 'Plan', 'Git']) {
+    for (const type of ['Explore', 'Plan', 'Track']) {
       const sites = collectCodeSpawnSites('plan.md', text, type)
       expect(sites.length, `${type} sites in plan.md`).toBeGreaterThanOrEqual(1)
       for (const s of sites) expect(s.payload, `${type} at plan.md:${s.line}`).not.toContain(CONTEXT_TOKEN)
@@ -346,7 +346,7 @@ describe('rule 3: every sentence that gives the key away names a declared receiv
     expect(carriers.map(([file]) => file).sort()).toEqual([
       'code-review.md', 'debug.md', 'explore.md', 'implement.md', 'plan.md', 'release.md', 'research.md', 'resolve.md', 'self-review.md',
     ])
-    for (const type of ['Explore', 'Plan', 'Validate', 'Git', 'Code']) expect(known.has(type), type).toBe(true)
+    for (const type of ['Explore', 'Plan', 'Validate', 'Git', 'Track', 'Code']) expect(known.has(type), type).toBe(true)
   })
 
   it('no compiled command gives the key to an undeclared or unnamed receiver', () => {
