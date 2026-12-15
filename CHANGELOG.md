@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.27.1] - 2026-12-16
+
 ### Fixed
 
 - **Agent provider key** ([#862](https://github.com/dean0x/devflow/issues/862)). In `devflow agents`, the provider key cycles through every provider in both directions. A row can always go back to its saved provider, and it then gets its saved model again. When the proxy is off, the first key press changes the provider that the row shows.
@@ -2731,7 +2735,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.27.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.27.1...HEAD
+[3.27.1]: https://github.com/dean0x/devflow/compare/v3.27.0...v3.27.1
 [3.27.0]: https://github.com/dean0x/devflow/compare/v3.26.0...v3.27.0
 [3.26.0]: https://github.com/dean0x/devflow/compare/v3.25.0...v3.26.0
 [3.25.0]: https://github.com/dean0x/devflow/compare/v3.24.0...v3.25.0
