@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runSessionStart, type SessionStartDeps } from '../src/provider-session-start.js';
+import { launchRefreshAfterInit, runSessionStart, type SessionStartDeps } from '../src/provider-session-start.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import * as identity from '../src/core/relay-identity.js';
 import * as proxyState from '../src/core/proxy-state.js';
@@ -188,7 +188,19 @@ describe('cold swap at session start', () => {
     const print = vi.fn();
     expect(await runSessionStart({ ...deps(), print })).toBe(0);
     expect(spawnRefresh).toHaveBeenCalledOnce();
+    // The launch asks for the swap. Only this launch waits for an idle relay.
+    expect(spawnRefresh).toHaveBeenCalledWith(process.execPath,
+      [expect.stringMatching(/\/cli\.js$/), 'proxy', '--refresh-state', '--background-refresh', '--swap-relay', '--if-stale'], expect.anything());
     expect(print).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for the swap when no cold swap is due', async () => {
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
+    installedRelay('0.16.0');
+    await publish(Date.now(), null);
+    await runSessionStart({ ...deps(), print: vi.fn() });
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+    expect(spawnRefresh.mock.calls[0]?.[1]).not.toContain('--swap-relay');
   });
 
   it.each([
@@ -551,4 +563,31 @@ it.each([
 it('does not import CLI modules or Commander', () => {
   const text = readFileSync(new URL('../src/provider-session-start.ts', import.meta.url), 'utf8');
   expect(text).not.toMatch(/from ['"](?:\.\/cli|commander)/);
+});
+
+describe('refresh after init', () => {
+  const trusted = () => ({ nodePath: process.execPath, cliPath: '/trusted/dist/cli.js' });
+  const refreshArgs = ['/trusted/dist/cli.js', 'proxy', '--refresh-state', '--background-refresh', '--swap-relay', '--claude-config-dir', '/client'];
+
+  it('starts the refresh at once, with the swap and without the stale check, when routing is on', () => {
+    expect(launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('launched');
+    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, refreshArgs,
+      expect.objectContaining({ cwd: devflowDir, detached: true, stdio: 'ignore' }));
+    expect(unref).toHaveBeenCalledOnce();
+  });
+
+  it('starts nothing when routing is off', () => {
+    expect(launchRefreshAfterInit(false, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('starts nothing when the CLI is not a trusted install', () => {
+    expect(launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, () => ({ nodePath: null, cliPath: null }))).toBe('skipped');
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed launch and does not throw', () => {
+    spawnRefresh.mockImplementationOnce(() => { throw new Error('spawn failed'); });
+    expect(launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('failed');
+  });
 });

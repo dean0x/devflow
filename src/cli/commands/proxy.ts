@@ -44,7 +44,9 @@ import {
 import { DOCTOR_UNKNOWN_MESSAGE, runDoctorJson, type DoctorError, type DoctorResult } from '../../core/doctor-json.js';
 import { realHttpGet, realProbeTcp, verifyRelayIdentity, type RelayIdentity, type RelayIdentityDeps, type RelayProbe } from '../../core/relay-identity.js';
 import { proveOwnedRelay, readPidFile, realResolveListeningPid, relayStartRecord } from '../../core/relay-ownership.js';
-import { retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked } from '../../core/relay-upgrade.js';
+import { realColdSwapDeps, releaseColdSwapClaim, runColdSwapLocked, waitForIdleRelay, type StartResult } from '../../core/relay-cold-swap.js';
+import { RELAY_WAIT_NOTICE, recordedRelayUpgrade, relayFailedReason, retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked,
+  type Target } from '../../core/relay-upgrade.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
@@ -691,6 +693,14 @@ async function tryDetachedRelayStart(
   });
 }
 
+/** @D-RELAY-COLD-SWAP Start the installed relay on the same port with the launcher that enable uses. */
+export async function startColdSwapRelay(devflowDir: string, target: Target): Promise<StartResult> {
+  const env = { ...scrubChildEnv(), SUBSWITCH_CONFIG: target.configPath };
+  const started = await tryDetachedRelayStart(target.binPath, target.port, env, devflowDir);
+  if (started === undefined || !started.ok) return { ok: false };
+  return started.reportedPid === undefined ? { ok: true } : { ok: true, pid: started.reportedPid };
+}
+
 /** Build the real (production) SpawnAndWaitDeps. Not exported — internal to runEnable. */
 function buildRealSpawnAndWaitDeps(devflowDir: string): SpawnAndWaitDeps & { stopSpawnedRelay: () => void } {
   let child: ReturnType<typeof cpSpawn> | undefined;
@@ -1052,6 +1062,7 @@ interface ProxyOptions {
   auto?: boolean;
   ifStale?: boolean;
   backgroundRefresh?: boolean;
+  swapRelay?: boolean;
   claudeConfigDir?: string;
   port?: string;
 }
@@ -1068,6 +1079,7 @@ export const proxyCommand = new Command('proxy')
   .option('--auto', 'Use the default mode for the selected provider')
   .addOption(new Option('--if-stale').hideHelp())
   .addOption(new Option('--background-refresh').hideHelp())
+  .addOption(new Option('--swap-relay').hideHelp())
   .addOption(new Option('--claude-config-dir <dir>').hideHelp())
   .option('--port <n>', 'Port for the local relay (default: remembered or 4141)')
   .action(async (options: ProxyOptions) => {
@@ -1075,7 +1087,7 @@ export const proxyCommand = new Command('proxy')
     if (options.provider !== undefined) {
       const id = options.provider;
       if (!isRoutingProviderId(id) || id === 'together' || modes.length > 1 || options.enable ||
-          options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh ||
+          options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh || options.swapRelay ||
           options.claudeConfigDir !== undefined || options.port !== undefined) {
         p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
         process.exitCode = 1;
@@ -1089,7 +1101,8 @@ export const proxyCommand = new Command('proxy')
       process.exitCode = 1;
       return;
     }
-    if (((options.ifStale || options.backgroundRefresh) && !options.refreshState) ||
+    if (((options.ifStale || options.backgroundRefresh || options.swapRelay) && !options.refreshState) ||
+        (options.swapRelay && !options.backgroundRefresh) ||
         (options.claudeConfigDir !== undefined && (!options.refreshState || !path.isAbsolute(options.claudeConfigDir))) ||
         (options.refreshState && (options.enable || options.disable || options.status || options.port !== undefined))) {
       p.log.error('Use --refresh-state on its own or with --if-stale.');
@@ -1097,11 +1110,26 @@ export const proxyCommand = new Command('proxy')
       return;
     }
     if (options.refreshState) {
-      const result = await refreshProviderState(getDevFlowDirectory(), {
+      const devflowDir = getDevFlowDirectory();
+      /**
+       * @D-RELAY-COLD-SWAP Only a launch that asks for the swap waits for an idle relay. The wait holds no lock.
+       * The swap itself runs in the slot of the handover, so the provider refresh that follows sees the new relay.
+       */
+      const swapDeps = options.swapRelay ? realColdSwapDeps(target => startColdSwapRelay(devflowDir, target)) : undefined;
+      const claim = swapDeps === undefined ? undefined : await waitForIdleRelay(devflowDir, swapDeps);
+      let swapRan = false;
+      const result = await refreshProviderState(devflowDir, {
         ifStale: options.ifStale,
         claudeDir: options.claudeConfigDir ?? getClaudeDirectory(),
-        ...(options.backgroundRefresh ? { beforeRefresh: runRelayUpgradeLocked } : {}),
+        ...(options.backgroundRefresh ? {
+          beforeRefresh: async (handle: ProxyUpdateLock) => {
+            if (claim === undefined || swapDeps === undefined) return runRelayUpgradeLocked(handle);
+            swapRan = true;
+            return runColdSwapLocked(handle, claim, swapDeps);
+          },
+        } : {}),
       });
+      if (claim !== undefined && swapDeps !== undefined && !swapRan) await releaseColdSwapClaim(devflowDir, claim, swapDeps);
       if (options.backgroundRefresh) return;
       if (result === 'disabled') p.log.info('External model routing is off.');
       else if (!options.ifStale && result === 'ok') p.log.info('Provider sign-in states are current.');
@@ -1192,6 +1220,7 @@ async function runStatus(): Promise<void> {
     const processLine = formatProcessLine(processState, pidAlive, pidFromFile, port);
     if (processLine !== null) p.log[processLine.level](processLine.msg);
   }
+  reportRelayUpgrade(devflowDir, identity);
 
   // Env state
   const env = await readSettingsEnv(settingsPath);
@@ -1261,6 +1290,17 @@ async function runStatus(): Promise<void> {
       `${color.cyan('devflow proxy --status')}   Refresh status`,
       'Management',
     );
+  }
+}
+
+/** @D-RELAY-COLD-SWAP Show the state of the automatic relay update. A failure also gives the manual restart. */
+function reportRelayUpgrade(devflowDir: string, identity: RelayProbe): void {
+  const recorded = recordedRelayUpgrade(devflowDir, identity);
+  if (recorded?.kind === 'failed') {
+    p.log.warn(relayFailedReason(recorded.reason));
+    p.log.warn(OLD_RELAY_NOTICE);
+  } else if (recorded?.kind === 'waiting') {
+    p.log.info(RELAY_WAIT_NOTICE);
   }
 }
 

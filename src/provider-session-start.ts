@@ -10,7 +10,7 @@ import {
   type ProviderStateRead,
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
-import { isProxyEnabled, readProxyState, resolveProxyBin } from './core/proxy-state.js';
+import { isProxyEnabled, readProxyState, recordTrustedEntries, resolveProxyBin } from './core/proxy-state.js';
 import { verifyRelayIdentity } from './core/relay-identity.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
 import { canLaunchRelayUpgrade, describeRelayUpgrade } from './core/relay-upgrade.js';
@@ -95,10 +95,15 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
   return result.error === 'busy' ? null : CLAIM_FAILED;
 }
 
-/** D-REFRESH-RUNNER: Callers supply the CLI from a validated install. Do not inherit the parent environment. */
+/**
+ * D-REFRESH-RUNNER: Callers supply the CLI from a validated install. Do not inherit the parent environment.
+ * @D-RELAY-COLD-SWAP Only a launch with swapRelay waits for an idle relay before its refresh. A save in the picker never waits.
+ */
 export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir: string | undefined,
-  ifStale: boolean, onError: () => void, spawnRefresh: NonNullable<SessionStartDeps['spawnRefresh']> = spawn): void {
+  ifStale: boolean, onError: () => void, spawnRefresh: NonNullable<SessionStartDeps['spawnRefresh']> = spawn,
+  swapRelay = false): void {
   const args = [cli, 'proxy', '--refresh-state', '--background-refresh'];
+  if (swapRelay) args.push('--swap-relay');
   if (ifStale) args.push('--if-stale');
   if (claudeDir !== undefined && isAbsolute(claudeDir)) args.push('--claude-config-dir', resolve(claudeDir));
   const child = spawnRefresh(process.execPath, args, {
@@ -106,6 +111,23 @@ export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir
   });
   child.once('error', onError);
   child.unref();
+}
+
+/**
+ * @D-RELAY-COLD-SWAP `devflow init` starts the refresh at once, after it released its lock, so an old relay is swapped
+ * without waiting for the next session. It starts nothing when routing is off or the CLI is not a trusted install.
+ */
+export function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: string, claudeDir: string,
+  spawnRefresh?: SessionStartDeps['spawnRefresh'], trustedEntries: typeof recordTrustedEntries = recordTrustedEntries): 'launched' | 'skipped' | 'failed' {
+  if (!proxyEnabled) return 'skipped';
+  const { cliPath } = trustedEntries();
+  if (cliPath === null) return 'skipped';
+  try {
+    launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ }, spawnRefresh, true);
+    return 'launched';
+  } catch {
+    return 'failed';
+  }
 }
 
 /** @D-REFRESH-RUNNER Read before launch. Recheck a notice under the publication lock. */
@@ -150,7 +172,7 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
       return logFailure();
     };
     try {
-      launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh);
+      launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh, skew === 'cold');
     } catch {
       await reportLaunchFailure();
     }

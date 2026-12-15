@@ -52,6 +52,7 @@ import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries,
 import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
+import { launchRefreshAfterInit } from '../../provider-session-start.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
@@ -2842,6 +2843,9 @@ export const initCommand = new Command('init')
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
+
+    // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh, so a relay from before the upgrade is swapped at once.
+    launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir);
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {
