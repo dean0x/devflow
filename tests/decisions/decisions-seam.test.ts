@@ -342,8 +342,10 @@ describe('rule 3: every sentence that gives the key away names a declared receiv
   const known = collectKnownTypes(compiled())
 
   it('the corpus holds give-away sentences, and the known types include the shipped agents', () => {
-    const sentences = compiled().flatMap(([, text]) => collectGiveAwaySentences(text))
-    expect(sentences.length, 'give-away sentences found').toBeGreaterThanOrEqual(10)
+    const carriers = compiled().filter(([, text]) => collectGiveAwaySentences(text).length > 0)
+    expect(carriers.map(([file]) => file).sort()).toEqual([
+      'code-review.md', 'debug.md', 'explore.md', 'implement.md', 'plan.md', 'release.md', 'research.md', 'resolve.md', 'self-review.md',
+    ])
     for (const type of ['Explore', 'Plan', 'Validate', 'Git', 'Track', 'Code']) expect(known.has(type), type).toBe(true)
   })
 

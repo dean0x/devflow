@@ -119,7 +119,7 @@ An empty FIX_NOW list (an all-false-positive run too) skips Phases 3-4 and 6-8 b
 
 ### Review Directory Targeting
 
-Step 0c takes, per worktree, the newest of the 10 most recent timestamped directories under `.devflow/docs/reviews/{branch-slug}/` that holds `review-summary.md`; when that directory already holds `resolution-summary.md`, the review is resolved and the latest unresolved bug-analysis directory is used (same scan limit, reviews first). `--review {timestamp}` picks one (single-worktree flow only), and flat `*.md` files are the legacy layout. `tests/resolve/bug-analysis-fallback.test.ts` pins priority, exclusions and scan limit.
+Steps 0a and 0c list reviews with `plan-files.cjs` from each worktree. The script gets the branch itself and selects the newest stamp with a non-empty summary. If that stamp has a resolution summary, the result has `DIR=none`. A failed list ends the work for that worktree. If the list passes with `STAMPS=0`, Step 0c can use flat review files. If neither layout gives a target, it checks up to ten bug-analysis folders. `--review {timestamp}` selects a specific valid review; with several worktrees, it also needs `--path`. `tests/guards/review-listing.test.ts` and `tests/resolve/bug-analysis-fallback.test.ts` cover these paths.
 
 ### DIFF_FILES Flow
 
@@ -185,7 +185,7 @@ The Code family is three agents, Code, Fix and Refactor, built from the shared `
 
 **issue-fix rules**: pre-classified FIX_NOW issues only, never re-litigated (KB-INV-1, KB-AP-8); same-file issues → one commit; a regression fix without a failing-then-passing test is INCOMPLETE → BLOCKED, no commit; self-verification is compile plus the regression test (Phase 7 is the one full run); returns `{status, commitShas, unresolved}` plus a `## Verification` block.
 
-**Shared tail**: `_code.mds`'s `tail()` holds `## Running commands`, `## Principles` (Read once; small, focused changes; fail honestly), one quiet-output line (page large files, cap output, count matches first), `## Output` and `## Boundaries`; `running-commands-parity.test.ts` owns the bytes of `## Running commands`. Outside the tail, the Commit and push line of `commit_push()` ends with the staged-diff check "no secrets or tokens in logs or debug output", ahead of the Security scan block; those words are a substring of the quality-gates P0 Security line that Harden loads (`code-operation.test.ts` holds placement, count and substring).
+**Shared tail**: `_code.mds`'s `tail()` holds `## Running commands`, `## Principles` (read once, batch independent calls), `## Output` and `## Boundaries`. Each agent adds its own `## Completion` from `_completion.mds`. `running-commands-parity.test.ts` owns the bytes of `## Running commands`. The Commit and push line of `commit_push()` keeps its staged-diff check before the scan. `code-operation.test.ts` holds its placement, count and link to the `quality-gates` check.
 
 **/implement split** (`implement.mds`, worded again in `synthesize/planning.md`): SEQUENTIAL_CODE_AGENTS past its file and step thresholds, else one Code agent (`SPLIT_FRAGMENTS`). The Phase 3 intro defines `{branch_diff}` and each later spawn reruns it, because the Code agent's list misses the Polish, Harden and fix commits and the filter keeps deleted paths out of the Harden and Evaluate reads. `implement-revalidate.md` repeats the name check on a `BASE_BRANCH` read from the PR base (else the default branch); `tests/evidence/implement-flow.test.ts` pins the `{branch_diff}` command, the Phase 3-7 `**Requires:**` lines that name `BASE_REF` and that check.
 
@@ -213,7 +213,7 @@ The Code family is three agents, Code, Fix and Refactor, built from the shared `
 
 ## Code-Review Phase 3: Sequential Synthesis + Comment
 
-Per worktree, 3b (the Git agent's `post-review-summary`, one consolidated PR comment) waits for 3a (the Synthesize agent writing `review-summary.md`). The D7 dedup key is the cycle+timestamp pair (KB-AP-11): a same-cycle re-review posts its own comment, an exact re-run deduplicates silently, and the marker format belongs to the PR-host mechanics (`references/pr/`). **Resolution order in /code-review is load-bearing**: Step 0b (compliance lens) and 0b-ii (evidence policy) run before Step 0c spawns the Git agent (`ensure-pr-ready`), which takes `APPLY_CONVENTIONS` from the policy. PR commenting goes only through `post-review-summary` or `post-resolution-summary` (/resolve 9b-2); there is no `comment-pr` operation.
+Per worktree, Step 3a checks that `review-summary.md` is a non-empty regular file and not a symbolic link. Only if it passes does Step 3b call `post-review-summary` in the compliance-on build. The check also gates the summary path in the report and the reviewed head marker in both builds. The D7 dedup key is the cycle+timestamp pair (KB-AP-11): a same-cycle re-review posts its own comment, an exact re-run deduplicates silently, and the marker format belongs to the PR-host mechanics (`references/pr/`). **Resolution order in /code-review is load-bearing**: Step 0b (compliance lens) and 0b-ii (evidence policy) run before Step 0c spawns the Git agent (`ensure-pr-ready`), which takes `APPLY_CONVENTIONS` from the policy. PR commenting goes only through `post-review-summary` or `post-resolution-summary` (/resolve 9b-2); there is no `comment-pr` operation.
 
 ## Triage Agent Contract
 

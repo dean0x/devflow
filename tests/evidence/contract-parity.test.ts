@@ -198,18 +198,18 @@ function collectFieldRules(text: string): FieldRules {
     const m = re.exec(fields)
     return m === null ? null : Number(m[1])
   }
-  const excludedClause = /contains no (.*?), and never the text `([^`]+)`/.exec(fields)
+  const excludedClause = /printable characters, no outer space, (.*?) or `([^`]+)`\./.exec(fields)
   const excluded = excludedClause === null
     ? []
     : [...spans(excludedClause[1]), ...(/\bbacktick\b/.test(excludedClause[1]) ? ['`'] : [])]
-  const globClass = /`<glob>` matches `([^`]+)`/.exec(fields)
+  const globClass = /globs that match `([^`]+)`/.exec(fields)
   return {
-    tpMax: num(/`<n>` is 1–(\d+)/),
-    acMax: num(/`<m>` in 1–(\d+)/),
-    scenarioMax: num(/`<scenario>` is 1–(\d+) printable characters/),
+    tpMax: num(/`<n>`: 1–(\d+)/),
+    acMax: num(/`AC-<m>` \(1–(\d+)\)/),
+    scenarioMax: num(/`<scenario>`: 1–(\d+) printable characters/),
     globClass: globClass === null ? null : globClass[1],
-    globsPerLine: num(/at most (\d+) per line/),
-    expectedExitMax: num(/`<k>` is 1–(\d+)/),
+    globsPerLine: num(/at most (\d+) globs that match/),
+    expectedExitMax: num(/`<k>`: 1–(\d+)/),
     excluded: excluded.sort(),
     forbiddenText: excludedClause === null ? null : excludedClause[2],
   }
@@ -561,17 +561,17 @@ describe('AC-2: the Fields prose names the script\'s own bounds', () => {
     const dropped = text.replace('`<`, `>`, backtick', '`<`, backtick')
     expect(dropped, 'the seed must land').not.toBe(text)
     expect(collectFieldRules(dropped)).not.toEqual(expected)
-    const hashless = text.replace('`]`, `#`, `@` or `/`', '`]`, `@` or `/`')
-    expect(hashless, 'the seed must land').not.toBe(text)
-    expect(collectFieldRules(hashless)).not.toEqual(expected)
-    const raised = text.replace('`<n>` is 1–200', '`<n>` is 1–250')
-    expect(raised, 'the seed must land').not.toBe(text)
-    expect(collectFieldRules(raised)).not.toEqual(expected)
+    const hashless = text.replace('`]`, `#`, `@`, `/`', '`]`, `@`, `/`')
+    expect(hashless, 'the hash seed must land').not.toBe(text)
+    expect(collectFieldRules(hashless)).toEqual({ ...expected, excluded: expected.excluded.filter(ch => ch !== '#') })
+    const raised = text.replace('`<n>`: 1–200, unique', '`<n>`: 1–250, unique')
+    expect(raised, 'the bound seed must land').not.toBe(text)
+    expect(collectFieldRules(raised)).toEqual({ ...expected, tpMax: 250 })
   })
 
   it('known-bad probe: a prose exit bound of 124 disagrees with the script', () => {
     const text = contractText()
-    const seeded = text.replace('`<k>` is 1–125', '`<k>` is 1–124')
+    const seeded = text.replace('`<k>`: 1–125', '`<k>`: 1–124')
     expect(seeded, 'the seed must land').not.toBe(text)
     expect(collectFieldRules(seeded)).toEqual({ ...expected, expectedExitMax: 124 })
     expect(collectFieldRules(seeded).expectedExitMax).not.toBe(expected.expectedExitMax)
@@ -579,9 +579,9 @@ describe('AC-2: the Fields prose names the script\'s own bounds', () => {
 
   it('reserves expected exits for failures stated by the criterion, not for retries', () => {
     const methods = bullet(contractText(), 'Methods')
-    expect(methods).toContain('a planned failure the criterion states')
-    expect(methods).toContain('the scenario naming the output that shows it')
-    expect(methods).toContain('never add, change or remove it to settle a FAILED or UNVERIFIED TP')
+    expect(methods).toContain('a failure the criterion plans')
+    expect(methods).toContain('Name its expected output.')
+    expect(methods).toContain('Never add, change or remove `<k>` to settle a FAILED or UNVERIFIED TP.')
   })
 })
 

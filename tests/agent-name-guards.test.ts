@@ -293,7 +293,7 @@ interface AllowlistEntry {
 
 const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // -----------------------------------------------------------------------
-  // Coder — URL_LINK
+  // Coder — URL_LINK, THIRD_PARTY
   // -----------------------------------------------------------------------
   {
     path: 'src/assets/skills/go/references/sources.md',
@@ -309,6 +309,12 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     reason:
       'THIRD_PARTY: "TextDecoder" — the WHATWG Encoding API the shared config parser ' +
       'decodes policy, project and manifest bytes with (fatal on malformed UTF-8); no agent spawn reference',
+    contexts: ['TextDecoder'],
+  },
+  {
+    path: 'src/assets/scripts/plan-files.cjs',
+    name: 'Coder',
+    reason: 'THIRD_PARTY: TextDecoder rejects malformed UTF-8 in git output; not an agent name',
     contexts: ['TextDecoder'],
   },
 

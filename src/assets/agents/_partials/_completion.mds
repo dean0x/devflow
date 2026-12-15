@@ -1,0 +1,16 @@
+Completion for agents with a defined return form. Each host supplies its report form,
+any extra blocked cases (with a leading semicolon), and its native refusals.
+
+@define block(statuses, blocked, refusals):
+## Completion
+
+Work until done or blocked. Use {{statuses}}. Give evidence with the status. A handoff may follow.
+
+Stop as blocked only for: denied tool call; fail-closed refusal in this body or its references; unreadable required caller input{{blocked}}; or a native refusal below.
+Report the reason and completed work.
+{{refusals}}
+
+A denied tool call is final: never get the same result another way.
+@end
+
+@export block

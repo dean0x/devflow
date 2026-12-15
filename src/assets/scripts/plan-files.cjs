@@ -4,11 +4,11 @@
 // The checks a command makes before it writes under <root>/.devflow/docs: claim a run folder
 // (/plan, /code-review, /bug-analysis, /research) or the design folder (/plan), check one
 // report or design path before it is written, check the Size forecast line of design file text
-// (/plan), and hash a plan file (/implement checks that it did not change). The name comes
-// from its first user, /plan. Installed as a top-level
+// (/plan), hash a plan file (/implement checks that it did not change), and list reviews
+// for the current branch. The name comes from its first user, /plan. Installed as a top-level
 // sibling of resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file,
-// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: the git toplevel call and its
-// default exec are resolve-settings.cjs's own (gitToplevel, defaultExec), the bounded file
+// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim and check use gitToplevel
+// from resolve-settings.cjs, which also supplies defaultExec. The bounded plan file
 // read is lib/project-config.cjs's (readBoundedRegularFile), and the `.devflow` folder
 // spellings and the git environment without redirects are tracked-areas.cjs's
 // (DEVFLOW_SPELLINGS, gitEnvWithoutRedirects). The script holds no other judgment
@@ -21,6 +21,8 @@
 //        node plan-files.cjs check <path>
 //        node plan-files.cjs forecast <file>
 //        node plan-files.cjs hash <file>
+//        node plan-files.cjs list reviews open|resolved
+//        node plan-files.cjs list reviews open --stamp <stamp>
 //
 // stdout on success is exactly one line, ended by "\n":
 //   claim  RUN_DIR=<absolute path>   a new stamp folder (YYYY-MM-DD_HHMM) under
@@ -36,6 +38,19 @@
 //   forecast  OK=<file>              the Implementation Plan section of the design file
 //                                    ends with the Size forecast total line
 //   hash   SHA256=<hex>              the sha256 of a regular file
+//   list   COUNT=<n> STAMPS=<m> DIR=<absolute path|none>
+//                                    counts for the current branch; the path is last
+//
+// `list reviews` counts real stamp folders in STAMPS. COUNT includes only stamps that are not
+// in the future and have a readable summary: a non-empty review summary for `open`, or a
+// resolution summary for `resolved`. DIR is the newest counted folder, or `none` if there
+// is no match or the newest open match has a resolution. `open --stamp` selects that
+// complete review, even if resolved, but refuses a future or absent stamp.
+// A stamp is a local wall-clock name, so it is compared with the clock as a UTC instant,
+// never as local time (MAX_ZONE_OFFSET_MS, D-STAMP-UTC-BOUND): a stamp is in the future when
+// its fields, read as UTC and less 14 hours, are later than now (for `COUNT`, later than now
+// plus 10 minutes). A stamp that is not a real date is never counted and never selected.
+// The walk does not follow links or read the git index. It refuses more than 1,000 entries.
 //
 // `claim` refuses a root whose path holds a character that `check` refuses. It walks each
 // folder below the root with lstat: each is absent or a real folder, never a link. It makes
@@ -76,8 +91,8 @@
 // Exit codes:
 //   0  done — the line above
 //   1  usage error
-//   2  input refused — a path, a folder or git's index fails a rule above
-//   4  internal error — or git did not answer, or a folder could not be made
+//   2  input refused — an argument, path, folder, file or git index fails a rule above
+//   4  internal error — or git did not answer, a read failed, or a folder could not be made
 //   (the numbers match resolve-root.cjs; 3 and 5 are never emitted)
 //
 // Design constraints (shared with resolve-root.cjs):
@@ -105,7 +120,7 @@ const EXIT_CODES = Object.freeze({
   INTERNAL_ERROR: 4,
 });
 
-const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | forecast <file> | hash <file>';
+const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
 
 /** The plan folder, relative to the root. */
 const PLAN_PATHSPEC = '.devflow/docs/plan';
@@ -155,7 +170,7 @@ const STAMP_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}(?:[0-9]{2})?$/;
 const DESIGN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}(?:[0-9]{2})?\.md$/;
 
 /** The grammar of a successful answer: one line, an absolute path or a digest, no control character. */
-const OUTPUT_RE = /^(?:(?:RUN_DIR|DIR|OK)=\/[^\x00-\x1f\x7f]*|SHA256=[0-9a-f]{64})$/;
+const OUTPUT_RE = /^(?:(?:RUN_DIR|DIR|OK)=\/[^\x00-\x1f\x7f]*|SHA256=[0-9a-f]{64}|COUNT=(0|[1-9][0-9]{0,3}) STAMPS=(0|[1-9][0-9]{0,3}) DIR=(none|\/[^\x00-\x1f\x7f]*))$/;
 
 /** The heading of the design file section that ends with the Size forecast line, with or without its list number. */
 const IMPLEMENTATION_PLAN_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Implementation Plan[ \t]*$/;
@@ -174,10 +189,32 @@ const MAX_PATH_CHARS = 4096;
 const MAX_SEGMENTS = 64;
 const MAX_HASH_BYTES = 16 * 1024 * 1024;
 const LISTING_MAX_BUFFER = 4096;
+const MAX_REVIEW_ENTRIES = 1000;
+const REVIEW_CLOCK_SKEW_MS = 10 * 60 * 1000;
+
+/**
+ * The largest offset from UTC of a real zone, UTC+14 hours.
+ *
+ * D-STAMP-UTC-BOUND: a stamp is the local wall-clock name of a claim, and local time is not
+ * monotonic (a fall-back repeats an hour, a move west or a session in another zone puts the
+ * wall clock hours behind an earlier stamp), so a stamp is never compared with the local
+ * clock. Its fields are read as UTC and this offset is taken off, which gives the earliest
+ * UTC instant the name can denote. A claim at UTC instant A in a zone at or below this offset
+ * has a stamp that reads as at most A + 14 hours, so that earliest instant is at most A, and
+ * A is at most now: a real review is never in the future, whatever the zone or the clock did
+ * since. A stamp is in the future only when that earliest instant is later than now. The
+ * trade-off: a stamp planted up to about 14 hours ahead of now still counts. A far-future
+ * stamp stays out.
+ */
+const MAX_ZONE_OFFSET_MS = 14 * 60 * 60 * 1000;
+
+/** @typedef {Parameters<typeof settings.gitToplevel>[0]} Exec */
+/** @typedef {{ code: number, line: string }} Outcome */
+/** @typedef {'open' | 'resolved'} ReviewMode */
 
 /**
  * @param {unknown} argv  process.argv
- * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | { kind: 'usage' }}
+ * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | { kind: 'list', mode: ReviewMode, stamp?: string } | { kind: 'usage' }}
  */
 function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
@@ -189,6 +226,11 @@ function parseArgs(argv) {
   }
   if (rest.length === 2 && (rest[0] === 'check' || rest[0] === 'forecast' || rest[0] === 'hash')) {
     return { kind: rest[0], target: rest[1] };
+  }
+  if (rest[0] === 'list' && rest[1] === 'reviews') {
+    const mode = rest[2];
+    if (rest.length === 3 && (mode === 'open' || mode === 'resolved')) return { kind: 'list', mode };
+    if (rest.length === 5 && mode === 'open' && rest[3] === '--stamp') return { kind: 'list', mode, stamp: rest[4] };
   }
   return { kind: 'usage' };
 }
@@ -209,18 +251,36 @@ function plainParts(p) {
 }
 
 /**
- * What stands at `p`, never following a link: nothing, a real folder, or anything else (a
- * link, a file, or a path that lstat cannot answer for).
+ * What stands at `p`, without following a link. Only ENOENT means absent.
  *
  * @param {string} p
- * @returns {'absent' | 'folder' | 'other'}
+ * @returns {'absent' | 'folder' | 'file' | 'other' | 'unreadable'}
  */
 function standingAt(p) {
   try {
-    return fs.lstatSync(p).isDirectory() ? 'folder' : 'other';
+    const stat = fs.lstatSync(p);
+    if (stat.isDirectory()) return 'folder';
+    if (stat.isFile()) return 'file';
+    return 'other';
   } catch (e) {
-    return e && e.code === 'ENOENT' ? 'absent' : 'other';
+    return e?.code === 'ENOENT' ? 'absent' : 'unreadable';
   }
+}
+
+/**
+ * @param {Exec} exec
+ * @param {string} cwd
+ * @param {string[]} argv
+ */
+function localGit(exec, cwd, argv) {
+  return exec('git', argv, {
+    cwd,
+    env: { ...trackedAreas.gitEnvWithoutRedirects(process.env), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: LISTING_MAX_BUFFER,
+    windowsHide: true,
+    shell: false,
+  });
 }
 
 /**
@@ -232,19 +292,12 @@ function standingAt(p) {
  *   untracked  exit 0 with nothing listed
  *   unknown    git did not answer, its listing overflowed, or it exited non-zero with nothing listed
  *
- * @param {(file: string, args: string[], opts: object) => any} exec
+ * @param {Exec} exec
  * @param {string} root
  * @returns {'tracked' | 'untracked' | 'unknown'}
  */
 function planTracking(exec, root) {
-  const res = exec('git', ['--no-literal-pathspecs', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--', ...PLAN_LISTING_PATHSPECS], {
-    cwd: root,
-    env: Object.assign({}, trackedAreas.gitEnvWithoutRedirects(process.env), { GIT_TERMINAL_PROMPT: '0' }),
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: LISTING_MAX_BUFFER,
-    windowsHide: true,
-    shell: false,
-  });
+  const res = localGit(exec, root, ['--no-literal-pathspecs', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--', ...PLAN_LISTING_PATHSPECS]);
   if (!res || res.error || typeof res.status !== 'number') return 'unknown';
   if (res.stdout && res.stdout.length > 0) return 'tracked';
   return res.status === 0 ? 'untracked' : 'unknown';
@@ -274,6 +327,29 @@ function stampsOf(date) {
     + '_' + two(date.getHours()) + two(date.getMinutes());
   const stamps = [minute, minute + two(date.getSeconds())];
   return stamps.every(s => STAMP_RE.test(s)) ? stamps : null;
+}
+
+/**
+ * The earliest UTC instant, in milliseconds, that a stamp name can denote (MAX_ZONE_OFFSET_MS,
+ * D-STAMP-UTC-BOUND), or null when its fields are not a real date and time: a month 13, a
+ * minute 60 and a day 31 of a month of 30 days all fail, and are never rolled over.
+ *
+ * @param {string} stamp  a name that matches STAMP_RE
+ * @returns {number | null}
+ */
+function earliestInstantOf(stamp) {
+  const year = Number(stamp.slice(0, 4));
+  const month = Number(stamp.slice(5, 7));
+  const day = Number(stamp.slice(8, 10));
+  const hour = Number(stamp.slice(11, 13));
+  const minute = Number(stamp.slice(13, 15));
+  const second = Number(stamp.slice(15, 17));
+  const reading = new Date(0);
+  reading.setUTCFullYear(year, month - 1, day);
+  reading.setUTCHours(hour, minute, second, 0);
+  const real = reading.getUTCFullYear() === year && reading.getUTCMonth() === month - 1 && reading.getUTCDate() === day
+    && reading.getUTCHours() === hour && reading.getUTCMinutes() === minute && reading.getUTCSeconds() === second;
+  return real ? reading.getTime() - MAX_ZONE_OFFSET_MS : null;
 }
 
 /**
@@ -398,7 +474,7 @@ function checkBelowRoot(exec, target, root, folders, planRule) {
     dir += '/' + part;
     const standing = standingAt(dir);
     if (standing === 'absent') return fail(EXIT_CODES.REFUSED, 'no run folder was claimed: nothing stands at ' + JSON.stringify(dir).slice(0, 300));
-    if (standing === 'other') return fail(EXIT_CODES.REFUSED, 'a link or a file stands at ' + JSON.stringify(dir).slice(0, 300));
+    if (standing !== 'folder') return fail(EXIT_CODES.REFUSED, 'a link or a file stands at ' + JSON.stringify(dir).slice(0, 300));
   }
   if (standingAt(target) !== 'absent') return fail(EXIT_CODES.REFUSED, 'something stands at the path already');
   const top = settings.gitToplevel(exec, root);
@@ -411,6 +487,159 @@ function checkBelowRoot(exec, target, root, folders, planRule) {
     if (tracking === 'unknown') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer for the plan folder');
   }
   return { code: EXIT_CODES.OK, line: 'OK=' + target };
+}
+
+/**
+ * Remove only Git's line terminator. Leave path characters for plainParts to check.
+ * @param {Buffer | string | undefined} stdout
+ * @returns {string | null}
+ */
+function gitLine(stdout) {
+  if (typeof stdout === 'string') return stdout.replace(/\n$/, '');
+  if (!Buffer.isBuffer(stdout)) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout).replace(/\n$/, '');
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * @param {string} dir
+ * @returns {{ kind: 'ok', stamps: string[] } | { kind: 'limit' | 'unreadable' }}
+ */
+function readReviewStamps(dir) {
+  try {
+    const handle = fs.opendirSync(dir);
+    try {
+      const stamps = [];
+      for (let i = 0; i <= MAX_REVIEW_ENTRIES; i++) {
+        const entry = handle.readSync();
+        if (entry === null) return { kind: 'ok', stamps };
+        if (i === MAX_REVIEW_ENTRIES) break;
+        if (STAMP_RE.test(entry.name)) stamps.push(entry.name);
+      }
+      return { kind: 'limit' };
+    } finally {
+      handle.closeSync();
+    }
+  } catch (_) {
+    return { kind: 'unreadable' };
+  }
+}
+
+/**
+ * Read one byte to prove readability without a size limit on the rest of the summary.
+ * @param {string} file
+ * @param {Buffer} byte
+ * @returns {'absent' | 'empty' | 'nonempty' | 'other' | 'unreadable'}
+ */
+function reviewSummary(file, byte) {
+  const standing = standingAt(file);
+  if (standing === 'absent' || standing === 'unreadable') return standing;
+  if (standing !== 'file') return 'other';
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } catch (e) {
+    return e?.code === 'ELOOP' ? 'other' : 'unreadable';
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return 'other';
+    return fs.readSync(fd, byte, 0, 1, null) === 1 ? 'nonempty' : 'empty';
+  } catch (_) {
+    return 'unreadable';
+  } finally {
+    try { fs.closeSync(fd); } catch (_) { /* the read already decided */ }
+  }
+}
+
+/**
+ * @param {string} dir
+ * @param {ReviewMode} mode
+ * @param {number} cutoffMs  the latest earliest-instant a stamp may have and still count
+ * @param {string | undefined} requested
+ * @returns {Outcome}
+ */
+function listReviewStamps(dir, mode, cutoffMs, requested) {
+  const entries = readReviewStamps(dir);
+  if (entries.kind === 'limit') return fail(EXIT_CODES.REFUSED, 'the reviews folder holds more than ' + MAX_REVIEW_ENTRIES + ' entries');
+  if (entries.kind !== 'ok') return fail(EXIT_CODES.INTERNAL_ERROR, 'the reviews folder cannot be read');
+  let count = 0;
+  let newest = '';
+  let newestResolved = false;
+  let foundRequested = false;
+  const byte = Buffer.alloc(1);
+  for (const stamp of entries.stamps) {
+    const folder = dir + '/' + stamp;
+    const standing = standingAt(folder);
+    if (standing === 'unreadable' || standing === 'absent') return fail(EXIT_CODES.INTERNAL_ERROR, 'a listed stamp cannot be checked');
+    if (standing !== 'folder') return fail(EXIT_CODES.REFUSED, 'a stamp is not a real folder');
+    const review = reviewSummary(folder + '/review-summary.md', byte);
+    const resolution = reviewSummary(folder + '/resolution-summary.md', byte);
+    if (review === 'other' || resolution === 'other') return fail(EXIT_CODES.REFUSED, 'a summary is not a regular file');
+    if (review === 'unreadable' || resolution === 'unreadable') return fail(EXIT_CODES.INTERNAL_ERROR, 'a summary cannot be read');
+    const resolved = resolution === 'empty' || resolution === 'nonempty';
+    const earliest = earliestInstantOf(stamp);
+    if (earliest === null || earliest > cutoffMs || !(mode === 'open' ? review === 'nonempty' : resolved)) continue;
+    count++;
+    if (stamp === requested) foundRequested = true;
+    if (stamp > newest) {
+      newest = stamp;
+      newestResolved = resolved;
+    }
+  }
+  if (requested !== undefined && !foundRequested) return fail(EXIT_CODES.REFUSED, 'the requested review has no complete summary');
+  const selected = requested ?? (mode === 'open' && newestResolved ? '' : newest);
+  return { code: EXIT_CODES.OK, line: `COUNT=${count} STAMPS=${entries.stamps.length} DIR=${selected ? dir + '/' + selected : 'none'}` };
+}
+
+/**
+ * @param {Exec} exec
+ * @param {() => Date} now
+ * @param {string} cwd
+ * @param {ReviewMode} mode
+ * @param {string | undefined} stamp
+ * @returns {Outcome}
+ */
+function listReviews(exec, now, cwd, mode, stamp) {
+  if (stamp !== undefined && !STAMP_RE.test(stamp)) return fail(EXIT_CODES.REFUSED, 'the requested review stamp breaks its rule');
+  const top = localGit(exec, cwd, ['rev-parse', '--show-toplevel']);
+  if (top && !top.error && top.status === 128 && /^fatal: (?:not a git repository|this operation must be run in a work tree)/.test(String(top.stderr))) {
+    return fail(EXIT_CODES.REFUSED, 'not inside a git worktree');
+  }
+  if (!top || top.error || top.status !== 0) return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer for the checkout root');
+  const root = gitLine(top.stdout);
+  if (root === null) return fail(EXIT_CODES.INTERNAL_ERROR, 'git gave no usable checkout root');
+  if (plainParts(root) === null) return fail(EXIT_CODES.REFUSED, 'the root path is not an absolute path of plain names');
+
+  const branch = localGit(exec, cwd, ['-c', 'core.fsmonitor=false', 'branch', '--show-current']);
+  if (!branch || branch.error || branch.status !== 0) return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer for the branch');
+  const current = gitLine(branch.stdout);
+  if (current === null) return fail(EXIT_CODES.INTERNAL_ERROR, 'git gave no usable branch name');
+  if (current === '') return fail(EXIT_CODES.REFUSED, 'HEAD is detached');
+  const parts = claimParts('reviews', current.replaceAll('/', '-'));
+  if (parts === null) return fail(EXIT_CODES.REFUSED, 'the reviews slug breaks its rule');
+
+  const nowMs = now().getTime();
+  if (!Number.isFinite(nowMs)) return fail(EXIT_CODES.INTERNAL_ERROR, 'the clock gave no usable date');
+  if (stamp !== undefined) {
+    const earliest = earliestInstantOf(stamp);
+    if (earliest === null) return fail(EXIT_CODES.REFUSED, 'the requested review stamp is not a real date');
+    if (earliest > nowMs) return fail(EXIT_CODES.REFUSED, 'the requested review stamp is in the future');
+  }
+  let dir = root;
+  for (const part of parts) {
+    dir += '/' + part;
+    const standing = standingAt(dir);
+    if (standing === 'absent') {
+      if (stamp !== undefined) return fail(EXIT_CODES.REFUSED, 'the requested review folder is absent');
+      return { code: EXIT_CODES.OK, line: 'COUNT=0 STAMPS=0 DIR=none' };
+    }
+    if (standing === 'unreadable') return fail(EXIT_CODES.INTERNAL_ERROR, 'a reviews path cannot be checked');
+    if (standing !== 'folder') return fail(EXIT_CODES.REFUSED, 'a reviews path is not a real folder');
+  }
+  return listReviewStamps(dir, mode, nowMs + REVIEW_CLOCK_SKEW_MS, stamp);
 }
 
 /**
@@ -508,6 +737,7 @@ function main(argv, deps) {
       case 'check': return check(exec, args.target);
       case 'forecast': return forecast(args.target);
       case 'hash': return hash(args.target);
+      case 'list': return listReviews(exec, now, cwd, args.mode, args.stamp);
       default: return fail(EXIT_CODES.USAGE, USAGE);
     }
   } catch (_) {

@@ -180,9 +180,9 @@ export const PRE_PHASE0_GIT_MD_LINES = 938
 // Phase-0 char baselines (JS `.length`, not bytes) — named constants so Phase-2's
 // byte-budget.test.ts can import them without re-deriving (C6). These are equality
 // baselines: they move only in the same commit as the golden fixture.
-// Moves from main's 9,948 to 8,512 characters and from 133 to 122 lines: tracker routes, load rules and report fields move to Track.
-export const GIT_MD_CHARS = 8_512
-export const GIT_MD_LINES = 122
+// Merge of #859 with #856: from 8,512 (main) and 9,929 (branch) to 8,759 characters, and from 122 and 136 to 127 lines. Track takes the tracker text; Git keeps the root and completion rules, and the one-reference rule starts on its own line.
+export const GIT_MD_CHARS = 8_759
+export const GIT_MD_LINES = 127
 // SKILL_GIT_CHARS/SKILL_GIT_LINES pin src/assets/skills/git/SKILL.md, the
 // preloaded skill file the git-agent golden above cross-references. Like
 // GIT_MD_CHARS/GIT_MD_LINES, this is an equality baseline: it moves only in
@@ -204,9 +204,9 @@ export const SKILL_WORKTREE_LINES = 34
  * golden-regeneration commit that moves the parts, never on their own to clear a
  * red assertion.
  */
-// Moves from main's 17,157 to 15,721 characters and from 360 to 349 lines: the Git agent shrinks as its tracker text moves to Track.
-export const TOTAL_CHARS = 15_721
-export const TOTAL_LINES = 349
+// Merge of #859 with #856: from 15,721 (main) and 17,138 (branch) to 15,968 characters, and from 349 and 363 to 354 lines. Only the Git agent changes.
+export const TOTAL_CHARS = 15_968
+export const TOTAL_LINES = 354
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
 export const FIXTURE_BYTES = 17_152

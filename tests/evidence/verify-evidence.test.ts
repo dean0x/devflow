@@ -2795,6 +2795,17 @@ describe('claim — appends the claim lines of a report to the evidence file', (
       expect(claimsOf(file).tp.get(1)).toMatchObject({ outcome: 'FAIL', sha: OLD, exit: 1 })
     })
 
+    it('a post-PR PASS replaces the pre-PR SKIP in the evidence result', () => {
+      const plan = [tpLine(1, 'The branch PR has the expected label', 'manual')]
+      const file = fileWith(evidenceFile(plan))
+      const verify = () => verifyScn({ scn: {}, evidence: read(file) }).states.get(1)
+
+      expect(claim([...flags(file), 'TP-1=SKIP']).code).toBe(0)
+      expect(verify()).toBe('UNVERIFIED')
+      expect(claim([...flags(file), 'TP-1=PASS']).code).toBe(0)
+      expect(verify()).toBe('ATTESTED-LOCAL')
+    })
+
     it('the gate claim and the TP claims of two runs all parse', () => {
       const file = fileWith(evidenceFile(PLAN))
       claim([...flags(file), 'gate'])

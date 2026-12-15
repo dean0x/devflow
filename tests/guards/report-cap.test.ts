@@ -56,7 +56,7 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   refactor: ['`## Verification` block'],
   validate: ['`HEAD:` line', '`Passed alone:` line', '| Command | Status | Exit | Duration |', '`Lint pack:` line', '30 lines per failing command'],
   // `### Blockers` carries the cause and log path that /implement reports when the Test agent reports BLOCKED.
-  test: ['### Test Plan Evidence', '| ID | TP | Type |', '### Blockers', '### Evidence Log'],
+  test: ['Deferred TPs:', '### Test Plan Evidence', '| ID | TP | Type |', '### Blockers', '### Evidence Log'],
   harden: ['`### Status` line'],
   polish: ['completion status', 'commits'],
   evaluate: ['`### Status` line', '`### Misalignments Found`'],
@@ -272,7 +272,7 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
 
   it('known-bad probe: a validate cap line that drops the Passed alone line is reported', () => {
     const real = resolveAgentSource('validate').content
-    const dropped = real.replace('the `Passed alone:` line, ', '')
+    const dropped = real.replace('`Passed alone:` line, ', '')
     expect(dropped, 'the seed must land').not.toBe(real)
     expect(collectCapDefects('validate', dropped)).toEqual([
       'validate: the cap line does not name its exempt field "`Passed alone:` line"',

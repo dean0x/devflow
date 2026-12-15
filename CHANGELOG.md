@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Track agent** ([#660](https://github.com/dean0x/devflow/issues/660)). Track runs issue tracker operations. Git handles git and the code host. With compliance off, release notes keep the commit list without a tracker call. Devflow copies a Git model override to Track once if Track has no override. If the model can incur charges, Devflow warns and copies only the effort.
 
+### Fixed
+
+- **Review results** ([#842](https://github.com/dean0x/devflow/issues/842)). Devflow counts and finds reports in the current branch's review folders even when Git ignores them. `/code-review` checks the summary before it shows the path, posts a comment or marks the head as reviewed.
+- **Agent handoffs** ([#851](https://github.com/dean0x/devflow/issues/851)). Agents run build and test commands as written, without extra locks or wrappers. A direct Validate caller can specify one test command. Git and Harden read their installed references. Fix reads its operation from the caller's header and keeps that mode on resume. `/implement` runs deferred checks of the PR title, body or labels once after the PR opens. Eight agents use shared completion rules and keep their own result formats.
+
 ---
 
 ## [3.26.0] - 2026-12-14

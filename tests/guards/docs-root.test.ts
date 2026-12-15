@@ -42,6 +42,15 @@ const RELATIVE_FIELD_RE = /^\s*[A-Z][A-Z0-9_]*: \.devflow\/docs\//
 /** A fence line handing the agent the checkout its relative paths resolve under. */
 const WORKTREE_FIELD_RE = /^\s*WORKTREE_PATH: \{/m
 
+const DOCS_PATH_HOSTS = [
+  'dist/commands/bug-analysis.md',
+  'dist/commands/code-review.md',
+  'dist/commands/implement.md',
+  'dist/commands/plan.md',
+  'dist/commands/research.md',
+  'dist/commands/resolve.md',
+]
+
 interface Exemption {
   readonly file: string
   /** A substring that identifies the line. */
@@ -51,11 +60,6 @@ interface Exemption {
 
 /** Relative docs mentions that are correct as written. */
 const EXEMPTIONS: readonly Exemption[] = [
-  {
-    file: 'dist/commands/resolve.md',
-    line: '`TARGET_DIR_REL` to the same directory relative to the worktree root',
-    reason: 'the repo-relative display form — the only form of the directory that may reach a PR comment',
-  },
   {
     file: 'dist/commands/implement.md',
     line: 'verify-evidence.cjs" publish --pr {PR_NUMBER} --evidence ".devflow/docs/evidence-{branch_slug}.md"',
@@ -128,16 +132,8 @@ describe('no compiled command reads or writes a relative .devflow/docs path (D-D
   it('reads a real corpus: every compiled command, and docs paths in it', () => {
     const corpus = commands()
     expect(corpus.map(c => c.name.replace('dist/commands/', '')).sort()).toEqual([...DIST_COMMAND_FILES].sort())
-    const mentions = corpus.reduce((n, c) => n + c.content.split(DOCS).length - 1, 0)
-    // Non-vacuity: the corpus carries the paths this guard is about.
-    // LOWERED 60 -> 42 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the
-    // four dynamic command hosts, which carried many of these paths, left the corpus. code-review and
-    // bug-analysis each lost one mention too: the per-ticket plan path in their design-plan step. So the
-    // counted code is removed and no coverage is lost.
-    // LOWERED 42 -> 36 by #781: /code-review, /bug-analysis and /research name their run folder through the
-    // plan-files.cjs claim, which makes it at the checkout root, so six literal folder paths left the corpus.
-    // tests/guards/shared-input-checks.test.ts pins each claim, so no coverage is lost.
-    expect(mentions).toBeGreaterThanOrEqual(36)
+    const mentions = corpus.filter(c => c.content.includes(DOCS)).map(c => c.name)
+    expect(mentions.sort()).toEqual(DOCS_PATH_HOSTS)
   })
 
   it('every docs-writing host carries the docs root, and nothing else resolves it', () => {

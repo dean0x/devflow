@@ -291,6 +291,43 @@ const VALIDATE_FILE = agentFile('validate')
 const TRIAGE_FILE = agentFile('triage')
 const ARCHITECT_FILE = agentFile('architect')
 const TRACK_FILE = agentFile('track')
+const SETUP_FILE = agentFile('setup')
+const GIT_BUILDS = ['dist/agents/git.md', 'dist/compliance-off/agents/git.md'] as const
+const HARDEN_BUILDS = ['dist/agents/harden.md', 'dist/curation-off/agents/harden.md'] as const
+
+const GIT_REFERENCE_ROOT = 'skills/devflow:git/references'
+const STUB_DETECTION = 'skills/devflow:quality-gates/references/stub-detection.md'
+const LEARN_CONVENTIONS = `${GIT_REFERENCE_ROOT}/learn-conventions.md`
+const printInstalledPath = (relative: string): string =>
+  `\`${SANCTIONED_RESOLUTION} printf '%s\\n' "$d/${relative}"\``
+
+/** The route table names files; only the Loading instructions specify how to open them. */
+function collectGitReferenceReadDefects(body: string): string[] {
+  const loading = sectionBetween(body, '## Loading the mechanics', '## Comment-sink scrub (D11)') ?? ''
+  const root = `Run ${printInstalledPath(`${GIT_REFERENCE_ROOT}/`)}.`
+  const lines = loading.split('\n')
+  const rootAt = lines.findIndex(line => line.startsWith(root) &&
+    line.includes('Use the printed root for every `devflow:git` reference Read in this spawn, even from another reference.') &&
+    line.includes('Replace the `references/` prefix with that root.'))
+  const operationAt = lines.findIndex(line => line.startsWith('Read the reference the operation names below under that root'))
+  const defects: string[] = []
+  if (rootAt < 0) defects.push('no sanctioned Git reference root in Loading')
+  if (operationAt === -1 || operationAt <= rootAt) defects.push('the operation Read does not use the Git reference root')
+
+  const routeRow = /^\| `[^`]+` \| `references\/[^`]+\.md` \|$/
+  const loadingResidue = lines.filter(line => !routeRow.test(line)).join('\n')
+  const residue = body.replace(loading, loadingResidue)
+    .replace('For other D{N} labels, Read `references/decision-markers.md` under that root.', '')
+  if (/references\/[^\s`"']+\.md/.test(residue)) defects.push('an unrooted Git reference path')
+  return defects
+}
+
+function collectSingleReferenceReadDefects(body: string, reference: string): string[] {
+  const filename = path.posix.basename(reference)
+  return countOf(body, filename) === 1 && body.includes(`Run ${printInstalledPath(reference)} and Read the printed path.`)
+    ? []
+    : [`${filename} does not use one sanctioned Read path`]
+}
 
 /** Sanctioned-line counts by file name. A name can be absent, so a lookup yields `undefined` and the caller states the default. */
 type SiteRows = Readonly<Partial<Record<string, number>>>
@@ -311,6 +348,11 @@ export const SITE_ROWS: SiteRows = {
   [TRIAGE_FILE]: 1,
   [ARCHITECT_FILE]: 1,
   [TRACK_FILE]: 1,
+  [SETUP_FILE]: 1,
+  [GIT_BUILDS[0]]: 1,
+  [GIT_BUILDS[1]]: 1,
+  [HARDEN_BUILDS[0]]: 1,
+  [HARDEN_BUILDS[1]]: 1,
   'dist/curation-off/agents/architect.md': 1,
   'dist/curation-off/agents/triage.md': 1,
   'dist/compliance-off/agents/track.md': 1,
@@ -604,6 +646,42 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
 
   it('each file holds the number of sanctioned lines its site row states, and no other file holds one', () => {
     expect(collectSiteRowDefects(wholeCorpus())).toEqual([])
+  })
+
+  it.each(GIT_BUILDS)('%s roots the operation reads through one Loading line', file => {
+    expect(collectGitReferenceReadDefects(corpusFile(file).content)).toEqual([])
+  })
+
+  it('reports a bare Git read without the root, beyond the legal route table', () => {
+    const body = corpusFile(GIT_BUILDS[0]).content
+    const seeded = body.replace(/^Run .*Use the printed root.*\n/m, '')
+      .replace(/^Read the reference the operation names below.*$/m, 'Read `references/pr/validate-branch.md`.')
+    expect(seeded).toContain('Read `references/pr/validate-branch.md`.')
+    expect(collectGitReferenceReadDefects(seeded)).toEqual([
+      'no sanctioned Git reference root in Loading',
+      'the operation Read does not use the Git reference root',
+      'an unrooted Git reference path',
+    ])
+  })
+
+  it('reports a marker-legend read that skips the root even when the Loading line stays', () => {
+    const body = corpusFile(GIT_BUILDS[0]).content
+    const seeded = seedOnce(body, '`references/decision-markers.md` under that root.', '`references/decision-markers.md`.')
+    expect(collectGitReferenceReadDefects(seeded)).toEqual(['an unrooted Git reference path'])
+  })
+
+  it.each([
+    ...HARDEN_BUILDS.map(file => ({ file, reference: STUB_DETECTION })),
+    { file: SETUP_FILE, reference: LEARN_CONVENTIONS },
+  ])('$file reads the skill reference at its printed path', ({ file, reference }) => {
+    const body = corpusFile(file).content
+    expect(collectSingleReferenceReadDefects(body, reference)).toEqual([])
+
+    const filename = path.posix.basename(reference)
+    const seeded = seedOnce(body, printInstalledPath(reference), `\`references/${filename}\``)
+    expect(collectSingleReferenceReadDefects(seeded, reference)).toEqual([
+      `${filename} does not use one sanctioned Read path`,
+    ])
   })
 
   it("/code-review's language gate is the install-time stamp, and its one directory read is the level reference (D-LANGUAGE-FOCUS-STAMP)", async () => {

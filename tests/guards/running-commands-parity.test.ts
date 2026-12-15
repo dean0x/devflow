@@ -14,8 +14,8 @@
  *   - exactly one block per body, and the five byte-identical;
  *   - the block fits its byte target, so validate.md (whose old section was 1,488
  *     bytes) does not grow;
- *   - the block states every normative element, so a rewording cannot quietly
- *     drop a rule while the three copies stay identical to each other;
+ *   - the block states every normative element, including direct runs with no
+ *     lock, lock timeout, retry loop or wrapper, even if all five copies drift;
  *   - a run past its timeout moves to the background and is waited for: only its own last
  *     `EXIT=` line sets the label, and the block names no time bound of devflow's own, apart
  *     from the sentence that states the Bash ceiling;
@@ -84,7 +84,9 @@ const ELEMENTS: ReadonlyArray<{ label: string; marker: string }> = [
   { label: '(e) report only after the end notice', marker: WAIT_REPORT_MARKER },
   { label: '(f) a run expected to exceed the ceiling may be split into parts, run in sequence', marker: 'may be split into parts, run in sequence' },
   { label: '(g) no re-run without a change', marker: 'Never re-run a command when nothing it reads has changed' },
-  { label: '(h) no interpreter wrapper', marker: '`sh -c`, `bash -c`, `python3 -c` or `node -e`' },
+  { label: '(h) run the command as written', marker: 'Run it as written.' },
+  { label: '(h) no lock, lock timeout, retry loop or wrapper', marker: 'Add no lock, lock timeout, retry loop or wrapper.' },
+  { label: '(h) a wait on a busy resource is part of the run', marker: 'A wait on a busy resource is part of the run.' },
 ]
 
 type Bodies = Readonly<Record<string, string>>
@@ -130,9 +132,12 @@ function collectParityDefects(bodies: Bodies): string[] {
   return defects
 }
 
-/** Named collector: normative elements a block no longer states. */
+/** Named collector: missing rules or a lock command that contradicts the block. */
 function collectElementDefects(block: string): string[] {
-  return ELEMENTS.filter(e => !block.includes(e.marker)).map(e => `missing ${e.label}`)
+  const defects = ELEMENTS.filter(e => !block.includes(e.marker)).map(e => `missing ${e.label}`)
+  const lock = /\b(?:flock|lockf)\b|\bmkdir\s+[^`\n]*\.lock\b/.exec(block)
+  if (lock !== null) defects.push(`the block names a lock command: ${lock[0]}`)
+  return defects
 }
 
 /** Named collector: a wait rule that is not its own whole line as written, and each retired overrun phrase a block keeps. */
@@ -180,7 +185,7 @@ function collectTestAddendumDefects(test: string): string[] {
   const start = test.indexOf('## Dev server (test.md only)')
   const next = collectUnfencedH2(test).find(h => h.index > start)
   const section = start === -1 ? '' : test.slice(start, next?.index ?? test.length)
-  for (const needle of ['browser-testing.md', 'background', 'bounded loop', 'kill', 'Never report while it runs']) {
+  for (const needle of ['browser-testing.md', 'background', 'bounded loop', 'Stop the server before the report.']) {
     if (!section.includes(needle)) defects.push(`test.md: dev-server addendum lacks "${needle}"`)
   }
   const outsideBlock = collectBlocks(test).reduce((rest, b) => rest.replace(b, ''), test)
@@ -281,6 +286,21 @@ describe('D-FOREGROUND-RUN: the Running commands block', () => {
     expect(collectElementDefects(code.replace('Never re-run a command when nothing it reads has changed.', ''))).toEqual([
       'missing (g) no re-run without a change',
     ])
+  })
+
+  it('known-bad probe: the block cannot drop the no-lock clause or add a lock command', () => {
+    const code = collectBlocks(carriers().code)[0]
+    const without = code.replace('Add no lock, lock timeout, retry loop or wrapper.', '')
+    expect(without).not.toBe(code)
+    expect(collectElementDefects(without)).toEqual(['missing (h) no lock, lock timeout, retry loop or wrapper'])
+    const lockForms: ReadonlyArray<readonly [line: string, hit: string]> = [
+      ['- Wrap it in `flock /tmp/suite.lock <command>`.', 'flock'],
+      ['- Run under `lockf suite.lock <command>`.', 'lockf'],
+      ['- Take `mkdir /tmp/suite.lock` first.', 'mkdir /tmp/suite.lock'],
+    ]
+    for (const [line, hit] of lockForms) {
+      expect(collectElementDefects(`${code}\n${line}`), line).toEqual([`the block names a lock command: ${hit}`])
+    }
   })
 
   it('known-bad probe: a wait line with a negated, conditioned or appended clause, or a retired overrun line, keeps every marker and is still reported', () => {

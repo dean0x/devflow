@@ -220,8 +220,9 @@ import type {
  * manifest guard's probe still proves an INCREMENT would go red.
  *
  * 10,102 -> 8,530: tracker routes, load rules and report fields move to Track.
+ * 8,530 -> 8,759 (merge of #859 with #856): Git keeps the reference-root line and the shared completion block.
  */
-const BUDGET_GIT_MD = 8_530;
+const BUDGET_GIT_MD = 8_759;
 
 /**
  * Design-time derivation: the PRE-SPLIT capture of skills/git/SKILL.md, less the
@@ -438,7 +439,7 @@ const BUDGET_LOADED_SET_PR_HOST = 23_245;
 // Add 15,427 for pr/ensure-pr-ready.md and its loads. Add 3,674 for pr/create-release.md.
 const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_584;
 const BUDGET_LOADED_SET_CREATE_RELEASE = 20_831;
-const BUDGET_LOADED_SET_GATHER_COMMIT_LIST = 16_970;
+const BUDGET_LOADED_SET_GATHER_COMMIT_LIST = 17_217;
 const CODE_HOST_CEILINGS = {
   'ensure-pr-ready': BUDGET_LOADED_SET_ENSURE_PR_READY,
   'create-release': BUDGET_LOADED_SET_CREATE_RELEASE,

@@ -97,7 +97,7 @@ Make a run directory, or the `design/` folder, only with `node "$HOME/.devflow/s
 
 ### Who Writes What
 
-- **Reviews**: the Review agents and the Synthesize agent (review mode) write into `reviews/{branch-slug}/{timestamp}/`; `/resolve` adds `resolution-summary.md` (Phase 5); `/code-review` overwrites its `.last-review-head` marker, under the git directory, with the HEAD SHA.
+- **Reviews**: Review and Synthesize write to `reviews/{branch-slug}/{timestamp}/`. `/resolve` adds `resolution-summary.md` in Phase 5. Only after the summary check passes does `/code-review` write HEAD to `.last-review-head` under the git directory.
 - **Bug analysis**: the Debug agents and the Synthesize agent (bug-analysis mode) write into `bug-analysis/{branch-slug}/{timestamp}/`; the scanner calls write the SARIF files, the changed-name list for the Snyk filter and the CodeQL log, and the counts step writes the findings tables, all into that run folder; `/bug-analysis` overwrites its `.last-analysis-head` marker, under the git directory, with the HEAD SHA only when every tool that was to run completed, or `--no-static` is set.
 - **Research**: the Research agents write `{type}.md`, and the Synthesize agent (research mode) writes `research-summary.md` through `RESEARCH_BASE_DIR`, both into `research/{topic-slug}/{timestamp}/`.
 - **Design**: `/plan` writes the design document, and its Skim, Design and Synthesize agents write `plan/{timestamp}/{agent}-{k}.md`.

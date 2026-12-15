@@ -28,11 +28,12 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { createRequire } from 'module';
 import { createHash } from 'crypto';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { makeFifo, realGit, runResolver, scriptedExec, type ExecFn, type ScriptedCall } from './scripted-shim.js';
+import { makeFifo, realGit, runResolver, scopedEnv, scriptedExec, type ExecFn, type ScriptedCall } from './scripted-shim.js';
 
 const PLAN_SCRIPT = path.resolve(import.meta.dirname, '../../src/assets/scripts/plan-files.cjs');
 
@@ -844,9 +845,323 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     });
   });
 
+  describe('list reviews', () => {
+    const branch = 'fix/review/topic';
+    const slug = 'fix-review-topic';
+    const old = '2000-11-08_1400';
+    const recent = '2000-11-08_140500';
+    // A stamp is a local wall-clock name, so a review made at instant A in a zone up to UTC+14
+    // carries a stamp of at most A + 14 h when its fields are read as UTC. A stamp is in the future
+    // when that reading, less 14 h, is later than now (plus ten minutes of skew for a listing).
+    const now = (): Date => new Date(Date.UTC(2000, 10, 8, 14, 5, 30));
+    const edge = '2000-11-09_040530';
+    const cutoff = '2000-11-09_041530';
+    const future = '2000-11-09_041531';
+    const summary = 'review-summary.md';
+    const resolution = 'resolution-summary.md';
+    const open = ['list', 'reviews', 'open'];
+    const resolved = ['list', 'reviews', 'resolved'];
+    const nodeFs = createRequire(import.meta.url)('fs') as typeof fs;
+    const reviews = (repo: string): string => path.join(repo, '.devflow', 'docs', 'reviews', slug);
+    const reviewRepo = (name?: string): string => {
+      const repo = freshRepo(name);
+      realGit(repo, home, ['branch', '-m', branch]);
+      return repo;
+    };
+    const makeStamp = (repo: string, stamp: string, name?: string, text = 'summary\n'): string => {
+      const dir = path.join(reviews(repo), stamp);
+      fs.mkdirSync(dir, { recursive: true });
+      if (name !== undefined) fs.writeFileSync(path.join(dir, name), text);
+      return dir;
+    };
+    const list = (repo: string, args = open, clock = now): Outcome => {
+      const exec: ExecFn = (file, gitArgs, opts) => spawnSync(file, gitArgs, { ...opts, cwd: repo, env: scopedEnv(home) });
+      return planScript.main(['node', PLAN_SCRIPT, ...args], { cwd: repo, now: clock, exec });
+    };
+    /** Claim a review folder with the real writer at `at` and give it a review summary. */
+    const claimAt = (repo: string, at: Date): string => {
+      const exec: ExecFn = (file, gitArgs, opts) => spawnSync(file, gitArgs, { ...opts, cwd: repo, env: scopedEnv(home) });
+      const out = planScript.main(['node', PLAN_SCRIPT, 'claim', 'reviews', slug], { cwd: repo, now: () => at, exec });
+      expect(out.code).toBe(0);
+      const dir = out.line.slice('RUN_DIR='.length);
+      fs.writeFileSync(path.join(dir, summary), 'summary\n');
+      return dir;
+    };
+    /** Run `body` with the process time zone set to `zone`, then put the old zone back. */
+    const inZone = <T>(zone: string, body: () => T): T => {
+      const previous = process.env.TZ;
+      process.env.TZ = zone;
+      try {
+        return body();
+      } finally {
+        if (previous === undefined) delete process.env.TZ;
+        else process.env.TZ = previous;
+      }
+    };
+    /**
+     * A review claimed at 01:40 New York time, before the clocks fall back, and the clock 30
+     * minutes of real time later, when the wall clock reads 01:10.
+     */
+    const fallBack = (repo: string): { readonly dir: string; readonly later: () => Date } => {
+      const dir = claimAt(repo, new Date(Date.UTC(2026, 10, 1, 5, 40)));
+      expect(path.basename(dir)).toBe('2026-11-01_0140');
+      const later = (): Date => new Date(Date.UTC(2026, 10, 1, 6, 10));
+      expect(later().getHours()).toBe(1);
+      expect(later().getMinutes()).toBe(10);
+      return { dir, later };
+    };
+    const expectList = (out: Outcome, count: number, stamps: number, dir = 'none'): void => {
+      expect(out).toEqual({ code: 0, line: `COUNT=${count} STAMPS=${stamps} DIR=${dir}` });
+    };
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('uses the branch slug and the checkout root from a subdirectory, with the path last', () => {
+      const repo = reviewRepo('repo with spaces');
+      makeStamp(repo, old, summary);
+      const dir = makeStamp(repo, recent, summary);
+      const sub = path.join(repo, 'packages', 'app');
+      fs.mkdirSync(sub, { recursive: true });
+      expect(run(open, sub)).toMatchObject({ status: 0, stderr: '', stdout: `COUNT=2 STAMPS=2 DIR=${dir}\n` });
+    });
+
+    it('counts complete reviews but returns no open path when the newest one is resolved', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary);
+      makeStamp(repo, recent, summary);
+      makeStamp(repo, recent, resolution, '');
+      expectList(list(repo), 2, 2);
+    });
+
+    it('counts resolved stamps even if the resolution file is empty, and returns the newest', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, resolution);
+      const dir = makeStamp(repo, recent, resolution, '');
+      makeStamp(repo, cutoff, summary);
+      expectList(list(repo, resolved), 2, 3, dir);
+    });
+
+    it.each(['.devflow', '.devflow/docs', '.devflow/docs/reviews', '.devflow/docs/reviews/fix-review-topic'])('reports zero without creating an absent %s', absent => {
+      const repo = reviewRepo();
+      const target = path.join(repo, absent);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      expect(run(open, repo)).toMatchObject({ status: 0, stdout: 'COUNT=0 STAMPS=0 DIR=none\n', stderr: '' });
+      expect(fs.existsSync(target)).toBe(false);
+      expectClosed(run([...open, '--stamp', recent], repo), 2);
+      expect(fs.existsSync(target)).toBe(false);
+    });
+
+    it('counts empty and in-flight stamp folders only in STAMPS and ignores other names', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary, '');
+      makeStamp(repo, recent);
+      makeStamp(repo, 'not-a-stamp', summary);
+      expectList(list(repo), 0, 2);
+    });
+
+    it('finds the newest complete review past ten newer incomplete stamps', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, old, summary);
+      for (let second = 10; second < 21; second++) makeStamp(repo, `2000-11-08_1405${second}`);
+      expectList(list(repo), 1, 12, dir);
+    });
+
+    it('returns an explicitly selected review even when it is resolved and is not the newest', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, old, summary);
+      makeStamp(repo, old, resolution);
+      makeStamp(repo, recent, summary);
+      expectList(list(repo, [...open, '--stamp', old]), 2, 2, dir);
+    });
+
+    it.each(['missing-folder', 'missing-summary', 'empty-summary'])('refuses an explicit stamp with a %s', defect => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary);
+      if (defect === 'missing-summary') makeStamp(repo, recent);
+      if (defect === 'empty-summary') makeStamp(repo, recent, summary, '');
+      expectClosed(run([...open, '--stamp', recent], repo), 2);
+    });
+
+    it('counts a stamp beyond the zone allowance and the clock skew only in STAMPS and refuses it as an explicit target', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, cutoff, summary);
+      makeStamp(repo, future, summary);
+      expectList(list(repo), 1, 2, dir);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, [...open, '--stamp', future])).toEqual({ code: 2, line: '' });
+      expect(list(repo, [...open, '--stamp', cutoff])).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledTimes(2);
+    });
+
+    it('accepts an explicit stamp whose earliest instant is now and refuses one a second later', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, edge, summary);
+      makeStamp(repo, '2000-11-09_040531', summary);
+      expectList(list(repo, [...open, '--stamp', edge]), 2, 2, dir);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, [...open, '--stamp', '2000-11-09_040531'])).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    it.each(['9999-12-31_235959', '2000-11-09_050530'])('keeps a stamp %s, past every zone offset and the skew, out of the count and out of an explicit target', far => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, recent, summary);
+      makeStamp(repo, far, summary);
+      expectList(list(repo), 1, 2, dir);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, [...open, '--stamp', far])).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    it.each(['2000-13-01_0000', '2000-11-31_0000', '2000-11-08_2500', '2000-11-08_126000', '2000-00-10_0000'])(
+      'keeps a stamp %s that names no real date out of the count and out of an explicit target', unreal => {
+        const repo = reviewRepo();
+        const dir = makeStamp(repo, old, summary);
+        makeStamp(repo, unreal, summary);
+        expectList(list(repo), 1, 2, dir);
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        expect(list(repo, [...open, '--stamp', unreal])).toEqual({ code: 2, line: '' });
+        expect(stderr).toHaveBeenCalledOnce();
+      },
+    );
+
+    it('fails closed when the clock gives no usable date', () => {
+      const repo = reviewRepo();
+      makeStamp(repo, old, summary);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(list(repo, open, () => new Date(Number.NaN))).toEqual({ code: 4, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    describe('after a clock change', () => {
+      it('counts and selects a review claimed before a fall-back, though the wall clock now reads earlier than its stamp', () => {
+        const repo = reviewRepo();
+        inZone('America/New_York', () => {
+          const { dir, later } = fallBack(repo);
+          expectList(list(repo, open, later), 1, 1, dir);
+        });
+      });
+
+      it('accepts the stamp of a review claimed before a fall-back as an explicit target', () => {
+        const repo = reviewRepo();
+        inZone('America/New_York', () => {
+          const { dir, later } = fallBack(repo);
+          expectList(list(repo, [...open, '--stamp', '2026-11-01_0140'], later), 1, 1, dir);
+        });
+      });
+
+      it('counts a review claimed in a zone far east after the machine moves far west', () => {
+        const repo = reviewRepo();
+        const dir = inZone('Pacific/Auckland', () => {
+          const claimed = claimAt(repo, new Date(Date.UTC(2026, 11, 14, 0, 0)));
+          expect(path.basename(claimed)).toBe('2026-12-14_1300');
+          return claimed;
+        });
+        inZone('America/Los_Angeles', () => {
+          const later = (): Date => new Date(Date.UTC(2026, 11, 14, 0, 5));
+          expect(later().getDate()).toBe(13);
+          expect(later().getHours()).toBe(16);
+          expectList(list(repo, open, later), 1, 1, dir);
+          expectList(list(repo, [...open, '--stamp', '2026-12-14_1300'], later), 1, 1, dir);
+        });
+      });
+    });
+
+    it.each([
+      ['.devflow', 'file'], ['.devflow', 'link'], ['.devflow/docs', 'file'], ['.devflow/docs', 'link'],
+      ['.devflow/docs/reviews', 'file'], ['.devflow/docs/reviews', 'link'],
+      ['.devflow/docs/reviews/fix-review-topic', 'file'], ['.devflow/docs/reviews/fix-review-topic', 'link'],
+      [recent, 'stamp file'], [recent, 'stamp link'],
+      [`${recent}/${summary}`, 'summary link'], [`${recent}/${summary}`, 'summary directory'],
+      [`${recent}/${resolution}`, 'summary link'],
+    ])('refuses %s when it is a %s', (relative, type) => {
+      const repo = reviewRepo();
+      const target = path.join(relative.startsWith('.devflow') ? repo : reviews(repo), relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (type.endsWith('link')) fs.symlinkSync(outside, target);
+      else if (type.endsWith('directory')) fs.mkdirSync(target);
+      else fs.writeFileSync(target, 'not a folder');
+      expectClosed(run(open, repo), 2);
+    });
+
+    it('refuses a detached HEAD, a branch outside the slug rule, and a run outside git', () => {
+      const repo = reviewRepo();
+      realGit(repo, home, ['branch', '-m', 'fix/not+plain']);
+      expectClosed(run(open, repo), 2);
+      realGit(repo, home, ['checkout', '--detach', '-q']);
+      expectClosed(run(open, repo), 2);
+      expectClosed(run(open, outside), 2);
+    });
+
+    it.each(["root's quote", 'root\nwith control'])('refuses a root path with %j', name => {
+      expectClosed(run(open, reviewRepo(name)), 2);
+    });
+
+    it.each(['', '../escape', recent + '\n'])('refuses an invalid explicit stamp %j', value => {
+      expectClosed(run([...open, '--stamp', value], reviewRepo()), 2);
+    });
+
+    it('does not follow a summary link when the file type changes after lstat', () => {
+      const repo = reviewRepo();
+      const regular = path.join(makeStamp(repo, old, summary), summary);
+      const linked = path.join(makeStamp(repo, recent), summary);
+      fs.symlinkSync(regular, linked);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const lstat = nodeFs.lstatSync;
+      vi.spyOn(nodeFs, 'lstatSync').mockImplementation(((p: fs.PathLike) => lstat(p === linked ? regular : p)) as typeof lstat);
+      expect(list(repo)).toEqual({ code: 2, line: '' });
+      expect(stderr).toHaveBeenCalledOnce();
+    });
+
+    it.each(['open folder', 'read folder', 'stat slug', 'stat stamp', 'stat summary', 'open summary', 'read summary'] as const)(
+      'returns exit 4 without a result when %s fails', method => {
+        const repo = reviewRepo();
+        const dir = makeStamp(repo, old, summary);
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        const failure = (): never => { throw Object.assign(new Error('unreadable'), { code: 'EACCES' }); };
+        const target = path.join(dir, summary);
+        if (method === 'open folder') vi.spyOn(nodeFs, 'opendirSync').mockImplementation(failure);
+        if (method === 'read folder') vi.spyOn(nodeFs.Dir.prototype, 'readSync').mockImplementation(failure);
+        if (method === 'read summary') vi.spyOn(nodeFs, 'readSync').mockImplementation(failure);
+        if (method === 'stat slug' || method === 'stat stamp' || method === 'stat summary') {
+          const original = nodeFs.lstatSync;
+          const check = { 'stat slug': reviews(repo), 'stat stamp': dir, 'stat summary': target }[method];
+          vi.spyOn(nodeFs, 'lstatSync').mockImplementation(((p: fs.PathLike) => p === check ? failure() : original(p)) as typeof original);
+        }
+        if (method === 'open summary') {
+          const original = nodeFs.openSync;
+          vi.spyOn(nodeFs, 'openSync').mockImplementation((p, flags, mode) => p === target ? failure() : original(p, flags, mode));
+        }
+        expect(list(repo)).toEqual({ code: 4, line: '' });
+        expect(stderr).toHaveBeenCalledOnce();
+      },
+    );
+
+    it('accepts 1000 entries but refuses 1001, even when the excess entries are not stamps', () => {
+      const repo = reviewRepo();
+      const dir = makeStamp(repo, old, summary);
+      for (let i = 0; i < 999; i++) fs.writeFileSync(path.join(reviews(repo), `entry-${i}`), '');
+      expectList(list(repo), 1, 1, dir);
+      fs.writeFileSync(path.join(reviews(repo), 'entry-999'), '');
+      expectClosed(run(open, repo), 2);
+    });
+
+    it('fails closed when git cannot run', () => {
+      const repo = reviewRepo();
+      expectClosed(runResolver({ home, args: open, cwd: repo, script: PLAN_SCRIPT, extraEnv: { PATH: emptyBin } }), 4);
+    });
+  });
+
   describe('usage', () => {
-    it.each([[[]], [['unknown']], [['--help']], [['claim', '--x']]])('refuses %j as a usage error', (args) => {
-      expectClosed(run(args, outside), 1);
+    it.each([
+      [[]], [['unknown']], [['--help']], [['claim', '--x']],
+      [['list', 'reviews', 'open', 'fake-slug']],
+      [['list', 'reviews', 'resolved', '--stamp', '2000-11-08_1400']],
+      [['list', 'reviews', 'open', '--stamp']],
+    ])('refuses %j as a usage error', (args) => {
+      const result = run(args, outside);
+      expectClosed(result, 1);
+      expect(result.stderr).toContain('list reviews open|resolved');
     });
   });
 
@@ -902,6 +1217,47 @@ describe('plan-files.cjs main() with an injected exec', () => {
     fs.mkdirSync(runDir, { recursive: true });
     return { dir, target: path.join(runDir, 'explore-1.md') };
   };
+
+  const branchArgv = ['-c', 'core.fsmonitor=false', 'branch', '--show-current'];
+  const listArgv = ['node', PLAN_SCRIPT, 'list', 'reviews', 'open'];
+
+  it('refuses an undecodable checkout root before reading a branch', () => {
+    const lines = quiet();
+    const { exec, recorded } = scriptedExec([{ tool: 'git', args: TOPLEVEL_ARGV, stdout: Buffer.from([0x2f, 0xff, 0x0a]) }]);
+    expect(planScript.main(listArgv, { exec, now: stamp, cwd: root })).toEqual({ code: 4, line: '' });
+    expect(recorded.map(c => c.args)).toEqual([TOPLEVEL_ARGV]);
+    expect(lines).toHaveLength(1);
+  });
+
+  it.each([
+    { reason: 'non-zero exit', exit: 1, stdout: Buffer.from('feature/topic\n') },
+    { reason: 'invalid UTF-8', exit: 0, stdout: Buffer.from([0xff, 0x0a]) },
+  ])('reports a branch read error rather than an empty listing on $reason', ({ exit, stdout }) => {
+    const lines = quiet();
+    const { exec, recorded } = scriptedExec([toplevel(`${root}\n`), { tool: 'git', args: branchArgv, exit, stdout }]);
+    expect(planScript.main(listArgv, { exec, now: stamp, cwd: root })).toEqual({ code: 4, line: '' });
+    expect(recorded.map(c => c.args)).toEqual([TOPLEVEL_ARGV, branchArgv]);
+    expect(lines).toHaveLength(1);
+  });
+
+  it('reads the branch once without a shell, redirects, or a git index call', () => {
+    const lines = quiet();
+    vi.stubEnv('GIT_DIR', '/not-this-repo');
+    vi.stubEnv('GIT_WORK_TREE', '/not-this-worktree');
+    vi.stubEnv('GIT_INDEX_FILE', '/not-this-index');
+    const { exec, recorded } = scriptedExec([toplevel(`${root}\n`), { tool: 'git', args: branchArgv, stdout: 'feature/review/topic\n' }]);
+    const cwd = path.join(root, 'package');
+    const out = planScript.main(listArgv, { exec, now: stamp, cwd });
+    expect(out).toEqual({ code: 0, line: 'COUNT=0 STAMPS=0 DIR=none' });
+    expect(recorded.map(c => c.args)).toEqual([TOPLEVEL_ARGV, branchArgv]);
+    for (const call of recorded) {
+      expect(call.file).toBe('git');
+      expect(call.opts).toMatchObject({ cwd, shell: false, maxBuffer: expect.any(Number) });
+      expect(call.opts.timeout).toBeUndefined();
+      for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) expect(call.opts.env).not.toHaveProperty(key);
+    }
+    expect(lines).toEqual([]);
+  });
 
   it('runs every git call by argv, with no shell and no time limit of its own', () => {
     quiet();
@@ -1083,6 +1439,8 @@ describe('plan-files.cjs boundary', () => {
     ['a claim', 'RUN_DIR=/a/b/2026-11-08_1405'],
     ['a check', 'OK=/a/b/explore-1.md'],
     ['a hash', `SHA256=${sha}`],
+    ['an empty review listing', 'COUNT=0 STAMPS=0 DIR=none'],
+    ['a review listing with a space in the path', 'COUNT=1 STAMPS=1000 DIR=/a/b c/2000-11-08_1400'],
   ])('passes %s only when its line passes the grammar', (_label, line) => {
     expect(OUTPUT_RE.test(line)).toBe(true);
     expect(settleOutcome({ code: EXIT_CODES.OK, line })).toEqual({ code: 0, line });
@@ -1097,6 +1455,12 @@ describe('plan-files.cjs boundary', () => {
     ['a second line', 'OK=/a\nOK=/b'],
     ['a control character', 'OK=/a\tb'],
     ['another key', 'WORKTREE=/a'],
+    ['a relative review path', 'COUNT=1 STAMPS=2 DIR=a/b'],
+    ['a zero-padded review count', 'COUNT=01 STAMPS=2 DIR=none'],
+    ['a review count with five digits', 'COUNT=10000 STAMPS=10000 DIR=none'],
+    ['a review path before the stamp count', 'COUNT=1 DIR=/a STAMPS=2'],
+    ['two review lines', 'COUNT=1 STAMPS=2 DIR=/a\nCOUNT=0 STAMPS=0 DIR=none'],
+    ['a trailing newline in the result', 'COUNT=0 STAMPS=0 DIR=none\n'],
   ])('turns a success with %s into exit 4 and no output', (_label, line) => {
     expect(settleOutcome({ code: EXIT_CODES.OK, line })).toEqual({ code: 4, line: '' });
   });

@@ -8,7 +8,7 @@ import type { VariantKey } from '../../src/core/curation-variants.js'
 
 const ANCHORS = ['DESIGN_FILES', 'UI design attached', 'Design check:', 'Design files not read']
 const GATE_WORDS = ['switch', 'option', 'enable', 'feature', 'devflow design', 'is on', 'turned on']
-const BASE_EVALUATE_SHA = 'db8aac94064814af2c7bbfd2993d6b9af25fb1a180780736245157da53195a15'
+const BASE_EVALUATE_SHA = 'c87a7990641e121f34437802746f4bf83f1c10a80789f57b3f081c7ad128d7f2'
 const INDEX_LIST = "git ls-files -s --full-name -- ':/'"
 const WORKTREE_TYPES = "git diff --no-relative --raw --no-ext-diff --no-renames --diff-filter=T -- ':/'"
 const LINK_MARKER = 'OK git-link-check'

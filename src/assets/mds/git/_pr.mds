@@ -60,7 +60,7 @@ import deep-copies each named function into every `@define` here, and
 
 Load for `validate-branch` under every tracker provider.
 
-**PR mechanics held here:** the branch and cleanliness checks, the review-directory probe, the base-branch resolution ladder and the diff-scope computation.
+**PR mechanics held here:** branch and cleanliness checks, the review count, base-branch resolution and diff scope.
 
 ### Process
 
@@ -68,7 +68,7 @@ Load for `validate-branch` under every tracker provider.
 2. Verify working directory is clean - error if uncommitted changes
 3. Get current branch name
 4. Derive branch-slug (replace `/` with `-`)
-5. Check if reviews exist at `{WORKTREE_PATH}/.devflow/docs/reviews/{branch-slug}/` (or `.devflow/docs/reviews/{branch-slug}/` if no WORKTREE_PATH)
+5. Use WORKTREE_PATH or cwd as `{worktree}`. On `'` or a control character, mark FAIL without a call. Else run `cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" list reviews open; echo "exit=$?"`. Accept only `exit=0` and one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line. Require canonical decimal counts `0 <= COUNT <= STAMPS <= 1000`. DIR must be `none` or, with COUNT > 0, a plain absolute path below `{worktree}/.devflow/docs/reviews/` without quotes, controls, empty, `.` or `..` parts. Use COUNT as `{n}` on a valid result, else 0. PASS only on a valid result with COUNT > 0, else FAIL. Continue to step 6 in either case.
 6. Determine base branch and fetch PR details if available:
    - If a PR exists — the PR# context, else the current branch's PR: in one Bash call, fetch the PR details and write the base name to a fresh file: `cd "{worktree}" && F="$(mktemp)" && echo "F=$F" && gh pr view {number} --json isCrossRepository,maintainerCanModify,number,headRepositoryOwner,headRepository; G=$?; gh pr view {number} --json baseRefName --jq .baseRefName > "$F"; echo "gh=$G,$?"` (omit `{number}` for the current branch, in both reads; `{number}` is digits only; `gh` has no `-C` flag, so run this call from `WORKTREE_PATH` (else cwd) — never the orchestrator's own cwd, or a multi-worktree run discovers the wrong PR). `{name file}` is the printed `F=` path, `number` is the PR, and `gh` failed when either status printed in `gh=` is not 0. If `isCrossRepository` is true, `maintainerCanModify` is false and you cannot push to that fork yourself (`gh api "repos/{headRepositoryOwner.login}/{headRepository.name}" --jq '.permissions.push'` does not print `true`), emit `TRACEABILITY: DEGRADED (cannot push to fork)`: the caller skips pushes, while PR comments and body edits still run.
    - If `gh` failed and its output shows that no PR applies (none for the branch, `gh` missing or logged out, or no GitHub remote), take the default branch: `F="{name file}"; git -C "{worktree}" for-each-ref --format='%(symref:lstrip=3)' refs/remotes/origin/HEAD > "$F"`; when the file reads as empty (a file whose only content is an empty line is empty), `main` if `git -C "{worktree}" rev-parse --verify --quiet main` succeeds, otherwise `master` the same way; write a literal name with the Write tool, after a Read of the file. If the Write tool fails, treat the value as missing; never write it with a shell command.

@@ -51,7 +51,9 @@ const INPUT_HEAD = '- **ACCEPTANCE_CRITERIA**, **KNOWN_LIMITS** (optional):'
 
 const NEVER_CUT_CLAUSE = 'A limit or a missing criterion never drops a trust-boundary, data-loss, security or fail-closed check or its test.'
 
-const CODE_INPUT_LINE = `${INPUT_HEAD} Build only to the criteria and not past a stated limit. ${NEVER_CUT_CLAUSE}`
+const CODE_LIMIT = 'Stay within scope and limits.'
+const CODE_NEVER_CUT = 'Keep trust-boundary, data-loss, security and fail-closed checks and tests even if not listed.'
+const CODE_INPUT_LINE = `${INPUT_HEAD} ${CODE_LIMIT} ${CODE_NEVER_CUT}`
 
 const HARDEN_INPUT_LINE =
   `${INPUT_HEAD} Test to the criteria; every pillar still applies. A stated limit is not a finding. ${NEVER_CUT_CLAUSE}`
@@ -99,10 +101,10 @@ describe('the Code agent reads ACCEPTANCE_CRITERIA and KNOWN_LIMITS in every bui
 
   it('known-bad probes: a lost never-cut clause, a lost limit rule and a repeated line are each reported', () => {
     const [{ label, text }] = codeBuilds()
-    const noClause = text.replace(` ${NEVER_CUT_CLAUSE}`, '')
+    const noClause = text.replace(` ${CODE_NEVER_CUT}`, '')
     expect(noClause, 'the seed must land').not.toBe(text)
     expect(collectInputLineDefects(label, noClause, CODE_INPUT_LINE)).toEqual([`${label}: the criteria-and-limits input line differs from the pinned text`])
-    const noLimit = text.replace(' and not past a stated limit', '')
+    const noLimit = text.replace(CODE_LIMIT, 'Stay within scope.')
     expect(noLimit, 'the seed must land').not.toBe(text)
     expect(collectInputLineDefects(label, noLimit, CODE_INPUT_LINE)).toEqual([`${label}: the criteria-and-limits input line differs from the pinned text`])
     const noLine = text.replace(`${CODE_INPUT_LINE}\n`, '')
@@ -258,7 +260,7 @@ describe('no /implement Phase 2 Code spawn repeats PATTERNS or PRIOR_PHASE_SUMMA
   })
 })
 
-const CODE_BASE_BRANCH_INPUT = '- **BASE_BRANCH**: Branch this feature branch was created from\n'
+const CODE_BASE_BRANCH_INPUT = '- **BASE_BRANCH**: Base of the feature branch\n'
 const CODE_PRIOR_PHASE_SUMMARY_INPUT = '- **PRIOR_PHASE_SUMMARY**: Summary from the previous Code agent (format in Handoff)\n'
 
 /** Named collector: how a Code body lists the PATTERNS input or the PRIOR_PHASE_SUMMARY input, which no spawn passes. */
