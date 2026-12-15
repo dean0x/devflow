@@ -23,8 +23,8 @@
 import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
-import { classifyLiveRelay, classifyRelayVersion, relayRestartDecision, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
-import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from '../../core/relay-upgrade.js';
+import { classifyLiveRelay, classifyRelayVersion, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
+import { canLaunchRelayUpgrade, describeRelayUpgrade } from '../../core/relay-upgrade.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
@@ -78,7 +78,6 @@ import {
   isOptInProviderId,
   isPaidModelName,
   isRoutingProviderId,
-  OLD_RELAY_NOTICE,
   PAID_MODEL_HINT,
   QUALIFIED_MODEL_ID_RE,
   parseQualifiedModel,
@@ -1242,10 +1241,8 @@ export const agentsCommand = new Command('agents')
 
     const [discovered, listener, installed, doctor] = opened;
     const runtime = installed?.ok ? installed.value : undefined;
-    const skew = listener === undefined ? 'none' : relayRestartDecision(
-      listener.proof, listener.binPath, runtime, readRelayUpgradeAttempt(devflowDir, listener.proof, runtime),
-    );
-    const restartHint = skew === 'hint' || (skew === 'restart' && !canLaunchRelayUpgrade(devflowDir)) ? OLD_RELAY_NOTICE : undefined;
+    const upgrade = listener === undefined ? undefined : describeRelayUpgrade(devflowDir, listener.proof, listener.binPath, runtime);
+    const restartHint = upgrade?.decision === 'restart' && canLaunchRelayUpgrade(devflowDir) ? undefined : upgrade?.notice;
     const relay = listener === undefined ? 'unreadable' : classifyLiveRelay(listener.proof, listener.binPath, runtime?.binPath);
     const coldCapable = relay === 'absent' && classifyRelayVersion(runtime?.version ?? null, true) === 'capable';
     const relayVersion = listener?.proof.ok === true ? listener.proof.value.version : coldCapable ? runtime?.version : undefined;

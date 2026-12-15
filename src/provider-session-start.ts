@@ -11,10 +11,9 @@ import {
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled, readProxyState, resolveProxyBin } from './core/proxy-state.js';
-import { relayRestartDecision, verifyRelayIdentity } from './core/relay-identity.js';
+import { verifyRelayIdentity } from './core/relay-identity.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
-import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from './core/relay-upgrade.js';
-import { OLD_RELAY_NOTICE } from './core/routing-providers.js';
+import { canLaunchRelayUpgrade, describeRelayUpgrade } from './core/relay-upgrade.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -121,13 +120,16 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     const { port, binPath } = state.value;
     const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
     const runtime = installed.ok ? installed.value : undefined;
-    const skew = relayRestartDecision(identity, binPath, runtime, readRelayUpgradeAttempt(devflowDir, identity, runtime));
+    const { decision: skew, notice: upgradeNotice } = describeRelayUpgrade(devflowDir, identity, binPath, runtime);
     const refreshFree = () => peekProxyUpdateLock(devflowDir) === 'free' && peekDoctorMarker(devflowDir) === 'free';
     const handoverFree = () => canLaunchRelayUpgrade(devflowDir);
-    const upgrade = skew === 'restart' && handoverFree();
+    // @D-RELAY-COLD-SWAP A cold swap starts the refresh like a handover. Both skip the throttle.
+    const upgrade = (skew === 'restart' || skew === 'cold') && handoverFree();
+    const swapPending = skew === 'restart' || skew === 'cold';
     let printed = false;
     const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
-    if (skew === 'hint' || (skew === 'restart' && !upgrade)) printLine(OLD_RELAY_NOTICE);
+    const printUpgradeNotice = () => { if (upgradeNotice !== undefined) printLine(upgradeNotice); };
+    if (skew === 'hint' || skew === 'wait' || (swapPending && !upgrade)) printUpgradeNotice();
     const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
     if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
     if (snapshot.kind === 'valid') {
@@ -139,12 +141,12 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
       if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') return 0;
     }
     if (!refreshFree() || (upgrade && !handoverFree())) {
-      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      if (upgrade) printUpgradeNotice();
       return 0;
     }
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
     const reportLaunchFailure = () => {
-      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      if (upgrade) printUpgradeNotice();
       return logFailure();
     };
     try {

@@ -446,7 +446,19 @@ describe('provider hint and labels', () => {
     expect(notice.every(line => line.length <= 80)).toBe(true);
   });
 
+  it('keeps the status command visible when a failed relay update spans two lines', () => {
+    const failed = 'The relay update failed: the relay changed during the update. Run devflow proxy --status.';
+    const lines = renderStripped(makeState({ providerHint: [failed] }));
+    const notice = lines.slice(lines.findIndex(line => line.includes('The relay update failed')));
+    expect(notice.slice(0, 2).map(line => line.trim()).join(' ')).toBe(failed);
+    expect(notice.slice(0, 2).every(line => line.length <= 80)).toBe(true);
+  });
 
+  it('shows the waiting line for a relay update in one line', () => {
+    const waits = 'The relay update waits for an idle moment.';
+    const lines = renderStripped(makeState({ providerHint: [waits] }));
+    expect(lines.filter(line => line.includes(waits))).toHaveLength(1);
+  });
 });
 
 // ---------------------------------------------------------------------------

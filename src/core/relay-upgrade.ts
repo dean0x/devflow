@@ -8,8 +8,10 @@ import { logProxyDiagnostic, scrubChildEnv } from './proxy-log.js';
 import { readProxyState, readRoutingBase, resolveProxyBin, sameRoutingEntry } from './proxy-state.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxySpawnLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead } from './read-own-file.js';
-import { relayRestartDecision, verifyRelayIdentity, type InstalledRelay, type RelayProbe } from './relay-identity.js';
+import { relayRestartDecision, verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision,
+  type RelayUpgradeAttempt } from './relay-identity.js';
 import { parseRelayPid, proveOwnedRelay, realResolveListeningPid, RELAY_PID_POLICY, relayStartRecord } from './relay-ownership.js';
+import { OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX } from './routing-providers.js';
 
 export const RELAY_UPGRADE_FILE = 'proxy-relay-upgrade.json';
 export const RELAY_UPGRADE_DEADLINE_MS = 4_000;
@@ -19,17 +21,45 @@ const RESTART_START_MARGIN_MS = 12_000;
 export const RELAY_UPGRADE_RESERVATION_AGE_MS = RESTART_START_MARGIN_MS + 35_000 + RELAY_UPGRADE_DEADLINE_MS;
 const POLL_MS = 100;
 const OUTPUT_CAP = 1024;
-const RECORD_POLICY = { maxBytes: 512, mode: 'exact-0600' } as const;
+export const RECORD_POLICY = { maxBytes: 512, mode: 'exact-0600' } as const;
+/** @D-RELAY-COLD-SWAP One attempt may wait this long for an idle relay. */
+export const RELAY_COLD_WAIT_MAX_MS = 10 * 60_000;
+/** A claim older than the wait plus a margin has no live waiter. It counts as busy at its own time. */
+export const RELAY_COLD_WAITING_AGE_MS = RELAY_COLD_WAIT_MAX_MS + 2 * 60_000;
+/** A machine that is never idle tries again at most once in this time. */
+export const RELAY_COLD_RETRY_MS = 60 * 60_000;
 
-type BoundRelay = { readonly pid: number; readonly nonce: string; readonly version: string };
-type Target = { readonly port: number; readonly binPath: string; readonly configPath: string; readonly version: string };
-type UpgradeState = 'reserved' | 'done' | 'failed';
+export type BoundRelay = { readonly pid: number; readonly nonce: string; readonly version: string };
+export type Target = { readonly port: number; readonly binPath: string; readonly configPath: string; readonly version: string };
+type UpgradeState = 'reserved' | 'done' | 'failed' | 'waiting' | 'busy';
+export type RelayUpgradeState = UpgradeState;
+const COLD_SWAP_REASONS = ['lsof-unavailable', 'stop-failed', 'start-failed', 'owner-changed', 'config-invalid', 'pid-unsaved'] as const;
+export type ColdSwapReason = (typeof COLD_SWAP_REASONS)[number];
 type UpgradeRecord = {
   readonly pair: { readonly running: string; readonly installed: string };
   readonly state: UpgradeState;
   readonly at: number;
+  readonly reason?: ColdSwapReason;
 };
-type UpgradeOutcome = 'none' | 'hint' | 'done' | 'already_current' | 'failed';
+export type UpgradeOutcome = 'none' | 'hint' | 'done' | 'already_current' | 'failed';
+
+export const RELAY_WAIT_NOTICE = 'The relay update waits for an idle moment.';
+const COLD_SWAP_REASON_TEXT: Readonly<Record<ColdSwapReason, string>> = {
+  'lsof-unavailable': 'Devflow cannot count the open requests',
+  'stop-failed': 'the old relay did not stop',
+  'start-failed': 'the new relay did not start',
+  'owner-changed': 'the relay changed during the update',
+  'config-invalid': 'the relay config is not valid',
+  'pid-unsaved': 'Devflow cannot save the new relay PID',
+};
+
+export function relayFailedNotice(reason: ColdSwapReason): string {
+  return `${RELAY_FAILED_PREFIX}${COLD_SWAP_REASON_TEXT[reason]}. Run devflow proxy --status.`;
+}
+
+function isColdSwapReason(value: unknown): value is ColdSwapReason {
+  return COLD_SWAP_REASONS.some(reason => reason === value);
+}
 type RestartOutput = { readonly code: number | null; readonly stdout: string };
 
 type HandoverDeps = Pick<RelayUpgradeDeps, 'identify' | 'listeningPid' | 'readFile' | 'writeFile' | 'runRestart' | 'now' | 'sleep' | 'log'>;
@@ -57,35 +87,63 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function parseRecord(entry: OwnFileRead, now = Date.now()): UpgradeRecord | 'absent' | 'invalid' {
+export function parseRecord(entry: OwnFileRead, now = Date.now()): UpgradeRecord | 'absent' | 'invalid' {
   if (entry.kind === 'absent') return 'absent';
   if (entry.kind !== 'ok') return 'invalid';
   try {
     const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(entry.bytes));
     if (!object(data) || !object(data.pair)) return 'invalid';
-    const { pair: { running, installed }, state, at } = data;
+    const { pair: { running, installed }, state, at, reason } = data;
     if (typeof running !== 'string' || typeof installed !== 'string' || compareRelayVersions(running, installed) === null ||
         typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at > now ||
-        (state !== 'reserved' && state !== 'done' && state !== 'failed')) return 'invalid';
-    return { pair: { running, installed }, at, state: state === 'reserved' && now - at > RELAY_UPGRADE_RESERVATION_AGE_MS ? 'failed' : state };
+        (state !== 'reserved' && state !== 'done' && state !== 'failed' && state !== 'waiting' && state !== 'busy')) return 'invalid';
+    if (reason !== undefined && (state !== 'failed' || !isColdSwapReason(reason))) return 'invalid';
+    const aged = (state === 'reserved' && now - at > RELAY_UPGRADE_RESERVATION_AGE_MS) ? 'failed'
+      : (state === 'waiting' && now - at > RELAY_COLD_WAITING_AGE_MS) ? 'busy' : state;
+    return { pair: { running, installed }, at, state: aged, ...(reason === undefined ? {} : { reason }) };
   } catch {
     return 'invalid';
   }
 }
 
-function attemptFor(record: ReturnType<typeof parseRecord>, running: string | null | undefined,
-  installed: string | undefined): 'none' | UpgradeState {
+export function attemptFor(record: ReturnType<typeof parseRecord>, running: string | null | undefined,
+  installed: string | undefined, now = Date.now()): RelayUpgradeAttempt {
   if (record === 'invalid') return 'failed';
   if (record === 'absent' || record.pair.installed !== installed) return 'none';
+  if (record.state === 'waiting' || record.state === 'busy') {
+    if (record.pair.running !== running) return 'none';
+    return record.state === 'busy' && now - record.at >= RELAY_COLD_RETRY_MS ? 'none' : record.state;
+  }
   if (record.pair.running === running || (record.state !== 'done' && running === installed)) {
     return record.state;
   }
   return 'none';
 }
 
-export function readRelayUpgradeAttempt(dir: string, probe: RelayProbe, installed?: InstalledRelay): ReturnType<typeof attemptFor> {
-  const record = parseRecord(readOwnFileSync(join(dir, RELAY_UPGRADE_FILE), RECORD_POLICY));
-  return attemptFor(record, probe.ok ? probe.value.version : undefined, installed?.version);
+export function readRelayUpgradeAttempt(dir: string, probe: RelayProbe, installed?: InstalledRelay,
+  now = Date.now()): ReturnType<typeof attemptFor> {
+  const record = parseRecord(readOwnFileSync(join(dir, RELAY_UPGRADE_FILE), RECORD_POLICY), now);
+  return attemptFor(record, probe.ok ? probe.value.version : undefined, installed?.version, now);
+}
+
+/** @D-RELAY-COLD-SWAP One owner for the decision and its text. The picker, session start and status all read it. */
+export function describeRelayUpgrade(dir: string, probe: RelayProbe, savedBinPath: string | null,
+  installed: InstalledRelay | undefined, now = Date.now()): { readonly decision: RelayRestartDecision; readonly notice: string | undefined } {
+  const record = parseRecord(readOwnFileSync(join(dir, RELAY_UPGRADE_FILE), RECORD_POLICY), now);
+  const attempt = attemptFor(record, probe.ok ? probe.value.version : undefined, installed?.version, now);
+  const decision = relayRestartDecision(probe, savedBinPath, installed, attempt);
+  const reason = attempt === 'failed' && typeof record === 'object' ? record.reason : undefined;
+  switch (decision) {
+    case 'hint': return { decision, notice: reason === undefined ? OLD_RELAY_NOTICE : relayFailedNotice(reason) };
+    case 'restart': return { decision, notice: OLD_RELAY_NOTICE };
+    case 'cold':
+    case 'wait': return { decision, notice: RELAY_WAIT_NOTICE };
+    case 'none': return { decision, notice: undefined };
+  }
+}
+
+export function relayUpgradeRecordText(pair: UpgradeRecord['pair'], state: UpgradeState, at: number, reason?: ColdSwapReason): string {
+  return `${JSON.stringify({ pair, state, at, ...(reason === undefined ? {} : { reason }) })}\n`;
 }
 
 /** @D-RELAY-SKEW-RESTART Probe access without a write. Only the refresh can reserve a handover. */
@@ -112,7 +170,7 @@ function ownRecordStat(path: string) {
   }
 }
 
-function readGuardedRecord(path: string, readFile: RelayUpgradeDeps['readFile']) {
+export function readGuardedRecord(path: string, readFile: RelayUpgradeDeps['readFile']) {
   // A mode or size rejection has no reader identity. Inspect the entry itself without following links.
   const stat = ownRecordStat(path);
   const entry = readFile(path, RECORD_POLICY);
@@ -299,12 +357,14 @@ export async function runRelayUpgradeLocked(handle: ProxyUpdateLock, deps: Relay
   const runtime = installed.ok ? installed.value : undefined;
   const attempt = attemptFor(record === 'invalid' ? 'absent' : record, probe.ok ? probe.value.version : undefined, runtime?.version);
   const decision = relayRestartDecision(probe, binPath, runtime, attempt);
+  // A cold swap runs from its own claim. Without one, this path leaves the relay alone.
+  const settled = decision === 'restart' ? undefined : decision === 'cold' || decision === 'wait' ? 'none' : decision;
   const recovery = attempt === 'failed' && probe.ok && probe.value.version === runtime?.version ? probe.value : undefined;
   const retire = record === 'invalid' || (typeof record === 'object' && runtime?.version !== undefined &&
     record.pair.installed !== runtime.version && compareRelayVersions(runtime.version, runtime.version) === 0);
-  if (decision !== 'restart' && recovery === undefined && !retire && !deps.abandonedSpawnLock(dir)) {
-    await deps.log(dir, decision === 'hint' ? '[relay upgrade] Manual restart required.' : '[relay upgrade] No handover needed.');
-    return decision;
+  if (settled !== undefined && recovery === undefined && !retire && !deps.abandonedSpawnLock(dir)) {
+    await deps.log(dir, settled === 'hint' ? '[relay upgrade] Manual restart required.' : '[relay upgrade] No handover needed.');
+    return settled;
   }
   const base = decision === 'restart' ? deps.readConfig(dir) : undefined;
   const locked = await deps.takeSpawnLock(handle, async stillHeld => {
@@ -319,7 +379,7 @@ export async function runRelayUpgradeLocked(handle: ProxyUpdateLock, deps: Relay
       return recovered && relayRestartDecision(probe, binPath, runtime) === 'none' ? 'none' : 'hint';
     }
     if (retire && !await deps.removeRecord(recordPath, sameRecord)) return 'hint';
-    if (decision !== 'restart') return decision;
+    if (settled !== undefined) return settled;
     if (binPath === null || runtime.version === undefined || configPath !== join(dir, 'proxy-routing.json') || !probe.ok) return 'hint';
     const target = { port, binPath, configPath, version: runtime.version };
     if (base?.kind !== 'ok' || !sameRoutingEntry(base, deps.readConfig(dir)) || !await deps.validConfig(target, base.bytes)) return 'hint';

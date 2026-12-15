@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runSessionStart, type SessionStartDeps } from '../src/provider-session-start.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import * as identity from '../src/core/relay-identity.js';
@@ -77,7 +77,7 @@ function runningRelay(version: string, hasIdentity = true): identity.RelayProbe 
 
 it.each([
   ['0.13.0', false, '0.14.0', true],
-  ['0.14.0', true, '0.15.0', true],
+  ['0.14.0', false, '0.15.0', true],
   ['0.14.0', true, '0.14.0', true],
   ['0.15.0', false, '0.15.0', true],
   ['0.15.0', true, '0.14.0', false],
@@ -101,10 +101,10 @@ it.each([
   expect(files.map(file => readFileSync(join(devflowDir, file)))).toEqual(before);
 });
 
-it.each(['free', '0.14 without handover', 'update-lock', 'spawn-lock', 'failed', 'unsafe', 'no reservation access', 'reserved', 'new-version'] as const)(
+it.each(['free', '0.14 cold swap', 'update-lock', 'spawn-lock', 'failed', 'unsafe', 'no reservation access', 'reserved', 'new-version'] as const)(
   'checks handover before the snapshot throttle (%s)', async condition => {
     const installed = condition === 'new-version' ? '0.17.0' : '0.16.0';
-    const legacy = condition === '0.14 without handover';
+    const legacy = condition === '0.14 cold swap';
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay(legacy ? '0.14.9' : '0.15.0'));
     vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
       value: { binPath: '/fixture', npxWarning: false, version: installed } });
@@ -127,7 +127,7 @@ it.each(['free', '0.14 without handover', 'update-lock', 'spawn-lock', 'failed',
       if (condition === 'no reservation access') chmodSync(devflowDir, 0o700);
     }
 
-    if (condition === 'free' || condition === 'new-version') {
+    if (condition === 'free' || condition === 'new-version' || legacy) {
       expect(spawnRefresh).toHaveBeenCalledOnce();
       expect(print).not.toHaveBeenCalled();
     } else {
@@ -170,6 +170,74 @@ it('shows the restart line when a busy update lock prevents refresh', async () =
   await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart({ ...deps(), print }));
   expect(print.mock.calls.flat().join('').trim()).toBe('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
   expect(spawnRefresh).not.toHaveBeenCalled();
+});
+
+describe('cold swap at session start', () => {
+  const waits = 'The relay update waits for an idle moment.';
+  const installedRelay = (version = '0.15.1') => vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
+    value: { binPath: '/fixture', npxWarning: false, version } });
+  const saveAttempt = (state: string, at: number, reason?: string) => writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE),
+    JSON.stringify({ pair: { running: '0.14.0', installed: '0.15.1' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
+  beforeEach(() => {
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
+    installedRelay();
+  });
+
+  it('starts the refresh at once for an old relay, without the 60 s throttle and without a line', async () => {
+    await publish(Date.now(), null);
+    const print = vi.fn();
+    expect(await runSessionStart({ ...deps(), print })).toBe(0);
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a fresh claim', () => saveAttempt('waiting', Date.now() - 1_000)],
+    ['a busy record younger than one hour', () => saveAttempt('busy', Date.now() - 59 * 60_000)],
+  ])('shows the waiting line and starts no swap for %s', async (_name, seed) => {
+    await publish(Date.now(), null);
+    seed();
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(print).toHaveBeenCalledExactlyOnceWith(waits);
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('starts a new attempt when the busy record is one hour old', async () => {
+    await publish(Date.now(), null);
+    saveAttempt('busy', Date.now() - 61 * 60_000);
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it('shows the failed line with its reason and starts no second attempt', async () => {
+    await publish(Date.now(), null);
+    saveAttempt('failed', Date.now() - 1_000, 'stop-failed');
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(print).toHaveBeenCalledExactlyOnceWith('The relay update failed: the old relay did not stop. Run devflow proxy --status.');
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('shows the waiting line when the spawn lock stops the launch', async () => {
+    await publish(Date.now(), null);
+    mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(print).toHaveBeenCalledExactlyOnceWith(waits);
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('keeps the manual restart line for an old relay that proves no PID', async () => {
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0', false));
+    await publish(Date.now(), null);
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
 });
 
 it('throttles from a validated snapshot and ignores the mtime of a malformed snapshot', async () => {

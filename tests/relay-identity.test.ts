@@ -47,10 +47,56 @@ it('omits the restart line for an absent relay with the installed path', () => {
 
 it.each([
   ['missing version', {}], ['wrong version type', { version: 15 }],
-  ['unparsable version', { version: '0.15' }], ['0.14.x', { version: '0.14.9' }],
+  ['unparsable version', { version: '0.15' }], ['a version below the identity floor', { version: '0.13.9' }],
 ])('shows a hint, never restart, for health with %s', async (_label, fields) => {
   const running = await probe({ name: 'subswitch', pid, nonce, ...fields });
   expect(identity.relayRestartDecision(running, '/fixture', { binPath: '/fixture', version: '0.16.0' })).toBe('hint');
+});
+
+describe('cold swap decision', () => {
+  const installed = { binPath: '/fixture', version: '0.16.0' };
+  const running = (health: object) => probe({ name: 'subswitch', version: '0.14.9', pid, nonce, ...health });
+
+  it('offers a cold swap for a proved relay below the handover floor', async () => {
+    const relay = await running({});
+    expect(identity.coldSwapCandidate(relay, '/fixture', installed)).toEqual({ pid, nonce, version: '0.14.9' });
+    expect(identity.relayRestartDecision(relay, '/fixture', installed)).toBe('cold');
+  });
+
+  it.each([
+    ['no PID', { pid: undefined }],
+    ['no nonce', { nonce: undefined }],
+    ['a version below the identity floor', { version: '0.13.9' }],
+    ['a relay that supports handover', { version: '0.15.0' }],
+    ['the installed version', { version: '0.16.0' }],
+    ['a newer version', { version: '0.17.0' }],
+  ])('keeps no cold swap for health with %s', async (_label, health) => {
+    const relay = await running(health);
+    expect(identity.coldSwapCandidate(relay, '/fixture', installed)).toBeUndefined();
+  });
+
+  it.each([
+    ['another saved path', '/other', installed],
+    ['no saved path', null, installed],
+    ['no installed version', '/fixture', { binPath: '/fixture' }],
+    ['no installed relay', '/fixture', undefined],
+  ] as const)('keeps the plain hint for %s', async (_label, saved, runtime) => {
+    const relay = await running({});
+    expect(identity.coldSwapCandidate(relay, saved, runtime)).toBeUndefined();
+    expect(identity.relayRestartDecision(relay, saved, runtime)).toBe('hint');
+  });
+
+  it.each([
+    ['none', 'cold'], ['waiting', 'wait'], ['busy', 'wait'], ['reserved', 'none'], ['failed', 'hint'], ['done', 'hint'],
+  ] as const)('maps the attempt %s to %s', async (attempt, expected) => {
+    const relay = await running({});
+    expect(identity.relayRestartDecision(relay, '/fixture', installed, attempt)).toBe(expected);
+  });
+
+  it('keeps the handover decision for a relay at the handover floor', async () => {
+    const relay = await running({ version: '0.15.0' });
+    expect(identity.relayRestartDecision(relay, '/fixture', installed)).toBe('restart');
+  });
 });
 
 describe('relay skew', () => {

@@ -24,7 +24,7 @@ import {
   type AgentsViewState,
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
-import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
+import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Layout constants
@@ -41,7 +41,8 @@ const MIN_VIEWPORT = 1;
 /** Keep the sign-in and restart commands visible when a hint spans two lines. */
 export function wrapProviderHints(hints: readonly string[], columns: number): readonly string[] {
   return hints.flatMap(line => {
-    const split = line === OLD_RELAY_NOTICE ? line.indexOf(', then ') + 1 : line.indexOf('. Devflow shows ') + 1;
+    const split = line === OLD_RELAY_NOTICE ? line.indexOf(', then ') + 1
+      : line.startsWith(RELAY_FAILED_PREFIX) ? line.indexOf('. Run ') + 1 : line.indexOf('. Devflow shows ') + 1;
     const lines = split > 0 && line.length + 2 > columns ? [line.slice(0, split), line.slice(split + 1)] : [line];
     return lines.map(part => truncateVisible(`  ${part}`, columns));
   });

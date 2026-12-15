@@ -59,15 +59,40 @@ export function supportsRelayHandover(version: unknown): boolean {
   return order !== null && order >= 0;
 }
 
+export type ColdSwapRelay = Readonly<{ pid: number; nonce: string; version: string }>;
+
+/**
+ * @D-RELAY-COLD-SWAP A relay below the handover floor cannot hand over. It qualifies for a stop-and-start swap
+ * only when its health proves PID and nonce, its saved path is the installed one and the installed relay is newer.
+ * Any other old relay keeps the manual hint.
+ */
+export function coldSwapCandidate(
+  probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined,
+): ColdSwapRelay | undefined {
+  if (!probe.ok || savedBinPath === null || savedBinPath !== installed?.binPath) return undefined;
+  const { version, pid, nonce } = probe.value;
+  if (typeof version !== 'string' || pid === undefined || nonce === undefined) return undefined;
+  if (!isDoctorVersionOk(version) || supportsRelayHandover(version)) return undefined;
+  const order = compareRelayVersions(version, installed.version);
+  return order !== null && order < 0 ? { pid, nonce, version } : undefined;
+}
+
+export type RelayRestartDecision = ReturnType<typeof decideRelaySkew> | 'cold' | 'wait';
+export type RelayUpgradeAttempt = 'none' | 'reserved' | 'done' | 'failed' | 'waiting' | 'busy';
+
 export function relayRestartDecision(
   probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined,
-  attempt: 'none' | 'reserved' | 'done' | 'failed' = 'none',
-): ReturnType<typeof decideRelaySkew> {
+  attempt: RelayUpgradeAttempt = 'none',
+): RelayRestartDecision {
   const relay = classifyLiveRelay(probe, savedBinPath, installed?.binPath);
   if (relay === 'absent') return 'none';
   if (!probe.ok || attempt === 'failed') return 'hint';
   // D-RELAY-SKEW-RESTART: A current reservation can still succeed. Do not offer a manual stop.
   if (attempt === 'reserved') return 'none';
+  if (coldSwapCandidate(probe, savedBinPath, installed) !== undefined) {
+    if (attempt === 'none') return 'cold';
+    if (attempt === 'waiting' || attempt === 'busy') return 'wait';
+  }
   const { version, pid, nonce, relayClass } = probe.value;
   const skew = decideRelaySkew({ runningVersion: version, installedVersion: installed?.version,
     drainCapable: pid !== undefined && nonce !== undefined && supportsRelayHandover(version),
