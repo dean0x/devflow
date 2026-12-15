@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.27.0] - 2026-12-15
+
 ### Changed
 
 - **Track agent** ([#660](https://github.com/dean0x/devflow/issues/660)). Track runs issue tracker operations. Git handles git and the code host. With compliance off, release notes keep the commit list without a tracker call. Devflow copies a Git model override to Track once if Track has no override. If the model can incur charges, Devflow warns and copies only the effort.
@@ -2723,7 +2727,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.26.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.27.0...HEAD
+[3.27.0]: https://github.com/dean0x/devflow/compare/v3.26.0...v3.27.0
 [3.26.0]: https://github.com/dean0x/devflow/compare/v3.25.0...v3.26.0
 [3.25.0]: https://github.com/dean0x/devflow/compare/v3.24.0...v3.25.0
 [3.24.0]: https://github.com/dean0x/devflow/compare/v3.23.1...v3.24.0
