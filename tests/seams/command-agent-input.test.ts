@@ -318,7 +318,9 @@ it('release gathers evidence through Track only with compliance on', () => {
   const off = resolveVariantOffSource('compliance-off', 'commands', 'release')
   expect(on).toContain('spawn `Agent(subagent_type="Track")` with `OPERATION: gather-release-evidence`')
   expect(on).not.toContain('gather-commit-list')
-  expect(off).toContain('spawn `Agent(subagent_type="Git")` with `OPERATION: gather-commit-list`')
+  expect(off).toContain(
+    'spawn `Agent(subagent_type="Git")` with `gather-commit-list` operation: `OPERATION: gather-commit-list` on prompt line 1',
+  )
   expect(off).not.toContain('gather-release-evidence')
 })
 
