@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Old relay swap** ([#867](https://github.com/dean0x/devflow/issues/867)). Devflow swaps a relay below 0.15.0 by itself, in an idle moment. Session start and `devflow init` start the swap. Devflow stops the relay only after three counts of its open connections, 5 seconds apart, show none. If the relay stays busy for 10 minutes, Devflow tries again at a session start that is 1 hour later. If `lsof` fails, Devflow leaves the relay running and says why. The picker, the session-start notice and `devflow proxy --status` show the state.
+
 ---
 
 ## [3.27.1] - 2026-12-16

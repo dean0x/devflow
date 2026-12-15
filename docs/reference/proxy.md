@@ -192,7 +192,19 @@ The HUD shows a `Providers:` segment for providers that the snapshot marks as ac
 
 If the live relay supports handover, the background refresh hands the port to the new version. Open requests can finish on the old relay. Devflow sends no stop signal.
 
-A relay at 0.14 needs one manual restart after the upgrade. If Devflow cannot start or verify a handover, session start or the picker gives one restart notice. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
+A relay below 0.15.0 has no handover, and a stop cuts the requests that are open. So Devflow swaps this relay by itself, but only when the relay is idle. The swap has two phases.
+
+**Phase A: wait.** Session start and `devflow init` start the background refresh with a swap request. The refresh records a `waiting` claim and holds no lock while it waits. Every 5 seconds it counts the established inbound connections of the relay PID with `lsof`. Three counts in a row with no connection mean that the relay is idle. The wait lasts at most 10 minutes. After that, Devflow records `busy`. It tries again at the first session start that is at least 1 hour later. A save in the agent picker never starts this wait.
+
+**Phase B: swap.** The refresh takes the update lock and the spawn lock. It checks the proxy state, the installed relay, the PID record, the nonce, the listener and the config again. It counts once more. Then it reserves the version pair and sends SIGTERM to the checked PID only. If the relay does not exit in 8 seconds, it sends SIGKILL, but only while that PID still owns the port. Then it starts the installed relay on the same port. If the start fails, it tries once more. It checks the PID, the version and the nonce of the new relay and saves the new PID. The provider refresh that follows sees the new relay.
+
+For about 1 to 2 seconds, new connections are refused. Claude Code retries a refused connection. A request that starts in the few milliseconds between the last count and the stop gets a reset. Claude Code retries a reset too.
+
+Each version pair gets one attempt. Any doubt before the stop leaves the old relay running. If `lsof` is missing or fails, Devflow does not swap and records `lsof-unavailable`. If the start fails after the stop, the relay hook starts the installed relay at the next session.
+
+While the update waits, the picker, the session-start notice and `devflow proxy --status` show `The relay update waits for an idle moment.` After a failure, the picker and the session-start notice show `The relay update failed: <reason>. Run devflow proxy --status.` Status shows the reason and the manual steps below.
+
+Devflow does not swap a relay that gives no PID or nonce, a relay below 0.14, or a relay with another saved bin path. These relays, and a relay after a failed swap, need a manual restart. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
 
 1. Run `devflow proxy --disable`.
 2. Run `devflow proxy --enable`.
