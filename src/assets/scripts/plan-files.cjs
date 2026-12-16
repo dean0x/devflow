@@ -86,6 +86,7 @@
 // also counts); and the last non-blank line before the next `## ` heading
 // (or the end of the file) is the total line `Size forecast: files a-b, added a-b, removed a-b,
 // commits a-b`, with whole numbers, a <= b. Per-PR lines in the same shape may come before it.
+// When the Overview rule and a Size forecast rule both fail, the one reason line names both.
 //
 // Fail closed: on any failure stdout stays empty, stderr holds one reason line and the exit
 // code is not 0.
@@ -684,7 +685,8 @@ function hash(file) {
 }
 
 /**
- * The first way a design file's text falls short of the Overview or the Size forecast rule, or null.
+ * How a design file's text falls short of the Overview and the Size forecast rules, or null.
+ * Both defects go on one line, so one correction can fix both.
  *
  * @param {string} text
  * @returns {string | null}
@@ -698,7 +700,19 @@ function forecastDefect(text) {
     return fence || fenced ? FENCED_LINE : l;
   });
   const first = lines.find(l => l.startsWith('## '));
-  if (first === undefined || !OVERVIEW_HEADING_RE.test(first)) return 'the first section is not "## Overview"';
+  const overview = first !== undefined && OVERVIEW_HEADING_RE.test(first) ? null : 'the first section is not "## Overview"';
+  const sizeForecast = sizeForecastDefect(lines);
+  const defects = [overview, sizeForecast].filter(d => d !== null);
+  return defects.length > 0 ? defects.join('; ') : null;
+}
+
+/**
+ * The first way the Implementation Plan section falls short of the Size forecast rule, or null.
+ *
+ * @param {string[]} lines the file lines, each fenced line already replaced by FENCED_LINE
+ * @returns {string | null}
+ */
+function sizeForecastDefect(lines) {
   const headings = lines.flatMap((l, i) => (IMPLEMENTATION_PLAN_HEADING_RE.test(l) ? [i] : []));
   if (headings.length !== 1) return 'the file has ' + headings.length + ' "## Implementation Plan" headings, expected 1';
   const start = headings[0] + 1;
