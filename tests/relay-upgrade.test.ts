@@ -208,6 +208,23 @@ describe('relay handover', () => {
     expect(childProcess.spawn).not.toHaveBeenCalled();
   });
 
+  it('leaves a relay below the handover floor to the cold swap: no restart child, no record', async () => {
+    const { deps, run, record, pidPath } = fixture();
+    deps.identify.mockReset().mockResolvedValue(proof({ ...old, version: '0.14.0' }));
+    expect(await run()).toBe('none');
+    expect(record()).toBeUndefined();
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+    expect(deps.writeFile).not.toHaveBeenCalled();
+    expect(readFileSync(pidPath, 'utf8')).toBe(String(old.pid));
+  });
+
+  it('keeps the plain hint for a relay below the handover floor that proves no PID', async () => {
+    const { deps, run } = fixture();
+    deps.identify.mockReset().mockResolvedValue({ ok: true, value: { version: '0.14.0', relayClass: 'identity' } });
+    expect(await run()).toBe('hint');
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
   it.each(['expired reservation', 'current reservation'] as const)('classifies an %s without a child or write', async kind => {
     const { deps, run, recordPath } = fixture();
     const age = kind === 'expired reservation' ? RELAY_UPGRADE_RESERVATION_AGE_MS + 1 : 0;

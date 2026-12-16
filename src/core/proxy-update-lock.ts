@@ -35,6 +35,13 @@ type LockState =
   | { readonly kind: 'empty'; readonly entry: fs.Stats }
   | { readonly kind: 'dead'; readonly entry: fs.Stats; readonly holder: Holder; readonly claim: string };
 
+/** @D-RELAY-COLD-SWAP A swap that waited for an idle relay waits for the lock as long as one routing check runs, plus a margin. */
+const PROXY_SWAP_LOCK_WAIT_MS = DOCTOR_POLL_DEADLINE_MS + 12_000;
+
+export function proxySwapWaitOptions() {
+  return { wait: 'extended', waitMs: PROXY_SWAP_LOCK_WAIT_MS, onBusy: () => undefined } as const;
+}
+
 export function proxyRefreshWaitOptions(report: (message: string) => void) {
   return {
     wait: 'extended',
@@ -286,7 +293,7 @@ export function withProxyUpdateLock<T>(
   return withProxyLock(devflowDir, PROXY_UPDATE_LOCK_NAME, options, work);
 }
 
-type LockOptions = { readonly wait: 'none' | 'bounded' }
+export type LockOptions = { readonly wait: 'none' | 'bounded' }
   | { readonly wait: 'extended'; readonly waitMs: number; readonly onBusy: () => void };
 
 /** @D-RELAY-SKEW-RESTART The holder file prevents the hook from removing a live handover lock. */

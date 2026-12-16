@@ -10,11 +10,10 @@ import {
   type ProviderStateRead,
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
-import { isProxyEnabled, readProxyState, resolveProxyBin } from './core/proxy-state.js';
-import { relayRestartDecision, verifyRelayIdentity } from './core/relay-identity.js';
+import { isProxyEnabled, readProxyState, recordTrustedEntries, resolveProxyBin } from './core/proxy-state.js';
+import { verifyRelayIdentity, type RelayRestartDecision } from './core/relay-identity.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
-import { canLaunchRelayUpgrade, readRelayUpgradeAttempt } from './core/relay-upgrade.js';
-import { OLD_RELAY_NOTICE } from './core/routing-providers.js';
+import { canLaunchRelayUpgrade, describeRelayUpgrade } from './core/relay-upgrade.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -96,10 +95,15 @@ async function showNotice(devflowDir: string, occurrence: string, print: (text: 
   return result.error === 'busy' ? null : CLAIM_FAILED;
 }
 
-/** D-REFRESH-RUNNER: Callers supply the CLI from a validated install. Do not inherit the parent environment. */
+/**
+ * D-REFRESH-RUNNER: Callers supply the CLI from a validated install. Do not inherit the parent environment.
+ * @D-RELAY-COLD-SWAP Only a launch with swapRelay waits for an idle relay before its refresh. A save in the picker never waits.
+ */
 export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir: string | undefined,
-  ifStale: boolean, onError: () => void, spawnRefresh: NonNullable<SessionStartDeps['spawnRefresh']> = spawn): void {
+  ifStale: boolean, onError: () => void, spawnRefresh: NonNullable<SessionStartDeps['spawnRefresh']> = spawn,
+  swapRelay = false): void {
   const args = [cli, 'proxy', '--refresh-state', '--background-refresh'];
+  if (swapRelay) args.push('--swap-relay');
   if (ifStale) args.push('--if-stale');
   if (claudeDir !== undefined && isAbsolute(claudeDir)) args.push('--claude-config-dir', resolve(claudeDir));
   const child = spawnRefresh(process.execPath, args, {
@@ -107,6 +111,40 @@ export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir
   });
   child.once('error', onError);
   child.unref();
+}
+
+type SavedRelay = { readonly port: number; readonly binPath: string | null; readonly configPath: string | null };
+
+/** @D-RELAY-COLD-SWAP The decision and the text for the relay that the saved state names. Session start and init read it here. */
+async function describeSavedRelay(devflowDir: string, saved: SavedRelay): Promise<ReturnType<typeof describeRelayUpgrade>> {
+  const [identity, installed] = await Promise.all([verifyRelayIdentity(saved.port, undefined, 2_000), resolveProxyBin()]);
+  return describeRelayUpgrade(devflowDir, identity, saved, installed.ok ? installed.value : undefined);
+}
+
+async function readSwapDecision(devflowDir: string): Promise<RelayRestartDecision> {
+  const state = await readProxyState(devflowDir);
+  return state.ok && state.value.enabled ? (await describeSavedRelay(devflowDir, state.value)).decision : 'none';
+}
+
+/**
+ * @D-RELAY-COLD-SWAP `devflow init` starts the refresh after it released its lock, so an old relay is swapped
+ * without waiting for the next session. It starts nothing unless routing is on, the CLI is a trusted install, a swap
+ * is due (the record allows an attempt) and no other swap holds a lock.
+ */
+export async function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: string, claudeDir: string,
+  spawnRefresh?: SessionStartDeps['spawnRefresh'], trustedEntries: typeof recordTrustedEntries = recordTrustedEntries,
+  readDecision: (devflowDir: string) => Promise<RelayRestartDecision> = readSwapDecision): Promise<'launched' | 'skipped' | 'failed'> {
+  if (!proxyEnabled) return 'skipped';
+  const { cliPath } = trustedEntries();
+  if (cliPath === null) return 'skipped';
+  try {
+    const decision = await readDecision(devflowDir);
+    if ((decision !== 'cold' && decision !== 'restart') || !canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ }, spawnRefresh, decision === 'cold');
+    return 'launched';
+  } catch {
+    return 'failed';
+  }
 }
 
 /** @D-REFRESH-RUNNER Read before launch. Recheck a notice under the publication lock. */
@@ -118,16 +156,16 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     const state = await readProxyState(devflowDir);
     if (!state.ok || !state.value.enabled) return 0;
     const print = deps.print ?? (text => process.stdout.write(text));
-    const { port, binPath } = state.value;
-    const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
-    const runtime = installed.ok ? installed.value : undefined;
-    const skew = relayRestartDecision(identity, binPath, runtime, readRelayUpgradeAttempt(devflowDir, identity, runtime));
+    const { decision: skew, notice: upgradeNotice } = await describeSavedRelay(devflowDir, state.value);
     const refreshFree = () => peekProxyUpdateLock(devflowDir) === 'free' && peekDoctorMarker(devflowDir) === 'free';
     const handoverFree = () => canLaunchRelayUpgrade(devflowDir);
-    const upgrade = skew === 'restart' && handoverFree();
+    // @D-RELAY-COLD-SWAP A cold swap starts the refresh like a handover. Both skip the throttle.
+    const upgrade = (skew === 'restart' || skew === 'cold') && handoverFree();
+    const swapPending = skew === 'restart' || skew === 'cold';
     let printed = false;
     const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
-    if (skew === 'hint' || (skew === 'restart' && !upgrade)) printLine(OLD_RELAY_NOTICE);
+    const printUpgradeNotice = () => { if (upgradeNotice !== undefined) printLine(upgradeNotice); };
+    if (skew === 'hint' || skew === 'wait' || (swapPending && !upgrade)) printUpgradeNotice();
     const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
     if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
     if (snapshot.kind === 'valid') {
@@ -139,16 +177,16 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
       if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') return 0;
     }
     if (!refreshFree() || (upgrade && !handoverFree())) {
-      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      if (upgrade) printUpgradeNotice();
       return 0;
     }
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
     const reportLaunchFailure = () => {
-      if (upgrade) printLine(OLD_RELAY_NOTICE);
+      if (upgrade) printUpgradeNotice();
       return logFailure();
     };
     try {
-      launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh);
+      launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh, skew === 'cold');
     } catch {
       await reportLaunchFailure();
     }

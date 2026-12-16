@@ -895,7 +895,7 @@ describe('agents TUI saves and provider view', () => {
 
   it.each([
     ['0.13.0', false, '0.14.0', true],
-    ['0.14.0', true, '0.15.0', true],
+    ['0.14.0', false, '0.15.0', true],
     ['0.14.0', true, '0.14.0', true],
     ['0.15.0', false, '0.15.0', true],
     ['0.15.0', true, '0.14.0', false],
@@ -915,10 +915,9 @@ describe('agents TUI saves and provider view', () => {
     expect(seen).toHaveBeenCalledExactlyOnceWith(hint ? [restartLine] : []);
   });
 
-  it.each(['0.14 without handover', 'busy update lock', 'no reservation access', 'free'] as const)(
+  it.each(['busy update lock', 'no reservation access', 'free'] as const)(
     'shows one picker restart line only if handover cannot start (%s)', async condition => {
-      const legacy = condition === '0.14 without handover';
-      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay(legacy ? '0.14.9' : '0.15.0'));
+      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
       vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
         value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
       await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath: '/fixture' }));
@@ -940,6 +939,47 @@ describe('agents TUI saves and provider view', () => {
         if (condition === 'no reservation access') await fs.chmod(devflowDir(), 0o700);
       }
     });
+
+  describe('cold swap lines in the picker', () => {
+    const waits = 'The relay update waits for an idle moment.';
+    const pickerLines = async () => {
+      const seen = vi.fn();
+      await runTui(async state => {
+        seen(state.providerHint.filter(line => line.startsWith('The relay update') || line.startsWith('Restart external model routing')));
+        return { action: 'cancel', state };
+      });
+      return seen.mock.calls.flat(2);
+    };
+    const prepare = async (record?: object) => {
+      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.9'));
+      vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+        value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
+      await fs.writeFile(proxyFile(), JSON.stringify({
+        enabled: true, port: 49123, binPath: '/fixture', configPath: path.join(devflowDir(), 'proxy-routing.json'),
+      }));
+      if (record !== undefined) {
+        const file = path.join(devflowDir(), RELAY_UPGRADE_FILE);
+        onTestFinished(() => fs.rm(file, { force: true }));
+        await fs.writeFile(file, JSON.stringify(record), { mode: 0o600 });
+      }
+    };
+    const pair = { running: '0.14.9', installed: '0.16.0' };
+
+    it('shows the waiting line for an old relay with no attempt, never the manual restart line', async () => {
+      await prepare();
+      expect(await pickerLines()).toEqual([waits]);
+    });
+
+    it.each(['waiting', 'busy'])('shows the waiting line while the record says %s', async state => {
+      await prepare({ pair, state, at: Date.now() - 1_000 });
+      expect(await pickerLines()).toEqual([waits]);
+    });
+
+    it('shows the failed line with its reason', async () => {
+      await prepare({ pair, state: 'failed', at: Date.now() - 1_000, reason: 'start-failed' });
+      expect(await pickerLines()).toEqual(['The relay update failed: the new relay did not start. Run devflow proxy --status.']);
+    });
+  });
 
   it.each([true, false])('runs no handover child after a failed reservation (failure record saved: %s)', async saved => {
     const dir = devflowDir();
