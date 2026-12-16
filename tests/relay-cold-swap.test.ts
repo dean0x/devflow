@@ -625,6 +625,13 @@ describe('the lsof connection count', () => {
     expect(parseRelayConnections(text, 77, 4141)).toEqual({ ok: true, value: 2 });
   });
 
+  it('counts Linux output that has no f lines', () => {
+    // Verbatim from lsof on Ubuntu: one listener, the client end and the server end of one stream in the same process.
+    const text = 'p165657\nn127.0.0.1:32769\nTST=LISTEN\nTQR=0\nTQS=0\nn127.0.0.1:55940->127.0.0.1:32769\nTST=ESTABLISHED\n' +
+      'TQR=0\nTQS=0\nn127.0.0.1:32769->127.0.0.1:55940\nTST=ESTABLISHED\nTQR=0\nTQS=0\n';
+    expect(parseRelayConnections(text, 165657, 32769)).toEqual({ ok: true, value: 1 });
+  });
+
   it('does not count outbound connections, other states or other ports', () => {
     const text = field(listen, ['127.0.0.1:52000->203.0.113.7:443', 'ESTABLISHED'],
       ['127.0.0.1:4141->127.0.0.1:50003', 'CLOSE_WAIT'], ['127.0.0.1:4141->127.0.0.1:50004', 'FIN_WAIT_2']);

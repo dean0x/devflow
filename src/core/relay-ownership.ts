@@ -116,7 +116,7 @@ function localPort(name: string): number | null {
 }
 
 /**
- * @D-RELAY-COLD-SWAP Count the ESTABLISHED inbound connections in lsof field output (-FnT).
+ * @D-RELAY-COLD-SWAP Count the ESTABLISHED inbound connections in lsof field output (-FfnT).
  * An inbound connection has the relay port as its local side. The output must also hold the LISTEN entry
  * for that port: it proves that lsof works and that the PID owns the port. Output for the right PID without that
  * entry is no-listener. Any other output is a failure.
@@ -143,6 +143,8 @@ export function parseRelayConnections(stdout: string, pid: number, port: number)
     } else if (line.startsWith('f')) {
       flush();
     } else if (line.startsWith('n')) {
+      // Each file has one name. Linux lsof can omit the f line, so a new name also starts a new file.
+      if (name !== undefined) flush();
       name = line.slice(1);
     } else if (line.startsWith('TST=')) {
       state = line.slice('TST='.length);
@@ -157,7 +159,7 @@ export function parseRelayConnections(stdout: string, pid: number, port: number)
 export function realRunLsof(pid: number, deadlineMs = CONNECTION_COUNT_DEADLINE_MS): Promise<LsofRun | undefined> {
   return new Promise(resolve => {
     // SEC: fixed argument list. The PID is a validated integer.
-    const proc = cpSpawn('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-FnT'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const proc = cpSpawn('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-FfnT'], { stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
     let overflow = false;
     let settled = false;
