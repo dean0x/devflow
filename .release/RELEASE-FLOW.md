@@ -51,6 +51,8 @@ Learned by `/release` on 2026-08-23 from: `package.json`, `.github/workflows/rel
 - Release notes = the new version's section (up to first `---`), captured from script stdout
 - The bump also adds a new empty `## [Unreleased]` section above the new version, in the
   release PR
+- The bump moves the `[Unreleased]` compare link to `compare/vX.Y.Z...HEAD`, and adds the
+  link when it is missing
 - The version header date is the local date of the machine that runs the bump
 - If `[Unreleased]` is empty but commits exist since the last tag (PRs merged without
   changelog entries — happened for 2.1.0), draft entries from the squash-commit bodies,

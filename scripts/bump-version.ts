@@ -6,8 +6,9 @@
  * Updates:
  *   - package.json
  *   - package-lock.json (via npm install --package-lock-only)
- *   - CHANGELOG.md ([Unreleased] → [version] - date + compare link, and a new
- *     empty [Unreleased] section above it)
+ *   - CHANGELOG.md ([Unreleased] → [version] - date + compare link, a new
+ *     empty [Unreleased] section above it, and the [Unreleased] compare link
+ *     moved to start from the new tag)
  *
  * Writes extracted release notes to stdout.
  */
@@ -125,6 +126,14 @@ if (versionHeaderExists) {
     // No existing link for old version — append at end
     changelog = changelog.trimEnd() + '\n\n' + compareLinkNew + '\n';
   }
+
+  // Point the [Unreleased] compare link at the new tag, so it starts where
+  // the new version ends. Without a link, add one above the new version's link.
+  const unreleasedLink = `[Unreleased]: https://github.com/dean0x/devflow/compare/v${newVersion}...HEAD`;
+  const unreleasedLinkPattern = /^\[Unreleased\]:.*$/m;
+  changelog = unreleasedLinkPattern.test(changelog)
+    ? changelog.replace(unreleasedLinkPattern, unreleasedLink)
+    : changelog.replace(compareLinkNew, `${unreleasedLink}\n${compareLinkNew}`);
 
   writeFileSync(changelogPath, changelog);
   process.stderr.write(`  CHANGELOG.md: [Unreleased] → [${newVersion}] - ${today()}\n`);

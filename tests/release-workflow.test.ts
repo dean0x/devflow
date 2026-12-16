@@ -269,10 +269,15 @@ describe('release workflow: script text and action pins', () => {
 });
 
 describe('scripts/bump-version.ts', () => {
-  const CHANGELOG =
+  const CHANGELOG_BODY =
     '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- A new thing.\n\n---\n\n' +
-    '## [1.0.0] - 2026-01-01\n\n- The first thing.\n\n---\n\n' +
-    '[1.0.0]: https://github.com/dean0x/devflow/releases/tag/v1.0.0\n';
+    '## [1.0.0] - 2026-01-01\n\n- The first thing.\n\n---\n\n';
+  const OLD_LINK = '[1.0.0]: https://github.com/dean0x/devflow/releases/tag/v1.0.0\n';
+  const CHANGELOG =
+    CHANGELOG_BODY + '[Unreleased]: https://github.com/dean0x/devflow/compare/v1.0.0...HEAD\n' + OLD_LINK;
+  const NEW_LINKS =
+    '[Unreleased]: https://github.com/dean0x/devflow/compare/v1.1.0...HEAD\n' +
+    '[1.1.0]: https://github.com/dean0x/devflow/compare/v1.0.0...v1.1.0\n' + OLD_LINK;
 
   function bump(dir: string, version: string): string {
     return execFileSync(path.join(ROOT, 'node_modules', '.bin', 'tsx'), [path.join(dir, 'scripts', 'bump-version.ts'), version], {
@@ -289,22 +294,26 @@ describe('scripts/bump-version.ts', () => {
     });
   }
 
-  it('moves [Unreleased] to the version, adds a new empty [Unreleased], and runs again without a change', () => {
+  function fixture(changelog: string): string {
     const dir = mkdtempSync(path.join(tmpdir(), 'bump-version-'));
-    try {
-      mkdirSync(path.join(dir, 'scripts'));
-      writeFileSync(
-        path.join(dir, 'scripts', 'bump-version.ts'),
-        readFileSync(path.join(ROOT, 'scripts', 'bump-version.ts'), 'utf8'),
-      );
-      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'bump-fixture', version: '1.0.0', type: 'module' }, null, 2) + '\n');
-      writeFileSync(path.join(dir, 'CHANGELOG.md'), CHANGELOG);
+    mkdirSync(path.join(dir, 'scripts'));
+    writeFileSync(
+      path.join(dir, 'scripts', 'bump-version.ts'),
+      readFileSync(path.join(ROOT, 'scripts', 'bump-version.ts'), 'utf8'),
+    );
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'bump-fixture', version: '1.0.0', type: 'module' }, null, 2) + '\n');
+    writeFileSync(path.join(dir, 'CHANGELOG.md'), changelog);
+    return dir;
+  }
 
+  it('moves [Unreleased] to the version, adds a new empty [Unreleased], and runs again without a change', () => {
+    const dir = fixture(CHANGELOG);
+    try {
       const notes = bump(dir, '1.1.0');
       const bumped = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
       expect(notes).toBe('### Added\n\n- A new thing.\n');
       expect(bumped).toMatch(/^## \[Unreleased\]\n\n---\n\n## \[1\.1\.0\] - \d{4}-\d{2}-\d{2}\n\n### Added\n\n- A new thing\.\n\n---\n\n## \[1\.0\.0\]/m);
-      expect(bumped).toContain('[1.1.0]: https://github.com/dean0x/devflow/compare/v1.0.0...v1.1.0\n[1.0.0]:');
+      expect(bumped.endsWith('---\n\n' + NEW_LINKS)).toBe(true);
       expect(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).version).toBe('1.1.0');
 
       // The release job runs the script again on the merged release commit.
@@ -312,6 +321,32 @@ describe('scripts/bump-version.ts', () => {
       expect(bump(dir, '1.1.0')).toBe(notes);
       expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toBe(bumped);
       expect(readFileSync(path.join(dir, 'package-lock.json'), 'utf8')).toBe(lock);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('adds an [Unreleased] compare link from the new tag when the changelog has none', () => {
+    const dir = fixture(CHANGELOG_BODY + OLD_LINK);
+    try {
+      bump(dir, '1.1.0');
+      const bumped = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
+      expect(bumped.endsWith('---\n\n' + NEW_LINKS)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('starts the [Unreleased] compare link from a pre-release tag', () => {
+    const dir = fixture(CHANGELOG);
+    try {
+      bump(dir, '1.1.0-beta.1');
+      const bumped = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
+      expect(bumped.endsWith(
+        '---\n\n' +
+        '[Unreleased]: https://github.com/dean0x/devflow/compare/v1.1.0-beta.1...HEAD\n' +
+        '[1.1.0-beta.1]: https://github.com/dean0x/devflow/compare/v1.0.0...v1.1.0-beta.1\n' + OLD_LINK,
+      )).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
