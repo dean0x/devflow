@@ -241,6 +241,16 @@ describe('model component', () => {
     expect(result!.raw).toBe('Opus 4.6');
   });
 
+  it.each([Number.POSITIVE_INFINITY, Number.NaN, -1])(
+    'omits a window size of %s',
+    async (size) => {
+      const result = await model(makeCtx({
+        stdin: { model: { display_name: 'Opus 4.6' }, context_window: { context_window_size: size } },
+      }));
+      expect(result!.raw).toBe('Opus 4.6');
+    },
+  );
+
   it('returns null when no model', async () => {
     const ctx = makeCtx();
     const result = await model(ctx);
@@ -358,6 +368,20 @@ describe('contextUsage component', () => {
       },
     }));
     expect(result!.raw).toContain('40k / 200k');
+  });
+
+  it('shows 0 tokens before the first API call (current_usage null)', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 1_000_000,
+      current_usage: null,
+      used_percentage: null,
+    }));
+    expect(result!.raw).toBe('Context ░░░░░░░░ 0 / 1M');
+  });
+
+  it('keeps the fallback bar at its width above 100%', async () => {
+    const result = await contextUsage(ctxWith({ used_percentage: 120 }));
+    expect(result!.raw).toBe('Context ████████ 120%');
   });
 
   it('returns null when no usable data exists', async () => {

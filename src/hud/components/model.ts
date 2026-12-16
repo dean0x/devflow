@@ -13,7 +13,11 @@ export default async function model(
     .replace(/\s*\(\d+[KkMm]\s*context\)\s*$/, '');
 
   const cwSize = ctx.stdin.context_window?.context_window_size;
-  const sizeStr = cwSize ? ` [${formatTokenCount(cwSize)}]` : '';
+  // Stdin JSON is not validated upstream: show only a finite, positive size.
+  const sizeStr =
+    typeof cwSize === 'number' && Number.isFinite(cwSize) && cwSize > 0
+      ? ` [${formatTokenCount(cwSize)}]`
+      : '';
 
   const raw = short + sizeStr;
   return { text: white(short) + (sizeStr ? dim(sizeStr) : ''), raw };

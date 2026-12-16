@@ -13,17 +13,20 @@ function count(value: unknown): number | null {
 
 /**
  * Tokens in the context: input + cache read + cache creation.
- * Null when `current_usage.input_tokens` or a positive window size is missing.
+ * `current_usage: null` (before the first API call) counts as 0 tokens.
+ * Null when a positive window size or `current_usage.input_tokens` is missing.
  */
 function contextTokens(cw: ContextWindow): { tokens: number; window: number } | null {
   const window = count(cw.context_window_size);
+  if (window === null || window === 0) return null;
   const usage = cw.current_usage;
+  if (usage === null) return { tokens: 0, window };
   const input = count(usage?.input_tokens);
-  if (window === null || window === 0 || input === null) return null;
+  if (usage === undefined || input === null) return null;
   const tokens =
     input +
-    (count(usage?.cache_read_input_tokens) ?? 0) +
-    (count(usage?.cache_creation_input_tokens) ?? 0);
+    (count(usage.cache_read_input_tokens) ?? 0) +
+    (count(usage.cache_creation_input_tokens) ?? 0);
   return { tokens, window };
 }
 
