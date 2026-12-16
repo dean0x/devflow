@@ -29,7 +29,9 @@ const REFRESH_TEST_TIMEOUT_MS = 20_000;
 beforeEach(() => {
   vi.clearAllMocks();
   devflowDir = mkdtempSync(join(tmpdir(), 'provider-session-start-'));
-  writeFileSync(join(devflowDir, 'proxy.json'), '{"enabled":true,"port":49123,"binPath":"/fixture"}');
+  writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({
+    enabled: true, port: 49123, binPath: '/fixture', configPath: join(devflowDir, 'proxy-routing.json'),
+  }));
   vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: false, error: 'absent' });
   vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
     value: { binPath: '/fixture', npxWarning: false, version: '0.14.0' } });
@@ -239,6 +241,17 @@ describe('cold swap at session start', () => {
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
     expect(print).toHaveBeenCalledExactlyOnceWith(waits);
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('keeps the manual restart line and the 60 s throttle for an old relay that uses another routing config', async () => {
+    writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({
+      enabled: true, port: 49123, binPath: '/fixture', configPath: '/elsewhere/proxy-routing.json',
+    }));
+    await publish(Date.now(), null);
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(print).toHaveBeenCalledExactlyOnceWith('Restart external model routing: devflow proxy --disable, then devflow proxy --enable.');
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
@@ -567,27 +580,79 @@ it('does not import CLI modules or Commander', () => {
 
 describe('refresh after init', () => {
   const trusted = () => ({ nodePath: process.execPath, cliPath: '/trusted/dist/cli.js' });
-  const refreshArgs = ['/trusted/dist/cli.js', 'proxy', '--refresh-state', '--background-refresh', '--swap-relay', '--claude-config-dir', '/client'];
+  const swapArgs = ['/trusted/dist/cli.js', 'proxy', '--refresh-state', '--background-refresh', '--swap-relay', '--claude-config-dir', '/client'];
+  const handoverArgs = swapArgs.filter(arg => arg !== '--swap-relay');
+  const due = async () => 'cold' as const;
 
-  it('starts the refresh at once, with the swap and without the stale check, when routing is on', () => {
-    expect(launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('launched');
-    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, refreshArgs,
+  it('starts the refresh, with the swap and without the stale check, when an old relay is due', async () => {
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('launched');
+    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, swapArgs,
       expect.objectContaining({ cwd: devflowDir, detached: true, stdio: 'ignore' }));
     expect(unref).toHaveBeenCalledOnce();
   });
 
-  it('starts nothing when routing is off', () => {
-    expect(launchRefreshAfterInit(false, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+  it('starts the refresh without a swap request when a handover is due', async () => {
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, async () => 'restart')).toBe('launched');
+    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, handoverArgs, expect.anything());
+  });
+
+  it.each(['none', 'hint', 'wait'] as const)('starts nothing when the decision is %s', async decision => {
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, async () => decision)).toBe('skipped');
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
-  it('starts nothing when the CLI is not a trusted install', () => {
-    expect(launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, () => ({ nodePath: null, cliPath: null }))).toBe('skipped');
+  it('starts nothing when another swap holds the spawn lock', async () => {
+    mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('skipped');
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
-  it('reports a failed launch and does not throw', () => {
+  it('starts nothing when routing is off', async () => {
+    expect(await launchRefreshAfterInit(false, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('skipped');
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('starts nothing when the CLI is not a trusted install', async () => {
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, () => ({ nodePath: null, cliPath: null }), due)).toBe('skipped');
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed launch and does not throw', async () => {
     spawnRefresh.mockImplementationOnce(() => { throw new Error('spawn failed'); });
-    expect(launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('failed');
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('failed');
+  });
+
+  describe('with the decision read from the saved state', () => {
+    it('starts nothing when no relay runs', async () => {
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+      expect(spawnRefresh).not.toHaveBeenCalled();
+    });
+
+    it('starts the swap for an old relay that the installed path matches', async () => {
+      vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.1' } });
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('launched');
+      expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, swapArgs, expect.anything());
+    });
+
+    it('starts nothing for an old relay that the record already covers', async () => {
+      vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.1' } });
+      writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE), JSON.stringify({
+        pair: { running: '0.14.0', installed: '0.15.1' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
+      }), { mode: 0o600 });
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+      expect(spawnRefresh).not.toHaveBeenCalled();
+    });
+
+    it('starts nothing for an old relay that uses another routing config', async () => {
+      writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({
+        enabled: true, port: 49123, binPath: '/fixture', configPath: '/elsewhere/proxy-routing.json',
+      }));
+      vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.1' } });
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+      expect(spawnRefresh).not.toHaveBeenCalled();
+    });
   });
 });

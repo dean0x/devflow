@@ -77,7 +77,7 @@ describe('cold swap decision', () => {
 
   it('offers a cold swap for a proved relay below the handover floor', async () => {
     const relay = await running({});
-    expect(identity.coldSwapCandidate(relay, '/fixture', installed)).toEqual({ pid, nonce, version: '0.14.9' });
+    expect(identity.coldSwapCandidate(relay, '/fixture', installed, true)).toEqual({ pid, nonce, version: '0.14.9' });
     expect(identity.relayRestartDecision(relay, '/fixture', installed)).toBe('cold');
   });
 
@@ -90,7 +90,7 @@ describe('cold swap decision', () => {
     ['a newer version', { version: '0.17.0' }],
   ])('keeps no cold swap for health with %s', async (_label, health) => {
     const relay = await running(health);
-    expect(identity.coldSwapCandidate(relay, '/fixture', installed)).toBeUndefined();
+    expect(identity.coldSwapCandidate(relay, '/fixture', installed, true)).toBeUndefined();
   });
 
   it.each([
@@ -100,8 +100,20 @@ describe('cold swap decision', () => {
     ['no installed relay', '/fixture', undefined],
   ] as const)('keeps the plain hint for %s', async (_label, saved, runtime) => {
     const relay = await running({});
-    expect(identity.coldSwapCandidate(relay, saved, runtime)).toBeUndefined();
+    expect(identity.coldSwapCandidate(relay, saved, runtime, true)).toBeUndefined();
     expect(identity.relayRestartDecision(relay, saved, runtime)).toBe('hint');
+  });
+
+  it('keeps the plain hint for a relay that runs on a config that Devflow does not own', async () => {
+    const relay = await running({});
+    expect(identity.coldSwapCandidate(relay, '/fixture', installed, false)).toBeUndefined();
+    expect(identity.relayRestartDecision(relay, '/fixture', installed, 'none', false)).toBe('hint');
+  });
+
+  it('owns only the routing config in the Devflow folder', () => {
+    expect(identity.ownsRoutingConfig('/dir', '/dir/proxy-routing.json')).toBe(true);
+    expect(identity.ownsRoutingConfig('/dir', '/other/proxy-routing.json')).toBe(false);
+    expect(identity.ownsRoutingConfig('/dir', null)).toBe(false);
   });
 
   it.each([

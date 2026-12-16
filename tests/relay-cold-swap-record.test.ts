@@ -22,23 +22,32 @@ describe('cold swap record and messages', () => {
   const now = 1_800_000_000_000;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'relay-cold-record-')); });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const saved = () => ({ binPath, configPath: join(dir, 'proxy-routing.json') });
   const save = (text: string, mode = 0o600) => writeFileSync(join(dir, RELAY_UPGRADE_FILE), text, { mode });
   const saveState = (state: RelayUpgradeState, at: number, reason?: ColdSwapReason) =>
     save(relayUpgradeRecordText(pair, state, at, reason));
 
   it('shows the waiting message for an old relay that has no attempt yet', () => {
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now)).toEqual({ decision: 'cold', notice: RELAY_WAIT_NOTICE });
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now)).toEqual({ decision: 'cold', notice: RELAY_WAIT_NOTICE });
   });
 
   it('keeps the plain hint for an old relay without PID and nonce', () => {
-    expect(describeRelayUpgrade(dir, relay('0.14.0', false), binPath, installed, now))
+    expect(describeRelayUpgrade(dir, relay('0.14.0', false), saved(), installed, now))
+      .toEqual({ decision: 'hint', notice: OLD_RELAY_NOTICE });
+  });
+
+  it.each([
+    ['another config path', join('/elsewhere', 'proxy-routing.json')],
+    ['no config path', null],
+  ])('keeps the plain hint for a relay with %s', (_name, configPath) => {
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), { binPath, configPath }, installed, now))
       .toEqual({ decision: 'hint', notice: OLD_RELAY_NOTICE });
   });
 
   it.each(['waiting', 'busy'] as const)('shows the waiting message while the record says %s', state => {
     saveState(state, now - 1_000);
     expect(readRelayUpgradeAttempt(dir, relay('0.14.0'), installed, now)).toBe(state);
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now)).toEqual({ decision: 'wait', notice: RELAY_WAIT_NOTICE });
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now)).toEqual({ decision: 'wait', notice: RELAY_WAIT_NOTICE });
   });
 
   it('counts a claim older than the wait plus its margin as busy at its own time', () => {
@@ -48,9 +57,9 @@ describe('cold swap record and messages', () => {
 
   it('allows a new attempt once a busy record is one hour old, not before', () => {
     saveState('busy', now - RELAY_COLD_RETRY_MS + 1);
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now).decision).toBe('wait');
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now).decision).toBe('wait');
     saveState('busy', now - RELAY_COLD_RETRY_MS);
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now).decision).toBe('cold');
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now).decision).toBe('cold');
   });
 
   it('ignores a waiting or busy record once the relay runs another version', () => {
@@ -68,22 +77,22 @@ describe('cold swap record and messages', () => {
   ] as const)('names the reason %s in the failed message and blocks a second attempt', (reason, text) => {
     saveState('failed', now - 1_000, reason);
     expect(relayFailedNotice(reason)).toBe(text);
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now)).toEqual({ decision: 'hint', notice: text, reason });
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now)).toEqual({ decision: 'hint', notice: text, reason });
   });
 
   it('keeps the manual restart text for a failed record without a reason', () => {
     saveState('failed', now - 1_000);
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now)).toEqual({ decision: 'hint', notice: OLD_RELAY_NOTICE });
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now)).toEqual({ decision: 'hint', notice: OLD_RELAY_NOTICE });
   });
 
   it.each(['done', 'failed'] as const)('allows no new attempt for a pair that is %s', state => {
     saveState(state, now - 2 * RELAY_COLD_RETRY_MS);
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, installed, now).decision).toBe('hint');
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now).decision).toBe('hint');
   });
 
   it('allows a new attempt for a new installed version', () => {
     saveState('failed', now - 1_000, 'stop-failed');
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), binPath, { binPath, version: '0.16.0' }, now).decision).toBe('cold');
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), { binPath, version: '0.16.0' }, now).decision).toBe('cold');
   });
 
   it.each([

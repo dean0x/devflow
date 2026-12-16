@@ -1194,8 +1194,8 @@ export const agentsCommand = new Command('agents')
         : selectCatalog(view, cacheDir),
       proxyEnabled ? readProxyState(devflowDir).then(async proxy => {
         if (!proxy.ok || !proxy.value.enabled) return undefined;
-        const { port, binPath } = proxy.value;
-        return { binPath, proof: await verifyRelayIdentity(port, undefined, 2_000) };
+        const { port, binPath, configPath } = proxy.value;
+        return { binPath, configPath, proof: await verifyRelayIdentity(port, undefined, 2_000) };
       }) : undefined,
       installedRelay,
       installedRelay?.then(runtime => {
@@ -1241,7 +1241,7 @@ export const agentsCommand = new Command('agents')
 
     const [discovered, listener, installed, doctor] = opened;
     const runtime = installed?.ok ? installed.value : undefined;
-    const upgrade = listener === undefined ? undefined : describeRelayUpgrade(devflowDir, listener.proof, listener.binPath, runtime);
+    const upgrade = listener === undefined ? undefined : describeRelayUpgrade(devflowDir, listener.proof, listener, runtime);
     const restartHint = upgrade?.decision === 'restart' && canLaunchRelayUpgrade(devflowDir) ? undefined : upgrade?.notice;
     const relay = listener === undefined ? 'unreadable' : classifyLiveRelay(listener.proof, listener.binPath, runtime?.binPath);
     const coldCapable = relay === 'absent' && classifyRelayVersion(runtime?.version ?? null, true) === 'capable';

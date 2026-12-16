@@ -8,7 +8,7 @@ import { logProxyDiagnostic, scrubChildEnv } from './proxy-log.js';
 import { readProxyState, readRoutingBase, resolveProxyBin, sameRoutingEntry } from './proxy-state.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxySpawnLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead } from './read-own-file.js';
-import { relayRestartDecision, verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision,
+import { ownsRoutingConfig, relayRestartDecision, verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision,
   type RelayUpgradeAttempt } from './relay-identity.js';
 import { parseRelayPid, proveOwnedRelay, realResolveListeningPid, RELAY_PID_POLICY, relayStartRecord } from './relay-ownership.js';
 import { OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX } from './routing-providers.js';
@@ -131,13 +131,13 @@ export function readRelayUpgradeAttempt(dir: string, probe: RelayProbe, installe
 }
 
 /** @D-RELAY-COLD-SWAP One owner for the decision and its text. The picker, session start and status all read it. */
-export function describeRelayUpgrade(dir: string, probe: RelayProbe, savedBinPath: string | null,
+export function describeRelayUpgrade(dir: string, probe: RelayProbe, saved: { readonly binPath: string | null; readonly configPath: string | null },
   installed: InstalledRelay | undefined, now = Date.now()): {
   readonly decision: RelayRestartDecision; readonly notice: string | undefined; readonly reason?: ColdSwapReason;
 } {
   const record = parseRecord(readOwnFileSync(join(dir, RELAY_UPGRADE_FILE), RECORD_POLICY), now);
   const attempt = attemptFor(record, probe.ok ? probe.value.version : undefined, installed?.version, now);
-  const decision = relayRestartDecision(probe, savedBinPath, installed, attempt);
+  const decision = relayRestartDecision(probe, saved.binPath, installed, attempt, ownsRoutingConfig(dir, saved.configPath));
   const reason = attempt === 'failed' && typeof record === 'object' ? record.reason : undefined;
   switch (decision) {
     case 'hint': return reason === undefined ? { decision, notice: OLD_RELAY_NOTICE } : { decision, notice: relayFailedNotice(reason), reason };
@@ -376,7 +376,7 @@ export async function runRelayUpgradeLocked(handle: ProxyUpdateLock, deps: Relay
   const { record, unchanged } = readGuardedRecord(recordPath, deps.readFile);
   const runtime = installed.ok ? installed.value : undefined;
   const attempt = attemptFor(record === 'invalid' ? 'absent' : record, probe.ok ? probe.value.version : undefined, runtime?.version);
-  const decision = relayRestartDecision(probe, binPath, runtime, attempt);
+  const decision = relayRestartDecision(probe, binPath, runtime, attempt, ownsRoutingConfig(dir, configPath));
   // A cold swap runs from its own claim. Without one, this path leaves the relay alone.
   const settled = decision === 'restart' ? undefined : decision === 'cold' || decision === 'wait' ? 'none' : decision;
   const recovery = attempt === 'failed' && probe.ok && probe.value.version === runtime?.version ? probe.value : undefined;

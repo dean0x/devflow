@@ -954,7 +954,9 @@ describe('agents TUI saves and provider view', () => {
       vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.9'));
       vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
         value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
-      await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath: '/fixture' }));
+      await fs.writeFile(proxyFile(), JSON.stringify({
+        enabled: true, port: 49123, binPath: '/fixture', configPath: path.join(devflowDir(), 'proxy-routing.json'),
+      }));
       if (record !== undefined) {
         const file = path.join(devflowDir(), RELAY_UPGRADE_FILE);
         onTestFinished(() => fs.rm(file, { force: true }));

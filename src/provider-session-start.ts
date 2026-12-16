@@ -11,7 +11,7 @@ import {
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled, readProxyState, recordTrustedEntries, resolveProxyBin } from './core/proxy-state.js';
-import { verifyRelayIdentity } from './core/relay-identity.js';
+import { verifyRelayIdentity, type RelayRestartDecision } from './core/relay-identity.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
 import { canLaunchRelayUpgrade, describeRelayUpgrade } from './core/relay-upgrade.js';
 
@@ -113,17 +113,34 @@ export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir
   child.unref();
 }
 
+type SavedRelay = { readonly port: number; readonly binPath: string | null; readonly configPath: string | null };
+
+/** @D-RELAY-COLD-SWAP The decision and the text for the relay that the saved state names. Session start and init read it here. */
+async function describeSavedRelay(devflowDir: string, saved: SavedRelay): Promise<ReturnType<typeof describeRelayUpgrade>> {
+  const [identity, installed] = await Promise.all([verifyRelayIdentity(saved.port, undefined, 2_000), resolveProxyBin()]);
+  return describeRelayUpgrade(devflowDir, identity, saved, installed.ok ? installed.value : undefined);
+}
+
+async function readSwapDecision(devflowDir: string): Promise<RelayRestartDecision> {
+  const state = await readProxyState(devflowDir);
+  return state.ok && state.value.enabled ? (await describeSavedRelay(devflowDir, state.value)).decision : 'none';
+}
+
 /**
- * @D-RELAY-COLD-SWAP `devflow init` starts the refresh at once, after it released its lock, so an old relay is swapped
- * without waiting for the next session. It starts nothing when routing is off or the CLI is not a trusted install.
+ * @D-RELAY-COLD-SWAP `devflow init` starts the refresh after it released its lock, so an old relay is swapped
+ * without waiting for the next session. It starts nothing unless routing is on, the CLI is a trusted install, a swap
+ * is due (the record allows an attempt) and no other swap holds a lock.
  */
-export function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: string, claudeDir: string,
-  spawnRefresh?: SessionStartDeps['spawnRefresh'], trustedEntries: typeof recordTrustedEntries = recordTrustedEntries): 'launched' | 'skipped' | 'failed' {
+export async function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: string, claudeDir: string,
+  spawnRefresh?: SessionStartDeps['spawnRefresh'], trustedEntries: typeof recordTrustedEntries = recordTrustedEntries,
+  readDecision: (devflowDir: string) => Promise<RelayRestartDecision> = readSwapDecision): Promise<'launched' | 'skipped' | 'failed'> {
   if (!proxyEnabled) return 'skipped';
   const { cliPath } = trustedEntries();
   if (cliPath === null) return 'skipped';
   try {
-    launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ }, spawnRefresh, true);
+    const decision = await readDecision(devflowDir);
+    if ((decision !== 'cold' && decision !== 'restart') || !canLaunchRelayUpgrade(devflowDir)) return 'skipped';
+    launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ }, spawnRefresh, decision === 'cold');
     return 'launched';
   } catch {
     return 'failed';
@@ -139,10 +156,7 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     const state = await readProxyState(devflowDir);
     if (!state.ok || !state.value.enabled) return 0;
     const print = deps.print ?? (text => process.stdout.write(text));
-    const { port, binPath } = state.value;
-    const [identity, installed] = await Promise.all([verifyRelayIdentity(port, undefined, 2_000), resolveProxyBin()]);
-    const runtime = installed.ok ? installed.value : undefined;
-    const { decision: skew, notice: upgradeNotice } = describeRelayUpgrade(devflowDir, identity, binPath, runtime);
+    const { decision: skew, notice: upgradeNotice } = await describeSavedRelay(devflowDir, state.value);
     const refreshFree = () => peekProxyUpdateLock(devflowDir) === 'free' && peekDoctorMarker(devflowDir) === 'free';
     const handoverFree = () => canLaunchRelayUpgrade(devflowDir);
     // @D-RELAY-COLD-SWAP A cold swap starts the refresh like a handover. Both skip the throttle.

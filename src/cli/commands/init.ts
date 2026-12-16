@@ -2844,8 +2844,8 @@ export const initCommand = new Command('init')
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
 
-    // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh, so a relay from before the upgrade is swapped at once.
-    launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir);
+    // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap.
+    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir);
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {

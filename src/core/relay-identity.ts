@@ -1,4 +1,5 @@
 import * as net from 'net';
+import { join } from 'path';
 import * as http from 'http';
 import * as https from 'https';
 import { compareRelayVersions, isDoctorVersionOk, PINNED_RELAY_VERSION } from './doctor-json.js';
@@ -61,15 +62,21 @@ export function supportsRelayHandover(version: unknown): boolean {
 
 export type ColdSwapRelay = Readonly<{ pid: number; nonce: string; version: string }>;
 
+/** The relay runs on the routing config that Devflow owns. A swap starts the new relay with this file. */
+export function ownsRoutingConfig(devflowDir: string, configPath: string | null): boolean {
+  return configPath !== null && configPath === join(devflowDir, 'proxy-routing.json');
+}
+
 /**
- * @D-RELAY-COLD-SWAP A relay below the handover floor cannot hand over. It qualifies for a stop-and-start swap
- * only when its health proves PID and nonce, its saved path is the installed one and the installed relay is newer.
- * Any other old relay keeps the manual hint.
+ * @D-RELAY-COLD-SWAP The one rule for a swap of an old relay. The decision and the idle wait both use it.
+ * A relay below the handover floor cannot hand over. It qualifies for a stop-and-start swap only when its health
+ * proves PID and nonce, its saved path is the installed one, it runs on the config that Devflow owns and the
+ * installed relay is newer. Any other old relay keeps the manual hint.
  */
 export function coldSwapCandidate(
-  probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined,
+  probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined, configOwned: boolean,
 ): ColdSwapRelay | undefined {
-  if (!probe.ok || savedBinPath === null || savedBinPath !== installed?.binPath) return undefined;
+  if (!configOwned || !probe.ok || savedBinPath === null || savedBinPath !== installed?.binPath) return undefined;
   const { version, pid, nonce } = probe.value;
   if (typeof version !== 'string' || pid === undefined || nonce === undefined) return undefined;
   if (!isDoctorVersionOk(version) || supportsRelayHandover(version)) return undefined;
@@ -82,14 +89,14 @@ export type RelayUpgradeAttempt = 'none' | 'reserved' | 'done' | 'failed' | 'wai
 
 export function relayRestartDecision(
   probe: RelayProbe, savedBinPath: string | null, installed: InstalledRelay | undefined,
-  attempt: RelayUpgradeAttempt = 'none',
+  attempt: RelayUpgradeAttempt = 'none', configOwned = true,
 ): RelayRestartDecision {
   const relay = classifyLiveRelay(probe, savedBinPath, installed?.binPath);
   if (relay === 'absent') return 'none';
   if (!probe.ok || attempt === 'failed') return 'hint';
   // D-RELAY-SKEW-RESTART: A current reservation can still succeed. Do not offer a manual stop.
   if (attempt === 'reserved') return 'none';
-  if (coldSwapCandidate(probe, savedBinPath, installed) !== undefined) {
+  if (coldSwapCandidate(probe, savedBinPath, installed, configOwned) !== undefined) {
     if (attempt === 'none') return 'cold';
     if (attempt === 'waiting' || attempt === 'busy') return 'wait';
   }
