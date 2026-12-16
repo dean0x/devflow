@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Changelog compare link after a version bump** ([#845](https://github.com/dean0x/devflow/issues/845)). The release version bump now moves the `[Unreleased]` compare link to start from the new tag. Before, the link still started from the previous tag. The link of the new version itself does not change.
+
 ---
 
 ## [3.27.2] - 2026-12-16
