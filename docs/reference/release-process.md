@@ -44,6 +44,7 @@ An install moves a file that devflow did not ship out of the devflow install fol
 1. On a branch from main, run `npm run version:bump -- 1.3.0` (strict semver, no `v` prefix). The script:
    - sets the version in `package.json` and `package-lock.json`;
    - renames `## [Unreleased]` to `## [1.3.0] - <date>` and adds the compare link;
+   - moves the `[Unreleased]` compare link to start from the new tag (`compare/v1.3.0...HEAD`), and adds the link when it is missing;
    - adds a new empty `## [Unreleased]` section above the new version;
    - prints the release notes.
 2. Open a release PR with the title `chore(release): v1.3.0`, and merge it after CI passes.
@@ -148,7 +149,7 @@ gh release create v1.3.0 --verify-tag --title "v1.3.0" --notes-file "$TMPDIR/rel
 
 ## Release Checklist
 
-- [ ] The release PR moves the `[Unreleased]` content to `## [X.Y.Z] - <date>`, with a new empty `[Unreleased]` above it
+- [ ] The release PR moves the `[Unreleased]` content to `## [X.Y.Z] - <date>`, with a new empty `[Unreleased]` above it, and the `[Unreleased]` compare link starts from `vX.Y.Z`
 - [ ] The release PR sets the version in `package.json` and `package-lock.json`
 - [ ] CI passes on the release PR, and the PR merges
 - [ ] The `vX.Y.Z` tag is on the merged commit on main, and is pushed

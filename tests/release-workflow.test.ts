@@ -336,4 +336,19 @@ describe('scripts/bump-version.ts', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('starts the [Unreleased] compare link from a pre-release tag', () => {
+    const dir = fixture(CHANGELOG);
+    try {
+      bump(dir, '1.1.0-beta.1');
+      const bumped = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
+      expect(bumped.endsWith(
+        '---\n\n' +
+        '[Unreleased]: https://github.com/dean0x/devflow/compare/v1.1.0-beta.1...HEAD\n' +
+        '[1.1.0-beta.1]: https://github.com/dean0x/devflow/compare/v1.0.0...v1.1.0-beta.1\n' + OLD_LINK,
+      )).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
