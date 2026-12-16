@@ -604,7 +604,7 @@ const PLAN_WRITE = '**Write the artifact now**'
 const PLAN_ORDER: readonly OrderRule[] = [
   { label: 'Gate 2 shows the TP lines in the contract\'s shape', before: '#### Phase 13: Gate 2', after: CONTRACT_HEAD },
   { label: 'the contract stays out of Phase 14', before: CONTRACT_HEAD, after: '#### Phase 14: Output' },
-  { label: 'the Test Plan section is listed in Phase 14', before: '#### Phase 14: Output', after: '7. **Test Plan** — ' },
+  { label: 'the Test Plan section is listed in Phase 14', before: '#### Phase 14: Output', after: '8. **Test Plan** — ' },
   { label: 'the plan is checked before the artifact is written', before: PLAN_CHECK, after: PLAN_WRITE },
 ]
 
@@ -612,7 +612,7 @@ const PLAN_ORDER: readonly OrderRule[] = [
 function collectPlanTestPlanDefects(plan: string): string[] {
   const out = collectOrderViolations('plan.md', plan, PLAN_ORDER)
   const lines = plan.split('\n')
-  if (lines.filter(l => l === '### 6. PR Description Guidance').length !== 1) out.push('`### 6.` lost its number')
+  if (lines.filter(l => l === '### 7. PR Description Guidance').length !== 1) out.push('`### 7.` lost its number')
   if (!lines.some(l => l.startsWith('   - Test strategy — the test plan as TP lines'))) out.push('Gate 2 does not list the TP lines')
   const check = lines.find(l => l.startsWith('node ') && l.includes('verify-evidence.cjs" check tp <that file>; echo "exit=$?"'))
   if (check === undefined) out.push('Phase 14 runs no `check tp`')
@@ -628,10 +628,10 @@ describe('AC-9: /plan keeps a checked `## Test Plan` section', () => {
 
   it('known-bad probes: a lost Test Plan section and a check moved after the write are reported', () => {
     const plan = requireDistFile('plan.md')
-    const noSection = plan.replace('7. **Test Plan** — ', '7. Test plan — ')
+    const noSection = plan.replace('8. **Test Plan** — ', '8. Test plan — ')
     expect(noSection, 'the seed must land').not.toBe(plan)
     expect(collectPlanTestPlanDefects(noSection)).toEqual([
-      'plan.md: [the Test Plan section is listed in Phase 14] after anchor absent: "7. **Test Plan** — "',
+      'plan.md: [the Test Plan section is listed in Phase 14] after anchor absent: "8. **Test Plan** — "',
     ])
     const late = plan.replace(PLAN_CHECK, 'Check later:').replace(PLAN_WRITE, `${PLAN_WRITE}\n\n${PLAN_CHECK}`)
     expect(collectPlanTestPlanDefects(late)).toEqual([

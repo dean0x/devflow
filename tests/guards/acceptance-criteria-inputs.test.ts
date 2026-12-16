@@ -27,7 +27,7 @@
  * handoff file carries the prior phase, so the phase-N spawn keeps HANDOFF_FILE.
  *
  * /plan, in the same four builds, numbers the criteria AC-1, AC-2, ... and gives each Subtask Breakdown row
- * a Serves cell of the item-1 ACs it serves; the Synthesize planning template (`synthesize/planning.md`) has the Serves column and its
+ * a Serves cell of the item-2 ACs it serves; the Synthesize planning template (`synthesize/planning.md`) has the Serves column and its
  * rule asks for the AC numbers each phase or subtask serves, for a SEQUENTIAL and a PARALLEL plan alike. That is the cell
  * the /implement sentence reads.
  *
@@ -289,10 +289,10 @@ describe('the Code agent lists no PATTERNS input and no PRIOR_PHASE_SUMMARY inpu
   })
 })
 
-const PLAN_AC_LINE_HEAD = '1. **Acceptance Criteria** — '
+const PLAN_AC_LINE_HEAD = '2. **Acceptance Criteria** — '
 const PLAN_AC_NUMBERING = ', numbered AC-1, AC-2, ...'
-const PLAN_SUBTASK_LINE_HEAD = '2. **Subtask Breakdown** — '
-const PLAN_SERVES_CLAUSE = 'a Serves cell (the item-1 ACs it serves)'
+const PLAN_SUBTASK_LINE_HEAD = '3. **Subtask Breakdown** — '
+const PLAN_SERVES_CLAUSE = 'a Serves cell (the item-2 ACs it serves)'
 const PLAN_SUBTASK_LINE = `${PLAN_SUBTASK_LINE_HEAD}phases with domains, dependencies and ${PLAN_SERVES_CLAUSE}; only with more than one subtask`
 
 const PLANNING_REFERENCE = 'synthesize/planning.md'

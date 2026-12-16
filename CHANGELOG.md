@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Plan documents start with an overview** ([#869](https://github.com/dean0x/devflow/issues/869)). The design artifact of `/plan` now opens with an Overview section, directly after the title. It gives the problem, what changes for the user, the approach and what is not in the plan, in plain words. A reader who did not write the plan can judge it before the acceptance criteria. Gate 2 shows the same overview first. `/plan` does not write a plan whose first section is not the overview. All other sections keep their names and order.
+
 ---
 
 ## [3.27.1] - 2026-12-16
