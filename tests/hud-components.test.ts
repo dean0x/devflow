@@ -12,6 +12,7 @@ import gitAheadBehind from '../src/hud/components/git-ahead-behind.js';
 import diffStats from '../src/hud/components/diff-stats.js';
 import model from '../src/hud/components/model.js';
 import contextUsage from '../src/hud/components/context-usage.js';
+import { formatTokenCount } from '../src/hud/token-format.js';
 import sessionDuration from '../src/hud/components/session-duration.js';
 import usageQuota, { formatCountdown } from '../src/hud/components/usage-quota.js';
 import weekForecast, { forecastPercentText, parseWeekPoint, weekForecastFrom } from '../src/hud/components/week-forecast.js';
@@ -206,7 +207,7 @@ describe('model component', () => {
     });
     const result = await model(ctx);
     expect(result).not.toBeNull();
-    expect(result!.raw).toBe('Opus 4.6 [1m]');
+    expect(result!.raw).toBe('Opus 4.6 [1M]');
   });
 
   it('shows sub-million context as k', async () => {
@@ -228,7 +229,7 @@ describe('model component', () => {
       },
     });
     const result = await model(ctx);
-    expect(result!.raw).toBe('Opus 4.6 [1m]');
+    expect(result!.raw).toBe('Opus 4.6 [1M]');
   });
 
   it('handles names without Claude prefix', async () => {
@@ -240,6 +241,16 @@ describe('model component', () => {
     expect(result!.raw).toBe('Opus 4.6');
   });
 
+  it.each([Number.POSITIVE_INFINITY, Number.NaN, -1])(
+    'omits a window size of %s',
+    async (size) => {
+      const result = await model(makeCtx({
+        stdin: { model: { display_name: 'Opus 4.6' }, context_window: { context_window_size: size } },
+      }));
+      expect(result!.raw).toBe('Opus 4.6');
+    },
+  );
+
   it('returns null when no model', async () => {
     const ctx = makeCtx();
     const result = await model(ctx);
@@ -247,90 +258,135 @@ describe('model component', () => {
   });
 });
 
+describe('formatTokenCount', () => {
+  it.each([
+    [0, '0'],
+    [850, '850'],
+    [1_000, '1k'],
+    [40_000, '40k'],
+    [210_400, '210k'],
+    [999_499, '999k'],
+    [999_500, '1M'],
+    [1_000_000, '1M'],
+    [1_500_000, '1.5M'],
+  ])('formats %i as %s', (tokens, expected) => {
+    expect(formatTokenCount(tokens)).toBe(expected);
+  });
+});
+
 describe('contextUsage component', () => {
-  it('shows green for low usage (<50%)', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 50000 },
-        },
+  function ctxWith(contextWindow: StdinData['context_window']): GatherContext {
+    return makeCtx({ stdin: { context_window: contextWindow } });
+  }
+
+  it('shows tokens against the window, counting cache tokens', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 1_000_000,
+      current_usage: {
+        input_tokens: 2_000,
+        cache_read_input_tokens: 200_000,
+        cache_creation_input_tokens: 8_000,
+        output_tokens: 5_000,
       },
-    });
-    const result = await contextUsage(ctx);
-    expect(result).not.toBeNull();
-    expect(result!.raw).toContain('Context ');
-    expect(result!.raw).toContain('25%');
-    expect(result!.raw).toContain('\u2588'); // filled bar
-    expect(result!.raw).toContain('\u2591'); // empty bar
-    // Green for < 50%
+      used_percentage: 77,
+    }));
+    expect(result!.raw).toBe('Context ██░░░░░░ 210k / 1M');
+    expect(result!.raw).not.toContain('%');
+    // 21% of the window: green
     expect(result!.text).toContain('\x1b[32m');
   });
 
-  it('shows yellow for 50-79% usage', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 110000 },
-        },
-      },
-    });
-    const result = await contextUsage(ctx);
-    expect(result!.raw).toContain('55%');
-    // Yellow for 50-79%
+  it('shows green below 50% of the window', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 200_000,
+      current_usage: { input_tokens: 50_000 },
+    }));
+    expect(result!.raw).toBe('Context ██░░░░░░ 50k / 200k');
+    expect(result!.text).toContain('\x1b[32m');
+  });
+
+  it('shows yellow from 50% to 79% of the window', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 200_000,
+      current_usage: { input_tokens: 10_000, cache_read_input_tokens: 100_000 },
+    }));
+    expect(result!.raw).toContain('110k / 200k');
     expect(result!.text).toContain('\x1b[33m');
   });
 
-  it('shows red for 80%+ with token breakdown', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 180000 },
-        },
-      },
-    });
-    const result = await contextUsage(ctx);
-    expect(result!.raw).toContain('90%');
-    expect(result!.raw).toContain('(in: 180k)');
-    // Red for 80%+
+  it('shows red from 80% of the window', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 200_000,
+      current_usage: { input_tokens: 180_000 },
+    }));
+    expect(result!.raw).toBe('Context ███████░ 180k / 200k');
     expect(result!.text).toContain('\x1b[31m');
   });
 
-  it('prefers used_percentage over computed value', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          current_usage: { input_tokens: 50000 },
-          used_percentage: 42,
-        },
-      },
-    });
-    const result = await contextUsage(ctx);
-    expect(result).not.toBeNull();
-    expect(result!.raw).toContain('42%');
+  it('keeps the bar at its width when tokens exceed the window', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 200_000,
+      current_usage: { input_tokens: 250_000 },
+    }));
+    expect(result!.raw).toBe('Context ████████ 250k / 200k');
   });
 
-  it('renders 0% as valid green bar', async () => {
-    const ctx = makeCtx({
-      stdin: {
-        context_window: {
-          context_window_size: 200000,
-          used_percentage: 0,
-        },
-      },
-    });
-    const result = await contextUsage(ctx);
-    expect(result).not.toBeNull();
-    expect(result!.raw).toContain('0%');
+  it('falls back to used_percentage without current_usage', async () => {
+    const result = await contextUsage(ctxWith({ context_window_size: 200_000, used_percentage: 42 }));
+    expect(result!.raw).toBe('Context ███░░░░░ 42%');
   });
 
-  it('returns null when no context window data', async () => {
-    const ctx = makeCtx();
-    const result = await contextUsage(ctx);
-    expect(result).toBeNull();
+  it('falls back to used_percentage without the window size', async () => {
+    const result = await contextUsage(ctxWith({
+      current_usage: { input_tokens: 50_000 },
+      used_percentage: 42,
+    }));
+    expect(result!.raw).toContain(' 42%');
+  });
+
+  it('falls back to used_percentage when the window size is 0', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 0,
+      current_usage: { input_tokens: 50_000 },
+      used_percentage: 42,
+    }));
+    expect(result!.raw).toContain(' 42%');
+  });
+
+  it('renders 0% as a valid green bar', async () => {
+    const result = await contextUsage(ctxWith({ context_window_size: 200_000, used_percentage: 0 }));
+    expect(result!.raw).toBe('Context ░░░░░░░░ 0%');
+  });
+
+  it('ignores malformed cache counts', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 200_000,
+      current_usage: {
+        input_tokens: 40_000,
+        cache_read_input_tokens: Number.NaN,
+        cache_creation_input_tokens: -5,
+      },
+    }));
+    expect(result!.raw).toContain('40k / 200k');
+  });
+
+  it('shows 0 tokens before the first API call (current_usage null)', async () => {
+    const result = await contextUsage(ctxWith({
+      context_window_size: 1_000_000,
+      current_usage: null,
+      used_percentage: null,
+    }));
+    expect(result!.raw).toBe('Context ░░░░░░░░ 0 / 1M');
+  });
+
+  it('keeps the fallback bar at its width above 100%', async () => {
+    const result = await contextUsage(ctxWith({ used_percentage: 120 }));
+    expect(result!.raw).toBe('Context ████████ 120%');
+  });
+
+  it('returns null when no usable data exists', async () => {
+    expect(await contextUsage(makeCtx())).toBeNull();
+    expect(await contextUsage(ctxWith({ context_window_size: 200_000 }))).toBeNull();
   });
 });
 

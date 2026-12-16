@@ -12,8 +12,14 @@ export interface StdinData {
   cwd?: string;
   context_window?: {
     context_window_size?: number;
-    current_usage?: { input_tokens?: number; output_tokens?: number };
-    used_percentage?: number;
+    /** Null before the first API call of a session. */
+    current_usage?: {
+      input_tokens?: number;
+      output_tokens?: number;
+      cache_read_input_tokens?: number;
+      cache_creation_input_tokens?: number;
+    } | null;
+    used_percentage?: number | null;
   };
   cost?: { total_cost_usd?: number };
   session_id?: string;

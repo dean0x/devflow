@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **HUD context in tokens** ([#872](https://github.com/dean0x/devflow/issues/872)). The context part of the status line shows the tokens in the context against the window size, for example `Context ██░░░░░░ 210k / 1M`. The tokens are the input tokens plus the cache read and cache creation tokens. The bar and its color use the same share of the window. The percent from Claude Code did not use the full window as its base, so a 1M session showed a high percent at a low token count. Without token data or the window size, the HUD shows the percent as before. The model part shows the window size in the same form, for example `[1M]`.
+
 ### Fixed
 
 - **Changelog compare link after a version bump** ([#845](https://github.com/dean0x/devflow/issues/845)). The release version bump now moves the `[Unreleased]` compare link to start from the new tag. Before, the link still started from the previous tag. The link of the new version itself does not change.

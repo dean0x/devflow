@@ -372,7 +372,7 @@ The HUD stores `{ enabled, detail, forecast }` in `~/.devflow/hud.json`. Use `de
 
 The `weekForecast` component is off by default. The HUD adds it only when the HUD is on and `forecast` is `true`. The component uses `rate_limits.seven_day` from stdin. The `sessionDuration` component is not in the default list.
 
-The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. For Codex and other provider quotas, the HUD runs `tokenmeter hud` once on a cache miss. `devflow init` saves the tool path in `~/.devflow/tokenmeter.json`. The HUD omits each quota without a valid reading. The `limitQuota` component shows one row per provider after the capacity line, in Gemini, Kimi, Cursor order. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the switches and refresh rules.
+The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. The context part shows the tokens in the context against the window size, for example `210k / 1M`. The tokens are the sum of `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. Without `current_usage` or the window size, it shows `used_percentage`. For Codex and other provider quotas, the HUD runs `tokenmeter hud` once on a cache miss. `devflow init` saves the tool path in `~/.devflow/tokenmeter.json`. The HUD omits each quota without a valid reading. The `limitQuota` component shows one row per provider after the capacity line, in Gemini, Kimi, Cursor order. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the switches and refresh rules.
 
 Each Git command has a 1-second deadline. If the HUD reaches its 2-second deadline, it prints nothing.
 
