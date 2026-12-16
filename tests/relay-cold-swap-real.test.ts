@@ -11,7 +11,7 @@ import { startColdSwapRelay } from '../src/cli/commands/proxy.js';
 import { realColdSwapDeps, runColdSwapLocked, waitForIdleRelay, type ColdSwapDeps } from '../src/core/relay-cold-swap.js';
 import { buildProxyState } from '../src/core/proxy-state.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
-import { realCountRelayConnections } from '../src/core/relay-ownership.js';
+import { realCountRelayConnections, realRunLsof } from '../src/core/relay-ownership.js';
 import { RELAY_UPGRADE_FILE } from '../src/core/relay-upgrade.js';
 
 const supported = process.platform === 'darwin' || process.platform === 'linux';
@@ -143,7 +143,10 @@ describe.skipIf(!hasLsof)('cold swap against a scratch 0.14.0 relay with the rea
 
   it('counts the open stream as one inbound connection and a closed stream as none', async () => {
     await openStream();
-    expect(await realCountRelayConnections(process.pid, port)).toEqual({ ok: true, value: 1 });
+    const first = await realCountRelayConnections(process.pid, port);
+    // On a mismatch, show the raw lsof output: its format differs between platforms.
+    const raw = first.ok && first.value === 1 ? undefined : await realRunLsof(process.pid);
+    expect(first, `lsof output on ${process.platform}: ${JSON.stringify(raw)}`).toEqual({ ok: true, value: 1 });
     await closeStream();
     for (let attempt = 0; attempt < 50; attempt++) {
       const count = await realCountRelayConnections(process.pid, port);
