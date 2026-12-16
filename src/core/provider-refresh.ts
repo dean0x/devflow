@@ -20,7 +20,7 @@ import { logProxyDiagnostic } from './proxy-log.js';
 import { OVERRIDE_FILE, readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, pruneAbandonedRoutingCandidates,
   readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
-import { withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
+import { withProxyUpdateLock, type LockOptions, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
 import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
@@ -36,6 +36,8 @@ export interface ProviderRefreshOptions {
   readonly beforeRefresh?: (handle: ProxyUpdateLock) => Promise<unknown>;
   /** Validated install root for the frontmatter writer, not the routing runtime. */
   readonly claudeDir?: string;
+  /** How long the refresh waits for the update lock. The default does not wait. */
+  readonly lockWait?: LockOptions;
 }
 export interface ProviderRefreshEffects {
   readonly added: readonly OptInProviderId[];
@@ -75,7 +77,7 @@ type Check = (configPath: string) => ReturnType<typeof runDoctorJson>;
 /** @D-REFRESH-RUNNER Check state once without waiting for other writers. */
 export async function refreshProviderState(devflowDir: string, opts: ProviderRefreshOptions, deps: ProviderRefreshDeps = {}): Promise<ProviderRefreshOutcome> {
   if (!(await isProxyEnabled(devflowDir))) return 'disabled';
-  const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+  const locked = await withProxyUpdateLock(devflowDir, opts.lockWait ?? { wait: 'none' }, async handle => {
     await opts.beforeRefresh?.(handle);
     return refreshLocked(handle, opts, deps);
   });

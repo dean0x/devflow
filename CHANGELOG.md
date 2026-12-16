@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Plan documents start with an overview** ([#869](https://github.com/dean0x/devflow/issues/869)). The design artifact of `/plan` now opens with an Overview section, directly after the title. It gives the problem, what changes for the user, the approach and what is not in the plan, in plain words. A reader who did not write the plan can judge it before the acceptance criteria. Gate 2 shows the same overview first. `/plan` does not write a plan whose first section is not the overview. All other sections keep their names and order.
 
+### Fixed
+
+- **Old relay swap** ([#867](https://github.com/dean0x/devflow/issues/867)). Devflow swaps a relay below 0.15.0 by itself, in an idle moment. Session start starts the swap. `devflow init` starts it when a swap is due. Devflow stops the relay only after three counts of its open connections, 5 seconds apart, show none. If the relay stays busy for 10 minutes, Devflow tries again at a session start that is 1 hour later. If `lsof` fails, Devflow leaves the relay running and says why. The picker, the session-start notice and `devflow proxy --status` show the state.
+
 ---
 
 ## [3.27.1] - 2026-12-16

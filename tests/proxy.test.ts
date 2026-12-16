@@ -46,6 +46,7 @@ import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
 import * as identity from '../src/core/relay-identity.js';
+import * as updateLock from '../src/core/proxy-update-lock.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
@@ -53,6 +54,7 @@ import { DOCTOR_MARKER_NAME, PINNED_RELAY_VERSION } from '../src/core/doctor-jso
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { writeProviderState } from '../src/core/provider-state-file.js';
 import * as upgrade from '../src/core/relay-upgrade.js';
+import * as coldSwap from '../src/core/relay-cold-swap.js';
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
@@ -161,6 +163,110 @@ it('runs handover before a stale-only background refresh, never from a manual re
   }
 });
 
+describe('refresh with a cold swap', () => {
+  let home: string;
+  let dir: string;
+  const claim = { relay: { pid: 1, nonce: 'a'.repeat(32), version: '0.14.0' }, record: '{}\n', at: 1,
+    target: { port: 49123, binPath: '/bin', configPath: '/config', version: '0.15.1' } };
+  const exitCode = process.exitCode;
+  const resetOptions = () => {
+    for (const option of proxyCommand.options) proxyCommand.setOptionValue(option.attributeName(), undefined);
+  };
+  const spies = () => ({
+    wait: vi.spyOn(coldSwap, 'waitForIdleRelay').mockResolvedValue(claim),
+    swap: vi.spyOn(coldSwap, 'runColdSwapLocked').mockResolvedValue('done'),
+    release: vi.spyOn(coldSwap, 'releaseColdSwapClaim').mockResolvedValue(undefined),
+    handover: vi.spyOn(upgrade, 'runRelayUpgradeLocked').mockResolvedValue('none'),
+  });
+
+  beforeEach(async () => {
+    home = await fsAsync.realpath(await fsAsync.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
+    assertTempHome(home);
+    dir = path.join(home, '.devflow');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    await fsAsync.mkdir(dir, { mode: 0o700 });
+    await fsAsync.writeFile(path.join(dir, 'proxy.json'), '{"enabled":true,"port":49123}');
+    resetOptions();
+  });
+
+  afterEach(async () => {
+    resetOptions();
+    process.exitCode = exitCode;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await fsAsync.rm(home, { recursive: true, force: true });
+  });
+
+  it('waits first, then swaps in the slot of the handover, so the refresh sees the new relay', async () => {
+    const { wait, swap, release, handover } = spies();
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(wait).toHaveBeenCalledExactlyOnceWith(dir, expect.anything());
+    expect(swap).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ devflowDir: dir }), claim, expect.anything());
+    expect(handover).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('runs the handover when the wait gave no claim', async () => {
+    const { wait, swap, release, handover } = spies();
+    wait.mockResolvedValue(undefined);
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(handover).toHaveBeenCalledOnce();
+    expect(swap).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('never waits for a launch that did not ask for the swap', async () => {
+    const { wait, swap, handover } = spies();
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh'], { from: 'user' });
+    expect(wait).not.toHaveBeenCalled();
+    expect(swap).not.toHaveBeenCalled();
+    expect(handover).toHaveBeenCalledOnce();
+  });
+
+  it('gives the claim back when the refresh cannot take the update lock', async () => {
+    const { swap, release } = spies();
+    vi.spyOn(updateLock, 'proxySwapWaitOptions').mockReturnValue({ wait: 'extended', waitMs: 100, onBusy: () => undefined });
+    const outcome = await withProxyUpdateLock(dir, { wait: 'none' }, () =>
+      proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' }));
+    expect(outcome.ok).toBe(true);
+    expect(swap).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledExactlyOnceWith(dir, claim, expect.anything());
+  });
+
+  it('waits for the update lock after a claim, so a short refresh does not take its slot', async () => {
+    const { swap, release } = spies();
+    const wait = vi.spyOn(updateLock, 'proxySwapWaitOptions');
+    const holder = withProxyUpdateLock(dir, { wait: 'none' }, () => new Promise<void>(resolve => setTimeout(resolve, 300)));
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect((await holder).ok).toBe(true);
+    expect(wait).toHaveBeenCalled();
+    expect(swap).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for the update lock when the wait gave no claim', async () => {
+    const { wait: waitForIdle } = spies();
+    waitForIdle.mockResolvedValue(undefined);
+    const wait = vi.spyOn(updateLock, 'proxySwapWaitOptions');
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['without the background refresh', ['--refresh-state', '--swap-relay']],
+    ['without the refresh', ['--swap-relay']],
+    ['with a provider', ['--provider', 'kimi', '--swap-relay']],
+  ])('refuses the swap flag %s', async (_name, args) => {
+    const { wait } = spies();
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => {});
+    await proxyCommand.parseAsync(args, { from: 'user' });
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledOnce();
+    expect(wait).not.toHaveBeenCalled();
+  });
+});
+
 vi.mock('child_process', async importOriginal => {
   const real = await importOriginal<typeof import('child_process')>();
   return { ...real, spawn: vi.fn(real.spawn) };
@@ -245,6 +351,46 @@ describe('proxy status fallback rules', () => {
     expect(cpSpawn).not.toHaveBeenCalled();
     expect(await fsAsync.readdir(dir)).toEqual(files);
     expect(await Promise.all(files.map(file => fsAsync.readFile(path.join(dir, file))))).toEqual(before);
+  });
+
+  describe('the relay update line', () => {
+    const waits = 'The relay update waits for an idle moment.';
+    const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
+    const saveRecord = (state: string, reason?: string, running = '0.14.0') => fsAsync.writeFile(
+      path.join(home, '.devflow/proxy-relay-upgrade.json'),
+      JSON.stringify({ pair: { running, installed: PINNED_RELAY_VERSION }, state, at: Date.now() - 1_000, ...(reason === undefined ? {} : { reason }) }),
+      { mode: 0o600 });
+    const status = async () => {
+      payload = { ...payload, version: '0.14.0' };
+      await proxyCommand.parseAsync(['--status'], { from: 'user' });
+      expect(cpSpawn).not.toHaveBeenCalled();
+      return lines();
+    };
+
+    it.each(['waiting', 'busy'])('shows that the update waits while the record says %s', async state => {
+      await saveRecord(state);
+      const shown = await status();
+      expect(shown).toContain(waits);
+      expect(shown).not.toContain(restart);
+    });
+
+    it('shows the reason of a failed update and the manual restart line', async () => {
+      await saveRecord('failed', 'stop-failed');
+      const shown = await status();
+      expect(shown).toContain('The relay update failed: the old relay did not stop.');
+      expect(shown).toContain(restart);
+      expect(shown).not.toContain(waits);
+    });
+
+    it.each([
+      ['no record', async () => {}],
+      ['a failed record without a reason', () => saveRecord('failed')],
+      ['a waiting record for another running version', () => saveRecord('waiting', undefined, '0.13.0')],
+    ])('shows no update line for %s', async (_name, seed) => {
+      await seed();
+      const shown = await status();
+      expect(shown.filter(line => line.startsWith('The relay update'))).toEqual([]);
+    });
   });
 
   it('names a bad user rule and keeps its bytes', async () => {
