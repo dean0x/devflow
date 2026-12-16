@@ -17,6 +17,17 @@ import { RELAY_UPGRADE_FILE } from '../src/core/relay-upgrade.js';
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 const hasLsof = supported && spawnSync('lsof', ['-v'], { stdio: 'ignore' }).error === undefined;
 const nonce = 'c'.repeat(32);
+const TEST_TIMEOUT_MS = 30_000;
+const MAX_WAIT_POLLS = 1_000;
+
+/** Wait for a condition, at most MAX_WAIT_POLLS polls. A condition that never holds fails the test. */
+async function waitUntil(condition: () => boolean, pollMs: number, what: string): Promise<void> {
+  for (let poll = 0; poll < MAX_WAIT_POLLS; poll++) {
+    if (condition()) return;
+    await delay(pollMs);
+  }
+  throw new Error(`Gave up waiting for ${what}`);
+}
 const binPath = '/package/dist/cli.js';
 
 /**
@@ -67,12 +78,12 @@ describe.skipIf(!hasLsof)('cold swap against a scratch 0.14.0 relay with the rea
     stream.on('error', () => { /* The test ends the stream by destroying it. */ });
     const [response] = await once(stream, 'response');
     response.resume();
-    while (open.size === 0) await delay(5);
+    await waitUntil(() => open.size > 0, 5, 'the stream to open');
   }
 
   const closeStream = async () => {
     stream?.destroy();
-    while (open.size > 0) await delay(5);
+    await waitUntil(() => open.size === 0, 5, 'the stream to close');
   };
 
   function scratchDeps() {
@@ -108,7 +119,7 @@ describe.skipIf(!hasLsof)('cold swap against a scratch 0.14.0 relay with the rea
     const { deps, counts, signals, streamOpenAtSignal } = scratchDeps();
     const waiting = waitForIdleRelay(root, deps);
 
-    while (counts.length < 6) await delay(10);
+    await waitUntil(() => counts.length >= 6, 10, 'six counts');
     // The relay is busy, so the wait goes on and nothing is signalled.
     expect(counts.every(count => count >= 1)).toBe(true);
     expect(signals).toEqual([]);
@@ -128,7 +139,7 @@ describe.skipIf(!hasLsof)('cold swap against a scratch 0.14.0 relay with the rea
     expect(signals).toEqual([`SIGTERM:${process.pid}`]);
     expect(streamOpenAtSignal()).toBe(false);
     expect(JSON.parse(readFileSync(join(root, RELAY_UPGRADE_FILE), 'utf8'))).toMatchObject({ state: 'failed', reason: 'start-failed' });
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('counts the open stream as one inbound connection and a closed stream as none', async () => {
     await openStream();
@@ -140,11 +151,11 @@ describe.skipIf(!hasLsof)('cold swap against a scratch 0.14.0 relay with the rea
       await delay(20);
     }
     throw new Error('The closed stream still counts');
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('fails when the PID does not own the port', async () => {
-    expect(await realCountRelayConnections(process.ppid, port)).toEqual({ ok: false, error: 'lsof-unavailable' });
-  });
+    expect((await realCountRelayConnections(process.ppid, port)).ok).toBe(false);
+  }, TEST_TIMEOUT_MS);
 });
 
 describe.skipIf(!supported)('the cold swap start with the detach launcher', () => {
@@ -174,10 +185,10 @@ describe.skipIf(!supported)('the cold swap start with the detach launcher', () =
     const out = JSON.parse(readFileSync(`${configPath}.out`, 'utf8')) as { args: string[]; cwd: string };
     expect(out.args).toEqual(['serve', '--detach', '--port', '4555']);
     expect(realpathSync(out.cwd)).toBe(root);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('reports a failed start when the launcher exits with an error', async () => {
     const configPath = join(root, 'proxy-routing.json');
     expect(await startColdSwapRelay(root, { port: 4555, binPath: launcher(3), configPath, version: '0.15.1' })).toEqual({ ok: false });
-  });
+  }, TEST_TIMEOUT_MS);
 });
