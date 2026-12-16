@@ -70,7 +70,7 @@ describe('render', () => {
     expect(raw).toContain('project');
     expect(raw).toContain('feat/test');
     expect(raw).toContain('Opus 4 [200k]');
-    expect(raw).toContain('20%');
+    expect(raw).toContain('Context ██░░░░░░ 40k / 200k');
   });
 
   it('includes provider problems on the capacity line at narrow terminal widths', async () => {

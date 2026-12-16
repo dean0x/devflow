@@ -84,9 +84,9 @@ This is the **orchestrated flow** — you stay in the loop between every step. W
 
 ```
 ~/devflow · main · +2 -1 · v2.0.0+3
-Context ████░░░░ 42% · 5h ████░░░░ 45% (2h 15m) · 7d ██████░░ 70% (3d 12h)
+Context ██░░░░░░ 210k / 1M · 5h ████░░░░ 45% (2h 15m) · 7d ██████░░ 70% (3d 12h)
 Gemini 5h ███░░░░░ 40% (1h 2m) · 7d █░░░░░░░ 12% (3d 4h)
-Opus 4.6 (1M) · 3 MCPs 2 rules · $1.42 · $18.50/wk · $62.30/mo
+Opus 4.6 [1M] · 3 MCPs 2 rules · $1.42 · $18.50/wk · $62.30/mo
 ```
 
 **Claude week forecast, opt-in.** The forecast is off by default. Run `devflow hud --forecast` to show the estimated quota use at reset next to `7d`. Run `devflow hud --no-forecast` to turn it off. Run `devflow hud --status` to see your choice. Devflow saves your choice in the `forecast` field of `~/.devflow/hud.json`. `devflow init` keeps that choice. When the HUD and the forecast are on, the HUD adds the `weekForecast` component.

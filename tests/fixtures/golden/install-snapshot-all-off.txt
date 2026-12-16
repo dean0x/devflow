@@ -392,6 +392,7 @@ d .devflow/scripts/hud/components/
 - .devflow/scripts/hud/index.js
 - .devflow/scripts/hud/render.js
 - .devflow/scripts/hud/stdin.js
+- .devflow/scripts/hud/token-format.js
 - .devflow/scripts/hud/tokenmeter.js
 - .devflow/scripts/hud/transcript.js
 d .devflow/scripts/lib/
