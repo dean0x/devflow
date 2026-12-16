@@ -16,8 +16,9 @@
  *   - `check` fails closed with exit 4 when git does not answer, or its listing overflows;
  *   - `hash` prints the sha256 of a regular file (one of exactly the size bound included) and
  *     refuses a link, a folder, a FIFO and a huge file, and a link put in place after its lstat;
- *   - `forecast` accepts a design file whose Implementation Plan section ends with its one
- *     Size forecast total line, with per-PR lines before it, and refuses a missing, misplaced or misshapen total line;
+ *   - `forecast` accepts a design file whose first section is its Overview and whose Implementation Plan section ends with its one
+ *     Size forecast total line, with per-PR lines before it; it refuses a missing or misplaced Overview and a missing,
+ *     misplaced or misshapen total line, and names both defects on one line when both occur;
  *   - every failure is closed: nothing on stdout, one reason line on stderr, a non-zero exit;
  *   - the boundary: main() never throws, runs git by argv with no shell and no time limit,
  *     and the boundary prints only a line that passes the grammar.
@@ -777,9 +778,11 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
   describe('forecast', () => {
     const LINE = 'Size forecast: files 3-5, added 120-200, removed 0-30, commits 2-3';
 
-    /** A design artifact whose Implementation Plan section ends with `tail`. */
+    const OVERVIEW = '## Overview\n\n### Problem\n\nIt fails today.\n\n';
+
+    /** A design artifact that opens with its Overview and whose Implementation Plan section ends with `tail`. */
     const artifact = (tail: string, eol = '\n'): string => [
-      '---', 'status: APPROVED', '---', '', '## Acceptance Criteria', '', 'AC-1: it works', '',
+      '---', 'status: APPROVED', '---', '', '# Feature', '', '## Overview', '', '### Problem', '', 'It fails today.', '', '## Acceptance Criteria', '', 'AC-1: it works', '',
       '## Implementation Plan', '', '1. Step one — Files: `a.ts`', '', tail, '',
       '## Patterns to Follow', '', '- `a.ts:1`', '', '## Test Plan', '', '- [ ] TP-1 (AC-1): check it', '',
     ].join(eol);
@@ -794,8 +797,10 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['LF line ends', artifact(LINE)],
       ['CRLF line ends', artifact(LINE, '\r\n')],
       ['zero ranges', artifact('Size forecast: files 0-0, added 0-0, removed 0-0, commits 0-0')],
-      ['the section last in the file', `## Implementation Plan\n\n1. Step\n\n${LINE}\n`],
-      ['a numbered heading', artifact(LINE).replace('## Implementation Plan', '## 3. Implementation Plan')],
+      ['the section last in the file', `${OVERVIEW}## Implementation Plan\n\n1. Step\n\n${LINE}\n`],
+      ['a numbered heading', artifact(LINE).replace('## Implementation Plan', '## 4. Implementation Plan')],
+      ['a numbered Overview heading', artifact(LINE).replace('## Overview', '## 1. Overview')],
+      ['a fenced heading before the Overview', `\`\`\`\n## Notes\n\`\`\`\n\n${artifact(LINE)}`],
       ['a fenced example that holds a heading and a forecast line', artifact(`\`\`\`markdown\n## Notes\n${LINE}\n\`\`\`\n\n${LINE}`)],
       ['per-PR lines before the total line', artifact(`PR 1: Size forecast: files 1-2, added 10-20, removed 0-5, commits 1-2\n\nSize forecast: files 1-2, added 10-20, removed 0-5, commits 1-2\nSize forecast: files 2-3, added 110-180, removed 0-25, commits 1-1\n\n${LINE}`)],
       ['a forecast line in another section too', `${artifact(LINE)}## Notes\n\n${LINE}\n`],
@@ -811,7 +816,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['no Size forecast line', artifact('2. Step two'), 'the Implementation Plan section does not end with a Size forecast line'],
       ['the line before the last step', artifact(`${LINE}\n\n2. Step two`), 'the Implementation Plan section does not end with a Size forecast line'],
       ['the line in another section', `${artifact('2. Step two')}## Notes\n\n${LINE}\n`, 'the Implementation Plan section does not end with a Size forecast line'],
-      ['no Implementation Plan heading', `## Plan\n\n${LINE}\n`, 'the file has 0 "## Implementation Plan" headings, expected 1'],
+      ['no Implementation Plan heading', `${OVERVIEW}## Plan\n\n${LINE}\n`, 'the file has 0 "## Implementation Plan" headings, expected 1'],
       ['two Implementation Plan headings', `${artifact(LINE)}## Implementation Plan\n\nmore\n`, 'the file has 2 "## Implementation Plan" headings, expected 1'],
       ['a bullet', artifact(`- ${LINE}`), 'the Implementation Plan section does not end with a Size forecast line'],
       ['backticks', artifact(`\`${LINE}\``), 'the Implementation Plan section does not end with a Size forecast line'],
@@ -823,6 +828,12 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['the line only inside a code fence', artifact(`~~~\n${LINE}\n~~~`), 'the Implementation Plan section does not end with a Size forecast line'],
       ['a code fence after the line', artifact(`${LINE}\n\n\`\`\`\nexample\n\`\`\``), 'the Implementation Plan section does not end with a Size forecast line'],
       ['a low above its high', artifact('Size forecast: files 3-5, added 200-120, removed 0-30, commits 2-3'), 'a Size forecast range has its low above its high'],
+      ['no Overview section', artifact(LINE).replace(/## Overview\n\n### Problem\n\nIt fails today\.\n\n/, ''), 'the first section is not "## Overview"'],
+      ['the Overview after another section', `## Summary\n\nx\n\n${artifact(LINE)}`, 'the first section is not "## Overview"'],
+      ['the Overview only inside a code fence', artifact(LINE).replace('## Overview', '```\n## Overview\n```'), 'the first section is not "## Overview"'],
+      ['another first heading that starts with Overview', artifact(LINE).replace('## Overview', '## Overview of the plan'), 'the first section is not "## Overview"'],
+      ['no section at all', `${LINE}\n`, 'the first section is not "## Overview"; the file has 0 "## Implementation Plan" headings, expected 1'],
+      ['no Overview and no Size forecast line', artifact('2. Step two').replace('## Overview', '## Summary'), 'the first section is not "## Overview"; the Implementation Plan section does not end with a Size forecast line'],
     ])('refuses an artifact with %s', (_label, text, reason) => {
       const r = run(['forecast', writeArtifact(text)], outside);
       expectClosed(r, 2);

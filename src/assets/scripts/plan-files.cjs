@@ -3,9 +3,9 @@
 //
 // The checks a command makes before it writes under <root>/.devflow/docs: claim a run folder
 // (/plan, /code-review, /bug-analysis, /research) or the design folder (/plan), check one
-// report or design path before it is written, check the Size forecast line of design file text
-// (/plan), hash a plan file (/implement checks that it did not change), and list reviews
-// for the current branch. The name comes from its first user, /plan. Installed as a top-level
+// report or design path before it is written, check the Overview and the Size forecast line of
+// design file text (/plan), hash a plan file (/implement checks that it did not change), and
+// list reviews for the current branch. The name comes from its first user, /plan. Installed as a top-level
 // sibling of resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file,
 // lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim and check use gitToplevel
 // from resolve-settings.cjs, which also supplies defaultExec. The bounded plan file
@@ -35,8 +35,9 @@
 //   check  OK=<path>                 <path> may be written: a new <word>-<n>.md file in a
 //                                    stamp folder under the root's own plan folder, or a new
 //                                    design file in the root's own design folder
-//   forecast  OK=<file>              the Implementation Plan section of the design file
-//                                    ends with the Size forecast total line
+//   forecast  OK=<file>              the design file opens with its Overview section, and
+//                                    its Implementation Plan section ends with the Size
+//                                    forecast total line
 //   hash   SHA256=<hex>              the sha256 of a regular file
 //   list   COUNT=<n> STAMPS=<m> DIR=<absolute path|none>
 //                                    counts for the current branch; the path is last
@@ -80,10 +81,12 @@
 // (readBoundedRegularFile of lib/project-config.cjs), so the file hashed is the file checked.
 //
 // `forecast` reads the file as `hash` does. Lines inside code fences are never a heading. It
-// refuses the file unless: it has exactly one `## Implementation Plan` heading (`## 3.
-// Implementation Plan` also counts); and the last non-blank line before the next `## ` heading
+// refuses the file unless: its first `## ` heading is `## Overview` (`## 1. Overview` also
+// counts); it has exactly one `## Implementation Plan` heading (`## 4. Implementation Plan`
+// also counts); and the last non-blank line before the next `## ` heading
 // (or the end of the file) is the total line `Size forecast: files a-b, added a-b, removed a-b,
 // commits a-b`, with whole numbers, a <= b. Per-PR lines in the same shape may come before it.
+// When the Overview rule and a Size forecast rule both fail, the one reason line names both.
 //
 // Fail closed: on any failure stdout stays empty, stderr holds one reason line and the exit
 // code is not 0.
@@ -171,6 +174,9 @@ const DESIGN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.[0-9]{4}-[0-9]{2}-[0-
 
 /** The grammar of a successful answer: one line, an absolute path or a digest, no control character. */
 const OUTPUT_RE = /^(?:(?:RUN_DIR|DIR|OK)=\/[^\x00-\x1f\x7f]*|SHA256=[0-9a-f]{64}|COUNT=(0|[1-9][0-9]{0,3}) STAMPS=(0|[1-9][0-9]{0,3}) DIR=(none|\/[^\x00-\x1f\x7f]*))$/;
+
+/** The heading of the first design file section, with or without its list number. */
+const OVERVIEW_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Overview[ \t]*$/;
 
 /** The heading of the design file section that ends with the Size forecast line, with or without its list number. */
 const IMPLEMENTATION_PLAN_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Implementation Plan[ \t]*$/;
@@ -679,7 +685,8 @@ function hash(file) {
 }
 
 /**
- * The first way a design file's text falls short of the Size forecast rule, or null.
+ * How a design file's text falls short of the Overview and the Size forecast rules, or null.
+ * Both defects go on one line, so one correction can fix both.
  *
  * @param {string} text
  * @returns {string | null}
@@ -692,6 +699,20 @@ function forecastDefect(text) {
     if (fence) fenced = !fenced;
     return fence || fenced ? FENCED_LINE : l;
   });
+  const first = lines.find(l => l.startsWith('## '));
+  const overview = first !== undefined && OVERVIEW_HEADING_RE.test(first) ? null : 'the first section is not "## Overview"';
+  const sizeForecast = sizeForecastDefect(lines);
+  const defects = [overview, sizeForecast].filter(d => d !== null);
+  return defects.length > 0 ? defects.join('; ') : null;
+}
+
+/**
+ * The first way the Implementation Plan section falls short of the Size forecast rule, or null.
+ *
+ * @param {string[]} lines the file lines, each fenced line already replaced by FENCED_LINE
+ * @returns {string | null}
+ */
+function sizeForecastDefect(lines) {
   const headings = lines.flatMap((l, i) => (IMPLEMENTATION_PLAN_HEADING_RE.test(l) ? [i] : []));
   if (headings.length !== 1) return 'the file has ' + headings.length + ' "## Implementation Plan" headings, expected 1';
   const start = headings[0] + 1;
