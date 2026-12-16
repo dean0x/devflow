@@ -13,7 +13,7 @@ import {
 } from '../src/core/relay-cold-swap.js';
 import { parseRelayConnections, realCountRelayConnections } from '../src/core/relay-ownership.js';
 import {
-  describeRelayUpgrade, RELAY_COLD_RETRY_MS, RELAY_COLD_WAIT_MAX_MS, RELAY_UPGRADE_FILE, relayUpgradeRecordText,
+  describeRelayUpgrade, RELAY_COLD_RETRY_MS, RELAY_COLD_WAIT_MAX_MS, RELAY_COLD_WAITING_AGE_MS, RELAY_UPGRADE_FILE, relayUpgradeRecordText,
   type RelayUpgradeState,
 } from '../src/core/relay-upgrade.js';
 
@@ -54,7 +54,7 @@ describe('cold swap of an old relay', () => {
       resolveBin: vi.fn<ColdSwapDeps['resolveBin']>().mockResolvedValue(runtime(next.version)),
       identify: vi.fn<ColdSwapDeps['identify']>(async () => probe(swapped ? next : old)),
       proveOwner: vi.fn<ColdSwapDeps['proveOwner']>().mockResolvedValue({ ok: true, value: { kind: 'bound', ...old } }),
-      listeningPid: vi.fn<ColdSwapDeps['listeningPid']>(async () => termSent && knobs.listenerGoneAfterTerm ? null : swapped ? next.pid : old.pid),
+      listeningPid: vi.fn<ColdSwapDeps['listeningPid']>(async () => swapped ? next.pid : termSent && knobs.listenerGoneAfterTerm ? null : old.pid),
       doctorFree: vi.fn(() => true),
       readFile: readOwnFileSync,
       readConfig: vi.fn(readRoutingBase),
@@ -103,7 +103,7 @@ describe('cold swap of an old relay', () => {
   }
 
   const notice = (wall: number, version = next.version, relay = old) =>
-    describeRelayUpgrade(root, probe(relay), binPath, { binPath, version }, wall);
+    describeRelayUpgrade(root, probe(relay), { binPath, configPath: join(root, 'proxy-routing.json') }, { binPath, version }, wall);
 
   it('stops an idle relay after a reservation, starts the installed one and saves its PID', async () => {
     const { deps, swap, record, events, pidPath, configPath, lockStates } = fixture();
@@ -228,11 +228,89 @@ describe('cold swap of an old relay', () => {
       });
     });
 
+    it('records owner-changed when the relay lives but shows no LISTEN entry for its port', async () => {
+      const { deps, swap, record, events } = fixture();
+      deps.countConnections.mockResolvedValue({ ok: false, error: 'no-listener' });
+      expect(await swap()).toBeUndefined();
+      expect(record()).toMatchObject({ state: 'failed', reason: 'owner-changed', pair });
+      expect(events).toEqual([]);
+    });
+
+    it('gives the claim back and records nothing when the relay stops during the wait', async () => {
+      const { deps, swap, record, events, wall } = fixture();
+      deps.countConnections.mockResolvedValueOnce(idle).mockImplementation(async () => {
+        deps.isAlive.mockReturnValue(false);
+        return { ok: false, error: 'lsof-unavailable' };
+      });
+      expect(await swap()).toBeUndefined();
+      expect(record()).toBeUndefined();
+      expect(events).toEqual([]);
+      expect(deps.log).toHaveBeenCalledWith(root, '[relay upgrade] The relay changed during the wait.');
+      expect(notice(wall()).decision).toBe('cold');
+    });
+
+    it('gives the claim back and records nothing when another process takes the port during the wait', async () => {
+      const { deps, swap, record, events } = fixture();
+      deps.countConnections.mockResolvedValueOnce(idle).mockImplementation(async () => {
+        deps.listeningPid.mockResolvedValue(999);
+        return { ok: false, error: 'no-listener' };
+      });
+      expect(await swap()).toBeUndefined();
+      expect(record()).toBeUndefined();
+      expect(events).toEqual([]);
+    });
+
+    it('does not let a relay that stopped block the pair for the next relay', async () => {
+      const { deps, swap, record } = fixture();
+      deps.isAlive.mockReturnValue(false);
+      deps.countConnections.mockResolvedValue({ ok: false, error: 'lsof-unavailable' });
+      expect(await swap()).toBeUndefined();
+      expect(record()).toBeUndefined();
+      deps.countConnections.mockResolvedValue(idle);
+      expect(await swap()).toBe('done');
+    });
+
     it('does not stop at the last poll before the stop either', async () => {
       const { deps, swap, record, events } = fixture();
       deps.countConnections.mockResolvedValueOnce(idle).mockResolvedValueOnce(idle).mockResolvedValueOnce(idle)
         .mockResolvedValue({ ok: false, error: 'lsof-unavailable' });
       expect(await swap()).toBe('failed');
+      expect(record()).toMatchObject({ state: 'failed', reason: 'lsof-unavailable' });
+      expect(events).toEqual([]);
+    });
+  });
+
+  describe('when the relay changes before the stop', () => {
+    it('gives the claim back and stops nothing when the relay dies after the wait', async () => {
+      const { deps, phaseA, phaseB, record, events } = fixture();
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      deps.countConnections.mockImplementation(async () => {
+        deps.isAlive.mockReturnValue(false);
+        return { ok: false, error: 'lsof-unavailable' };
+      });
+      expect(await phaseB(claim)).toBe('skipped');
+      expect(record()).toBeUndefined();
+      expect(events).toEqual([]);
+    });
+
+    it('gives the claim back and stops nothing when another process holds the port at the last count', async () => {
+      const { deps, phaseA, phaseB, record, events } = fixture();
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      deps.listeningPid.mockResolvedValueOnce(old.pid).mockResolvedValue(999);
+      deps.countConnections.mockResolvedValue({ ok: false, error: 'no-listener' });
+      expect(await phaseB(claim)).toBe('skipped');
+      expect(record()).toBeUndefined();
+      expect(events).toEqual([]);
+    });
+
+    it('records lsof-unavailable at the last count while the relay still holds the port', async () => {
+      const { deps, phaseA, phaseB, record, events } = fixture();
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      deps.countConnections.mockResolvedValue({ ok: false, error: 'lsof-unavailable' });
+      expect(await phaseB(claim)).toBe('failed');
       expect(record()).toMatchObject({ state: 'failed', reason: 'lsof-unavailable' });
       expect(events).toEqual([]);
     });
@@ -355,13 +433,87 @@ describe('cold swap of an old relay', () => {
       expect(record()).toMatchObject({ state: 'done' });
     });
 
-    it('sends no SIGKILL when the PID no longer owns the port', async () => {
-      const { knobs, swap, events, record } = fixture();
+    it('sends no SIGKILL when another process holds the port after SIGTERM', async () => {
+      const { deps, knobs, swap, events, record } = fixture();
       knobs.termExits = false;
-      knobs.listenerGoneAfterTerm = true;
+      deps.listeningPid.mockImplementation(async () => events.length > 0 ? 999 : old.pid);
       expect(await swap()).toBe('failed');
       expect(events).toEqual([`SIGTERM:${old.pid}:reserved`]);
       expect(record()).toMatchObject({ state: 'failed', reason: 'stop-failed' });
+    });
+
+    it('goes on to the start, with no more signal, when the relay closed its port but did not exit', async () => {
+      const { knobs, swap, events, record } = fixture();
+      knobs.termExits = false;
+      knobs.listenerGoneAfterTerm = true;
+      expect(await swap()).toBe('done');
+      expect(events).toEqual([`SIGTERM:${old.pid}:reserved`, 'start']);
+      expect(record()).toMatchObject({ state: 'done' });
+    });
+
+    it('goes on to the start when the port is free after SIGKILL although the process still counts as alive', async () => {
+      const { deps, knobs, swap, events, record } = fixture();
+      knobs.termExits = false;
+      knobs.killExits = false;
+      deps.isAlive.mockReturnValue(true);
+      let started = false;
+      deps.startRelay.mockImplementation(async () => { started = true; events.push('start'); return { ok: true, pid: next.pid }; });
+      deps.identify.mockImplementation(async () => probe(started ? next : old));
+      deps.listeningPid.mockImplementation(async () => started ? next.pid : events.some(event => event.startsWith('SIGKILL')) ? null : old.pid);
+      expect(await swap()).toBe('done');
+      expect(events).toEqual([`SIGTERM:${old.pid}:reserved`, `SIGKILL:${old.pid}:reserved`, 'start']);
+      expect(record()).toMatchObject({ state: 'done' });
+    });
+
+    it('sends no SIGKILL when the relay answers with another nonce after SIGTERM', async () => {
+      const { deps, knobs, swap, events, record } = fixture();
+      knobs.termExits = false;
+      deps.identify.mockImplementation(async () => probe(events.length > 0 ? { ...old, nonce: next.nonce } : old));
+      expect(await swap()).toBe('failed');
+      expect(events).toEqual([`SIGTERM:${old.pid}:reserved`]);
+      expect(record()).toMatchObject({ state: 'failed', reason: 'stop-failed' });
+    });
+
+    it('sends no SIGKILL when the relay answers with another PID after SIGTERM', async () => {
+      const { deps, knobs, swap, events } = fixture();
+      knobs.termExits = false;
+      deps.identify.mockImplementation(async () => probe(events.length > 0 ? { ...old, pid: 999 } : old));
+      expect(await swap()).toBe('failed');
+      expect(events).toEqual([`SIGTERM:${old.pid}:reserved`]);
+    });
+
+    it('sends no signal when the lock is lost before SIGTERM', async () => {
+      const { deps, phaseA, phaseB, record, events } = fixture();
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      // The lock counts as lost from the moment the record says reserved.
+      deps.takeSpawnLock.mockImplementation((outer, work) => withProxySpawnLock(outer, stillHeld =>
+        work(() => record()?.state !== 'reserved' && stillHeld())));
+      expect(await phaseB(claim)).toBe('failed');
+      expect(events).toEqual([]);
+      expect(deps.startRelay).not.toHaveBeenCalled();
+    });
+
+    it('sends no SIGKILL when the lock is lost after SIGTERM', async () => {
+      const { deps, knobs, phaseA, phaseB, events } = fixture();
+      knobs.termExits = false;
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      deps.takeSpawnLock.mockImplementation((outer, work) => withProxySpawnLock(outer, stillHeld =>
+        work(() => events.length === 0 && stillHeld())));
+      expect(await phaseB(claim)).toBe('failed');
+      expect(events).toEqual([`SIGTERM:${old.pid}:reserved`]);
+    });
+
+    it('sends no signal when the claim is older than the longest wait plus its margin', async () => {
+      const { deps, phaseA, phaseB, advance, events, record } = fixture();
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      advance(RELAY_COLD_WAITING_AGE_MS + 1);
+      expect(await phaseB(claim)).toBe('skipped');
+      expect(events).toEqual([]);
+      expect(deps.startRelay).not.toHaveBeenCalled();
+      expect(record()).toMatchObject({ state: 'waiting' });
     });
 
     it('waits for the exit a bounded time', async () => {
@@ -392,6 +544,32 @@ describe('cold swap of an old relay', () => {
       expect(await swap()).toBe('failed');
       expect(deps.startRelay).toHaveBeenCalledTimes(2);
       expect(record()).toMatchObject({ state: 'failed', reason: 'start-failed' });
+    });
+
+    it('records a relay that comes up after both starts reported failure', async () => {
+      const { deps, swap, record, events, pidPath, configPath } = fixture();
+      let late = false;
+      deps.startRelay.mockImplementation(async () => {
+        events.push('start');
+        if (events.filter(event => event === 'start').length === 2) late = true;
+        return { ok: false };
+      });
+      deps.identify.mockImplementation(async () => probe(late ? next : old));
+      deps.listeningPid.mockImplementation(async () => late ? next.pid : old.pid);
+      expect(await swap()).toBe('done');
+      expect(record()).toMatchObject({ state: 'done' });
+      expect(readFileSync(pidPath, 'utf8')).toBe(`${next.pid}\n${JSON.stringify(configPath)}\n`);
+    });
+
+    it('does not record a late relay that carries the old nonce', async () => {
+      const { deps, swap, record, pidPath } = fixture();
+      let late = false;
+      deps.startRelay.mockImplementation(async () => { late = true; return { ok: false }; });
+      deps.identify.mockImplementation(async () => probe(late ? { ...next, nonce: old.nonce } : old));
+      deps.listeningPid.mockImplementation(async () => late ? next.pid : old.pid);
+      expect(await swap()).toBe('failed');
+      expect(record()).toMatchObject({ state: 'failed', reason: 'start-failed' });
+      expect(readFileSync(pidPath, 'utf8')).toBe(`${old.pid}\n`);
     });
 
     it('accepts the second start and renews the reservation before it', async () => {
@@ -456,6 +634,11 @@ describe('the lsof connection count', () => {
   it.each([
     ['no LISTEN entry for the port', field(['127.0.0.1:52000->203.0.113.7:443', 'ESTABLISHED'])],
     ['a LISTEN entry on another port', field(['127.0.0.1:9999', 'LISTEN'])],
+  ])('reports no listener for the PID with %s', (_name, text) => {
+    expect(parseRelayConnections(text, 77, 4141)).toEqual({ ok: false, error: 'no-listener' });
+  });
+
+  it.each([
     ['empty output', ''],
     ['output for another PID', field(listen).replace('p77', 'p78')],
   ])('fails with %s', (_name, text) => {
@@ -474,6 +657,11 @@ describe('the lsof connection count', () => {
       ['a signal exit', { code: null, stdout: output, overflow: false }],
     ])('fails after %s', async (_name, run) => {
       expect(await realCountRelayConnections(77, 4141, async () => run)).toEqual({ ok: false, error: 'lsof-unavailable' });
+    });
+
+    it('counts a missed lsof deadline as busy, not as a failure', async () => {
+      expect(await realCountRelayConnections(77, 4141, async () => ({ code: null, stdout: '', overflow: false, timedOut: true })))
+        .toEqual({ ok: true, value: Number.POSITIVE_INFINITY });
     });
 
     it('counts output over the byte cap as busy', async () => {

@@ -46,6 +46,7 @@ import * as discovery from '../src/core/model-discovery.js';
 import type { RoutingProviderId } from '../src/core/routing-providers.js';
 import { isOurRelayBody, realHttpGet, verifyRelayIdentity } from '../src/core/relay-identity.js';
 import * as identity from '../src/core/relay-identity.js';
+import * as updateLock from '../src/core/proxy-update-lock.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
 import { proxyCommand } from '../src/cli/commands/proxy.js';
@@ -225,11 +226,31 @@ describe('refresh with a cold swap', () => {
 
   it('gives the claim back when the refresh cannot take the update lock', async () => {
     const { swap, release } = spies();
+    vi.spyOn(updateLock, 'proxySwapWaitOptions').mockReturnValue({ wait: 'extended', waitMs: 100, onBusy: () => undefined });
     const outcome = await withProxyUpdateLock(dir, { wait: 'none' }, () =>
       proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' }));
     expect(outcome.ok).toBe(true);
     expect(swap).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledExactlyOnceWith(dir, claim, expect.anything());
+  });
+
+  it('waits for the update lock after a claim, so a short refresh does not take its slot', async () => {
+    const { swap, release } = spies();
+    const wait = vi.spyOn(updateLock, 'proxySwapWaitOptions');
+    const holder = withProxyUpdateLock(dir, { wait: 'none' }, () => new Promise<void>(resolve => setTimeout(resolve, 300)));
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect((await holder).ok).toBe(true);
+    expect(wait).toHaveBeenCalled();
+    expect(swap).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for the update lock when the wait gave no claim', async () => {
+    const { wait: waitForIdle } = spies();
+    waitForIdle.mockResolvedValue(undefined);
+    const wait = vi.spyOn(updateLock, 'proxySwapWaitOptions');
+    await proxyCommand.parseAsync(['--refresh-state', '--background-refresh', '--swap-relay'], { from: 'user' });
+    expect(wait).not.toHaveBeenCalled();
   });
 
   it.each([

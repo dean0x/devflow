@@ -103,8 +103,12 @@ export async function proveOwnedRelay(
 
 const CONNECTION_OUTPUT_CAP_BYTES = 256 * 1024;
 const CONNECTION_COUNT_DEADLINE_MS = 5_000;
-export type ConnectionCount = Result<number, 'lsof-unavailable'>;
-export type LsofRun = { readonly code: number | null; readonly stdout: string; readonly overflow: boolean };
+/** lsof-unavailable: no usable lsof output. no-listener: lsof ran for the PID and shows no LISTEN entry for the port. */
+export type ConnectionCount = Result<number, 'lsof-unavailable' | 'no-listener'>;
+/** timedOut: lsof missed its deadline. That is no evidence of a fault, only of a slow machine. */
+export type LsofRun = { readonly code: number | null; readonly stdout: string; readonly overflow: boolean; readonly timedOut?: boolean };
+/** A poll that cannot prove the relay idle counts as busy. */
+const BUSY: ConnectionCount = { ok: true, value: Number.POSITIVE_INFINITY };
 
 function localPort(name: string): number | null {
   const match = /:([0-9]{1,5})$/.exec(name.split('->', 1)[0] ?? '');
@@ -114,11 +118,13 @@ function localPort(name: string): number | null {
 /**
  * @D-RELAY-COLD-SWAP Count the ESTABLISHED inbound connections in lsof field output (-FnT).
  * An inbound connection has the relay port as its local side. The output must also hold the LISTEN entry
- * for that port: it proves that lsof works and that the PID owns the port. Anything else is a failure.
+ * for that port: it proves that lsof works and that the PID owns the port. Output for the right PID without that
+ * entry is no-listener. Any other output is a failure.
  */
 export function parseRelayConnections(stdout: string, pid: number, port: number): ConnectionCount {
   const failed: ConnectionCount = { ok: false, error: 'lsof-unavailable' };
   let listening = false;
+  let sawPid = false;
   let established = 0;
   let name: string | undefined;
   let state: string | undefined;
@@ -133,6 +139,7 @@ export function parseRelayConnections(stdout: string, pid: number, port: number)
   for (const line of stdout.split('\n')) {
     if (line.startsWith('p')) {
       if (line !== `p${pid}`) return failed;
+      sawPid = true;
     } else if (line.startsWith('f')) {
       flush();
     } else if (line.startsWith('n')) {
@@ -142,10 +149,11 @@ export function parseRelayConnections(stdout: string, pid: number, port: number)
     }
   }
   flush();
-  return listening ? { ok: true, value: established } : failed;
+  if (listening) return { ok: true, value: established };
+  return sawPid ? { ok: false, error: 'no-listener' } : failed;
 }
 
-/** Run lsof with a fixed argument list. Return undefined for a spawn error or a missed deadline. */
+/** Run lsof with a fixed argument list. Return undefined for a spawn error. A missed deadline gives timedOut. */
 export function realRunLsof(pid: number, deadlineMs = CONNECTION_COUNT_DEADLINE_MS): Promise<LsofRun | undefined> {
   return new Promise(resolve => {
     // SEC: fixed argument list. The PID is a validated integer.
@@ -162,7 +170,7 @@ export function realRunLsof(pid: number, deadlineMs = CONNECTION_COUNT_DEADLINE_
     const timer = setTimeout(() => {
       try { proc.kill('SIGKILL'); } catch { /* The probe already ended. */ }
       proc.stdout.destroy();
-      settle(undefined);
+      settle({ code: null, stdout: '', overflow: false, timedOut: true });
     }, deadlineMs);
     proc.stdout.on('data', (chunk: Buffer) => {
       if (overflow) return;
@@ -182,8 +190,9 @@ export function realRunLsof(pid: number, deadlineMs = CONNECTION_COUNT_DEADLINE_
 
 /**
  * @D-RELAY-COLD-SWAP Count the open inbound connections of one relay process. More output than the cap
- * means many connections, so it counts as busy. A missing lsof, a failed exit, a PID mismatch or no
- * LISTEN entry for the port is a failure, and the caller must not stop the relay.
+ * means many connections, so it counts as busy. A missed lsof deadline also counts as busy: it proves no fault.
+ * A missing lsof, a failed exit, a PID mismatch or no LISTEN entry for the port is a failure, and the caller
+ * must not stop the relay.
  */
 export async function realCountRelayConnections(
   pid: number, port: number, run: (pid: number) => Promise<LsofRun | undefined> = realRunLsof,
@@ -193,6 +202,6 @@ export async function realCountRelayConnections(
   if (!Number.isInteger(pid) || pid < 1 || pid > 0x7fff_ffff || !Number.isInteger(port) || port < 1 || port > 65535) return failed;
   const output = await run(pid);
   if (output === undefined) return failed;
-  if (output.overflow) return { ok: true, value: Number.POSITIVE_INFINITY };
+  if (output.overflow || output.timedOut === true) return BUSY;
   return output.code === 0 ? parseRelayConnections(output.stdout, pid, port) : failed;
 }

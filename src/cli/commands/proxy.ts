@@ -47,7 +47,7 @@ import { proveOwnedRelay, readPidFile, realResolveListeningPid, relayStartRecord
 import { realColdSwapDeps, releaseColdSwapClaim, runColdSwapLocked, waitForIdleRelay, type StartResult } from '../../core/relay-cold-swap.js';
 import { RELAY_WAIT_NOTICE, recordedRelayUpgrade, relayFailedReason, retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked,
   type Target } from '../../core/relay-upgrade.js';
-import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
+import { proxySwapWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import {
   CODE_MODE_READ_FAILURE,
   PROXY_ENABLE_REFUSAL,
@@ -1121,6 +1121,8 @@ export const proxyCommand = new Command('proxy')
       const result = await refreshProviderState(devflowDir, {
         ifStale: options.ifStale,
         claudeDir: options.claudeConfigDir ?? getClaudeDirectory(),
+        // A claim cost a full idle wait. It must not lose its slot to a refresh that holds the lock for a moment.
+        ...(claim === undefined ? {} : { lockWait: proxySwapWaitOptions() }),
         ...(options.backgroundRefresh ? {
           beforeRefresh: async (handle: ProxyUpdateLock) => {
             if (claim === undefined || swapDeps === undefined) return runRelayUpgradeLocked(handle);

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { sameRoutingEntry } from './proxy-state.js';
-import { withProxySpawnLock, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
-import { coldSwapCandidate, type ColdSwapRelay } from './relay-identity.js';
+import { proxySwapWaitOptions, withProxySpawnLock, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
+import { coldSwapCandidate, ownsRoutingConfig, type ColdSwapRelay } from './relay-identity.js';
 import { parseRelayPid, realCountRelayConnections, RELAY_PID_POLICY, relayStartRecord, type ConnectionCount } from './relay-ownership.js';
 import {
   attemptFor, parseRecord, RECORD_POLICY, RELAY_COLD_WAIT_MAX_MS, RELAY_COLD_WAITING_AGE_MS, RELAY_UPGRADE_DEADLINE_MS,
@@ -68,7 +68,7 @@ const pairOf = (claim: ColdSwapClaim) => ({ running: claim.relay.version, instal
 /** Replace the claim under a short update-lock hold, and only while the record still holds the claim's bytes. */
 async function settleClaim(dir: string, deps: ColdSwapDeps, claim: ColdSwapClaim, state: RelayUpgradeState, reason?: ColdSwapReason): Promise<boolean> {
   const recordPath = join(dir, RELAY_UPGRADE_FILE);
-  const result = await deps.takeUpdateLock(dir, { wait: 'bounded' }, async handle => {
+  const result = await deps.takeUpdateLock(dir, proxySwapWaitOptions(), async handle => {
     const prior = deps.readFile(recordPath, RECORD_POLICY);
     if (prior.kind !== 'ok' || !prior.bytes.equals(Buffer.from(claim.record))) return false;
     return deps.writeFile(recordPath, relayUpgradeRecordText(pairOf(claim), state, deps.wallNow(), reason), { exactMode: 0o600 },
@@ -77,15 +77,28 @@ async function settleClaim(dir: string, deps: ColdSwapDeps, claim: ColdSwapClaim
   return result.ok && result.value;
 }
 
-/** Give the claim back so a later session can try again. */
+/**
+ * Give the claim back so a later session can try again. The wait for the lock is as long as the swap refresh waits:
+ * a claim that is not given back blocks the pair until it ages.
+ */
 export async function releaseColdSwapClaim(dir: string, claim: ColdSwapClaim, deps: ColdSwapDeps): Promise<void> {
   const recordPath = join(dir, RELAY_UPGRADE_FILE);
-  await deps.takeUpdateLock(dir, { wait: 'bounded' }, async handle => {
+  await deps.takeUpdateLock(dir, proxySwapWaitOptions(), async handle => {
     const prior = deps.readFile(recordPath, RECORD_POLICY);
     if (prior.kind !== 'ok' || !prior.bytes.equals(Buffer.from(claim.record))) return;
     await deps.removeRecord(recordPath, () => handle.stillHeld() && sameRoutingEntry(prior, deps.readFile(recordPath, RECORD_POLICY)));
   });
 }
+
+/** The relay process is alive, and no other process took its port. An unknown listener does not count as a change. */
+async function relayKeepsPort(relay: ColdSwapRelay, port: number, deps: ColdSwapDeps): Promise<boolean> {
+  if (!deps.isAlive(relay.pid)) return false;
+  const listener = await deps.listeningPid(port);
+  return listener === null || listener === relay.pid;
+}
+
+/** A relay that is alive but shows no LISTEN entry for its port is not the relay that was checked. */
+const countFailureReason = (error: 'lsof-unavailable' | 'no-listener'): ColdSwapReason => error === 'no-listener' ? 'owner-changed' : 'lsof-unavailable';
 
 /**
  * @D-RELAY-COLD-SWAP Phase A. Hold no lock while waiting. Return the claim once the relay stayed idle for three polls.
@@ -97,8 +110,8 @@ export async function waitForIdleRelay(dir: string, deps: ColdSwapDeps): Promise
   const { port, binPath, configPath } = state.value;
   const [probe, installed] = await Promise.all([deps.identify(port), deps.resolveBin()]);
   const runtime = installed.ok ? installed.value : undefined;
-  const relay = coldSwapCandidate(probe, binPath, runtime);
-  if (relay === undefined || binPath === null || runtime?.version === undefined || configPath !== join(dir, 'proxy-routing.json')) return undefined;
+  const relay = coldSwapCandidate(probe, binPath, runtime, ownsRoutingConfig(dir, configPath));
+  if (relay === undefined || binPath === null || runtime?.version === undefined || configPath === null) return undefined;
   const target: Target = { port, binPath, configPath, version: runtime.version };
   const recordPath = join(dir, RELAY_UPGRADE_FILE);
   const claimed = await deps.takeUpdateLock(dir, { wait: 'none' }, async (handle): Promise<ColdSwapClaim | undefined> => {
@@ -119,8 +132,14 @@ export async function waitForIdleRelay(dir: string, deps: ColdSwapDeps): Promise
   for (let poll = 0; poll < MAX_IDLE_POLLS; poll++) {
     const count = await deps.countConnections(relay.pid, port);
     if (!count.ok) {
-      await settleClaim(dir, deps, claim, 'failed', 'lsof-unavailable');
-      await say(deps, dir, 'Cannot count the open requests. The relay stays.');
+      if (!await relayKeepsPort(relay, port, deps)) {
+        await releaseColdSwapClaim(dir, claim, deps);
+        await say(deps, dir, 'The relay changed during the wait.');
+        return undefined;
+      }
+      const reason = countFailureReason(count.error);
+      await settleClaim(dir, deps, claim, 'failed', reason);
+      await say(deps, dir, reason === 'owner-changed' ? 'The relay does not hold the port. The relay stays.' : 'Cannot count the open requests. The relay stays.');
       return undefined;
     }
     idle = count.value === 0 ? idle + 1 : 0;
@@ -133,21 +152,31 @@ export async function waitForIdleRelay(dir: string, deps: ColdSwapDeps): Promise
   return undefined;
 }
 
-/** Signal only the proved PID. Escalate to SIGKILL only while that PID still owns the port. */
-async function stopRelay(pid: number, port: number, stillHeld: () => boolean, deps: ColdSwapDeps): Promise<boolean> {
-  const waitForExit = async (polls: number): Promise<boolean> => {
+/** The relay that was proved still answers with its PID and nonce, and still holds the port. */
+async function isProvedRelay(relay: ColdSwapRelay, port: number, deps: ColdSwapDeps): Promise<boolean> {
+  const probe = await deps.identify(port);
+  return probe.ok && probe.value.pid === relay.pid && probe.value.nonce === relay.nonce && await deps.listeningPid(port) === relay.pid;
+}
+
+/**
+ * Signal only the proved PID. Escalate to SIGKILL only while that PID still answers as the proved relay and holds the port.
+ * A relay that closed its port has stopped serving, so the stop is complete without a further signal.
+ */
+async function stopRelay(relay: ColdSwapRelay, port: number, stillHeld: () => boolean, deps: ColdSwapDeps): Promise<boolean> {
+  const { pid } = relay;
+  const stopped = async (polls: number): Promise<boolean> => {
     for (let poll = 0; poll < polls; poll++) {
       await deps.sleep(STOP_POLL_MS);
       if (!deps.isAlive(pid)) return true;
     }
-    return false;
+    return await deps.listeningPid(port) === null;
   };
   if (!stillHeld()) return false;
   deps.signal(pid, 'SIGTERM');
-  if (await waitForExit(TERM_POLLS)) return true;
-  if (!stillHeld() || await deps.listeningPid(port) !== pid) return false;
+  if (await stopped(TERM_POLLS)) return true;
+  if (!stillHeld() || !await isProvedRelay(relay, port, deps)) return false;
   deps.signal(pid, 'SIGKILL');
-  return waitForExit(KILL_POLLS);
+  return stopped(KILL_POLLS);
 }
 
 /** Read only. Return the new PID once identity, version, nonce and listener all agree, within a fixed deadline. */
@@ -233,7 +262,11 @@ async function swap(dir: string, claim: ColdSwapClaim, stillHeld: () => boolean,
     return retryLater('The config or the PID record changed. The relay stays.');
   }
   const idle = await deps.countConnections(relay.pid, target.port);
-  if (!idle.ok) return fail('lsof-unavailable', 'Cannot count the open requests. The relay stays.');
+  if (!idle.ok) {
+    if (!await relayKeepsPort(relay, target.port, deps)) return retryLater('The relay changed during the wait. The relay stays.');
+    const reason = countFailureReason(idle.error);
+    return fail(reason, reason === 'owner-changed' ? 'The relay does not hold the port. The relay stays.' : 'Cannot count the open requests. The relay stays.');
+  }
   if (idle.value > 0) {
     await save('busy');
     await log('The relay is busy again. The relay stays.');
@@ -244,8 +277,9 @@ async function swap(dir: string, claim: ColdSwapClaim, stillHeld: () => boolean,
     return 'failed';
   }
 
-  await log('Stopping the old relay.');
-  if (!await stopRelay(relay.pid, target.port, stillHeld, deps)) return fail('stop-failed', 'The old relay did not stop. The PID record stays.');
+  // No await may run between the last proof and the signal, so the stop logs after it.
+  if (!await stopRelay(relay, target.port, stillHeld, deps)) return fail('stop-failed', 'The old relay did not stop. The PID record stays.');
+  await log('The old relay stopped.');
   let started: number | undefined;
   for (let attempt = 0; attempt < START_ATTEMPTS && started === undefined; attempt++) {
     // A second start needs a fresh reservation time, so the record does not age into failed during the retry.
@@ -254,6 +288,8 @@ async function swap(dir: string, claim: ColdSwapClaim, stillHeld: () => boolean,
     started = result.ok ? await verifyReplacement(target, relay, result.pid, deps) : undefined;
     if (started === undefined) await log(`Start ${attempt + 1} of ${START_ATTEMPTS} did not give a verified relay.`);
   }
+  // A start can come up after its verify deadline. Look once more, so no relay runs without a PID record.
+  started ??= await verifyReplacement(target, relay, undefined, deps);
   if (started === undefined) return fail('start-failed', 'The new relay did not start. The next session starts it.');
   const published = await deps.writeFile(pidPath, relayStartRecord(started, target.configPath), { exactMode: 0o600 },
     () => stillHeld() && sameRoutingEntry(pidRecord, deps.readFile(pidPath, RELAY_PID_POLICY)));
