@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.27.3] - 2026-12-16
+
 ### Changed
 
 - **HUD context in tokens** ([#872](https://github.com/dean0x/devflow/issues/872)). The context part of the status line shows the tokens in the context against the window size, for example `Context ██░░░░░░ 210k / 1M`. The tokens are the input tokens plus the cache read and cache creation tokens. The bar and its color use the same share of the window. The percent from Claude Code did not use the full window as its base, so a 1M session showed a high percent at a low token count. Without token data or the window size, the HUD shows the percent as before. The model part shows the window size in the same form, for example `[1M]`.
@@ -2755,7 +2759,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.27.2...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.27.3...HEAD
+[3.27.3]: https://github.com/dean0x/devflow/compare/v3.27.2...v3.27.3
 [3.27.2]: https://github.com/dean0x/devflow/compare/v3.27.1...v3.27.2
 [3.27.1]: https://github.com/dean0x/devflow/compare/v3.27.0...v3.27.1
 [3.27.0]: https://github.com/dean0x/devflow/compare/v3.26.0...v3.27.0
