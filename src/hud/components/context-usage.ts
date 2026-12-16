@@ -1,12 +1,45 @@
-import type { ComponentResult, GatherContext } from '../types.js';
+import type { ComponentResult, GatherContext, StdinData } from '../types.js';
 import { dim, green, yellow, red } from '../colors.js';
+import { formatTokenCount } from '../token-format.js';
 
 const BAR_WIDTH = 8;
 
+type ContextWindow = NonNullable<StdinData['context_window']>;
+
+/** A finite, non-negative number, or null. Stdin JSON is not validated upstream. */
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Tokens in the context: input + cache read + cache creation.
+ * Null when `current_usage.input_tokens` or a positive window size is missing.
+ */
+function contextTokens(cw: ContextWindow): { tokens: number; window: number } | null {
+  const window = count(cw.context_window_size);
+  const usage = cw.current_usage;
+  const input = count(usage?.input_tokens);
+  if (window === null || window === 0 || input === null) return null;
+  const tokens =
+    input +
+    (count(usage?.cache_read_input_tokens) ?? 0) +
+    (count(usage?.cache_creation_input_tokens) ?? 0);
+  return { tokens, window };
+}
+
+function tierColor(pct: number): (s: string) => string {
+  if (pct < 50) return green;
+  if (pct < 80) return yellow;
+  return red;
+}
+
 /**
  * Context window usage component.
- * Visual bar with 3-tier color gradient matching usage-quota: green / yellow / red.
- * At >85% appends token breakdown: (in: Nk).
+ * Shows tokens in the context against the window size, for example
+ * `Context ██░░░░░░ 210k / 1M`. The bar fill and the green / yellow / red
+ * tier use tokens / window.
+ * Without `current_usage` or the window size, it falls back to Claude Code's
+ * `used_percentage` (for example `Context ███░░░░░ 42%`).
  */
 export default async function contextUsage(
   ctx: GatherContext,
@@ -14,44 +47,26 @@ export default async function contextUsage(
   const cw = ctx.stdin.context_window;
   if (!cw) return null;
 
-  let pct: number | null = null;
-  if (cw.used_percentage !== undefined) {
-    pct = Math.round(cw.used_percentage);
-  } else if (cw.context_window_size && cw.current_usage?.input_tokens !== undefined) {
-    pct = Math.round((cw.current_usage.input_tokens / cw.context_window_size) * 100);
-  }
-
-  if (pct === null) return null;
-
-  const filled = Math.round((pct / 100) * BAR_WIDTH);
-  const empty = BAR_WIDTH - filled;
-
-  let colorFn: (s: string) => string;
-  if (pct < 50) {
-    colorFn = green;
-  } else if (pct < 80) {
-    colorFn = yellow;
+  let pct: number;
+  let label: string;
+  const usage = contextTokens(cw);
+  if (usage) {
+    pct = Math.round((usage.tokens / usage.window) * 100);
+    label = `${formatTokenCount(usage.tokens)} / ${formatTokenCount(usage.window)}`;
   } else {
-    colorFn = red;
+    const used = count(cw.used_percentage);
+    if (used === null) return null;
+    pct = Math.round(used);
+    label = `${pct}%`;
   }
 
-  const filledBar = '\u2588'.repeat(filled);
-  const emptyBar = '\u2591'.repeat(empty);
+  const filled = Math.min(BAR_WIDTH, Math.round((pct / 100) * BAR_WIDTH));
+  const filledBar = '█'.repeat(filled);
+  const emptyBar = '░'.repeat(BAR_WIDTH - filled);
+  const colorFn = tierColor(pct);
 
-  let suffix = '';
-  if (pct > 85 && cw.current_usage?.input_tokens !== undefined) {
-    const inK = Math.round(cw.current_usage.input_tokens / 1000);
-    suffix = ` (in: ${inK}k)`;
-  }
-
-  const raw = `Context ${filledBar}${emptyBar} ${pct}%${suffix}`;
-  const text =
-    dim('Context ') +
-    colorFn(filledBar) +
-    dim(emptyBar) +
-    ' ' +
-    colorFn(`${pct}%`) +
-    (suffix ? dim(suffix) : '');
+  const raw = `Context ${filledBar}${emptyBar} ${label}`;
+  const text = dim('Context ') + colorFn(filledBar) + dim(emptyBar) + ' ' + colorFn(label);
 
   return { text, raw };
 }
