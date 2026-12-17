@@ -9,3 +9,5 @@ paths: ["**/*.tsx", "**/*.jsx"]
 - Complete useEffect dependency arrays + cleanup functions
 - Key props on list items — never use array index as key
 - Memoize expensive computations, not everything
+- `data-testid` on interactive elements, scope containers, list rows and dynamic text: static kebab-case `feature-component-element`, unique in scope, never display text or a generated, random, hashed or index value; interpolate only an opaque record ID (`user-row-${user.id}`), never an email, name, username or other personal data; forward it to the DOM element, never spread an external data object onto it; keep it in production builds, never behind a NODE_ENV check
+- Tests query by role, label or text first (getByRole('button', { name: 'Save' })); use getByTestId only when no such query finds the element

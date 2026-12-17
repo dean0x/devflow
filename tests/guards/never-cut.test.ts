@@ -26,7 +26,15 @@ import { ROOT, compiledBuilds, countOf, seedOnce, type Build } from '../helpers.
 // 1. The builds: read from the build's own manifest (compiledBuilds), so a new variant cannot escape the list
 // ---------------------------------------------------------------------------
 
-type BuildSetName = 'implement' | 'implement (compliance on)' | 'plan' | 'code' | 'evaluate' | 'docs-framework'
+type BuildSetName =
+  | 'implement'
+  | 'implement (compliance on)'
+  | 'plan'
+  | 'code'
+  | 'evaluate'
+  | 'docs-framework'
+  | 'react rule'
+  | 'react skill'
 
 const IMPLEMENT = compiledBuilds('commands', 'implement')
 
@@ -47,6 +55,27 @@ const CORPUS: ReadonlyMap<BuildSetName, readonly Build[]> = new Map<BuildSetName
       },
     ],
   ],
+  // A rule and a skill install as they are: the source file is the build. Two sets, because a set holds one text per build.
+  [
+    'react rule',
+    [
+      {
+        key: 'on',
+        label: 'react (rule)',
+        text: readFileSync(path.join(ROOT, 'src', 'assets', 'rules', 'react.md'), 'utf-8'),
+      },
+    ],
+  ],
+  [
+    'react skill',
+    [
+      {
+        key: 'on',
+        label: 'react (skill)',
+        text: readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'react', 'SKILL.md'), 'utf-8'),
+      },
+    ],
+  ],
 ])
 
 // ---------------------------------------------------------------------------
@@ -63,6 +92,10 @@ interface NeverCutItem {
   /** The builds that must hold it, each exactly once. */
   readonly builds: BuildSetName
 }
+
+// The two spans that carry the test-ID rule each hold the no-personal-data clause (asserted below).
+const REACT_RULE_TEST_ID_SPAN = 'interpolate only an opaque record ID (`user-row-${user.id}`), never an email, name, username or other personal data'
+const REACT_SKILL_TEST_ID_SPAN = 'generated, random, hashed, index-based or holds display text or personal data.'
 
 // A cut never removes an item here; a deliberate change of an item updates this list in the same commit.
 export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
@@ -186,6 +219,24 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     text: '`42-jwt-auth.2026-04-07_1430.md`',
     builds: 'docs-framework',
   },
+  {
+    name: 'the React rule test-ID line does not limit an interpolated value to an opaque record ID, so a test ID can hold an email or a name',
+    source: 'rules/react.md',
+    text: REACT_RULE_TEST_ID_SPAN,
+    builds: 'react rule',
+  },
+  {
+    name: 'the React rule does not tell a test to query by role, label or text before a test ID, so tests select by test ID first',
+    source: 'rules/react.md',
+    text: "Tests query by role, label or text first (getByRole('button', { name: 'Save' })); use getByTestId only when no such query finds the element",
+    builds: 'react rule',
+  },
+  {
+    name: 'the React review bullet does not flag a generated, random, hashed, index-based or personal-data test ID, so an unstable test ID passes review',
+    source: 'skills/react/SKILL.md',
+    text: REACT_SKILL_TEST_ID_SPAN,
+    builds: 'react skill',
+  },
 ]
 
 // ---------------------------------------------------------------------------
@@ -246,17 +297,26 @@ describe('the never-cut prompt items are in every build', () => {
     expect(labels('code')).toEqual(['code (on)', 'code (curation-off)', 'code (tdd-off)', 'code (curation-tdd-off)'])
     expect(labels('evaluate')).toEqual(['evaluate (on)', 'evaluate (design-off)'])
     expect(labels('docs-framework')).toEqual(['docs-framework (skill)'])
+    expect(labels('react rule')).toEqual(['react (rule)'])
+    expect(labels('react skill')).toEqual(['react (skill)'])
     for (const builds of CORPUS.values()) {
-      for (const build of builds) expect(build.text.length, `${build.label} is read: an empty build would pass nothing`).toBeGreaterThan(1_000)
+      for (const build of builds) expect(build.text.length, `${build.label} is read: an empty build would pass nothing`).toBeGreaterThan(500)
     }
   })
 
   it('the list is closed: every item has a distinct name, a text and a set that is read', () => {
-    expect(NEVER_CUT_ITEMS, 'an item was added or removed: update this count in the same commit').toHaveLength(20)
+    expect(NEVER_CUT_ITEMS, 'an item was added or removed: update this count in the same commit').toHaveLength(23)
     expect(new Set(NEVER_CUT_ITEMS.map(i => i.name)).size, 'two items share a name').toBe(NEVER_CUT_ITEMS.length)
     for (const item of NEVER_CUT_ITEMS) {
       expect(item.text.length, `${item.name}: an empty text would match anywhere`).toBeGreaterThan(10)
       expect(CORPUS.has(item.builds), `${item.name}: the set ${item.builds} is not read`).toBe(true)
+    }
+  })
+
+  it('each of the two test-ID spans holds the no-personal-data clause', () => {
+    for (const span of [REACT_RULE_TEST_ID_SPAN, REACT_SKILL_TEST_ID_SPAN]) {
+      expect(NEVER_CUT_ITEMS.some(i => i.text === span), 'the span is a listed item').toBe(true)
+      expect(span).toContain('personal data')
     }
   })
 
