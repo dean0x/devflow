@@ -94,7 +94,10 @@ interface NeverCutItem {
 }
 
 // The two spans that carry the test-ID rule each hold the no-personal-data clause (asserted below).
-const REACT_RULE_TEST_ID_SPAN = 'interpolate only an opaque record ID (`user-row-${user.id}`), never an email, name, username or other personal data'
+// The rule span runs to the end of its bullet, so it also holds the spread ban and the production-build clause.
+const REACT_RULE_TEST_ID_SPAN =
+  'interpolate only an opaque record ID (`user-row-${user.id}`), never an email, name, username or other personal data; ' +
+  'forward it to the DOM element, never spread an external data object onto it; keep it in production builds, never behind a NODE_ENV check'
 const REACT_SKILL_TEST_ID_SPAN = 'generated, random, hashed, index-based or holds display text or personal data.'
 
 // A cut never removes an item here; a deliberate change of an item updates this list in the same commit.
@@ -220,7 +223,7 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     builds: 'docs-framework',
   },
   {
-    name: 'the React rule test-ID line does not limit an interpolated value to an opaque record ID, so a test ID can hold an email or a name',
+    name: 'the React rule test-ID line does not limit an interpolated value to an opaque record ID, ban a spread of an external data object or keep the ID in production builds, so a test ID can hold personal data or be absent from a production build',
     source: 'rules/react.md',
     text: REACT_RULE_TEST_ID_SPAN,
     builds: 'react rule',
