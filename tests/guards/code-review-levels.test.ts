@@ -25,6 +25,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
+import { createRequire } from 'module'
 import * as path from 'path'
 
 import { GATE_LEVELS } from '../../src/core/gate-level.js'
@@ -650,7 +651,15 @@ export function collectSummaryDefects(cr: string, syn: string): string[] {
     if (!lines[gate].includes('(no report)')) out.push('the Gate level line does not mark a focus with no report')
   }
   const ruleRows = tableRows(mergeRulesSection(syn)).filter(r => r[0] !== 'Condition')
-  const outcomes = unique(ruleRows.map(r => r[1])).join(' | ')
+  const ruleOutcomes = unique(ruleRows.map(r => r[1]))
+  const outcomes = ruleOutcomes.join(' | ')
+  if (ruleOutcomes.length !== SCRIPT_OUTCOMES.size || ruleOutcomes.some(outcome => !SCRIPT_OUTCOMES.has(outcome))) {
+    out.push('the verdicts from review-verdict.cjs do not match the Merge Rules outcomes')
+  }
+  const process = sectionBetween(syn, '**Process:**', '**Issue Categories:**') ?? ''
+  if (!process.includes('node "$HOME/.devflow/scripts/review-verdict.cjs"')) {
+    out.push('the review process does not call review-verdict.cjs')
+  }
   const slot = /^## Merge Recommendation: \{(.*)\}$/m.exec(template)?.[1]
   if (slot !== outcomes) out.push(`the Merge Recommendation slot is "${slot ?? '(none)'}", the Merge Rules give "${outcomes}"`)
   if (!/^\{Max 5 brief items /m.test(template)) out.push('the Suggestions guidance lost its limit of 5 brief items')
@@ -681,6 +690,16 @@ const REF = readAgentReference('commands/code-review-levels.md')
 const SYN = readAgentReference('synthesize/review.md')
 const SECURITY_ROW = '| Security focus has no report (it runs in every review) | CHANGES REQUESTED |'
 const SOURCE = readFileSync(path.join(ROOT, 'src', 'assets', 'commands', 'code-review.mds'), 'utf-8')
+const { reviewVerdict } = createRequire(import.meta.url)(path.join(ROOT, 'src/assets/scripts/review-verdict.cjs')) as {
+  reviewVerdict: (facts: Omit<MergeFacts, 'focuses'> & { hasSecurityReport: boolean }) => string
+}
+// Each count is either zero or positive. Check every combination of those states and report presence.
+const SCRIPT_OUTCOMES = new Set(Array.from({ length: 16 }, (_, bits) => reviewVerdict({
+  critical: bits & 1,
+  high: (bits >> 1) & 1,
+  medium: (bits >> 2) & 1,
+  hasSecurityReport: (bits & 8) !== 0,
+})))
 
 /** Replace `from` with `to` in `body`, failing the test when the seed did not land. */
 function seed(body: string, from: string | RegExp, to: string): string {
@@ -950,6 +969,16 @@ describe('no second cycle (AC-10)', () => {
 describe('the summary names the level and the focuses (AC-11)', () => {
   it.each(VARIANTS)('$label: the Synthesize spawn passes both inputs and the summary reference uses them', ({ body }) => {
     expect(collectSummaryDefects(body, SYN)).toEqual([])
+  })
+
+  it('reports drift between the script and the Merge Rules even when the template agrees with the table', () => {
+    const drift = SYN.replaceAll('APPROVED WITH COMMENTS', 'APPROVED WITH NOTES')
+    expect(collectSummaryDefects(ON, drift)).toContain('the verdicts from review-verdict.cjs do not match the Merge Rules outcomes')
+  })
+
+  it('reports a missing verdict script call in the review process', () => {
+    const drift = SYN.replaceAll('review-verdict.cjs', 'other-script.cjs')
+    expect(collectSummaryDefects(ON, drift)).toContain('the review process does not call review-verdict.cjs')
   })
 
   it('known-bad probes: a lost input, a lost or misplaced Gate level line, a lost marker, a lost security row, the level in the Git spawn and a new summary file are each reported', () => {
