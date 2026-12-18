@@ -54,13 +54,12 @@ Every effect that subscribes must return a cleanup function. Deps must be comple
 
 Optimize in this order. If the project uses the React Compiler (`babel-plugin-react-compiler` or `reactCompiler: true`), skip items 3 and 4:
 
-1. Composition first — "before you memo(), try passing children down"
+1. Composition first
 2. Create objects inside the effect; pass primitives as `useEffect` deps
 3. `useMemo` only for a slow computation; `useCallback` for handlers to memoized children
 4. `React.memo` only when parent has stable, memoized callbacks
 5. Virtualize long lists; lazy-load heavy components
 
-- Compute derived values during render, not with `useState` + `useEffect`.
 - Load data via the project's loader or query library; an effect fetch sets an `ignore` flag. Start independent fetches in parallel (`Promise.all`).
 - Use a `Set` or `Map` from `useMemo` for O(1) lookups, not `Array.find`/`includes` in render loops.
 - Use direct named imports (tree-shakable), not barrel imports.
@@ -69,10 +68,11 @@ Optimize in this order. If the project uses the React Compiler (`babel-plugin-re
 ## State Architecture
 
 | Pattern | When to Use |
-|---------|-------------|
+|---|---|
 | `useState` | Simple, independent values |
 | `useReducer` | Complex state with multiple transitions |
-| Context | Shared state across distant components |
+| Context | Low-churn state for distant components; one context per concern |
+| External store | Shared state that changes often or has many readers; each reader selects a slice |
 | Server Components | Server-only data; zero bundle impact |
 
 ## Extended References

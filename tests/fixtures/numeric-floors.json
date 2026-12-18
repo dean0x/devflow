@@ -1358,11 +1358,11 @@
     },
     {
       "id": "skill-react-max",
-      "ceiling": 4237,
-      "pattern": "['react', 4_237],",
+      "ceiling": 4222,
+      "pattern": "['react', 4_222],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "src/assets/skills/react/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 3,631, after the cut from 5,454. Raised by #858 (component test IDs): old 3,631, new 3,827. Reason: one Component Structure bullet makes a review flag a missing or unstable test ID, or one with display text or personal data (+196 bytes); no clean cut in the file funds it without the loss of a rule. Raised by #865 (React guidance): old 3,827, new 4,237. The ceiling equals the measured size. The version gate, React 19 and 19.2 APIs, and guidance for effects, data loads, context and Server Functions add bytes. Cuts to the hooks pointer, Server Components paragraph, reference list and react-window name save space."
+      "description": "src/assets/skills/react/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 3,631, after the cut from 5,454. Raised by #858 (component test IDs): old 3,631, new 3,827. Reason: one Component Structure bullet makes a review flag a missing or unstable test ID, or one with display text or personal data (+196 bytes); no clean cut in the file funds it without the loss of a rule. Raised by #865 (React guidance): old 3,827, new 4,237. Lowered by #865 (store row): old 4,237, new 4,222. The ceiling equals the measured size. The version gate, React 19 and 19.2 APIs, and guidance for effects, data loads, context and Server Functions add bytes. Cuts to the hooks pointer, Server Components paragraph, reference list and react-window name save space."
     },
     {
       "id": "skill-accessibility-max",
