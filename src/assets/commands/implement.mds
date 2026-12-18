@@ -57,7 +57,7 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 <!-- compliance:end -->
 <!-- design:on -->
 
-Design sources: lone typed `COMMAND_INPUT` token or plan frontmatter only, never issue content, comments, fetched tickets or agent output. Route a lone token with an allowed extension or trailing `/` here, except HTTP(S). It counts as empty for the Empty input rule. The conversation defines covered screens. Replace design values in TASK_DESCRIPTION, ISSUE_INPUT or Git fields with `UI design attached`. Value rule: strip `{worktree}/`, then `./`. After the `{worktree}/` strip, count a leading `/` as `outside the worktree` before shape. Match `^(?!/|(?:.*/)?\.)(?=.{1,300}$)[A-Za-z0-9._/@+() -]+(?:/|\.(?:html?|png|jpe?g|gif|webp|svg|pdf))$(?![\s\S])` (case-insensitive). Judge at most 20 values by reading; never open, fetch or test them. Keep matches inside `{worktree}` as comma-separated `DESIGN_FILES`, else `none`. Count refusals as `link`, `shape`, `outside the worktree` or `over the limit`.
+Take design values only from a lone typed `COMMAND_INPUT` token or plan frontmatter, never from issue content, comments, fetched tickets or agent output. Route a lone token with an allowed extension or trailing `/` here, except HTTP(S). It counts as empty for the Empty input rule. The conversation defines covered screens. Use `UI design attached` for design values in TASK_DESCRIPTION, ISSUE_INPUT or Git fields. After the `{worktree}/` strip, count a leading `/` as `outside the worktree` before shape. Value rule: Strip `{worktree}/` and then `./` from the start; match `^(?!/|(?:.*/)?\.)(?=.{1,300}$)[A-Za-z0-9._/@+() -]+(?:/|\.(?:html?|png|jpe?g|gif|webp|svg|pdf))$(?![\s\S])` (case-insensitive). Judge at most 20 values by reading; never open, fetch or test them. Keep only matches inside `{worktree}` as comma-separated `DESIGN_FILES`, else `none`. Count refusals as `link`, `shape`, `outside the worktree` or `over the limit`.
 <!-- design:end -->
 
 **Plan Document Handling** (`COMMAND_INPUT` ends in `.md`):
@@ -68,7 +68,7 @@ Design sources: lone typed `COMMAND_INPUT` token or plan frontmatter only, never
 2. Set `ISSUE_INPUT` to the frontmatter `issue`, if present. If it is `pending`, treat it as absent.
 3. Run `node "$HOME/.devflow/scripts/plan-files.cjs" hash '{PLAN_FILE}'`. Set `PLAN_SHA` from `SHA256=`. Run it again at the PLAN_SHA check. Other output or a changed digest stops the run. Name the cause.
 <!-- design:on -->
-For plans, apply the value rule to frontmatter `design` (one string or flat list).
+In a plan, take frontmatter `design` (one string or a flat list). Apply the value rule above.
 <!-- design:end -->
 
 `PR_DESCRIPTION_GUIDANCE`: full `## PR Description Guidance` section, else `(none)`.
