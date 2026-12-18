@@ -79,7 +79,8 @@ function useQuery<T>(url: string): UseQueryResult<T> {
     return () => { ignore = true; };
   }, [url, reload]);
 
-  return { data, isLoading, error, refetch: () => setReload(n => n + 1) };
+  const refetch = useCallback(() => setReload(n => n + 1), []);
+  return { data, isLoading, error, refetch };
 }
 ```
 
