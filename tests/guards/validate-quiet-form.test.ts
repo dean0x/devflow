@@ -157,7 +157,7 @@ describe('five language rules carry one quiet-form bullet each, and react carrie
     }
   })
 
-  it('react.md is unchanged: no quiet-form bullet and its paths frontmatter', () => {
+  it('react.md keeps its paths frontmatter and carries no quiet-form bullet', () => {
     const react = readRule('react')
     expect(react.startsWith('---\npaths: ["**/*.tsx", "**/*.jsx"]\n---\n')).toBe(true)
     expect(react).not.toMatch(/Quiet form/i)

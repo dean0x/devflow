@@ -14,7 +14,7 @@
  * follows it. Other tests keep their own pins of the same text; this list does not replace them.
  */
 
-import { describe, it, expect } from 'vitest'
+import { assert, describe, it, expect } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import * as path from 'path'
@@ -26,7 +26,15 @@ import { ROOT, compiledBuilds, countOf, seedOnce, type Build } from '../helpers.
 // 1. The builds: read from the build's own manifest (compiledBuilds), so a new variant cannot escape the list
 // ---------------------------------------------------------------------------
 
-type BuildSetName = 'implement' | 'implement (compliance on)' | 'plan' | 'code' | 'evaluate' | 'docs-framework'
+type BuildSetName =
+  | 'implement'
+  | 'implement (compliance on)'
+  | 'plan'
+  | 'code'
+  | 'evaluate'
+  | 'docs-framework'
+  | 'react rule'
+  | 'react skill'
 
 const IMPLEMENT = compiledBuilds('commands', 'implement')
 
@@ -47,6 +55,27 @@ const CORPUS: ReadonlyMap<BuildSetName, readonly Build[]> = new Map<BuildSetName
       },
     ],
   ],
+  // A rule and a skill install as they are: the source file is the build. Two sets, because a set holds one text per build.
+  [
+    'react rule',
+    [
+      {
+        key: 'on',
+        label: 'react (rule)',
+        text: readFileSync(path.join(ROOT, 'src', 'assets', 'rules', 'react.md'), 'utf-8'),
+      },
+    ],
+  ],
+  [
+    'react skill',
+    [
+      {
+        key: 'on',
+        label: 'react (skill)',
+        text: readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'react', 'SKILL.md'), 'utf-8'),
+      },
+    ],
+  ],
 ])
 
 // ---------------------------------------------------------------------------
@@ -63,6 +92,17 @@ interface NeverCutItem {
   /** The builds that must hold it, each exactly once. */
   readonly builds: BuildSetName
 }
+
+// Each span holds its whole test-ID bullet after the list marker.
+// The probes below cut each bullet head, and a separate test checks for the no-personal-data clause.
+const REACT_RULE_TEST_ID_SPAN =
+  '`data-testid` on interactive elements, scope containers, list rows and dynamic text: ' +
+  'static kebab-case `feature-component-element`, unique in scope, never display text or a generated, random, hashed or index value; ' +
+  'interpolate only an opaque record ID (`order-row-${order.id}`), never an email, name, username or other personal data; ' +
+  'forward it to the DOM element, never spread an external data object onto it; keep it in production builds, never behind a NODE_ENV check'
+const REACT_SKILL_TEST_ID_SPAN =
+  'Flag a missing `data-testid` on an interactive element, scope container, list row or dynamic text, ' +
+  'and one that is generated, random, hashed, index-based or holds display text or personal data.'
 
 // A cut never removes an item here; a deliberate change of an item updates this list in the same commit.
 export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
@@ -186,6 +226,24 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     text: '`42-jwt-auth.2026-04-07_1430.md`',
     builds: 'docs-framework',
   },
+  {
+    name: 'the React rule does not require stable test IDs on interactive elements, scope containers, list rows and dynamic text, ban display text and generated, random, hashed or index values, or limit interpolation to opaque record IDs',
+    source: 'rules/react.md',
+    text: REACT_RULE_TEST_ID_SPAN,
+    builds: 'react rule',
+  },
+  {
+    name: 'the React rule does not tell a test to query by role, label or text before a test ID, so tests select by test ID first',
+    source: 'rules/react.md',
+    text: "Tests query by role, label or text first (getByRole('button', { name: 'Save' })); use getByTestId only when no such query finds the element",
+    builds: 'react rule',
+  },
+  {
+    name: 'the React review bullet does not flag missing test IDs on the required elements or test IDs that use generated, random or hashed values, indexes, display text or personal data',
+    source: 'skills/react/SKILL.md',
+    text: REACT_SKILL_TEST_ID_SPAN,
+    builds: 'react skill',
+  },
 ]
 
 // ---------------------------------------------------------------------------
@@ -246,17 +304,27 @@ describe('the never-cut prompt items are in every build', () => {
     expect(labels('code')).toEqual(['code (on)', 'code (curation-off)', 'code (tdd-off)', 'code (curation-tdd-off)'])
     expect(labels('evaluate')).toEqual(['evaluate (on)', 'evaluate (design-off)'])
     expect(labels('docs-framework')).toEqual(['docs-framework (skill)'])
-    for (const builds of CORPUS.values()) {
-      for (const build of builds) expect(build.text.length, `${build.label} is read: an empty build would pass nothing`).toBeGreaterThan(1_000)
+    expect(labels('react rule')).toEqual(['react (rule)'])
+    expect(labels('react skill')).toEqual(['react (skill)'])
+    for (const [set, builds] of CORPUS) {
+      const floor = set === 'react rule' || set === 'react skill' ? 500 : 1_000
+      for (const build of builds) expect(build.text.length, `${build.label} is read: expected more than ${floor} characters`).toBeGreaterThan(floor)
     }
   })
 
   it('the list is closed: every item has a distinct name, a text and a set that is read', () => {
-    expect(NEVER_CUT_ITEMS, 'an item was added or removed: update this count in the same commit').toHaveLength(20)
+    expect(NEVER_CUT_ITEMS, 'an item was added or removed: update this count in the same commit').toHaveLength(23)
     expect(new Set(NEVER_CUT_ITEMS.map(i => i.name)).size, 'two items share a name').toBe(NEVER_CUT_ITEMS.length)
     for (const item of NEVER_CUT_ITEMS) {
       expect(item.text.length, `${item.name}: an empty text would match anywhere`).toBeGreaterThan(10)
       expect(CORPUS.has(item.builds), `${item.name}: the set ${item.builds} is not read`).toBe(true)
+    }
+  })
+
+  it('each of the two test-ID spans holds the no-personal-data clause', () => {
+    for (const span of [REACT_RULE_TEST_ID_SPAN, REACT_SKILL_TEST_ID_SPAN]) {
+      expect(NEVER_CUT_ITEMS.some(i => i.text === span), 'the span is a listed item').toBe(true)
+      expect(span).toContain('personal data')
     }
   })
 
@@ -275,6 +343,18 @@ describe('the never-cut prompt items are in every build', () => {
         ])
       })
     }
+  })
+
+  it.each([
+    ['react rule', 'unique in scope, ', REACT_RULE_TEST_ID_SPAN],
+    ['react skill', 'missing ', REACT_SKILL_TEST_ID_SPAN],
+  ] as const)('known-bad probe: a cut at the head of the %s test-ID bullet is reported', (set, head, span) => {
+    requireCleanBaseline()
+    const [build] = CORPUS.get(set) ?? []
+    const item = NEVER_CUT_ITEMS.find(i => i.builds === set && i.text === span)
+    assert(build && item, `${set}: the build and its test-ID span must exist`)
+    const cut = { ...build, text: seedOnce(build.text, head, '') }
+    expect(collectNeverCutDefects(withBuilds(CORPUS, set, [cut]), NEVER_CUT_ITEMS)).toEqual([defectOf(build.label, item)])
   })
 
   it('known-bad probe: a text that occurs twice in a build is reported', () => {
