@@ -507,7 +507,7 @@ function Dashboard() {
 ### Data Fetching Hook [11]
 
 ```tsx
-// CORRECT: Reusable data fetching logic
+// Effect fetch: sets an `ignore` flag; prefer the project's loader or query library
 interface UseQueryResult<T> {
   data: T | undefined;
   isLoading: boolean;
@@ -519,27 +519,29 @@ function useQuery<T>(url: string): UseQueryResult<T> {
   const [data, setData] = useState<T>();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error>();
-
-  const fetchData = useCallback(async () => {
-    setIsLoading(true);
-    setError(undefined);
-    try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error('Failed to fetch');
-      const json = await response.json();
-      setData(json);
-    } catch (e) {
-      setError(e as Error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [url]);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    let ignore = false;
+    async function load() {
+      setIsLoading(true);
+      setError(undefined);
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Failed to fetch');
+        const json = await response.json();
+        if (!ignore) setData(json);
+      } catch (e) {
+        if (!ignore) setError(e as Error);
+      } finally {
+        if (!ignore) setIsLoading(false);
+      }
+    }
+    load();
+    return () => { ignore = true; };
+  }, [url, reload]);
 
-  return { data, isLoading, error, refetch: fetchData };
+  return { data, isLoading, error, refetch: () => setReload(n => n + 1) };
 }
 
 // Usage
@@ -547,7 +549,7 @@ function UserList() {
   const { data: users, isLoading, error, refetch } = useQuery<User[]>('/api/users');
 
   if (isLoading) return <Spinner />;
-  if (error) return <Error message={error.message} onRetry={refetch} />;
+  if (error) return <Error message="Could not load users. Try again." onRetry={refetch} />;
 
   return <ul>{users?.map(user => <li key={user.id}>{user.name}</li>)}</ul>;
 }
@@ -583,32 +585,6 @@ function SearchInput() {
   }, [debouncedQuery]);
 
   return <input value={query} onChange={(e) => setQuery(e.target.value)} />;
-}
-```
-
-### Previous Value Hook [16]
-
-```tsx
-// CORRECT: Track previous value for comparisons
-function usePrevious<T>(value: T): T | undefined {
-  const ref = useRef<T | undefined>(undefined);
-
-  useEffect(() => {
-    ref.current = value;
-  }, [value]);
-
-  return ref.current;
-}
-
-// Usage
-function Counter({ count }: { count: number }) {
-  const prevCount = usePrevious(count);
-
-  return (
-    <div>
-      Current: {count}, Previous: {prevCount ?? 'N/A'}
-    </div>
-  );
 }
 ```
 

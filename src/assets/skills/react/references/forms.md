@@ -180,13 +180,18 @@ function MultiStepForm() {
 
 Server Actions allow form submission to invoke server-side functions directly,
 eliminating the need for API route boilerplate. [7][10]
+A Server Action is a public endpoint: parse its input and check authorization inside it.
 
 ```tsx
 // Server Component with Server Action
+const TodoInput = z.object({ title: z.string().trim().min(1).max(200) });
+
 async function createTodo(formData: FormData) {
   'use server';
-  const title = formData.get('title') as string;
-  await db.todos.create({ title });
+  const session = await auth();
+  if (!session?.user) throw new Error('Unauthorized');
+  const { title } = TodoInput.parse({ title: formData.get('title') });
+  await db.todos.create({ title, ownerId: session.user.id });
   revalidatePath('/todos');
 }
 

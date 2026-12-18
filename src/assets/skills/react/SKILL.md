@@ -30,35 +30,41 @@ Sources in `references/sources.md`.
 
 - Order a functional component: hooks → derived state → handlers → return.
 - Share structure through compound components and `children` (`Card` with `Card.Header`), not props.
-- Use context for shared state across distant components, at the level that needs it. Its hook throws outside the provider: `if (!ctx) throw new Error('useAuth must be used within AuthProvider')`.
+- Use context for shared state across distant components, at the level that needs it. Split state and dispatch into two contexts. Its hook throws outside the provider: `if (!ctx) throw new Error('useAuth must be used within AuthProvider')`.
 - Use stable unique IDs as list keys, not the index.
 - Put error boundaries around risky components, and handle loading and error states.
 - Accessibility: `aria-*`, `role`, labels on form inputs.
 - Flag a missing `data-testid` on an interactive element, scope container, list row or dynamic text, and one that is generated, random, hashed, index-based or holds display text or personal data.
+- A Server Action is a public endpoint: parse its input and check authorization inside it.
+
+## Version Gate
+
+Read `react` in the nearest `package.json`; the lockfile has the exact version. Suggest an API only when that version has it. Never flag a correct older form (`forwardRef`, `onSubmit`, `<Ctx.Provider>`).
+
+- React 19+: `ref` as a prop; `<Ctx value>`; `use()`; `<form action>` with `useActionState`, `useFormStatus`, `useOptimistic`; `<title>` and `<meta>` in components.
+- React 19.2+: `useEffectEvent` for non-reactive reads in an effect, never a dep; `<Activity>` hides UI and keeps its state.
 
 ## Hooks
 
 Hooks must be called at the top level — never inside conditions, loops, or nested functions.
-Effects synchronize with external systems; they are not lifecycle methods.
+Effects synchronize with external systems only. No effect for derived values (compute in render), user actions (handler), state reset (`key`) or external stores (`useSyncExternalStore`).
 Every effect that subscribes must return a cleanup function. Deps must be complete — never omit to suppress warnings.
-
-See `references/hooks.md` for rules of hooks, custom hooks, useReducer, and effect anti-patterns.
 
 ## Performance
 
-The React Compiler handles many memoizations automatically. For manual optimization, follow this priority:
+Optimize in this order. If the project uses the React Compiler (`babel-plugin-react-compiler` or `reactCompiler: true`), skip items 3 and 4:
 
 1. Composition first — "before you memo(), try passing children down"
-2. Extract primitives for `useEffect` deps — avoid object/array literals
-3. `useMemo` for expensive computations; `useCallback` for stable handlers to memoized children
+2. Create objects inside the effect; pass primitives as `useEffect` deps
+3. `useMemo` only for a slow computation; `useCallback` for handlers to memoized children
 4. `React.memo` only when parent has stable, memoized callbacks
-5. Virtualize long lists (react-window); lazy-load heavy components
+5. Virtualize long lists; lazy-load heavy components
 
-- Compute derived state during render with `useMemo`, not with `useState` + `useEffect`.
-- Parallelize independent fetches: `await Promise.all([fetchUser(id), fetchOrders(id)])`.
+- Compute derived values during render, not with `useState` + `useEffect`.
+- Load data via the project's loader or query library; an effect fetch sets an `ignore` flag. Start independent fetches in parallel (`Promise.all`).
 - Use a `Set` or `Map` from `useMemo` for O(1) lookups, not `Array.find`/`includes` in render loops.
 - Use direct named imports (tree-shakable), not barrel imports.
-- Give images explicit dimensions, lazy loading, and aspect-ratio.
+- Give images explicit dimensions and aspect-ratio; lazy-load only below the fold, never the first-viewport image.
 
 ## State Architecture
 
@@ -69,14 +75,6 @@ The React Compiler handles many memoizations automatically. For manual optimizat
 | Context | Shared state across distant components |
 | Server Components | Server-only data; zero bundle impact |
 
-Server Components render on the server and stream to the client — no `useEffect`
-or API route required for data fetching.
-
 ## Extended References
 
-- `references/sources.md` — Full bibliography
-- `references/patterns.md` — Extended correct patterns with citations
-- `references/violations.md` — Extended violation examples with citations
-- `references/hooks.md` — Hook rules, custom hooks, useEffect deep-dive, utilities
-- `references/forms.md` — Controlled/uncontrolled, validation, Server Actions
-- `references/error-handling.md` — Error boundaries, Suspense, async error states
+`references/sources.md` · `references/patterns.md` · `references/violations.md` · `references/hooks.md` (effects) · `references/forms.md` (Server Actions) · `references/error-handling.md` (boundaries, Suspense)

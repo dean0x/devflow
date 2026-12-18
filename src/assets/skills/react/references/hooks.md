@@ -45,7 +45,7 @@ function useLocalStorage<T>(key: string, initialValue: T) {
   return [value, setValue] as const;
 }
 
-// CORRECT: Data fetching hook with loading/error states
+// Effect fetch: sets an `ignore` flag; prefer the project's loader or query library
 interface UseQueryResult<T> {
   data: T | undefined;
   isLoading: boolean;
@@ -57,23 +57,29 @@ function useQuery<T>(url: string): UseQueryResult<T> {
   const [data, setData] = useState<T>();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error>();
+  const [reload, setReload] = useState(0);
 
-  const fetchData = useCallback(async () => {
-    setIsLoading(true);
-    setError(undefined);
-    try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error('Failed to fetch');
-      setData(await response.json());
-    } catch (e) {
-      setError(e as Error);
-    } finally {
-      setIsLoading(false);
+  useEffect(() => {
+    let ignore = false;
+    async function load() {
+      setIsLoading(true);
+      setError(undefined);
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Failed to fetch');
+        const json = await response.json();
+        if (!ignore) setData(json);
+      } catch (e) {
+        if (!ignore) setError(e as Error);
+      } finally {
+        if (!ignore) setIsLoading(false);
+      }
     }
-  }, [url]);
+    load();
+    return () => { ignore = true; };
+  }, [url, reload]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
-  return { data, isLoading, error, refetch: fetchData };
+  return { data, isLoading, error, refetch: () => setReload(n => n + 1) };
 }
 ```
 
@@ -112,9 +118,9 @@ function UserOrders({ user }: { user: User }) {
 
 | Anti-Pattern | Correct Approach | Source |
 |-------------|-----------------|--------|
-| Derived state computed in effect | Compute during render with `useMemo` | [13] |
+| Derived state computed in effect | Compute during render; `useMemo` only if slow | [13] |
 | Event handler logic in effect | Move to event handler directly | [13] |
-| Missing dependency in `[]` | Include all dependencies; use `useCallback` to stabilize | [3] |
+| Missing dependency in `[]` | Include all dependencies; move the function into the effect | [3] |
 | Object/array literal in deps | Extract primitives or memoize the reference | [3] |
 | No cleanup for subscriptions | Always return cleanup from `useEffect` | [3] |
 
@@ -157,13 +163,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
     return () => clearTimeout(timer);
   }, [value, delayMs]);
   return debounced;
-}
-
-// Track previous value for comparisons
-function usePrevious<T>(value: T): T | undefined {
-  const ref = useRef<T | undefined>(undefined);
-  useEffect(() => { ref.current = value; }, [value]);
-  return ref.current;
 }
 
 // Detect clicks outside an element
