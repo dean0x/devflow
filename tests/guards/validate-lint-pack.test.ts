@@ -32,7 +32,7 @@ import {
 } from '../helpers.js'
 
 /** The Validate agent body, as resolveAgentSource reads it, in bytes. Registered as `validate-body-max`. */
-const VALIDATE_BODY_MAX_BYTES = 7_358
+const VALIDATE_BODY_MAX_BYTES = 7_560
 
 // ---------------------------------------------------------------------------
 // Corpus
