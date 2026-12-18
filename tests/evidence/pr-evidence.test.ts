@@ -233,7 +233,7 @@ describe('module surface', () => {
       'LOGIN_RE', 'MARKERS', 'METHODS', 'PLAN_HEADING', 'PRECEDENCE', 'SHA_RE', 'STATES', 'TP_LINE_RE',
       'TRUSTED_ASSOCIATIONS', 'TRUSTED_PERMISSIONS', 'VERIFIED_STATES',
       'classify', 'dedupeKey', 'evidenceSections', 'exception', 'findBlock', 'formatEvidenceLine',
-      'isRepoLink', 'matchGlob', 'parseBlock', 'parseClaims', 'parseEvidenceComment', 'parseEvidenceLine',
+      'isRepoLink', 'keepClaimedExits', 'matchGlob', 'parseBlock', 'parseClaims', 'parseEvidenceComment', 'parseEvidenceLine',
       'parseExceptions', 'parsePlan', 'permissionLookups', 'render', 'splice', 'spliceFit', 'tally',
       'tpHash', 'trust',
     ].sort())

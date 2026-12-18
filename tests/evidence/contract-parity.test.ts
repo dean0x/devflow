@@ -9,10 +9,8 @@
  *         RegExp that accepts and rejects exactly what TP_LINE_RE does over a
  *         differential table; the Fields prose names the script's own bounds; the
  *         States, Methods and precedence lists equal STATES, METHODS and PRECEDENCE.
- *         The partial stays import-free with one define (bounding its compile cost), and every
- *         adopter — /plan (#363 P4: its Gate 2 shows
- *         the TP lines its `## Test Plan` section keeps) and /implement (its Phase 1
- *         authors or copies them) — carries the define's whole expansion exactly once.
+ *         The import-free partial has two defines. /implement expands the entry once.
+ *         /plan expands the entry and the states once, through `test_plan_line()`.
  *
  * D-TP-SCENARIO: the scenario reaches the PR body, so neither the contract nor
  * TP_LINE_RE admits `#`, `@`, `/`, `<`, `>` or a backtick in it — the characters an
@@ -59,13 +57,16 @@ const PE = createRequire(import.meta.url)(PR_EVIDENCE_SCRIPT) as ContractExports
 
 const PARTIAL_PATH = path.join(ROOT, 'src', 'assets', 'commands', '_partials', '_plan_contract.mds')
 const PARTIAL_IMPORT = './_partials/_plan_contract.mds'
+const ENTRY_DEFINE = 'test_plan_entry'
 const TP_DEFINE = 'test_plan_line'
 const EM = '—'
 
-/** The contract partial must declare only the test-plan line define. */
-const KNOWN_DEFINES: readonly string[] = [TP_DEFINE]
-/** The command hosts that import the contract partial, sorted. */
-const CONTRACT_ADOPTERS: readonly string[] = ['implement', 'plan']
+const KNOWN_DEFINES = [ENTRY_DEFINE, TP_DEFINE] as const
+/** The adopter hosts, sorted, with the define each host expands. */
+const CONTRACT_ADOPTERS = [
+  { host: 'implement', define: ENTRY_DEFINE },
+  { host: 'plan', define: TP_DEFINE },
+] as const
 
 interface TextFile {
   readonly name: string
@@ -86,15 +87,19 @@ function defineBody(source: string, name: string): string | null {
   return lines.slice(start + 1, end).join('\n')
 }
 
-/**
- * The define's built text: what each adopter expands to — the body as written,
- * since under MDS 0.4 a body with no `{{…}}` compiles to itself. The expansion arm
- * checks this model against the built adopters.
- */
-function contractText(source: string = partialSource()): string {
-  const body = defineBody(source, TP_DEFINE)
-  if (body === null) throw new Error(`${PARTIAL_PATH}: no \`@define ${TP_DEFINE}():\` … \`@end\` block`)
+/** Read a contract define or fail the test if it is absent. */
+function contractBody(source: string, name: string): string {
+  const body = defineBody(source, name)
+  if (body === null) throw new Error(`${PARTIAL_PATH}: no \`@define ${name}():\` … \`@end\` block`)
   return body
+}
+
+/** Expand the one nested entry call in the full plan contract. */
+function contractText(define: typeof ENTRY_DEFINE | typeof TP_DEFINE = TP_DEFINE): string {
+  const source = partialSource()
+  const entry = contractBody(source, ENTRY_DEFINE)
+  if (define === ENTRY_DEFINE) return entry
+  return contractBody(source, TP_DEFINE).replace(`{{${ENTRY_DEFINE}()}}`, () => entry)
 }
 
 /** Escape a literal for a RegExp source — valid under the `u` flag, so `-` is left bare (outside a class it is literal). */
@@ -386,23 +391,30 @@ function collectContractImporters(sources: readonly TextFile[]): string[] {
   return sources.filter(s => importLine.test(s.content)).map(s => s.name).sort()
 }
 
-/** Named collector: the files that do not hold `expansion` exactly once. */
-function collectExpansionDefects(files: readonly TextFile[], expansion: string): string[] {
-  return files
-    .map(f => ({ name: f.name, count: f.content.split(expansion).length - 1 }))
-    .filter(x => x.count !== 1)
-    .map(x => `${x.name}: holds the ${TP_DEFINE}() expansion ${x.count} times (expected 1)`)
+/** Named collector: the files that do not hold their contract expansion exactly once. */
+function collectExpansionDefects(files: readonly (TextFile & { define: typeof ENTRY_DEFINE | typeof TP_DEFINE })[]): string[] {
+  return files.flatMap(({ name, content, define }) => {
+    const expansion = contractText(define)
+    const count = content.split(expansion).length - 1
+    return count === 1 ? [] : [`${name}: holds the ${define}() expansion ${count} times (expected 1)`]
+  })
 }
 
+const builtAdopters = () => CONTRACT_ADOPTERS.map(({ host, define }) => ({
+  name: `${host}.md`, content: requireDistFile(`${host}.md`), define,
+}))
+
 describe('AC-2: the _plan_contract partial', () => {
-  it('declares exactly the one known define, test_plan_line, exported, with no import', () => {
-    const { defines, exports, imports } = collectDeclarations(partialSource())
-    expect(defines, 'the partial holds only the TP-line define').toEqual([...KNOWN_DEFINES])
+  it('declares and exports only the entry and full contract, with no imports', () => {
+    const source = partialSource()
+    const { defines, exports, imports } = collectDeclarations(source)
+    expect(defines).toEqual([...KNOWN_DEFINES])
     expect([...exports].sort()).toEqual([...defines].sort())
     expect(imports).toEqual([])
+    expect(contractBody(source, TP_DEFINE).split(`{{${ENTRY_DEFINE}()}}`)).toHaveLength(2)
   })
 
-  it('known-bad probe: a second define and an import are reported', () => {
+  it('known-bad probe: an extra define and an import are reported', () => {
     const seeded = `@import { x } from "./_y.mds"\n${partialSource()}\n@define smuggled():\nbody\n@end\n`
     const { defines, imports } = collectDeclarations(seeded)
     expect(defines).toContain('smuggled')
@@ -415,7 +427,7 @@ describe('AC-2: the _plan_contract partial', () => {
       content: readFileSync(f, 'utf-8'),
     }))
     expect(corpus.length, 'the src/ .mds walk found nothing').toBeGreaterThanOrEqual(20)
-    expect(collectContractImporters(corpus)).toEqual([...CONTRACT_ADOPTERS])
+    expect(collectContractImporters(corpus)).toEqual(CONTRACT_ADOPTERS.map(({ host }) => host))
   })
 
   it('known-bad probe: an unlisted importer is reported', () => {
@@ -427,17 +439,15 @@ describe('AC-2: the _plan_contract partial', () => {
   })
 
   it('every adopter\'s built command carries the whole expansion exactly once', () => {
-    const expansion = contractText()
-    expect(expansion.length, 'the define body is empty').toBeGreaterThan(600)
-    const files = CONTRACT_ADOPTERS.map(h => ({ name: `${h}.md`, content: requireDistFile(`${h}.md`) }))
-    expect(collectExpansionDefects(files, expansion)).toEqual([])
+    for (const define of KNOWN_DEFINES) expect(contractText(define).length).toBeGreaterThan(600)
+    expect(collectExpansionDefects(builtAdopters())).toEqual([])
   })
 
   it('known-bad probe: a one-character drift in a built copy is reported', () => {
-    const expansion = contractText()
-    const files = CONTRACT_ADOPTERS.map(h => ({ name: `${h}.md`, content: requireDistFile(`${h}.md`) }))
-    const drifted = files.map((f, i) => (i === 0 ? { ...f, content: f.content.replace('unique and ascending', 'unique, ascending') } : f))
-    expect(collectExpansionDefects(drifted, expansion)).toEqual([`${files[0].name}: holds the ${TP_DEFINE}() expansion 0 times (expected 1)`])
+    const files = builtAdopters()
+    const drifted = files.map(f => f.name === 'implement.md'
+      ? { ...f, content: f.content.replace('unique and ascending', 'unique, ascending') } : f)
+    expect(collectExpansionDefects(drifted)).toEqual([`implement.md: holds the ${ENTRY_DEFINE}() expansion 0 times (expected 1)`])
   })
 
   it('the contract names no marker literal and no `<!-- devflow:` text', () => {

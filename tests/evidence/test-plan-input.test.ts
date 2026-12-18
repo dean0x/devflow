@@ -55,8 +55,8 @@ function collectLegacyTestPlanShapes(files: readonly TextFile[]): string[] {
 const CONSUMERS: readonly TextFile[] = [{ name: 'agents/test.md', content: TEST_AGENT }]
 
 /** The shipped wording of the TEST_PLAN input, and the spelling that named a scenario list. */
-const SHIPPED_INPUT = 'TP lines from /plan, /implement or /resolve (if any)'
-const SCENARIO_LIST_INPUT = 'TP lines from /plan, /implement or /resolve, or a scenario list from a planner (if any)'
+const SHIPPED_INPUT = '- **TEST_PLAN**: TP lines from a pasted input or the path form below.'
+const SCENARIO_LIST_INPUT = '- **TEST_PLAN**: TP lines or a scenario list from a planner.'
 
 describe('the Test agent takes its test plan as TP lines', () => {
   it('the corpus is the real agent and declares TEST_PLAN in its Input Context', () => {
