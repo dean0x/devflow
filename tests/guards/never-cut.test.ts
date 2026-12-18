@@ -244,6 +244,18 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     text: REACT_SKILL_TEST_ID_SPAN,
     builds: 'react skill',
   },
+  {
+    name: 'the React review does not require input parsing and authorization in a Server Action',
+    source: 'skills/react/SKILL.md',
+    text: 'A Server Action is a public endpoint: parse its input and check authorization inside it.',
+    builds: 'react skill',
+  },
+  {
+    name: 'the React rule does not tell the writer to parse input and check authorization in a server function',
+    source: 'rules/react.md',
+    text: "A `'use server'` function is a public endpoint: parse its input and check authorization inside it",
+    builds: 'react rule',
+  },
 ]
 
 // ---------------------------------------------------------------------------
@@ -313,7 +325,7 @@ describe('the never-cut prompt items are in every build', () => {
   })
 
   it('the list is closed: every item has a distinct name, a text and a set that is read', () => {
-    expect(NEVER_CUT_ITEMS, 'an item was added or removed: update this count in the same commit').toHaveLength(23)
+    expect(NEVER_CUT_ITEMS, 'an item was added or removed: update this count in the same commit').toHaveLength(25)
     expect(new Set(NEVER_CUT_ITEMS.map(i => i.name)).size, 'two items share a name').toBe(NEVER_CUT_ITEMS.length)
     for (const item of NEVER_CUT_ITEMS) {
       expect(item.text.length, `${item.name}: an empty text would match anywhere`).toBeGreaterThan(10)
