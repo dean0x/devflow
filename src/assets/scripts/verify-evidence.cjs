@@ -161,7 +161,7 @@ const childProcess = require('child_process');
 
 const PE = require(path.join(__dirname, 'pr-evidence.cjs'));
 const { checkFolderChain, maskFences } = require(path.join(__dirname, 'plan-files.cjs'));
-const { gitEnvWithoutRedirects } = require(path.join(__dirname, 'hooks/lib/tracked-areas.cjs'));
+const { DEVFLOW_SPELLINGS, gitEnvWithoutRedirects } = require(path.join(__dirname, 'hooks/lib/tracked-areas.cjs'));
 // D-READINESS-CLASSIFIER: the CI classifier, the merge gate and the workflow-list probe
 // are ci-wait's own, so the two scripts cannot disagree; only ci-wait polls until its
 // deadline, since readiness makes one read. Its main is guarded by
@@ -1098,21 +1098,23 @@ const NOT_A_REPOSITORY_RE = /\bnot a git repository\b/;
 
 /**
  * D-TRACKED-RESULT: whether git tracks one absolute path, asked of the repository the
- * path sits in (`-C` its directory, the name taken literally). `untracked` is a clear
- * answer only: git exits 0 and lists nothing, or says the directory is in no
- * repository. A listed path is `tracked`. A git that could not run or answered
- * anything else, and a call refused past the deadline, is `unknown`. The call sets no
- * time limit.
+ * path sits in. Match literally but ignore case, as the file system can fold case.
+ * Pass the absolute path to the directory probe so Git also folds the folder prefix.
+ * `untracked` is a clear answer only: Git lists nothing or finds no repository.
+ * A failed or refused call is `unknown`. The call sets no time limit.
  *
  * @param {Io} io
  * @param {string} abs
- * @param {string} [root]  also query a known repository by its full relative path
+ * @param {string} [root]  also query a seed target below `.devflow/` from its known root
  * @returns {'untracked' | 'tracked' | 'unknown'}
  */
 function trackedStateOf(io, abs, root) {
   const probe = { ...io, env: { ...gitEnvWithoutRedirects(io.env), LC_ALL: 'C' } };
   const dir = root ?? path.dirname(abs);
-  const r = git(probe, ['-C', dir, '--literal-pathspecs', 'ls-files', '-z', '--', path.relative(dir, abs)], null, LINE_MAX_BUFFER);
+  const names = root === undefined ? [abs] : DEVFLOW_SPELLINGS.map(spelling =>
+    spelling + path.relative(dir, abs).slice(SEED_FOLDERS[0].length));
+  const specs = names.map(name => ':(icase,literal)' + name);
+  const r = git(probe, ['-C', dir, '--no-literal-pathspecs', 'ls-files', '-z', '--', ...specs], null, LINE_MAX_BUFFER);
   if (!answered(r)) return 'unknown';
   if (r.status === 0) return r.stdout.length === 0 ? 'untracked' : 'tracked';
   return root === undefined && r.status === 128 && NOT_A_REPOSITORY_RE.test(r.stderr) ? 'untracked' : 'unknown';
@@ -2541,7 +2543,12 @@ function admitSeed(io, args) {
     return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unusable');
   }
   const root = path.dirname(path.dirname(path.dirname(evidence)));
-  const admitted = checkFolderChain(io.exec, evidence, root, SEED_FOLDERS, true);
+  const probe = { ...io, cwd: root, env: gitEnvWithoutRedirects(io.env) };
+  // Apply the seed run's Git policy without altering the standalone folder check.
+  const admitted = checkFolderChain((_file, argv) => {
+    const r = git(probe, argv, GIT_LOCAL_TIMEOUT_MS, LINE_MAX_BUFFER);
+    return answered(r) ? { status: r.status, stdout: r.stdout } : { status: null };
+  }, evidence, root, SEED_FOLDERS, true);
   // A nested repository under .devflow can hide a tracked path from a probe in docs.
   if (!admitted.ok || trackedStateOf(io, evidence, root) !== 'untracked' || trackedState(io, evidence) !== 'untracked') {
     return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unusable or tracked');

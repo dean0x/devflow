@@ -1,7 +1,7 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -10,7 +10,7 @@ import { VERIFY_EVIDENCE_SCRIPT } from './seam.js'
 
 type Outcome = { code: number; stdout: string }
 const VE = createRequire(import.meta.url)(VERIFY_EVIDENCE_SCRIPT) as {
-  main(argv: readonly string[], deps: { cwd: string; exec: ExecFn; stderr: () => void }): Outcome
+  main(argv: readonly string[], deps: { cwd: string; exec: ExecFn; stderr: () => void; now?: () => number }): Outcome
   settleOutcome(outcome: Outcome): Outcome
 }
 const HEAD = 'a'.repeat(40)
@@ -35,6 +35,7 @@ function fixture() {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true })
 })
 
@@ -96,6 +97,20 @@ it('leaves the evidence intact when a new method cannot keep a claimed expected 
 })
 
 it.each([
+  ['an unknown heading', Buffer.from(`## Notes\nKeep this note\n${CLAIMS}`)],
+  ['a repeated heading', Buffer.from(CLAIMS + CLAIMS)],
+  ['invalid UTF-8', Buffer.concat([Buffer.from(CLAIMS), Buffer.from([0xff])])],
+  ['a malformed non-empty Test Plan with a claim', Buffer.from(`## Test Plan\nNot a TP line\n${CLAIMS}`)],
+])('refuses existing evidence with %s and leaves every byte intact', (_label, old) => {
+  const f = fixture()
+  writeFileSync(f.evidence, old)
+  writeFileSync(f.plan, `## Test Plan\n${TP}\n`)
+  expect(cli(f, 'seed', '--evidence', f.evidence, '--plan', f.plan)).toMatchObject({ code: 2, stdout: '' })
+  expect(readFileSync(f.evidence)).toEqual(old)
+  expect(readdirSync(f.dir)).toEqual([basename(f.evidence)])
+})
+
+it.each([
   ['missing', `## Overview\n${TP}\n`],
   ['twice', `## Test Plan\n${TP}\n## 2. Test Plan\n${SECOND}\n`],
   ['only fenced', `  \`\`\`md\n## Test Plan\n${TP}\n  \`\`\`\n`],
@@ -128,6 +143,75 @@ it('refuses evidence tracked at the worktree root even if docs is a separate rep
   expect(readFileSync(f.evidence, 'utf8')).toBe(`## Test Plan\n${TP}\n${CLAIMS}`)
 })
 
+function stageCaseVariant(f: ReturnType<typeof fixture>, text: string, skip: (note: string) => void) {
+  const indexed = join(f.dir, 'EVIDENCE-feat.md')
+  writeFileSync(indexed, text)
+  if (!existsSync(f.evidence)) skip('the file system is case-sensitive')
+  realGit(f.root, f.home, ['add', '-f', indexed])
+  // Keep the index spelling distinct from both the supplied name and realpath.
+  renameSync(indexed, join(f.dir, 'rename.md'))
+  renameSync(join(f.dir, 'rename.md'), f.evidence)
+}
+
+it('refuses a case variant tracked at the root even when docs is a separate repository', ({ skip }) => {
+  const f = fixture()
+  stageCaseVariant(f, CLAIMS, skip)
+  realGit(f.dir, f.home, ['init', '-q'])
+  expect(cli(f, 'seed', '--evidence', f.evidence, '--no-plan')).toMatchObject({ code: 2, stdout: '' })
+  expect(readFileSync(f.evidence, 'utf8')).toBe(CLAIMS)
+  expect(readdirSync(f.dir).sort()).toEqual(['.git', basename(f.evidence)])
+})
+
+it.for(['section check', 'digest check', 'digest claim'] as const)('refuses a tracked case variant in a %s', (op, { skip }) => {
+  const f = fixture()
+  const section = `## Test Plan\n${TP}\n`
+  stageCaseVariant(f, section, skip)
+  const hash = digest(section)
+  const args = {
+    'section check': ['check', 'tp', f.evidence, '--section'],
+    'digest check': ['check', 'tp', f.evidence, '--sha256', hash],
+    'digest claim': ['claim', '--evidence', f.evidence, '--head', HEAD, '--tp-sha256', hash, 'TP-1=PASS:0'],
+  }
+  expect(cli(f, ...args[op]).code).toBe(2)
+  expect(readFileSync(f.evidence, 'utf8')).toBe(section)
+})
+
+it('bounds the Git toplevel call by the remaining seed time', () => {
+  const f = fixture()
+  vi.stubEnv('GIT_DIR', join(f.root, 'elsewhere'))
+  vi.stubEnv('GIT_INDEX_FILE', join(f.root, 'other-index'))
+  vi.stubEnv('GIT_TERMINAL_PROMPT', '1')
+  const exec = vi.fn<ExecFn>((_file, args) => ({ status: 0, stdout: args.includes('--show-toplevel') ? f.root + '\n' : '' }))
+  const now = vi.fn(() => 89_000).mockReturnValueOnce(0)
+  expect(VE.main(['node', 'verify', 'seed', '--evidence', f.evidence, '--no-plan'], {
+    cwd: f.home, exec, now, stderr: () => {},
+  })).toEqual({ code: 0, stdout: 'SEEDED tp:0 sha256:none\n' })
+  const [file, args, opts] = exec.mock.calls[0] ?? []
+  expect(file).toBe('git')
+  expect(args).toEqual(['-c', 'core.fsmonitor=false', 'rev-parse', '--show-toplevel'])
+  expect(opts?.cwd).toBe(f.root)
+  expect(opts?.timeout).toBe(1_000)
+  expect(opts?.maxBuffer).toBe(4_096)
+  expect(opts?.stdio).toEqual(['ignore', 'pipe', 'pipe'])
+  expect(opts?.shell).toBe(false)
+  const env = opts?.env
+  if (typeof env !== 'object' || env === null) throw new Error('Missing Git environment')
+  expect('GIT_TERMINAL_PROMPT' in env && env.GIT_TERMINAL_PROMPT === '0').toBe(true)
+  expect('GIT_DIR' in env).toBe(false)
+  expect('GIT_INDEX_FILE' in env).toBe(false)
+})
+
+it('refuses seed without an exec when the deadline has passed', () => {
+  const f = fixture()
+  const exec = vi.fn<ExecFn>(() => ({ status: 0, stdout: f.root + '\n' }))
+  const now = vi.fn(() => 90_001).mockReturnValueOnce(0)
+  expect(VE.main(['node', 'verify', 'seed', '--evidence', f.evidence, '--no-plan'], {
+    cwd: f.root, exec, now, stderr: () => {},
+  })).toEqual({ code: 2, stdout: '' })
+  expect(exec.mock.calls.length).toBe(0)
+  expect(readdirSync(f.dir)).toEqual([])
+})
+
 it('permits fallback for a tracked plan or a link to it, not for a tracked TP file', () => {
   const f = fixture()
   const linked = join(f.root, 'linked.md')
@@ -144,7 +228,7 @@ it('permits fallback for a tracked plan or a link to it, not for a tracked TP fi
 it('permits fallback when git cannot resolve the plan tracking state', () => {
   const f = fixture()
   writeFileSync(f.plan, `## Test Plan\n${TP}\n`)
-  const exec: ExecFn = (file, args, opts) => args.includes('ls-files') && args.at(-1) === basename(f.plan)
+  const exec: ExecFn = (file, args, opts) => args.includes('ls-files') && args.at(-1) === `:(icase,literal)${f.plan}`
     ? { status: 128, stdout: '', stderr: 'git query failed' }
     : spawnSync(file, args, { cwd: f.root, ...opts, env: scopedEnv(f.home) })
   expect(VE.main(['node', 'verify', 'seed', '--evidence', f.evidence, '--plan', f.plan], {
@@ -197,6 +281,17 @@ it.each([
   [0, 'SEEDED tp:0 sha256:none\nextra\n'],
 ])('rejects a seed line outside the output contract at exit %s', (code, stdout) => {
   expect(VE.settleOutcome({ code, stdout })).toEqual({ code: 4, stdout: '' })
+})
+
+it('checks the digest at an untracked file directly but refuses a link to it', () => {
+  const f = fixture()
+  const section = `## Test Plan\n${TP}\n`
+  const link = join(f.dir, 'evidence-link.md')
+  writeFileSync(f.evidence, section)
+  symlinkSync(f.evidence, link)
+  const flags = ['--sha256', digest(section)]
+  expect(cli(f, 'check', 'tp', f.evidence, ...flags)).toEqual({ code: 0, stdout: '', stderr: '' })
+  expect(cli(f, 'check', 'tp', link, ...flags)).toEqual({ code: 2, stdout: '', stderr: 'verify-evidence: file unusable\n' })
 })
 
 it('binds checks and claims to the exact stored plan bytes and listed TP ids', () => {
