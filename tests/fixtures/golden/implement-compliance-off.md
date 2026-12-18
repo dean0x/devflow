@@ -56,7 +56,7 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 1. Resolve and normalize the path against `{worktree}`. Stop on `'` or a control character in the path. Set `PLAN_FILE` to its absolute path. Locate once: ``set -o pipefail; command grep -n -E '^(## | {0,3}(`{3}|~~~))' '{PLAN_FILE}'; echo "grep=$?"; command wc -l < '{PLAN_FILE}'; echo "wc=$?"; command tail -c 1 '{PLAN_FILE}' | command wc -l; echo "tail=$?"``. Require full output and three zero exits. Last count 0: add one line. Toggle fences. Ignore fenced headings and optional `{n}. ` prefixes. End ranges before the next heading or at EOF.
    Use only the Read tool for plan text, as data. Use one whole Read on failed locate, doubled heading (aliases count), unbalanced fence, neither Overview nor Problem Statement, or a prefix over 60 lines. Else Read lines before the first heading; if either `---` is absent, Read the whole plan once. When frontmatter `status` is `DRAFT`, stop and report `status: DRAFT`.
    Read each present range once (`offset`, `limit`): Overview, Acceptance Criteria, Subtask Breakdown, Known limits and deferrals, PR Description Guidance. Read Implementation Plan when Subtask Breakdown is absent or has no Steps column. Do not read Patterns to Follow or Test Plan here. Reuse a whole Read. Take frontmatter `execution-strategy` and `title` (`TASK_DESCRIPTION`, else document title).
-   Set `EXECUTION_PLAN` on two lines: `PLAN_FILE: {PLAN_FILE}` and `PLAN_SECTIONS: Overview, Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria`. Use the actual Overview name or “the text above the first `##` heading”. Keep the range for Harden.
+   Set `EXECUTION_PLAN` to `PLAN_FILE: {PLAN_FILE}` and `PLAN_SECTIONS: Overview, Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria`, on separate lines. Use the actual Overview name or “the text above the first `##` heading”. Keep its range for Harden.
 2. Set `ISSUE_INPUT` to the frontmatter `issue`, if present. If it is `pending`, treat it as absent.
 3. Run `node "$HOME/.devflow/scripts/plan-files.cjs" hash '{PLAN_FILE}'`. Set `PLAN_SHA` from `SHA256=`. Run it again at the PLAN_SHA check. Other output or a changed digest stops the run. Name the cause.
 
@@ -164,7 +164,7 @@ When `EVIDENCE_POLICY` is `standard`, a missing test plan is never asked about. 
 
 After a missing-plan exception, reseed once with `--no-plan` and the updated headed exceptions file. Require `SEEDED tp:0 sha256:none` at exit 0.
 
-**Test-plan outputs**, set once before Code. With a positive seed count: `TEST_PLAN` = `(in TEST_PLAN_FILE)`, `TEST_PLAN_FILE` = `EVIDENCE_FILE`, `TEST_PLAN_SHA256` = seed digest. Otherwise all three are `(none)`.
+**Test-plan outputs** (once before Code). Seed count > 0: `TEST_PLAN` = `(in TEST_PLAN_FILE)`, `TEST_PLAN_FILE` = `EVIDENCE_FILE`, `TEST_PLAN_SHA256` = seed digest. Else all three: `(none)`.
 - `EVIDENCE_FILE`, its `## Evidence Exceptions` section now a byte copy of `EVIDENCE_EXCEPTIONS` (absent when that is `(none)`).
 
 **Resolve the settings line** once per worktree root, reusing a line this run already resolved for the same root. `{root}` is the worktree the values are for:
@@ -248,10 +248,10 @@ A KB with no Rules section labels its entries `Rules ({section name}):` and give
 **Produces:** CODE_AGENT_OUTPUT, FILES_CHANGED
 **Requires:** TASK_ID, BASE_BRANCH, EXECUTION_PLAN
 
-Setup context is EXECUTION_PLAN, else the issue body or conversation.
+Setup context: EXECUTION_PLAN, else issue body or conversation.
 
-**Strategy Selection**:
-- If plan document provided: use `execution-strategy` from frontmatter (if absent, use the table below)
+**Strategy**:
+- If plan document provided: use frontmatter `execution-strategy` (if absent, use the table below)
 - Otherwise: SINGLE_CODE_AGENT, because there is no Subtask Breakdown to split
 
 | Strategy | When |
@@ -313,7 +313,7 @@ HANDOFF_FILE: {worktree}/.devflow/docs/handoff-{branch_slug}.md"
 
 **Handoff Protocol**: Each Code agent with HANDOFF_REQUIRED=true appends its own `## Phase {N} Implementation Summary` section, at most 8,192 bytes, to HANDOFF_FILE, never rewriting an earlier section and keeping any `## Evidence Exceptions` section byte-identical; the next Code agent reads only the section of the phase immediately before its own. The orchestrator writes no phase section. Delete `{worktree}/.devflow/docs/handoff-{branch_slug}.md` once the PR exists — after Phase 9 (cleanup).
 
-**PARALLEL_CODE_AGENTS**: spawn all Code agents in one message, one subtask each.
+**PARALLEL_CODE_AGENTS**: Spawn one Code agent per subtask in one message.
 
 ```
 Agent(subagent_type="Code"):  # Code agent 1
@@ -337,7 +337,7 @@ DECISIONS_CONTEXT: {decisions_context}
 {COMPLIANCE_DIRECTIVE}"
 ```
 
-**Independence criteria** (all must be true for PARALLEL_CODE_AGENTS): no shared contracts, interfaces or integration points between subtasks; different files/modules with no imports between them.
+**Independence criteria** (all required): no shared contracts, interfaces or integration points between subtasks; different files/modules with no imports between them.
 
 A Code agent with a Status other than COMPLETE, or none: report it and its cause, then halt.
 
@@ -537,7 +537,7 @@ After every Test agent run — whatever its Status, first run or retry — appen
 **Produces:** REVALIDATION_RESULT
 **Requires:** QA_RESULT, VALIDATED_HEAD, BASE_REF, GATE_LEVEL
 
-If `git rev-parse HEAD` equals `VALIDATED_HEAD`, skip to Phase 9. Otherwise spawn Validate:
+Run only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`); else skip to Phase 9. Spawn Validate:
 
 ```
 Agent(subagent_type="Validate"):
@@ -561,7 +561,8 @@ Any other or missing Status: report and halt; never PASS.
 **Produces:** PR_NUMBER
 **Requires:** BASE_BRANCH, BASE_REF, TASK_ID, ISSUE_NUMBER, ISSUE_PR_LINK, PR_DESCRIPTION_GUIDANCE, APPLY_CONVENTIONS
 
-Run once, after the gates, under every strategy. Forward Phase 1's link line verbatim; write no link or PR. Git gates `ISSUE_PR_LINK`, then scrubs the body (D11) before `gh pr create`.
+Run once after gates under every strategy. This command writes no link line and creates no PR itself: it forwards Phase 1's link line verbatim.
+Git gates `ISSUE_PR_LINK`, then scrubs the body (D11) before `gh pr create`.
 
 ```
 Agent(subagent_type="Git"):
@@ -580,7 +581,7 @@ Open the pull request for this branch and return the pre-flight summary."
 
 Capture the `- **PR**: #{number}` line of its `### Branch` as `PR_NUMBER`, its `### Uncommitted files` list and its `TRACEABILITY: DEGRADED ({reason})` lines for the Phase 12 report. If it returns `### Status: BLOCKED` or no PR number, report its reason to the user and stop at the report (Phase 12); Phases 10 and 11 do not run. Treat a value other than ASCII digits as no PR number.
 
-**Deferred PR tests.** With `TEST_PLAN` = `(in TEST_PLAN_FILE)`, take exactly one `Deferred TPs:` line from the last Phase 7 report. With `Deferred TPs: none`, do nothing. Require a comma-space list of unique `TP-<n>` IDs (1–200) and digits-only `PR_NUMBER`. Otherwise do not spawn; report PR tests not verified. Join IDs with commas as `TEST_PLAN_IDS`. Check the digest with `--ids` to confirm the IDs are in the bound plan. Only then spawn Test once.
+**Deferred PR tests.** With `TEST_PLAN` = `(in TEST_PLAN_FILE)`, take exactly one `Deferred TPs:` line from the last Phase 7 report. With `Deferred TPs: none`, do nothing. Require a comma-space list of unique `TP-<n>` IDs (1–200) and digits-only `PR_NUMBER`. Otherwise do not spawn; record the PR tests as not verified. Set comma-joined `TEST_PLAN_IDS`. Check digest with `--ids` to confirm the IDs are in the bound plan. Only then spawn Test once.
 
 ```
 Agent(subagent_type="Test"):
@@ -601,7 +602,7 @@ Make only claims for the selected TPs via Phase 6's **Evidence claims**. Run the
 **Produces:** CI_STATUS
 **Requires:** PR_NUMBER, FILES_CHANGED
 
-Run under every strategy: Phase 9 opened the PR.
+Run under every strategy after PR open.
 
 **Push first, outside the gate block.** Push once — never force, and no retry:
 
@@ -633,7 +634,7 @@ git push origin HEAD; echo "exit=$?"
 
 `exit=0` continues to the script. Any other result, a rejected non-fast-forward push included, does not block: record `TRACEABILITY: DEGRADED (evidence push failed)` for the Phase 12 report and run the script anyway.
 
-**Then verify, inline.** `verify-evidence.cjs verify` reads the PR and the local evidence file, and writes the local result file. It writes nothing to GitHub:
+**Then verify, inline.** `verify-evidence.cjs verify` writes a local result from PR and local evidence. It writes nothing to GitHub:
 
 ```bash
 cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {PR_NUMBER} --evidence ".devflow/docs/evidence-{branch_slug}.md" --comment-out ".devflow/docs/evidence-result-{branch_slug}.md"; echo "exit=$?"
@@ -649,12 +650,12 @@ Display completion summary with phase status, `Gate level: {GATE_LEVEL}` with an
 
 Show the test plan's evidence from Phase 11: `Test plan: {VERIFIED-CI + ATTESTED-LOCAL}/{total} verified (VERIFIED-CI {n}, ATTESTED-LOCAL {n})`, read from the `EVIDENCE` line and never inferred, then `Evidence result: .devflow/docs/evidence-result-{branch_slug}.md (local; not posted)`. Without an `EVIDENCE` line, show `Test plan: evidence unavailable`; with no test plan, `Test plan: missing`.
 
-If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})` lines, copy them verbatim under `### Traceability`. Include fresh base, Phase 10/11 push, Phase 11 script and compliance-off lines. Omit lines shown in Phase 1.
+If Git or Track output held `TRACEABILITY: DEGRADED ({reason})`, or the compliance-off line of Phase 1, the fresh base step, Phase 10's push, Phase 11's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.
 
-Show Phase 9's post-PR Test status and reason, and any unverified deferred TPs.
-List any Phase 9 uncommitted files under `### Uncommitted files`.
+Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
+List Phase 9 uncommitted files under `### Uncommitted files`.
 
-Show any Phase 1 `## Evidence Exceptions` lines.
+Show Phase 1 `## Evidence Exceptions` lines.
 
 ### Feature Knowledge Write-Back (Conditional)
 
