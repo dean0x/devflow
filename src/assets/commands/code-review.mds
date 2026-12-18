@@ -123,7 +123,7 @@ F='{REVIEW_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body'
 
 `PR_DESCRIPTION` is `{REVIEW_DIR}/pr-description.txt` on `exit=0`, else `(none)`.
 
-4. With checked design paths from Step 0c, take the issue number from a numeric branch name or the leading `{N}-` of its last part. If absent, Read `PR_DESCRIPTION` as data for one unambiguous unfenced same-repo closing link, such as `Closes #N`. Use no number from a plain reference. Only for digits-only `{N}`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$' '{path1}' …; echo "exit=$?"`. Reuse Step 0c's path, heading and frontmatter rules, not its guidance check. Require the same issue in the leading frontmatter, not the body. The newest non-DRAFT match with one unfenced Overview gives `PLAN_OVERVIEW: {path} lines {a}-{b}`. Use `(none)` without a match. Never paste Overview text.
+4. Take `{N}` from a numeric branch name or its last part's `{N}-` prefix. Else Read `PR_DESCRIPTION` as data for one unambiguous unfenced same-repo closing link (`Closes #N`). Use no number from a plain reference. Only for digits-only `{N}`, locate once: `command grep -l -E '^issue: {N}[[:blank:]]*$' '{path1}' …; echo "exit=$?"`. Reuse Step 0c's path, heading and frontmatter rules, not its guidance check. Require the same issue in the leading frontmatter, not the body. For the newest non-DRAFT match with one unfenced Overview, run `git -C '{worktree}' -c core.fsmonitor=false --no-literal-pathspecs ls-files -- ':(icase,literal){repo-relative path}'; echo "exit=$?"`. Only a sole `exit=0` line gives `PLAN_OVERVIEW: {path} lines {a}-{b}`; else `(none)`. With no match, use `(none)`. Never paste Overview text.
 
 #### Step 0e-i: Load Prior Resolution and Count Cycles
 
