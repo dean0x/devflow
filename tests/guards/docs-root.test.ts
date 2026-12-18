@@ -157,7 +157,8 @@ describe('no compiled command reads or writes a relative .devflow/docs path (D-D
   it('/implement keeps its handoff and evidence file names, rooted (the workflow reads them by name)', () => {
     const implement = requireDistFile('implement.md')
     expect(implement).toContain('HANDOFF_FILE: {worktree}/.devflow/docs/handoff-{branch_slug}.md')
-    expect(implement).toContain('check tp "{worktree}/.devflow/docs/evidence-{branch_slug}.md"')
+    expect(implement).toContain('`{worktree}/.devflow/docs/evidence-{branch_slug}.md` (`EVIDENCE_FILE`)')
+    expect(implement).toContain("seed --evidence '{EVIDENCE_FILE}'")
     expect(implement).toContain('render --plan "{worktree}/.devflow/docs/evidence-{branch_slug}.md"')
   })
 
