@@ -322,14 +322,6 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // Reviewer — DATA_FIELD, CONTRACT, CONCEPT, THIRD_PARTY (generic term)
   // -----------------------------------------------------------------------
   {
-    path: 'src/assets/agents/triage.mds',
-    name: 'Reviewer',
-    reason:
-      'DATA_FIELD: reviewer_confidence — issue contract field carrying a confidence ' +
-      'percentage; not an agent spawn',
-    contexts: ['reviewer_confidence'],
-  },
-  {
     path: 'src/assets/mds/git/_ops_steps.mds',
     name: 'Reviewer',
     reason:
