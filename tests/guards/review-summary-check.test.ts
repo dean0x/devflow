@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { countOf, readAgentReference } from '../helpers.js'
+import { countOf, readAgentReference, resolveAgentSource } from '../helpers.js'
 import { seed, seedOnce } from './level-guard-helpers.js'
 
 const DIST = new URL('../../dist/', import.meta.url)
@@ -96,7 +96,7 @@ const FAILED_RULE = '`failed` on any other error or when you do not call Write'
 // The request for the summary file sits in the agent body, at the level of the host's
 // own file rules, because a model may rank the spawn prompt below those rules.
 const EXPLICIT_REQUEST = "That file is the user's explicit request, Markdown included: a pipeline input, not proactive documentation. Write it with the Write tool."
-const readSynthesizeBody = () => readFileSync(new URL('../../src/assets/agents/synthesize.md', import.meta.url), 'utf8')
+const readSynthesizeBody = () => resolveAgentSource('synthesize').content
 
 function collectSynthesizeBodyDefects(body: string): string[] {
   const output = section(body, '## Output', '## Principles')
