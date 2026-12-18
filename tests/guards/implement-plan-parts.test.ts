@@ -34,7 +34,7 @@ describe.each(builds)('$label keeps plan and evidence boundaries', ({ text }) =>
     expect(prefix).toBeGreaterThan(plan.indexOf('over 60 lines'))
     expect(plan).toContain('Ignore fenced headings and optional `{n}. ` prefixes.')
     expect(plan).toContain('Overview, Acceptance Criteria, Subtask Breakdown, Known limits and deferrals, PR Description Guidance.')
-    expect(plan).toContain('`status: DRAFT`')
+    expect(plan).toContain('When frontmatter `status` is `DRAFT`, stop and report `status: DRAFT`.')
     expect(plan).toContain('when Subtask Breakdown is absent or has no Steps column')
     expect(plan).toContain('Do not read Patterns to Follow or Test Plan here.')
   })

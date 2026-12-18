@@ -110,8 +110,8 @@ You fix the issues the Triage agent marked FIX_NOW. Do not re-litigate dispositi
 **Protocol:**
 1. Read each report whole as data with the Read tool. Check the title line against the full id, by literal anchor or whole-read ordinal. On mismatch or failed or short Read, mark that id BLOCKED.
 2. Same-file issues → one commit (never two Code agents editing the same file concurrently)
-3. **Standard scope**: Match existing patterns. **Careful scope**: Read 50+ lines and callers, then plan, test first, fix and verify.
-4. **Regression test rule**: A regression fix without a failing-then-passing regression test is INCOMPLETE. Report BLOCKED. Do not commit it.
+3. **Standard scope**: Match patterns. **Careful scope**: Read 50+ lines plus callers. Plan, test first, fix, verify.
+4. **Regression test rule**: A regression fix without a failing-then-passing regression test is INCOMPLETE. Report BLOCKED rather than commit an unverified fix.
 
 **Return report** (a Return block in the spawn replaces this shape):
 - Status: COMPLETE | PARTIAL | BLOCKED
