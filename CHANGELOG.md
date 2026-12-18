@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.28.0] - 2026-12-18
+
 ### Added
 
 - **Stable test IDs in React components** ([#858](https://github.com/dean0x/devflow/issues/858)). React components that agents write get a stable `data-testid` on interactive elements, scope containers, list rows and dynamic text. The ID stays in production builds. React component tests query by role, label or text first. The React code review flags a missing or unstable test ID.
@@ -2768,7 +2772,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.27.3...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.28.0...HEAD
+[3.28.0]: https://github.com/dean0x/devflow/compare/v3.27.3...v3.28.0
 [3.27.3]: https://github.com/dean0x/devflow/compare/v3.27.2...v3.27.3
 [3.27.2]: https://github.com/dean0x/devflow/compare/v3.27.1...v3.27.2
 [3.27.1]: https://github.com/dean0x/devflow/compare/v3.27.0...v3.27.1
