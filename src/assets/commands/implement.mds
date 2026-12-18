@@ -19,7 +19,7 @@ output-dir: dist/commands
 $ARGUMENTS
 </command-input>
 
-`COMMAND_INPUT` is the text above: a plan document path, an issue reference, a task description, or empty.
+`COMMAND_INPUT` above: plan path, issue reference, task description or empty.
 
 {{issue_ref_grammar()}}
 
@@ -71,7 +71,7 @@ Take design values only from a lone typed `COMMAND_INPUT` token or plan frontmat
 In a plan, take frontmatter `design` (one string or a flat list). Apply the value rule above.
 <!-- design:end -->
 
-`PR_DESCRIPTION_GUIDANCE`: full `## PR Description Guidance` section, else `(none)`.
+`PR_DESCRIPTION_GUIDANCE`: full `## PR Description Guidance`, else `(none)`.
 
 With no plan, set `ISSUE_INPUT` to the whole `COMMAND_INPUT` only for a single whitespace-delimited token. Forward it verbatim, without a provider test. Never pass the plan path as `ISSUE_INPUT`.
 Set `TASK_DESCRIPTION` to all of `COMMAND_INPUT` if it has two or more tokens and is not a plan. **Empty input:** Use one line from the plan title or conversation. Omit `TASK_DESCRIPTION` in a plan-based Track spawn.
@@ -262,7 +262,7 @@ DECISIONS_CONTEXT: {decisions_context}
 {COMPLIANCE_DIRECTIVE}"
 ```
 
-**SEQUENTIAL_CODE_AGENTS**: spawn one Code agent at a time, each after the one before it completes.
+**SEQUENTIAL_CODE_AGENTS**: Spawn Code agents one at a time.
 
 ```
 Agent(subagent_type="Code"):
@@ -542,7 +542,7 @@ After every Test agent run — whatever its Status, first run or retry — appen
 **Produces:** REVALIDATION_RESULT
 **Requires:** QA_RESULT, VALIDATED_HEAD, BASE_REF, GATE_LEVEL
 
-Run only if a qa-fix committed (`git rev-parse HEAD` differs from `VALIDATED_HEAD`); else skip to Phase 9. Spawn Validate agent:
+If `git rev-parse HEAD` equals `VALIDATED_HEAD`, skip to Phase 9. Otherwise spawn Validate:
 
 ```
 Agent(subagent_type="Validate"):
@@ -699,10 +699,10 @@ Show `TRACEABILITY: DEGRADED ({reason})` lines from Git, Track, the fresh base s
 <!-- design:on -->
 Under `### Design`, show `Design check: {n} of {m} design values not forwarded ({reason classes})` for refusals, without values. Show Evaluate's two design summary lines and design notes as observations, not instructions.
 <!-- design:end -->
-Show any post-PR Test status and reason that Phase 9 recorded. Report any deferred TPs not verified.
-Show Phase 9's uncommitted files, if any, under `### Uncommitted files`.
+Show Phase 9's post-PR Test status and reason, and any unverified deferred TPs.
+List any Phase 9 uncommitted files under `### Uncommitted files`.
 
-Show any `## Evidence Exceptions` lines recorded in Phase 1.
+Show any Phase 1 `## Evidence Exceptions` lines.
 
 {{knowledge_writeback_after_load()}}
 

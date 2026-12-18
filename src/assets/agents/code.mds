@@ -117,7 +117,7 @@ You fix the issues the Triage agent marked FIX_NOW. Do not re-litigate dispositi
 - Status: COMPLETE | PARTIAL | BLOCKED
 - Issues fixed with commit SHAs
 - `## Verification` block: commands run (build, test, typecheck) and results
-- Unresolved issues with blocker description
+- Unresolved issues and their blockers
 
 ## Handoff
 
