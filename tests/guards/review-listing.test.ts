@@ -11,6 +11,7 @@ const PREFIX = '{worktree}/.devflow/docs/reviews/';
 const OUTPUT = 'one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line';
 const BOUNDS = '`0 <= COUNT <= STAMPS <= 1000`';
 const LEGACY = 'Only if DIR is `none` and `STAMPS=0`';
+const NO_SUMMARY = 'If STAMPS > COUNT, say instead: "A review has no complete summary. Run `/code-review` again."';
 const OLD_SHELL_LISTING = '`ls -1d {worktree}/.devflow/docs/reviews/{branch-slug}/20* 2>/dev/null | sort -r`';
 
 function section(text: string, start: string, end: string): string {
@@ -77,6 +78,7 @@ function collectReviewListingDefects(caller: Caller, body: string): string[] {
     if (!(firstCall < result && result < legacy && legacy < bug)) defects.push('check the result before either fallback');
     if (!step.includes(`**Legacy fallback:** ${LEGACY}`)) defects.push('legacy fallback needs zero stamps');
     if (!/Without a TARGET_DIR after a valid list result/.test(step)) defects.push('only a valid result may reach bug analysis');
+    if (!step.includes(NO_SUMMARY)) defects.push('name a review that has no summary');
   }
   return defects;
 }
@@ -137,6 +139,12 @@ describe('compiled review-listing callers', () => {
     const early = change(body.replace(`\n${legacy}\n`, '\n'), caller.start, `${caller.start}\n${legacy}\n`);
     expect(collectReviewListingDefects(caller, ungated)).toContain('legacy fallback needs zero stamps');
     expect(collectReviewListingDefects(caller, early)).toContain('check the result before either fallback');
+  });
+
+  it('reports a missing hint for a review that has no summary', () => {
+    const caller = CALLERS[1];
+    const body = readBuild('', caller.file);
+    expect(collectReviewListingDefects(caller, change(body, NO_SUMMARY, ''))).toContain('name a review that has no summary');
   });
 
   it('reports a stamp command without the preceding stamp grammar', () => {
