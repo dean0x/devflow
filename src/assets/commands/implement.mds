@@ -74,7 +74,7 @@ In a plan, take frontmatter `design` (one string or a flat list). Apply the valu
 `PR_DESCRIPTION_GUIDANCE` is the plan's full `## PR Description Guidance` section, or `(none)`.
 
 With no plan, set `ISSUE_INPUT` to the whole `COMMAND_INPUT` only for a single whitespace-delimited token. Forward it verbatim, without a provider test. Never pass the plan path as `ISSUE_INPUT`.
-With no plan, set `TASK_DESCRIPTION` to `COMMAND_INPUT` for two or more tokens, or one line from the conversation for empty input. For plan-based Track input, omit `TASK_DESCRIPTION`.
+Set `TASK_DESCRIPTION` to all of `COMMAND_INPUT` if it has two or more tokens and is not a plan. **Empty input:** Use one line from the plan title or conversation. Omit `TASK_DESCRIPTION` in a plan-based Track spawn.
 
 Only if `ISSUE_INPUT` is given or `ISSUE_REQUIRED` is `true`, spawn Track agent:
 
