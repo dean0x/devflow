@@ -25,10 +25,17 @@
 | 1 | Plan (large) | file read | 104098 | whole | — |
 | 1 | Evidence Test Plan (large) | Write payload | 30561 | whole | — |
 | 7 | Test Plan paste (large) | prompt | 30561 | whole | — |
-| Total | large | — | 289865 | — | — |
+| Total | large, legacy | — | 289865 | — | — |
 | 1 | Render stdout (large) | agent reply | 30615 | whole | — |
 | 9 | Git render paste (large) | prompt | 30615 | whole | — |
-| Total | large, render counted | — | 351095 | — | — |
+| Total | large, legacy, render counted | — | 351095 | — | — |
+| 1 | Plan (large, with Overview) | file read | 88714 | whole | — |
+| 1 | Evidence Test Plan (large, with Overview) | Write payload | 10450 | whole | — |
+| 7 | Test Plan paste (large, with Overview) | prompt | 10450 | whole | — |
+| Total | large, with Overview | — | 234259 | — | — |
+| 1 | Render stdout (large, with Overview) | agent reply | 10504 | whole | — |
+| 9 | Git render paste (large, with Overview) | prompt | 10504 | whole | — |
+| Total | large, with Overview, render counted | — | 255267 | — | — |
 
 ### /code-review
 

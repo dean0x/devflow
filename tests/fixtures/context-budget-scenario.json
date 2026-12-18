@@ -19,8 +19,8 @@
         "end": 11
       },
       "locate": {
-        "bytes": 359,
-        "est4": 359
+        "bytes": 392,
+        "est4": 392
       },
       "sections": {
         "Problem Statement": {
@@ -122,8 +122,8 @@
         "end": 11
       },
       "locate": {
-        "bytes": 188,
-        "est4": 188
+        "bytes": 221,
+        "est4": 221
       },
       "sections": {
         "Acceptance Criteria": {
@@ -169,6 +169,27 @@
           "end": 558
         }
       }
+    },
+    "overview": {
+      "total": { "bytes": 88711, "est4": 88712 },
+      "lines": 684,
+      "prefix": { "bytes": 299, "est4": 300, "start": 1, "end": 15 },
+      "frontmatter": { "bytes": 248, "est4": 248, "start": 1, "end": 12 },
+      "locate": { "bytes": 336, "est4": 336 },
+      "sections": {
+        "Overview": { "bytes": 3931, "est4": 3932, "start": 16, "end": 50 },
+        "Founder notes of 2026-12-17: what changed": { "bytes": 3734, "est4": 3736, "start": 51, "end": 84 },
+        "Cut safety": { "bytes": 15271, "est4": 15272, "start": 85, "end": 201 },
+        "Savings": { "bytes": 2295, "est4": 2296, "start": 202, "end": 224 },
+        "Back-test": { "bytes": 11326, "est4": 11328, "start": 225, "end": 308 },
+        "Acceptance Criteria": { "bytes": 12908, "est4": 12908, "start": 309, "end": 403 },
+        "Subtask Breakdown": { "bytes": 3118, "est4": 3120, "start": 404, "end": 423 },
+        "Implementation Plan": { "bytes": 17408, "est4": 17408, "start": 424, "end": 559 },
+        "Patterns to Follow": { "bytes": 1327, "est4": 1328, "start": 560, "end": 573 },
+        "Known limits and deferrals": { "bytes": 5000, "est4": 5000, "start": 574, "end": 607 },
+        "PR Description Guidance": { "bytes": 1644, "est4": 1644, "start": 608, "end": 632 },
+        "Test Plan": { "bytes": 10450, "est4": 10452, "start": 633, "end": 684 }
+      }
     }
   },
   "reviewSets": {
@@ -188,10 +209,6 @@
         }
       ],
       "anchorLocate": {
-        "bytes": 4000,
-        "est4": 4000
-      },
-      "measuredAnchorLocate": {
         "bytes": 5310,
         "est4": 21240
       }
@@ -316,8 +333,12 @@
       "large": {
         "bytes": 30615,
         "est4": 30615
-      }
+      },
+      "overview": { "bytes": 10504, "est4": 10504 }
     },
+    "approvalStatusDelta": { "bytes": 3, "est4": 4 },
+    "overviewSectionNames": { "bytes": 200, "est4": 200 },
+    "hardenOverviewPath": { "bytes": 120, "est4": 120 },
     "seedCall": {
       "bytes": 560,
       "est4": 560
@@ -369,10 +390,8 @@
       "bytes": 130,
       "est4": 130
     },
-    "designFrontmatter": {
-      "bytes": 400,
-      "est4": 400
-    }
+    "designCandidateLocate": { "bytes": 101, "est4": 104 },
+    "designIssueLocate": { "bytes": 101, "est4": 104 }
   },
   "resolve": {
     "prBody": {
@@ -448,22 +467,6 @@
     "skimPathLine": {
       "bytes": 45,
       "est4": 45
-    }
-  },
-  "floorPercent": {
-    "implement": {
-      "small": 0,
-      "large": 0
-    },
-    "code-review": {
-      "8 focuses": 0
-    },
-    "resolve": {
-      "lean, 3 focuses": 0
-    },
-    "plan": {
-      "small": 0,
-      "large": 0
     }
   }
 }

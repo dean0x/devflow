@@ -23,30 +23,53 @@ function totals(table: string): Map<string, number> {
   return result
 }
 
-const cases = [
-  ['implement', 'small', data.floorPercent.implement.small],
-  ['implement', 'large', data.floorPercent.implement.large],
-  ['plan', 'small', data.floorPercent.plan.small],
-  ['plan', 'large', data.floorPercent.plan.large],
-  ['code-review', '8 focuses', data.floorPercent['code-review']['8 focuses']],
-  ['resolve', 'lean, 3 focuses', data.floorPercent.resolve['lean, 3 focuses']],
+const floors = [
+  ['implement', 'small', 15],
+  ['implement', 'large, with Overview', 30],
+  ['plan', 'small', 11],
+  ['plan', 'large', 30],
+  ['code-review', '8 focuses', 10],
+  ['resolve', 'lean, 3 focuses', 10],
 ] as const
 
+const baseline = totals(readFileSync(before, 'utf-8'))
+const currentRun = runBudget(['--current-only'])
+const current = totals(currentRun.stdout)
+
 describe('static context budget', () => {
-  it('keeps each comparison at or above its static savings floor', () => {
-    const baseline = totals(readFileSync(before, 'utf-8'))
-    const run = runBudget(['--current-only'])
-    expect(run.status, run.stderr).toBe(0)
-    const current = totals(run.stdout)
-    for (const [command, scenario, floor] of cases) {
-      const key = `${command} / ${scenario}`
-      const baseBytes = baseline.get(key) ?? 0
-      const currentBytes = current.get(key) ?? 0
-      expect(baseBytes, key).toBeGreaterThan(0)
-      expect(currentBytes, key).toBeGreaterThan(0)
-      const savedPercent = 100 * (baseBytes - currentBytes) / baseBytes
-      expect(savedPercent, `${key}: ${baseBytes} → ${currentBytes} B`).toBeGreaterThanOrEqual(floor)
-    }
+  it.each(floors)('/%s, %s saves at least %i percent', (command, scenario, floor) => {
+    expect(currentRun.status, currentRun.stderr).toBe(0)
+    const key = `${command} / ${scenario}`
+    const baseBytes = baseline.get(key) ?? 0
+    const currentBytes = current.get(key) ?? 0
+    expect(baseBytes, key).toBeGreaterThan(0)
+    expect(currentBytes, key).toBeGreaterThan(0)
+    const savedPercent = 100 * (baseBytes - currentBytes) / baseBytes
+    expect(savedPercent, `${key}: ${baseBytes} → ${currentBytes} B`).toBeGreaterThanOrEqual(floor)
+  })
+
+  it('separates the eligible large plan from the legacy whole Read', () => {
+    expect(currentRun.status, currentRun.stderr).toBe(0)
+    expect(baseline.get('implement / large, with Overview')).toBe(234259)
+    expect(currentRun.stdout).toContain('| Plan (large, legacy) | file read | 104098 | whole |')
+    expect(currentRun.stdout).toContain('| Plan Overview (large, with Overview) | file read | 3931 | range: Read each present range once | 93283 |')
+    const legacy = current.get('implement / large, legacy') ?? 0
+    expect(legacy).toBeGreaterThan(104098)
+    expect(current.get('implement / large, legacy, render counted')).toBe(legacy + 2 * 30615)
+    expect(currentRun.stdout).not.toContain('| Evidence Test Plan (large) | Write payload |')
+    expect(currentRun.stdout).not.toContain('| Test Plan paste (large) | prompt |')
+  })
+
+  it('counts the seed, measured lean locator, guidance, and single plan Write', () => {
+    expect(currentRun.status, currentRun.stderr).toBe(0)
+    expect(currentRun.stdout).toContain('| Evidence seed call | prompt | 560 |')
+    expect(currentRun.stdout).toContain('| Evidence seed reply | locator output | 84 |')
+    expect(currentRun.stdout).toContain('| Review anchors (lean) | locator output | 5310 |')
+    expect(currentRun.stdout).toContain('| PR guidance | file read | 1117 | range:')
+    expect(currentRun.stdout).toContain('| Final DRAFT artifact (large) | Write payload | 104098 |')
+    expect(currentRun.stdout).toContain('| Approve artifact (large) | Edit payload | 90 |')
+    expect(currentRun.stdout).not.toContain('| Temporary Test Plan (large) |')
+    expect(currentRun.stdout).not.toContain('| Temporary artifact (large) |')
   })
   it('prints a frozen before table and a table from the current build for each command', () => {
     const run = runBudget()
@@ -100,7 +123,11 @@ describe('static context budget', () => {
       return Number('bytes' in value) + Object.values(value).reduce((count, child) => count + checkNumbers(child), 0)
     }
     expect(checkNumbers(data)).toBeGreaterThan(50)
-    for (const [artifact, length] of [[data.artifacts.small, 24595], [data.artifacts.large, 104098]] as const) {
+    for (const [artifact, length] of [
+      [data.artifacts.small, 24595],
+      [data.artifacts.large, 104098],
+      [data.artifacts.overview, 88711],
+    ] as const) {
       const sections = Object.values(artifact.sections)
       expect(sections.length).toBeGreaterThan(0)
       expect(artifact.total.bytes).toBe(length)

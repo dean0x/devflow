@@ -16,6 +16,13 @@ type Row = {
   readonly bound?: Bound
   readonly fallback?: number
 }
+type Case = { name: string; rows: Row[]; extra?: Row[] }
+type Budget = { fixed: Row[]; cases: Case[] }
+
+// Each fallback adds a whole Read to the locator output and the reads made so far.
+function rangeReads(locate: readonly Row[], reads: readonly Row[], whole: Size): Row[] {
+  return reads.map((read, i) => ({ ...read, fallback: sum([...locate, ...reads.slice(0, i + 1), whole]) }))
+}
 
 function row(phase: string, item: string, kind: Kind, size: Size, copies = 1): Row {
   return { phase, item, kind, bytes: size.bytes * copies }
@@ -46,7 +53,7 @@ function formatRow({ phase, item, kind, bytes, bound, fallback }: Row): string {
   return `| ${phase} | ${item} | ${kind} | ${bytes} | ${scope.replaceAll('|', '\\|')} | ${fallback ?? '—'} |`
 }
 
-function table(command: Command, fixed: Row[], cases: ReadonlyArray<{ name: string; rows: Row[]; extra?: Row[] }>): string[] {
+function table(command: Command, { fixed, cases }: Budget): string[] {
   return [
     `### /${command}`, '',
     '| Phase | Item | Kind | Bytes | Bound | Fallback |',
@@ -65,32 +72,80 @@ function table(command: Command, fixed: Row[], cases: ReadonlyArray<{ name: stri
   ]
 }
 
-function implement(fixed: Row[]): string[] {
+const implementCases = [
+  ['small', 'small'],
+  ['large', 'large, legacy'],
+  ['overview', 'large, with Overview'],
+] as const
+const implementRanges = ['Overview', 'Problem Statement', 'Acceptance Criteria', 'Subtask Breakdown',
+  'Known limits and deferrals', 'PR Description Guidance'] as const
+
+function implementPlanRows(key: typeof implementCases[number][0], label: string): Row[] {
+  const artifact = scenario.artifacts[key]
+  const locate = row('1', `Plan locate (${label})`, 'locator output', artifact.locate)
+  const approval = key === 'overview' ? scenario.implement.approvalStatusDelta.bytes : 0
+  const whole = { bytes: artifact.total.bytes + approval }
+  if (key === 'large') {
+    return [locate, row('1', `Plan (${label})`, 'file read', whole)]
+  }
+
+  // Both range cases carry a Steps column. Include the prefix as if the plan were approved.
+  const sections: Readonly<Partial<Record<typeof implementRanges[number], Size>>> = artifact.sections
+  const prefix = row('1', `Plan prefix (${label})`, 'file read', { bytes: artifact.prefix.bytes + approval })
+  const ranges = implementRanges.flatMap(heading => {
+    const size = sections[heading]
+    return size === undefined ? [] : [{
+      ...row('1', `Plan ${heading} (${label})`, 'file read', size),
+      bound: { anchor: 'Read each present range once' },
+    }]
+  })
+  return [locate, ...rangeReads([locate], [
+    { ...prefix, bound: { anchor: 'Read lines before the first heading', limit: 60 } },
+    ...ranges,
+  ], whole)]
+}
+
+function implement(fixed: Row[]): Budget {
   const f = scenario.implement
-  return table('implement', [
+  return { fixed: [
     ...fixed,
     row('1–12', 'Main tool results', 'locator output', f.plumbing),
     row('1–12', 'Replies', 'agent reply', f.replies),
     row('1–12', 'Spawn payloads', 'prompt', f.prompts),
     row('2–12', 'Decisions slices', 'prompt', f.decisionsSlices),
-  ], (['small', 'large'] as const).map(name => {
-    const artifact = scenario.artifacts[name]
-    const tp = artifact.sections['Test Plan']
-    return { name, rows: [
-      row('1', `Plan (${name})`, 'file read', artifact.total),
-      row('1', `Evidence Test Plan (${name})`, 'Write payload', tp),
-      row('7', `Test Plan paste (${name})`, 'prompt', tp),
-    ], extra: [
-      row('1', `Render stdout (${name})`, 'agent reply', f.render[name]),
-      row('9', `Git render paste (${name})`, 'prompt', f.render[name]),
-    ] }
-  }))
+    row('1', 'Evidence seed call', 'prompt', f.seedCall),
+    row('1', 'Evidence seed reply', 'locator output', f.seedReply),
+    row('2–12', 'Plan intent section names', 'prompt', f.overviewSectionNames),
+    row('4', 'Harden intent path', 'prompt', f.hardenOverviewPath),
+    row('7', 'Test Plan path and digest', 'prompt', f.testPathLines),
+  ], cases: implementCases.map(([key, name]) => ({
+    name,
+    rows: implementPlanRows(key, name),
+    extra: [
+      row('1', `Render stdout (${name})`, 'agent reply', f.render[key]),
+      row('9', `Git render paste (${name})`, 'prompt', f.render[key]),
+    ],
+  })) }
 }
 
-function codeReview(fixed: Row[]): string[] {
+function codeReview(fixed: Row[]): Budget {
   const f = scenario.codeReview
-  return table('code-review', fixed, [{ name: `${f.focuses} focuses`, rows: [
-    row('0c', 'Design with PR guidance', 'file read', scenario.artifacts.small.total),
+  const design = scenario.artifacts.small
+  // One candidate matches both lookups. Reuse its heading list and prefix in Step 0d.
+  const locate = [
+    row('0c', 'PR guidance candidate locate', 'locator output', f.designCandidateLocate),
+    row('0c', 'Design range locate', 'locator output', design.locate),
+  ]
+  const reads = rangeReads(locate, [
+    { ...row('0c', 'Design prefix', 'file read', design.prefix),
+      bound: { anchor: 'Read the leading frontmatter before the first unfenced heading', limit: 60 } },
+    { ...row('0c', 'PR guidance', 'file read', design.sections['PR Description Guidance']),
+      bound: { anchor: 'Read only its range' } },
+  ], design.total)
+  return { fixed, cases: [{ name: `${f.focuses} focuses`, rows: [
+    ...locate,
+    ...reads,
+    row('0d', 'Design issue locate', 'locator output', f.designIssueLocate),
     row('0e', 'Prior resolution summary', 'file read', f.priorSummary),
     row('0e', 'Prior resolution copy', 'Write payload', f.priorSummary),
     row('1.1', 'Changed paths', 'file read', f.paths),
@@ -100,12 +155,13 @@ function codeReview(fixed: Row[]): string[] {
     row('2', `Focus replies (${f.focuses})`, 'agent reply', f.focusReply, f.focuses),
     row('2', `Focus spawn payloads (${f.focuses})`, 'prompt', f.focusPrompt, f.focuses),
     row('2', 'Decisions slices', 'prompt', f.focusDecisions, f.focuses),
-  ] }])
+    row('2', `Overview paths (${f.focuses})`, 'prompt', f.overviewPathLine, f.focuses),
+  ] }] }
 }
 
-function resolve(fixed: Row[]): string[] {
+function resolve(fixed: Row[]): Budget {
   const f = scenario.resolve
-  return table('resolve', [
+  return { fixed: [
     ...fixed,
     row('0', 'PR body', 'file read', f.prBody),
     row('1a', 'Lean level reference', 'reference', f.levels),
@@ -117,15 +173,18 @@ function resolve(fixed: Row[]): string[] {
     row('2–10', 'Decisions slices', 'prompt', f.decisionsSlices),
     row('5', 'Resolution summary', 'Write payload', f.summary),
     row('5–10', 'Resolution summary patches', 'Edit payload', f.summaryEdits),
-  ], Object.entries(scenario.reviewSets).map(([name, set]) => ({
-    name: `${name}, ${set.reports.length} focuses`,
-    rows: [row('1', `Review reports (${name})`, 'file read', { bytes: sum(set.reports) })],
-  })))
+  ], cases: Object.entries(scenario.reviewSets).map(([name, set]) => {
+    const locate = row('1', `Review anchors (${name})`, 'locator output', set.anchorLocate)
+    return {
+      name: `${name}, ${set.reports.length} focuses`,
+      rows: [{ ...locate, fallback: locate.bytes + sum(set.reports) }],
+    }
+  }) }
 }
 
-function plan(fixed: Row[]): string[] {
+function plan(fixed: Row[]): Budget {
   const f = scenario.plan
-  return table('plan', [
+  return { fixed: [
     ...fixed,
     row('1–14', 'Main tool results', 'locator output', f.plumbing),
     row('1–14', 'Replies', 'agent reply', f.replies),
@@ -133,14 +192,14 @@ function plan(fixed: Row[]): string[] {
     row('5', 'Decisions slices', 'prompt', f.decisionsSlices),
     row('4–11', 'Pasted replies', 'prompt', f.pastedReplies),
     row('8–13', 'Gate reads', 'file read', f.gateReads),
-  ], (['small', 'large'] as const).map(name => {
-    const artifact = scenario.artifacts[name]
-    return { name, rows: [
-      row('14', `Temporary artifact (${name})`, 'Write payload', artifact.total),
-      row('14', `Temporary Test Plan (${name})`, 'Write payload', artifact.sections['Test Plan']),
-      row('14', `Final artifact (${name})`, 'Write payload', artifact.total),
-    ] }
-  }))
+    row('2', 'Skim report path', 'prompt', f.skimPathLine),
+  ], cases: (['small', 'large'] as const).map(name => ({
+    name,
+    rows: [
+      row('14', `Final DRAFT artifact (${name})`, 'Write payload', scenario.artifacts[name].total),
+      row('14', `Approve artifact (${name})`, 'Edit payload', f.statusEdits),
+    ],
+  })) }
 }
 
 const tables = { implement, 'code-review': codeReview, resolve, plan }
@@ -150,13 +209,14 @@ function currentTables(): { ok: true; lines: string[] } | { ok: false; message: 
   for (const command of commands) {
     const url = new URL(`../dist/commands/${command}.md`, import.meta.url)
     const body = readFileSync(url, 'utf-8')
-    const fixed = sharedRows(command, body)
-    for (const { bound } of fixed) {
+    const budget = tables[command](sharedRows(command, body))
+    const rows = [...budget.fixed, ...budget.cases.flatMap(({ rows, extra = [] }) => [...rows, ...extra])]
+    for (const { bound } of rows) {
       if (bound && !body.includes(bound.anchor)) {
         return { ok: false, message: `/${command}: missing budget anchor ${bound.anchor}` }
       }
     }
-    lines.push(...tables[command](fixed))
+    lines.push(...table(command, budget))
   }
   return { ok: true, lines }
 }
