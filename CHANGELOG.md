@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UI design guidance** ([#864](https://github.com/dean0x/devflow/issues/864)). Agents keep the current look unless asked, pick a quiet or bold style from the surface, build every state, and refuse current AI design patterns by name. Inputs get visible labels and hit targets of at least 24×24 px. The UI review checks states, fonts, type scale and motion per surface.
 - **React guidance** ([#865](https://github.com/dean0x/devflow/issues/865)). Agents and the React review read the project's React version and use the APIs it has (React 19 and 19.2). The React rule and review say when an effect is not needed, where to load data, and that each Server Action parses its input and checks authorization. Devflow corrects the lines on derived state, effect dependencies, previous-value hooks, effect fetches, error text and the Server Action example.
 
+### Fixed
+
+- **Consistent merge verdicts in `/code-review`** ([#894](https://github.com/dean0x/devflow/issues/894)). A script now applies the Merge Rules to the issue counts and report flag. Synthesize explains the result. If the security report exists and the only Blocking issue is MEDIUM, the verdict is `APPROVED WITH COMMENTS`. The Synthesize mode reference ceiling rises from 3,780 to 4,082 bytes for the script call and fallback.
+
 ---
 
 ## [3.28.0] - 2026-12-18

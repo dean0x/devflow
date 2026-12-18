@@ -302,6 +302,20 @@ describe('composeScripts', () => {
     expect(run.stdout).toBe('SHA256=331d26d6d8f862e46ba900811be8a7a1e4dbaa229b14c99becfd5e5151490d95\n');
   }, SUBPROCESS_TIMEOUT_MS);
 
+  it('runs the review verdict script from beside the installed plan-files.cjs', async () => {
+    const home = path.join(tmpDir, 'home');
+    const target = path.join(home, '.devflow', 'scripts');
+    await composeScripts(target);
+    await expect(fs.access(path.join(target, 'plan-files.cjs'))).resolves.toBeUndefined();
+
+    const run = runResolver({
+      home, script: path.join(target, 'review-verdict.cjs'),
+      args: ['--critical', '0', '--high', '0', '--medium', '1', '--security-report', 'yes'],
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toBe('VERDICT=APPROVED WITH COMMENTS\n');
+  }, SUBPROCESS_TIMEOUT_MS);
+
   it('copies pr-evidence.cjs and verify-evidence.cjs to the top level, and the INSTALLED verify-evidence.cjs loads its sibling under the composed {"type":"module"} package (install path pin)', async () => {
     // verify-evidence.cjs requires pr-evidence.cjs through __dirname, so the pair
     // only works when both land side by side at the top of the scripts dir. Running

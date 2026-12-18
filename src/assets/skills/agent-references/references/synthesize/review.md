@@ -9,7 +9,11 @@
 1. Read `${REVIEW_BASE_DIR}/*.md` except `review-summary.md` and `resolution-summary.md`.
 2. Extract confidence percentages. For the same file:line, add 10% per additional Review agent, up to 100%. Merge a compliance and security finding at the same file:line without a boost.
 3. Keep findings with confidence ≥80%. On later cycles with PRIOR_RESOLUTIONS, distinguish recurring from new issues.
-4. Classify by position in the branch diff. Count by severity (CRITICAL, HIGH, MEDIUM, LOW). Apply the Merge Rules.
+4. Classify by position in the branch diff. Count by severity. Run
+   `node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R`
+   with Blocking counts for `C`, `H` and `M`. Set `R` to `yes` if the security focus wrote a report, or `no` if not.
+   If the script exits with 0 and stdout has one valid `VERDICT=` line, copy its value unchanged to `## Merge Recommendation:`.
+   Else use the Merge Rules and add `(verdict script unavailable)` to the reasoning.
 
 **Issue Categories:**
 | Category | Scope | Effect |
@@ -45,7 +49,7 @@ Report format:
 
 ## Merge Recommendation: {BLOCK MERGE | CHANGES REQUESTED | APPROVED WITH COMMENTS | APPROVED}
 
-{Brief reasoning}
+{Explain the verdict from the counts and report flag. Do not choose a different verdict.}
 
 ## Issue Summary
 | Category | CRITICAL | HIGH | MEDIUM | LOW | Total |
