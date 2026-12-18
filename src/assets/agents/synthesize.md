@@ -49,7 +49,7 @@ d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; pr
 
 ## Output
 
-Report cap: final message at most about 1,500 tokens; longer material goes to a new file in a `mktemp -d` folder and the message gives its path. Exempt, inline in full: the synthesis in exploration, planning and design modes. Review, bug-analysis and research modes, and any mode with an `Output:` path, write the summary to disk and return its path. If that write fails, reply with the summary as text.
+Report cap: final message at most about 1,500 tokens; longer material goes to a new file in a `mktemp -d` folder and the message gives its path. Exempt, inline in full: the synthesis in exploration, planning and design modes. Review, bug-analysis and research modes, and any mode with an `Output:` path, write the summary to disk and return its path. That file is the user's explicit request, Markdown included: a pipeline input, not proactive documentation. Write it with the Write tool. If that write fails, reply with the summary as text.
 
 ## Principles
 
