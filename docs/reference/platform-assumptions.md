@@ -90,6 +90,8 @@ The concurrency and depth defaults devflow ships for parallel waves assume the n
 |---|---|---|
 | Subagent nesting is real since Claude Code 2.1.219 (upstream spawn-depth default 3, deliberately kept; tunable via `devflow flags --set subagent-spawn-depth=N`); nested fan-outs share the concurrency pool — `max-concurrent-subagents` default 40 is sized for typical devflow parallel waves | 2026-09-24 | A parallel wave (8-12 Review spawns in `/code-review`, N parallel Code spawns in `/resolve`) whose agents spawn their own sub-agents gets slower with no error: spawns beyond the shared cap queue rather than fail, so wall time is the only signal. If upstream stops sharing one pool across nesting levels, or moves its spawn-depth or concurrency default, the `max-concurrent-subagents` and `subagent-spawn-depth` entries in `src/core/flags.ts` are sized against the wrong model; their recorded `upstreamDefault` values (20 and 3) are what to re-check. |
 
+| A subagent does not see the caller's text on line 1. The host can put a reminder block before the first caller message, and a notice line before a resumed message. | 2026-12-18 | The Fix agent reads its `OPERATION:` header from the leading caller lines after these host lines (#900). If the host adds a new kind of prefix that the agent does not see as host text, Fix returns BLOCKED with "Spawn a new Fix with `OPERATION: <mode>` as line 1." on spawns whose prompt starts with a valid header. |
+
 Working practice that follows from it:
 
 - Use parallel execution where possible
