@@ -186,7 +186,7 @@ When `EVIDENCE_POLICY` is `standard`, a missing test plan is never asked about. 
 
 After a missing-plan exception, reseed once with `--no-plan` and the updated headed exceptions file. Require `SEEDED tp:0 sha256:none` at exit 0.
 
-**Test-plan outputs**, set once before Code. With a positive seed count: `TEST_PLAN` = `(in TEST_PLAN_FILE)`, `TEST_PLAN_FILE` = `EVIDENCE_FILE`, `TEST_PLAN_SHA256` = seed digest. Otherwise all three are `(none)`.
+**Test-plan outputs** (once before Code). Seed count > 0: `TEST_PLAN` = `(in TEST_PLAN_FILE)`, `TEST_PLAN_FILE` = `EVIDENCE_FILE`, `TEST_PLAN_SHA256` = seed digest. Else all three: `(none)`.
 <!-- compliance:on -->
 - `PR_TEST_PLAN_BLOCK`: for a test plan and `exit=0`, use render stdout verbatim minus the `exit=` line. Else `(none)`:
 
@@ -227,10 +227,10 @@ Pass `DECISIONS_CONTEXT` to Code agent (Phase 2) and Harden agent (Phase 4).
 **Produces:** CODE_AGENT_OUTPUT, FILES_CHANGED
 **Requires:** TASK_ID, BASE_BRANCH, EXECUTION_PLAN
 
-Setup context is EXECUTION_PLAN, else the issue body or conversation.
+Setup context: EXECUTION_PLAN, else issue body or conversation.
 
-**Strategy Selection**:
-- If plan document provided: use `execution-strategy` from frontmatter (if absent, use the table below)
+**Strategy**:
+- If plan document provided: use frontmatter `execution-strategy` (if absent, use the table below)
 - Otherwise: SINGLE_CODE_AGENT, because there is no Subtask Breakdown to split
 
 | Strategy | When |
@@ -298,7 +298,7 @@ HANDOFF_FILE: {worktree}/.devflow/docs/handoff-{branch_slug}.md"
 
 **Handoff Protocol**: Each Code agent with HANDOFF_REQUIRED=true appends its own `## Phase {N} Implementation Summary` section, at most 8,192 bytes, to HANDOFF_FILE, never rewriting an earlier section and keeping any `## Evidence Exceptions` section byte-identical; the next Code agent reads only the section of the phase immediately before its own. The orchestrator writes no phase section. Delete `{worktree}/.devflow/docs/handoff-{branch_slug}.md` once the PR exists — after Phase 9 (cleanup).
 
-**PARALLEL_CODE_AGENTS**: spawn all Code agents in one message, one subtask each.
+**PARALLEL_CODE_AGENTS**: Spawn one Code agent per subtask in one message.
 
 ```
 Agent(subagent_type="Code"):  # Code agent 1
@@ -326,7 +326,7 @@ DECISIONS_CONTEXT: {decisions_context}
 {COMPLIANCE_DIRECTIVE}"
 ```
 
-**Independence criteria** (all must be true for PARALLEL_CODE_AGENTS): no shared contracts, interfaces or integration points between subtasks; different files/modules with no imports between them.
+**Independence criteria** (all required): no shared contracts, interfaces or integration points between subtasks; different files/modules with no imports between them.
 
 A Code agent with a Status other than COMPLETE, or none: report it and its cause, then halt.
 
@@ -619,7 +619,7 @@ Make only claims for the selected TPs via Phase 6's **Evidence claims**. Run the
 **Produces:** CI_STATUS
 **Requires:** PR_NUMBER, FILES_CHANGED
 
-Run under every strategy: Phase 9 opened the PR.
+Run under every strategy after PR open.
 
 **Push first, outside the gate block.** Push once — never force, and no retry:
 
@@ -668,7 +668,7 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" publish --p
 
 Drop the `--evidence` pair when that file does not exist or its path does not match `^[A-Za-z0-9._/-]{1,255}$`. `{PR_NUMBER}` is digits only, and the publication value is `auto`, `full`, `off` or `stub`. Capture its stdout as `EVIDENCE_RESULT`; empty stdout, or an exit other than 0 or 2, is `TRACEABILITY: DEGRADED (evidence unavailable)`. It never blocks.
 <!-- compliance:off -->
-**Then verify, inline.** `verify-evidence.cjs verify` reads the PR and the local evidence file, and writes the local result file. It writes nothing to GitHub:
+**Then verify, inline.** `verify-evidence.cjs verify` writes a local result from PR and local evidence. It writes nothing to GitHub:
 
 ```bash
 cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {PR_NUMBER} --evidence ".devflow/docs/evidence-{branch_slug}.md" --comment-out ".devflow/docs/evidence-result-{branch_slug}.md"; echo "exit=$?"

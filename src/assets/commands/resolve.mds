@@ -13,10 +13,10 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/resolve                        (resolve latest review on current branch — or all worktrees)
-/resolve #42                    (resolve issues for specific PR)
-/resolve --review 2026-03-28_0900  (resolve a specific review run by timestamp)
-/resolve --path /path/to/worktree  (resolve a specific worktree only)
+/resolve                        (latest review on current branch or all worktrees)
+/resolve #42                    (specific PR)
+/resolve --review 2026-03-28_0900  (review by timestamp)
+/resolve --path /path/to/worktree  (one worktree)
 ```
 
 ## Phases
