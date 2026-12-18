@@ -14,6 +14,8 @@ import {
   cyclePrev,
   isDirtyModel,
   isDirtyEffort,
+  lockedProviderFor,
+  lockedReason,
   unsavedCount,
   rowState,
   type AgentRow,
@@ -1046,4 +1048,74 @@ it('tabs from effort to provider, then selects the first family of the next prov
   expect(focused.activeField).toBe('provider');
   expect(isDirtyModel(focused.rows[focused.cursor])).toBe(false);
   expect(reduce(focused, 'right').state.rows[focused.cursor].configuredModel).toBe('sol');
+});
+
+describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
+  const claudeOnly = buildPickerAxes({ known: false }, new Set());
+  const codexRow = makeRow({ configuredProvider: 'codex', originalProvider: 'codex', configuredModel: 'sol', originalModel: 'sol' });
+
+  it('locks a saved third-party row only when its provider has no picker choices', () => {
+    expect(lockedProviderFor(codexRow, claudeOnly)).toBe('codex');
+    expect(lockedProviderFor(codexRow, buildPickerAxes(PROVIDER_CATALOG, CODEX_ONLY))).toBeUndefined();
+    expect(lockedProviderFor(makeRow({ configuredModel: 'opus', originalModel: 'opus' }), claudeOnly)).toBeUndefined();
+    expect(lockedProviderFor({ ...codexRow, worker: true }, claudeOnly)).toBeUndefined();
+  });
+
+  it('names an old relay only when the relay proved its version, and the sign-in state otherwise', () => {
+    expect(lockedReason('codex', true)).toBe('Codex models are locked until the relay update.');
+    expect(lockedReason('kimi', false, 'sign-in expired'))
+      .toBe('Kimi models are locked: devflow offers no Kimi choices (sign-in expired).');
+    expect(lockedReason('kimi', undefined)).toBe('Kimi models are locked: devflow offers no Kimi choices.');
+  });
+
+  it('marks a model key press on a locked row and clears the mark on the next key', () => {
+    const state = makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'model' });
+    for (const key of ['right', 'left', 'space'] as const) {
+      const pressed = reduce(state, key).state;
+      expect(pressed.lockedPress).toBe(true);
+      expect(pressed.rows).toBe(state.rows);
+      expect(reduce(pressed, 'tab').state.lockedPress).toBe(false);
+      expect(reduce(pressed, 'x').state.lockedPress).toBe(false);
+    }
+  });
+
+  it('keeps the provider key free on a locked row and does not mark it', () => {
+    const state = makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'provider' });
+    const moved = reduce(state, 'right').state;
+    expect(moved.lockedPress).not.toBe(true);
+    expect(moved.rows[0].configuredProvider).toBeUndefined();
+  });
+
+});
+
+describe('locked model field matches a field that cannot cycle (D-LOCKED-MODEL-REASON)', () => {
+  const claudeOnly = buildPickerAxes({ known: false }, new Set());
+  const codexPicker = buildPickerAxes(modelCatalog([modelRow('codex', 'sol'), modelRow('codex', 'terra')]), CODEX_ONLY);
+  const codexRow = makeRow({ configuredProvider: 'codex', originalProvider: 'codex', configuredModel: 'sol', originalModel: 'sol' });
+  const pressModel = (row: AgentRow, picker: typeof claudeOnly) =>
+    reduce(makeState({ picker, rows: [row], cursor: 0, activeField: 'model' }), 'right').state;
+
+  it('locks a saved row on a provider with no choices, and a row moved back to it', () => {
+    const moved = reduce(makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'provider' }), 'right').state;
+    const back = reduce(moved, 'right').state.rows[0];
+    const mismatch = makeRow({ savedPair: { kind: 'mismatch' }, configuredProvider: 'kimi', originalProvider: 'kimi' });
+    for (const [row, picker] of [[codexRow, claudeOnly], [back, claudeOnly], [mismatch, codexPicker]] as const) {
+      expect(lockedProviderFor(row, picker)).toBeDefined();
+      const after = pressModel(row, picker);
+      expect(after.lockedPress).toBe(true);
+      expect(after.rows[0]).toBe(row);
+    }
+  });
+
+  it('leaves a dormant row, a moved row and an offered provider free to cycle', () => {
+    const dormant = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'sol', savedProvider: 'codex',
+      proxyEnabled: false, installed: true, inRegistry: true });
+    const moved = reduce(makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'provider' }), 'right').state.rows[0];
+    for (const [row, picker] of [[dormant, claudeOnly], [moved, claudeOnly], [codexRow, codexPicker]] as const) {
+      expect(lockedProviderFor(row, picker)).toBeUndefined();
+      const after = pressModel(row, picker);
+      expect(after.lockedPress).not.toBe(true);
+      expect(after.rows[0].configuredModel).not.toBe(row.configuredModel);
+    }
+  });
 });

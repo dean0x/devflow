@@ -16,7 +16,7 @@ import {
 import { buildModelChoices, PROVIDER_ORDER, type ModelChoice } from '../../core/model-choices.js';
 import type { EntryProvider, ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
-import type { RoutingProviderId } from '../../core/routing-providers.js';
+import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -70,6 +70,10 @@ export interface AgentsViewState {
   readonly proxyEnabled: boolean;
   readonly providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
   readonly providerSignIn?: (provider: RoutingProviderId) => ProviderSignInLabel | undefined;
+  /** True only when the live relay proved a version below the pinned one. */
+  readonly relayOutdated?: boolean;
+  /** True only right after a cycle key on a locked model field (D-LOCKED-MODEL-REASON). */
+  readonly lockedPress?: boolean;
   readonly picker: PickerAxes;
   /** Footer lines that name each opt-in provider that is off (D-PROVIDER-SETUP-HINT). */
   readonly providerHint: readonly string[];
@@ -139,6 +143,26 @@ export function choiceFor(row: AgentRow, picker: PickerAxes): ModelChoice | unde
   if (row.worker || (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven'))) return undefined;
   const choice = picker.choices.get(persistedModelFor(row));
   return choice?.provider === persistedProviderFor(row) ? choice : undefined;
+}
+
+/**
+ * D-LOCKED-MODEL-REASON: A row whose provider has no picker choices keeps its model line (D-SAVED-PROVIDER-STOP).
+ * The model key then changes nothing, so the row, the footer and the key press name the cause.
+ * Returns the provider that locks the model field, or undefined when the field can cycle.
+ */
+export function lockedProviderFor(row: AgentRow, picker: PickerAxes): RoutingProviderId | undefined {
+  const provider = row.configuredProvider;
+  return row.worker || provider === undefined || picker.models.has(provider) ? undefined : provider;
+}
+
+/**
+ * D-LOCKED-MODEL-REASON: Name an old relay only when the relay proved its version. Otherwise name the sign-in state.
+ * The next step stays with the relay-update notice in the footer (D-RELAY-COLD-SWAP), so this line gives none.
+ */
+export function lockedReason(provider: RoutingProviderId, relayOutdated: boolean | undefined, signIn?: ProviderSignInLabel): string {
+  const { label } = ROUTING_PROVIDERS[provider];
+  if (relayOutdated === true) return `${label} models are locked until the relay update.`;
+  return `${label} models are locked: devflow offers no ${label} choices${signIn === undefined ? '' : ` (${signIn})`}.`;
 }
 
 export function effortCycleFor(row: AgentRow, picker: PickerAxes): readonly EffortStop[] {
@@ -393,9 +417,11 @@ export function buildRow(input: InitRowInput): AgentRow {
  *
  * Unknown keys → intent 'none', state unchanged (same reference).
  *
- * Reuse the prebuilt picker axes on every keypress.
+ * Reuse the prebuilt picker axes on every keypress. Every key clears the locked-press mark; only a cycle key on a
+ * locked model field sets it again.
  */
-export function reduce(state: AgentsViewState, key: string): ReduceResult {
+export function reduce(input: AgentsViewState, key: string): ReduceResult {
+  const state = input.lockedPress === true ? { ...input, lockedPress: false } : input;
   const { rows, cursor, activeField, viewportOffset, viewportHeight, picker } = state;
   const n = rows.length;
 
@@ -438,6 +464,9 @@ export function reduce(state: AgentsViewState, key: string): ReduceResult {
     case 'left': {
       const row = rows[cursor];
       if (row === undefined) return { state, intent: 'none' };
+      if (activeField === 'model' && lockedProviderFor(row, picker) !== undefined) {
+        return { state: { ...state, lockedPress: true }, intent: 'none' };
+      }
       const newRow = cycleField(row, activeField, key !== 'left', picker);
       return { state: { ...state, rows: replaceRow(rows, cursor, newRow) }, intent: 'none' };
     }
