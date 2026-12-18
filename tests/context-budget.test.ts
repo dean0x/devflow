@@ -60,6 +60,24 @@ describe('static context budget', () => {
     expect(currentRun.stdout).not.toContain('| Test Plan paste (large) | prompt |')
   })
 
+  it('charges each small plan range and carries earlier reads into its fallback', () => {
+    expect(currentRun.status, currentRun.stderr).toBe(0)
+    const { locate, prefix, sections, total } = data.artifacts.small
+    const parts = [
+      ['prefix', prefix], ['Problem Statement', sections['Problem Statement']],
+      ['Acceptance Criteria', sections['Acceptance Criteria']], ['Subtask Breakdown', sections['Subtask Breakdown']],
+      ['PR Description Guidance', sections['PR Description Guidance']],
+    ] as const
+    let fallback = total.bytes + locate.bytes
+    const rows = currentRun.stdout.split('\n').filter(line => line.includes('(small) | file read |'))
+    expect(rows).toHaveLength(parts.length)
+    for (const [i, [part, size]] of parts.entries()) {
+      fallback += size.bytes
+      expect(rows[i]).toContain(`| Plan ${part} (small) | file read | ${size.bytes} |`)
+      expect(rows[i]).toMatch(new RegExp(`\\| ${fallback} \\|$`))
+    }
+  })
+
   it('counts the seed, measured lean locator, guidance, and single plan Write', () => {
     expect(currentRun.status, currentRun.stderr).toBe(0)
     expect(currentRun.stdout).toContain('| Evidence seed call | prompt | 560 |')

@@ -1751,6 +1751,35 @@ describe('a git-tracked evidence or out file counts as absent, like a tracked co
     return dir
   }
 
+  it('refuses tracked section and digest inputs but keeps the plain TP check unchanged', () => {
+    const section = `## Test Plan\n${tpLine(1, 'x', 'manual')}\n`
+    const repo = repoWith({ 'plan.md': { text: section, state: 'staged' } })
+    const plan = path.join(repo, 'plan.md')
+    const alias = path.join(repo, 'alias.md')
+    fs.symlinkSync(plan, alias)
+    expect(runMain(['check', 'tp', plan])).toMatchObject({ code: 0, stdout: '' })
+    for (const input of [plan, alias]) {
+      expect(runMain(['check', 'tp', input, '--section'])).toMatchObject({ code: 2, stdout: '' })
+      expect(runMain(['check', 'tp', input, '--sha256', sha256(section)])).toMatchObject({ code: 2, stdout: '' })
+    }
+  })
+
+  it('refuses malformed or tracked exceptions without a change to existing evidence', () => {
+    const exceptions = '## Evidence Exceptions\n- `test-plan` self-attested by @octocat at 2026-09-25T10:00:00Z: no plan\n'
+    const repo = fs.realpathSync(repoWith({
+      'tracked.md': { text: exceptions, state: 'staged' },
+      'invalid.md': { text: 'not an exception', state: 'untracked' },
+    }))
+    const dir = path.join(repo, '.devflow', 'docs')
+    fs.mkdirSync(dir, { recursive: true })
+    const evidence = writeScratch(dir, 'evidence-test.md', file)
+    for (const name of ['tracked.md', 'invalid.md']) {
+      const result = runMain(['seed', '--evidence', evidence, '--no-plan', '--exceptions', path.join(repo, name)])
+      expect(result).toMatchObject({ code: 2, stdout: '' })
+      expect(fs.readFileSync(evidence, 'utf8')).toBe(file)
+    }
+  })
+
   it.each(['committed', 'staged'] as const)('a %s evidence file is not read: verify acts as if --evidence was not given', state => {
     const repo = repoWith({ 'evidence.md': { text: file, state } })
     const { exec } = twin(scenarioCalls({}), true)

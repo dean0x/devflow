@@ -46,16 +46,10 @@ const IMPLEMENT_LEVELS_REF_MAX_BYTES = 3_034
 /** The Triage severity-tiers reference, in bytes. Registered as `triage-tiers-ref-max`; lowered, never raised. */
 const TRIAGE_TIERS_REF_MAX_BYTES = 4_562
 
-/** The Triage agent body of the curation-on build, dist/agents/triage.md, in bytes. Registered as `triage-body-max`; lowered, never raised. */
+/** Triage body ceilings in bytes. The manifest records each change and its reason. */
 const TRIAGE_BODY_MAX_BYTES = 11_439
-
-/** The Triage agent body of the curation-off build, dist/curation-off/agents/triage.md, in bytes. Registered as `triage-body-curation-off-max`; lowered, never raised. */
 const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_704
-
-/** The Triage agent body of the compliance-off build, dist/compliance-off/agents/triage.md, in bytes. Registered as `triage-body-compliance-off-max`; lowered, never raised. */
 const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_378
-
-/** The Triage agent body of the build with both axes off, dist/curation-compliance-off/agents/triage.md, in bytes. Registered as `triage-body-both-off-max`; lowered, never raised. */
 const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_643
 
 /** The Validate passed-alone re-run reference, in bytes. Registered as `validate-passed-alone-ref-max`; lowered, never raised. */

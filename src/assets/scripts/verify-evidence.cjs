@@ -1106,14 +1106,16 @@ const NOT_A_REPOSITORY_RE = /\bnot a git repository\b/;
  *
  * @param {Io} io
  * @param {string} abs
+ * @param {string} [root]  also query a known repository by its full relative path
  * @returns {'untracked' | 'tracked' | 'unknown'}
  */
-function trackedStateOf(io, abs) {
+function trackedStateOf(io, abs, root) {
   const probe = { ...io, env: { ...gitEnvWithoutRedirects(io.env), LC_ALL: 'C' } };
-  const r = git(probe, ['-C', path.dirname(abs), '--literal-pathspecs', 'ls-files', '-z', '--', path.basename(abs)], null, LINE_MAX_BUFFER);
+  const dir = root ?? path.dirname(abs);
+  const r = git(probe, ['-C', dir, '--literal-pathspecs', 'ls-files', '-z', '--', path.relative(dir, abs)], null, LINE_MAX_BUFFER);
   if (!answered(r)) return 'unknown';
   if (r.status === 0) return r.stdout.length === 0 ? 'untracked' : 'tracked';
-  return r.status === 128 && NOT_A_REPOSITORY_RE.test(r.stderr) ? 'untracked' : 'unknown';
+  return root === undefined && r.status === 128 && NOT_A_REPOSITORY_RE.test(r.stderr) ? 'untracked' : 'unknown';
 }
 
 /**
@@ -2427,7 +2429,7 @@ function findTestPlanSection(text) {
  * @returns {boolean}
  */
 function tpDigestMatches(section, digest, tps, ids) {
-  if (crypto.createHash('sha256').update(section, 'utf8').digest('hex') !== digest) return false;
+  if (sha256(section) !== digest) return false;
   const listed = new Set(tps.map(tp => tp.id));
   return ids.every(id => listed.has(id));
 }
@@ -2531,16 +2533,17 @@ function endWithNewline(text, eol = '\n') {
  *
  * @param {Io} io
  * @param {Extract<ParsedArgs, { kind: 'seed' }>} args
- * @returns {Outcome}
+ * @returns {{ old: fs.Stats | undefined } | Outcome}
  */
-function runSeed(io, args) {
+function admitSeed(io, args) {
   const { evidence, source, exceptions } = args;
   if (!seedPathOk(evidence) || !SEED_TARGET_RE.test(evidence)) {
     return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unusable');
   }
   const root = path.dirname(path.dirname(path.dirname(evidence)));
   const admitted = checkFolderChain(io.exec, evidence, root, SEED_FOLDERS, true);
-  if (!admitted.ok || trackedState(io, evidence) !== 'untracked') {
+  // A nested repository under .devflow can hide a tracked path from a probe in docs.
+  if (!admitted.ok || trackedStateOf(io, evidence, root) !== 'untracked' || trackedState(io, evidence) !== 'untracked') {
     return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unusable or tracked');
   }
   if ((source !== null && !seedPathOk(source.file))
@@ -2560,12 +2563,22 @@ function runSeed(io, args) {
   if (admitted.standing === 'absent' ? old !== undefined : !old?.isFile()) {
     return refuse(io, EXIT_CODES.WRITE_FAILED, 'seed: evidence path changed after admission');
   }
-  let claims = PE.CLAIMS_HEADING + '\n';
-  if (old !== undefined) {
-    const prior = PE.evidenceSections(readTextFile(evidence, true), { raw: true });
-    if (!prior.ok) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence file is unusable');
-    claims = prior.value.claims ?? claims;
-  }
+  return { old };
+}
+
+/**
+ * @param {Io} io
+ * @param {Extract<ParsedArgs, { kind: 'seed' }>} args
+ * @returns {Outcome}
+ */
+function runSeed(io, args) {
+  const admitted = admitSeed(io, args);
+  if ('code' in admitted) return admitted;
+  const { old } = admitted;
+  const { evidence, source, exceptions } = args;
+  const prior = PE.evidenceSections(old === undefined ? '' : readTextFile(evidence, true), { raw: true });
+  if (!prior.ok) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence file is unusable');
+  const claims = prior.value.claims ?? PE.CLAIMS_HEADING + '\n';
   let exceptionSection = '';
   if (exceptions !== null) {
     const text = readTextFile(exceptions);
@@ -2582,12 +2595,14 @@ function runSeed(io, args) {
     if (parsed === null) return refuse(io, EXIT_CODES.OUTPUT_GATE_REFUSED, 'seed: the test plan section is absent or invalid');
     plan = parsed;
   }
-  const text = plan.section + exceptionSection + claims;
+  const section = PE.keepClaimedExits(plan.section, prior.value.testPlan, claims);
+  if (section === null) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: cannot keep a claimed expected exit');
+  const text = section + exceptionSection + claims;
   const written = parseEvidenceText(text) !== null && (old === undefined
     ? publishTextSibling(evidence, text, 0o600, false)
     : replaceTextFile(evidence, text, old.mode & 0o777));
   if (!written) return refuse(io, EXIT_CODES.WRITE_FAILED, 'seed: the evidence file could not be written');
-  const digest = plan.count === 0 ? 'none' : crypto.createHash('sha256').update(plan.section, 'utf8').digest('hex');
+  const digest = plan.count === 0 ? 'none' : sha256(section);
   return { code: EXIT_CODES.OK, stdout: 'SEEDED tp:' + plan.count + ' sha256:' + digest + '\n' };
 }
 

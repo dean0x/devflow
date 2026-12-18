@@ -73,6 +73,28 @@ it('replaces the plan and exceptions but keeps the claims and existing mode exac
   expect(readFileSync(f.evidence, 'utf8')).toBe(CLAIMS)
 })
 
+it.each(['plan', 'tp-file'])('keeps claimed expected exits and hashes the stored bytes on a repeated --%s', kind => {
+  const f = fixture()
+  const old = `${TP} [expect-exit: 3]`
+  const next = TP.replace('short', 'blank')
+  const second = SECOND.replace('manual', 'local')
+  const claims = CLAIMS.replace(' PASS', ' expect-exit:3 FAIL') + `- TP-2 PASS sha:${HEAD} by:test exit:0\n`
+  writeFileSync(f.evidence, `## Test Plan\n${old}\n${second}\n${claims}`)
+  writeFileSync(f.plan, `## Test Plan\r\n${next}\r\n${second} [expect-exit: 1]\r\n`)
+  const expected = `## Test Plan\r\n${next} [expect-exit: 3]\r\n${second}\r\n`
+  expect(cli(f, 'seed', '--evidence', f.evidence, `--${kind}`, f.plan)).toEqual(seeded(2, digest(expected)))
+  expect(readFileSync(f.evidence, 'utf8')).toBe(expected + claims)
+})
+
+it('leaves the evidence intact when a new method cannot keep a claimed expected exit', () => {
+  const f = fixture()
+  const old = `## Test Plan\n${TP} [expect-exit: 3]\n${CLAIMS.replace(' PASS', ' expect-exit:3 FAIL')}`
+  writeFileSync(f.evidence, old)
+  writeFileSync(f.plan, `## Test Plan\n${TP.replace('local', 'manual')}\n`)
+  expect(cli(f, 'seed', '--evidence', f.evidence, '--plan', f.plan)).toMatchObject({ code: 2, stdout: '' })
+  expect(readFileSync(f.evidence, 'utf8')).toBe(old)
+})
+
 it.each([
   ['missing', `## Overview\n${TP}\n`],
   ['twice', `## Test Plan\n${TP}\n## 2. Test Plan\n${SECOND}\n`],
@@ -95,6 +117,15 @@ it('refuses a tracked destination even when the plan cannot parse', () => {
   writeFileSync(f.plan, 'Not a plan\n')
   expect(cli(f, 'seed', '--evidence', f.evidence, '--plan', f.plan)).toMatchObject({ code: 2, stdout: '' })
   expect(readFileSync(f.evidence, 'utf8')).toBe(CLAIMS)
+})
+
+it('refuses evidence tracked at the worktree root even if docs is a separate repository', () => {
+  const f = fixture()
+  writeFileSync(f.evidence, `## Test Plan\n${TP}\n${CLAIMS}`)
+  realGit(f.root, f.home, ['add', '-f', f.evidence])
+  realGit(f.dir, f.home, ['init', '-q'])
+  expect(cli(f, 'seed', '--evidence', f.evidence, '--no-plan')).toMatchObject({ code: 2, stdout: '' })
+  expect(readFileSync(f.evidence, 'utf8')).toBe(`## Test Plan\n${TP}\n${CLAIMS}`)
 })
 
 it('permits fallback for a tracked plan or a link to it, not for a tracked TP file', () => {

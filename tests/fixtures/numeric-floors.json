@@ -990,35 +990,35 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 46108,
-      "pattern": "['implement', 'on-design-on', 46_108]",
+      "ceiling": 46094,
+      "pattern": "['implement', 'on-design-on', 46_094]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/commands/implement.md. Old value: 48016. New value: 46108. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/commands/implement.md. Old value: 46108. New value: 46094. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-implement-max",
-      "ceiling": 44664,
-      "pattern": "['implement', 'on', 44_664],",
+      "ceiling": 44650,
+      "pattern": "['implement', 'on', 44_650],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/design-off/commands/implement.md. Old value: 46572. New value: 44664. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/design-off/commands/implement.md. Old value: 44664. New value: 44650. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 44246,
-      "pattern": "['implement', 'off-design-on', 44_246]",
+      "ceiling": 44232,
+      "pattern": "['implement', 'off-design-on', 44_232]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-off/commands/implement.md. Old value: 46154. New value: 44246. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/curation-off/commands/implement.md. Old value: 44246. New value: 44232. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-implement-curation-off-max",
-      "ceiling": 42802,
-      "pattern": "['implement', 'off', 42_802],",
+      "ceiling": 42788,
+      "pattern": "['implement', 'off', 42_788],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-design-off/commands/implement.md. Old value: 44710. New value: 42802. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/curation-design-off/commands/implement.md. Old value: 42802. New value: 42788. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-plan-max",
@@ -1134,35 +1134,35 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 48073,
-      "pattern": "['implement', 'compliance-off-design-on', 48_073]",
+      "ceiling": 48059,
+      "pattern": "['implement', 'compliance-off-design-on', 48_059]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/compliance-off/commands/implement.md. Old value: 49980. New value: 48073. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/compliance-off/commands/implement.md. Old value: 48073. New value: 48059. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 46629,
-      "pattern": "['implement', 'compliance-off', 46_629],",
+      "ceiling": 46615,
+      "pattern": "['implement', 'compliance-off', 46_615],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/compliance-design-off/commands/implement.md. Old value: 48536. New value: 46629. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/compliance-design-off/commands/implement.md. Old value: 46629. New value: 46615. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 46211,
-      "pattern": "['implement', 'both-off-design-on', 46_211]",
+      "ceiling": 46197,
+      "pattern": "['implement', 'both-off-design-on', 46_197]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-compliance-off/commands/implement.md. Old value: 48118. New value: 46211. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/curation-compliance-off/commands/implement.md. Old value: 46211. New value: 46197. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 44767,
-      "pattern": "['implement', 'both-off', 44_767],",
+      "ceiling": 44753,
+      "pattern": "['implement', 'both-off', 44_753],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-compliance-design-off/commands/implement.md. Old value: 46674. New value: 44767. Reason: Shorten plan reads and evidence instructions without a route change."
+      "description": "Byte ceiling for dist/curation-compliance-design-off/commands/implement.md. Old value: 44767. New value: 44753. Reason: Clarify the prefix limit, no-plan seed and Test claim rules."
     },
     {
       "id": "command-plan-compliance-off-max",

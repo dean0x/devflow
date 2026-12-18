@@ -482,6 +482,37 @@ function parsePlan(text) {
 }
 
 /**
+ * D-SEED-CLAIMED-EXIT: a repeat run can refresh a scenario but must keep the
+ * previous TP's expected exit once it has a claim. Keep all other bytes, including
+ * CRLF. Never carry a nonzero exit onto a method that cannot express it.
+ *
+ * @param {string} section  the new, parsed Test Plan section
+ * @param {string | null} previous
+ * @param {string} claims
+ * @returns {string | null}
+ */
+function keepClaimedExits(section, previous, claims) {
+  if (previous === null || section === '') return section;
+  const existing = parseClaims(claims);
+  if (!existing.ok) return null;
+  if (existing.value.tp.size === 0) return section;
+  const old = parsePlan(previous);
+  if (!old.ok) return old.error.code === 'empty' ? section : null;
+  const expected = new Map(old.value.tps.filter(tp => existing.value.tp.has(tp.id)).map(tp => [tp.id, tp.expectedExit]));
+  const rows = section.split('\n');
+  for (let i = 0; i < rows.length; i++) {
+    const tp = parseTpLine(rows[i].replace(/\r$/, ''));
+    if (tp === null) continue;
+    const exit = expected.get(tp.id);
+    if (exit === undefined || exit === tp.expectedExit) continue;
+    if (exit !== 0 && tp.method !== 'local') return null;
+    const line = tp.line.replace(/ \[expect-exit: [0-9]+\]$/, '');
+    rows[i] = line + (exit === 0 ? '' : ` [expect-exit: ${exit}]`) + (rows[i].endsWith('\r') ? '\r' : '');
+  }
+  return rows.join('\n');
+}
+
+/**
  * @param {string} line
  * @returns {Claim | null}
  */
@@ -1729,6 +1760,7 @@ module.exports = Object.freeze({
   GLOB_RE,
   LOGIN_RE,
   parsePlan,
+  keepClaimedExits,
   parseClaims,
   parseExceptions,
   parseBlock,
