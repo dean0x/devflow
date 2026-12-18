@@ -31,7 +31,7 @@
 1. Use the template below. Reserve its start and end lines for the body boundaries.
 2. Put text not for public posting in a final `## Private notes` section.
 3. Use the Write tool on `${REVIEW_BASE_DIR}/review-summary.md` with the end line after all sections.
-4. Return the path, then one line: `Summary write: written|denied|failed`. Use `written` on success, `denied` on refusal, `failed` on any other error.
+4. Return the path, then one line: `Summary write: written|denied|failed`. Use `written` on success, `denied` only when the permission system refuses the Write call, `failed` on any other error or when you do not call Write.
 5. On `failed`, return the summary body after the status within the reply cap. Never add the end line to a partial body.
 
 Report format:
