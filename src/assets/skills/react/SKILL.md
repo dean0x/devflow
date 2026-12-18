@@ -30,12 +30,12 @@ Sources in `references/sources.md`.
 
 - Order a functional component: hooks → derived state → handlers → return.
 - Share structure through compound components and `children` (`Card` with `Card.Header`), not props.
-- Use context for shared state across distant components, at the level that needs it. Split state and dispatch into two contexts. Its hook throws outside the provider: `if (!ctx) throw new Error('useAuth must be used within AuthProvider')`.
+- Share state via context where distant components need it. Use separate state and dispatch contexts. Outside its provider, the hook throws: `if (!ctx) throw new Error('Missing AuthProvider')`.
 - Use stable unique IDs as list keys, not the index.
 - Put error boundaries around risky components, and handle loading and error states.
 - Accessibility: `aria-*`, `role`, labels on form inputs.
 - Flag a missing `data-testid` on an interactive element, scope container, list row or dynamic text, and one that is generated, random, hashed, index-based or holds display text or personal data.
-- A Server Action is a public endpoint: parse its input and check authorization inside it.
+- Inline `'use server'` functions and all `'use server'` file exports are public endpoints. Parse input and check authorization in each.
 
 ## Version Gate
 

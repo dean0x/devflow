@@ -245,15 +245,15 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     builds: 'react skill',
   },
   {
-    name: 'the React review does not require input parsing and authorization in a Server Action',
+    name: 'the React review does not require input parsing and authorization in inline server functions and all server file exports',
     source: 'skills/react/SKILL.md',
-    text: 'A Server Action is a public endpoint: parse its input and check authorization inside it.',
+    text: "Inline `'use server'` functions and all `'use server'` file exports are public endpoints. Parse input and check authorization in each.",
     builds: 'react skill',
   },
   {
-    name: 'the React rule does not tell the writer to parse input and check authorization in a server function',
+    name: 'the React rule does not require input parsing and authorization in inline server functions and all server file exports',
     source: 'rules/react.md',
-    text: "A `'use server'` function is a public endpoint: parse its input and check authorization inside it",
+    text: "Inline `'use server'` functions and all `'use server'` file exports are public endpoints. Parse input and check authorization in each.",
     builds: 'react rule',
   },
 ]
