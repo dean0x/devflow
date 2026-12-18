@@ -14,7 +14,7 @@
  * follows it. Other tests keep their own pins of the same text; this list does not replace them.
  */
 
-import { describe, it, expect } from 'vitest'
+import { assert, describe, it, expect } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import * as path from 'path'
@@ -93,12 +93,16 @@ interface NeverCutItem {
   readonly builds: BuildSetName
 }
 
-// The two spans that carry the test-ID rule each hold the no-personal-data clause (asserted below).
-// The rule span runs to the end of its bullet, so it also holds the spread ban and the production-build clause.
+// Each span holds its whole test-ID bullet after the list marker.
+// The probes below cut each bullet head, and a separate test checks for the no-personal-data clause.
 const REACT_RULE_TEST_ID_SPAN =
-  'interpolate only an opaque record ID (`user-row-${user.id}`), never an email, name, username or other personal data; ' +
+  '`data-testid` on interactive elements, scope containers, list rows and dynamic text: ' +
+  'static kebab-case `feature-component-element`, unique in scope, never display text or a generated, random, hashed or index value; ' +
+  'interpolate only an opaque record ID (`order-row-${order.id}`), never an email, name, username or other personal data; ' +
   'forward it to the DOM element, never spread an external data object onto it; keep it in production builds, never behind a NODE_ENV check'
-const REACT_SKILL_TEST_ID_SPAN = 'generated, random, hashed, index-based or holds display text or personal data.'
+const REACT_SKILL_TEST_ID_SPAN =
+  'Flag a missing `data-testid` on an interactive element, scope container, list row or dynamic text, ' +
+  'and one that is generated, random, hashed, index-based or holds display text or personal data.'
 
 // A cut never removes an item here; a deliberate change of an item updates this list in the same commit.
 export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
@@ -223,7 +227,7 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     builds: 'docs-framework',
   },
   {
-    name: 'the React rule test-ID line does not limit an interpolated value to an opaque record ID, ban a spread of an external data object or keep the ID in production builds, so a test ID can hold personal data or be absent from a production build',
+    name: 'the React rule does not require stable test IDs on interactive elements, scope containers, list rows and dynamic text, ban display text and generated, random, hashed or index values, or limit interpolation to opaque record IDs',
     source: 'rules/react.md',
     text: REACT_RULE_TEST_ID_SPAN,
     builds: 'react rule',
@@ -235,7 +239,7 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
     builds: 'react rule',
   },
   {
-    name: 'the React review bullet does not flag a generated, random, hashed, index-based or personal-data test ID, so an unstable test ID passes review',
+    name: 'the React review bullet does not flag missing test IDs on the required elements or test IDs that use generated, random or hashed values, indexes, display text or personal data',
     source: 'skills/react/SKILL.md',
     text: REACT_SKILL_TEST_ID_SPAN,
     builds: 'react skill',
@@ -302,8 +306,9 @@ describe('the never-cut prompt items are in every build', () => {
     expect(labels('docs-framework')).toEqual(['docs-framework (skill)'])
     expect(labels('react rule')).toEqual(['react (rule)'])
     expect(labels('react skill')).toEqual(['react (skill)'])
-    for (const builds of CORPUS.values()) {
-      for (const build of builds) expect(build.text.length, `${build.label} is read: an empty build would pass nothing`).toBeGreaterThan(500)
+    for (const [set, builds] of CORPUS) {
+      const floor = set === 'react rule' || set === 'react skill' ? 500 : 1_000
+      for (const build of builds) expect(build.text.length, `${build.label} is read: expected more than ${floor} characters`).toBeGreaterThan(floor)
     }
   })
 
@@ -338,6 +343,18 @@ describe('the never-cut prompt items are in every build', () => {
         ])
       })
     }
+  })
+
+  it.each([
+    ['react rule', 'unique in scope, ', REACT_RULE_TEST_ID_SPAN],
+    ['react skill', 'missing ', REACT_SKILL_TEST_ID_SPAN],
+  ] as const)('known-bad probe: a cut at the head of the %s test-ID bullet is reported', (set, head, span) => {
+    requireCleanBaseline()
+    const [build] = CORPUS.get(set) ?? []
+    const item = NEVER_CUT_ITEMS.find(i => i.builds === set && i.text === span)
+    assert(build && item, `${set}: the build and its test-ID span must exist`)
+    const cut = { ...build, text: seedOnce(build.text, head, '') }
+    expect(collectNeverCutDefects(withBuilds(CORPUS, set, [cut]), NEVER_CUT_ITEMS)).toEqual([defectOf(build.label, item)])
   })
 
   it('known-bad probe: a text that occurs twice in a build is reported', () => {
