@@ -657,6 +657,7 @@ async function buildTuiState(
   catalog: ExternalModelCatalog,
   installDir: string,
   restartHint: string | undefined,
+  relayOutdated: boolean,
   relayVersion?: string | null,
 ): Promise<AgentsViewState> {
   const proxyEnabled = view.phase !== 'disabled';
@@ -734,6 +735,7 @@ async function buildTuiState(
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
     providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+    ...(proxyEnabled && relayOutdated ? { relayOutdated } : {}),
     picker,
     providerHint,
   };
@@ -1247,6 +1249,7 @@ export const agentsCommand = new Command('agents')
     const coldCapable = relay === 'absent' && classifyRelayVersion(runtime?.version ?? null, true) === 'capable';
     const relayVersion = listener?.proof.ok === true ? listener.proof.value.version : coldCapable ? runtime?.version : undefined;
     const catalog = discovered.known || !proxyEnabled ? discovered : getExternalModelsCached(cacheDir, relayVersion ?? undefined, { displayFallback: true });
+    const relayOutdated = relay === 'old' || relay === 'identity';
     const pickerView = view.forPicker(Date.now(), relay === 'capable' || coldCapable, doctor?.ok ? doctor.value : undefined);
     const tuiState = await buildTuiState(
       agentNames,
@@ -1256,6 +1259,7 @@ export const agentsCommand = new Command('agents')
       catalog,
       installDir,
       restartHint,
+      relayOutdated,
       relayVersion,
     );
 

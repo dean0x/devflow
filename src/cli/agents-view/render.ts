@@ -17,6 +17,8 @@ import {
   unsavedCount,
   choiceFor,
   effortCycleFor,
+  lockedProviderFor,
+  lockedReason,
   persistedModelFor,
   persistedProviderFor,
   rowState,
@@ -127,21 +129,27 @@ function modelValue(row: AgentRow, view: AgentsViewState, width: number): string
   const name = sanitizeCell(choice?.name ?? model);
   let mark = '';
   if (mismatch) mark = ' (mismatch)';
+  else if (lockedProviderFor(row, view.picker) !== undefined) mark = ' (locked)';
   else if (choice?.billing === 'paid-only') mark = ' (paid)';
   if (mark.length >= width) return name;
   return truncateVisible(name, width - mark.length) + dim(mark);
 }
 
-function selectedHint(row: AgentRow | undefined, view: AgentsViewState): readonly [string, string] {
+/** Two styled lines for the cursor row. A lock reason wins the second line; a locked key press shows it in yellow. */
+function selectedHint(row: AgentRow | undefined, view: AgentsViewState, columns: number): readonly [string, string] {
   if (row === undefined) return ['', ''];
   const model = persistedModelFor(row);
   const choice = choiceFor(row, view.picker);
   const signIn = signInFor(row, view);
   const line = model === 'default' ? `default (${sanitizeCell(row.shippedDefault)})` : sanitizeCell(model);
-  return [
-    `  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`,
-    choice?.billing === 'paid-only' ? '  The relay refuses it until you set allowPaidModels: true in the Cursor block.' : '',
-  ];
+  const fit = (text: string) => truncateVisible(text, columns);
+  const modelLine = dim(fit(`  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`));
+  const locked = lockedProviderFor(row, view.picker);
+  if (locked !== undefined) {
+    const reason = fit(`  ${lockedReason(locked, view.relayOutdated, signIn)}`);
+    return [modelLine, view.lockedPress === true ? yellow(reason) : dim(reason)];
+  }
+  return [modelLine, dim(fit(choice?.billing === 'paid-only' ? '  The relay refuses it until you set allowPaidModels: true in the Cursor block.' : ''))];
 }
 
 function signInFor(row: AgentRow, view: AgentsViewState) {
@@ -340,7 +348,7 @@ export function renderFrame(
     downIndicator,
     '',
     unsavedLine,
-    ...selectedHint(rows[cursor], state).map(line => dim(truncateVisible(line, dims.cols))),
+    ...selectedHint(rows[cursor], state, dims.cols),
     keybindingsLine,
     proxyHintLine,
     ...providerHintLines,
