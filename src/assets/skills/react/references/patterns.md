@@ -103,12 +103,20 @@ function Editor({ showPreview }: { showPreview: boolean }) {
 function UserOrders({ user }: { user: User }) {
   const userId = user.id;
   const isActive = user.status === 'active';
+  const [result, setResult] = useState<{ userId: User['id']; orders: Order[] }>();
 
   useEffect(() => {
-    if (isActive) {
-      fetchOrders(userId);
-    }
+    if (!isActive) return;
+    let ignore = false;
+    fetchOrders(userId)
+      .then((orders) => { if (!ignore) setResult({ userId, orders }); })
+      .catch((error) => { if (!ignore) reportError(error); });
+    return () => { ignore = true; };
   }, [userId, isActive]); // primitives = stable deps
+
+  return isActive && result && result.userId === userId
+    ? <OrderList orders={result.orders} />
+    : null;
 }
 
 // CORRECT: Stable callback references
@@ -377,11 +385,13 @@ function DataFetcher<T>({ url, children }: DataFetcherProps<T>) {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
+    let ignore = false;
     fetch(url)
       .then((res) => res.json())
-      .then(setData)
-      .catch(setError)
-      .finally(() => setLoading(false));
+      .then((data) => { if (!ignore) setData(data); })
+      .catch((error) => { if (!ignore) setError(error); })
+      .finally(() => { if (!ignore) setLoading(false); });
+    return () => { ignore = true; };
   }, [url]);
 
   return <>{children(data, loading, error)}</>;
@@ -416,7 +426,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    checkSession().then(setUser).finally(() => setIsLoading(false));
+    let ignore = false;
+    checkSession()
+      .then((user) => { if (!ignore) setUser(user); })
+      .catch((error) => { if (!ignore) reportError(error); })
+      .finally(() => { if (!ignore) setIsLoading(false); });
+    return () => { ignore = true; };
   }, []);
 
   const login = async (credentials: Credentials) => {
@@ -579,14 +594,23 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 function SearchInput() {
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query, 300);
+  const [result, setResult] = useState<{ query: string; items: SearchResult[] }>();
 
   useEffect(() => {
-    if (debouncedQuery) {
-      searchApi(debouncedQuery);
-    }
+    if (!debouncedQuery) return;
+    let ignore = false;
+    searchApi(debouncedQuery)
+      .then((items) => { if (!ignore) setResult({ query: debouncedQuery, items }); })
+      .catch((error) => { if (!ignore) reportError(error); });
+    return () => { ignore = true; };
   }, [debouncedQuery]);
 
-  return <input value={query} onChange={(e) => setQuery(e.target.value)} />;
+  return (
+    <>
+      <input value={query} onChange={(e) => setQuery(e.target.value)} />
+      {result?.query === debouncedQuery && <SearchResults items={result.items} />}
+    </>
+  );
 }
 ```
 
@@ -1105,42 +1129,39 @@ interface UseAsyncState<T> {
   isLoading: boolean;
 }
 
-function useAsync<T>(
-  asyncFn: () => Promise<T>,
-  deps: unknown[] = []
-): UseAsyncState<T> & { execute: () => Promise<void> } {
+function useAsync<T>(asyncFn: () => Promise<T>): UseAsyncState<T> & { retry: () => void } {
   const [state, setState] = useState<UseAsyncState<T>>({
     data: null,
     error: null,
-    isLoading: false,
+    isLoading: true,
   });
-
-  const execute = useCallback(async () => {
-    setState({ data: null, error: null, isLoading: true });
-    try {
-      const result = await asyncFn();
-      setState({ data: result, error: null, isLoading: false });
-    } catch (error) {
-      setState({ data: null, error: error as Error, isLoading: false });
-    }
-  }, deps);
-
-  return { ...state, execute };
-}
-
-// Usage
-function DataComponent() {
-  const { data, error, isLoading, execute } = useAsync(
-    () => fetchData(),
-    []
-  );
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    execute();
-  }, [execute]);
+    let ignore = false;
+    async function load() {
+      setState({ data: null, error: null, isLoading: true });
+      try {
+        const result = await asyncFn();
+        if (!ignore) setState({ data: result, error: null, isLoading: false });
+      } catch (error) {
+        if (!ignore) setState({ data: null, error: error as Error, isLoading: false });
+      }
+    }
+    load();
+    return () => { ignore = true; };
+  }, [asyncFn, attempt]);
+
+  const retry = useCallback(() => setAttempt(n => n + 1), []);
+  return { ...state, retry };
+}
+
+// Usage: pass a stable function
+function DataComponent() {
+  const { data, error, isLoading, retry } = useAsync(fetchData);
 
   if (isLoading) return <Spinner />;
-  if (error) return <ErrorMessage error={error} onRetry={execute} />;
+  if (error) return <ErrorMessage error={error} onRetry={retry} />;
   if (!data) return null;
 
   return <DataDisplay data={data} />;

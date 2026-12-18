@@ -100,30 +100,36 @@ function App() {
 Error boundaries do not catch errors in async code. Use state to track async errors:
 
 ```tsx
-function useAsync<T>(asyncFn: () => Promise<T>, deps: unknown[] = []) {
+function useAsync<T>(asyncFn: () => Promise<T>) {
   const [state, setState] = useState<{
     data: T | null; error: Error | null; isLoading: boolean;
-  }>({ data: null, error: null, isLoading: false });
+  }>({ data: null, error: null, isLoading: true });
+  const [attempt, setAttempt] = useState(0);
 
-  const execute = useCallback(async () => {
-    setState({ data: null, error: null, isLoading: true });
-    try {
-      const result = await asyncFn();
-      setState({ data: result, error: null, isLoading: false });
-    } catch (error) {
-      setState({ data: null, error: error as Error, isLoading: false });
+  useEffect(() => {
+    let ignore = false;
+    async function load() {
+      setState({ data: null, error: null, isLoading: true });
+      try {
+        const result = await asyncFn();
+        if (!ignore) setState({ data: result, error: null, isLoading: false });
+      } catch (error) {
+        if (!ignore) setState({ data: null, error: error as Error, isLoading: false });
+      }
     }
-  }, deps);
+    load();
+    return () => { ignore = true; };
+  }, [asyncFn, attempt]);
 
-  return { ...state, execute };
+  const retry = useCallback(() => setAttempt(n => n + 1), []);
+  return { ...state, retry };
 }
 
-// Usage
+// Usage: pass a stable function
 function DataComponent() {
-  const { data, error, isLoading, execute } = useAsync(() => fetchData(), []);
-  useEffect(() => { execute(); }, [execute]);
+  const { data, error, isLoading, retry } = useAsync(fetchData);
   if (isLoading) return <Spinner />;
-  if (error) return <ErrorFallback onRetry={execute} />;
+  if (error) return <ErrorFallback onRetry={retry} />;
   return <DataDisplay data={data} />;
 }
 ```

@@ -109,9 +109,20 @@ function WindowSize() {
 function UserOrders({ user }: { user: User }) {
   const userId = user.id;          // primitive
   const isActive = user.status === 'active';  // primitive
+  const [result, setResult] = useState<{ userId: User['id']; orders: Order[] }>();
+
   useEffect(() => {
-    if (isActive) fetchOrders(userId);
+    if (!isActive) return;
+    let ignore = false;
+    fetchOrders(userId)
+      .then((orders) => { if (!ignore) setResult({ userId, orders }); })
+      .catch((error) => { if (!ignore) reportError(error); });
+    return () => { ignore = true; };
   }, [userId, isActive]);  // stable — no new refs
+
+  return isActive && result && result.userId === userId
+    ? <OrderList orders={result.orders} />
+    : null;
 }
 ```
 
