@@ -32,7 +32,7 @@
  *          the publication partial (its third importer, after the policy resolves).
  *   AC-9   /plan's artifact carries a `## Test Plan` section (required section
  *          7): Gate 2 shows the TP lines in the imported TP-line contract, and
- *          Phase 14 runs `check tp` over them before the artifact's one write —
+ *          Phase 14 runs `check tp --section` after the artifact's one DRAFT write —
  *          so the contract text, whose "Write every" would read as a second write
  *          instruction, stays out of Phase 14 (g5-issue-flow's single-write rule).
  *
@@ -598,14 +598,14 @@ describe('T3: a run with a BLOCKING scenario skipped for its environment reports
 // ---------------------------------------------------------------------------
 
 const CONTRACT_HEAD = '**Test-plan line (TP).**'
-const PLAN_CHECK = '**Check the test plan before the artifact exists:**'
+const PLAN_CHECK = 'node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp \'{the artifact path}\' --section; echo "exit=$?"'
 const PLAN_WRITE = '**Write the artifact now**'
 
 const PLAN_ORDER: readonly OrderRule[] = [
   { label: 'Gate 2 shows the TP lines in the contract\'s shape', before: '#### Phase 13: Gate 2', after: CONTRACT_HEAD },
   { label: 'the contract stays out of Phase 14', before: CONTRACT_HEAD, after: '#### Phase 14: Output' },
   { label: 'the Test Plan section is listed in Phase 14', before: '#### Phase 14: Output', after: '8. **Test Plan** — ' },
-  { label: 'the plan is checked before the artifact is written', before: PLAN_CHECK, after: PLAN_WRITE },
+  { label: 'the artifact exists before the on-disk check', before: PLAN_WRITE, after: PLAN_CHECK },
 ]
 
 /** Named collector: what /plan's built text lacks for the `## Test Plan` section. */
@@ -614,28 +614,27 @@ function collectPlanTestPlanDefects(plan: string): string[] {
   const lines = plan.split('\n')
   if (lines.filter(l => l === '### 7. PR Description Guidance').length !== 1) out.push('`### 7.` lost its number')
   if (!lines.some(l => l.startsWith('   - Test strategy — the test plan as TP lines'))) out.push('Gate 2 does not list the TP lines')
-  const check = lines.find(l => l.startsWith('node ') && l.includes('verify-evidence.cjs" check tp <that file>; echo "exit=$?"'))
-  if (check === undefined) out.push('Phase 14 runs no `check tp`')
   return out
 }
 
 describe('AC-9: /plan keeps a checked `## Test Plan` section', () => {
-  it('Gate 2 shows the contract, the Test Plan section is listed and the check precedes the one write', () => {
+  it('Gate 2 shows the contract and Phase 14 checks the section in the written artifact', () => {
     const plan = requireDistFile('plan.md')
     expect(plan.split(CONTRACT_HEAD).length - 1, 'the contract expands exactly once').toBe(1)
     expect(collectPlanTestPlanDefects(plan)).toEqual([])
   })
 
-  it('known-bad probes: a lost Test Plan section and a check moved after the write are reported', () => {
+  it('known-bad probes: a lost Test Plan section and a check moved before the write are reported', () => {
     const plan = requireDistFile('plan.md')
     const noSection = plan.replace('8. **Test Plan** — ', '8. Test plan — ')
     expect(noSection, 'the seed must land').not.toBe(plan)
     expect(collectPlanTestPlanDefects(noSection)).toEqual([
       'plan.md: [the Test Plan section is listed in Phase 14] after anchor absent: "8. **Test Plan** — "',
     ])
-    const late = plan.replace(PLAN_CHECK, 'Check later:').replace(PLAN_WRITE, `${PLAN_WRITE}\n\n${PLAN_CHECK}`)
-    expect(collectPlanTestPlanDefects(late)).toEqual([
-      `plan.md: [the plan is checked before the artifact is written] "${PLAN_CHECK}" does not precede "${PLAN_WRITE}"`,
+    expect(plan).toContain(PLAN_CHECK)
+    const early = plan.replace(PLAN_CHECK, '').replace(PLAN_WRITE, `${PLAN_CHECK}\n\n${PLAN_WRITE}`)
+    expect(collectPlanTestPlanDefects(early)).toEqual([
+      `plan.md: [the artifact exists before the on-disk check] "${PLAN_WRITE}" does not precede "${PLAN_CHECK}"`,
     ])
   })
 })

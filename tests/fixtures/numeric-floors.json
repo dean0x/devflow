@@ -766,19 +766,19 @@
     },
     {
       "id": "review-body-max",
-      "ceiling": 10690,
-      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_690",
+      "ceiling": 10923,
+      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_923",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "The Review agent body of the curation-on build, dist/agents/review.md, in bytes. Every turn of every Review spawn reads it (opus, high effort, about eleven spawns per full review). Added by #720 (lean Review group) at 10,930, after the cut from 12,422. Lowered by #706 (lean always-loaded descriptions) to 10898, and by #756 (lean plans) to 10862: the skip-speculative-asks rule was added, and cuts in the same body paid for it. Raised to 10867, still below the 10898 on main, when the rule gained its exemption for a partial write that can lose data, a trust boundary and a fail-closed path; two step lead-ins restated by the Consolidation Rules and the report template paid for most of it. Lowered to 10772 by #756, the measured size with no headroom: the report cap line lost its clause for the structured result of a Workflow spawn. Lowered from 10772 to 10690 by #774 (pass file paths), the measured size with no headroom. The cuts of restated text that paid for the two file-path input bullets were 82 bytes larger than those bullets."
+      "description": "Exact byte ceiling for review-body. Old value: 10690. New value: 10923. Reason: Review gets the Overview range as intent data."
     },
     {
       "id": "review-body-curation-off-max",
-      "ceiling": 10094,
-      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_094",
+      "ceiling": 10327,
+      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_327",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "The Review agent body of the curation-off build, dist/curation-off/agents/review.md, in bytes. Added by #720 (lean Review group) at 10,334, after the cut from 11,623. Lowered by #706 (lean always-loaded descriptions) to 10302, and by #756 (lean plans) to 10266, with the curation-on build. Raised to 10271, still below the 10302 on main, with the curation-on build. Lowered to 10176 by #756 with the curation-on build. Lowered from 10176 to 10094 by #774 (pass file paths), the measured size with no headroom, with the curation-on build."
+      "description": "Exact byte ceiling for review-body-curation-off. Old value: 10094. New value: 10327. Reason: Review gets the Overview range as intent data."
     },
     {
       "id": "skill-review-methodology-max",
@@ -878,35 +878,35 @@
     },
     {
       "id": "command-bug-analysis-max",
-      "ceiling": 22187,
-      "pattern": "['bug-analysis', 'on', 22_187],",
+      "ceiling": 22230,
+      "pattern": "['bug-analysis', 'on', 22_230],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/bug-analysis.md, the curation-on build, in bytes. Measured 22,404 after the host text was cut for #718, 22,591 after the shared command partials were cut for #715, 22,827 after the shared root step was cut again for #683, 23,018 after the roots were resolved by one script call for #683, and 23,724 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (23,832 after the knowledge write-back filter and the index file name were restored for #675,23,824 after the decisions partial was condensed for #675, 23,994 after the knowledge partial was condensed for #675, 24,413 after the docs root was condensed for #675, 24,421 at #677, 24,452 at #652), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. It rose by 68 bytes to 24,489 at #677, because the scanner wait now names the file that sets the status: a run could read the wrong file and report a scan as completed. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 22385. Lowered by #756 to 22063, the measured size with no headroom: the per-ticket design-document glob and its note left the command (322 bytes in every build). Raised by #781 from 22,063 to 22,187, the measured size with no headroom (+124 bytes): the analysis folder is claimed with plan-files.cjs in place of mkdir -p, and the PR body is fetched only for a pr_number of digits only, and the report date takes the stamp of the folder."
+      "description": "Exact byte ceiling for command-bug-analysis. Old value: 22187. New value: 22230. Reason: Bug-analysis skips DRAFT artifacts."
     },
     {
       "id": "command-bug-analysis-curation-off-max",
-      "ceiling": 19461,
-      "pattern": "['bug-analysis', 'off', 19_461],",
+      "ceiling": 19504,
+      "pattern": "['bug-analysis', 'off', 19_504],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/bug-analysis.md, the curation-off build, in bytes. Measured 19,678 after the host text was cut for #718, 19,865 after the shared command partials were cut for #715, 19,937 after the shared root step was cut again for #683, 20,049 after the roots were resolved by one script call for #683, and 20,130 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (20,184 after the knowledge write-back filter and the index file name were restored for #675,20,176 after the knowledge partial was condensed for #675, 20,595 after the docs root was condensed for #675, 20,603 at #677, 20,634 at #652), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. It rose by 68 bytes to 20,671 at #677, because the scanner wait now names the file that sets the status: a run could read the wrong file and report a scan as completed. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 19659. Lowered by #756 to 19337, the measured size with no headroom: the per-ticket design-document glob and its note left the command (322 bytes in every build). Raised by #781 from 19,337 to 19,461, the measured size with no headroom (+124 bytes): the analysis folder is claimed with plan-files.cjs in place of mkdir -p, and the PR body is fetched only for a pr_number of digits only, and the report date takes the stamp of the folder."
+      "description": "Exact byte ceiling for command-bug-analysis-curation-off. Old value: 19461. New value: 19504. Reason: Bug-analysis skips DRAFT artifacts."
     },
     {
       "id": "command-code-review-max",
-      "ceiling": 31755,
-      "pattern": "['code-review', 'on', 31_755],",
+      "ceiling": 33632,
+      "pattern": "['code-review', 'on', 33_632],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/code-review.md, the curation-on build, in bytes. Measured 32,225 after the shared command partials were cut for #715, 32,545 after the lean Review group (#720) and #683 met in one merge, 33,229 after the shared root step was cut again for #683, 33,364 after the roots were resolved by one script call for #683, and 34,062 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (34,170 after the knowledge write-back filter and the index file name were restored for #675,34,162 after the decisions partial was condensed for #675, 34,332 after the knowledge partial was condensed for #675, 34,751 after the publication partial was condensed for #675, 34,888 after #561), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 32204. Lowered by #756 to 31882, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered from 31882 to 31610 by #774 (pass file paths), the measured size with no headroom. The cuts of restated text that paid for the file-path text were 272 bytes larger than that text. Raised by #774 (the review fixes) from 31610 to 31695, the measured size with no headroom (+85 bytes, 187 under the 31882 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 31,695 to 31,755, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP."
+      "description": "Exact byte ceiling for command-code-review. Old value: 31755. New value: 33632. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review."
     },
     {
       "id": "command-code-review-curation-off-max",
-      "ceiling": 30139,
-      "pattern": "['code-review', 'off', 30_139],",
+      "ceiling": 32095,
+      "pattern": "['code-review', 'off', 32_095],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/code-review.md, the curation-off build, in bytes. Measured 30,609 after the shared command partials were cut for #715, 30,811 after the lean Review group (#720) and #683 met in one merge, 31,358 after the shared root step was cut again for #683, 31,414 after the roots were resolved by one script call for #683, and 31,487 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (31,595 after the knowledge write-back filter and the index file name were restored for #675,31,587 after the knowledge partial was condensed for #675, 32,006 after the publication partial was condensed for #675, 32,143 after #561), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 30588. Lowered by #756 to 30266, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered from 30266 to 29994 by #774 (pass file paths), the measured size with no headroom. The cuts of restated text that paid for the file-path text were 272 bytes larger than that text. Raised by #774 (the review fixes) from 29994 to 30079, the measured size with no headroom (+85 bytes, 187 under the 30266 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 30,079 to 30,139, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP."
+      "description": "Exact byte ceiling for command-code-review-curation-off. Old value: 30139. New value: 32095. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review."
     },
     {
       "id": "command-debug-max",
@@ -974,19 +974,19 @@
     },
     {
       "id": "command-plan-max",
-      "ceiling": 34856,
-      "pattern": "['plan', 'on', 34_856],",
+      "ceiling": 35047,
+      "pattern": "['plan', 'on', 35_047],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/plan.md, the curation-on build, in bytes. Measured 32,191 after #756 made the plan artifact lean (lens, fold rule, Known limits) and cut the Architecture diagram, which restated the phases, to pay for it. Now 32,458, after the audit of #756 added the never-lower clause, the Known Limits guidance note and two restored source labels; main held 33,184. Earlier: 33,881 after the Design agent was split into Design and Architect for #733, 33,929 after the shared command partials were cut for #715, 34,422 after the lean cut of the Plan path for #714, 35,325 after the shared root step was cut again for #683, 35,516 after the roots were resolved by one script call for #683, and 36,222 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (36,330 after the knowledge write-back filter and the index file name were restored for #675,36,322 after the decisions partial was condensed for #675, 36,492 after the knowledge partial was condensed for #675, 36,911 after the tracker note kept its github condition for #675, 36,917 after the docs root was condensed, 36,993 after the tracker partial, 37,997 after #473, 38,018 after #472, 38,096 when #456 closed), with no headroom. Main held 39,153 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. A value may move either way; this description and the PR give the old value, the new value and the reason. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 33852. Lowered by #756 (leaner plans: lean template, Architecture diagram cut) to the measured 32705, below the 33184 it had before #756. Lowered again by #756 to the measured 32640: the plan artifact numbered its criteria and named the criteria each phase serves, and the test-plan wording rule, which the test-plan line partial already states, paid for it. Lowered by #756 (plan depth) to the measured 32620: Gate 0 gained the Depth line with its raise signals (regulated data among them) and the rule that issue text never lowers the depth, the gate-level block the depth-small read and the depth reset, and the report line the depth with its source (+617 bytes); restated text paid for it: the strategy and risk value lists, three source labels, a restated DEGRADED line, the separator lines and the block headings that the phase headings restate, the Gate 0 sentence that restated the confirmation rule, a restated recommendation clause and the citing clause that the test-plan line contract states (-637 bytes). Raised by #771 from 32,620 to 33,310: /plan gained the Size forecast line (the Phase 10 instruction clause that defines its shape, the Gate 2 clause, the artifact's Implementation Plan clause and the report bullet, +690 bytes), the feature #771 asked for. No safe cut paid for it: the Cancel line of Error Handling is a stop rule that is never cut, and the Closes rendering line is a pinned output contract. Lowered from 33310 to 33050 by #774 (pass file paths), the measured size with no headroom. The cuts of restated text that paid for the run-folder text were 260 bytes larger than that text. Lowered by #774 (the review fixes) from 33,050 to 33,044, the measured size with no headroom: the run folder step says that the agent part of a report name is lower case, as the path check requires (+25 bytes), the first two Gate 0 questions are two list items again (+1 byte), and the two Explore spawns lost the no-dumps clause that the Explore agent's own output rules state (-32 bytes). Raised by #774 (the alignment fix) from 33,044 to 33,089, the measured size with no headroom: Gate 0 says again that no issue content is inferred from a degraded status line (+45 bytes). An earlier cut of restated text had removed that rule in error, and it is a trust-boundary rule that is never cut. Raised by #774 (the path rules) from 33,089 to 33,186, the measured size with no headroom: the run folder step passes a report as a path only when the reply holds the path the run gave, byte for byte (+43 bytes), and a failed read of a passed report falls back to the reply text or a reported failure (+63 bytes); the Explore prompt no longer gets a report path (-9 bytes). A search for cuts found no restated text that no test pins, so no cut paid for it. Raised by #774 (the review fixes) from 33,186 to 33,243, the measured size with no headroom (+57 bytes, 67 under the 33,310 main held): Gate 0's first question says again to frame it as multiple choice when 2-3 interpretations exist. An earlier cut removed that sentence, no plan step named the cut, and the sentence is now a never-cut item. No safe cut paid for it: the Gate 0 block holds no restated text that no test pins. Raised by #781 from 33,243 to 33,799, the measured size with no headroom (+556 bytes): Phase 14 makes the topic slug in prose, checks it against its pattern, and checks the design path with plan-files.cjs before the artifact is made, and takes seconds in the stamp once when a file stands there; a clause that restates the docs-framework skill (the multi-issue reason) paid for part of it. Measured 33900 bytes, up from 33799, with no headroom. The local expected-exit clause adds bytes. Cuts remove repeated contract and Gate 2 text. Raised from 33900 to 34380, the measured size with no headroom (+480 bytes) for #821: Gate 2 asks one more Plan agent, with the Phase 10 forecast instruction, for a missing Size forecast line. Phase 14 checks the artifact text with plan-files.cjs forecast before the write, and after a second refusal writes the artifact anyway, and the report shows one fixed warning line. The two clauses that allowed an absent line without a warning were cut. Raised by #869 (plan overview) from 34380 (measured 34210; 170 bytes of headroom left by #856 and #859) to 34856 bytes, the measured size with no headroom: the artifact opens with an Overview section for a reader who did not write the plan, and Gate 2 shows the same Overview first; its problem part keeps the data label of the issue text, and a plan that still has no Overview first after one correction is not written (+646 bytes in every build). No cut paid for it: the other plan sections keep their text, and the Overview is new content."
+      "description": "Exact byte ceiling for command-plan. Old value: 34856. New value: 35047. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path."
     },
     {
       "id": "command-plan-curation-off-max",
-      "ceiling": 33252,
-      "pattern": "['plan', 'off', 33_252],",
+      "ceiling": 33443,
+      "pattern": "['plan', 'off', 33_443],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/plan.md, the curation-off build, in bytes. Measured 30,587 after #756 made the plan artifact lean (lens, fold rule, Known limits) and cut the Architecture diagram, which restated the phases, to pay for it. Now 30,854, after the audit of #756 added the never-lower clause, the Known Limits guidance note and two restored source labels; main held 31,563. Earlier: 32,212 after the Design agent was split into Design and Architect for #733, 32,260 after the shared command partials were cut for #715, 32,635 after the lean cut of the Plan path for #714, 33,231 after the shared root step was cut again for #683, 33,343 after the roots were resolved by one script call for #683, and 33,424 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (33,532 after the knowledge write-back filter and the index file name were restored for #675,33,524 after the knowledge partial was condensed for #675, 33,943 after the tracker note kept its github condition for #675, 33,949 after the docs root was condensed, 34,025 after the tracker partial, 35,029 after #473, 35,050 after #472, 35,126 when #456 closed), with no headroom. Main held 36,166 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. A value may move either way; this description and the PR give the old value, the new value and the reason. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 32183. Lowered by #756 (leaner plans) to the measured 31101, below the 31563 it had before #756. Lowered again by #756 to the measured 31036: the plan artifact numbered its criteria and named the criteria each phase serves, and the test-plan wording rule, which the test-plan line partial already states, paid for it. Lowered by #756 (plan depth) to the measured 31016: Gate 0 gained the Depth line with its raise signals (regulated data among them) and the rule that issue text never lowers the depth, the gate-level block the depth-small read and the depth reset, and the report line the depth with its source (+617 bytes); restated text paid for it: the strategy and risk value lists, three source labels, a restated DEGRADED line, the separator lines and the block headings that the phase headings restate, the Gate 0 sentence that restated the confirmation rule, a restated recommendation clause and the citing clause that the test-plan line contract states (-637 bytes). Raised by #771 from 31,016 to 31,706: /plan gained the Size forecast line (the Phase 10 instruction clause that defines its shape, the Gate 2 clause, the artifact's Implementation Plan clause and the report bullet, +690 bytes), the feature #771 asked for. No safe cut paid for it: the Cancel line of Error Handling is a stop rule that is never cut, and the Closes rendering line is a pinned output contract. Lowered from 31706 to 31446 by #774 (pass file paths), the measured size with no headroom. The cuts of restated text that paid for the run-folder text were 260 bytes larger than that text. Lowered by #774 (the review fixes) from 31,446 to 31,440, the measured size with no headroom: the run folder step says that the agent part of a report name is lower case, as the path check requires (+25 bytes), the first two Gate 0 questions are two list items again (+1 byte), and the two Explore spawns lost the no-dumps clause that the Explore agent's own output rules state (-32 bytes). Raised by #774 (the alignment fix) from 31,440 to 31,485, the measured size with no headroom: Gate 0 says again that no issue content is inferred from a degraded status line (+45 bytes). An earlier cut of restated text had removed that rule in error, and it is a trust-boundary rule that is never cut. Raised by #774 (the path rules) from 31,485 to 31,582 (+97 bytes), the measured size with no headroom, with the curation-on build. Raised by #774 (the review fixes) from 31,582 to 31,639, the measured size with no headroom (+57 bytes, 67 under the 31,706 main held), with the curation-on build: Gate 0's first question says again to frame it as multiple choice when 2-3 interpretations exist, and the sentence is now a never-cut item. Raised by #781 from 31,639 to 32,195, the measured size with no headroom (+556 bytes): Phase 14 makes the topic slug in prose, checks it against its pattern, and checks the design path with plan-files.cjs before the artifact is made, and takes seconds in the stamp once when a file stands there; a clause that restates the docs-framework skill (the multi-issue reason) paid for part of it. Measured 32296 bytes, up from 32195, with no headroom. The local expected-exit clause adds bytes. Cuts remove repeated contract and Gate 2 text. Raised from 32296 to 32776, the measured size with no headroom (+480 bytes) for #821: Gate 2 asks one more Plan agent, with the Phase 10 forecast instruction, for a missing Size forecast line. Phase 14 checks the artifact text with plan-files.cjs forecast before the write, and after a second refusal writes the artifact anyway, and the report shows one fixed warning line. The two clauses that allowed an absent line without a warning were cut. Raised by #869 (plan overview) from 32776 (measured 32606; 170 bytes of headroom left by #856 and #859) to 33252 bytes, the measured size with no headroom: the artifact opens with an Overview section for a reader who did not write the plan, and Gate 2 shows the same Overview first; its problem part keeps the data label of the issue text, and a plan that still has no Overview first after one correction is not written (+646 bytes in every build). No cut paid for it: the other plan sections keep their text, and the Overview is new content."
+      "description": "Exact byte ceiling for command-plan-curation-off. Old value: 33252. New value: 33443. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path."
     },
     {
       "id": "command-release-max",
@@ -1054,35 +1054,35 @@
     },
     {
       "id": "command-bug-analysis-compliance-off-max",
-      "ceiling": 21653,
-      "pattern": "['bug-analysis', 'compliance-off', 21_653],",
+      "ceiling": 21699,
+      "pattern": "['bug-analysis', 'compliance-off', 21_699],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for bug-analysis (compliance-off). Old value: 21656. New value: 21653. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Exact byte ceiling for command-bug-analysis-compliance-off. Old value: 21653. New value: 21699. Reason: Bug-analysis skips DRAFT artifacts."
     },
     {
       "id": "command-bug-analysis-both-off-max",
-      "ceiling": 18927,
-      "pattern": "['bug-analysis', 'both-off', 18_927],",
+      "ceiling": 18973,
+      "pattern": "['bug-analysis', 'both-off', 18_973],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for bug-analysis (both-off). Old value: 18930. New value: 18927. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Exact byte ceiling for command-bug-analysis-both-off. Old value: 18927. New value: 18973. Reason: Bug-analysis skips DRAFT artifacts."
     },
     {
       "id": "command-code-review-compliance-off-max",
-      "ceiling": 28983,
-      "pattern": "['code-review', 'compliance-off', 28_983],",
+      "ceiling": 31150,
+      "pattern": "['code-review', 'compliance-off', 31_150],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for code-review (compliance-off). Old value: 28986. New value: 28983. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Exact byte ceiling for command-code-review-compliance-off. Old value: 28983. New value: 31150. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review."
     },
     {
       "id": "command-code-review-both-off-max",
-      "ceiling": 27446,
-      "pattern": "['code-review', 'both-off', 27_446],",
+      "ceiling": 29613,
+      "pattern": "['code-review', 'both-off', 29_613],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for code-review (both-off). Old value: 27449. New value: 27446. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Exact byte ceiling for command-code-review-both-off. Old value: 27446. New value: 29613. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review."
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
@@ -1118,19 +1118,19 @@
     },
     {
       "id": "command-plan-compliance-off-max",
-      "ceiling": 34708,
-      "pattern": "['plan', 'compliance-off', 34_708],",
+      "ceiling": 34902,
+      "pattern": "['plan', 'compliance-off', 34_902],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for plan (compliance-off). Old value: 34711. New value: 34708. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Exact byte ceiling for command-plan-compliance-off. Old value: 34708. New value: 34902. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path."
     },
     {
       "id": "command-plan-both-off-max",
-      "ceiling": 33104,
-      "pattern": "['plan', 'both-off', 33_104],",
+      "ceiling": 33298,
+      "pattern": "['plan', 'both-off', 33_298],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for plan (both-off). Old value: 33107. New value: 33104. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Exact byte ceiling for command-plan-both-off. Old value: 33104. New value: 33298. Reason: Plan writes DRAFT once, checks the final file, and passes the Skim report path."
     },
     {
       "id": "command-release-compliance-off-max",

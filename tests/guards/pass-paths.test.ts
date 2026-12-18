@@ -481,6 +481,10 @@ export function collectPlanDefects(label: string, text: string): string[] {
   } else if (claimLines.length === 1 && /\{feature|title|topic/i.test(claimLines[0])) {
     defects.push(`${label}: the claim line holds the feature, a title or a topic`)
   }
+  const skim = text.match(/Agent\(subagent_type="Skim"\):\n[\s\S]*?\n```/)?.[0] ?? ''
+  if (!/^REPORT_PATH: \{run\}\/skim-\{k\}\.md \(omit without \{run\}\)$/m.test(skim)) {
+    defects.push(`${label}: the Skim spawn does not carry its conditional report path`)
+  }
   for (const [from, to, who] of [[10, 11, 'a Plan'], [12, 13, 'an Architect']] as const) {
     const span = phaseSpan(text, from, to)
     if (span === null) defects.push(`${label}: no Phase ${from} text`)

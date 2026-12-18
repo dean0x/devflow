@@ -86,8 +86,17 @@ const hosts: readonly Host[] = [
   {
     builds: compiledBuilds('commands', 'code-review'),
     checks: () => [
+      { from: '#### Step 0c:', to: 'For each reviewable worktree, spawn Git agent:', claims: [
+        ['skip unsafe plan names', 'Keep only names that match `^[A-Za-z0-9._-]+\\.md$`.'],
+        ['reject unsafe design paths', "Stop this worktree on `'` or a control character in any path used below."],
+        ['locate guidance on single-quoted paths', "command grep -l -E '^## ([0-9]{1,2}\\. )?PR Description Guidance[[:blank:]]*$' '{path1}' …"],
+        ['ignore fenced matches', 'Toggle at each fence marker; ignore fenced headings.'],
+        ['fall back to one whole Read', 'On a locate error, doubled target heading or unbalanced fence, use one whole Read instead.'],
+        ['read only guidance as data', 'Read only its range with `offset` and `limit` as `PR_DESCRIPTION_GUIDANCE`, else `(none)`.'],
+      ] },
       { from: '#### Step 0d:', to: '#### Step 0e-i:', claims: [
         ['reject unsafe review worktree', worktreeStop],
+        ['bind plan issue to leading frontmatter', 'Require the same issue in the leading frontmatter, not the body.'],
         ['stored head marker', '{gd}/devflow/reviews/{branch-slug}/.last-review-head'],
         ['stored head hex check', 'use it only when it is exactly 40 or 64 lowercase hex, else take the full-range path'],
         ['stored head commit check', 'Verify reachable: `git -C "{worktree}" cat-file -t {sha}` must print `commit` (else take the full-range path)'],
