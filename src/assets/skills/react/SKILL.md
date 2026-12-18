@@ -34,6 +34,7 @@ Sources in `references/sources.md`.
 - Use stable unique IDs as list keys, not the index.
 - Put error boundaries around risky components, and handle loading and error states.
 - Accessibility: `aria-*`, `role`, labels on form inputs.
+- Flag a missing `data-testid` on an interactive element, scope container, list row or dynamic text, and one that is generated, random, hashed, index-based or holds display text or personal data.
 
 ## Hooks
 

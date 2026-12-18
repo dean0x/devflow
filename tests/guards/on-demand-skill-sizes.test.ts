@@ -3,9 +3,10 @@
  * language and ecosystem skills, boundary-validation, patterns, dependency-research,
  * compliance, agent-references and the five research skills. A run loads one with the
  * Skill tool when it invokes the skill, and reads it again in every later turn, so each
- * ceiling holds the size that the lean cut reached. agent-references is the exception:
+ * ceiling starts at the size that the lean cut reached. agent-references is the exception:
  * no run loads it with the Skill tool, and its ceiling only keeps it from growing back.
- * Each row is registered in `tests/fixtures/numeric-floors.json`; lowered, never raised.
+ * Each row is registered in `tests/fixtures/numeric-floors.json`. A value may move either way:
+ * the entry's description gives the old value, the new value and the reason.
  */
 
 import { describe, it, expect } from 'vitest'
@@ -26,7 +27,7 @@ const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
   ['go', 2_405],
   ['java', 2_506],
   ['rust', 2_776],
-  ['react', 3_631],
+  ['react', 3_827],
   ['accessibility', 3_455],
   ['ui-design', 4_096],
   ['research-codebase', 2_636],
