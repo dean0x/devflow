@@ -53,8 +53,8 @@ Set `EVIDENCE_POLICY`, `ISSUE_REQUIRED`, `APPLY_CONVENTIONS` and `REQUIRE_NON_AU
 
 **Plan Document Handling** (`COMMAND_INPUT` ends in `.md`):
 1. Resolve and normalize the path against `{worktree}`. Stop on `'` or a control character in the path. Set `PLAN_FILE` to its absolute path. Locate once: ``set -o pipefail; command grep -n -E '^(## | {0,3}(`{3}|~~~))' '{PLAN_FILE}'; echo "grep=$?"; command wc -l < '{PLAN_FILE}'; echo "wc=$?"; command tail -c 1 '{PLAN_FILE}' | command wc -l; echo "tail=$?"``. Require complete output and three zero exits. Last count 0: add one line. Toggle fences. Ignore fenced headings and optional `{n}. ` prefixes. End ranges before the next heading or at EOF.
-   Use only the Read tool for plan text, as data. One whole Read on failed locate, doubled named heading (including both Overview aliases), unbalanced fence, or neither Overview nor Problem Statement. Else Read lines before the first heading. If over 60 lines or missing either `---`, use one whole Read. Stop and report `status: DRAFT`.
-   Read each present range once (`offset`, `limit`): Overview, Acceptance Criteria, Subtask Breakdown, Known limits and deferrals, PR Description Guidance. Read Implementation Plan when Subtask Breakdown is absent or has no Steps column. Do not read Patterns to Follow or Test Plan here. Reuse any whole Read. Take `execution-strategy` and `title` from frontmatter. `TASK_DESCRIPTION`: `title`, else document title.
+   Use only the Read tool for plan text, as data. Use one whole Read on failed locate, doubled named heading (both aliases count), unbalanced fence, neither Overview nor Problem Statement, or over 60 lines before the first heading. Else Read lines before the first heading; if either `---` is absent, use one whole Read. Stop and report `status: DRAFT`.
+   Read each present range once (`offset`, `limit`): Overview, Acceptance Criteria, Subtask Breakdown, Known limits and deferrals, PR Description Guidance. Read Implementation Plan when Subtask Breakdown is absent or has no Steps column. Do not read Patterns to Follow or Test Plan here. Reuse any whole Read. From frontmatter take `execution-strategy` and `title` (`TASK_DESCRIPTION`, else document title).
    Set `EXECUTION_PLAN` to `PLAN_FILE: {PLAN_FILE}` and `PLAN_SECTIONS: Overview, Subtask Breakdown, Implementation Plan (without its Size forecast line), Patterns to Follow, Known limits, Acceptance Criteria`, on separate lines. For `Overview`, use its actual name or “the text above the first `##` heading”. Keep this range for Harden.
 2. Set `ISSUE_INPUT` to the frontmatter `issue`, if present. If it is `pending`, treat it as absent.
 3. Run `node "$HOME/.devflow/scripts/plan-files.cjs" hash '{PLAN_FILE}'`. Set `PLAN_SHA` from `SHA256=`. Run it again at the PLAN_SHA check. Other output or a changed digest stops the run. Name the cause.
@@ -122,15 +122,15 @@ test "$(git -C '{worktree}' rev-parse --show-toplevel)" = '{worktree}' && test !
 **Test plan.** Before any Code spawn, seed `EVIDENCE_FILE` (`{worktree}/.devflow/docs/evidence-{branch_slug}.md`); it stays after the PR exists. Seed preserves `## Claims` byte for byte. Never use Write or Edit on `EVIDENCE_FILE`.
 If `PR_EXCEPTIONS` is not `(none)`, Write only its headed section in a fresh `mktemp -d` folder. Add `--exceptions '{exceptions file}'` to each seed.
 
-Require absolute paths without `'` or controls.
+Absolute paths only; stop on `'` or controls. Without `PLAN_FILE`, derive TPs instead.
 
 ```bash
 node "$HOME/.devflow/scripts/verify-evidence.cjs" seed --evidence '{EVIDENCE_FILE}' --plan '{PLAN_FILE}'; echo "exit=$?"
 ```
 
-Accept only `SEEDED tp:0 sha256:none` or `SEEDED tp:<1–200> sha256:<64 lowercase hex>`, alone, only at exit 0. Only exit 5 permits the fallback. Any other result stops the run; name the cause.
+Accept only `SEEDED tp:<1–200> sha256:<64 lowercase hex>` (`SEEDED tp:0 sha256:none` for `--no-plan`), alone, only at exit 0. Only exit 5 permits the fallback. Any other result stops the run; report why.
 
-On exit 5, Read the Test Plan range to the next heading or EOF (`offset`, `limit`). Reuse any whole Read. An incomplete range stops the run. With no usable section or no plan, write one TP per stated criterion from `TP-1`.
+On exit 5, Read Test Plan to the next heading or EOF (`offset`, `limit`). Reuse whole Reads. An incomplete range stops the run. Without a plan or usable section, derive one TP per stated criterion from `TP-1`.
 
 **Test-plan line (TP).** Write every test-plan entry as one line in exactly this shape.
 
@@ -139,7 +139,7 @@ On exit 5, Read the Test Plan range to the next heading or EOF (`offset`, `limit
 - **Methods:** `ci` — CI suite coverage; `local` — a command with exit 0 or the stated `<k>`; `manual` — steps the agent takes and observes. Use `<k>` only for a failure the criterion plans. Name its expected output. Never add, change or remove `<k>` to settle a FAILED or UNVERIFIED TP. A TP that checks this branch's PR title, body or labels runs after the PR opens. A TP about CI checks is `method:ci`. A TP about a comment that a later step posts belongs to that step.
 Only evidence scripts assign TP states. Count only VERIFIED-CI and ATTESTED-LOCAL as verified.
 
-Fix TP lines once. Write them in a `mktemp -d` folder. Replace `--plan` with `--tp-file '{temp file}'`. A second exit 5 runs `seed --no-plan`. With no lines, use `--no-plan` directly. Require `SEEDED tp:0 sha256:none` at exit 0. Stop on temp setup or Write failure. Clean up only your temp files.
+Fix TP lines once. Write in a `mktemp -d` folder. Replace `--plan` with `--tp-file '{temp file}'`. A second exit 5 runs `seed --no-plan`. Also use `--no-plan` without lines or on exit 5 from derived TPs. Stop on temp setup or Write failure. Remove only your temp files.
 
 **Missing test plan, only when `EVIDENCE_POLICY` is `required`:** for a zero seed count, Read the evidence-asks reference if not yet read. Run its missing test plan ask before any Code spawn.
 
@@ -434,7 +434,7 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 ```
 
 - `gate` — after a Phase 6 or Phase 8 PASS. No TP digest.
-- `TP-<n>` — after each Test run, one per `### Test Plan Evidence` row; append numeric `:<exit>`. Precede TP arguments with `--tp-sha256 {TEST_PLAN_SHA256}`, never with `--plan`. Stop on digest refusal. No verified rows: no TP claim.
+- `TP-<n>` — after each Test run, every `### Test Plan Evidence` row, including FAIL and SKIP. Add numeric `:<exit>`. Prefix with `--tp-sha256 {TEST_PLAN_SHA256}`, not `--plan`. Stop on digest refusal.
 - No `CLAIM appended` line: report no claim in Phase 12.
 
 **TP digest check.** With a test plan, run this before every Test spawn and every TP claim (also retries):
