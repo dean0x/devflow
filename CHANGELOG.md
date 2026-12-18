@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.28.0] - 2026-12-18
+
 ### Added
 
 - **Stable test IDs in React components** ([#858](https://github.com/dean0x/devflow/issues/858)). React components that agents write get a stable `data-testid` on interactive elements, scope containers, list rows and dynamic text. The ID stays in production builds. React component tests query by role, label or text first. The React code review flags a missing or unstable test ID.
@@ -14,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Reason for a locked model in `devflow agents`** ([#887](https://github.com/dean0x/devflow/issues/887)). When the picker offers no choice for the saved provider of a row, the model key does not change the row. The row now shows `(locked)`, and the line under the table gives the reason. When the relay is older than the pinned version, the reason names the relay update. A model key press on a locked row shows the reason in yellow.
+- **Synthesize writes its summary file when another model runs it** ([#892](https://github.com/dean0x/devflow/issues/892)). An external model that ran the Synthesize agent could decline to write the summary file. Then `/code-review` recorded no summary, and `/resolve` found no complete review. The Synthesize agent now states that the summary file is an input of the pipeline that the user asked for. In review mode, `denied` now means only that the permission system refused the write. Any other missed write is `failed`, and `/code-review` then writes the file from the reply. When a review folder has no complete summary, `/resolve` now says: "A review has no complete summary. Run `/code-review` again." The Synthesize body ceiling rises by 138 bytes, and the `resolve` ceilings rise by 37 bytes with compliance on and by 94 bytes with compliance off.
 
 ---
 
@@ -2767,7 +2772,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.27.3...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.28.0...HEAD
+[3.28.0]: https://github.com/dean0x/devflow/compare/v3.27.3...v3.28.0
 [3.27.3]: https://github.com/dean0x/devflow/compare/v3.27.2...v3.27.3
 [3.27.2]: https://github.com/dean0x/devflow/compare/v3.27.1...v3.27.2
 [3.27.1]: https://github.com/dean0x/devflow/compare/v3.27.0...v3.27.1
