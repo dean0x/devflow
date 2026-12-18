@@ -39,3 +39,4 @@
 | 28 | "Fluid Typography" — CSS `clamp()` | MDN | [Free](https://developer.mozilla.org/en-US/docs/Web/CSS/clamp) | Viewport-based fluid scales, min/max constraints |
 | 29 | CSS Logical Properties | W3C | [Free](https://www.w3.org/TR/css-logical-1/) | Writing-mode-agnostic spacing: `padding-inline`, `margin-block` |
 | 30 | Nielsen Norman Group — Visual Hierarchy | NN/g | [Free](https://www.nngroup.com/articles/visual-hierarchy-ux-definition/) | Hierarchy principles: size, contrast, alignment, whitespace |
+| 31 | Impeccable | Paul Bakaus | [Apache-2.0](https://github.com/pbakaus/impeccable) | AI design patterns to refuse; surface modes |
