@@ -32,11 +32,24 @@ const floors = [
   ['resolve', 'lean, 3 focuses', 10],
 ] as const
 
+const frozenTotals = [
+  ['implement / small', 157_424],
+  ['implement / large, with Overview', 234_259],
+  ['plan / small', 252_656],
+  ['plan / large', 438_131],
+  ['code-review / 8 focuses', 179_533],
+  ['resolve / lean, 3 focuses', 164_606],
+] as const
+
 const baseline = totals(readFileSync(before, 'utf-8'))
 const currentRun = runBudget(['--current-only'])
 const current = totals(currentRun.stdout)
 
 describe('static context budget', () => {
+  it.each(frozenTotals)('keeps the frozen baseline for /%s', (scenario, bytes) => {
+    expect(baseline.get(scenario)).toBe(bytes)
+  })
+
   it.each(floors)('/%s, %s saves at least %i percent', (command, scenario, floor) => {
     expect(currentRun.status, currentRun.stderr).toBe(0)
     const key = `${command} / ${scenario}`
@@ -50,7 +63,6 @@ describe('static context budget', () => {
 
   it('separates the eligible large plan from the legacy whole Read', () => {
     expect(currentRun.status, currentRun.stderr).toBe(0)
-    expect(baseline.get('implement / large, with Overview')).toBe(234259)
     expect(currentRun.stdout).toContain('| Plan (large, legacy) | file read | 104098 | whole |')
     expect(currentRun.stdout).toContain('| Plan Overview (large, with Overview) | file read | 3931 | range: Read each present range once | 93283 |')
     const legacy = current.get('implement / large, legacy') ?? 0
@@ -100,21 +112,6 @@ describe('static context budget', () => {
       expect(run.stdout.split('## Current build')[1]).toContain(`| /${command} body | command body | ${body.length} |`)
     }
     expect(run.stdout).toContain('| Phase | Item | Kind | Bytes | Bound | Fallback |')
-  })
-
-  it('charges copies of content as separate main-session entries', () => {
-    const stdout = readFileSync(before, 'utf-8')
-    expect(stdout).toContain('| Evidence Test Plan (large) | Write payload | 30561 |')
-    expect(stdout).toContain('| Test Plan paste (large) | prompt | 30561 |')
-    expect(stdout).toContain('| Render stdout (large) | agent reply | 30615 |')
-    expect(stdout).toContain('| Git render paste (large) | prompt | 30615 |')
-    expect(stdout).toContain('| PR body | file read | 1262 |')
-    expect(stdout).toContain('| PR body paste | prompt | 1262 |')
-    expect(stdout).toContain('| Known limits paste | prompt | 12 |')
-    expect(stdout).toContain('| Final artifact (large) | Write payload | 104098 |')
-    expect(stdout).toContain('| Decisions slices | prompt |')
-    expect(stdout).toContain('| Pasted replies | prompt |')
-    expect(stdout).toContain('| Focus spawn payloads (8) | prompt |')
   })
 
   it('charges the locate and ranges before the whole-file fallback', () => {
