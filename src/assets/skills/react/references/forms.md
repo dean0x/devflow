@@ -181,25 +181,58 @@ function MultiStepForm() {
 Server Actions allow form submission to invoke server-side functions directly,
 eliminating the need for API route boilerplate. [7][10]
 A Server Action is a public endpoint: parse its input and check authorization inside it.
+On validation failure, return the submitted title as the input's default value after the form resets.
 
-```tsx
-// Server Component with Server Action
+```ts
+// actions.ts
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
+import { auth } from './auth';
+import { db } from './db';
+
 const TodoInput = z.object({ title: z.string().trim().min(1).max(200) });
+type TodoState = { title: string; titleError: string | null };
 
-async function createTodo(formData: FormData) {
-  'use server';
+export async function createTodo(_prevState: TodoState, formData: FormData): Promise<TodoState> {
   const session = await auth();
   if (!session?.user) throw new Error('Unauthorized');
-  const { title } = TodoInput.parse({ title: formData.get('title') });
-  await db.todos.create({ title, ownerId: session.user.id });
+  // For updates and deletes, also check that the record belongs to the user.
+  const title = formData.get('title');
+  const input = TodoInput.safeParse({ title });
+  if (!input.success) {
+    return {
+      title: typeof title === 'string' ? title : '',
+      titleError: 'Enter a title with 1 to 200 characters.',
+    };
+  }
+  await db.todos.create({ title: input.data.title, ownerId: session.user.id });
   revalidatePath('/todos');
+  return { title: '', titleError: null };
 }
+```
+
+```tsx
+// NewTodoForm.tsx
+'use client';
+
+import { useActionState, useId } from 'react';
+import { createTodo } from './actions';
 
 export default function NewTodoForm() {
+  const [state, action, pending] = useActionState(createTodo, { title: '', titleError: null });
+  const errorId = useId();
   return (
-    <form action={createTodo}>
-      <label>Title <input name="title" type="text" maxLength={200} required /></label>
-      <button type="submit">Add Todo</button>
+    <form action={action}>
+      <label>
+        Title
+        <input name="title" defaultValue={state.title} maxLength={200} required readOnly={pending}
+          aria-invalid={state.titleError !== null}
+          aria-describedby={state.titleError ? errorId : undefined} />
+      </label>
+      {state.titleError && <p id={errorId} role="alert">{state.titleError}</p>}
+      <button type="submit" disabled={pending}>Add Todo</button>
     </form>
   );
 }
