@@ -1,6 +1,6 @@
 # Review Report Template
 
-Full template for generating review reports.
+Number findings and Suggestions from 1 in report order. Use one title per group, with the occurrence count and first location.
 
 ## Report Structure
 
@@ -21,7 +21,7 @@ These issues were introduced in lines you added or modified:
 
 ### CRITICAL
 
-**[Issue Title]** - `file.ts:123` (line ADDED in this branch)
+**[I1] CRITICAL: {title}** — `file.ts:123` — Confidence: {n}%
 - **Issue**: {description}
 - **Impact**: {why it matters}
 - **Code**:
@@ -45,7 +45,7 @@ These issues exist in code you modified or functions you updated:
 
 ### HIGH
 
-**[Issue Title]** - `file.ts:89` (in function you modified)
+**[I{n}] HIGH: {title}** — `file.ts:89` — Confidence: {n}%
 - **Issue**: {description}
 - **Context**: You modified this function but didn't fix this
 - **Recommendation**: Fix while you're here
@@ -60,12 +60,17 @@ These issues exist in files you reviewed but are unrelated to your changes:
 
 ### MEDIUM
 
-**[Issue Title]** - `file.ts:456` (pre-existing, line not changed)
+**[I{n}] MEDIUM: {title}** — `file.ts:456` — Confidence: {n}%
 - **Issue**: {description}
 - **Recommendation**: Fix in separate PR
 - **Reason not blocking**: Existed before your changes
 
 {More pre-existing findings}
+
+## Suggestions (Lower Confidence)
+
+- **[I{n}] {SEVERITY}: {title}** — `file.ts:789` — Confidence: {n}%
+  {brief description}
 
 ---
 

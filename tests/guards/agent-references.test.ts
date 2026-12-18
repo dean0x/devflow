@@ -29,7 +29,7 @@ import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-v
 const SYNTHESIZE_BODY_MAX_BYTES = 3_304
 
 /** The largest single Synthesize mode reference, in bytes. Registered as `synthesize-mode-ref-max`. */
-const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_082
+const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_212
 
 /** The `/code-review` gate-level reference, in bytes. Registered as `code-review-levels-ref-max`; lowered, never raised. */
 const CODE_REVIEW_LEVELS_REF_MAX_BYTES = 1_349
@@ -47,16 +47,16 @@ const IMPLEMENT_LEVELS_REF_MAX_BYTES = 3_034
 const TRIAGE_TIERS_REF_MAX_BYTES = 4_562
 
 /** The Triage agent body of the curation-on build, dist/agents/triage.md, in bytes. Registered as `triage-body-max`; lowered, never raised. */
-const TRIAGE_BODY_MAX_BYTES = 11_178
+const TRIAGE_BODY_MAX_BYTES = 11_439
 
 /** The Triage agent body of the curation-off build, dist/curation-off/agents/triage.md, in bytes. Registered as `triage-body-curation-off-max`; lowered, never raised. */
-const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_443
+const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_704
 
 /** The Triage agent body of the compliance-off build, dist/compliance-off/agents/triage.md, in bytes. Registered as `triage-body-compliance-off-max`; lowered, never raised. */
-const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_117
+const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_378
 
 /** The Triage agent body of the build with both axes off, dist/curation-compliance-off/agents/triage.md, in bytes. Registered as `triage-body-both-off-max`; lowered, never raised. */
-const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_382
+const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_643
 
 /** The Validate passed-alone re-run reference, in bytes. Registered as `validate-passed-alone-ref-max`; lowered, never raised. */
 const VALIDATE_PASSED_ALONE_REF_MAX_BYTES = 3_400

@@ -29,8 +29,9 @@ if (RESOLVE_OFF === null) throw new Error('dist/curation-off/commands/resolve.md
 interface TriageBuild { readonly label: string; readonly body: string; readonly bytes: number; readonly sha256: string }
 /** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
-  { label: 'curation on', body: TRIAGE_ON, bytes: 9881, sha256: 'd7a7c427b69a61a04dc60495f6dda8dedb352f3402b3b3e3b9414ab2362bece4' },
-  { label: 'curation off', body: TRIAGE_OFF, bytes: 9146, sha256: 'a384adb877b3802850622154b6c6c7700423ee2f94f398ccb247c4dcf682f548' },
+  // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
+  { label: 'curation on', body: TRIAGE_ON, bytes: 10142, sha256: '66f536c7086bb371c7fd71a41c8d90663a94dcfaedca059f1bd3e3cbc2df06da' },
+  { label: 'curation off', body: TRIAGE_OFF, bytes: 9407, sha256: '8e472b5bcdc1b8819fff8cab403045bc77f8586c96c80dedfb894617bae72716' },
 ]
 
 /** The Risk Tier cell of a prose-only item: the one value that Triage writes and that /resolve reads. 139 bytes. */

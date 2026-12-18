@@ -139,6 +139,8 @@ Write the report to disk with the Write tool:
 2. Write the report file to `{output_path}` using the Write tool
 3. Confirm the file was written in your final message
 
+Number all findings and Suggestions from 1 in body order. Use one title line per finding. Put only extra locations below a group title.
+
 Report format for `{output_path}`:
 
 ```markdown
@@ -150,30 +152,30 @@ Report format for `{output_path}`:
 ## Issues in Your Changes (BLOCKING)
 
 ### CRITICAL
-**{Issue}** - `file.ts:123`
-**Confidence**: {n}%
+**[I{n}] CRITICAL: {title}** — `file.ts:123` — Confidence: {n}%
 - Problem: {description}
 - Fix: {suggestion with code — mask any credential value per § Secret Handling in Findings}
 
-**{Issue Title} ({N} occurrences)** — Confidence: {n}%
-- `file1.ts:12`, `file2.ts:45`, `file3.ts:89`
-- Problem: {description of the shared pattern}
-- Fix: {suggestion that applies to all occurrences}
+**[I{n}] CRITICAL: {title} ({N} occurrences)** — `file1.ts:12` — Confidence: {n}%
+- `file2.ts:45`, `file3.ts:89`
+- Problem: {shared pattern}
+- Fix: {fix for all locations}
 
 ### HIGH
-{issues with **Confidence**: {n}% each...}
+{findings in the same format}
 
 ## Issues in Code You Touched (Should Fix)
-{issues with file:line and **Confidence**: {n}% each...}
+{findings in the same format}
 
 ## Pre-existing Issues (Not Blocking)
-{informational issues with **Confidence**: {n}% each...}
+{findings in the same format}
 
 ## Suggestions (Lower Confidence)
 
-{Max 3 items with 60-79% confidence. Brief description only — no code fixes.}
+{At most 3 items at 60-79%. No code fixes.}
 
-- **{Issue}** - `file.ts:456` (Confidence: {n}%) — {brief description}
+- **[I{n}] {SEVERITY}: {title}** — `file.ts:456` — Confidence: {n}%
+  {brief description}
 
 ## Summary
 | Category | CRITICAL | HIGH | MEDIUM | LOW |

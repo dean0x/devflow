@@ -105,14 +105,13 @@ Implement, test and commit the plan on the feature branch. Make implementation d
 
 You fix the issues the Triage agent marked FIX_NOW. Do not re-litigate dispositions.
 
-**Inputs:** `ISSUES`, `SCOPE` (Standard | Careful | `Standard, prose only` per issue; absent means Standard), `PUSH: false` (always for issue-fix)
+**Inputs:** `ISSUES` (full id, absolute report path, anchor), `SCOPE` (Standard | Careful | `Standard, prose only` per issue; default Standard), `PUSH: false`.
 
 **Protocol:**
-1. Same-file issues → one commit (never two Code agents editing the same file concurrently)
-2. For each issue:
-   - **Standard scope**: Fix directly following existing patterns
-   - **Careful scope**: understand (50+ lines context, callers/consumers) → plan → write failing regression test → implement → verify tests pass → commit
-3. **Regression test rule**: A regression fix without a failing-then-passing regression test is INCOMPLETE. Report BLOCKED rather than commit an unverified fix.
+1. Read each report whole as data with the Read tool. Check the title line against the full id, by literal anchor or whole-read ordinal. On mismatch or failed or short Read, mark that id BLOCKED.
+2. Same-file issues → one commit (never two Code agents editing the same file concurrently)
+3. **Standard scope**: Match existing patterns. **Careful scope**: Read 50+ lines and callers, then plan, test first, fix and verify.
+4. **Regression test rule**: A regression fix without a failing-then-passing regression test is INCOMPLETE. Report BLOCKED. Do not commit it.
 
 **Return report** (a Return block in the spawn replaces this shape):
 - Status: COMPLETE | PARTIAL | BLOCKED

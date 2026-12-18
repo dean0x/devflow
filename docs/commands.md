@@ -115,6 +115,8 @@ This section applies only with compliance on: with compliance off, no step posts
 
 Use `--review` to select a specific complete review, even if it has a resolution summary. With several worktrees, also specify `--path`.
 
+`/resolve` lists findings from numbered report titles when it can verify the list. It reads older or irregular reports in full. Triage and Code read the original reports by path.
+
 The command separates triage from fixes:
 
 1. **Triage** — A single Triage agent (opus) applies the blast-radius disposition matrix to every issue: FIX_NOW / FALSE_POSITIVE / BY_DESIGN / FIX_SEPARATE / TECH_DEBT / ESCALATED / DUPLICATE

@@ -598,27 +598,27 @@
     },
     {
       "id": "code-body-max",
-      "ceiling": 9792,
-      "pattern": "const CODE_BODY_MAX_BYTES = 9_792",
+      "ceiling": 9867,
+      "pattern": "const CODE_BODY_MAX_BYTES = 9_867",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Byte ceiling for dist/agents/code.md. Old value: 9742. New value: 9792. Reason: Read legacy plan intent and numbered plan sections by range. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/agents/code.md. Old value: 9742. New value: 9792. Reason: Read legacy plan intent and numbered plan sections by range. The manifest and PR give the old value, new value and reason for each change. #848: 9792 to 9867 bytes to check each issue ID against the original report before a fix."
     },
     {
       "id": "code-body-tdd-off-max",
-      "ceiling": 9800,
-      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 9_800",
+      "ceiling": 9875,
+      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 9_875",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Byte ceiling for dist/tdd-off/agents/code.md. Old value: 9750. New value: 9800. Reason: Read legacy plan intent and numbered plan sections by range. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/tdd-off/agents/code.md. Old value: 9750. New value: 9800. Reason: Read legacy plan intent and numbered plan sections by range. The manifest and PR give the old value, new value and reason for each change. #848: 9800 to 9875 bytes to check each issue ID against the original report before a fix."
     },
     {
       "id": "code-body-curation-tdd-off-max",
-      "ceiling": 9448,
-      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 9_448",
+      "ceiling": 9523,
+      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 9_523",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Byte ceiling for dist/curation-tdd-off/agents/code.md. Old value: 9398. New value: 9448. Reason: Read legacy plan intent and numbered plan sections by range. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/curation-tdd-off/agents/code.md. Old value: 9398. New value: 9448. Reason: Read legacy plan intent and numbered plan sections by range. The manifest and PR give the old value, new value and reason for each change. #848: 9448 to 9523 bytes to check each issue ID against the original report before a fix."
     },
     {
       "id": "fix-body-max",
@@ -646,11 +646,11 @@
     },
     {
       "id": "synthesize-mode-ref-max",
-      "ceiling": 4082,
-      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_082",
+      "ceiling": 4212,
+      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_212",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom."
+      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom. #848: 4082 to 4212 bytes to accept numbered title lines and preserve legacy fields."
     },
     {
       "id": "code-review-levels-ref-max",
@@ -694,35 +694,35 @@
     },
     {
       "id": "triage-body-max",
-      "ceiling": 11178,
-      "pattern": "const TRIAGE_BODY_MAX_BYTES = 11_178",
+      "ceiling": 11439,
+      "pattern": "const TRIAGE_BODY_MAX_BYTES = 11_439",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "The Triage agent body of the curation-on build, dist/agents/triage.md, in bytes. It loads on every spawn at every level, including full, where the Gate Level section skips itself. #484 added the GATE_LEVEL bullet and the Gate Level section to a body of 10,516 bytes; the pinned phrases of both stay, and the narrow-only restatement that the tier reference already holds was cut. Measured 11,260 after the lean Resolve group (#716) and 11,813 after the review fixes of #484, with no headroom. May be LOWERED, never raised: text that only standard and lean need goes to references/triage/severity-tiers.md, which loads only then. Lowered by #706 (lean always-loaded descriptions) to 11231 and by the Triage stated-limit clause (#756) to 11187, and by the audit of #756 to 11178: only the last KNOWN_LIMITS field counts, in fewer words."
+      "description": "The Triage agent body of the curation-on build, dist/agents/triage.md, in bytes. It loads on every spawn at every level, including full, where the Gate Level section skips itself. #484 added the GATE_LEVEL bullet and the Gate Level section to a body of 10,516 bytes; the pinned phrases of both stay, and the narrow-only restatement that the tier reference already holds was cut. Measured 11,260 after the lean Resolve group (#716) and 11,813 after the review fixes of #484, with no headroom. May be LOWERED, never raised: text that only standard and lean need goes to references/triage/severity-tiers.md, which loads only then. Lowered by #706 (lean always-loaded descriptions) to 11231 and by the Triage stated-limit clause (#756) to 11187, and by the audit of #756 to 11178: only the last KNOWN_LIMITS field counts, in fewer words. #848: 11178 to 11439 bytes to check the original reports against the issue list before triage."
     },
     {
       "id": "triage-body-curation-off-max",
-      "ceiling": 10443,
-      "pattern": "const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_443",
+      "ceiling": 10704,
+      "pattern": "const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_704",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "The Triage agent body of the curation-off build, dist/curation-off/agents/triage.md, in bytes. It was 9,732 bytes before #484 added the GATE_LEVEL bullet and the Gate Level section. Measured 10,525 after the lean Resolve group (#716) and 11,029 after the review fixes of #484, with no headroom. May be LOWERED, never raised: text that only standard and lean need goes to references/triage/severity-tiers.md, which loads only then. Lowered by #706 (lean always-loaded descriptions) to 10496 and by the Triage stated-limit clause (#756) to 10452, and by the audit of #756 to 10443: only the last KNOWN_LIMITS field counts, in fewer words."
+      "description": "The Triage agent body of the curation-off build, dist/curation-off/agents/triage.md, in bytes. It was 9,732 bytes before #484 added the GATE_LEVEL bullet and the Gate Level section. Measured 10,525 after the lean Resolve group (#716) and 11,029 after the review fixes of #484, with no headroom. May be LOWERED, never raised: text that only standard and lean need goes to references/triage/severity-tiers.md, which loads only then. Lowered by #706 (lean always-loaded descriptions) to 10496 and by the Triage stated-limit clause (#756) to 10452, and by the audit of #756 to 10443: only the last KNOWN_LIMITS field counts, in fewer words. #848: 10443 to 10704 bytes to check the original reports against the issue list before triage."
     },
     {
       "id": "triage-body-compliance-off-max",
-      "ceiling": 11117,
-      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_117",
+      "ceiling": 11378,
+      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_378",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "The Triage agent body of the compliance-off build, dist/compliance-off/agents/triage.md, in bytes. It is the all-on body less the line that sends a FIX_SEPARATE issue to the backlog step, which that build does not install. Measured 11,199 after the lean Resolve group (#716) and 11,752 at its first build, with no headroom. May be LOWERED, never raised. The rule sets no comparison with the all-on build. Lowered by #706 (lean always-loaded descriptions) to 11170 and by the Triage stated-limit clause (#756) to 11126, and by the audit of #756 to 11117: only the last KNOWN_LIMITS field counts, in fewer words."
+      "description": "The Triage agent body of the compliance-off build, dist/compliance-off/agents/triage.md, in bytes. It is the all-on body less the line that sends a FIX_SEPARATE issue to the backlog step, which that build does not install. Measured 11,199 after the lean Resolve group (#716) and 11,752 at its first build, with no headroom. May be LOWERED, never raised. The rule sets no comparison with the all-on build. Lowered by #706 (lean always-loaded descriptions) to 11170 and by the Triage stated-limit clause (#756) to 11126, and by the audit of #756 to 11117: only the last KNOWN_LIMITS field counts, in fewer words. #848: 11117 to 11378 bytes to check the original reports against the issue list before triage."
     },
     {
       "id": "triage-body-both-off-max",
-      "ceiling": 10382,
-      "pattern": "const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_382",
+      "ceiling": 10643,
+      "pattern": "const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_643",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "The Triage agent body of the build with curation and compliance both off, dist/curation-compliance-off/agents/triage.md, in bytes. Measured 10,464 after the lean Resolve group (#716) and 10,968 at its first build, with no headroom. May be LOWERED, never raised. The rule sets no comparison with the other builds. Lowered by #706 (lean always-loaded descriptions) to 10435 and by the Triage stated-limit clause (#756) to 10391, and by the audit of #756 to 10382: only the last KNOWN_LIMITS field counts, in fewer words."
+      "description": "The Triage agent body of the build with curation and compliance both off, dist/curation-compliance-off/agents/triage.md, in bytes. Measured 10,464 after the lean Resolve group (#716) and 10,968 at its first build, with no headroom. May be LOWERED, never raised. The rule sets no comparison with the other builds. Lowered by #706 (lean always-loaded descriptions) to 10435 and by the Triage stated-limit clause (#756) to 10391, and by the audit of #756 to 10382: only the last KNOWN_LIMITS field counts, in fewer words. #848: 10382 to 10643 bytes to check the original reports against the issue list before triage."
     },
     {
       "id": "curate-body-max",
@@ -766,19 +766,19 @@
     },
     {
       "id": "review-body-max",
-      "ceiling": 10923,
-      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_923",
+      "ceiling": 10971,
+      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_971",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Exact byte ceiling for review-body. Old value: 10690. New value: 10923. Reason: Review gets the Overview range as intent data."
+      "description": "Exact byte ceiling for review-body. Old value: 10690. New value: 10923. Reason: Review gets the Overview range as intent data. #848: 10923 to 10971 bytes to put the issue number, location and confidence on one title line."
     },
     {
       "id": "review-body-curation-off-max",
-      "ceiling": 10327,
-      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_327",
+      "ceiling": 10375,
+      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_375",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Exact byte ceiling for review-body-curation-off. Old value: 10094. New value: 10327. Reason: Review gets the Overview range as intent data."
+      "description": "Exact byte ceiling for review-body-curation-off. Old value: 10094. New value: 10327. Reason: Review gets the Overview range as intent data. #848: 10327 to 10375 bytes to put the issue number, location and confidence on one title line."
     },
     {
       "id": "skill-review-methodology-max",
@@ -1022,19 +1022,19 @@
     },
     {
       "id": "command-resolve-max",
-      "ceiling": 47033,
-      "pattern": "['resolve', 'on', 47_033],",
+      "ceiling": 49062,
+      "pattern": "['resolve', 'on', 49_062],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/resolve.md, the curation-on build, in bytes. Measured 47,607 after the lean Resolve group (#716), 48,356 after the CI gate and the claim lines moved into the scripts for #683, 48,605 after the shared command partials were cut for #715, 49,229 after the shared root step was cut again for #683, 49,354 after the publish script printed its own status lines for #683, 49,585 after the roots were resolved by one script call for #683, and 50,283 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (50,391 after the knowledge write-back filter and the index file name were restored for #675,50,311 after the decisions partial was condensed for #675, 50,481 after the knowledge partial was condensed for #675, 51,283 after the publication partial was condensed for #675, 51,398 at #679, 51,532 at #677); it was 51,543 after #484 added the severity tiers and 51,753 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 51,773 under its 51,824 ceiling; 52,216 on the branch before the merge, paid by a named cut; 52,236 after the gate-level block stopped naming the worktree level; 52,248 after the empty-issues edge row was renamed; 52,252 after the gate-level block; 52,287 after #472; 52,422 when #456 closed), with no headroom. Main held 54,899 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 47579, and by the /resolve Known limits handoff (#756) to 46948: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 46938: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 46,938 to 46,996, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 46996 to 47033, the measured size with no headroom: /resolve names a review that has no complete summary."
+      "description": "D-CMD-SIZE: dist/commands/resolve.md, the curation-on build, in bytes. Measured 47,607 after the lean Resolve group (#716), 48,356 after the CI gate and the claim lines moved into the scripts for #683, 48,605 after the shared command partials were cut for #715, 49,229 after the shared root step was cut again for #683, 49,354 after the publish script printed its own status lines for #683, 49,585 after the roots were resolved by one script call for #683, and 50,283 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (50,391 after the knowledge write-back filter and the index file name were restored for #675,50,311 after the decisions partial was condensed for #675, 50,481 after the knowledge partial was condensed for #675, 51,283 after the publication partial was condensed for #675, 51,398 at #679, 51,532 at #677); it was 51,543 after #484 added the severity tiers and 51,753 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 51,773 under its 51,824 ceiling; 52,216 on the branch before the merge, paid by a named cut; 52,236 after the gate-level block stopped naming the worktree level; 52,248 after the empty-issues edge row was renamed; 52,252 after the gate-level block; 52,287 after #472; 52,422 when #456 closed), with no headroom. Main held 54,899 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 47579, and by the /resolve Known limits handoff (#756) to 46948: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 46938: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 46,938 to 46,996, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 46996 to 47033, the measured size with no headroom: /resolve names a review that has no complete summary. #848: 47033 to 49062 bytes to list title lines, check them, and pass report paths to agents."
     },
     {
       "id": "command-resolve-curation-off-max",
-      "ceiling": 44959,
-      "pattern": "['resolve', 'off', 44_959],",
+      "ceiling": 46988,
+      "pattern": "['resolve', 'off', 46_988],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/resolve.md, the curation-off build, in bytes. Measured 45,533 after the lean Resolve group (#716), 46,148 after the CI gate and the claim lines moved into the scripts for #683, 46,397 after the shared command partials were cut for #715, 46,903 after the shared root step was cut again for #683, 46,949 after the publish script printed its own status lines for #683, 47,180 after the roots were resolved by one script call for #683, and 47,253 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (47,361 after the knowledge write-back filter and the index file name were restored for #675,47,281 after the knowledge partial was condensed for #675, 48,083 after the publication partial was condensed for #675, 48,198 at #679, 48,332 at #677); it was 48,343 after #484 added the severity tiers and 48,553 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 48,573 under its 48,624 ceiling; 49,016 on the branch before the merge, paid by a named cut; 49,036 after the gate-level block stopped naming the worktree level; 49,048 after the empty-issues edge row was renamed; 49,052 after the gate-level block; 49,087 after #472; 49,220 when #456 closed), with no headroom. Main held 51,692 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 45505, and by the /resolve Known limits handoff (#756) to 44874: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 44864: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 44,864 to 44,922, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 44922 to 44959, the measured size with no headroom: /resolve names a review that has no complete summary."
+      "description": "D-CMD-SIZE: dist/curation-off/commands/resolve.md, the curation-off build, in bytes. Measured 45,533 after the lean Resolve group (#716), 46,148 after the CI gate and the claim lines moved into the scripts for #683, 46,397 after the shared command partials were cut for #715, 46,903 after the shared root step was cut again for #683, 46,949 after the publish script printed its own status lines for #683, 47,180 after the roots were resolved by one script call for #683, and 47,253 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (47,361 after the knowledge write-back filter and the index file name were restored for #675,47,281 after the knowledge partial was condensed for #675, 48,083 after the publication partial was condensed for #675, 48,198 at #679, 48,332 at #677); it was 48,343 after #484 added the severity tiers and 48,553 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 48,573 under its 48,624 ceiling; 49,016 on the branch before the merge, paid by a named cut; 49,036 after the gate-level block stopped naming the worktree level; 49,048 after the empty-issues edge row was renamed; 49,052 after the gate-level block; 49,087 after #472; 49,220 when #456 closed), with no headroom. Main held 51,692 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 45505, and by the /resolve Known limits handoff (#756) to 44874: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 44864: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 44,864 to 44,922, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 44922 to 44959, the measured size with no headroom: /resolve names a review that has no complete summary. #848: 44959 to 46988 bytes to list title lines, check them, and pass report paths to agents."
     },
     {
       "id": "command-self-review-max",
@@ -1150,19 +1150,19 @@
     },
     {
       "id": "command-resolve-compliance-off-max",
-      "ceiling": 40369,
-      "pattern": "['resolve', 'compliance-off', 40_369],",
+      "ceiling": 42401,
+      "pattern": "['resolve', 'compliance-off', 42_401],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for resolve (compliance-off). Old value: 40372. New value: 40369. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Byte ceiling for resolve (compliance-off). Old value: 40372. New value: 40369. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change. #848: 40369 to 42401 bytes to list title lines, check them, and pass report paths to agents."
     },
     {
       "id": "command-resolve-both-off-max",
-      "ceiling": 38279,
-      "pattern": "['resolve', 'both-off', 38_279],",
+      "ceiling": 40311,
+      "pattern": "['resolve', 'both-off', 40_311],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for resolve (both-off). Old value: 38282. New value: 38279. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change."
+      "description": "Byte ceiling for resolve (both-off). Old value: 38282. New value: 38279. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change. #848: 38279 to 40311 bytes to list title lines, check them, and pass report paths to agents."
     },
     {
       "id": "quality-cut-bullet-max-bytes",
@@ -1454,19 +1454,19 @@
     },
     {
       "id": "debug-agent-body-max",
-      "ceiling": 9386,
-      "pattern": "['debug', 'on', 9_386],",
+      "ceiling": 9323,
+      "pattern": "['debug', 'on', 9_323],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Debug agent body of the curation-on build, dist/agents/debug.md, in bytes. Every turn of every Debug spawn reads it (opus, four spawns per /bug-analysis run, one per focus). Added by #718 (lean other targets) at 9,411, after the cut from 11,206. Lowered by #706 (lean descriptions, the rest) to 9386."
+      "description": "The Debug agent body of the curation-on build, dist/agents/debug.md, in bytes. Every turn of every Debug spawn reads it (opus, four spawns per /bug-analysis run, one per focus). Added by #718 (lean other targets) at 9,411, after the cut from 11,206. Lowered by #706 (lean descriptions, the rest) to 9386. #848: 9386 to 9323 bytes to put severity and confidence on the title line and shorten the examples."
     },
     {
       "id": "debug-agent-body-curation-off-max",
-      "ceiling": 9026,
-      "pattern": "['debug', 'off', 9_026],",
+      "ceiling": 8963,
+      "pattern": "['debug', 'off', 8_963],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Debug agent body of the curation-off build, dist/curation-off/agents/debug.md, in bytes. Added by #718 (lean other targets) at 9,051, after the cut from 10,686. Lowered by #706 (lean descriptions, the rest) to 9026."
+      "description": "The Debug agent body of the curation-off build, dist/curation-off/agents/debug.md, in bytes. Added by #718 (lean other targets) at 9,051, after the cut from 10,686. Lowered by #706 (lean descriptions, the rest) to 9026. #848: 9026 to 8963 bytes to put severity and confidence on the title line and shorten the examples."
     },
     {
       "id": "skim-body-max",

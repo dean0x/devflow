@@ -7,7 +7,7 @@
 
 **Process:**
 1. Read `${REVIEW_BASE_DIR}/*.md` except `review-summary.md` and `resolution-summary.md`.
-2. Extract confidence percentages. For the same file:line, add 10% per additional Review agent, up to 100%. Merge a compliance and security finding at the same file:line without a boost.
+2. Use the `[I{n}]` title line as the finding header: take its severity, file:line and confidence. Read reports without anchors whole and use their existing fields. For the same file:line, add 10% per additional Review agent, up to 100%. Merge a compliance and security finding at the same file:line without a boost.
 3. Keep findings with confidence ≥80%. On later cycles with PRIOR_RESOLUTIONS, distinguish recurring from new issues.
 4. Classify by position in the branch diff. Count by severity. Run
    `node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R`
