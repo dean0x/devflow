@@ -942,35 +942,35 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 48016,
-      "pattern": "['implement', 'on-design-on', 48_016]",
+      "ceiling": 46108,
+      "pattern": "['implement', 'on-design-on', 46_108]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/commands/implement.md. Old value: 44627. New value: 48016. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/commands/implement.md. Old value: 48016. New value: 46108. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-implement-max",
-      "ceiling": 46572,
-      "pattern": "['implement', 'on', 46_572],",
+      "ceiling": 44664,
+      "pattern": "['implement', 'on', 44_664],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/design-off/commands/implement.md. Old value: 43183. New value: 46572. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/design-off/commands/implement.md. Old value: 46572. New value: 44664. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 46154,
-      "pattern": "['implement', 'off-design-on', 46_154]",
+      "ceiling": 44246,
+      "pattern": "['implement', 'off-design-on', 44_246]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-off/commands/implement.md. Old value: 42765. New value: 46154. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/curation-off/commands/implement.md. Old value: 46154. New value: 44246. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-implement-curation-off-max",
-      "ceiling": 44710,
-      "pattern": "['implement', 'off', 44_710],",
+      "ceiling": 42802,
+      "pattern": "['implement', 'off', 42_802],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-design-off/commands/implement.md. Old value: 41321. New value: 44710. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/curation-design-off/commands/implement.md. Old value: 44710. New value: 42802. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-plan-max",
@@ -1022,19 +1022,19 @@
     },
     {
       "id": "command-resolve-max",
-      "ceiling": 49062,
-      "pattern": "['resolve', 'on', 49_062],",
+      "ceiling": 47765,
+      "pattern": "['resolve', 'on', 47_765],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/resolve.md, the curation-on build, in bytes. Measured 47,607 after the lean Resolve group (#716), 48,356 after the CI gate and the claim lines moved into the scripts for #683, 48,605 after the shared command partials were cut for #715, 49,229 after the shared root step was cut again for #683, 49,354 after the publish script printed its own status lines for #683, 49,585 after the roots were resolved by one script call for #683, and 50,283 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (50,391 after the knowledge write-back filter and the index file name were restored for #675,50,311 after the decisions partial was condensed for #675, 50,481 after the knowledge partial was condensed for #675, 51,283 after the publication partial was condensed for #675, 51,398 at #679, 51,532 at #677); it was 51,543 after #484 added the severity tiers and 51,753 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 51,773 under its 51,824 ceiling; 52,216 on the branch before the merge, paid by a named cut; 52,236 after the gate-level block stopped naming the worktree level; 52,248 after the empty-issues edge row was renamed; 52,252 after the gate-level block; 52,287 after #472; 52,422 when #456 closed), with no headroom. Main held 54,899 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 47579, and by the /resolve Known limits handoff (#756) to 46948: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 46938: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 46,938 to 46,996, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 46996 to 47033, the measured size with no headroom: /resolve names a review that has no complete summary. #848: 47033 to 49062 bytes to list title lines, check them, and pass report paths to agents."
+      "description": "D-CMD-SIZE: dist/commands/resolve.md, the curation-on build, in bytes. Measured 47,607 after the lean Resolve group (#716), 48,356 after the CI gate and the claim lines moved into the scripts for #683, 48,605 after the shared command partials were cut for #715, 49,229 after the shared root step was cut again for #683, 49,354 after the publish script printed its own status lines for #683, 49,585 after the roots were resolved by one script call for #683, and 50,283 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (50,391 after the knowledge write-back filter and the index file name were restored for #675,50,311 after the decisions partial was condensed for #675, 50,481 after the knowledge partial was condensed for #675, 51,283 after the publication partial was condensed for #675, 51,398 at #679, 51,532 at #677); it was 51,543 after #484 added the severity tiers and 51,753 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 51,773 under its 51,824 ceiling; 52,216 on the branch before the merge, paid by a named cut; 52,236 after the gate-level block stopped naming the worktree level; 52,248 after the empty-issues edge row was renamed; 52,252 after the gate-level block; 52,287 after #472; 52,422 when #456 closed), with no headroom. Main held 54,899 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 47579, and by the /resolve Known limits handoff (#756) to 46948: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 46938: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 46,938 to 46,996, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 46996 to 47033, the measured size with no headroom: /resolve names a review that has no complete summary. #848: 47033 to 49062 bytes to list title lines, check them, and pass report paths to agents. Old value: 49062. New value: 47765. Reason: Shorten report checks and remove repeated routing prose."
     },
     {
       "id": "command-resolve-curation-off-max",
-      "ceiling": 46988,
-      "pattern": "['resolve', 'off', 46_988],",
+      "ceiling": 45691,
+      "pattern": "['resolve', 'off', 45_691],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/resolve.md, the curation-off build, in bytes. Measured 45,533 after the lean Resolve group (#716), 46,148 after the CI gate and the claim lines moved into the scripts for #683, 46,397 after the shared command partials were cut for #715, 46,903 after the shared root step was cut again for #683, 46,949 after the publish script printed its own status lines for #683, 47,180 after the roots were resolved by one script call for #683, and 47,253 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (47,361 after the knowledge write-back filter and the index file name were restored for #675,47,281 after the knowledge partial was condensed for #675, 48,083 after the publication partial was condensed for #675, 48,198 at #679, 48,332 at #677); it was 48,343 after #484 added the severity tiers and 48,553 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 48,573 under its 48,624 ceiling; 49,016 on the branch before the merge, paid by a named cut; 49,036 after the gate-level block stopped naming the worktree level; 49,048 after the empty-issues edge row was renamed; 49,052 after the gate-level block; 49,087 after #472; 49,220 when #456 closed), with no headroom. Main held 51,692 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 45505, and by the /resolve Known limits handoff (#756) to 44874: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 44864: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 44,864 to 44,922, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 44922 to 44959, the measured size with no headroom: /resolve names a review that has no complete summary. #848: 44959 to 46988 bytes to list title lines, check them, and pass report paths to agents."
+      "description": "D-CMD-SIZE: dist/curation-off/commands/resolve.md, the curation-off build, in bytes. Measured 45,533 after the lean Resolve group (#716), 46,148 after the CI gate and the claim lines moved into the scripts for #683, 46,397 after the shared command partials were cut for #715, 46,903 after the shared root step was cut again for #683, 46,949 after the publish script printed its own status lines for #683, 47,180 after the roots were resolved by one script call for #683, and 47,253 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (47,361 after the knowledge write-back filter and the index file name were restored for #675,47,281 after the knowledge partial was condensed for #675, 48,083 after the publication partial was condensed for #675, 48,198 at #679, 48,332 at #677); it was 48,343 after #484 added the severity tiers and 48,553 when main's fresh-base step (#495) and the Phase 6 level inputs met in one merge (main measures 48,573 under its 48,624 ceiling; 49,016 on the branch before the merge, paid by a named cut; 49,036 after the gate-level block stopped naming the worktree level; 49,048 after the empty-issues edge row was renamed; 49,052 after the gate-level block; 49,087 after #472; 49,220 when #456 closed), with no headroom. Main held 51,692 before wave 4C; this command is trimmed below it. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 45505, and by the /resolve Known limits handoff (#756) to 44874: the rule and the two field lines took their bytes from restated text of the same command. Lowered by the audit of #756 to 44864: the rule drops HTML comments before it reads the section, and two parallel notes that the words in a single message already state paid for it. Raised by #781 from 44,864 to 44,922, the measured size with no headroom (+58 bytes): the PR body is fetched only for a pr_number of digits only. Raised by #892 from 44922 to 44959, the measured size with no headroom: /resolve names a review that has no complete summary. #848: 44959 to 46988 bytes to list title lines, check them, and pass report paths to agents. Old value: 46988. New value: 45691. Reason: Shorten report checks and remove repeated routing prose."
     },
     {
       "id": "command-self-review-max",
@@ -1086,35 +1086,35 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 49980,
-      "pattern": "['implement', 'compliance-off-design-on', 49_980]",
+      "ceiling": 48073,
+      "pattern": "['implement', 'compliance-off-design-on', 48_073]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/compliance-off/commands/implement.md. Old value: 46658. New value: 49980. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/compliance-off/commands/implement.md. Old value: 49980. New value: 48073. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 48536,
-      "pattern": "['implement', 'compliance-off', 48_536],",
+      "ceiling": 46629,
+      "pattern": "['implement', 'compliance-off', 46_629],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/compliance-design-off/commands/implement.md. Old value: 45214. New value: 48536. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/compliance-design-off/commands/implement.md. Old value: 48536. New value: 46629. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 48118,
-      "pattern": "['implement', 'both-off-design-on', 48_118]",
+      "ceiling": 46211,
+      "pattern": "['implement', 'both-off-design-on', 46_211]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-compliance-off/commands/implement.md. Old value: 44796. New value: 48118. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/curation-compliance-off/commands/implement.md. Old value: 48118. New value: 46211. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 46674,
-      "pattern": "['implement', 'both-off', 46_674],",
+      "ceiling": 44767,
+      "pattern": "['implement', 'both-off', 44_767],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for dist/curation-compliance-design-off/commands/implement.md. Old value: 43352. New value: 46674. Reason: Read the plan by range, seed evidence, and bind Test and Harden inputs by path. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/curation-compliance-design-off/commands/implement.md. Old value: 46674. New value: 44767. Reason: Shorten plan reads and evidence instructions without a route change."
     },
     {
       "id": "command-plan-compliance-off-max",
@@ -1150,19 +1150,19 @@
     },
     {
       "id": "command-resolve-compliance-off-max",
-      "ceiling": 42401,
-      "pattern": "['resolve', 'compliance-off', 42_401],",
+      "ceiling": 41439,
+      "pattern": "['resolve', 'compliance-off', 41_439],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for resolve (compliance-off). Old value: 40372. New value: 40369. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change. #848: 40369 to 42401 bytes to list title lines, check them, and pass report paths to agents."
+      "description": "Byte ceiling for resolve (compliance-off). Old value: 40372. New value: 40369. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change. #848: 40369 to 42401 bytes to list title lines, check them, and pass report paths to agents. Old value: 42401. New value: 41439. Reason: Shorten report checks and remove repeated routing prose."
     },
     {
       "id": "command-resolve-both-off-max",
-      "ceiling": 40311,
-      "pattern": "['resolve', 'both-off', 40_311],",
+      "ceiling": 39349,
+      "pattern": "['resolve', 'both-off', 39_349],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Byte ceiling for resolve (both-off). Old value: 38282. New value: 38279. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change. #848: 38279 to 40311 bytes to list title lines, check them, and pass report paths to agents."
+      "description": "Byte ceiling for resolve (both-off). Old value: 38282. New value: 38279. Reason: the shared knowledge step bounds frontmatter reads and uses shorter locator text. The manifest and PR give each change. #848: 38279 to 40311 bytes to list title lines, check them, and pass report paths to agents. Old value: 40311. New value: 39349. Reason: Shorten report checks and remove repeated routing prose."
     },
     {
       "id": "quality-cut-bullet-max-bytes",
