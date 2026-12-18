@@ -11,16 +11,14 @@ Error boundaries are class components that catch render errors in their subtree.
 cannot catch async errors (use state for those). [1]
 
 ```tsx
-interface ErrorBoundaryState { hasError: boolean; error: Error | null; }
-
 class ErrorBoundary extends Component<
   { children: React.ReactNode; fallback?: React.ReactNode },
-  ErrorBoundaryState
+  { hasError: boolean }
 > {
-  state: ErrorBoundaryState = { hasError: false, error: null };
+  state = { hasError: false };
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error };
+  static getDerivedStateFromError() {
+    return { hasError: true };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -30,7 +28,7 @@ class ErrorBoundary extends Component<
 
   render() {
     if (this.state.hasError) {
-      return this.props.fallback ?? <DefaultErrorFallback error={this.state.error} />;
+      return this.props.fallback ?? <ErrorFallback />;
     }
     return this.props.children;
   }
@@ -42,6 +40,8 @@ class ErrorBoundary extends Component<
 Allow users to recover without a full page reload:
 
 ```tsx
+interface ErrorBoundaryState { hasError: boolean; error: Error | null; }
+
 class ResettableErrorBoundary extends Component<
   {
     children: React.ReactNode;
@@ -60,7 +60,7 @@ class ResettableErrorBoundary extends Component<
     if (this.state.hasError && this.state.error) {
       return this.props.fallback
         ? this.props.fallback(this.state.error, this.reset)
-        : <div><h2>Something went wrong</h2><button onClick={this.reset}>Try again</button></div>;
+        : <ErrorFallback onRetry={this.reset} />;
     }
     return this.props.children;
   }
@@ -123,7 +123,7 @@ function DataComponent() {
   const { data, error, isLoading, execute } = useAsync(() => fetchData(), []);
   useEffect(() => { execute(); }, [execute]);
   if (isLoading) return <Spinner />;
-  if (error) return <ErrorMessage error={error} onRetry={execute} />;
+  if (error) return <ErrorFallback onRetry={execute} />;
   return <DataDisplay data={data} />;
 }
 ```
@@ -154,13 +154,18 @@ React streams the result to the client, showing the Suspense fallback until read
 
 ## Error Fallback Components [1]
 
+Show recovery steps to the user. Send diagnostic details through the boundary's `componentDidCatch` method.
+
 ```tsx
-function ErrorFallback({ error, onRetry }: { error: Error; onRetry?: () => void }) {
+function ErrorFallback({ onRetry }: { onRetry?: () => void }) {
   return (
     <div role="alert" className="error-fallback">
-      <h2>Something went wrong</h2>
-      <pre>{error.message}</pre>
-      {onRetry && <button onClick={onRetry}>Try again</button>}
+      <h2>Could not load this page</h2>
+      {onRetry ? (
+        <button onClick={onRetry}>Try again</button>
+      ) : (
+        <p>Reload the page to try again.</p>
+      )}
     </div>
   );
 }
@@ -173,7 +178,7 @@ function ErrorFallback({ error, onRetry }: { error: Error; onRetry?: () => void 
 | Violation | Problem | Fix | Source |
 |-----------|---------|-----|--------|
 | No error boundary around risky components | One crash kills the full app | Wrap each feature in `<ErrorBoundary>` | [1] |
-| `.catch(() => {})` swallows error | User sees broken UI with no feedback | Set error state and display message | [3] |
+| `.catch(() => {})` swallows error | User sees broken UI with no feedback | Set error state and show recovery steps | [3] |
 | Only success state rendered | No loading spinner or error path | Handle `isLoading` + `error` explicitly | [13] |
 | Error state not cleared on retry | Old error persists after successful retry | Clear error at start of each async call | [3] |
 | Async errors inside error boundary | Error boundary only catches render errors | Use state-based error handling for async | [1][3] |
