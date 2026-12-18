@@ -30,7 +30,8 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:golden:update": "npx tsx scripts/update-golden.ts",
-    "audit:tokens": "tsx scripts/token-audit/index.ts"
+    "audit:tokens": "tsx scripts/token-audit/index.ts",
+    "budget:context": "tsx scripts/context-budget.ts"
   },
   "keywords": [
     "claude",

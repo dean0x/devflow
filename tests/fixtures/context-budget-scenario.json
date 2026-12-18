@@ -1,0 +1,469 @@
+{
+  "artifacts": {
+    "small": {
+      "total": {
+        "bytes": 24595,
+        "est4": 24626
+      },
+      "lines": 195,
+      "prefix": {
+        "bytes": 600,
+        "est4": 600,
+        "start": 1,
+        "end": 16
+      },
+      "frontmatter": {
+        "bytes": 273,
+        "est4": 273,
+        "start": 1,
+        "end": 11
+      },
+      "locate": {
+        "bytes": 359,
+        "est4": 359
+      },
+      "sections": {
+        "Problem Statement": {
+          "bytes": 718,
+          "est4": 718,
+          "start": 17,
+          "end": 20
+        },
+        "Acceptance Criteria": {
+          "bytes": 3101,
+          "est4": 3102,
+          "start": 21,
+          "end": 37
+        },
+        "Scope": {
+          "bytes": 577,
+          "est4": 577,
+          "start": 38,
+          "end": 47
+        },
+        "Gap Analysis Results": {
+          "bytes": 1179,
+          "est4": 1184,
+          "start": 48,
+          "end": 57
+        },
+        "Execution Strategy": {
+          "bytes": 221,
+          "est4": 221,
+          "start": 58,
+          "end": 61
+        },
+        "Subtask Breakdown": {
+          "bytes": 483,
+          "est4": 483,
+          "start": 62,
+          "end": 73
+        },
+        "Implementation Plan": {
+          "bytes": 10371,
+          "est4": 10382,
+          "start": 74,
+          "end": 125
+        },
+        "Patterns to Follow": {
+          "bytes": 520,
+          "est4": 520,
+          "start": 126,
+          "end": 132
+        },
+        "Integration Points": {
+          "bytes": 411,
+          "est4": 411,
+          "start": 133,
+          "end": 140
+        },
+        "Design Review Results": {
+          "bytes": 800,
+          "est4": 800,
+          "start": 141,
+          "end": 152
+        },
+        "Risk Assessment": {
+          "bytes": 405,
+          "est4": 405,
+          "start": 153,
+          "end": 156
+        },
+        "PR Description Guidance": {
+          "bytes": 1117,
+          "est4": 1117,
+          "start": 157,
+          "end": 179
+        },
+        "Test Plan": {
+          "bytes": 4092,
+          "est4": 4106,
+          "start": 180,
+          "end": 195
+        }
+      }
+    },
+    "large": {
+      "total": {
+        "bytes": 104098,
+        "est4": 104221
+      },
+      "lines": 558,
+      "prefix": {
+        "bytes": 279,
+        "est4": 279,
+        "start": 1,
+        "end": 12
+      },
+      "frontmatter": {
+        "bytes": 278,
+        "est4": 278,
+        "start": 1,
+        "end": 11
+      },
+      "locate": {
+        "bytes": 188,
+        "est4": 188
+      },
+      "sections": {
+        "Acceptance Criteria": {
+          "bytes": 7618,
+          "est4": 7618,
+          "start": 13,
+          "end": 34
+        },
+        "Subtask Breakdown": {
+          "bytes": 3963,
+          "est4": 3963,
+          "start": 35,
+          "end": 58
+        },
+        "Implementation Plan": {
+          "bytes": 48864,
+          "est4": 48866,
+          "start": 59,
+          "end": 356
+        },
+        "Patterns to Follow": {
+          "bytes": 2275,
+          "est4": 2275,
+          "start": 357,
+          "end": 373
+        },
+        "Known limits and deferrals": {
+          "bytes": 7888,
+          "est4": 7888,
+          "start": 374,
+          "end": 403
+        },
+        "PR Description Guidance": {
+          "bytes": 2650,
+          "est4": 2650,
+          "start": 404,
+          "end": 435
+        },
+        "Test Plan": {
+          "bytes": 30561,
+          "est4": 30682,
+          "start": 436,
+          "end": 558
+        }
+      }
+    }
+  },
+  "reviewSets": {
+    "lean": {
+      "reports": [
+        {
+          "bytes": 5119,
+          "est4": 5121
+        },
+        {
+          "bytes": 12499,
+          "est4": 12504
+        },
+        {
+          "bytes": 5163,
+          "est4": 5165
+        }
+      ],
+      "anchorLocate": {
+        "bytes": 4000,
+        "est4": 4000
+      },
+      "measuredAnchorLocate": {
+        "bytes": 5310,
+        "est4": 21240
+      }
+    },
+    "median": {
+      "reports": [
+        {
+          "bytes": 9380,
+          "est4": 9405
+        },
+        {
+          "bytes": 8438,
+          "est4": 8449
+        },
+        {
+          "bytes": 8835,
+          "est4": 8859
+        },
+        {
+          "bytes": 8145,
+          "est4": 8170
+        },
+        {
+          "bytes": 4924,
+          "est4": 4935
+        },
+        {
+          "bytes": 9242,
+          "est4": 9268
+        },
+        {
+          "bytes": 10177,
+          "est4": 10205
+        },
+        {
+          "bytes": 6971,
+          "est4": 6985
+        },
+        {
+          "bytes": 10265,
+          "est4": 10282
+        },
+        {
+          "bytes": 6460,
+          "est4": 6473
+        }
+      ],
+      "anchorLocate": {
+        "bytes": 13333,
+        "est4": 13333
+      }
+    }
+  },
+  "knowledge": {
+    "decisionsIndex": {
+      "bytes": 18924,
+      "est4": 75696
+    },
+    "featuresIndex": {
+      "bytes": 12688,
+      "est4": 50752
+    },
+    "locate": {
+      "bytes": 1000,
+      "est4": 1000
+    },
+    "books": [
+      {
+        "rules": {
+          "bytes": 5408,
+          "est4": 21632
+        },
+        "total": {
+          "bytes": 25913,
+          "est4": 103652
+        }
+      },
+      {
+        "rules": {
+          "bytes": 4157,
+          "est4": 16628
+        },
+        "total": {
+          "bytes": 20986,
+          "est4": 83944
+        }
+      },
+      {
+        "rules": {
+          "bytes": 9841,
+          "est4": 39364
+        },
+        "total": {
+          "bytes": 44889,
+          "est4": 179556
+        }
+      }
+    ]
+  },
+  "implement": {
+    "plumbing": {
+      "bytes": 4000,
+      "est4": 4000
+    },
+    "replies": {
+      "bytes": 12000,
+      "est4": 12000
+    },
+    "prompts": {
+      "bytes": 7000,
+      "est4": 7000
+    },
+    "decisionsSlices": {
+      "bytes": 5000,
+      "est4": 5000
+    },
+    "render": {
+      "small": {
+        "bytes": 4146,
+        "est4": 4146
+      },
+      "large": {
+        "bytes": 30615,
+        "est4": 30615
+      }
+    },
+    "seedCall": {
+      "bytes": 560,
+      "est4": 560
+    },
+    "seedReply": {
+      "bytes": 84,
+      "est4": 84
+    },
+    "testPathLines": {
+      "bytes": 206,
+      "est4": 206
+    }
+  },
+  "codeReview": {
+    "focuses": 8,
+    "priorSummary": {
+      "bytes": 4548,
+      "est4": 18192
+    },
+    "paths": {
+      "bytes": 856,
+      "est4": 3424
+    },
+    "otherOutput": {
+      "bytes": 2000,
+      "est4": 2000
+    },
+    "otherReplies": {
+      "bytes": 3500,
+      "est4": 3500
+    },
+    "focusReply": {
+      "bytes": 2000,
+      "est4": 2000
+    },
+    "focusPrompt": {
+      "bytes": 3000,
+      "est4": 3000
+    },
+    "focusDecisions": {
+      "bytes": 1500,
+      "est4": 1500
+    },
+    "otherPrompts": {
+      "bytes": 4000,
+      "est4": 4000
+    },
+    "overviewPathLine": {
+      "bytes": 130,
+      "est4": 130
+    },
+    "designFrontmatter": {
+      "bytes": 400,
+      "est4": 400
+    }
+  },
+  "resolve": {
+    "prBody": {
+      "bytes": 1262,
+      "est4": 1262
+    },
+    "knownLimitsSection": {
+      "bytes": 0,
+      "est4": 0
+    },
+    "absentKnownLimits": {
+      "bytes": 6,
+      "est4": 6
+    },
+    "plumbing": {
+      "bytes": 2250,
+      "est4": 2250
+    },
+    "replies": {
+      "bytes": 9000,
+      "est4": 9000
+    },
+    "prompts": {
+      "bytes": 16000,
+      "est4": 16000
+    },
+    "decisionsSlices": {
+      "bytes": 5000,
+      "est4": 5000
+    },
+    "summary": {
+      "bytes": 4548,
+      "est4": 18192
+    },
+    "levels": {
+      "bytes": 2690,
+      "est4": 10760
+    },
+    "summaryEdits": {
+      "bytes": 750,
+      "est4": 750
+    }
+  },
+  "plan": {
+    "plumbing": {
+      "bytes": 3000,
+      "est4": 3000
+    },
+    "replies": {
+      "bytes": 40000,
+      "est4": 40000
+    },
+    "prompts": {
+      "bytes": 35000,
+      "est4": 35000
+    },
+    "decisionsSlices": {
+      "bytes": 4500,
+      "est4": 4500
+    },
+    "pastedReplies": {
+      "bytes": 22000,
+      "est4": 22000
+    },
+    "gateReads": {
+      "bytes": 8000,
+      "est4": 8000
+    },
+    "statusEdits": {
+      "bytes": 90,
+      "est4": 90
+    },
+    "skimPathLine": {
+      "bytes": 45,
+      "est4": 45
+    }
+  },
+  "floorPercent": {
+    "implement": {
+      "small": 0,
+      "large": 0
+    },
+    "code-review": {
+      "8 focuses": 0
+    },
+    "resolve": {
+      "lean, 3 focuses": 0
+    },
+    "plan": {
+      "small": 0,
+      "large": 0
+    }
+  }
+}

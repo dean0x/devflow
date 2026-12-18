@@ -1,0 +1,121 @@
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import data from './fixtures/context-budget-scenario.json' with { type: 'json' }
+
+const script = new URL('../scripts/context-budget.ts', import.meta.url)
+const before = new URL('./fixtures/context-budget-before.md', import.meta.url)
+const commands = ['implement', 'code-review', 'resolve', 'plan']
+
+function runBudget(args: string[] = []) {
+  return spawnSync(process.execPath, ['--import', 'tsx', script.pathname, ...args], {
+    encoding: 'utf-8',
+  })
+}
+
+function totals(table: string): Map<string, number> {
+  const result = new Map<string, number>()
+  for (const [, command, rows] of table.matchAll(/^### \/([^\n]+)\n([\s\S]*?)(?=^### |(?![\s\S]))/gm)) {
+    for (const [, name, bytes] of rows.matchAll(/^\| Total \| ([^|]+) \| — \| ([0-9]+) \|/gm)) {
+      result.set(`${command} / ${name}`, Number(bytes))
+    }
+  }
+  return result
+}
+
+const cases = [
+  ['implement', 'small', data.floorPercent.implement.small],
+  ['implement', 'large', data.floorPercent.implement.large],
+  ['plan', 'small', data.floorPercent.plan.small],
+  ['plan', 'large', data.floorPercent.plan.large],
+  ['code-review', '8 focuses', data.floorPercent['code-review']['8 focuses']],
+  ['resolve', 'lean, 3 focuses', data.floorPercent.resolve['lean, 3 focuses']],
+] as const
+
+describe('static context budget', () => {
+  it('keeps each comparison at or above its static savings floor', () => {
+    const baseline = totals(readFileSync(before, 'utf-8'))
+    const run = runBudget(['--current-only'])
+    expect(run.status, run.stderr).toBe(0)
+    const current = totals(run.stdout)
+    for (const [command, scenario, floor] of cases) {
+      const key = `${command} / ${scenario}`
+      const baseBytes = baseline.get(key) ?? 0
+      const currentBytes = current.get(key) ?? 0
+      expect(baseBytes, key).toBeGreaterThan(0)
+      expect(currentBytes, key).toBeGreaterThan(0)
+      const savedPercent = 100 * (baseBytes - currentBytes) / baseBytes
+      expect(savedPercent, `${key}: ${baseBytes} → ${currentBytes} B`).toBeGreaterThanOrEqual(floor)
+    }
+  })
+  it('prints a frozen before table and a table from the current build for each command', () => {
+    const run = runBudget()
+    expect(run.stdout).toContain('## Current build')
+    expect(run.status, run.stderr).toBe(0)
+    expect(run.stdout).toContain(readFileSync(before, 'utf-8'))
+    for (const command of commands) {
+      expect(run.stdout.match(new RegExp(`^### /${command}$`, 'gm'))).toHaveLength(2)
+      const body = readFileSync(new URL(`../dist/commands/${command}.md`, import.meta.url))
+      expect(run.stdout.split('## Current build')[1]).toContain(`| /${command} body | command body | ${body.length} |`)
+    }
+    expect(run.stdout).toContain('| Phase | Item | Kind | Bytes | Bound | Fallback |')
+  })
+
+  it('charges copies of content as separate main-session entries', () => {
+    const stdout = readFileSync(before, 'utf-8')
+    expect(stdout).toContain('| Evidence Test Plan (large) | Write payload | 30561 |')
+    expect(stdout).toContain('| Test Plan paste (large) | prompt | 30561 |')
+    expect(stdout).toContain('| Render stdout (large) | agent reply | 30615 |')
+    expect(stdout).toContain('| Git render paste (large) | prompt | 30615 |')
+    expect(stdout).toContain('| PR body | file read | 1262 |')
+    expect(stdout).toContain('| PR body paste | prompt | 1262 |')
+    expect(stdout).toContain('| Known limits paste | prompt | 12 |')
+    expect(stdout).toContain('| Final artifact (large) | Write payload | 104098 |')
+    expect(stdout).toContain('| Decisions slices | prompt |')
+    expect(stdout).toContain('| Pasted replies | prompt |')
+    expect(stdout).toContain('| Focus spawn payloads (8) | prompt |')
+  })
+
+  it('charges the locate and ranges before the whole-file fallback', () => {
+    const { stdout } = runBudget(['--current-only'])
+    expect(stdout).toContain('| Rules locate | locator output | 1000 | whole |')
+    expect(stdout).toContain('| Rules range 1 | file read | 5408 | range: Read the `## Rules` range | 32321 |')
+    expect(stdout).toContain('| Rules range 2 | file read | 4157 | range: Read the `## Rules` range | 26143 |')
+    expect(stdout).toContain('| Rules range 3 | file read | 9841 | range: Read the `## Rules` range | 55730 |')
+  })
+
+  it('holds numeric UTF-8 estimates and measured section intervals', () => {
+    function checkNumbers(value: unknown): number {
+      if (typeof value === 'number') {
+        expect(Number.isSafeInteger(value) && value >= 0).toBe(true)
+        return 0
+      }
+      expect(value).not.toBeNull()
+      expect(typeof value).toBe('object')
+      if (typeof value !== 'object' || value === null) return 0
+      if ('bytes' in value) {
+        expect(typeof value.est4).toBe('number')
+        expect(value.est4).toBeGreaterThanOrEqual(value.bytes as number)
+      }
+      return Number('bytes' in value) + Object.values(value).reduce((count, child) => count + checkNumbers(child), 0)
+    }
+    expect(checkNumbers(data)).toBeGreaterThan(50)
+    for (const [artifact, length] of [[data.artifacts.small, 24595], [data.artifacts.large, 104098]] as const) {
+      const sections = Object.values(artifact.sections)
+      expect(sections.length).toBeGreaterThan(0)
+      expect(artifact.total.bytes).toBe(length)
+      expect(artifact.prefix.bytes + sections.reduce((sum, part) => sum + part.bytes, 0)).toBe(length)
+      let previousEnd = artifact.prefix.end
+      for (const { start, end } of sections) {
+        expect(start).toBe(previousEnd + 1)
+        expect(end).toBeGreaterThanOrEqual(start)
+        expect(end).toBeLessThanOrEqual(artifact.lines)
+        previousEnd = end
+      }
+      expect(previousEnd).toBe(artifact.lines)
+    }
+    expect(data.reviewSets.lean.reports.map(report => report.bytes)).toEqual([5119, 12499, 5163])
+    expect(data.reviewSets.median.reports).toHaveLength(10)
+    expect(data.reviewSets.median.reports.reduce((sum, report) => sum + report.bytes, 0)).toBe(82837)
+  })
+})
