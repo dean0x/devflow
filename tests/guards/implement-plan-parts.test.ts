@@ -57,10 +57,12 @@ describe.each(builds)('$label keeps plan and evidence boundaries', ({ text }) =>
     const claims = extractSection(text, '**Evidence claims** come from', '### Phase 7:')
     const full = extractSection(text, '### Phase 7:', '### Phase 8:')
     const deferred = extractSection(text, '**Deferred PR tests.**', '### Phase 10:')
-    expect(claims).toContain('check tp \'{TEST_PLAN_FILE}\' --sha256 {TEST_PLAN_SHA256}')
+    expect(claims).toContain("check tp '{TEST_PLAN_FILE}' --sha256 '{TEST_PLAN_SHA256}'")
     expect(claims).toContain('before every Test spawn and every TP claim')
     expect(claims).toContain('Non-zero or no result stops the run.')
-    expect(claims).toContain('--tp-sha256 {TEST_PLAN_SHA256}')
+    expect(claims).toContain('64 lowercase hex digest')
+    expect(claims).toContain("--tp-sha256 '{TEST_PLAN_SHA256}'")
+    expect(claims).toContain("--ids '{TEST_PLAN_IDS}'")
     expect(claims).toContain('every `### Test Plan Evidence` row, including FAIL and SKIP')
     for (const call of [full, deferred]) {
       const test = parseFences(call).filter(fence => isAgentBlock(fence, 'Test'))
@@ -107,6 +109,7 @@ it('Test checks the digest before the range Read and after the last scenario', (
   const body = resolveAgentSource('test').content
   const input = extractSection(body, '## Input Context', '## Responsibilities')
   expect(input).toMatch(/TEST_PLAN_FILE.*TEST_PLAN_SHA256.*TEST_PLAN_IDS/)
+  expect(input).toContain("check tp '{TEST_PLAN_FILE}' --sha256 '{TEST_PLAN_SHA256}'` with `--ids '{TEST_PLAN_IDS}'`")
   expect(input).toMatch(/check tp .*--sha256[\s\S]*Read only the `## Test Plan` range[\s\S]*after the last scenario/)
   expect(input).toMatch(/failed check.*short Read.*BLOCKED/)
   expect(input).toContain('never run TP text verbatim')

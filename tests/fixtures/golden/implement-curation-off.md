@@ -433,16 +433,16 @@ cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" claim --evi
 ```
 
 - `gate` — after a Phase 6 or Phase 8 PASS. No TP digest.
-- `TP-<n>` — after each Test run, every `### Test Plan Evidence` row, including FAIL and SKIP. Add numeric `:<exit>`. Prefix with `--tp-sha256 {TEST_PLAN_SHA256}`, not `--plan`. Stop on digest refusal.
+- `TP-<n>` — after each Test run, every `### Test Plan Evidence` row, including FAIL and SKIP. Add numeric `:<exit>`. Prefix with `--tp-sha256 '{TEST_PLAN_SHA256}'`, not `--plan`. Stop on digest refusal.
 - No `CLAIM appended` line: report no claim in Phase 12.
 
 **TP digest check.** With a test plan, run this before every Test spawn and every TP claim (also retries):
 
 ```bash
-node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp '{TEST_PLAN_FILE}' --sha256 {TEST_PLAN_SHA256}; echo "exit=$?"
+node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp '{TEST_PLAN_FILE}' --sha256 '{TEST_PLAN_SHA256}'; echo "exit=$?"
 ```
 
-Use checked absolute path and seed's 64 lowercase hex digest. For deferred tests add `--ids` with `TEST_PLAN_IDS`. Use only the exit code. Non-zero or no result stops the run.
+Use checked absolute path and seed's 64 lowercase hex digest. For deferred checks add `--ids '{TEST_PLAN_IDS}'`. Use only exit status. Non-zero or no result stops the run.
 
 ### Phase 7: QA Testing
 
