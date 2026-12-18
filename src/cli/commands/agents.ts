@@ -97,6 +97,7 @@ import {
   computeViewportHeight,
   isDirtyModel,
   isDirtyEffort,
+  withRelayRestartStep,
   persistedModelFor,
   persistedProviderFor,
   persistedEffortFor,
@@ -657,11 +658,12 @@ async function buildTuiState(
   catalog: ExternalModelCatalog,
   installDir: string,
   restartHint: string | undefined,
+  relayCapable: boolean,
   relayVersion?: string | null,
 ): Promise<AgentsViewState> {
   const proxyEnabled = view.phase !== 'disabled';
   const picker = buildPickerAxes(catalog, view.offered);
-  const providerHint = [
+  const setupHint = [
     ...(restartHint === undefined ? [] : [restartHint]),
     ...providerSetupLines(view.configured, view.providers),
   ];
@@ -725,6 +727,9 @@ async function buildTuiState(
     }));
   }
 
+  const shownRelayCapable = proxyEnabled ? relayCapable : undefined;
+  const providerHint = withRelayRestartStep(setupHint, rows, picker, shownRelayCapable);
+
   return {
     rows,
     cursor: 0,
@@ -734,6 +739,7 @@ async function buildTuiState(
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
     providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
+    ...(shownRelayCapable === undefined ? {} : { relayCapable: shownRelayCapable }),
     picker,
     providerHint,
   };
@@ -1247,7 +1253,8 @@ export const agentsCommand = new Command('agents')
     const coldCapable = relay === 'absent' && classifyRelayVersion(runtime?.version ?? null, true) === 'capable';
     const relayVersion = listener?.proof.ok === true ? listener.proof.value.version : coldCapable ? runtime?.version : undefined;
     const catalog = discovered.known || !proxyEnabled ? discovered : getExternalModelsCached(cacheDir, relayVersion ?? undefined, { displayFallback: true });
-    const pickerView = view.forPicker(Date.now(), relay === 'capable' || coldCapable, doctor?.ok ? doctor.value : undefined);
+    const relayCapable = relay === 'capable' || coldCapable;
+    const pickerView = view.forPicker(Date.now(), relayCapable, doctor?.ok ? doctor.value : undefined);
     const tuiState = await buildTuiState(
       agentNames,
       mapping,
@@ -1256,6 +1263,7 @@ export const agentsCommand = new Command('agents')
       catalog,
       installDir,
       restartHint,
+      relayCapable,
       relayVersion,
     );
 

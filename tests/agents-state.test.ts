@@ -14,6 +14,9 @@ import {
   cyclePrev,
   isDirtyModel,
   isDirtyEffort,
+  lockedProviderFor,
+  lockedReason,
+  withRelayRestartStep,
   unsavedCount,
   rowState,
   type AgentRow,
@@ -24,6 +27,7 @@ import { mergeTuiRowsIntoMapping } from '../src/cli/commands/agents.js';
 import { providerOfName } from '../src/core/model-discovery.js';
 import { buildProviderView } from '../src/core/provider-fallback.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
+import { OLD_RELAY_NOTICE } from '../src/core/routing-providers.js';
 
 vi.mock('node:fs', { spy: true });
 vi.mock('node:child_process', { spy: true });
@@ -1046,4 +1050,50 @@ it('tabs from effort to provider, then selects the first family of the next prov
   expect(focused.activeField).toBe('provider');
   expect(isDirtyModel(focused.rows[focused.cursor])).toBe(false);
   expect(reduce(focused, 'right').state.rows[focused.cursor].configuredModel).toBe('sol');
+});
+
+describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
+  const claudeOnly = buildPickerAxes({ known: false }, new Set());
+  const codexRow = makeRow({ configuredProvider: 'codex', originalProvider: 'codex', configuredModel: 'sol', originalModel: 'sol' });
+
+  it('locks a saved third-party row only when its provider has no picker choices', () => {
+    expect(lockedProviderFor(codexRow, claudeOnly)).toBe('codex');
+    expect(lockedProviderFor(codexRow, buildPickerAxes(PROVIDER_CATALOG, CODEX_ONLY))).toBeUndefined();
+    expect(lockedProviderFor(makeRow({ configuredModel: 'opus', originalModel: 'opus' }), claudeOnly)).toBeUndefined();
+    expect(lockedProviderFor({ ...codexRow, worker: true }, claudeOnly)).toBeUndefined();
+  });
+
+  it('names an old relay only when the TUI proved it, and the sign-in state otherwise', () => {
+    expect(lockedReason('codex', false)).toBe('Codex models are locked until the relay update.');
+    expect(lockedReason('kimi', true, 'sign-in expired'))
+      .toBe('Kimi models are locked: devflow offers no Kimi choices (sign-in expired).');
+    expect(lockedReason('kimi', undefined)).toBe('Kimi models are locked: devflow offers no Kimi choices.');
+  });
+
+  it('marks a model key press on a locked row and clears the mark on the next key', () => {
+    const state = makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'model' });
+    for (const key of ['right', 'left', 'space'] as const) {
+      const pressed = reduce(state, key).state;
+      expect(pressed.lockedPress).toBe(true);
+      expect(pressed.rows).toBe(state.rows);
+      expect(reduce(pressed, 'tab').state.lockedPress).toBe(false);
+      expect(reduce(pressed, 'x').state.lockedPress).toBe(false);
+    }
+  });
+
+  it('keeps the provider key free on a locked row and does not mark it', () => {
+    const state = makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'provider' });
+    const moved = reduce(state, 'right').state;
+    expect(moved.lockedPress).not.toBe(true);
+    expect(moved.rows[0].configuredProvider).toBeUndefined();
+  });
+
+  it('adds the restart step once, only when an old relay locks a row', () => {
+    const rows = [codexRow];
+    expect(withRelayRestartStep(['a'], rows, claudeOnly, false)).toEqual(['a', OLD_RELAY_NOTICE]);
+    expect(withRelayRestartStep([OLD_RELAY_NOTICE], rows, claudeOnly, false)).toEqual([OLD_RELAY_NOTICE]);
+    expect(withRelayRestartStep(['a'], rows, claudeOnly, true)).toEqual(['a']);
+    expect(withRelayRestartStep(['a'], rows, claudeOnly, undefined)).toEqual(['a']);
+    expect(withRelayRestartStep(['a'], [makeRow()], claudeOnly, false)).toEqual(['a']);
+  });
 });

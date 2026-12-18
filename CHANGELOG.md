@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Reason for a locked model in `devflow agents`** ([#887](https://github.com/dean0x/devflow/issues/887)). When the picker offers no choice for the saved provider of a row, the model key does not change the row. The row now shows `(locked)`, and the line under the table gives the reason. When the relay is older than the pinned version, the reason names the relay update, and the footer gives the restart step. A model key press on a locked row shows the reason in yellow.
+
 ---
 
 ## [3.27.3] - 2026-12-16

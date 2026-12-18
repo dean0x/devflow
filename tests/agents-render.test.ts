@@ -1405,3 +1405,26 @@ it('has a nine-column provider field and a 21-column model field', () => {
   const header = renderStripped(makeState()).find(line => line.includes('AGENT')) ?? '';
   expect(header).toMatch(/PROVIDER MODEL {16}EFFORT/);
 });
+
+describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
+  const codexRow = makeRow({ configuredProvider: 'codex', originalProvider: 'codex', configuredModel: 'sol', originalModel: 'sol' });
+  const reason = '  Codex models are locked until the relay update.';
+
+  it('marks the locked row and shows the reason under the table', () => {
+    const lines = renderStripped(makeState({ rows: [codexRow], cursor: 0, relayCapable: false }));
+    expect(lines.some(line => line.includes('sol (locked)'))).toBe(true);
+    expect(lines).toContain(reason);
+  });
+
+  it('shows the reason in yellow only right after a key press on the locked field', () => {
+    const quiet = renderFrame(makeState({ rows: [codexRow], cursor: 0, relayCapable: false }), { rows: 24, cols: 80 });
+    expect(quiet.some(line => line.includes(yellow(reason)))).toBe(false);
+    const pressed = renderFrame(makeState({ rows: [codexRow], cursor: 0, relayCapable: false, lockedPress: true }), { rows: 24, cols: 80 });
+    expect(pressed).toContain(yellow(reason));
+  });
+
+  it('shows no lock mark or reason for a row that can cycle', () => {
+    const lines = renderStripped(makeState({ rows: [makeRow({ configuredModel: 'opus', originalModel: 'opus' })], cursor: 0, relayCapable: false }));
+    expect(lines.join('\n')).not.toMatch(/locked/);
+  });
+});

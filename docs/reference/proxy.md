@@ -110,6 +110,8 @@ The picker offers family names per provider. If a model has no family, the picke
 
 When the proxy is on, the picker reads the current model list and sign-in state and checks the relay at open. This can update the catalog cache, but it does not change saved choices, sign-in state, or routing config.
 
+The picker can offer no choice for the saved provider of a row. Then the row keeps its saved model line, and the model key does not change it. The model cell shows `(locked)`, and the line under the table gives the reason. If the live relay is older than the pinned version, the reason is `<Provider> models are locked until the relay update.`, and the footer adds the manual restart step. Otherwise the reason names the sign-in state of the provider. A model key press on a locked row shows the reason in yellow. The provider key still moves the row to another provider.
+
 For a new external choice, the mapping and agent file hold `model: <modelLine>` and `provider: <id>`. Devflow validates the schema 4 `modelLine` and writes it verbatim. A missing or invalid line drops the row. Claude models have no `provider:` line. Claude Code sends the model line as-is and does not use the provider value for the request.
 
 | Choice | Model line | Provider value |
