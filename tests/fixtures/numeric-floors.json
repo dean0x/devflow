@@ -646,11 +646,11 @@
     },
     {
       "id": "synthesize-mode-ref-max",
-      "ceiling": 3780,
-      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 3_780",
+      "ceiling": 4082,
+      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_082",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "D-MODE-BY-PATH: the largest single Synthesize mode reference, references/synthesize/{mode}.md of the agent-references skill, in bytes. Review is the largest at 3,780 (its template, its merge rules and the review-only inputs); Bug Analysis follows at 3,643 with the STATIC_STATUS input and its rules. A spawn loads the body plus exactly one of these. May be LOWERED, never raised. Lowered from 3797 to 3780 by #774 (pass file paths), the measured size of the Review reference with no headroom. The shorter input bullets that name the file paths are 17 bytes smaller than the text they replace."
+      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom."
     },
     {
       "id": "code-review-levels-ref-max",

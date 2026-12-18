@@ -25,10 +25,11 @@
 
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
+import { createRequire } from 'module'
 import * as path from 'path'
 
 import { GATE_LEVELS } from '../../src/core/gate-level.js'
-import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, readAgentReference, requireDistFile, resolveCurationOffSource, sectionBetween, tableRows } from '../helpers.js'
+import { ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween, tableRows } from '../helpers.js'
 
 // ---------------------------------------------------------------------------
 // Independent oracle: written by hand from the issue and the gate decisions, never parsed
@@ -621,6 +622,29 @@ export function collectApprovedWithoutSecurityDefects(syn: string): string[] {
   return out
 }
 
+/** The agent must not veto a MEDIUM-only approval from its review mode. */
+function collectVerdictDefects(body: string, syn: string): string[] {
+  const out: string[] = []
+  const principles = sectionBetween(body, '## Principles', '## Core rules') ?? ''
+  if (!principles.includes('Keep the verdict from the script or its fallback.')) {
+    out.push('the Synthesize agent does not defer to the review verdict')
+  }
+  const steps = sectionBetween(syn, '**Process:**', '**Issue Categories:**') ?? ''
+  if (!steps.includes('node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R')) {
+    out.push('the review process does not call review-verdict.cjs with all four inputs')
+  }
+  if (!steps.includes('Blocking counts for `C`, `H` and `M`') || !steps.includes('`yes` if the security focus wrote a report, or `no` if not')) {
+    out.push('the verdict inputs do not use Blocking counts and report presence')
+  }
+  if (!steps.includes('exits with 0 and stdout has one valid `VERDICT=` line, copy its value unchanged to `## Merge Recommendation:`')) {
+    out.push('the review process does not copy a successful verdict unchanged')
+  }
+  if (!steps.includes('Else use the Merge Rules and add `(verdict script unavailable)` to the reasoning.')) {
+    out.push('the review process does not mark the Merge Rules fallback')
+  }
+  return out
+}
+
 /** AC-11: the Step 3a spawn passes the level and the focuses, and the review summary reference shows and uses them. */
 export function collectSummaryDefects(cr: string, syn: string): string[] {
   const out: string[] = []
@@ -650,7 +674,12 @@ export function collectSummaryDefects(cr: string, syn: string): string[] {
     if (!lines[gate].includes('(no report)')) out.push('the Gate level line does not mark a focus with no report')
   }
   const ruleRows = tableRows(mergeRulesSection(syn)).filter(r => r[0] !== 'Condition')
-  const outcomes = unique(ruleRows.map(r => r[1])).join(' | ')
+  const ruleOutcomes = unique(ruleRows.map(r => r[1]))
+  const outcomes = ruleOutcomes.join(' | ')
+  if (ruleOutcomes.length !== SCRIPT_OUTCOMES.size || ruleOutcomes.some(outcome => !SCRIPT_OUTCOMES.has(outcome))) {
+    out.push('the verdicts from review-verdict.cjs do not match the Merge Rules outcomes')
+  }
+  out.push(...collectVerdictDefects(SYN_BODY, syn))
   const slot = /^## Merge Recommendation: \{(.*)\}$/m.exec(template)?.[1]
   if (slot !== outcomes) out.push(`the Merge Recommendation slot is "${slot ?? '(none)'}", the Merge Rules give "${outcomes}"`)
   if (!/^\{Max 5 brief items /m.test(template)) out.push('the Suggestions guidance lost its limit of 5 brief items')
@@ -678,9 +707,20 @@ const VARIANTS: ReadonlyArray<{ label: string; body: string }> = (() => {
 })()
 const ON = VARIANTS[0].body
 const REF = readAgentReference('commands/code-review-levels.md')
+const SYN_BODY = resolveAgentSource('synthesize').content
 const SYN = readAgentReference('synthesize/review.md')
 const SECURITY_ROW = '| Security focus has no report (it runs in every review) | CHANGES REQUESTED |'
 const SOURCE = readFileSync(path.join(ROOT, 'src', 'assets', 'commands', 'code-review.mds'), 'utf-8')
+const { reviewVerdict } = createRequire(import.meta.url)(path.join(ROOT, 'src/assets/scripts/review-verdict.cjs')) as {
+  reviewVerdict: (facts: Omit<MergeFacts, 'focuses'> & { hasSecurityReport: boolean }) => string
+}
+// Each count is either zero or positive. Check every combination of those states and report presence.
+const SCRIPT_OUTCOMES = new Set(Array.from({ length: 16 }, (_, bits) => reviewVerdict({
+  critical: bits & 1,
+  high: (bits >> 1) & 1,
+  medium: (bits >> 2) & 1,
+  hasSecurityReport: (bits & 8) !== 0,
+})))
 
 /** Replace `from` with `to` in `body`, failing the test when the seed did not land. */
 function seed(body: string, from: string | RegExp, to: string): string {
@@ -950,6 +990,28 @@ describe('no second cycle (AC-10)', () => {
 describe('the summary names the level and the focuses (AC-11)', () => {
   it.each(VARIANTS)('$label: the Synthesize spawn passes both inputs and the summary reference uses them', ({ body }) => {
     expect(collectSummaryDefects(body, SYN)).toEqual([])
+  })
+
+  it('reports drift between the script and the Merge Rules even when the template agrees with the table', () => {
+    const drift = SYN.replaceAll('APPROVED WITH COMMENTS', 'APPROVED WITH NOTES')
+    expect(collectSummaryDefects(ON, drift)).toContain('the verdicts from review-verdict.cjs do not match the Merge Rules outcomes')
+  })
+
+  it('rejects an agent rule that would veto a MEDIUM-only approval', () => {
+    const veto = seed(SYN_BODY, 'Keep the verdict from the script or its fallback.', 'Never approve with blocking issues.')
+    expect(collectVerdictDefects(veto, SYN)).toContain('the Synthesize agent does not defer to the review verdict')
+  })
+
+  it.each([
+    ['review-verdict.cjs', 'does not call review-verdict.cjs'],
+    ['--security-report R', 'does not call review-verdict.cjs'],
+    ['Blocking counts', 'do not use Blocking counts and report presence'],
+    ['the security focus wrote a report', 'do not use Blocking counts and report presence'],
+    ['exits with 0', 'does not copy a successful verdict unchanged'],
+    ['copy its value unchanged', 'does not copy a successful verdict unchanged'],
+    ['(verdict script unavailable)', 'does not mark the Merge Rules fallback'],
+  ])('reports a review process without %s', (fragment, defect) => {
+    expect(collectVerdictDefects(SYN_BODY, seed(SYN, fragment, '')).join('\n')).toContain(defect)
   })
 
   it('known-bad probes: a lost input, a lost or misplaced Gate level line, a lost marker, a lost security row, the level in the Git spawn and a new summary file are each reported', () => {
