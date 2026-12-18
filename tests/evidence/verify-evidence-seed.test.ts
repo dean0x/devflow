@@ -97,13 +97,28 @@ it('refuses a tracked destination even when the plan cannot parse', () => {
   expect(readFileSync(f.evidence, 'utf8')).toBe(CLAIMS)
 })
 
-it('refuses a plan whose resolved name git tracks', () => {
+it('permits fallback for a tracked plan or a link to it, not for a tracked TP file', () => {
   const f = fixture()
   const linked = join(f.root, 'linked.md')
   writeFileSync(f.plan, `## Test Plan\n${TP}\n`)
   realGit(f.root, f.home, ['add', f.plan])
   symlinkSync(f.plan, linked)
-  expect(cli(f, 'seed', '--evidence', f.evidence, '--plan', linked)).toMatchObject({ code: 2, stdout: '' })
+  for (const plan of [f.plan, linked]) {
+    expect(cli(f, 'seed', '--evidence', f.evidence, '--plan', plan)).toMatchObject({ code: 5, stdout: '' })
+  }
+  expect(cli(f, 'seed', '--evidence', f.evidence, '--tp-file', f.plan)).toMatchObject({ code: 2, stdout: '' })
+  expect(readdirSync(f.dir)).toEqual([])
+})
+
+it('permits fallback when git cannot resolve the plan tracking state', () => {
+  const f = fixture()
+  writeFileSync(f.plan, `## Test Plan\n${TP}\n`)
+  const exec: ExecFn = (file, args, opts) => args.includes('ls-files') && args.at(-1) === basename(f.plan)
+    ? { status: 128, stdout: '', stderr: 'git query failed' }
+    : spawnSync(file, args, { cwd: f.root, ...opts, env: scopedEnv(f.home) })
+  expect(VE.main(['node', 'verify', 'seed', '--evidence', f.evidence, '--plan', f.plan], {
+    cwd: f.root, exec, stderr: () => {},
+  })).toEqual({ code: 5, stdout: '' })
   expect(readdirSync(f.dir)).toEqual([])
 })
 

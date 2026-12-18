@@ -2526,8 +2526,8 @@ function endWithNewline(text, eol = '\n') {
 
 /**
  * D-SEED-ADMISSION: the evidence file and every input pass their path checks before
- * any content read. Only a plan grammar refusal permits a fallback. Seed copies TP
- * lines and preserves the raw Claims section; it assigns no TP state.
+ * any content read. An invalid section or a plan not known to be untracked permits
+ * a fallback. Seed copies TP lines and preserves the raw Claims section; it assigns no TP state.
  *
  * @param {Io} io
  * @param {Extract<ParsedArgs, { kind: 'seed' }>} args
@@ -2543,8 +2543,13 @@ function runSeed(io, args) {
   if (!admitted.ok || trackedState(io, evidence) !== 'untracked') {
     return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unusable or tracked');
   }
-  if ([source?.file ?? null, exceptions].some(file => file !== null && (!seedPathOk(file) || trackedState(io, file) !== 'untracked'))) {
+  if ((source !== null && !seedPathOk(source.file))
+    || (exceptions !== null && (!seedPathOk(exceptions) || trackedState(io, exceptions) !== 'untracked'))) {
     return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: an input path is unusable or tracked');
+  }
+  if (source !== null && trackedState(io, source.file) !== 'untracked') {
+    const code = source.kind === 'plan' ? EXIT_CODES.OUTPUT_GATE_REFUSED : EXIT_CODES.INPUT_UNUSABLE;
+    return refuse(io, code, 'seed: the test plan input is tracked or its tracking state is unknown');
   }
   let old;
   try {
