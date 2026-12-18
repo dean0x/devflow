@@ -458,35 +458,54 @@ function check(exec, target) {
 }
 
 /**
- * The rules of `check` that both shapes share: the root is a folder and its own git
- * toplevel, each of `folders` below it stands as a real folder, nothing stands at `target`,
- * and, with `planRule`, git tracks nothing under the plan folder.
+ * D-OWN-TOPLEVEL: admit a checked path only below real folders in its own git toplevel.
+ * The caller supplies the checked absolute path and its folder names. An existing target
+ * is allowed only for evidence seed, and only when it is a regular file.
  *
- * @param {(file: string, args: string[], opts: object) => any} exec
+ * @param {Exec} exec
  * @param {string} target
  * @param {string} root
- * @param {readonly string[]} folders  the folders between the root and the target, in walk order
- * @param {boolean} planRule
- * @returns {{ code: number, line: string }}
+ * @param {readonly string[]} folders
+ * @param {boolean} [allowFile]
+ * @returns {{ ok: true, standing: 'absent' | 'file' } | { ok: false, code: number, reason: string }}
  */
-function checkBelowRoot(exec, target, root, folders, planRule) {
+function checkFolderChain(exec, target, root, folders, allowFile = false) {
   try {
-    if (!fs.statSync(root).isDirectory()) return fail(EXIT_CODES.REFUSED, 'the root is not a folder');
+    if (!fs.statSync(root).isDirectory()) return { ok: false, code: EXIT_CODES.REFUSED, reason: 'the root is not a folder' };
   } catch (_) {
-    return fail(EXIT_CODES.REFUSED, 'the root does not exist');
+    return { ok: false, code: EXIT_CODES.REFUSED, reason: 'the root does not exist' };
   }
   let dir = root;
   for (const part of folders) {
     dir += '/' + part;
     const standing = standingAt(dir);
-    if (standing === 'absent') return fail(EXIT_CODES.REFUSED, 'no run folder was claimed: nothing stands at ' + JSON.stringify(dir).slice(0, 300));
-    if (standing !== 'folder') return fail(EXIT_CODES.REFUSED, 'a link or a file stands at ' + JSON.stringify(dir).slice(0, 300));
+    if (standing === 'absent') return { ok: false, code: EXIT_CODES.REFUSED, reason: 'no run folder was claimed: nothing stands at ' + JSON.stringify(dir).slice(0, 300) };
+    if (standing !== 'folder') return { ok: false, code: EXIT_CODES.REFUSED, reason: 'a link or a file stands at ' + JSON.stringify(dir).slice(0, 300) };
   }
-  if (standingAt(target) !== 'absent') return fail(EXIT_CODES.REFUSED, 'something stands at the path already');
-  const top = settings.gitToplevel(exec, root);
-  if (top.kind === 'unknown') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer');
-  if (top.kind === 'none') return fail(EXIT_CODES.REFUSED, 'the root is not inside a git repository');
-  if (top.root !== root) return fail(EXIT_CODES.REFUSED, 'the root is not its own git toplevel');
+  const standing = standingAt(target);
+  if (standing !== 'absent' && !(allowFile && standing === 'file')) {
+    return { ok: false, code: EXIT_CODES.REFUSED, reason: 'something stands at the path already' };
+  }
+  const top = settings.gitToplevel((file, args, opts) => exec(file, args, {
+    ...opts, timeout: undefined, env: trackedAreas.gitEnvWithoutRedirects(process.env),
+  }), root);
+  if (top.kind === 'unknown') return { ok: false, code: EXIT_CODES.INTERNAL_ERROR, reason: 'git did not answer' };
+  if (top.kind === 'none') return { ok: false, code: EXIT_CODES.REFUSED, reason: 'the root is not inside a git repository' };
+  if (top.root !== root) return { ok: false, code: EXIT_CODES.REFUSED, reason: 'the root is not its own git toplevel' };
+  return { ok: true, standing };
+}
+
+/**
+ * @param {Exec} exec
+ * @param {string} target
+ * @param {string} root
+ * @param {readonly string[]} folders
+ * @param {boolean} planRule
+ * @returns {{ code: number, line: string }}
+ */
+function checkBelowRoot(exec, target, root, folders, planRule) {
+  const admitted = checkFolderChain(exec, target, root, folders);
+  if (!admitted.ok) return fail(admitted.code, admitted.reason);
   if (planRule) {
     const tracking = planTracking(exec, root);
     if (tracking === 'tracked') return fail(EXIT_CODES.REFUSED, 'git tracks files under the plan folder');
@@ -692,18 +711,29 @@ function hash(file) {
  * @returns {string | null}
  */
 function forecastDefect(text) {
-  // A fence line and a line inside a fence are content, but never a heading.
-  let fenced = false;
-  const lines = text.split(/\r?\n/).map(l => {
-    const fence = FENCE_RE.test(l);
-    if (fence) fenced = !fenced;
-    return fence || fenced ? FENCED_LINE : l;
-  });
+  const { lines } = maskFences(text.split(/\r?\n/));
   const first = lines.find(l => l.startsWith('## '));
   const overview = first !== undefined && OVERVIEW_HEADING_RE.test(first) ? null : 'the first section is not "## Overview"';
   const sizeForecast = sizeForecastDefect(lines);
   const defects = [overview, sizeForecast].filter(d => d !== null);
   return defects.length > 0 ? defects.join('; ') : null;
+}
+
+/**
+ * D-PLAN-FENCES: mask fence lines and their contents without changing their positions.
+ * The forecast and evidence section lookup share this toggle.
+ *
+ * @param {readonly string[]} rows
+ * @returns {{ lines: string[], unbalanced: boolean }}
+ */
+function maskFences(rows) {
+  let fenced = false;
+  const lines = rows.map(line => {
+    const fence = FENCE_RE.test(line);
+    if (fence) fenced = !fenced;
+    return fence || fenced ? FENCED_LINE : line;
+  });
+  return { lines, unbalanced: fenced };
 }
 
 /**
@@ -804,6 +834,9 @@ if (require.main === module) {
 module.exports = Object.freeze({
   EXIT_CODES,
   OUTPUT_RE,
+  FENCE_RE,
+  maskFences,
+  checkFolderChain,
   parseArgs,
   settleOutcome,
   main,

@@ -402,6 +402,23 @@ describe('check', () => {
     })
   }
 
+  it('checks a whole artifact only when section mode is set', () => {
+    const file = writeScratch(scratch('check-section'), 'design.md',
+      `# Design\n## Overview\n   \`\`\`md\n## Test Plan\nNot a TP line\n   \`\`\`\n## 2. Test Plan\n${GOOD_TP}\n## Next\nNot a TP line\n`)
+    expect(runMain(['check', 'tp', '--section', file])).toMatchObject({ code: 0, stdout: '', stderr: '' })
+    expect(runMain(['check', 'tp', file])).toMatchObject({ code: 5, stdout: '' })
+  })
+
+  it('checks the final line of a section even without a line terminator', () => {
+    const file = writeScratch(scratch('check-section-last'), 'design.md', `## Test Plan\n${GOOD_TP}\nNot a TP line`)
+    expect(runMain(['check', 'tp', file, '--section'])).toMatchObject({ code: 5, stdout: '' })
+  })
+
+  it('does not accept a bare TP file in section mode', () => {
+    const file = writeScratch(scratch('check-section-bare'), 'lines.md', `${GOOD_TP}\n`)
+    expect(runMain(['check', 'tp', file, '--section'])).toMatchObject({ code: 5, stdout: '' })
+  })
+
   it('an unreadable file is input-unusable (exit 2), never "valid"', () => {
     const dir = scratch('check-missing')
     expect(runMain(['check', 'tp', path.join(dir, 'absent.md')]).code).toBe(2)
@@ -3605,11 +3622,12 @@ describe('source guards (verify-evidence.cjs)', () => {
     expect(collectMarkerLiterals(`${SOURCE}\nconst m = '<!-- devflow:evidence head:';\n`)).toHaveLength(1)
   })
 
-  it('requires only node built-ins and its sibling, by __dirname', () => {
+  it('requires only Node built-ins and installed scripts by __dirname', () => {
     const requires = [...SOURCE.matchAll(/\brequire\(((?:[^()]|\([^()]*\))*)\)/g)].map(m => m[1])
     expect(requires).toEqual([
       "'fs'", "'path'", "'os'", "'crypto'", "'child_process'",
-      "path.join(__dirname, 'pr-evidence.cjs')", "path.join(__dirname, 'ci-wait.cjs')",
+      "path.join(__dirname, 'pr-evidence.cjs')", "path.join(__dirname, 'plan-files.cjs')",
+      "path.join(__dirname, 'hooks/lib/tracked-areas.cjs')", "path.join(__dirname, 'ci-wait.cjs')",
     ])
   })
 
