@@ -16,7 +16,7 @@ import {
 import { buildModelChoices, PROVIDER_ORDER, type ModelChoice } from '../../core/model-choices.js';
 import type { EntryProvider, ExternalModelCatalog } from '../../core/model-discovery.js';
 import type { ProviderSignInLabel } from '../../core/provider-fallback.js';
-import { OLD_RELAY_NOTICE, ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
+import { ROUTING_PROVIDERS, type RoutingProviderId } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -70,8 +70,8 @@ export interface AgentsViewState {
   readonly proxyEnabled: boolean;
   readonly providerUsable?: (model: string, provider?: RoutingProviderId) => boolean;
   readonly providerSignIn?: (provider: RoutingProviderId) => ProviderSignInLabel | undefined;
-  /** False when the live relay cannot serve picker choices. Undefined when the proxy is off or the TUI does not know. */
-  readonly relayCapable?: boolean;
+  /** True only when the live relay proved a version below the pinned one. */
+  readonly relayOutdated?: boolean;
   /** True only right after a cycle key on a locked model field (D-LOCKED-MODEL-REASON). */
   readonly lockedPress?: boolean;
   readonly picker: PickerAxes;
@@ -155,19 +155,14 @@ export function lockedProviderFor(row: AgentRow, picker: PickerAxes): RoutingPro
   return row.worker || provider === undefined || picker.models.has(provider) ? undefined : provider;
 }
 
-/** D-LOCKED-MODEL-REASON: An old relay is the cause only when the TUI proved it. Otherwise name the sign-in state. */
-export function lockedReason(provider: RoutingProviderId, relayCapable: boolean | undefined, signIn?: ProviderSignInLabel): string {
+/**
+ * D-LOCKED-MODEL-REASON: Name an old relay only when the relay proved its version. Otherwise name the sign-in state.
+ * The next step stays with the relay-update notice in the footer (D-RELAY-COLD-SWAP), so this line gives none.
+ */
+export function lockedReason(provider: RoutingProviderId, relayOutdated: boolean | undefined, signIn?: ProviderSignInLabel): string {
   const { label } = ROUTING_PROVIDERS[provider];
-  if (relayCapable === false) return `${label} models are locked until the relay update.`;
+  if (relayOutdated === true) return `${label} models are locked until the relay update.`;
   return `${label} models are locked: devflow offers no ${label} choices${signIn === undefined ? '' : ` (${signIn})`}.`;
-}
-
-/** D-LOCKED-MODEL-REASON: When an old relay locks a row, the footer gives the restart step once. */
-export function withRelayRestartStep(
-  hints: readonly string[], rows: readonly AgentRow[], picker: PickerAxes, relayCapable: boolean | undefined,
-): readonly string[] {
-  const locked = relayCapable === false && rows.some(row => lockedProviderFor(row, picker) !== undefined);
-  return locked && !hints.includes(OLD_RELAY_NOTICE) ? [...hints, OLD_RELAY_NOTICE] : hints;
 }
 
 export function effortCycleFor(row: AgentRow, picker: PickerAxes): readonly EffortStop[] {

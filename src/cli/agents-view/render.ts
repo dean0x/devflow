@@ -146,7 +146,7 @@ function selectedHint(row: AgentRow | undefined, view: AgentsViewState, columns:
   const modelLine = dim(fit(`  Model line: ${line}${choice === undefined ? '' : ` · ID: ${sanitizeCell(choice.targetId)}`}${signIn === undefined ? '' : ` · ${signIn}`}`));
   const locked = lockedProviderFor(row, view.picker);
   if (locked !== undefined) {
-    const reason = fit(`  ${lockedReason(locked, view.relayCapable, signIn)}`);
+    const reason = fit(`  ${lockedReason(locked, view.relayOutdated, signIn)}`);
     return [modelLine, view.lockedPress === true ? yellow(reason) : dim(reason)];
   }
   return [modelLine, dim(fit(choice?.billing === 'paid-only' ? '  The relay refuses it until you set allowPaidModels: true in the Cursor block.' : ''))];

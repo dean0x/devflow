@@ -16,7 +16,6 @@ import {
   isDirtyEffort,
   lockedProviderFor,
   lockedReason,
-  withRelayRestartStep,
   unsavedCount,
   rowState,
   type AgentRow,
@@ -27,7 +26,6 @@ import { mergeTuiRowsIntoMapping } from '../src/cli/commands/agents.js';
 import { providerOfName } from '../src/core/model-discovery.js';
 import { buildProviderView } from '../src/core/provider-fallback.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
-import { OLD_RELAY_NOTICE } from '../src/core/routing-providers.js';
 
 vi.mock('node:fs', { spy: true });
 vi.mock('node:child_process', { spy: true });
@@ -1063,9 +1061,9 @@ describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
     expect(lockedProviderFor({ ...codexRow, worker: true }, claudeOnly)).toBeUndefined();
   });
 
-  it('names an old relay only when the TUI proved it, and the sign-in state otherwise', () => {
-    expect(lockedReason('codex', false)).toBe('Codex models are locked until the relay update.');
-    expect(lockedReason('kimi', true, 'sign-in expired'))
+  it('names an old relay only when the relay proved its version, and the sign-in state otherwise', () => {
+    expect(lockedReason('codex', true)).toBe('Codex models are locked until the relay update.');
+    expect(lockedReason('kimi', false, 'sign-in expired'))
       .toBe('Kimi models are locked: devflow offers no Kimi choices (sign-in expired).');
     expect(lockedReason('kimi', undefined)).toBe('Kimi models are locked: devflow offers no Kimi choices.');
   });
@@ -1088,12 +1086,36 @@ describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
     expect(moved.rows[0].configuredProvider).toBeUndefined();
   });
 
-  it('adds the restart step once, only when an old relay locks a row', () => {
-    const rows = [codexRow];
-    expect(withRelayRestartStep(['a'], rows, claudeOnly, false)).toEqual(['a', OLD_RELAY_NOTICE]);
-    expect(withRelayRestartStep([OLD_RELAY_NOTICE], rows, claudeOnly, false)).toEqual([OLD_RELAY_NOTICE]);
-    expect(withRelayRestartStep(['a'], rows, claudeOnly, true)).toEqual(['a']);
-    expect(withRelayRestartStep(['a'], rows, claudeOnly, undefined)).toEqual(['a']);
-    expect(withRelayRestartStep(['a'], [makeRow()], claudeOnly, false)).toEqual(['a']);
+});
+
+describe('locked model field matches a field that cannot cycle (D-LOCKED-MODEL-REASON)', () => {
+  const claudeOnly = buildPickerAxes({ known: false }, new Set());
+  const codexPicker = buildPickerAxes(modelCatalog([modelRow('codex', 'sol'), modelRow('codex', 'terra')]), CODEX_ONLY);
+  const codexRow = makeRow({ configuredProvider: 'codex', originalProvider: 'codex', configuredModel: 'sol', originalModel: 'sol' });
+  const pressModel = (row: AgentRow, picker: typeof claudeOnly) =>
+    reduce(makeState({ picker, rows: [row], cursor: 0, activeField: 'model' }), 'right').state;
+
+  it('locks a saved row on a provider with no choices, and a row moved back to it', () => {
+    const moved = reduce(makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'provider' }), 'right').state;
+    const back = reduce(moved, 'right').state.rows[0];
+    const mismatch = makeRow({ savedPair: { kind: 'mismatch' }, configuredProvider: 'kimi', originalProvider: 'kimi' });
+    for (const [row, picker] of [[codexRow, claudeOnly], [back, claudeOnly], [mismatch, codexPicker]] as const) {
+      expect(lockedProviderFor(row, picker)).toBeDefined();
+      const after = pressModel(row, picker);
+      expect(after.lockedPress).toBe(true);
+      expect(after.rows[0]).toBe(row);
+    }
+  });
+
+  it('leaves a dormant row, a moved row and an offered provider free to cycle', () => {
+    const dormant = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'sol', savedProvider: 'codex',
+      proxyEnabled: false, installed: true, inRegistry: true });
+    const moved = reduce(makeState({ picker: claudeOnly, rows: [codexRow], cursor: 0, activeField: 'provider' }), 'right').state.rows[0];
+    for (const [row, picker] of [[dormant, claudeOnly], [moved, claudeOnly], [codexRow, codexPicker]] as const) {
+      expect(lockedProviderFor(row, picker)).toBeUndefined();
+      const after = pressModel(row, picker);
+      expect(after.lockedPress).not.toBe(true);
+      expect(after.rows[0].configuredModel).not.toBe(row.configuredModel);
+    }
   });
 });

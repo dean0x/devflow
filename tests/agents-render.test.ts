@@ -1411,20 +1411,35 @@ describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
   const reason = '  Codex models are locked until the relay update.';
 
   it('marks the locked row and shows the reason under the table', () => {
-    const lines = renderStripped(makeState({ rows: [codexRow], cursor: 0, relayCapable: false }));
+    const lines = renderStripped(makeState({ rows: [codexRow], cursor: 0, relayOutdated: true }));
     expect(lines.some(line => line.includes('sol (locked)'))).toBe(true);
     expect(lines).toContain(reason);
   });
 
   it('shows the reason in yellow only right after a key press on the locked field', () => {
-    const quiet = renderFrame(makeState({ rows: [codexRow], cursor: 0, relayCapable: false }), { rows: 24, cols: 80 });
+    const quiet = renderFrame(makeState({ rows: [codexRow], cursor: 0, relayOutdated: true }), { rows: 24, cols: 80 });
     expect(quiet.some(line => line.includes(yellow(reason)))).toBe(false);
-    const pressed = renderFrame(makeState({ rows: [codexRow], cursor: 0, relayCapable: false, lockedPress: true }), { rows: 24, cols: 80 });
+    const pressed = renderFrame(makeState({ rows: [codexRow], cursor: 0, relayOutdated: true, lockedPress: true }), { rows: 24, cols: 80 });
     expect(pressed).toContain(yellow(reason));
   });
 
-  it('shows no lock mark or reason for a row that can cycle', () => {
-    const lines = renderStripped(makeState({ rows: [makeRow({ configuredModel: 'opus', originalModel: 'opus' })], cursor: 0, relayCapable: false }));
+  it('shows no lock mark or reason once the provider offers choices', () => {
+    const catalog = modelCatalog([modelRow('codex', 'sol'), modelRow('codex', 'terra')]);
+    const lines = renderStripped(makeState({ rows: [codexRow], cursor: 0, relayOutdated: true, catalog }));
+    expect(lines.some(line => line.includes('sol'))).toBe(true);
     expect(lines.join('\n')).not.toMatch(/locked/);
+  });
+
+  it('names the sign-in state when the relay is not proved old', () => {
+    const lines = renderStripped(makeState({ rows: [codexRow], cursor: 0, providerSignIn: () => 'sign-in expired' }));
+    expect(lines).toContain('  Codex models are locked: devflow offers no Codex choices (sign-in expired).');
+  });
+
+  it('keeps the yellow reason line within a narrow terminal', () => {
+    const frame = renderFrame(makeState({ rows: [codexRow], cursor: 0, relayOutdated: true, lockedPress: true }), { rows: 24, cols: 40 });
+    const line = frame.find(row => stripAnsi(row).includes('Codex models'));
+    expect(line).toBeDefined();
+    expect(line).toBe(yellow(stripAnsi(line ?? '')));
+    expect(stripAnsi(line ?? '').length).toBeLessThanOrEqual(40);
   });
 });
