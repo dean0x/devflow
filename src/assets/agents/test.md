@@ -78,7 +78,7 @@ When executing scenarios via Bash, these constraints are mandatory:
 
 Run builds, typechecks, lints and tests in the foreground, each with an explicit Bash `timeout` above its expected run time. The ceiling is 600000 ms, or `BASH_MAX_TIMEOUT_MS` when set (`echo ${BASH_MAX_TIMEOUT_MS:-600000}`).
 
-- Capture, then tail, in one Bash call: `LOG=$(mktemp); echo "LOG=$LOG"; <command> >"$LOG" 2>&1; printf '\nEXIT=%s\n' "$?" >>"$LOG"; tail -n 40 "$LOG"`. The last line of `$LOG` is the result. If the output lacks it, read it with `tail -n 1`. Never decide one from a grep count.
+- Capture, then tail, in one Bash call: `LOG=$(mktemp); echo "LOG=$LOG"; <command> >"$LOG" 2>&1; printf '\nEXIT=%s\n' "$?" >>"$LOG"; tail -n 40 "$LOG"`. The last line of `$LOG` is the result. If the output lacks it, run `tail -n 1` on the `LOG=` path. Never decide one from a grep count.
 - Never background a build or test, and never poll across turns: no `sleep` or `true` turns, no sentinel-file checks, no Monitor.
 - Prefer the scoped command for the change, or one workspace command for the whole set.
 - A run past its timeout moves to the background: no tool call, even a Read, until its end notice, then read the last line of the log that the first `LOG=` line names; it alone sets the label, not the notice. If it is not `EXIT=<n>`, it is BLOCKED: report its duration and log path. Report only after the end notice.

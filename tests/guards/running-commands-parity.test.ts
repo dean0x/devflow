@@ -79,7 +79,7 @@ const ELEMENTS: ReadonlyArray<{ label: string; marker: string }> = [
   { label: '(a) the ceiling is read, not assumed', marker: 'echo ${BASH_MAX_TIMEOUT_MS:-600000}' },
   { label: '(b) capture, then tail, in one call, printing the log path a BLOCKED report names, and the exit on a line of its own at the end of the log', marker: 'LOG=$(mktemp); echo "LOG=$LOG"; <command> >"$LOG" 2>&1; printf \'\\nEXIT=%s\\n\' "$?" >>"$LOG"; tail -n 40 "$LOG"' },
   { label: '(b) the last line of the log is the result', marker: 'The last line of `$LOG` is the result.' },
-  { label: '(b) an output that lacks the result line is read from the log', marker: 'If the output lacks it, read it with `tail -n 1`.' },
+  { label: '(b) an output that lacks the result line is read from the log', marker: 'If the output lacks it, run `tail -n 1` on the `LOG=` path.' },
   { label: '(b) a result is never decided from a grep count', marker: 'Never decide one from a grep count' },
   { label: '(c) never background a build or test', marker: 'Never background a build or test' },
   { label: '(c) never poll across turns', marker: 'never poll across turns' },
