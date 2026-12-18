@@ -5,7 +5,7 @@ paths: ["**/*.tsx", "**/*.jsx"]
 
 **Composition over prop drilling — lift state only as high as needed.**
 
-- Hooks at top level, never inside conditions or loops
+- Top-level hooks, except `use()` in loops or branches
 - Complete useEffect dependency arrays + cleanup functions
 - No effect for derived values or user events: compute in render, act in handlers
 - Load data via the project's loader or query library; an effect fetch sets an `ignore` flag

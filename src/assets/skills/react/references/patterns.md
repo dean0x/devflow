@@ -548,10 +548,11 @@ function useQuery<T>(url: string): UseQueryResult<T> {
 function UserList() {
   const { data: users, isLoading, error, refetch } = useQuery<User[]>('/api/users');
 
-  if (isLoading) return <Spinner />;
+  if (isLoading) return <UserListSkeleton />;
   if (error) return <Error message="Could not load users. Try again." onRetry={refetch} />;
+  if (!users?.length) return <p>No users yet. Invite someone to join.</p>;
 
-  return <ul>{users?.map(user => <li key={user.id}>{user.name}</li>)}</ul>;
+  return <ul>{users.map(user => <li key={user.id}>{user.name}</li>)}</ul>;
 }
 ```
 
@@ -1081,9 +1082,9 @@ class ResettableErrorBoundary extends Component<
 
 // Usage
 <ResettableErrorBoundary
-  fallback={(error, reset) => (
-    <div>
-      <h2>Error: {error.message}</h2>
+  fallback={(_error, reset) => (
+    <div role="alert">
+      <h2>Could not load the app. Try again.</h2>
       <button onClick={reset}>Retry</button>
     </div>
   )}
@@ -1150,23 +1151,23 @@ function DataComponent() {
 ```tsx
 // CORRECT: Reusable error display components
 interface ErrorFallbackProps {
-  error: Error;
   onRetry?: () => void;
 }
 
-function ErrorFallback({ error, onRetry }: ErrorFallbackProps) {
+function ErrorFallback({ onRetry }: ErrorFallbackProps) {
   return (
     <div role="alert" className="error-fallback">
-      <h2>Something went wrong</h2>
-      <pre>{error.message}</pre>
-      {onRetry && (
+      <h2>Could not load this page</h2>
+      {onRetry ? (
         <button onClick={onRetry}>Try again</button>
+      ) : (
+        <p>Reload the page to try again.</p>
       )}
     </div>
   );
 }
 
-function NetworkErrorFallback({ error, onRetry }: ErrorFallbackProps) {
+function NetworkErrorFallback({ error, onRetry }: ErrorFallbackProps & { error: Error }) {
   const isNetworkError = error.message.includes('network') ||
                          error.message.includes('fetch');
 
@@ -1175,8 +1176,8 @@ function NetworkErrorFallback({ error, onRetry }: ErrorFallbackProps) {
       <h2>{isNetworkError ? 'Connection Error' : 'Error'}</h2>
       <p>
         {isNetworkError
-          ? 'Please check your internet connection'
-          : error.message}
+          ? 'Check your connection and try again.'
+          : 'Could not load this page. Try again.'}
       </p>
       {onRetry && (
         <button onClick={onRetry}>Retry</button>

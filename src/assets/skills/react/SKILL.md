@@ -46,7 +46,7 @@ Read `react` in the nearest `package.json`; the lockfile has the exact version. 
 
 ## Hooks
 
-Hooks must be called at the top level — never inside conditions, loops, or nested functions.
+Call hooks at the top level. Only `use()` may run in loops or branches but not in `try/catch`.
 Effects synchronize with external systems only. No effect for derived values (compute in render), user actions (handler), state reset (`key`) or external stores (`useSyncExternalStore`).
 Every effect that subscribes must return a cleanup function. Deps must be complete — never omit to suppress warnings.
 

@@ -7,9 +7,9 @@ Sources in `references/sources.md`.
 
 ## Rules of Hooks [16][24]
 
-All hooks must be called at the **top level** of a function component or custom hook —
-never inside loops, conditionals, or nested functions. React relies on call order
-to associate hook state with the right component. [16]
+Call hooks at the **top level** of a function component or custom hook, not in a nested function.
+React uses call order to track hook state. [16] React 19+ allows `use()` in loops and conditions,
+but not in `try/catch`.
 
 ```tsx
 // VIOLATION: Conditional hook — breaks hook order

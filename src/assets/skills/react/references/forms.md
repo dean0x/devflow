@@ -198,7 +198,7 @@ async function createTodo(formData: FormData) {
 export default function NewTodoForm() {
   return (
     <form action={createTodo}>
-      <input name="title" type="text" required />
+      <label>Title <input name="title" type="text" maxLength={200} required /></label>
       <button type="submit">Add Todo</button>
     </form>
   );
