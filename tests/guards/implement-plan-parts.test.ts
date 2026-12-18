@@ -94,14 +94,19 @@ it('creates docs in a fresh checkout but not through a linked parent', () => {
   const command = setup(builds[0].text).split('\n').find(line => line.startsWith('test '))
   expect(command, 'the folder command is in the prompt').toBeDefined()
   if (command === undefined) return
-  const run = (dir: string): number | null => spawnSync('/bin/sh', ['-c', command.replaceAll('{worktree}', dir)], { cwd: dir }).status
+  const quotedWorktree = "'{worktree}"
+  expect(command).toContain(quotedWorktree)
+  const script = command.replace(/'[^']*'/g, word => word.replace(quotedWorktree, `"$1"'`))
+  expect(script, 'all worktree placeholders must start a single-quoted path').not.toContain('{worktree}')
+  const run = (dir: string): number | null =>
+    spawnSync('/bin/sh', ['-c', script, 'sh', dir], { cwd: dir, timeout: 20_000 }).status
   expect(run(root)).toBe(0)
   const evidence = join(root, '.devflow', 'docs', 'evidence-first.md')
   const seed = spawnSync(process.execPath, [join(ROOT, 'src/assets/scripts/verify-evidence.cjs'),
     'seed', '--evidence', evidence, '--no-plan'], { cwd: root, encoding: 'utf8' })
   expect(seed).toMatchObject({ status: 0, stdout: 'SEEDED tp:0 sha256:none\n' })
   expect(readFileSync(evidence, 'utf8')).toBe('## Claims\n')
-  expect(run(linked)).not.toBe(0)
+  expect(run(linked)).toBeGreaterThan(0)
   expect(() => realpathSync(join(outside, 'docs'))).toThrow()
 })
 
