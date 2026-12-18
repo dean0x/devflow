@@ -12,7 +12,7 @@ const BANNED = /\bassum(?:e[ds]?|ing|ptions?)\b|\bcontinue past\b|\bretr(?:y|ies
 const STATUS = '### Status: COMPLETE | FAILED | BLOCKED'
 const ISSUE_STATUS = '- Status: COMPLETE | PARTIAL | BLOCKED'
 const MISSING_OPERATION = /\bmissing\b[^.\n]*\bOPERATION\b/i
-const WAIT_REFUSAL = 'With none read it is BLOCKED: report its duration and log path.'
+const WAIT_REFUSAL = 'If it is not `EXIT=<n>`, it is BLOCKED: report its duration and log path.'
 const NO_EXIT = 'no `EXIT=` after the end notice'
 
 const AGENTS = [

@@ -16,8 +16,10 @@
  *     bytes) does not grow;
  *   - the block states every normative element, including direct runs with no
  *     lock, lock timeout, retry loop or wrapper, even if all five copies drift;
- *   - a run past its timeout moves to the background and is waited for: only its own last
- *     `EXIT=` line sets the label, and the block names no time bound of devflow's own, apart
+ *   - the capture form appends the run's own `EXIT=` line to its log, so the log holds the
+ *     whole output and the result, also when the call's output is cut or lost (#901);
+ *   - a run past its timeout moves to the background and is waited for: only the last line of
+ *     its log sets the label, and the block names no time bound of devflow's own, apart
  *     from the sentence that states the Bash ceiling;
  *   - the wait rule is one whole line as written, so a clause added, dropped or negated
  *     inside it is seen even when every marker stays, and no line keeps the retired
@@ -32,7 +34,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync } from 'child_process'
@@ -46,20 +48,23 @@ const BLOCK_MAX_BYTES = 1368
 /** The five bodies that carry the block: the three Code variants share it from one partial (D-CODE-VARIANTS). */
 const CARRIERS = ['code', 'fix', 'refactor', 'validate', 'test'] as const
 
-/** The three markers of the wait rule: a run past its timeout is waited for with no tool call, and only the last `EXIT=` line of the file the move names sets the label. */
-const WAIT_START_MARKER = 'no tool call, even a Read, until its end notice, then Read the last `EXIT=` line of the file the move names, not `$LOG`'
+/** The three markers of the wait rule: a run past its timeout is waited for with no tool call, and only the last line of its log sets the label. */
+const WAIT_START_MARKER = 'no tool call, even a Read, until its end notice, then read the last line of the log that the first `LOG=` line names'
 const WAIT_LABEL_MARKER = 'it alone sets the label, not the notice'
 const WAIT_REPORT_MARKER = 'Report only after the end notice.'
 
 /**
  * The wait rule as one whole line of the block. The markers are substring checks, so a negated, conditioned or
  * appended clause around them would still pass; this line pin sees it. It also holds the clauses no marker covers:
- * the move to the background, and BLOCKED only with no `EXIT=` line read.
+ * the move to the background, and BLOCKED only when the log's last line is not an `EXIT=` line.
  */
-const WAIT_LINE = '- A run past its timeout moves to the background: no tool call, even a Read, until its end notice, then Read the last `EXIT=` line of the file the move names, not `$LOG`; it alone sets the label, not the notice. With none read it is BLOCKED: report its duration and log path. Report only after the end notice.'
+const WAIT_LINE = '- A run past its timeout moves to the background: no tool call, even a Read, until its end notice, then read the last line of the log that the first `LOG=` line names; it alone sets the label, not the notice. If it is not `EXIT=<n>`, it is BLOCKED: report its duration and log path. Report only after the end notice.'
 
-/** The retired overrun wording: a run past its timeout was BLOCKED with no wait. A line that keeps it contradicts the wait rule. */
-const RETIRED_OVERRUN = ['Do not wait on it', 'exceeds its timeout is BLOCKED', 'background a command and wait on it', 'If it cannot be split, report BLOCKED'] as const
+/**
+ * The retired wording. A run past its timeout was BLOCKED with no wait; a line that keeps that contradicts the wait
+ * rule. The exit line was read from the file the move names, not from `$LOG`, and that line could be lost (#901).
+ */
+const RETIRED_OVERRUN = ['Do not wait on it', 'exceeds its timeout is BLOCKED', 'background a command and wait on it', 'If it cannot be split, report BLOCKED', 'not `$LOG`', 'the file the move names'] as const
 
 /** The defect for a block whose wait rule is no longer its own whole line as written. */
 const WAIT_LINE_CHANGED = 'the wait rule is not one whole line as written: a clause was added, dropped or changed'
@@ -72,15 +77,16 @@ const ELEMENTS: ReadonlyArray<{ label: string; marker: string }> = [
   { label: '(a) foreground with an explicit Bash timeout', marker: 'in the foreground, each with an explicit Bash `timeout`' },
   { label: '(a) the ceiling and its override', marker: '`BASH_MAX_TIMEOUT_MS`' },
   { label: '(a) the ceiling is read, not assumed', marker: 'echo ${BASH_MAX_TIMEOUT_MS:-600000}' },
-  { label: '(b) capture, then tail, in one call, printing the log path a BLOCKED report names, and the exit on a line of its own', marker: 'LOG=$(mktemp); echo "LOG=$LOG"; <command> >"$LOG" 2>&1; rc=$?; tail -n 40 "$LOG"; printf \'\\nEXIT=%s\\n\' "$rc"' },
-  { label: '(b) the last EXIT= line is the result', marker: 'The last `EXIT=` line is the result' },
-  { label: '(b) a result is never decided from a grep count', marker: 'never decide one from a grep count' },
+  { label: '(b) capture, then tail, in one call, printing the log path a BLOCKED report names, and the exit on a line of its own at the end of the log', marker: 'LOG=$(mktemp); echo "LOG=$LOG"; <command> >"$LOG" 2>&1; printf \'\\nEXIT=%s\\n\' "$?" >>"$LOG"; tail -n 40 "$LOG"' },
+  { label: '(b) the last line of the log is the result', marker: 'The last line of `$LOG` is the result.' },
+  { label: '(b) an output that lacks the result line is read from the log', marker: 'If the output lacks it, read it with `tail -n 1`.' },
+  { label: '(b) a result is never decided from a grep count', marker: 'Never decide one from a grep count' },
   { label: '(c) never background a build or test', marker: 'Never background a build or test' },
   { label: '(c) never poll across turns', marker: 'never poll across turns' },
   { label: '(d) the scoped command', marker: 'Prefer the scoped command for the change' },
-  { label: '(e) a run past its timeout: no tool call, even a Read, until its end notice, then Read the last EXIT= line of the file the move names, not $LOG', marker: WAIT_START_MARKER },
-  { label: '(e) that EXIT= line alone sets the label, not the notice', marker: WAIT_LABEL_MARKER },
-  { label: '(e) a run with no EXIT= line read is BLOCKED with duration and log path', marker: 'is BLOCKED: report its duration and log path' },
+  { label: '(e) a run past its timeout: no tool call, even a Read, until its end notice, then read the last line of the log that the first LOG= line names', marker: WAIT_START_MARKER },
+  { label: '(e) that line alone sets the label, not the notice', marker: WAIT_LABEL_MARKER },
+  { label: '(e) a log whose last line is not an EXIT= line is BLOCKED with duration and log path', marker: 'is BLOCKED: report its duration and log path' },
   { label: '(e) report only after the end notice', marker: WAIT_REPORT_MARKER },
   { label: '(f) a run expected to exceed the ceiling may be split into parts, run in sequence', marker: 'may be split into parts, run in sequence' },
   { label: '(g) no re-run without a change', marker: 'Never re-run a command when nothing it reads has changed' },
@@ -258,6 +264,34 @@ describe('D-FOREGROUND-RUN: the Running commands block', () => {
     }
   })
 
+  // #901: the exit line went only to the call's output. When that output was cut or lost, the log held no result
+  // and Validate reported BLOCKED although every test passed. The log must hold the whole output and end on the
+  // run's own exit line, for a pass and for a failure.
+  it.each([
+    ['a pass', 0],
+    ['a failure', 3],
+  ])('after %s with output far larger than the tail, the log holds every line and ends on the run\'s own exit line', (_, code) => {
+    const form = captureFormOf(collectBlocks(carriers().code)[0])
+    expect(form, 'the block carries a capture line').not.toBeNull()
+    const scratch = mkdtempSync(path.join(os.tmpdir(), 'running-commands-log-'))
+    let logPath = ''
+    try {
+      const lineCount = 20_000
+      const command = `( printf 'EXIT=0\\n'; i=1; while [ "$i" -le ${lineCount} ]; do echo "test line $i"; i=$((i+1)); done; printf 'FAIL tests/a.test.ts > named case\\n'; exit ${code} )`
+      const stdout = runCaptureForm(form ?? '', command, scratch)
+      expect(stdout[0], 'the first output line names the log').toMatch(/^LOG=\//)
+      logPath = stdout[0].slice('LOG='.length)
+      const log = readFileSync(logPath, 'utf-8').split('\n').filter(line => line !== '')
+      expect(log, 'every output line is in the log').toContain(`test line ${lineCount}`)
+      expect(log).toContain('FAIL tests/a.test.ts > named case')
+      expect(log.at(-1), 'the last line of the log is the result').toBe(`EXIT=${code}`)
+      expect(stdout.filter(line => line !== '').at(-1), 'the output ends on the same line').toBe(`EXIT=${code}`)
+    } finally {
+      if (logPath !== '') rmSync(logPath, { force: true })
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
   it('known-bad probe: a one-character divergence in a synthetic copy fails the parity check', () => {
     const real = carriers()
     const code = collectBlocks(real.code)[0]
@@ -307,7 +341,7 @@ describe('D-FOREGROUND-RUN: the Running commands block', () => {
     const code = collectBlocks(carriers().code)[0]
     expect(collectWaitLineDefects(code)).toEqual([])
     const seeds: ReadonlyArray<readonly [from: string, to: string]> = [
-      ['With none read it is BLOCKED', 'With it read it is BLOCKED'],
+      ['If it is not `EXIT=<n>`, it is', 'If it is `EXIT=<n>`, it is'],
       ['moves to the background:', 'is stopped:'],
       ['it alone sets the label, not the notice.', 'it alone sets the label, not the notice, unless the log says otherwise.'],
       ['Report only after the end notice.', 'Report only after the end notice. Or report BLOCKED at once.'],
@@ -323,6 +357,12 @@ describe('D-FOREGROUND-RUN: the Running commands block', () => {
     expect(collectWaitLineDefects(retired)).toEqual([
       'the block still says: Do not wait on it',
       'the block still says: exceeds its timeout is BLOCKED',
+    ])
+    const outputOnly = `${code}\n- Then Read the last \`EXIT=\` line of the file the move names, not \`$LOG\`.`
+    expect(collectElementDefects(outputOnly)).toEqual([])
+    expect(collectWaitLineDefects(outputOnly)).toEqual([
+      'the block still says: not `$LOG`',
+      'the block still says: the file the move names',
     ])
   })
 
