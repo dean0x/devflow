@@ -307,6 +307,7 @@ export const RELEASED_SHIPPED_NAMES: ReleasedShippedNames = Object.freeze({
       'references/commands/implement-evidence-asks.md',
       'references/commands/implement-levels.md',
       'references/commands/implement-revalidate.md',
+      'references/commands/knowledge-evidence.md',
       'references/commands/plan-levels.md',
       'references/commands/resolve-levels.md',
       'references/curate/maintain.md',
