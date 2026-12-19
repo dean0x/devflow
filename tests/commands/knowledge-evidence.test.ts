@@ -72,7 +72,7 @@ function collectReferenceDefects(md: string): string[] {
   return [
     ...collectRecheckDefects(part(md, '## Re-check', '## Report')),
     ...need(header, [['write-back worktree binding', binding], ['unsafe path stops every new call', unsafe],
-      ['shell-safe path', "reject `{worktree}` if it contains `'`, a control character, white space or other shell syntax"],
+      ['shell-safe path', "Before the first new call, reject `{worktree}` if it contains `'`, a control character, white space or other shell syntax"],
       ['safe fixed push argument', '`^/[A-Za-z0-9._/-]+$` for the fixed push fence'],
       ['quoted worktree', 'Use one single-quoted worktree argument in each new call.']]),
     ...need(part(md, '## Barrier', '## Head reads'), barrierRules),
@@ -94,7 +94,7 @@ function collectReferenceDefects(md: string): string[] {
       ['exact PR head repo and branch', 'Take the host from `url`, and the repository owner and name from `headRepositoryOwner.login` and `headRepository.name`, for both values of `isCrossRepository`. Require `headRefName` to equal the validated `{branch}`. Compare the full branch name, not a suffix.'],
       ['fail closed on unknown PR facts', 'Missing or ambiguous facts fail the proof. An unset `fork_no_push` alone does not identify the repository.'],
       ['effective push target', 'including branch and repository overrides and push URL rewrites. Require exactly one destination that matches the PR head repository.'],
-      ['no special push defaults', 'a mirror remote, `push.default` set to `matching` or a configured extra push refspec.'],
+      ['no special push defaults', 'Reject an unresolved destination, a mirror remote, `push.default` set to `matching` or a configured extra push refspec.'],
       ['no unresolved upstream or push ref', 'A missing upstream, an unresolved push ref, unequal refs'],
       ['reject extra tag updates', 'Reject extra ref updates, including automatic tags from `push.followTags`.'],
       ['prior push sent PRE', priorTip], ['no-fix PR tip matches PRE', noPushTip],
@@ -231,6 +231,13 @@ describe('knowledge write-back prompt gates', () => {
     expect(collectContinuationDefects(continuation)).toEqual([])
   })
 
+  it('specifies the fixed resolve push path pattern and the action on rejection', () => {
+    const header = part(reference, '# Knowledge write-back before evidence', '## Barrier')
+    const pattern = /require `([^`]+)` for the fixed push fence/.exec(header)?.[1] ?? ''
+    expect(pattern).toBe('^/[A-Za-z0-9._/-]+$')
+    expect(header).toContain(unsafe)
+  })
+
   it.each(implement)('$label reads the reference once before knowledge writes', ({ text }) => {
     expect(collectPointerDefects(text, '### Phase 11: Evidence', '### Phase 12: Report')).toEqual([])
   })
@@ -256,6 +263,20 @@ describe('knowledge write-back prompt gates', () => {
     ['one CI call with only PR and head flags', '`timeout: 600000`'],
   ])('reports a lost reference gate: %s', (label, clause) => {
     expect(collectReferenceDefects(seedOnce(reference, clause, ''))).toEqual([label])
+  })
+
+  it.each([
+    ['shell-safe path', 'Before the first new call, reject', 'After the first new call, reject'],
+    ['safe fixed push argument', '^/[A-Za-z0-9._/-]+$', '^/[A-Za-z0-9._/ -]+$'],
+    ['no special push defaults', 'Reject an unresolved destination,', 'Accept an unresolved destination,'],
+    ['effective push target', ' that matches the PR head repository.', '.'],
+    ['both heads match checked SHA', "both the verifier's `EVIDENCE` line `head:` and Test's `HEAD:`", "only Test's `HEAD:`"],
+    ['both heads match checked SHA', "both the verifier's `EVIDENCE` line `head:` and Test's `HEAD:`", "only the verifier's `EVIDENCE` line `head:`"],
+    ['both heads match checked SHA', 'Require one SHA in `HEAD:`, with no arrow.', 'Allow an arrow in `HEAD:`.'],
+    ['mismatch ends all claim work', 'When either value does not match, write no claim,', 'When either value does not match, still write a claim,'],
+    ['re-check needs a checked and pushed change', 'the knowledge push printed `exit=0`, and ', ''],
+  ])('reports a weakened reference gate: %s (%s → %s)', (label, clause, replacement) => {
+    expect(collectReferenceDefects(seedOnce(reference, clause, replacement))).toEqual([label])
   })
 
   it.each([
@@ -407,7 +428,7 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
       return `${revs.stdout}${commits.stdout}exit=${commits.status}`.split('\n')
     }
     const expected = [`origin/${branch}`, `origin/${branch}`, checked, 'exit=0']
-    return { gate, branch, checkout, remote, other, second, old, checked, rootedCheck, expected }
+    return { branch, checkout, remote, other, second, old, checked, rootedCheck, expected }
   }
 
   it('one outgoing commit against the local upstream does not prove the PR has PRE', () => isolated('tip', root => {
@@ -422,43 +443,25 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
     expect(part(reference, '## Push proof', '## CI wait')).toContain(noPushTip)
   }))
 
-  it('the rooted push proof uses the one checked head, upstream and exact PR head destination', () => isolated('push', root => {
-    const { gate, branch, checkout, remote, other, second, old, checked, rootedCheck, expected } = pushFixture(root)
+  it('the rooted Git check reports the worktree refs and outgoing commits; matching previews an extra branch', () => isolated('push', root => {
+    const { branch, checkout, remote, other, second, old, checked, rootedCheck, expected } = pushFixture(root)
     expect(rootedCheck(checkout)).toEqual(expected)
     expect(rootedCheck(second)).toEqual([...expected.slice(0, 2), git(root, second, 'rev-parse', 'HEAD'), 'exit=0'])
     expect(rootedCheck(second)).not.toEqual(expected)
 
-    // The local bare repositories stand for the PR's fork and base repository.
-    expect(gate).toContain(forkGate)
-    expect(part(reference, '## Push proof', '## CI wait')).toContain('`push.default` set to `matching`')
-    const pushDecision = (forkNoPush: boolean, prHeadRepo: string): string => {
-      if (forkNoPush) return 'fork denied'
-      if (git(root, checkout, 'config', 'push.default') === 'matching') return 'matching denied'
-      const answer = rootedCheck(checkout)
-      if (answer.join('\n') !== expected.join('\n')) return 'rooted check denied'
-      const destination = git(root, checkout, 'remote', 'get-url', '--push', '--all', 'origin')
-      return destination === prHeadRepo ? 'push eligible' : 'wrong PR head repository'
-    }
-    expect(pushDecision(false, remote), 'allowed fork').toBe('push eligible')
-    expect(pushDecision(true, remote), 'denied fork').toBe('fork denied')
-    expect(pushDecision(false, other), 'unset fork flag is not repository proof').toBe('wrong PR head repository')
-
     git(root, checkout, 'remote', 'add', 'other', other)
     git(root, checkout, 'fetch', '-q', 'other')
     git(root, checkout, 'config', `branch.${branch}.pushRemote`, 'other')
-    expect(pushDecision(false, remote)).toBe('rooted check denied')
+    expect(rootedCheck(checkout)).toEqual([expect.stringMatching(/^exit=[1-9]\d*$/)])
     git(root, checkout, 'config', '--unset', `branch.${branch}.pushRemote`)
     expect(rootedCheck(checkout)).toEqual(expected)
 
-    // Only the push mode changes on the branch with one checked commit.
     git(root, checkout, 'branch', '-f', 'other-branch', checked)
     git(root, checkout, 'config', 'push.default', 'matching')
     const preview = git(root, checkout, 'push', '--porcelain', '--dry-run')
     expect(preview).toContain(`refs/heads/${branch}:refs/heads/${branch}`)
     expect(preview).toContain('refs/heads/other-branch:refs/heads/other-branch')
-    expect(pushDecision(false, remote)).toBe('matching denied')
     git(root, checkout, 'config', 'push.default', 'simple')
-    expect(pushDecision(false, remote)).toBe('push eligible')
 
     git(root, checkout, 'commit', '-qm', 'second unpushed commit', '--allow-empty')
     const later = git(root, checkout, 'rev-parse', 'HEAD')
@@ -466,24 +469,6 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
     git(root, checkout, 'branch', '--unset-upstream')
     expect(rootedCheck(checkout)).toEqual([expect.stringMatching(/^exit=[1-9]\d*$/)])
     expect(git(root, root, '--git-dir', remote, 'rev-parse', branch, 'other-branch')).toBe(`${old}\n${old}`)
-  }))
-
-  it('the fixed resolve push path gate rejects a directory with spaces before any new call', () => isolated('path', root => {
-    const header = part(reference, '# Knowledge write-back before evidence', '## Barrier')
-    const pattern = /require `([^`]+)` for the fixed push fence/.exec(header)?.[1] ?? ''
-    expect(pattern).toBe('^/[A-Za-z0-9._/-]+$')
-    expect(header).toContain(unsafe)
-    const worktree = join(root, 'with spaces')
-    mkdirSync(worktree)
-    const calls: string[] = []
-    const afterPathCheck = (candidate: string, next: () => void): void => {
-      if (new RegExp(pattern).test(candidate)) next()
-    }
-    const next = () => { calls.push('head read', 'push', 'claim') }
-    afterPathCheck(worktree, next)
-    expect(calls).toEqual([])
-    afterPathCheck(join(root, 'no-spaces'), next)
-    expect(calls).toEqual(['head read', 'push', 'claim'])
   }))
 
   it('a file lost after the first check does not get recreated by the next continuation claim', () => isolated('availability', root => {

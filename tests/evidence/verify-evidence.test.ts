@@ -915,12 +915,7 @@ describe('knowledge write-back evidence desk check', () => {
     })
   }
 
-  function claimAtCheckedHead(v: VerifyRun, pushResult: string, checkedHead: string, testHead: string, claims: string) {
-    if (pushResult !== 'exit=0' || v.fields?.head !== checkedHead || testHead !== checkedHead) return null
-    return resolveClaim(v, testHead, claims)
-  }
-
-  it('a no-fix cycle claims only the stale TP after a successful knowledge push at B', () => {
+  it('the compiled resolve claim appends only the stale TP at knowledge head B', () => {
     const verified = verifyScn({ scn, evidence })
     expect(verified.code, verified.stderr).toBe(0)
     expect(verified.fields).toMatchObject({ head: b, stale: [1] })
@@ -928,17 +923,7 @@ describe('knowledge write-back evidence desk check', () => {
     expect(verified.stale.trimEnd()).toBe(`## Test Plan\n${globless}`)
 
     // TP-2 is an extra row to prove that --plan filters the helper's inputs.
-    const testReport = [
-      '### Test Plan Evidence', '', `HEAD: ${b}`, '',
-      '| TP | Outcome | Scenarios | Command | Exit |', '|---|---|---|---|---|',
-      '| TP-1 | PASS | S1 | fixture check | 0 |', '| TP-2 | PASS | S2 | fixture check | 0 |',
-    ].join('\n')
-    const reportHead = /^HEAD: ([0-9a-f]{40})$/m.exec(testReport)?.[1] ?? ''
-    const claims = [...testReport.matchAll(/^\| (TP-\d+) \| (PASS) \| [^|]+ \| [^|]+ \| (\d+) \|$/gm)]
-      .map(([, tp, outcome, exit]) => `${tp}=${outcome}:${exit}`).join(' ')
-    expect([verified.fields?.head, reportHead]).toEqual([b, b])
-    expect(claims).toBe('TP-1=PASS:0 TP-2=PASS:0')
-    expect(claimAtCheckedHead(verified, 'exit=0', b, reportHead, claims)).toMatchObject({
+    expect(resolveClaim(verified, b, 'TP-1=PASS:0 TP-2=PASS:0')).toMatchObject({
       code: 0, stdout: 'CLAIM appended:1 PASS:1 FAIL:0 SKIP:0 skipped:1\n',
     })
 
@@ -952,28 +937,15 @@ describe('knowledge write-back evidence desk check', () => {
     ])
   })
 
-  it.each([
-    ['no push', '', b], ['failed push', 'exit=1', b],
-    ['a different Test head', 'exit=0', a], ['a Test head change', 'exit=0', `${b} → ${a}`],
-  ])('writes no claim after %s even with a stale TP at B', (_, pushResult, testHead) => {
-    const verified = verifyScn({ scn, evidence })
-    expect(verified.fields).toMatchObject({ head: b, stale: [1] })
-    expect(claimAtCheckedHead(verified, pushResult, b, testHead, 'TP-1=PASS:0')).toBeNull()
-    expect(fs.readFileSync(path.join(verified.dir, 'evidence.md'), 'utf8')).toBe(evidence)
-  })
-
-  it('the observed PR head C blocks a claim at B; even a forced helper call cannot verify it at C', () => {
+  it('the verifier keeps a forced claim at B stale at the observed PR head C', () => {
     const c = 'd'.repeat(40)
     const moved: Scn = { head: c, ancestry: { [a]: 'in', [b]: 'in' }, diffs: { [a]: [knowledgePath], [b]: ['docs/after.md'] } }
     const verified = verifyScn({ scn: moved, evidence })
     const file = path.join(verified.dir, 'evidence.md')
     expect(verified.code, verified.stderr).toBe(0)
     expect(verified.fields).toMatchObject({ head: c, stale: [1] })
-    // Reproduce the host's match inputs, without substituting B for the PR head.
-    expect(claimAtCheckedHead(verified, 'exit=0', b, b, 'TP-1=PASS:0')).toBeNull()
-    expect(fs.readFileSync(file, 'utf8')).toBe(evidence)
 
-    // Negative control: bypass only the head match and let the real helper append.
+    // Call the compiled claim helper directly, without the prompt's head match.
     expect(resolveClaim(verified, b, 'TP-1=PASS:0')).toMatchObject({ code: 0, stdout: 'CLAIM appended:1 PASS:1 FAIL:0 SKIP:0 skipped:0\n' })
     const forced = verifyScn({ scn: moved, evidence: fs.readFileSync(file, 'utf8') })
     expect(forced.code, forced.stderr).toBe(0)
