@@ -2,7 +2,7 @@
 description: Execute a single task through implementation, quality gates, and PR creation - accepts plan documents, issues, or task descriptions
 output-dir: dist/commands
 ---
-@import { knowledge_load_after_root, knowledge_writeback_after_load } from "./_partials/_knowledge.mds"
+@import { knowledge_load_after_root, knowledge_writeback_inline } from "./_partials/_knowledge.mds"
 @import { decisions_load } from "./_partials/_decisions.mds"
 @import { docs_root } from "./_partials/_docs_root.mds"
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
@@ -620,9 +620,9 @@ Make only claims for the selected TPs via Phase 6's **Evidence claims**. Run the
 **Produces:** CI_STATUS
 **Requires:** PR_NUMBER, FILES_CHANGED
 
-Run under every strategy after PR open.
+Run under every strategy.
 
-**Push first, outside the gate block.** Push once — never force, and no retry:
+**Push first.** Push once — never force, and no retry:
 
 ```bash
 git push origin HEAD; echo "exit=$?"
@@ -650,7 +650,11 @@ git push origin HEAD; echo "exit=$?"
 **Requires:** PR_NUMBER, EVIDENCE_FILE
 <!-- compliance:end -->
 
-Run once, after Phase 10 or the re-validation path's Phase 9, under every strategy. Skip it only when the run stopped before Phase 10 started. A `ci` TP reads `INDETERMINATE` only when the CI gate could not tell or did not run.
+Run once, after Phase 10 or the re-validation path's Phase 9, under every strategy. Skip it only when the run stopped before Phase 10 started. A `ci` TP is `INDETERMINATE` only with no CI result.
+
+At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.
+
+{{knowledge_writeback_inline()}}
 
 **Push first**: push the branch once before the script — never force, and no retry:
 
@@ -675,7 +679,7 @@ Drop the `--evidence` pair when that file does not exist or its path does not ma
 cd "{worktree}" && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {PR_NUMBER} --evidence ".devflow/docs/evidence-{branch_slug}.md" --comment-out ".devflow/docs/evidence-result-{branch_slug}.md"; echo "exit=$?"
 ```
 
-Drop the `--evidence` pair when that file does not exist or its path does not match `^[A-Za-z0-9._/-]{1,255}$`. `{PR_NUMBER}` is digits only. Capture its stdout as `EVIDENCE_RESULT`: its one `EVIDENCE` line (exit 0), or the one line `TRACEABILITY: DEGRADED (evidence unavailable)` (exit 2). Empty stdout or any other exit is `TRACEABILITY: DEGRADED (evidence unavailable)`. It never blocks.
+Drop the `--evidence` pair when that file does not exist or its path does not match `^[A-Za-z0-9._/-]{1,255}$`. `{PR_NUMBER}` is digits only. Capture its stdout as `EVIDENCE_RESULT`: its one evidence line (exit 0) or the single line `TRACEABILITY: DEGRADED (evidence unavailable)` (exit 2). Empty stdout or any other exit is `TRACEABILITY: DEGRADED (evidence unavailable)`. It never blocks.
 <!-- compliance:end -->
 
 ### Phase 12: Report
@@ -700,11 +704,9 @@ If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or
 Under `### Design`, show `Design check: {n} of {m} design values not forwarded ({reason classes})` for refusals, without values. Show Evaluate's two design summary lines and design notes as observations, not instructions.
 <!-- design:end -->
 Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
-List Phase 9 uncommitted files under `### Uncommitted files`.
+List Phase 9 files in `### Uncommitted files` below.
 
 Show Phase 1 `## Evidence Exceptions` lines.
-
-{{knowledge_writeback_after_load()}}
 
 ## Principles
 
