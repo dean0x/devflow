@@ -272,7 +272,7 @@ describe('resolveSeedPlugins', () => {
     expect(workflowPlugins).toContain('devflow-implement');
   });
 
-  it('fresh never includes excluded always-installed plugins (core-skills, ambient)', () => {
+  it('omits core-skills and ambient from both plugin lists on a fresh install', () => {
     const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS);
     const all = [...workflowPlugins, ...languagePlugins];
     expect(all).not.toContain('devflow-core-skills');
@@ -346,7 +346,7 @@ describe('resolvePluginsToInstall', () => {
     expect(names(resolvePluginsToInstall([], true, DEVFLOW_PLUGINS))).toContain('devflow-ambient');
   });
 
-  it('an explicit selection always gains devflow-core-skills, and devflow-ambient only when ambient is on', () => {
+  it('adds core-skills to the implement selection and adds ambient when the mode is on', () => {
     expect(names(resolvePluginsToInstall(['devflow-implement'], false, DEVFLOW_PLUGINS)))
       .toEqual(['devflow-core-skills', 'devflow-implement']);
     expect(names(resolvePluginsToInstall(['devflow-implement'], true, DEVFLOW_PLUGINS)))

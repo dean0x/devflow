@@ -215,8 +215,12 @@ describe('settleManifestStep', () => {
   it('reports a tracker exception after save without an unsaved warning or a drain', async () => {
     const run = fixture(null);
     run.io.writeManifest.mockResolvedValue(undefined);
-    run.io.convergeArtifacts.mockRejectedValue(new Error('tracker failed'));
+    run.io.convergeArtifacts.mockImplementation(async () => {
+      expect(run.state.persisted).toBe(true);
+      throw new Error('tracker failed');
+    });
     await expect(run.persist()).rejects.toThrow('tracker failed');
+    expect(run.io.writeManifest).toHaveBeenCalledTimes(1);
     const step = await run.settle({ ok: false, error: 'work-failed' });
 
     expect(step.kind).toBe('stop');

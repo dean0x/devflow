@@ -431,18 +431,6 @@ describe('convergeGatedAgents (AC-10)', () => {
     expect(await read(target())).toBe('keep\n');
   });
 
-  it.skipIf(process.getuid?.() === 0)('warns when the devflow agents folder cannot be created', async () => {
-    const parent = path.dirname(folder());
-    await fs.mkdir(parent, { recursive: true });
-    await fs.chmod(parent, 0o500);
-
-    const result = await convergeCurate(true).finally(() => fs.chmod(parent, 0o700));
-
-    expect(result.state).toBe('failed');
-    expect(warnings).toEqual([expect.stringContaining('curate.md')]);
-    expect(await exists(folder())).toBe(false);
-  });
-
   it('refuses a folder that is a link at the recheck after creation', async () => {
     const outside = path.join(tmp, 'outside');
     await fs.mkdir(outside);
@@ -776,6 +764,25 @@ describe('applyVariantToggle on the curation axis (AC-10)', () => {
     expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
     expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
     expect(await read(code())).toBe(codeOn);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('withholds the install record until it can create the Curate folder', async () => {
+    await seedCurationToggle();
+    const folder = path.dirname(curate());
+    const parent = path.dirname(folder);
+    await fs.mkdir(parent, { recursive: true });
+    await fs.chmod(parent, 0o500);
+
+    const outcome = await toggle(true).finally(() => fs.chmod(parent, 0o700));
+
+    expect(outcome).toMatchObject({ kind: 'converged', result: { converged: false, curateAgent: 'failed' } });
+    expect(warnings).toContainEqual(expect.stringContaining('curate.md'));
+    expect(await exists(folder)).toBe(false);
+    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
+
+    const repaired = await toggle(true);
+    expect(repaired, warnings.join('\n')).toMatchObject({ kind: 'converged', result: { converged: true, curateAgent: 'installed' } });
+    expect((await readManifest(devflowDir))?.installedVariants).toMatchObject({ curation: true });
   });
 
   it.skipIf(process.getuid?.() === 0)('does not map an unreadable Curate file but applies the saved Code model', async () => {

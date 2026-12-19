@@ -583,7 +583,10 @@ interface ManifestTrackerOptions {
  * A failed manifest write does not abort the install. An unexpected tracker
  * exception reaches the lock wrapper after the manifest has been saved.
  */
-export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOptions): Promise<ManifestTrackerOutcome> {
+export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOptions & {
+  /** Report the commit before a tracker error can stop the lock callback. */
+  readonly onManifestWritten?: () => void;
+}): Promise<ManifestTrackerOutcome> {
   const { devflowDir, claudeDir, manifestData, io } = opts;
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
@@ -606,6 +609,7 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
     });
     return { manifestWritten: false, converged: false, agent: 'unchanged', messages };
   }
+  opts.onManifestWritten?.();
 
   // Converge Setup for every provider unless the user owns an agent named Setup.
   const agentWarnings: string[] = [];
@@ -672,13 +676,7 @@ export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
   state.intended = opts.manifestData.features;
   const outcome = await persistManifestThenConvergeTracker({
     ...opts,
-    io: {
-      ...opts.io,
-      writeManifest: async (dir, data) => {
-        await opts.io.writeManifest(dir, data);
-        state.persisted = true;
-      },
-    },
+    onManifestWritten: () => { state.persisted = true; },
   });
   if (!state.persisted && !opts.priorReadable) {
     state.cleanup = await removeCaptureHooksFromSettings(opts.settingsPath, opts.handle.stillHeld, opts.captureIO);

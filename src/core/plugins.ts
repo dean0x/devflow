@@ -1098,9 +1098,9 @@ export const WORKFLOW_ORDER: readonly string[] = [
 
 /**
  * Plugin names excluded from the init multiselect buckets.
- * init adds them itself rather than offering them:
- *   - devflow-core-skills  (always installed, non-optional)
- *   - devflow-ambient      (installed iff ambient mode is on — D-AMBIENT-FOLLOWS-SWITCH)
+ * Init adds `devflow-core-skills` to every non-empty selection.
+ * It adds `devflow-ambient` when ambient mode is on. An explicit
+ * `--plugin=ambient` selects the plugin even when the mode is off.
  *
  * Invariant: EXCLUDED ∩ optional === ∅ — no optional plugin may be excluded from
  * the init UI without a re-init carry mechanism to preserve it across full reinstalls.
@@ -1112,9 +1112,7 @@ export const EXCLUDED: ReadonlySet<string> = new Set(['devflow-core-skills', 'de
  * Partition the selectable plugins into workflow (command-bearing) and language
  * (command-less, optional language/ecosystem) buckets for the two-step init UI.
  *
- * Excluded from both buckets (not selectable at init):
- *   - devflow-core-skills  (always installed)
- *   - devflow-ambient      (installed iff ambient mode is on)
+ * {@link EXCLUDED} keeps the core and ambient plugins out of both wizard lists.
  *
  * Pure function — does not mutate the input array; preserves DEVFLOW_PLUGINS
  * ordering within each bucket; deterministic; no I/O.
