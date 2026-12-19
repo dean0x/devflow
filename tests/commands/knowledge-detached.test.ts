@@ -11,10 +11,11 @@
  * with a known-bad probe over the wording it replaced.
  */
 import { describe, it, expect } from 'vitest';
-import { requireDistFile, requireDistFiles, resolveAgentSource } from '../helpers.js';
+import { compiledBuilds, requireDistFiles, requireDistFile } from '../helpers.js';
 
 const WRITEBACK_HEADING = '### Feature Knowledge Write-Back (Conditional)';
 const DETACHED_OUTCOME = 'KB_COMMIT: skipped (detached HEAD) — uncommitted: ';
+const DETACHED_GUARD = '1. **Guard.** If `git -C "{worktree}" rev-parse --is-inside-work-tree` is not `true`, skip committing and report `KB_COMMIT: skipped (no branch)`. If `git -C "{worktree}" symbolic-ref -q HEAD` prints nothing (detached HEAD), run step 2\'s change check first; if it finds changes, skip committing and report `KB_COMMIT: skipped (detached HEAD) — uncommitted: ` followed by the paths it listed (of `.devflow/features/index.md` and `.devflow/features/{slug}/KNOWLEDGE.md`), so your caller can tell the user which written files still need a commit on a branch. Never commit on a detached HEAD: that commit becomes unreachable as soon as HEAD moves.';
 
 /** Named collector: what the agent's commit guard is missing for the detached case. */
 function collectAgentGuardProblems(agentText: string): string[] {
@@ -25,6 +26,7 @@ function collectAgentGuardProblems(agentText: string): string[] {
   if (!guard.includes('symbolic-ref -q HEAD')) problems.push('guard: no detached-HEAD test');
   if (!guard.includes(`\`${DETACHED_OUTCOME}\``)) problems.push('guard: detached outcome does not list the uncommitted paths');
   if (!guard.includes('Never commit on a detached HEAD')) problems.push('guard: commits on a detached HEAD');
+  if (guard !== DETACHED_GUARD) problems.push('guard: detached wording changed');
   if (!output.includes('skipped (detached HEAD) — uncommitted: <paths>')) problems.push('output: detached outcome missing');
   return problems;
 }
@@ -41,22 +43,29 @@ function collectSurfacingProblems(commandText: string): string[] {
   if (!step4.includes("workflow's final report")) problems.push('not surfaced in the final report');
   if (!step4.includes('name the uncommitted paths')) problems.push('does not name the paths');
   if (!step4.includes('Never commit them yourself')) problems.push('invites the orchestrator to commit');
+  const report = section.split('\n').find(line => line.startsWith('Report any `KB_COMMIT: skipped (check:')) ?? '';
+  if (!report.includes('`KB_MIGRATION:` in one line each.')) problems.push('check skip and migration lack single-line output');
   return problems;
 }
 
 const writebackCommands = () => requireDistFiles().filter(f => requireDistFile(f).includes(WRITEBACK_HEADING));
 
-describe('a detached-HEAD knowledge write-back is surfaced to the user (TP-52)', () => {
-  it('the Knowledge agent reports the paths it left uncommitted', () => {
-    expect(collectAgentGuardProblems(resolveAgentSource('knowledge').content)).toEqual([]);
+describe('a detached-HEAD knowledge write-back is surfaced to the user (TP-61)', () => {
+  it('the Knowledge agent keeps the detached guard and reports the paths it left uncommitted', () => {
+    const builds = compiledBuilds('agents', 'knowledge');
+    expect(builds.length).toBeGreaterThan(0);
+    for (const { label, text } of builds) expect(collectAgentGuardProblems(text), label).toEqual([]);
   });
 
-  it('every compiled write-back tells the user which paths still need a commit', () => {
+  it('every compiled write-back reports detached paths, check skips and migration results', () => {
     const files = writebackCommands();
     expect(files.length, 'non-vacuity: the write-back step is compiled somewhere').toBeGreaterThan(0);
-    for (const file of files) {
-      expect(collectSurfacingProblems(requireDistFile(file)), file).toEqual([]);
+    for (const { label, text } of files.flatMap(file => compiledBuilds('commands', file.replace(/\.md$/, '')))) {
+      expect(collectSurfacingProblems(text), label).toEqual([]);
     }
+    const real = requireDistFile('implement.md');
+    const old = real.replace(/^Report any `KB_COMMIT: skipped \(check:.*\n/m, '');
+    expect(collectSurfacingProblems(old)).toEqual(['check skip and migration lack single-line output']);
   });
 
   it('known-bad probe: the silent skip is reported by both collectors', () => {
@@ -66,6 +75,7 @@ describe('a detached-HEAD knowledge write-back is surfaced to the user (TP-52)',
     ].join('\n');
     expect(collectAgentGuardProblems(silentGuard)).toEqual([
       'guard: detached outcome does not list the uncommitted paths',
+      'guard: detached wording changed',
       'output: detached outcome missing',
     ]);
     const noStep4 = `${WRITEBACK_HEADING}\n\n**Failure handling**: Non-blocking.`;
