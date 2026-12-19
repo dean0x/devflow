@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.29.0] - 2026-12-19
+
 ### Changed
 
 - **UI design guidance** ([#864](https://github.com/dean0x/devflow/issues/864)). Agents keep the current look unless asked, pick a quiet or bold style from the surface, build every state, and refuse current AI design patterns by name. Inputs get visible labels and hit targets of at least 24×24 px. The UI review checks states, fonts, type scale and motion per surface.
@@ -2783,7 +2787,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.28.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.29.0...HEAD
+[3.29.0]: https://github.com/dean0x/devflow/compare/v3.28.0...v3.29.0
 [3.28.0]: https://github.com/dean0x/devflow/compare/v3.27.3...v3.28.0
 [3.27.3]: https://github.com/dean0x/devflow/compare/v3.27.2...v3.27.3
 [3.27.2]: https://github.com/dean0x/devflow/compare/v3.27.1...v3.27.2
