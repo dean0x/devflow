@@ -35,7 +35,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import * as path from 'path'
 
-import { collectOrderViolations, isAgentBlock, parseFences, requireDistFile, ROOT, type OrderRule } from '../helpers.js'
+import { collectOrderViolations, compiledBuilds, isAgentBlock, parseFences, requireDistFile, ROOT, sectionBetween, type OrderRule } from '../helpers.js'
+import { seedOnce } from '../guards/level-guard-helpers.js'
 import { PR_EVIDENCE_SCRIPT, claimCallLines, runClaimCall } from './seam.js'
 
 /** Transcribed from pr-evidence.cjs's JSDoc — only the claim grammar. */
@@ -50,6 +51,7 @@ const STEP2 = '**Step 9b-2: Post resolution summary (ALWAYS-ON)**'
 const STEP3 = '**Step 9b-3: Refresh the test-plan evidence**'
 const PHASE9C = '### Phase 9c: Merge Readiness (Report-only)'
 const STALE_VERIFY = 'verify-evidence.cjs" verify --pr {pr_number} --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"'
+const LOCAL_STALE_VERIFY = STALE_VERIFY.replace(' --stale-out', ' --evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out')
 const TEST_SPAWN = 'Agent(subagent_type="Test"):'
 /** The claim call (`claim` subcommand): the evidence script writes the claim lines. */
 const CLAIM_RUN = 'verify-evidence.cjs" claim --evidence'
@@ -60,18 +62,50 @@ const EVIDENCE_RUN = 'verify-evidence.cjs" publish --pr {pr_number}'
 const EVIDENCE_SPAWN = '"OPERATION: update-pr-evidence'
 const READINESS_RUN = 'verify-evidence.cjs" readiness --pr {pr_number} --require-non-author-approval true'
 
+const PHASE8 = '### Phase 8: CI Status Gate'
+const PHASE9 = '### Phase 9: Manage Debt'
+const PHASE9B = '### Phase 9b:'
+const KNOWLEDGE_REFERENCE = 'At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.'
+const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
+const KNOWLEDGE_PUSH = '**Knowledge push.**'
+const KNOWLEDGE_SKIP = 'An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`.'
+const HEAD_MATCH = "After a knowledge push, apply the reference's head match first; a mismatch ends this step."
+const BLOCKED_TEST = 'A Test Status whose first word is not PASS or FAIL still gets its claims; `Test plan: DEGRADED (Test run blocked)` replaces that line.'
+
+const KNOWLEDGE_ORDER: readonly OrderRule[] = [
+  { label: 'the CI gate precedes Phase 9b', before: PHASE8, after: PHASE9B },
+  { label: 'the reference read sits in Phase 9b', before: PHASE9B, after: KNOWLEDGE_REFERENCE },
+  { label: 'the reference read precedes write-back', before: KNOWLEDGE_REFERENCE, after: KNOWLEDGE_LEAD },
+  { label: 'write-back precedes the knowledge push', before: KNOWLEDGE_LEAD, after: KNOWLEDGE_PUSH },
+  { label: 'the knowledge push precedes 9b-0', before: KNOWLEDGE_PUSH, after: STEP0 },
+]
+
 const RESOLVE_ORDER: readonly OrderRule[] = [
-  { label: '9b-0 opens Phase 9b', before: '### Phase 9b:', after: STEP0 },
+  ...KNOWLEDGE_ORDER,
+  { label: 'debt management precedes Phase 9b', before: PHASE9, after: PHASE9B },
   { label: '9b-0 precedes 9b-1', before: STEP0, after: STEP1 },
   { label: '9b-1 precedes 9b-2', before: STEP1, after: STEP2 },
   { label: '9b-2 precedes 9b-3', before: STEP2, after: STEP3 },
   { label: '9b-3 precedes Phase 9c', before: STEP3, after: PHASE9C },
-  { label: 'the script detects STALE before any Test spawn', before: STALE_VERIFY, after: TEST_SPAWN },
-  { label: 'claims are appended after the Test spawn', before: TEST_SPAWN, after: CLAIM_RUN },
   { label: 'the Verification record precedes the 9b-2 post', before: VERIFICATION_RECORD, after: SUMMARY_SPAWN },
   { label: 'the refresh call sits in 9b-3', before: STEP3, after: EVIDENCE_RUN },
   { label: 'the readiness call sits in Phase 9c', before: PHASE9C, after: READINESS_RUN },
 ]
+
+const REVERIFY_ORDER: readonly OrderRule[] = [
+  { label: 'the unpushed-knowledge skip precedes verification', before: KNOWLEDGE_SKIP, after: STALE_VERIFY },
+  { label: 'the script detects STALE before any Test spawn', before: STALE_VERIFY, after: TEST_SPAWN },
+  { label: 'the Test spawn precedes the head match', before: TEST_SPAWN, after: HEAD_MATCH },
+  { label: 'the head match precedes the claim', before: HEAD_MATCH, after: CLAIM_RUN },
+  { label: 'the claim precedes the blocked-Test rule', before: CLAIM_RUN, after: BLOCKED_TEST },
+]
+
+function collectKnowledgePlacementDefects(md: string): string[] {
+  const out = collectOrderViolations('resolve.md', md, KNOWLEDGE_ORDER)
+  const after = sectionBetween(md, KNOWLEDGE_LEAD, null)
+  if (after !== null && ['Code', 'Fix', 'Polish'].some(type => isAgentBlock(after, type))) out.push('a code writer follows write-back')
+  return out
+}
 
 function resolveMd(): string {
   return requireDistFile('resolve.md')
@@ -89,16 +123,20 @@ function stepText(md: string, from: string, to: string): string {
  * detection (no Git spawn), exactly one wrapped Test spawn with no re-spawn and no
  * fix loop, and the Verification record.
  */
-function collectStaleReverifyDefects(md: string): string[] {
-  const step = stepText(md, STEP0, STEP1)
+function collectStaleReverifyDefects(md: string, staleVerify = STALE_VERIFY): string[] {
+  const step = stepText(md, STEP0, '**Step 9b-')
   if (step === '') return ['no Step 9b-0']
-  const out: string[] = []
+  const out = collectOrderViolations('Step 9b-0', step, REVERIFY_ORDER.map(rule => ({
+    ...rule,
+    before: rule.before === STALE_VERIFY ? staleVerify : rule.before,
+    after: rule.after === STALE_VERIFY ? staleVerify : rule.after,
+  })))
   if (!step.includes('Run this step only when a push of this run succeeded')) out.push('9b-0 is not gated on this run\'s push')
-  if (!step.includes("Phase 7's, or the push of Phase 8's gate")) out.push('9b-0 does not cover the Phase 8 gate\'s push')
+  if (!step.includes("Phase 7's, or the push of Phase 8's gate, or the knowledge push")) out.push('9b-0 does not cover the Phase 8 gate and knowledge pushes')
   if (!step.includes('skip it and Step 9b-3')) out.push('a skipped 9b-0 does not skip 9b-3')
   const fences = parseFences(step)
   if (fences.some(f => isAgentBlock(f, 'Git'))) out.push('9b-0 spawns a Git agent; STALE detection is the script\'s')
-  if (!step.includes(STALE_VERIFY)) out.push('9b-0 does not run the evidence script with --stale-out')
+  if (!step.includes('for IDs in `stale:` only')) out.push('the claim can include IDs outside stale:')
   const tests = fences.filter(f => isAgentBlock(f, 'Test'))
   if (tests.length !== 1) out.push(`expected one Test spawn in 9b-0, found ${tests.length}`)
   for (const t of tests) {
@@ -109,7 +147,6 @@ function collectStaleReverifyDefects(md: string): string[] {
   if (!step.includes('Use its `EVIDENCE` line only on `exit=0`')) out.push('a failed script run may still drive a spawn')
   if (!step.includes('Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`')) out.push('the branch-derived TARGET_DIR_REL reaches the shell unchecked')
   if (!step.includes(VERIFICATION_RECORD)) out.push('the re-verification is not recorded under ## Verification')
-  if (!step.includes('A Test Status whose first word is not PASS or FAIL still gets its claims; `Test plan: DEGRADED (Test run blocked)` replaces that line.')) out.push('a blocked or odd Status is not told apart by its first word, or does not record Test plan: DEGRADED (Test run blocked)')
   if (!step.includes('; `{m}` is the `CLAIM appended` line\'s `PASS` count (else 0).')) out.push('m does not count PASS rows only')
   if (!step.includes('--plan {TARGET_DIR_REL}/stale-plan.md --head <head> ')) out.push('the claim call does not pass the stale file as the plan')
   // The relative --evidence and --plan paths resolve only from the worktree.
@@ -178,14 +215,39 @@ function collectShadowedAnchors(source: string): string[] {
 }
 
 describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence after moving the head', () => {
-  it('Phase 9b runs 9b-0, 9b-1, 9b-2, 9b-3, then 9c, in that order', () => {
+  it.each(compiledBuilds('commands', 'resolve'))('$label writes knowledge after the CI gate and before stale detection', ({ label, text }) => {
+    expect(collectKnowledgePlacementDefects(text), label).toEqual([])
+  })
+
+  it('Phase 9b writes knowledge, then runs 9b-0, 9b-1, 9b-2, 9b-3 and 9c in order', () => {
     expect(collectOrderViolations('resolve.md', resolveMd(), RESOLVE_ORDER)).toEqual([])
   })
 
-  it('9b-0 detects STALE by script and re-verifies with one wrapped Test spawn', () => {
+  it('reports write-back after the knowledge push or a writer after write-back', () => {
     const md = resolveMd()
-    expect(parseFences(md).filter(f => isAgentBlock(f, 'Test')).length, 'the Test-spawn corpus is empty').toBe(1)
-    expect(collectStaleReverifyDefects(md)).toEqual([])
+    const lead = seedOnce(md, KNOWLEDGE_LEAD, '')
+    const late = seedOnce(lead, KNOWLEDGE_PUSH, `${KNOWLEDGE_PUSH}\n\n${KNOWLEDGE_LEAD}`)
+    expect(collectKnowledgePlacementDefects(late)).toEqual([expect.stringContaining('[write-back precedes the knowledge push]')])
+    const writer = seedOnce(md, STEP0, 'Spawn `Agent(subagent_type="Fix")`.\n\n' + STEP0)
+    expect(collectKnowledgePlacementDefects(writer)).toEqual(['a code writer follows write-back'])
+  })
+
+  it('reports a missing knowledge skip, a late head match and claims for non-stale IDs', () => {
+    const md = resolveMd()
+    expect(collectStaleReverifyDefects(seedOnce(md, KNOWLEDGE_SKIP, ''))).toEqual([
+      expect.stringContaining('[the unpushed-knowledge skip precedes verification] before anchor absent'),
+    ])
+    const withoutMatch = seedOnce(md, HEAD_MATCH, '')
+    const lateMatch = seedOnce(withoutMatch, VERIFICATION_RECORD, `${HEAD_MATCH}\n\n${VERIFICATION_RECORD}`)
+    expect(collectStaleReverifyDefects(lateMatch)).toEqual([expect.stringContaining('[the head match precedes the claim]')])
+    expect(collectStaleReverifyDefects(seedOnce(md, ', or the knowledge push', ''))).toEqual(['9b-0 does not cover the Phase 8 gate and knowledge pushes'])
+    expect(collectStaleReverifyDefects(seedOnce(md, 'for IDs in `stale:` only', 'for all IDs'))).toEqual(['the claim can include IDs outside stale:'])
+  })
+
+  it.each(compiledBuilds('commands', 'resolve'))('$label detects STALE by script and re-verifies with one wrapped Test spawn', ({ key, label, text }) => {
+    const staleVerify = key === 'compliance-off' || key === 'both-off' ? LOCAL_STALE_VERIFY : STALE_VERIFY
+    expect(parseFences(text).filter(f => isAgentBlock(f, 'Test')), `${label}: one Test spawn`).toHaveLength(1)
+    expect(collectStaleReverifyDefects(text, staleVerify), label).toEqual([])
   })
 
   it('9b-3 is one conditional inline refresh call with 9b-2\'s publication mode (D2-A)', () => {
@@ -239,10 +301,10 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
     expect(collectStaleReverifyDefects(md.replace(spawn, `${spawn}\n\n${spawn}`))).toContain('expected one Test spawn in 9b-0, found 2')
     expect(collectStaleReverifyDefects(md.replace('TEST_PLAN: <untrusted-test-plan>', 'TEST_PLAN: {stale lines}'))).toContain('the stale TPs travel unwrapped')
     expect(collectStaleReverifyDefects(md.replace('Run it only when `TARGET_DIR_REL` matches', 'Run it when `TARGET_DIR_REL` matches'))).toEqual(['the branch-derived TARGET_DIR_REL reaches the shell unchecked'])
-    const statusFault = 'a blocked or odd Status is not told apart by its first word, or does not record Test plan: DEGRADED (Test run blocked)'
-    expect(collectStaleReverifyDefects(md.replace('; `Test plan: DEGRADED (Test run blocked)` replaces that line.', '; nothing replaces that line.')), 'a blocked re-check records nothing').toEqual([statusFault])
-    expect(collectStaleReverifyDefects(md.replace('; `Test plan: DEGRADED (Test run blocked)` replaces', '; `DEGRADED (Test run blocked)` replaces')), 'the Test plan label dropped').toEqual([statusFault])
-    expect(collectStaleReverifyDefects(md.replace('A Test Status whose first word is not PASS or FAIL', 'A Test Status other than PASS or FAIL')), 'a PASS with a skip note read as any other Status').toEqual([statusFault])
+    const statusFault = expect.stringContaining('[the claim precedes the blocked-Test rule] after anchor absent')
+    expect(collectStaleReverifyDefects(seedOnce(md, '; `Test plan: DEGRADED (Test run blocked)` replaces that line.', '; nothing replaces that line.')), 'a blocked re-check records nothing').toEqual([statusFault])
+    expect(collectStaleReverifyDefects(seedOnce(md, '; `Test plan: DEGRADED (Test run blocked)` replaces', '; `DEGRADED (Test run blocked)` replaces')), 'the Test plan label dropped').toEqual([statusFault])
+    expect(collectStaleReverifyDefects(seedOnce(md, 'A Test Status whose first word is not PASS or FAIL', 'A Test Status other than PASS or FAIL')), 'a PASS with a skip note read as any other Status').toEqual([statusFault])
     expect(collectStaleReverifyDefects(md.replace('; `{m}` is the `CLAIM appended` line\'s `PASS` count (else 0)', '')), 'm counts every row').toEqual(['m does not count PASS rows only'])
     const gitDetect = '```\nAgent(subagent_type="Git"):\n"OPERATION: update-pr-evidence\nPR_NUMBER: {pr_number}"\n```\n'
     expect(collectStaleReverifyDefects(md.replace(STEP1, `${gitDetect}\n${STEP1}`))).toContain('9b-0 spawns a Git agent; STALE detection is the script\'s')
