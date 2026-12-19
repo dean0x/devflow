@@ -9,10 +9,11 @@ directories:
   - src/assets/skills/apply-feature-knowledge
   - src/assets/agents/knowledge.mds
   - src/assets/commands/_partials
+  - src/assets/skills/agent-references/references/commands
   - tests/guards/feature-knowledge-delivery.test.ts
   - tests/guards/kb-shape.test.ts
 created: 2026-06-21
-updated: 2026-10-13
+updated: 2026-12-20
 ---
 
 # Feature Knowledge Base System
@@ -25,7 +26,7 @@ updated: 2026-10-13
 - **KB-INV-4** Knowledge reaches an agent as Rules plus a heading index, by recipient tier. Review, Triage, Design, Code, Debug, Research and plan's Explore take Rules plus `Headings:`; Evaluate and Harden take Rules only; Validate, Git and Test take nothing. `tests/guards/feature-knowledge-delivery.test.ts` holds it.
 - **KB-INV-5** Explore and debug call `knowledge_writeback` only, never `knowledge_load`: investigators read code fresh, with no confirmation bias.
 - **KB-INV-6** `{worktree}` is the checkout's toplevel from one `git rev-parse --show-toplevel` (start = `WORKTREE_PATH` or cwd), so a linked worktree loads and writes its own branch's KBs, and a session started in a subdirectory still works at the repository root.
-- **KB-INV-7** The Knowledge agent commits only `index.md` and its `KNOWLEDGE.md`, with a scoped `commit --only`; it never pushes, forces or amends. On a detached HEAD it does not commit, and the workflow's final report names the uncommitted paths.
+- **KB-INV-7** The Knowledge agent commits only `index.md` and its `KNOWLEDGE.md`, with a scoped `commit --only`; it never pushes, forces or amends. The spawning command pushes the commit, if at all, only after it checks it (KB-INV-13). On a detached HEAD the agent does not commit, and the workflow's final report names the uncommitted paths.
 - **KB-INV-8** A KB leads with `## Rules`: one-line `KB-AP-n` / `KB-INV-n` bullets whose IDs never change or get reused, cited as `{slug} KB-AP-n`, with no volatile numbers (name the pinning test or constant). Size is curated to the skill's budget, never truncated, and an index line and its description have their own caps. `tests/guards/kb-shape.test.ts` holds the wording.
 - **KB-INV-9** A decision or pitfall shaping a KB is stated in words, never by ledger ID: the KB is git-tracked and shared, and ledger IDs resolve only on the machine that recorded them.
 - **KB-INV-10** The per-phase handoff is written by each Code agent, which appends only its own `## Phase {N} Implementation Summary` section within a byte cap and never rewrites an earlier one. It is read like a KB: locate headings with `command grep -n '^## '`, then Read with `offset`/`limit` (`tests/guards/handoff-sections.test.ts`).
@@ -42,6 +43,8 @@ updated: 2026-10-13
 - **KB-INV-11** The Knowledge agent treats `EXISTING_KB` as a snapshot: its body says to keep an assertion only after checking it against current code and to trust the code on a mismatch. That replaces the verify-on-read step the dropped skill stated.
 - **KB-INV-12** The write-back spawn passes `DECISIONS_CONTEXT` as the slice for the written directories (else `(none)`), in the curation-on build only, never the whole index (`tests/decisions/decisions-slice.test.ts`).
 - **KB-AP-11** Never restate in the write-back spawn what the Knowledge agent's own body holds (the index read-modify-write, the two direct writes, the commit): the spawn names only what the caller knows, and a copy lands in every host and drifts.
+- **KB-INV-13** `/implement` and `/resolve` write knowledge back before they check test-plan evidence, never in the final report section: the knowledge commit moves HEAD, so a write-back after the evidence check leaves that evidence stale. They use `knowledge_writeback_inline()` inside the evidence phase, and a shipped reference module holds the check (`tests/commands/knowledge-evidence.test.ts`, `tests/commands/knowledge-single-authority.test.ts`).
+- **KB-AP-12** Never push the knowledge commit unchecked, and never resume a fix after the spawn: the host first proves one new commit that touches only the two knowledge paths, and after a successful knowledge push it waits once for CI on that head with no Fix. A check or push failure leaves the commit local and records a degraded trace.
 
 ## Overview
 
@@ -64,7 +67,8 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 | Component | Path | Role |
 |-----------|------|------|
 | MDS partial | `src/assets/commands/_partials/_knowledge.mds` | Defines and exports `knowledge_load` and `knowledge_writeback`. It imports nothing, not even `_settings.mds`: write-back Step 1 takes the settings line the host's own settings block resolved above (D-SETTINGS-LINE) |
-| Host commands | `src/assets/commands/{name}.mds` | The ten hosts that import the partial. Load: bug-analysis, code-review, implement, plan, release, research, resolve, self-review. Write-back: debug, explore, implement, resolve, self-review |
+| Host commands | `src/assets/commands/{name}.mds` | The ten hosts that import the partial. Load: bug-analysis, code-review, implement, plan, release, research, resolve, self-review. Write-back: debug, explore (`knowledge_writeback()`, own root block), self-review (`knowledge_writeback_after_load()`, its own section, root from the load step), implement and resolve (`knowledge_writeback_inline()`, a bold paragraph inside the evidence phase) |
+| Evidence reference | `src/assets/skills/agent-references/references/commands/knowledge-evidence.md` | Read by `/implement` and `/resolve` at Step 3 of the inline write-back: worktree path check, barrier, PRE/POST head reads, the commit check, `/resolve`'s push proof, the one CI wait, claim head match and `/implement`'s stale re-check. Shipped and listed in the install snapshots |
 | Author agent | `src/assets/agents/knowledge.mds` | Generator host (curation arms on its `DECISIONS_CONTEXT` input, its `apply-decisions` preload and its `CROSS_REFERENCES` line). Writes KNOWLEDGE.md and the index line directly; model sonnet. Preloads `feature-knowledge` and `worktree-support` (plus `apply-decisions` in the curation-on build); ships `omitClaudeMd: true` with a short `## Core rules` digest (context economy, untrusted input, no secrets) held to its `AGENT_CONFIG` row by `tests/guards/core-rules-digest.test.ts` |
 | Author skill | `src/assets/skills/feature-knowledge/SKILL.md` | The four-phase authoring process, the Rules-first template and Worked Example, the Rules ID rules, the size budget, the refresh rule, the legacy-KB note and index registration (line and description caps) |
 | Consumption skill | `src/assets/skills/apply-feature-knowledge/SKILL.md` | `allowed-tools: Read, Bash`. A three-step algorithm over the delivered `Rules:` blocks: cite `{slug} KB-AP-n` (a legacy bullet as `{slug} {section}`), read a section on demand with Read `offset`/`limit` from the `Headings:` line or `command grep -n '^## '`, quote KB text only from a Read view |
@@ -92,13 +96,14 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 
 ### Flow 2: Saving (write-through)
 
-`knowledge_writeback()` runs at the end of the write-back hosts.
+`knowledge_writeback()` runs at the end of the write-back hosts; in `/implement` and `/resolve` it runs earlier, inside the evidence phase (step 6).
 
 1. **Gate.** Take the settings line the host's settings block resolved for `{worktree}` (the hosts in `SETTINGS_BLOCK_HOSTS` expand `_partials/_settings.mds` `settings_resolve()` once, imported by the host itself as an alias, and the `SETTINGS_BLOCK_HOSTS_CURATION_OFF` subset keeps it with curation off; the partial resolves the line with the block only if the run has not yet). `KNOWLEDGE=off` skips entirely. The line ANDs the machine switch with both repo files (D-FEATURES-NARROW-ONLY), and its fail-closed form says `KNOWLEDGE=off`, so an unresolvable line skips write-back. The gate reads no file itself (`tests/guards/no-config-read.test.ts`, `tests/commands/knowledge-writeback-gate.test.ts`).
 2. **Check scope.** Proceed only if the workflow changed a documented area or surfaced durable cross-cutting knowledge (patterns, anti-patterns, integration points, gotchas not visible from one file).
 3. **Spawn** `Agent(subagent_type="Knowledge")` with WORKTREE_PATH, FEATURE_SLUG, FEATURE_NAME, DIRECTORIES, FILES_CHANGED and, in the curation-on build only, DECISIONS_CONTEXT (the slice for these directories, else `(none)`); the partial passes none of the agent's optional EXISTING_KB or EXPLORATION_OUTPUTS inputs. The prompt names what only the caller knows (the root, slug, directories, files, the two paths, and the index line format with its caps, "reword a longer one, never cut it") and ends by pointing the agent at its Commit Protocol: how the agent writes the index, writes the two files directly and commits them is held by its own body (D-CMD-CONDENSE). It never tells the agent to load `devflow:feature-knowledge`: the agent lists it (with `apply-feature-knowledge`, `worktree-support` and, curation-on only, `apply-decisions`) in `skills:`, so the body is injected into every spawn. `tests/commands/knowledge-preload.test.ts` holds the preload, the absent Skill tool and the absence of the instruction in the write-back partial and `/research`.
 4. **Agent writes** `.devflow/features/{slug}/KNOWLEDGE.md`, then read-modify-writes `index.md` (replace the slug's line or append; create the file if absent), in the line format `- **{slug}** — {areas} — {Use-when description}`. There is no result file and no handoff artifact.
 5. **Commit, or surface why not.** The agent commits the two paths to the current branch. On a detached HEAD it never commits (the commit would be unreachable once HEAD moves) and reports `KB_COMMIT: skipped (detached HEAD) — uncommitted: <paths>`; `knowledge_writeback` Step 4 makes the workflow name those paths in its final report (D-DETACHED-HEAD; `tests/commands/knowledge-detached.test.ts`). A failed Knowledge agent never changes the workflow outcome.
+6. **Push only after a check (`/implement`, `/resolve`).** These two hosts run write-back at the head of their evidence phase and Read `knowledge-evidence.md` at Step 3. The reference reads HEAD before and after the spawn: equal heads (no commit) continue the original route; differing heads must pass the commit check (ancestor, exactly one new commit, `KB_COMMIT` SHA a prefix of the new head, only `index.md` and the slug's `KNOWLEDGE.md` added or modified) before any push. The check sets `CHECKED_HEAD`, the one head later claims may name. `/implement` pushes once through its existing Phase 11 push; `/resolve` needs a push proof (single non-forced update of the PR branch, no extra refs) and then pushes once under its own Knowledge push paragraph. After a successful push, one CI wait runs on `CHECKED_HEAD` with no Fix. A claim is written only when the verifier's `head:` and Test's `HEAD:` both equal `CHECKED_HEAD`; otherwise the result is a degraded line. In `/resolve`, a FAILED verification status skips the spawn, and an unpushed knowledge commit skips the stale re-verification as `SKIPPED (knowledge not pushed)`. The path check, the push proof and the barrier are all fail-closed: any doubt skips the spawn or the push and says so in the local report.
 
 ## Integration Patterns
 
@@ -131,6 +136,8 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 
 **KB-AP-11, the condensed spawn.** A cut in `_knowledge.mds` lands in every host, so the partial names for each cut the place that keeps its text: the Knowledge agent's body holds the index and two-file writes (Responsibilities 6-8, Direct Write Protocol) and its commit (Commit Protocol), which is why the spawn only points at the Commit Protocol. Putting the steps back into the spawn duplicates them in every host.
 
+**KB-INV-13 and KB-AP-12, why write-back moved ahead of evidence.** Write-back used to close the report phase, after the evidence check, so the knowledge commit changed HEAD behind evidence that named the earlier head, and the branch carried an unpushed commit with no check. Now the knowledge commit is made first and the evidence is checked at the head that includes it. The Knowledge agent's Commit Protocol therefore ends "the command that spawned you pushes it, if at all, only after it checks it", not "the user's normal workflow pushes it". The write-back steps stay one shared definition (`knowledge_writeback_steps`); the three wrappers differ only in heading and root handling, so a change to the steps lands in every host. The re-validation path in `implement-revalidate.md` reaches the same write-back as the first step of Phase 11.
+
 **KB-AP-1, the pre-block shapes.** `read KNOWLEDGE.md in full`, `Concatenate under slug headers` and the `{full KNOWLEDGE.md content}` placeholder are banned across the compiled commands, the release source, the charter and the consumer skill by the delivery guard.
 
 ## Gotchas
@@ -151,6 +158,7 @@ This KB covers the knowledge side: load, write-back, delivery tiers, KB shape an
 - `src/assets/skills/feature-knowledge/SKILL.md`, `src/assets/skills/apply-feature-knowledge/SKILL.md` — the authoring and consumption contracts
 - `tests/guards/feature-knowledge-delivery.test.ts`, `tests/guards/kb-shape.test.ts` — the delivery guard (load elements, tier table, Produces lines, recipient Input lines, consumer skill, release) and the KB-shape guard (Rules first, IDs, budget, no truncation instruction, legacy and refresh rules), each arm a named collector with a known-bad probe
 - `tests/guards/preload-cleanup.test.ts`, `tests/guards/handoff-sections.test.ts`, `tests/commands/knowledge-preload.test.ts`, `tests/commands/knowledge-writeback-gate.test.ts`, `tests/commands/knowledge-detached.test.ts`, `tests/guards/no-config-read.test.ts`, `tests/decisions/decisions-slice.test.ts` — the remaining knowledge guards (the last holds the Knowledge spawn's slice line)
+- `src/assets/skills/agent-references/references/commands/knowledge-evidence.md`, `src/assets/skills/agent-references/references/commands/implement-revalidate.md` — the evidence-ordering reference and the re-validation path that reaches it; guarded by `tests/commands/knowledge-evidence.test.ts`, `tests/commands/knowledge-single-authority.test.ts`, `tests/guards/gate-resequencing.test.ts`, `tests/evidence/implement-flow.test.ts`, `tests/evidence/resolve-refresh.test.ts`
 - `src/cli/commands/knowledge/list.ts`, `src/cli/commands/knowledge/toggle.ts` — the CLI
 
 ## Related
