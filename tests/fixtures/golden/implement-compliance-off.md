@@ -668,7 +668,7 @@ When the Knowledge agent reports `KB_COMMIT: skipped (detached HEAD)`, tell the 
 
 Non-blocking: if the Knowledge agent fails, log the failure and continue.
 
-**Push first**: push the branch once before the script — never force, and no retry:
+Unless write-back bars it, push once before the script — never force, and no retry:
 
 ```bash
 git push origin HEAD; echo "exit=$?"
