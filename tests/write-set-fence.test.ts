@@ -675,7 +675,7 @@ describe('write-set fence: every toggle writes only inside its allowlist', () =>
 
   beforeAll(() => {
     sb = createSandbox()
-    runCliOk(sb, ['init', '--recommended', '--security', 'user'])
+    runCliOk(sb, ['init', '--recommended', '--security', 'user', '--ambient', '--curation'])
     // Non-vacuity: the child env really is the sandbox HOME, never the real one, and
     // its gh is the sandbox's fake, never a machine gh whose first run writes to HOME.
     expect(sandboxChildEnv(sb).HOME).toBe(sb.home)

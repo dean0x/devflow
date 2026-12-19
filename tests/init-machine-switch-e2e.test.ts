@@ -209,7 +209,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
   it('memory: a second repo and a non-git cwd stop appending to the memory queue', async () => {
     await writeRepoConfig(repoB, STALE_ON);
 
-    runInit(repoA, '--recommended', '--no-memory');
+    runInit(repoA, '--recommended', '--no-memory', '--curation');
     expect(await readManifestFeatures()).toMatchObject({ memory: false });
     expect(hasMemoryHooks(await readSettings())).toBe(false);
 
@@ -266,7 +266,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a stale repo config saying false switches nothing off, and init drops it', async () => {
-    runInit(repoA, '--recommended', '--memory');
+    runInit(repoA, '--recommended', '--memory', '--curation');
     await writeRepoConfig(repoB, { ...STALE_OFF, tracker: 'jira' });
 
     // Every feature is on for repo B: the stale per-repo false decides nothing.
@@ -291,7 +291,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
 
 describe('devflow memory|curation|knowledge --enable/--disable are machine-wide', () => {
   it('curation --disable from one repo silences every repo and drains that repo; --enable from a non-git cwd restores', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     await seedCurationQueue(repoA);
     await seedCurationQueue(repoB);
 
@@ -357,7 +357,7 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('curation --disable, memory --disable and init --no-curation --no-memory delete nothing through a linked queue folder, and say so (D-CLI-NO-SYMLINK)', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'df-switch-outside-'));
     try {
       // git reports the toplevel with every symlink resolved, so the CLI names the
@@ -399,7 +399,7 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('the commands never write a repo config', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     const body = JSON.stringify({ ...STALE_ON, tracker: 'linear' });
     await fs.mkdir(path.join(repoB, '.devflow'), { recursive: true });
     await fs.writeFile(path.join(repoB, '.devflow', 'config.json'), body, 'utf-8');
@@ -445,7 +445,7 @@ describe('older manifests agree with the runtime gates', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a manifest without the curation key, the legacy learning key and the knowledge key: a plain re-init keeps both enabled (D-FEATURES-ABSENT-ON)', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     await editManifestFeatures(['curation', 'learning', 'knowledge']);
     // The gates already read the absent keys as on…
     expect(runCli(repoA, 'curation', '--status').out).toContain('Curation: enabled');
@@ -459,7 +459,7 @@ describe('older manifests agree with the runtime gates', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a manifest holding only the legacy decisions:false: curation is off in the hooks and the CLI status (D-LEARNING-LEGACY-DECISIONS)', async () => {
-    runInit(repoA, '--recommended', '--memory');
+    runInit(repoA, '--recommended', '--memory', '--curation');
     await editManifestFeatures(['curation', 'learning'], { decisions: false });
     await seedCurationQueue(repoB);
 
@@ -494,7 +494,7 @@ describe('older manifests agree with the runtime gates', () => {
 
 describe('init --hud-only over a full install (D-HUD-ONLY-PRESERVE)', () => {
   it('keeps every prior manifest value and only turns the HUD on', async () => {
-    runInit(repoA, '--recommended', '--no-hud');
+    runInit(repoA, '--recommended', '--no-hud', '--curation');
     const prior = JSON.parse(await readManifestRaw()) as Record<string, unknown> & { features: Record<string, unknown> };
     expect(prior.features.hud).toBe(false);
     expect(prior.features.learning).toBe(true);
