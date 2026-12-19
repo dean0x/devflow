@@ -243,7 +243,7 @@ async function dispatchCommands(event: CaptureEvent, input: object): Promise<voi
       expect([userHook, `${hookFile('run-hook')} ${marker}`]).toContain(hook.command);
       const args = hook.command === userHook ? [userHook] : [hookFile('run-hook'), marker];
       const result = spawnSync('bash', args, {
-        cwd: repo, env: childEnv(), input: JSON.stringify(input), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
+        cwd: repo, env: childEnv(), input: `${JSON.stringify(input)}\n`, encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
       });
       if (result.error) throw result.error;
       expect(result.status, `${hook.command} failed:\n${result.stderr}`).toBe(0);
@@ -255,12 +255,13 @@ it('keeps the user hook but captures no turns after a failed fresh write, then r
   const userHook = path.join(home, 'bin', 'mark-prompt');
   const mark = path.join(repo, 'prompt-mark');
   const queue = (feature: 'memory' | 'curation'): string => path.join(repo, '.devflow', feature, '.pending-turns.jsonl');
-  writeFakeExecutable(userHook, '#!/bin/bash\nprintf "ran\\n" >> prompt-mark\n');
+  writeFakeExecutable(userHook, '#!/bin/bash\nIFS= read -r prompt || exit 1\nprintf "%s\\n" "$prompt" >> prompt-mark\n');
   await fs.writeFile(settingsFile(), JSON.stringify({ hooks: {
     UserPromptSubmit: [{ hooks: [{ type: 'command', command: userHook }] }],
   } }));
   await fs.mkdir(manifestFile(), { recursive: true });
   const prompt = { cwd: repo, session_id: 'test', prompt: 'Keep the selected fixture value.' };
+  const promptLine = `${JSON.stringify(prompt)}\n`;
   const turn = { cwd: repo, session_id: 'test', last_assistant_message: 'The fixture value is set.' };
 
   const out = runInit(repo, '--recommended');
@@ -272,7 +273,7 @@ it('keeps the user hook but captures no turns after a failed fresh write, then r
   expect(/run-hook capture-(?:prompt|turn|question)/.test(settings)).toBe(false);
   await dispatchCommands('UserPromptSubmit', prompt);
   await dispatchCommands('Stop', turn);
-  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe('ran\n');
+  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe(promptLine);
   expect(existsSync(queue('memory'))).toBe(false);
   expect(existsSync(queue('curation'))).toBe(false);
 
@@ -281,7 +282,7 @@ it('keeps the user hook but captures no turns after a failed fresh write, then r
   expect(countCaptureHooks(await fs.readFile(settingsFile(), 'utf-8'))).toBe(3);
   await dispatchCommands('UserPromptSubmit', prompt);
   await dispatchCommands('Stop', turn);
-  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe('ran\nran\n');
+  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe(promptLine.repeat(2));
   const captured = (await fs.readFile(queue('curation'), 'utf-8')).trim().split('\n');
   expect(captured).toHaveLength(2);
   expect(captured[0]).toContain(prompt.prompt);
