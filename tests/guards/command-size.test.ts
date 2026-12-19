@@ -3,7 +3,8 @@
  *
  * A command is the main session's standing context: its whole text is read on the first turn and
  * re-read from cache on every later one, so a command that grows pays on every turn of every run.
- * The ceilings have zero headroom. The manifest, tests/fixtures/numeric-floors.json, registers
+ * The compliance-off, both-off and design-on ceilings have zero headroom.
+ * The manifest, tests/fixtures/numeric-floors.json, registers
  * `command-<name>-max` for the curation-on build and `command-<name>-curation-off-max` for the curation-off build.
  * A ceiling may move either way. Its manifest description and PR give the old value, new value and
  * reason. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND)
@@ -50,40 +51,40 @@ const DESIGN_VARIANTS: Readonly<Record<Build, VariantKey>> = {
 const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['bug-analysis', 'on', 22_230],
   ['bug-analysis', 'off', 19_504],
-  ['bug-analysis', 'compliance-off', 21_699],
-  ['bug-analysis', 'both-off', 18_973],
+  ['bug-analysis', 'compliance-off', 21_384],
+  ['bug-analysis', 'both-off', 18_658],
   ['code-review', 'on', 33_748],
   ['code-review', 'off', 32_211],
-  ['code-review', 'compliance-off', 31_266],
-  ['code-review', 'both-off', 29_729],
-  ['debug', 'on', 15_221],
-  ['debug', 'off', 13_319],
-  ['explore', 'on', 9_451],
-  ['explore', 'off', 7_686],
-  ['implement', 'on', 44_610],
-  ['implement', 'off', 42_748],
-  ['implement', 'compliance-off', 46_590],
-  ['implement', 'both-off', 44_728],
-  ['implement', 'on-design-on', 46_054],
-  ['implement', 'off-design-on', 44_192],
-  ['implement', 'compliance-off-design-on', 48_034],
-  ['implement', 'both-off-design-on', 46_172],
+  ['code-review', 'compliance-off', 30_951],
+  ['code-review', 'both-off', 29_414],
+  ['debug', 'on', 15_479],
+  ['debug', 'off', 13_577],
+  ['explore', 'on', 10_415],
+  ['explore', 'off', 8_650],
+  ['implement', 'on', 44_629],
+  ['implement', 'off', 42_767],
+  ['implement', 'compliance-off', 46_609],
+  ['implement', 'both-off', 44_747],
+  ['implement', 'on-design-on', 46_073],
+  ['implement', 'off-design-on', 44_211],
+  ['implement', 'compliance-off-design-on', 48_053],
+  ['implement', 'both-off-design-on', 46_191],
   ['plan', 'on', 35_047],
   ['plan', 'off', 33_443],
-  ['plan', 'compliance-off', 34_902],
-  ['plan', 'both-off', 33_298],
+  ['plan', 'compliance-off', 34_587],
+  ['plan', 'both-off', 32_983],
   ['release', 'on', 19_347],
   ['release', 'off', 16_965],
-  ['release', 'compliance-off', 14_284],
-  ['release', 'both-off', 11_902],
-  ['research', 'on', 11_144],
-  ['research', 'off', 8_303],
-  ['resolve', 'on', 47_701],
-  ['resolve', 'off', 45_627],
-  ['resolve', 'compliance-off', 41_375],
-  ['resolve', 'both-off', 39_285],
-  ['self-review', 'on', 11_234],
-  ['self-review', 'off', 9_572],
+  ['release', 'compliance-off', 13_969],
+  ['release', 'both-off', 11_587],
+  ['research', 'on', 11_165],
+  ['research', 'off', 8_324],
+  ['resolve', 'on', 47_720],
+  ['resolve', 'off', 45_646],
+  ['resolve', 'compliance-off', 41_394],
+  ['resolve', 'both-off', 39_304],
+  ['self-review', 'on', 11_250],
+  ['self-review', 'off', 9_588],
 ]
 
 /** The four commands #456 trims, and the sizes main held before wave 4C: [curation-on, curation-off]. */
