@@ -49,6 +49,7 @@ import {
   DEVFLOW_PLUGINS,
   buildAssetMaps,
   buildScopedSkillsMap,
+  CURATION_GATED_AGENTS,
   CURATION_GATED_SKILLS,
   TDD_GATED_SKILLS,
   omitGatedSkills,
@@ -112,6 +113,7 @@ async function seedPackage(): Promise<void> {
   await write(path.join(curationOffDir('commands', pkg), 'implement.md'), 'implement OFF\n');
   await write(path.join(pkg, 'dist', 'commands', 'no-arm.md'), 'no-arm\n');
   await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'code ON\n');
+  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: sonnet\n---\n\nCurate of the package\n');
   await write(path.join(curationOffDir('agents', pkg), 'code.md'), 'code OFF\n');
   await write(path.join(skillsDir(pkg), SKILL, 'SKILL.md'), PKG_SKILL);
   await write(path.join(skillsDir(pkg), TDD_SKILL, 'SKILL.md'), PKG_TDD_SKILL);
@@ -229,6 +231,10 @@ describe('source order (assets.ts)', () => {
     expect(variantOffDir('tdd-off', 'agents', pkg)).toBe(path.join(pkg, 'dist', 'tdd-off', 'agents'));
     expect(variantOffDir('curation-compliance-tdd-off', 'commands', pkg)).toBe(path.join(pkg, 'dist', 'curation-compliance-tdd-off', 'commands'));
   });
+});
+
+it('gates only Curate on the curation switch', () => {
+  expect(CURATION_GATED_AGENTS).toEqual(['curate']);
 });
 
 describe('the skill condition (plugins.ts)', () => {
@@ -981,6 +987,11 @@ describe('describeCurationConverge and readRunningVersion', () => {
     const both = describeCurationConverge({ ...base, skill: 'removed', tddSkill: 'removed' }, false);
     expect(both).toContain('the apply-decisions skill removed');
     expect(both).toContain('the test-driven-development skill removed');
+  });
+
+  it.each(['installed', 'removed'] as const)('names the Curate agent when %s', state => {
+    expect(describeCurationConverge({ ...base, curateAgent: state }, state === 'installed')).toBe(
+      `the Curate agent ${state}`);
   });
 
   it('counts the rewritten prompts and names the skill change', () => {

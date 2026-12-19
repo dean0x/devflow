@@ -89,6 +89,7 @@ import {
 import { carryStampedTools } from '../../core/agent-frontmatter.js';
 import { carryAgentOverrides, MAX_AGENT_FILE_BYTES, readAgentCarryCatalog, reapplyAgentMapping, type AgentCarryOptions } from '../../core/agent-models.js';
 import { readFileBytes } from '../../core/read-file-bytes.js';
+import { readOwnFileSync } from '../../core/read-own-file.js';
 import { isTrackerStampedAgent } from './tracker-servers.js';
 import type { ComplianceFeatureState } from '../../core/compliance.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
@@ -119,6 +120,7 @@ import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.j
 import {
   DEVFLOW_PLUGINS,
   AXIS_GATED_SKILLS,
+  CURATION_GATED_AGENTS,
   installedLanguageFocuses,
   prefixSkillName,
   selectedWorkflowFolders,
@@ -199,6 +201,11 @@ export interface ConvergeCurationVariantsResult {
   /** What the converge left the tdd-gated skill (test-driven-development) in. */
   tddSkill: CurationSkillState;
 }
+
+type DescribedVariantConverge = ConvergeCurationVariantsResult & {
+  readonly references?: ConvergeReferencesResult;
+  readonly curateAgent?: CurationSkillState;
+};
 
 type FileOutcome = 'rewritten' | 'unchanged' | 'not-installed' | 'failed';
 
@@ -631,6 +638,55 @@ async function convergeSkills(
     }
   }
   return states;
+}
+
+/** Converge only the devflow Curate file. A failed step warns and does not throw. */
+export async function convergeGatedAgents(
+  opts: Pick<ConvergeCurationVariantsOptions, 'claudeDir' | 'switches' | 'plugins' | 'warn' | 'packageRoot'>,
+): Promise<{ readonly state: CurationSkillState; readonly links: LinkReport }> {
+  const { claudeDir, switches, plugins, warn, packageRoot = getPackageRoot() } = opts;
+  const [agent] = CURATION_GATED_AGENTS;
+  const fileName = `${agent}.md`;
+  const target = installedFile(claudeDir, 'agents', fileName);
+  const folder = path.dirname(target);
+  const links = newLinkReport();
+  const finish = (state: CurationSkillState, message?: string) => {
+    if (message !== undefined) warn(message);
+    return { state, links };
+  };
+  const fail = (reason: string) => finish('failed', `curation variants: could not converge the Curate agent (${target}) — ${reason}`);
+
+  try {
+    if (await refuseUnrealFolder(links, folder)) return finish('failed', refusedFolderMessage(folder));
+    if (!switches.curation) {
+      const entry = await fs.lstat(target);
+      if (entry.isSymbolicLink()) {
+        return (await unlinkLinkAt(target)) === 'unlinked' ? finish('removed') : fail('could not unlink the file');
+      }
+      if (!entry.isFile()) return fail('not a regular file');
+      await fs.unlink(target);
+      return finish('removed');
+    }
+
+    if (!plugins.some(plugin => plugin.agents.includes(agent))) return finish('not-selected');
+    const current = readOwnFileSync(target, { maxBytes: MAX_AGENT_FILE_BYTES, mode: 'any' });
+    if (current.kind === 'ok') return finish('unchanged');
+    if (current.kind === 'rejected' && current.reason !== 'link') {
+      return fail(`could not read the installed file (${current.reason})`);
+    }
+
+    const source = await firstReadable(onSourceDirs('agents', packageRoot).map(dir => path.join(dir, fileName)));
+    if (source === undefined) return fail('the shipped Curate source is missing or unreadable');
+    if (await directoryState(folder) === 'absent') await fs.mkdir(folder, { recursive: true });
+    if (await refuseUnrealFolder(links, folder)) return finish('failed', refusedFolderMessage(folder));
+    if (!(await writeFileReplacingLink(target, source.bytes.toString('utf-8'), links))) {
+      return fail('could not write the file');
+    }
+    return finish('installed');
+  } catch (err) {
+    if (!switches.curation && (err as NodeJS.ErrnoException).code === 'ENOENT') return finish('unchanged');
+    return fail(err instanceof Error ? err.message : String(err));
+  }
 }
 
 // ── Convergence ────────────────────────────────────────────────────────────
@@ -1129,7 +1185,7 @@ export async function readRunningVersion(packageRoot: string = getPackageRoot())
  * The caller prints it only on a toggle: a run that moved nothing says nothing.
  */
 export function describeCurationConverge(
-  result: ConvergeCurationVariantsResult & { readonly references?: ConvergeReferencesResult },
+  result: DescribedVariantConverge,
   curation: boolean,
 ): string | null {
   return describeVariantConverge(result, 'curation', curation);
@@ -1137,11 +1193,11 @@ export function describeCurationConverge(
 
 /**
  * One line for what a converge changed on an axis, or null when it changed nothing: the prompts
- * rewritten for the variant the axis now holds and the gated skills it installed or removed
- * (apply-decisions with curation, test-driven-development with tdd).
+ * rewritten for the variant the axis now holds and the gated skills and Curate agent
+ * it installed or removed.
  */
 export function describeVariantConverge(
-  result: ConvergeCurationVariantsResult & { readonly references?: ConvergeReferencesResult },
+  result: DescribedVariantConverge,
   axis: VariantAxis,
   enabled: boolean,
 ): string | null {
@@ -1161,6 +1217,8 @@ export function describeVariantConverge(
     if (state === 'installed') parts.push(`the ${skill} skill installed`);
     if (state === 'removed') parts.push(`the ${skill} skill removed`);
   }
+  if (result.curateAgent === 'installed') parts.push('the Curate agent installed');
+  if (result.curateAgent === 'removed') parts.push('the Curate agent removed');
   const references = result.references;
   if (references !== undefined) {
     const changed = references.rewritten.length + references.restored.length;

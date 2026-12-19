@@ -550,6 +550,15 @@ export const FEATURE_OWNED_RULES = ['compliance', 'behavior'] as const satisfies
 export const CURATION_GATED_SKILLS = ['apply-decisions'] as const satisfies readonly string[];
 
 /**
+ * Agents a curation-off machine does not install.
+ *
+ * The session-start curation directive is the only caller of Curate. The directive
+ * is off when curation is off. Curate stays in `devflow-core-skills` and
+ * `devflow-ambient` in the registry. The machine switch gates it after plugin selection.
+ */
+export const CURATION_GATED_AGENTS = ['curate'] as const satisfies readonly string[];
+
+/**
  * Skills a tdd-off machine does not install.
  *
  * The tdd-off variant of the Code agent preloads no test-driven-development skill, so

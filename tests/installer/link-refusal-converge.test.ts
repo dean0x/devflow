@@ -105,6 +105,7 @@ async function seedPackage(): Promise<void> {
   await write(path.join(pkg, 'dist', 'commands', 'implement.md'), 'implement ON\n');
   await write(path.join(curationOffDir('commands', pkg), 'implement.md'), 'implement OFF\n');
   await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'code ON\n');
+  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: sonnet\n---\n\nCurate of the package\n');
   await write(path.join(curationOffDir('agents', pkg), 'code.md'), 'code OFF\n');
   await write(path.join(skillsDir(pkg), 'apply-decisions', 'SKILL.md'), 'apply-decisions of the package\n');
 }
