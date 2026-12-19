@@ -12,6 +12,31 @@ import {
 import { stripAnsi } from '../src/hud/colors.js';
 import type { GatherContext, HudConfig, ComponentId, StdinData } from '../src/hud/types.js';
 
+// The version badge asks npm for the latest devflow-kit version. Every npm call gets this
+// fixed answer, so a new release on the registry can not change the rendered output.
+// The default is older than any checkout, so the badge stays hidden unless a test sets it.
+const { DEFAULT_NPM_LATEST, npmLatest } = vi.hoisted(() => {
+  const version = '0.0.0';
+  return { DEFAULT_NPM_LATEST: version, npmLatest: { version } };
+});
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const execFile = (file: string, ...rest: unknown[]): unknown => {
+    const callback = rest[rest.length - 1];
+    if (file === 'npm') {
+      if (typeof callback === 'function') callback(null, JSON.stringify(npmLatest.version), '');
+      return undefined;
+    }
+    return (actual.execFile as (...args: unknown[]) => unknown)(file, ...rest);
+  };
+  return { ...actual, execFile };
+});
+
+afterEach(() => {
+  npmLatest.version = DEFAULT_NPM_LATEST;
+});
+
 function makeCtx(
   overrides: Partial<GatherContext> & { config?: Partial<HudConfig> & { components?: ComponentId[] } } = {},
 ): GatherContext {
@@ -237,8 +262,7 @@ describe('week forecast on the capacity line', () => {
     const config: HudConfig = { enabled: true, detail: false, forecast };
     return render(makeCtx({
       stdin: stdin as StdinData,
-      // The version badge can query npm. It is not part of the capacity line.
-      config: { ...config, components: resolveComponents(config).filter((id) => id !== 'versionBadge') },
+      config: { ...config, components: resolveComponents(config) },
       usage: { fiveHourPercent: 30, sevenDayPercent: percent, fiveHourResetsAt: null, sevenDayResetsAt: reset },
       codexUsage: {
         windows: [{ minutes: 10080, usedPercent: 12, resetsAt: resetIn(24) }],
@@ -308,8 +332,7 @@ describe('provider quota lines', () => {
   const base = makeCtx({
     config: {
       enabled: true, detail: false, forecast: false,
-      components: resolveComponents({ enabled: true, detail: false, forecast: false })
-        .filter((id) => id !== 'versionBadge'),
+      components: resolveComponents({ enabled: true, detail: false, forecast: false }),
     },
     stdin: { model: { display_name: 'Claude Opus 4' } },
     usage: { fiveHourPercent: 30, sevenDayPercent: 40, fiveHourResetsAt: null, sevenDayResetsAt: now / 1000 + 84 * 3600 },
@@ -357,6 +380,36 @@ describe('provider quota lines', () => {
 
   it('enables limitQuota directly after codexQuota in the default list', () => {
     expect(HUD_COMPONENTS[HUD_COMPONENTS.indexOf('codexQuota') + 1]).toBe('limitQuota');
+  });
+});
+
+describe('version badge', () => {
+  let devflowDir: string;
+
+  beforeEach(() => {
+    devflowDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-hud-badge-'));
+    fs.writeFileSync(path.join(devflowDir, 'manifest.json'), JSON.stringify({ version: '3.0.0' }));
+  });
+
+  afterEach(() => {
+    fs.rmSync(devflowDir, { recursive: true, force: true });
+  });
+
+  const renderBadge = () => render(makeCtx({
+    devflowDir,
+    config: { enabled: true, detail: false, forecast: false, components: ['versionBadge'] },
+  }));
+
+  it('shows the update badge when npm has a newer version than the install', async () => {
+    npmLatest.version = '3.1.0';
+
+    expect(stripAnsi(await renderBadge())).toBe('\u2726 Devflow v3.1.0 \u00B7 update: npx devflow-kit@latest init');
+  });
+
+  it('shows no badge when the install is the latest version', async () => {
+    npmLatest.version = '3.0.0';
+
+    expect(await renderBadge()).toBe('');
   });
 });
 

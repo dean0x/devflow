@@ -12,7 +12,7 @@ Sources in `references/sources.md`.
 ```css
 /* VIOLATION: Default sans-serif without justification [6] */
 body { font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif; }
-/* Why Inter? What personality does it convey for this product? */
+/* On a marketing page: why Inter? What does it say about this product? */
 
 /* VIOLATION: Trend-following font choice */
 body { font-family: 'Poppins', sans-serif; }

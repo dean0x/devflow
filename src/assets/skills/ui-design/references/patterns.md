@@ -12,29 +12,20 @@ Sources in `references/sources.md`.
 Font personality must match product context. [6][27]
 
 ```css
-/* Developer tools — monospace conveys precision, code-first [6][27] */
+/* Tools: a system stack [6][27] */
 :root {
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
-  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace; /* code and data only */
 }
+```
 
-/* Documentation — optimized for long-form reading [7][19] */
-:root {
-  --font-body:    'Source Serif Pro', Georgia, serif;
-  --font-heading: 'Source Sans Pro', system-ui, sans-serif;
-  --font-code:    'Source Code Pro', monospace;
-}
-
-/* Brand-forward — distinctive personality [27] */
-:root {
-  --font-display: 'Fraunces', serif;  /* Distinctive headlines */
-  --font-body:    'DM Sans', sans-serif;
-}
+```css
+/* Marketing: Choose the face for --font-display from the subject and state the reason. */
 ```
 
 ### Mathematical Type Scale [10]
 
-Modular scale with 1.25 (major third) ratio — all sizes relate harmonically. [10]
+Modular scale with 1.25 (major third) ratio for marketing; tools use 1.125–1.2. [10]
 
 ```css
 /* CORRECT: 1.25 ratio scale [10] */

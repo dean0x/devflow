@@ -7,9 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Smaller session context for workflow commands** ([#848](https://github.com/dean0x/devflow/issues/848)). `/implement`, `/code-review`, `/plan` and `/resolve` keep less text in the main session. The main session reads only the plan parts and report lines that it uses, and agents read the full files by path. A script copies the Test Plan into the evidence file, and the Test agent reads it there. Each review finding starts with a numbered title line, and `/resolve` lists findings from those lines. The Code, Evaluate, Test, Harden and Review agents now also read the plan Overview. There is no new switch or command.
+
+---
+
+## [3.29.0] - 2026-12-19
+
+### Changed
+
+- **UI design guidance** ([#864](https://github.com/dean0x/devflow/issues/864)). Agents keep the current look unless asked, pick a quiet or bold style from the surface, build every state, and refuse current AI design patterns by name. Inputs get visible labels and hit targets of at least 24×24 px. The UI review checks states, fonts, type scale and motion per surface.
+- **React guidance** ([#865](https://github.com/dean0x/devflow/issues/865)). Agents and the React review read the project's React version and use the APIs it has (React 19 and 19.2). The React rule and review say when an effect is not needed, where to load data, and that each Server Action parses its input and checks authorization. Devflow corrects the lines on derived state, effect dependencies, previous-value hooks, effect fetches, error text and the Server Action example.
+
 ### Fixed
 
 - **Consistent merge verdicts in `/code-review`** ([#894](https://github.com/dean0x/devflow/issues/894)). A script now applies the Merge Rules to the issue counts and report flag. Synthesize explains the result. If the security report exists and the only Blocking issue is MEDIUM, the verdict is `APPROVED WITH COMMENTS`. The Synthesize mode reference ceiling rises from 3,780 to 4,082 bytes for the script call and fallback.
+- **Validate result on large test output** ([#901](https://github.com/dean0x/devflow/issues/901)). A run could pass every test and still get a BLOCKED validation, because its exit line went only to the display. The capture form now writes the run's exit line at the end of its log file, and the agent reads the result from that file. This applies to the Code, Fix, Refactor, Validate and Test agents. Validate also finds its `TEST_COMMAND:` header after lines that the host adds before the first message.
+- **Fix agent header after host lines** ([#900](https://github.com/dean0x/devflow/issues/900)). The Fix agent refused every spawn when the host added lines before the caller's header. Fix now skips a reminder block and blank lines before the caller message, and one notice line before a resumed message. Then it reads the `OPERATION:` header.
 
 ---
 
@@ -2776,7 +2791,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.28.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.29.0...HEAD
+[3.29.0]: https://github.com/dean0x/devflow/compare/v3.28.0...v3.29.0
 [3.28.0]: https://github.com/dean0x/devflow/compare/v3.27.3...v3.28.0
 [3.27.3]: https://github.com/dean0x/devflow/compare/v3.27.2...v3.27.3
 [3.27.2]: https://github.com/dean0x/devflow/compare/v3.27.1...v3.27.2

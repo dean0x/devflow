@@ -12,7 +12,7 @@ import * as path from 'path'
 import { ROOT, resolveAgentSource } from '../helpers.js'
 
 /** Test agent body (test.md), in bytes. The manifest records the cost of TP path and digest checks. */
-const TEST_BODY_MAX_BYTES = 13_522
+const TEST_BODY_MAX_BYTES = 13_592
 /** src/assets/skills/qa/SKILL.md, in bytes. */
 const QA_SKILL_MAX_BYTES = 4_574
 /** src/assets/skills/qa/references/browser-testing.md, in bytes. */

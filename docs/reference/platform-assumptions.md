@@ -34,6 +34,7 @@ can detect silently broken assumptions before they cause hard-to-diagnose failur
 | Working memory uses `session_id` from the JSON input of UserPromptSubmit, Stop and PostToolUse to pair turns within the same session. | 2026-11-23 | If the events omit the field, memory rows carry no ID. These turns pair only with other rows with no ID. The header does not show the multi-session advice for these rows. |
 | Claude Code can tell a subagent to return its findings as text and not write report files. | 2026-12-18 (subagent note seen; no write probe) | A spawn with a report path returns text but creates no report file. The caller uses its text fallback. |
 | UNVERIFIED: after a compact, Edit can require a fresh Read of a file that the session already read. | 2026-12-18 (recorded, not verified) | The first Edit after a compact can refuse with `File has not been read yet`. A fresh Read supplies the text for one retry. |
+| A subagent does not see the caller's text on line 1. The host can put a reminder block before the first caller message, and a notice line before a resumed message. | 2026-12-18 | The Fix agent reads its `OPERATION:` header from the leading caller lines after these host lines (#900). If the host adds a new kind of prefix that the agent does not see as host text, Fix returns BLOCKED with "Spawn a new Fix with `OPERATION: <mode>` as line 1." on spawns whose prompt starts with a valid header. |
 
 ## External model routing
 
