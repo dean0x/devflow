@@ -64,7 +64,7 @@
     "node": ">=22.0.0"
   },
   "dependencies": {
-    "@clack/prompts": "^0.9.1",
+    "@clack/prompts": "^1.9.0",
     "@dean0x/tokenmeter": "0.9.0",
     "commander": "^12.0.0",
     "picocolors": "^1.1.1",
