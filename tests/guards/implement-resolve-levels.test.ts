@@ -252,8 +252,8 @@ const RESOLVE: LevelSpec = {
     "- **Scope:** a row changes only its own phase's spawns and prompts. It adds no shell command, file write, push or GitHub action. It removes no security check, changes neither the Triage security gate nor the ESCALATED route, and keeps the Verification Gate, the CI gate and the compliance directive.",
     '- **Malformed:** no `## Phases` heading, no `| Phase | standard | lean |` header, or a row that breaks this grammar. Then the command applies no row in any worktree.',
   ],
-  readParagraph: `${OPEN} Each worktree keeps its own \`GATE_LEVEL\`. ${RESOLVE_CONDITION}, run \`${SANCTIONED_RESOLUTION_PRINT}\` in Bash and Read \`<that directory>/${LEVEL_DIR}/resolve-levels.md\` with the Read tool, and apply each row to the phase it names, as the reference says.`,
-  readPhrases: [RESOLVE_CONDITION.split(',')[0], SANCTIONED_RESOLUTION, 'with the Read tool', 'once per run', 'apply each row to the phase it names'],
+  readParagraph: `${OPEN} Each worktree keeps its own \`GATE_LEVEL\`. Once per run, run \`${SANCTIONED_RESOLUTION_PRINT}\` in Bash, again when \`{ref_dir}\` is out of view; \`{ref_dir}\` is \`<that directory>/${LEVEL_DIR}\`. ${RESOLVE_CONDITION}, Read \`{ref_dir}/resolve-levels.md\` with the Read tool, and apply each row to the phase it names, as the reference says.`,
+  readPhrases: ['Once per run, run', SANCTIONED_RESOLUTION, 'again when `{ref_dir}` is out of view', '`{ref_dir}` is', RESOLVE_CONDITION, '{ref_dir}/resolve-levels.md', 'with the Read tool', 'apply each row to the phase it names'],
   items: [
     FLOOR_FIRST,
     `${FAIL_CLOSED_HEAD}apply no row in any worktree, keep every \`GATE_LEVEL\` and ${UNREADABLE}`,

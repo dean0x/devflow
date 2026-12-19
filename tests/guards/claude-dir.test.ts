@@ -168,9 +168,9 @@ const IMPLEMENT_REFS_FOLDER = 'skills/devflow:agent-references/references/comman
 /** The placeholder that `/implement` reads every reference through; one paragraph binds it to the folder under the resolved directory. */
 const IMPLEMENT_REF_DIR = '{ref_dir}'
 
-/** The reference files a compiled `/implement` reads: the ticket link ask in the compliance-on builds only, the levels and the re-validation path in all four. */
-const IMPLEMENT_READS_COMPLIANCE_ON: readonly string[] = ['implement-evidence-asks.md', 'implement-levels.md', 'implement-revalidate.md']
-const IMPLEMENT_READS_COMPLIANCE_OFF: readonly string[] = ['implement-levels.md', 'implement-revalidate.md']
+/** The levels, re-validation path and knowledge evidence reference are in every build. The ticket link ask is in the compliance-on builds only. */
+const IMPLEMENT_READS_COMPLIANCE_OFF: readonly string[] = ['implement-levels.md', 'implement-revalidate.md', 'knowledge-evidence.md']
+const IMPLEMENT_READS_COMPLIANCE_ON: readonly string[] = ['implement-evidence-asks.md', ...IMPLEMENT_READS_COMPLIANCE_OFF]
 
 /**
  * What the paragraph that binds `{ref_dir}` says besides the binding, as the label of the defect and the text that carries
@@ -811,7 +811,7 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
   })
 
   it('/implement resolves the Claude directory once, in the paragraph that binds {ref_dir}, and every read goes through {ref_dir}, in all four builds', () => {
-    // The site row of each build is one line: the directory is resolved once and the three read sites (two in the compliance-off builds) use the result.
+    // Each build has one site row. The four read sites (three with compliance off) use that root.
     const builds: ReadonlyArray<readonly [string, readonly string[]]> = [
       ['dist/commands/implement.md', IMPLEMENT_READS_COMPLIANCE_ON],
       ['dist/curation-off/commands/implement.md', IMPLEMENT_READS_COMPLIANCE_ON],
@@ -849,15 +849,15 @@ describe('no prompt reaches the Claude directory outside the CLAUDE_CONFIG_DIR r
     expect(defects(seed(implement, `${IMPLEMENT_REF_DIR}/implement-levels.md`, `<that directory>/${IMPLEMENT_REFS_FOLDER}/implement-levels.md`))).toEqual([
       '2 <that directory> roots, expected 1',
       '2 skills/devflow: paths, expected 1',
-      `the files read through ${IMPLEMENT_REF_DIR} are implement-evidence-asks.md, implement-revalidate.md, expected implement-evidence-asks.md, implement-levels.md, implement-revalidate.md`,
+      `the files read through ${IMPLEMENT_REF_DIR} are implement-evidence-asks.md, implement-revalidate.md, knowledge-evidence.md, expected implement-evidence-asks.md, implement-levels.md, implement-revalidate.md, knowledge-evidence.md`,
     ])
     expect(defects(seed(implement, `<that directory>/${IMPLEMENT_REFS_FOLDER}`, '$HOME/.claude/skills'))).toEqual([
       '0 <that directory> roots, expected 1',
       '0 skills/devflow: paths, expected 1',
       `the paragraph with the sanctioned line does not bind ${IMPLEMENT_REF_DIR} to the references folder under <that directory>`,
     ])
-    expect(defects(seed(implement, `${IMPLEMENT_REF_DIR}/implement-evidence-asks.md`, 'the evidence-asks reference'))).toEqual([
-      `the files read through ${IMPLEMENT_REF_DIR} are implement-levels.md, implement-revalidate.md, expected implement-evidence-asks.md, implement-levels.md, implement-revalidate.md`,
+    expect(defects(seed(implement, `${IMPLEMENT_REF_DIR}/knowledge-evidence.md`, 'the knowledge evidence reference'))).toEqual([
+      `the files read through ${IMPLEMENT_REF_DIR} are implement-evidence-asks.md, implement-levels.md, implement-revalidate.md, expected implement-evidence-asks.md, implement-levels.md, implement-revalidate.md, knowledge-evidence.md`,
     ])
     const moved = `${seed(implement, `${binder}\n\n`, '')}\n\n${binder}\n`
     expect(defects(moved)).toEqual([`a ${IMPLEMENT_REF_DIR} read comes before the paragraph that binds it`])
