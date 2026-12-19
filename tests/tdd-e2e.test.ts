@@ -127,7 +127,7 @@ const labelOf = (m: { curation: boolean; compliance: boolean }): string =>
   `curation ${m.curation ? 'on' : 'off'}, compliance ${m.compliance ? 'on' : 'off'}`;
 
 function init(m: { curation: boolean; compliance: boolean }): string {
-  return okCli('init', ...QUIET, '--recommended', ...(m.curation ? [] : ['--no-curation']), ...(m.compliance ? ['--compliance', 'gdpr'] : ['--no-compliance']));
+  return okCli('init', ...QUIET, '--recommended', m.curation ? '--curation' : '--no-curation', ...(m.compliance ? ['--compliance', 'gdpr'] : ['--no-compliance']));
 }
 
 beforeEach(async () => {
@@ -182,7 +182,7 @@ describe('devflow tdd --disable then --enable (#758, AC-4)', () => {
     okCli('tdd', '--disable');
     const off = await digestOfClaudeDir();
 
-    init(MACHINES[0]);
+    okCli('init', ...QUIET, '--recommended', '--no-compliance');
 
     expect(differences(off, await digestOfClaudeDir())).toEqual({ added: [], changed: [], removed: [] });
     expect((await features()).tdd).toBe(false);
