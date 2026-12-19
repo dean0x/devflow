@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Factory reset.** Without feature overrides, `devflow init --reset` turns both features off and removes Devflow's ambient hooks. It drains the current repository's pending curation captures and keeps recorded decisions and pitfalls.
 - **Missing manifest.** If the machine manifest is missing, Devflow treats curation as on at run time until `devflow init` restores the manifest.
 
+### Fixed
+
+- `/implement` and `/resolve` now write feature knowledge before they check test-plan evidence. A knowledge commit no longer makes the evidence from that check stale.
+
 ---
 
 ## [3.29.1] - 2026-12-19

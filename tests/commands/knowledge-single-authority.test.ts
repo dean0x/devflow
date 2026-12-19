@@ -33,7 +33,7 @@ const TEMPLATE_HEADER = '--- Feature knowledge: {slug} ---'
 /** The block's own lines: the path, the Rules label and the heading index live in the partial alone. */
 const BLOCK_LINES = ['KB: .devflow/features/{slug}/KNOWLEDGE.md', 'Headings: L5 Rules · L40 Overview']
 const LOAD_HEADING = '### Load Feature Knowledge'
-const WRITEBACK_HEADING = '### Feature Knowledge Write-Back (Conditional)'
+const WRITEBACK_HEADING = 'Feature Knowledge Write-Back (Conditional)'
 const WRITE_THROUGH = 'Knowledge bases are written through at that point, never on a background schedule.'
 
 /** Compiled commands that carry `knowledge_load()` today; a collector that finds fewer read the wrong corpus. */

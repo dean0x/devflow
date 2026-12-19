@@ -37,7 +37,8 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
-import { PR_ONLY_KEYS, ROOT, isAgentBlock, parseFences, requireDistFile, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { PR_ONLY_KEYS, ROOT, compiledBuilds, countOf, isAgentBlock, parseFences, requireDistFile, resolveAgentSource, resolveCurationOffSource, sectionBetween } from '../helpers.js'
+import { seedOnce } from './level-guard-helpers.js'
 
 const skill = (rel: string): string => readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'quality-gates', rel), 'utf-8')
 
@@ -329,22 +330,91 @@ describe('D-VALIDATE-STATUS-ROUTE (#695): /self-review continues only on a Valid
 // ---------------------------------------------------------------------------
 
 const RESOLVE_PUSH = 'git -C {worktree} push; echo "exit=$?"'
+const PUSH_FENCE = `\`\`\`bash\n${RESOLVE_PUSH}\n\`\`\``
+const PHASE7 = '### Phase 7: Verification Gate'
+const PHASE8 = '### Phase 8: CI Status Gate'
+const PHASE9 = '### Phase 9'
+const STEP0 = '**Step 9b-0: Re-verify stale test-plan items**'
+const KNOWLEDGE_PUSH = '**Knowledge push.**'
+const PUSHES_THAT_COUNT = "Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate"
 
 /** Named collector: /resolve claiming one push path, or its gate, 9b-0 and Report not covering the gate's push. */
 function collectResolvePushDefects(md: string): string[] {
   const out: string[] = []
   if (/the one way \/resolve moves the PR head/.test(md)) out.push('9b-0 still claims Phase 7\'s push is the one way /resolve moves the PR head')
-  const phase8 = md.slice(md.indexOf('### Phase 8: CI Status Gate'), md.indexOf('### Phase 9: Manage Debt'))
+  const phase8 = sectionBetween(md, PHASE8, PHASE9) ?? ''
   if (!phase8.includes(RESOLVE_PUSH)) out.push('Phase 8 names no push of its own')
   if (phase8.split(RESOLVE_PUSH).length - 1 !== 1) out.push('Phase 8 does not spell its push exactly once')
   if (/--force|\bpush -f\b/.test(phase8)) out.push('the Phase 8 push may force')
   if (!phase8.includes('`TRACEABILITY: DEGRADED (ci push failed)`')) out.push('Phase 8 has no ci push failed arm')
   if (!phase8.includes('never forced, and no retry')) out.push('the Phase 8 push does not say never forced, no retry')
-  const step = md.slice(md.indexOf('**Step 9b-0: Re-verify stale test-plan items**'), md.indexOf('**Step 9b-1: Resolve external threads**'))
-  if (!step.includes("Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate")) out.push('9b-0 does not cover a Phase 8 push')
+  const step = sectionBetween(md, STEP0, '**Step 9b-') ?? ''
+  if (!step.includes(PUSHES_THAT_COUNT)) out.push('9b-0 does not cover a Phase 8 push')
   if (!/- Push: \{pushed \(Phase 7, a CI-fix push, or both\) \|/.test(md)) out.push('the Report\'s Push line does not cover any successful push')
   return out
 }
+
+const COMMIT_PROOF = 'Only when the reference passed the commit and its push proof'
+const PRIOR_PUSHES = 'each push this run tried printed `exit=0`'
+const NO_FIXES = '(none tried only with no fixes)'
+const ROOTED_PUSH_CHECK = `\`cd '{worktree}' && git rev-parse --abbrev-ref '@{u}' '@{push}' && git rev-list '@{u}..HEAD'; echo "exit=$?"\` prints two equal refs whose branch is exactly \`{branch}\`, only \`CHECKED_HEAD\` and \`exit=0\``
+const KNOWLEDGE_PUSH_GATES = [
+  [COMMIT_PROOF, 'the push lacks the commit check and destination proof'],
+  ['`fork_no_push` is unset', 'the push lacks the fork gate'],
+  ['`pr_number` is digits only', 'the push lacks the digits-only PR gate'],
+  [PRIOR_PUSHES, 'the push lacks proof that earlier pushes succeeded'],
+  [NO_FIXES, 'the push allows no earlier pushes even with fixes'],
+  [ROOTED_PUSH_CHECK, 'the push lacks the rooted single-head check'],
+  ['push once — never forced, and no retry', 'the push does not forbid force and retries'],
+] as const
+
+function collectKnowledgePushDefects(md: string): string[] {
+  const push = sectionBetween(md, KNOWLEDGE_PUSH, STEP0)
+  if (push === null) return ['no knowledge push before 9b-0']
+  const out: string[] = []
+  const calls = parseFences(push).filter(f => /\bgit\b[^\n]*\bpush\b/.test(f))
+  if (calls.length !== 1 || calls[0] !== PUSH_FENCE || countOf(push, RESOLVE_PUSH) !== 1) out.push('expected exactly one literal knowledge push with its exit echo')
+  if (calls.some(f => /(?:^|\s)(?:--force\b|-f\b|\+\S)/.test(f))) out.push('the knowledge push may force')
+  const gate = push.slice(0, push.indexOf('```'))
+  for (const [anchor, defect] of KNOWLEDGE_PUSH_GATES) {
+    if (!gate.includes(anchor)) out.push(defect)
+  }
+  const phase7 = sectionBetween(md, PHASE7, PHASE8) ?? ''
+  if (parseFences(phase7).filter(f => f === PUSH_FENCE).length !== 1) out.push('Phase 7 does not print its push exit once')
+  const step = sectionBetween(md, STEP0, '**Step 9b-') ?? ''
+  if (!step.includes(`${PUSHES_THAT_COUNT}, or the knowledge push`)) out.push('9b-0 does not count the knowledge push')
+  return out
+}
+
+describe('#891: /resolve gates the knowledge push and counts success in 9b-0', () => {
+  it.each(compiledBuilds('commands', 'resolve'))('$label checks the push before it runs', ({ text, label }) => {
+    expect(collectResolvePushDefects(text), label).toEqual([])
+    expect(collectKnowledgePushDefects(text), label).toEqual([])
+  })
+
+  it.each(KNOWLEDGE_PUSH_GATES)('reports a removed gate: %s', (anchor, defect) => {
+    const md = requireDistFile('resolve.md')
+    const push = sectionBetween(md, KNOWLEDGE_PUSH, STEP0) ?? ''
+    expect(push).toContain(KNOWLEDGE_PUSH)
+    expect(collectKnowledgePushDefects(seedOnce(md, push, seedOnce(push, anchor, '')))).toEqual([defect])
+  })
+
+  it('reports a bad push command, a duplicate, a missing Phase 7 exit and a lost 9b-0 route', () => {
+    const md = requireDistFile('resolve.md')
+    const push = sectionBetween(md, KNOWLEDGE_PUSH, STEP0) ?? ''
+    const reseed = (from: string, to: string) => collectKnowledgePushDefects(seedOnce(md, push, seedOnce(push, from, to)))
+    const exact = 'expected exactly one literal knowledge push with its exit echo'
+    expect(reseed(PUSH_FENCE, seedOnce(PUSH_FENCE, '; echo "exit=$?"', ''))).toEqual([exact])
+    expect(reseed(PUSH_FENCE, `${PUSH_FENCE}\n\n${PUSH_FENCE}`)).toEqual([exact])
+    expect(reseed(PUSH_FENCE, `${PUSH_FENCE}\n\nRun \`${RESOLVE_PUSH}\` again.`)).toEqual([exact])
+    expect(reseed(RESOLVE_PUSH, 'git -C {worktree} push --force; echo "exit=$?"')).toEqual([exact, 'the knowledge push may force'])
+    expect(reseed(PRIOR_PUSHES, 'any push this run tried printed `exit=0`')).toEqual(['the push lacks proof that earlier pushes succeeded'])
+    expect(reseed("cd '{worktree}'", "cd '{another_worktree}'")).toEqual(['the push lacks the rooted single-head check'])
+    const phase7 = sectionBetween(md, PHASE7, PHASE8) ?? ''
+    expect(collectKnowledgePushDefects(seedOnce(md, phase7, seedOnce(phase7, RESOLVE_PUSH, 'git -C {worktree} push')))).toEqual(['Phase 7 does not print its push exit once'])
+    expect(collectKnowledgePushDefects(seedOnce(md, `${PUSHES_THAT_COUNT}, or the knowledge push`, PUSHES_THAT_COUNT))).toEqual(['9b-0 does not count the knowledge push'])
+  })
+})
 
 describe('D-CI-WAIT-INLINE (#421): /resolve no longer claims a single push path', () => {
   it('Phase 8 pushes with its own command, 9b-0 and the Report cover any push of the run', () => {
@@ -355,14 +425,17 @@ describe('D-CI-WAIT-INLINE (#421): /resolve no longer claims a single push path'
 
   it('known-bad probes: the single-push claim, a missing gate push and a narrowed Report line are each reported', () => {
     const md = requireDistFile('resolve.md')
-    const single = md.replace("Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate", "Run this step only when this run's Phase 7 push succeeded — the one way /resolve moves the PR head")
-    expect(single, 'the seed must land').not.toBe(md)
+    const single = seedOnce(md, `${PUSHES_THAT_COUNT}, or the knowledge push`, "Run this step only when this run's Phase 7 push succeeded — the one way /resolve moves the PR head")
     expect(collectResolvePushDefects(single)).toEqual([
       '9b-0 still claims Phase 7\'s push is the one way /resolve moves the PR head',
       '9b-0 does not cover a Phase 8 push',
     ])
-    expect(collectResolvePushDefects(md.replace(RESOLVE_PUSH, 'git status'))).toEqual(expect.arrayContaining(['Phase 8 names no push of its own']))
-    expect(collectResolvePushDefects(md.replace('- Push: {pushed (Phase 7, a CI-fix push, or both) |', '- Push: {pushed |'))).toEqual(['the Report\'s Push line does not cover any successful push'])
+    const phase8 = sectionBetween(md, PHASE8, PHASE9) ?? ''
+    expect(collectResolvePushDefects(seedOnce(md, phase8, seedOnce(phase8, RESOLVE_PUSH, 'git status')))).toEqual([
+      'Phase 8 names no push of its own',
+      'Phase 8 does not spell its push exactly once',
+    ])
+    expect(collectResolvePushDefects(seedOnce(md, '- Push: {pushed (Phase 7, a CI-fix push, or both) |', '- Push: {pushed |'))).toEqual(['the Report\'s Push line does not cover any successful push'])
   })
 })
 

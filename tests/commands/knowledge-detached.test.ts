@@ -10,11 +10,28 @@
  * Two halves of one contract, so both are checked here, each by a named collector
  * with a known-bad probe over the wording it replaced.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { requireDistFile, requireDistFiles, resolveAgentSource } from '../helpers.js';
+import { agentsDir } from '../../src/core/assets.js';
+import { compiledBuilds, requireDistFile, requireDistFiles, resolveAgentSource, seedOnce } from '../helpers.js';
 
-const WRITEBACK_HEADING = '### Feature Knowledge Write-Back (Conditional)';
+const WRITEBACK_HEADING = 'Feature Knowledge Write-Back (Conditional)';
 const DETACHED_OUTCOME = 'KB_COMMIT: skipped (detached HEAD) — uncommitted: ';
+const STOP_CLAUSES = [
+  'Do NOT push.',
+  'Do NOT force.',
+  'Do NOT amend or rewrite other commits.',
+  'The command that spawned you pushes it, if at all, only after it checks it.',
+];
+
+/** Keep publication with the caller, after it checks the Knowledge commit. */
+function collectCommitProtocolProblems(agentText: string): string[] {
+  const protocol = agentText.split(/^## /m).find(section => section.startsWith('Commit Protocol\n')) ?? '';
+  const stop = /^\d+\. \*\*Stop there\.\*\*.*$/m.exec(protocol)?.[0];
+  if (!stop) return ['no Stop there step in the Commit Protocol'];
+  return STOP_CLAUSES.filter(clause => !stop.includes(clause)).map(clause => `missing: ${clause}`);
+}
 
 /** Named collector: what the agent's commit guard is missing for the detached case. */
 function collectAgentGuardProblems(agentText: string): string[] {
@@ -70,5 +87,19 @@ describe('a detached-HEAD knowledge write-back is surfaced to the user (TP-52)',
     ]);
     const noStep4 = `${WRITEBACK_HEADING}\n\n**Failure handling**: Non-blocking.`;
     expect(collectSurfacingProblems(noStep4)).toEqual(['no Step 4']);
+  });
+});
+
+describe.each([
+  { label: 'Knowledge MDS source', text: readFileSync(join(agentsDir(), 'knowledge.mds'), 'utf-8') },
+  ...compiledBuilds('agents', 'knowledge'),
+])('$label: commit protocol', ({ text }) => {
+  it('reserves the push for the caller after it checks the commit', () => {
+    expect(collectCommitProtocolProblems(text)).toEqual([]);
+  });
+
+  it.each(STOP_CLAUSES)('reports the missing clause: %s', clause => {
+    const incomplete = seedOnce(text, clause, '');
+    expect(collectCommitProtocolProblems(incomplete)).toEqual([`missing: ${clause}`]);
   });
 });
