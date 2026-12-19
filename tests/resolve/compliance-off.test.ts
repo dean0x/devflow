@@ -23,7 +23,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import * as path from 'path'
 
-import { collectOrderViolations, countOf, isAgentBlock, parseFences, requireDistFile, resolveVariantOffSource, type OrderRule } from '../helpers.js'
+import { collectOrderViolations, countOf, isAgentBlock, parseFences, requireDistFile, resolveVariantOffSource, sectionBetween, type OrderRule } from '../helpers.js'
 import { seedOnce } from '../guards/level-guard-helpers.js'
 import { claimCallLines, runClaimCall } from '../evidence/seam.js'
 
@@ -46,6 +46,11 @@ const EVIDENCE_FILE = '.devflow/docs/evidence-{branch_slug}.md'
 const RESULT_FILE = '.devflow/docs/evidence-result-{branch_slug}.md'
 const READINESS_FILE = '.devflow/docs/readiness-{branch_slug}.md'
 const NO_FILE = 'SKIPPED (no local evidence file)'
+const LOCAL_EVIDENCE = '**Local evidence file.**'
+const NO_FILE_ROUTE = 'skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`'
+const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
+const KNOWLEDGE_PUSH = '**Knowledge push.**'
+const KNOWLEDGE_SKIP = 'An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`.'
 
 const PHASE9B = '### Phase 9b: Local Test-Plan Evidence'
 const PHASE9C = '### Phase 9c: Merge Readiness (Report-only)'
@@ -56,7 +61,7 @@ const STEP3 = '**Step 9b-3: Verify the test-plan evidence locally**'
 const STALE_RUN = '--evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out'
 const RESULT_RUN = 'verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --comment-out'
 const READINESS_RUN = 'verify-evidence.cjs" readiness --pr {pr_number}'
-const TEST_SPAWN = 'Agent(subagent_type="Test"):\n"PR: {pr_number if digits only, else none}\nTEST_PLAN: <untrusted-test-plan>'
+const TEST_SPAWN = 'Agent(subagent_type="Test"):\n"PR: {pr_number if digits only, else none}\nPR_TESTS_ONLY: true\nTEST_PLAN: <untrusted-test-plan>'
 /** The claim call of Step 9b-0 (the `claim` subcommand): the evidence script writes the claim lines to the local evidence file. */
 const CLAIM_RUN = `verify-evidence.cjs" claim --evidence ${EVIDENCE_FILE} --plan {TARGET_DIR_REL}/stale-plan.md --head <head> TP-<n>=`
 
@@ -94,6 +99,10 @@ function collectLocalEvidenceDefects(md: string): string[] {
   const phase = sectionOf(md, PHASE9B)
   if (phase === null) return ['no Phase 9b section']
   const out: string[] = []
+  const staleStep = sectionBetween(phase, STEP0, STEP3) ?? ''
+  if (!staleStep.includes(KNOWLEDGE_SKIP) || countOf(md, 'SKIPPED (knowledge not pushed)') !== 1) {
+    out.push('the unpushed-knowledge skip must occur only in the 9b-0 gate')
+  }
   const fences = parseFences(phase)
   const stale = fences.filter(f => f.includes('--stale-out "{TARGET_DIR_REL}/stale-plan.md"'))
   if (stale.length !== 1) out.push(`expected one stale-out call, found ${stale.length}`)
@@ -105,7 +114,7 @@ function collectLocalEvidenceDefects(md: string): string[] {
     if (!results[0].startsWith('```bash\ncd {worktree} && node ')) out.push('the result call does not run from the worktree')
   }
   if (!phase.includes(`\`STALE_REVERIFICATION\` and \`EVIDENCE_REFRESH\` as \`${NO_FILE}\``)) out.push('no local evidence file does not record SKIPPED for both outputs')
-  if (!phase.includes('skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`')) out.push('no local evidence file does not skip 9b-0 and 9b-3 and drop --evidence from 9c')
+  if (!phase.includes(NO_FILE_ROUTE)) out.push('no local evidence file does not skip 9b-0 and 9b-3 and drop --evidence from 9c')
   if (!phase.includes(CLAIM_RUN)) out.push('the claims are not appended to the local evidence file')
   if (!phase.includes('The lines came from the evidence file, so they travel wrapped')) out.push('the stale lines do not travel wrapped as untrusted')
   if (fences.some(f => isAgentBlock(f, 'Git'))) out.push('a Git agent is spawned')
@@ -169,7 +178,12 @@ function collectPolicyLineDefects(md: string): string[] {
 
 /** The order the off build keeps from the evidence phase to the report. */
 const ORDER: readonly OrderRule[] = [
-  { label: '9b-0 opens Phase 9b', before: PHASE9B, after: STEP0 },
+  { label: 'Phase 9b opens with the local evidence check', before: PHASE9B, after: LOCAL_EVIDENCE },
+  { label: 'the local evidence check precedes the no-file decision', before: LOCAL_EVIDENCE, after: NO_FILE_ROUTE },
+  { label: 'the no-file decision precedes write-back', before: NO_FILE_ROUTE, after: KNOWLEDGE_LEAD },
+  { label: 'write-back precedes the knowledge push', before: KNOWLEDGE_LEAD, after: KNOWLEDGE_PUSH },
+  { label: 'the knowledge push precedes 9b-0', before: KNOWLEDGE_PUSH, after: STEP0 },
+  { label: 'the unpushed-knowledge skip precedes the stale-out check', before: KNOWLEDGE_SKIP, after: STALE_RUN },
   { label: 'the stale-out check runs before the Test spawn', before: STALE_RUN, after: TEST_SPAWN },
   { label: 'the claims follow the Test spawn', before: TEST_SPAWN, after: CLAIM_RUN },
   { label: '9b-3 follows 9b-0', before: STEP0, after: STEP3 },
@@ -189,6 +203,21 @@ describe('#648 AC-13, AC-19: the compliance-off builds of /resolve post nothing 
       expect(collectAbsenceDefects(md), label).toEqual([])
       expect(collectLocalEvidenceDefects(md), label).toEqual([])
     }
+  })
+
+  it('reports a late no-file decision, a knowledge skip outside 9b-0 and a Test spawn without subset mode', () => {
+    const md = resolveMdOff('compliance-off')
+    const noRoute = seedOnce(md, NO_FILE_ROUTE, 'continue')
+    const late = seedOnce(noRoute, KNOWLEDGE_LEAD, `${KNOWLEDGE_LEAD}\n\n${NO_FILE_ROUTE}`)
+    expect(collectOrderViolations('resolve.md', late, ORDER)).toEqual([expect.stringContaining('[the no-file decision precedes write-back]')])
+    const withoutSkip = seedOnce(md, KNOWLEDGE_SKIP, '')
+    const lateSkip = seedOnce(withoutSkip, STEP3, `${STEP3}\n\n${KNOWLEDGE_SKIP}`)
+    expect(collectLocalEvidenceDefects(lateSkip)).toEqual(['the unpushed-knowledge skip must occur only in the 9b-0 gate'])
+    const fullTest = seedOnce(md, 'PR_TESTS_ONLY: true\n', '')
+    expect(collectOrderViolations('resolve.md', fullTest, ORDER)).toEqual([
+      expect.stringContaining('[the stale-out check runs before the Test spawn] after anchor absent'),
+      expect.stringContaining('[the claims follow the Test spawn] before anchor absent'),
+    ])
   })
 
   it('the on build keeps each posting text, so the absence guard is not vacuous', () => {

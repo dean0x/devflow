@@ -54,6 +54,7 @@ import * as path from 'path'
 import {
   CODE_AGENT_TYPES,
   collectOrderViolations,
+  compiledBuilds,
   countOf,
   DEFAULT_BRANCH_FILL,
   ensurePrReadyReference,
@@ -1158,11 +1159,19 @@ const EVIDENCE_PUSH = 'git push origin HEAD; echo "exit=$?"'
 /** The Phase 11 push, made unique: Phase 10's preamble spells the same command, followed by "the gate". */
 const EVIDENCE_PUSH_ANCHOR = `${EVIDENCE_PUSH}\n\`\`\`\n\n\`exit=0\` continues to the script`
 
+const KNOWLEDGE_REFERENCE = 'At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.'
+const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
+const PHASE12_REPORT = '### Phase 12: Report'
+const QA_STOP = 'If `qa_retry_count > 2`: Report QA failures to user for decision. The run stops at the report (Phase 12)'
+const PR_STOP = 'If it returns `### Status: BLOCKED` or no PR number, report its reason to the user and stop at the report (Phase 12)'
+
 const PHASE11_ORDER: readonly OrderRule[] = [
   { label: 'the policy resolves before the publication partial reads it', before: 'resolve-evidence-policy.cjs', after: '**Evidence stub:**' },
   { label: 'REVIEW_PUBLICATION resolves in Phase 1', before: '**Evidence stub:**', after: '### Phase 2: Implement' },
   { label: 'Phase 11 follows the CI gate', before: '### Phase 10: CI Status Gate', after: PHASE11 },
-  { label: 'the push sits in Phase 11', before: PHASE11, after: EVIDENCE_PUSH_ANCHOR },
+  { label: 'the reference read sits in Phase 11', before: PHASE11, after: KNOWLEDGE_REFERENCE },
+  { label: 'the reference read precedes write-back', before: KNOWLEDGE_REFERENCE, after: KNOWLEDGE_LEAD },
+  { label: 'write-back precedes the evidence push', before: KNOWLEDGE_LEAD, after: EVIDENCE_PUSH_ANCHOR },
   { label: 'the push precedes the evidence call', before: EVIDENCE_PUSH_ANCHOR, after: EVIDENCE_RUN },
   { label: 'the evidence call sits in Phase 11', before: PHASE11, after: EVIDENCE_RUN },
   { label: 'the report follows the evidence call', before: EVIDENCE_RUN, after: '### Phase 12: Report' },
@@ -1219,6 +1228,56 @@ function collectEvidencePushDefects(content: string): string[] {
   if (!phase.includes('does not block') || !phase.includes('run the script anyway')) out.push('a failed push may block the evidence call')
   return out
 }
+
+function collectKnowledgePlacementDefects(md: string): string[] {
+  const report = phaseSection(md, PHASE12_REPORT)
+  if (report === null) return ['Phase 12 is absent']
+  const out: string[] = []
+  if (report.includes('Feature Knowledge Write-Back (Conditional)')) out.push('Phase 12 contains write-back')
+  if (/\bgit\b[^\n]*\bpush\b/.test(report)) out.push('Phase 12 can push after an early stop')
+  if (!phaseSection(md, H.p7)?.includes(`${QA_STOP}, so ${PHASE_7_STOP}.`)) out.push('QA retries do not stop before write-back')
+  if (!phaseSection(md, H.p9)?.includes(`${PR_STOP}; ${PHASE_9_STOP}.`)) out.push('a BLOCKED or missing PR does not stop before write-back')
+  const lead = md.indexOf(KNOWLEDGE_LEAD)
+  if (lead === -1) return [...out, 'write-back is absent']
+  const after = md.slice(lead)
+  if (['Code', 'Fix', 'Polish'].some(type => isAgentBlock(after, type))) out.push('a code writer follows write-back')
+  return out
+}
+
+describe('#891: Phase 11 writes knowledge before the push; early stops reach only the report', () => {
+  it.each(compiledBuilds('commands', 'implement'))('keeps write-back in Phase 11 in $label', ({ key, label, text }) => {
+    const order = key === 'both-off' || key.includes('compliance') ? PHASE11_ORDER_OFF : PHASE11_ORDER
+    expect(collectOrderViolations(label, text, order)).toEqual([])
+    expect(collectPhase11SkipDefects(text)).toEqual([])
+    expect(collectKnowledgePlacementDefects(text)).toEqual([])
+  })
+
+  it('reports an early stop that no longer skips write-back', () => {
+    const md = implementMd()
+    expect(collectKnowledgePlacementDefects(seedOnce(md, QA_STOP, 'After the QA retries, continue'))).toEqual(['QA retries do not stop before write-back'])
+    expect(collectKnowledgePlacementDefects(seedOnce(md, PR_STOP, 'With no PR, continue'))).toEqual(['a BLOCKED or missing PR does not stop before write-back'])
+  })
+
+  it('reports a late write-back, a misplaced reference, a report push and each late writer shape', () => {
+    const md = implementMd()
+    const violations = (text: string) => collectOrderViolations('implement.md', text, PHASE11_ORDER)
+    const writeBack = md.slice(md.indexOf(KNOWLEDGE_LEAD), md.indexOf('**Push first**: push the branch'))
+    expect(writeBack).toContain('Agent(subagent_type="Knowledge")')
+    const late = seedOnce(seedOnce(md, writeBack, ''), PHASE12_REPORT, `${PHASE12_REPORT}\n\n${writeBack}`)
+    expect(violations(late)).toEqual([expect.stringContaining('[write-back precedes the evidence push]')])
+    expect(collectKnowledgePlacementDefects(late)).toEqual(['Phase 12 contains write-back'])
+    const earlyRead = seedOnce(seedOnce(md, KNOWLEDGE_REFERENCE, ''), PHASE11, `${KNOWLEDGE_REFERENCE}\n\n${PHASE11}`)
+    expect(violations(earlyRead)).toEqual([expect.stringContaining('[the reference read sits in Phase 11]')])
+    expect(violations(seedOnce(md, KNOWLEDGE_REFERENCE, ''))).toEqual([
+      expect.stringContaining('[the reference read sits in Phase 11] after anchor absent'),
+      expect.stringContaining('[the reference read precedes write-back] before anchor absent'),
+    ])
+    expect(collectKnowledgePlacementDefects(seedOnce(md, PHASE12_REPORT, `${PHASE12_REPORT}\n\n\`\`\`bash\ngit push origin HEAD\n\`\`\``))).toEqual(['Phase 12 can push after an early stop'])
+    for (const writer of ['Spawn `Agent(subagent_type="Fix")`.', '```\nAgent(subagent_type="Code")\n```', '```\nagentType: "Polish"\n```']) {
+      expect(collectKnowledgePlacementDefects(seedOnce(md, KNOWLEDGE_LEAD, `${KNOWLEDGE_LEAD}\n\n${writer}`))).toEqual(['a code writer follows write-back'])
+    }
+  })
+})
 
 describe('0b: Phase 11 pushes the branch before the evidence call', () => {
   it('one unforced push precedes the call, and its failure is DEGRADED, never a stop', () => {
