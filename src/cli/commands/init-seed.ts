@@ -79,13 +79,17 @@ export interface FeatureSeed {
   gateLevel: unknown;
 }
 
-/** Feature defaults for a new install or factory reset. */
+/**
+ * D-AMBIENT-CURATION-OPT-IN: New installs and `--reset` start with ambient mode and curation off.
+ * Re-init keeps each saved value. Runtime readers still treat absent keys as on for old installs.
+ * `MOVED_DEFAULT_SWITCHES` below defines the notes about the new defaults.
+ */
 export const FEATURE_DEFAULTS: FeatureSeed = {
-  ambient: true,
+  ambient: false,
   memory: false,
   hud: true,
   knowledge: true,
-  curation: true,
+  curation: false,
   rules: true,
   proxy: false,
   behavior: false,
@@ -95,6 +99,11 @@ export const FEATURE_DEFAULTS: FeatureSeed = {
   tracker: { provider: DEFAULT_TRACKER_PROVIDER },
   gateLevel: undefined,
 };
+
+export const MOVED_DEFAULT_SWITCHES = [
+  { key: 'ambient', label: 'Ambient mode', disable: 'devflow ambient --disable' },
+  { key: 'curation', label: 'Curation', disable: 'devflow curation --disable' },
+] as const;
 
 /** The complete initial state passed from the hoisted-reads block to init prompts. */
 export interface InitSeed {
