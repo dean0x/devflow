@@ -210,6 +210,39 @@ describe('OKF migration transaction', () => {
     expect(existsSync(f.path(LOCK))).toBe(false);
   });
 
+  it('does not convert any target if a different journal replaces the published record', async () => {
+    const f = fixture();
+    const result = await f.migrate({ cut: (point) => {
+      if (point !== 'after-journal') return;
+      f.write('replacement', 'other journal\n');
+      renameSync(f.path('replacement'), f.path(JOURNAL));
+    } });
+    expect(result.line).toContain('failed (journal changed)');
+    expect(f.read(JOURNAL)).toBe('other journal\n');
+    expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
+    expect(f.layers(INDEX)).toEqual([LEGACY_INDEX, LEGACY_INDEX, LEGACY_INDEX]);
+    expect(existsSync(f.path(LOCK))).toBe(false);
+  });
+
+  it('keeps a concurrent edit to a complete KB and restores the pending conversion', async () => {
+    const f = fixture();
+    const complete = KB.replace('/a/', '/b/');
+    f.write(complete, OKF);
+    f.git('add', '--', complete);
+    f.git('commit', '-qm', 'complete KB');
+    const base = f.head();
+    const edit = OKF.replace('Body.', 'Work.');
+    const result = await f.migrate({ cut: (point) => {
+      if (point === 'before-commit') f.write(complete, edit);
+    } });
+    expect(result.line).toContain(`failed (target changed) — kept: ${complete}`);
+    expect(f.head()).toBe(base);
+    expect(f.layers(complete)).toEqual([edit, OKF, OKF]);
+    expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
+    expect(f.layers(INDEX)).toEqual([LEGACY_INDEX, LEGACY_INDEX, LEGACY_INDEX]);
+    expectReleased(f);
+  });
+
   it('does not remove a replaced lock or restore without it', async () => {
     const f = fixture();
     const holder = `${LOCK}/holder`;

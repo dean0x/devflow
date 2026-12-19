@@ -17,6 +17,8 @@ const MAX_TARGETS = MAX_SLUGS + 1;
 const MAX_INVENTORY_BYTES = 16 * 1024 * 1024;
 const MAX_OUTPUT = 20;
 const GIT_BYTES = 1024 * 1024;
+// Each full blob batch holds at least half a Git buffer. Reserve one final partial batch.
+const MAX_BLOB_BATCHES = Math.ceil(MAX_INVENTORY_BYTES / (GIT_BYTES / 2)) + 1;
 const JOURNAL_BYTES = 256 * 1024;
 const JOURNAL_VERSION = 'devflow-knowledge-journal 1';
 const ATTRS = ['filter', 'text', 'eol', 'ident', 'working-tree-encoding'];
@@ -221,7 +223,7 @@ function childOptions(cwd, env, timeout) {
 // Give each read a fixed child allowance. Migration yields between paths and
 // checks its operation deadline at each cut.
 function runner(deps, migration = false) {
-  let callsLeft = migration ? 128 + 24 * MAX_TARGETS : 16;
+  let callsLeft = migration ? 128 + 24 * MAX_TARGETS : 16 + MAX_BLOB_BATCHES;
   const exec = deps.exec ?? execFileSync;
   return (file, args, cwd, env, input) => {
     if (callsLeft-- <= 0) return null;
@@ -405,25 +407,55 @@ function statusGate(git, store, names, staged) {
   return dirty.size ? fail('dirty', [...dirty]) : { ok: true };
 }
 
+// A bundle can exceed one Git buffer. Ask Git for sizes first, not the disk:
+// recovery can read a different version of a file from the one on disk.
+function blobBatches(git, ids) {
+  const result = git(['cat-file', '--batch-check'], `${ids.join('\n')}\n`);
+  if (result?.status !== 0) return null;
+  const headers = result.bytes.toString('latin1').split('\n');
+  if (headers.pop() !== '' || headers.length !== ids.length) return null;
+  const batches = [[]];
+  let used = 0;
+  let total = 0;
+  for (const [i, id] of ids.entries()) {
+    const header = headers[i];
+    const size = Number(header.split(' ')[2]);
+    const bytes = header.length + size + 2; // Header LF and payload LF.
+    if (!Number.isSafeInteger(size) || size < 0 || header !== `${id} blob ${size}` || bytes > GIT_BYTES / 2) return null;
+    total += size;
+    if (total > MAX_INVENTORY_BYTES) return null;
+    if (used + bytes > GIT_BYTES) {
+      if (batches.length >= MAX_BLOB_BATCHES) return null;
+      batches.push([]);
+      used = 0;
+    }
+    batches.at(-1).push({ id, size, header: `${header}\n` });
+    used += bytes;
+  }
+  return batches;
+}
+
 function batchBlobs(git, staged) {
   const ids = [...new Set([...staged.values()].map((entry) => entry.blob))];
-  if (!ids.length) return { ok: true, blobs: new Map() };
-  const result = git(['cat-file', '--batch'], `${ids.join('\n')}\n`);
-  if (result?.status !== 0) return fail('error');
-  const data = result.bytes;
   const blobs = new Map();
-  let i = 0;
-  for (const id of ids) {
-    const end = data.indexOf(10, i);
-    if (end < 0 || end - i > 128) return fail('error');
-    const header = data.toString('ascii', i, end).split(' ');
-    if (header.length !== 3 || header[0] !== id || header[1] !== 'blob' || !/^(?:0|[1-9][0-9]{0,6})$/.test(header[2])) return fail('error');
-    const next = end + 1 + Number(header[2]);
-    if (data[next] !== 10) return fail('error');
-    blobs.set(id, data.subarray(end + 1, next));
-    i = next + 1;
+  if (!ids.length) return { ok: true, blobs };
+  const batches = blobBatches(git, ids);
+  if (!batches) return fail('error');
+  for (const batch of batches) {
+    const result = git(['cat-file', '--batch'], batch.map(({ id }) => `${id}\n`).join(''));
+    if (result?.status !== 0) return fail('error');
+    const data = result.bytes;
+    let cursor = 0;
+    for (const { id, size, header } of batch) {
+      const start = cursor + header.length;
+      const end = start + size;
+      if (data.toString('latin1', cursor, start) !== header || data[end] !== 10) return fail('error');
+      blobs.set(id, data.subarray(start, end));
+      cursor = end + 1;
+    }
+    if (cursor !== data.length) return fail('error');
   }
-  return i === data.length ? { ok: true, blobs } : fail('error');
+  return { ok: true, blobs };
 }
 
 function gate(git, store, libs) {
@@ -441,6 +473,8 @@ function gate(git, store, libs) {
   const dirty = stageGate(store, index.paths, tree.paths);
   if (dirty.length) return fail('dirty', dirty);
   const names = ordered(store.files.keys());
+  // A new KB can match a transform before its slug folder exists.
+  if (store.selection && !store.files.has(store.selection.name)) names.push(store.selection.name);
   // Refuse attributes before status: status can call a clean filter on a stale entry.
   const attrs = attributeGate(git, names);
   if (!attrs.ok) return attrs;
@@ -682,6 +716,19 @@ function lockStep(checkpoint, point, finish, discard) {
   try { return finish(); } finally { discard(); }
 }
 
+// The old holder can still be dead even if a claim changed since inspection.
+// Before takeover, account for every record, including our exclusive claim.
+function deadLockIntact(meta, seen, libs, identity, probePid) {
+  if (!unchanged(seen.chain)) return false;
+  const prior = [seen.holder, ...seen.claim.order];
+  const found = scan(meta.lock, prior.length + 1);
+  if (!found.ok || found.names.length !== prior.length + 1) return false;
+  return prior.every((entry) => {
+    const current = readOwner(entry.file, seen.chain, libs, identity);
+    return sameContents(entry, current) && ownerEnded(current.owner, identity, probePid);
+  });
+}
+
 function breakDead(meta, seen, libs, identity, probePid, token, checkpoint) {
   const temp = makeLockTemp(meta, identity, token);
   if (!temp) return null;
@@ -696,13 +743,11 @@ function breakDead(meta, seen, libs, identity, probePid, token, checkpoint) {
   const finish = () => {
     try {
       const { stat } = published;
-      const current = readOwner(seen.holder.file, seen.chain, libs, identity);
-      if (current.kind !== 'file' || !sameFile(current.stat, seen.holder.stat) || !current.bytes.equals(seen.holder.bytes) ||
-          !ownerEnded(current.owner, identity, probePid) || !unchanged(seen.chain) || !unchanged(temp.chain) ||
+      if (!deadLockIntact(meta, seen, libs, identity, probePid) || !unchanged(seen.chain) || !unchanged(temp.chain) ||
           !sameFile(stat, lstat(source)) || !sameFile(stat, lstat(claim))) return null;
-      fs.renameSync(source, current.file);
+      fs.renameSync(source, seen.holder.file);
       moved = true;
-      const lock = { dir: meta.lock, chain: seen.chain, holder: { file: current.file, stat, bytes: temp.holder.bytes },
+      const lock = { dir: meta.lock, chain: seen.chain, holder: { file: seen.holder.file, stat, bytes: temp.holder.bytes },
         cleanup: [...seen.claim.order, published], token, removed: true, read: libs.read };
       return stillHeld(lock) ? lock : null;
     } catch { return null; }
@@ -856,6 +901,7 @@ function cleanIndexEntry(entry, blob) {
 function stableHead(ctx, info) {
   const head = headAt(ctx, info);
   if (!head.ok) return head;
+  if (ctx.journal && !journalIntact(ctx, ctx.journal.file)) return fail('journal changed');
   return head.branch === info.branch && head.base === info.base ? head : fail('head moved');
 }
 
@@ -880,6 +926,15 @@ function targetProof(ctx, target, expected, proof) {
   return fail('target changed', [target.name]);
 }
 
+function verifyRename(ctx, target, expected, item, written) {
+  const temp = readArtifact(item.file, item.chain, ctx.libs, written.bytes.length);
+  if (!sameContents(written, temp)) return fail('temp changed', [target.name]);
+  if (!stillHeld(ctx.lock) || !inodeHeld(item) || !unchanged(target.dir) || !sameFile(expected.stat, lstat(target.full))) {
+    return fail('unsafe path', [target.name]);
+  }
+  return { ok: true };
+}
+
 async function replaceTarget(ctx, target, expected, bytes, token, proof, point, renamed, allowInterrupt) {
   const before = targetProof(ctx, target, expected, proof);
   if (!before.ok) return before;
@@ -887,27 +942,19 @@ async function replaceTarget(ctx, target, expected, bytes, token, proof, point, 
   if (!temp.item) return fail(temp.reason, [target.name]);
   const { item } = temp;
   let moved = false;
+  const written = { stat: item.stat, bytes };
   let result = fail(temp.reason ?? 'file write', [target.name]);
   try {
-    if (temp.ok) {
-      result = await ctx.cut(point, allowInterrupt);
-      if (result.ok) result = targetProof(ctx, target, expected, proof);
-      if (result.ok) {
-        const written = { stat: item.stat, bytes };
-        if (!sameContents(written, readArtifact(item.file, item.chain, ctx.libs, bytes.length))) {
-          result = fail('temp changed', [target.name]);
-        } else if (!stillHeld(ctx.lock) || !inodeHeld(item) || !unchanged(target.dir) ||
-            !sameFile(expected.stat, lstat(target.full))) {
-          result = fail('unsafe path', [target.name]);
-        } else {
-          fs.renameSync(item.file, target.full);
-          moved = true;
-          renamed(written);
-          if (ctx.deps.cut) result = await ctx.cut('after-rename', allowInterrupt);
-          if (result.ok && (!syncFolder(target.dir) || !sameContents(written, targetNow(ctx, target)))) {
-            result = fail('read after write', [target.name]);
-          }
-        }
+    if (temp.ok) result = await ctx.cut(point, allowInterrupt);
+    if (result.ok) result = targetProof(ctx, target, expected, proof);
+    if (result.ok) result = verifyRename(ctx, target, expected, item, written);
+    if (result.ok) {
+      fs.renameSync(item.file, target.full);
+      moved = true;
+      renamed(written);
+      if (ctx.deps.cut) result = await ctx.cut('after-rename', allowInterrupt);
+      if (result.ok && (!syncFolder(target.dir) || !sameContents(written, targetNow(ctx, target)))) {
+        result = fail('read after write', [target.name]);
       }
     }
   } catch { result = fail(moved ? 'read after write' : 'file write', [target.name]); }
@@ -928,10 +975,15 @@ function journalBytes(token, info, targets) {
   ].join('\n'));
 }
 
-function removeJournal(ctx, file) {
+function journalIntact(ctx, file) {
   const { meta, libs, identity } = ctx;
   const current = checkedFile(meta.journal, meta.chain, libs.read, JOURNAL_BYTES, (stat) => privateFile(stat, identity.uid));
-  return stillHeld(ctx.lock) && sameContents(file, current) &&
+  return sameContents(file, current);
+}
+
+function removeJournal(ctx, file) {
+  const { meta } = ctx;
+  return stillHeld(ctx.lock) && journalIntact(ctx, file) &&
     unlinkTemp({ file: meta.journal, chain: meta.chain, stat: file.stat }) && syncFolder(meta.chain);
 }
 
@@ -1074,7 +1126,8 @@ const failedMigration = (error, ctx) => migrationLine(`failed (${error.reason})`
 async function rollbackWrites(ctx, admission, targets, written, publication, cause) {
   const kept = new Set(cause.paths);
   const { info, tracked } = admission;
-  let uncertain = ['head unknown', 'head moved', 'git proof', 'lock changed', 'cleanup'].includes(cause.reason);
+  const unproved = ['head unknown', 'head moved', 'git proof', 'lock changed', 'journal changed'];
+  let uncertain = cause.reason === 'cleanup' || unproved.includes(cause.reason);
   if (!uncertain && written.size) {
     for (const [name, writtenFile] of [...written].reverse()) {
       const target = targets.get(name);
@@ -1084,7 +1137,7 @@ async function rollbackWrites(ctx, admission, targets, written, publication, cau
         kept.add(name);
         if (['unsafe path', 'target changed', 'index changed'].includes(restore.reason)) continue;
         uncertain = true;
-        if (['head moved', 'head unknown', 'lock changed', 'git proof'].includes(restore.reason)) {
+        if (unproved.includes(restore.reason)) {
           for (const path of written.keys()) kept.add(path);
           break;
         }
@@ -1095,46 +1148,64 @@ async function rollbackWrites(ctx, admission, targets, written, publication, cau
   return failedMigration(fail(cause.reason, [...kept]), ctx);
 }
 
-async function writeAndCommit(ctx, store, admission, plan, targets, staged) {
+function commitReadiness(ctx, store, admission, plan, targets, staged, written) {
   const names = [...targets.keys()];
   const { info, tracked } = admission;
-  const written = new Map();
-  const rollback = (cause, journal) => rollbackWrites(ctx, admission, targets, written, journal, cause);
+  const base = stableHead(ctx, info);
+  if (!base.ok) return base;
+  const cleanIndex = indexedPaths(ctx, info, [...store.files.keys()], tracked);
+  if (!cleanIndex.ok) return cleanIndex;
+  // A complete KB can change while other KBs convert. Do not mark the
+  // bundle complete if a file outside the commit no longer passes its proof.
+  const changed = writtenPaths(ctx, targets, written, plan.descriptions);
+  for (const [name, file] of store.files) {
+    if (targets.has(name)) continue;
+    if (!fileIntact(file) || (file.kind === 'file' && !sameContents(file, collectFile(store, name, ctx.libs)))) changed.push(name);
+  }
+  if (changed.length) return fail('target changed', changed);
+  const attrs = attributeGate(ctx.git, ordered(store.files.keys()));
+  if (!attrs.ok) return attrs.reason === 'error' ? fail('git proof', names) : attrs;
+  const diff = rawDiff(ctx.git(['diff-files', ...RAW_DIFF, '--no-ext-diff', '--', ...names]), info);
+  if (!diff) return fail('git proof', names);
+  if (!exactDiff(diff, targets, info, false)) return fail('commit mismatch', names);
+  const currentStaged = stagedDiff(ctx, info, info.base);
+  if (!currentStaged) return fail('git proof', names);
+  return sameStaged(staged, currentStaged, targets) ? { ok: true } : fail('staged set changed', names);
+}
+
+async function writeAndCommit(ctx, store, admission, plan, targets, staged) {
   const initial = await ctx.cut('before-journal');
   if (!initial.ok) return failedMigration(initial, ctx);
-  const headBefore = stableHead(ctx, info);
+  const headBefore = stableHead(ctx, admission.info);
   if (!headBefore.ok) return skippedMigration(headBefore, ctx);
-  const journal = publishJournal(ctx, info, targets);
+  const journal = publishJournal(ctx, admission.info, targets);
   if (!journal.ok) return skippedMigration(fail('journal', [path.relative(ctx.root, ctx.meta.journal)]), ctx);
+  return applyTargets({ ...ctx, journal }, store, admission, plan, targets, staged);
+}
+
+async function applyTargets(ctx, store, admission, plan, targets, staged) {
+  const names = [...targets.keys()];
+  const { info, tracked } = admission;
+  const { journal } = ctx;
+  const written = new Map();
+  const rollback = (cause) => rollbackWrites(ctx, admission, targets, written, journal, cause);
   const published = await ctx.cut('after-journal');
-  if (!published.ok) return rollback(published, journal);
+  if (!published.ok) return rollback(published);
   for (const [name, target] of targets) {
     const write = await replaceTarget(ctx, target, target, target.output, ctx.lock.token,
       () => writeProof(ctx, info, name, tracked), `before-rename:${written.size + 1}`, (file) => written.set(name, file), true);
-    if (!write.ok) return rollback(write, journal);
+    if (!write.ok) return rollback(write);
     const cut = await ctx.cut(`after-write:${written.size}`);
-    if (!cut.ok) return rollback(cut, journal);
+    if (!cut.ok) return rollback(cut);
   }
   const cut = await ctx.cut('before-commit');
-  if (!cut.ok) return rollback(cut, journal);
-  const base = stableHead(ctx, info);
-  if (!base.ok) return rollback(base, journal);
-  const cleanIndex = indexedPaths(ctx, info, names, tracked);
-  if (!cleanIndex.ok) return rollback(cleanIndex, journal);
-  const attrs = attributeGate(ctx.git, ordered(store.files.keys()));
-  if (!attrs.ok) return rollback(attrs.reason === 'error' ? fail('git proof', names) : attrs, journal);
-  const changed = writtenPaths(ctx, targets, written, plan.descriptions);
-  if (changed.length) return rollback(fail('target changed', changed), journal);
-  const diff = rawDiff(ctx.git(['diff-files', ...RAW_DIFF, '--no-ext-diff', '--', ...names]), info);
-  if (!diff) return rollback(fail('git proof', names), journal);
-  if (!exactDiff(diff, targets, info, false)) return rollback(fail('commit mismatch', names), journal);
-  const currentStaged = stagedDiff(ctx, info, info.base);
-  if (!currentStaged) return rollback(fail('git proof', names), journal);
-  if (!sameStaged(staged, currentStaged, targets)) return rollback(fail('staged set changed', names), journal);
+  if (!cut.ok) return rollback(cut);
+  const ready = commitReadiness(ctx, store, admission, plan, targets, staged, written);
+  if (!ready.ok) return rollback(ready);
   const proceed = await ctx.cut();
-  if (!proceed.ok) return rollback(proceed, journal);
+  if (!proceed.ok) return rollback(proceed);
   const finalBase = stableHead(ctx, info);
-  if (!finalBase.ok) return rollback(finalBase, journal);
+  if (!finalBase.ok) return rollback(finalBase);
   const result = await scopedCommit(ctx, names);
   // Resolve the branch and HEAD after every child result, even on interrupt.
   const head = headAt(ctx, info);
@@ -1144,7 +1215,7 @@ async function writeAndCommit(ctx, store, admission, plan, targets, staged) {
     return failedMigration(fail('head moved', names), ctx);
   }
   const returned = await ctx.cut('after-commit');
-  if (result.status !== 0) return rollback(fail(returned.ok ? 'commit or hook' : returned.reason), journal);
+  if (result.status !== 0) return rollback(fail(returned.ok ? 'commit or hook' : returned.reason));
   if (!returned.ok) return failedMigration(fail(returned.reason, names), ctx);
   const proof = ownCommit(ctx, info, head.base, targets);
   const index = indexAt(ctx, info, names);
@@ -1228,30 +1299,24 @@ async function recoveryActions(ctx, info, journal, tree, index, original, own) {
   for (const [name, record] of journal.targets) {
     const at = await ctx.cut();
     if (!at.ok) return at;
-    const target = { ...safeRecoveryFile(ctx, features, name), name };
+    // A well-formed journal is not proof of authorship. Rebuild each expected
+    // output from its base blob before any undo, index update or temp removal.
     const before = original.blobs.get(record.before);
+    const after = convertTarget(ctx.libs, name, before, original.descriptions);
+    if (!after || blobId(ctx, info, after) !== record.after) return fail('git proof');
+    const target = { ...safeRecoveryFile(ctx, features, name), name };
     const i = index.paths.get(name);
     const h = tree.paths.get(name);
     let action = 'keep';
-    let after;
     if (target.kind === 'file') {
-      const d = target.bytes.equals(before) ? record.before : blobId(ctx, info, target.bytes);
+      const d = target.bytes.equals(after) ? record.after : blobId(ctx, info, target.bytes);
       if (!d) return fail('git proof');
-      if (d === record.after) after = target.bytes;
       if (cleanIndexEntry(i, d) && cleanIndexEntry(h, d)) action = 'nothing';
-      else if (after && cleanIndexEntry(i, record.before)) {
+      else if (d === record.after && cleanIndexEntry(i, record.before)) {
         if (cleanIndexEntry(h, record.before)) action = 'undo';
         else if (own && cleanIndexEntry(h, record.after)) action = 'finish';
       }
     } else if (target.kind === 'absent' && !i && !h) action = 'nothing';
-    if (!after && target.dir) {
-      const output = convertTarget(ctx.libs, name, before, original.descriptions);
-      if (output) {
-        const id = blobId(ctx, info, output);
-        if (!id) return fail('git proof');
-        if (id === record.after) after = output;
-      }
-    }
     actions.push({ target, before, after, action, record });
   }
   return { ok: true, actions };
@@ -1278,7 +1343,8 @@ async function finishRecovery(ctx, info, index, actions) {
   return ctx.cut('after-recovery-finish');
 }
 
-async function recoverJournal(ctx, publication) {
+async function recoverJournal(ctx) {
+  const publication = ctx.journal;
   const { journal } = publication;
   const info = gitBase(ctx.git);
   if (!info.ok || !info.base || info.objectFormat !== journal.objectFormat) return fail('git proof');
@@ -1294,7 +1360,8 @@ async function recoverJournal(ctx, publication) {
   if (!proof.ok) return proof;
   const ready = await ctx.cut('before-recovery-cleanup');
   if (!ready.ok) return ready;
-  if (!stillHeld(ctx.lock)) return fail('lock changed');
+  const intact = stableHead(ctx, info);
+  if (!intact.ok) return intact;
   const keptTemps = countRecoveryTemps(ctx, journal, proof.actions);
   const kept = [];
   const finish = [];
@@ -1328,7 +1395,7 @@ async function underLock(ctx) {
   const journal = readJournal(ctx.meta, ctx.libs, ctx.identity.uid);
   if (!journal.ok) return skippedMigration(fail('journal', [path.relative(ctx.root, ctx.meta.journal)]), ctx);
   if (journal.journal) {
-    const recovered = await recoverJournal(ctx, journal);
+    const recovered = await recoverJournal({ ...ctx, journal });
     if (!recovered.ok) {
       ctx.notices.push(`KB_RECOVERY: failed (${recovered.reason})`);
       return failedMigration(fail('recovery', [...journal.journal.targets.keys()]), ctx);
@@ -1491,6 +1558,25 @@ async function migrate(deps) {
   return result;
 }
 
+function pendingCheck(location, meta, store, identity, probePid, notices, allowTakeover) {
+  const { root, libs } = location;
+  const seen = inspectLock(meta, libs, identity, probePid);
+  const lockPaths = [path.relative(root, meta.lock)];
+  if (seen.kind === 'busy' || (!allowTakeover && seen.kind === 'dead')) return refused(fail('lock held', lockPaths), notices);
+  if (seen.kind === 'dead') {
+    const lock = acquireLock(meta, seen, libs, identity, probePid);
+    if (!lock || !releaseLock(lock)) return refused(fail('lock held', lockPaths), notices);
+    notices.push('KB_LOCK: removed (owner ended)');
+    const kept = cleanLockTemps(meta, libs, identity, probePid);
+    if (kept) notices.push(`KB_LOCK_TEMPS: kept (${kept})`);
+  }
+  const journalPaths = [path.relative(root, meta.journal)];
+  const read = readJournal(meta, libs, identity.uid);
+  if (!inventoryIntact(store)) return refused(fail('unsafe path'), notices);
+  if (!read.ok) return refused(fail('journal', journalPaths), notices);
+  return read.journal ? fixed('migrate (recovery)', journalPaths, 0, notices) : null;
+}
+
 function check(slug, deps) {
   const notices = [];
   try {
@@ -1508,22 +1594,8 @@ function check(slug, deps) {
       if (!inventoryIntact(store)) return refused(fail('unsafe path'), notices);
       const identity = deps.identity ?? hostIdentity(run, location.root, env);
       const probePid = deps.probePid ?? process.kill;
-      const seen = inspectLock(meta, libs, identity, probePid);
-      const lockPaths = [path.relative(location.root, meta.lock)];
-      if (seen.kind === 'busy') return refused(fail('lock held', lockPaths), notices);
-      if (seen.kind === 'dead') {
-        const lock = acquireLock(meta, seen, libs, identity, probePid);
-        if (!lock) return refused(fail('lock held', lockPaths), notices);
-        if (!releaseLock(lock)) return refused(fail('lock held', lockPaths), notices);
-        notices.push('KB_LOCK: removed (owner ended)');
-        const kept = cleanLockTemps(meta, libs, identity, probePid);
-        if (kept) notices.push(`KB_LOCK_TEMPS: kept (${kept})`);
-      }
-      const journalPaths = [path.relative(location.root, meta.journal)];
-      const read = readJournal(meta, libs, identity.uid);
-      if (!inventoryIntact(store)) return refused(fail('unsafe path'), notices);
-      if (!read.ok) return refused(fail('journal', journalPaths), notices);
-      if (read.journal) return fixed('migrate (recovery)', journalPaths, 0, notices);
+      const pending = pendingCheck(location, meta, store, identity, probePid, notices, true);
+      if (pending) return pending;
       let intact = true;
       const verify = () => inventoryIntact(store) && unchanged(meta.chain);
       const checkedGit = (args, input) => {
@@ -1533,6 +1605,8 @@ function check(slug, deps) {
       };
       const admission = gate(checkedGit, store, libs);
       if (!intact || !verify()) return refused(fail('unsafe path'), notices);
+      const concurrent = pendingCheck(location, meta, store, identity, probePid, notices, false);
+      if (concurrent) return concurrent;
       if (!admission.ok) return refused(admission, notices);
       const result = eligible(store, admission.tracked, libs.format);
       if (!result.ok) return refused(result, notices);

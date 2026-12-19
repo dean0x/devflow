@@ -180,6 +180,23 @@ describe('OKF write-back check', () => {
     expect(f.check()).toEqual(fixed('refused (unsupported git transform)', KB, 2));
   });
 
+  it('checks transforms on the requested KB even before its folder exists', () => {
+    const f = fixture();
+    f.write('.gitattributes', `${KB} filter=fixture\n`);
+    expect(f.check()).toEqual(fixed('refused (unsupported git transform)', KB, 2));
+    expect(f.check('b')).toEqual(fixed('ok (new)', `${KB.replace('/a/', '/b/')}, ${INDEX}`));
+  });
+
+  it.each(['--batch-check', '--batch'])('rejects a truncated blob proof from %s', (phase) => {
+    const f = fixture();
+    f.tracked();
+    const exec = (cmd: string, args: string[], opts: ExecFileSyncOptionsWithBufferEncoding) => {
+      const bytes = execFileSync(cmd, args, opts);
+      return args.includes(phase) ? bytes.subarray(0, -1) : bytes;
+    };
+    expect(f.check('a', { deps: { exec } })).toEqual(fixed('refused (error)', 'none', 1));
+  });
+
   it('refuses a truncated Git record instead of accepting incomplete evidence', () => {
     const f = fixture();
     f.tracked();
@@ -328,6 +345,21 @@ describe('lock and recovery journal', () => {
     expect(f.check('a', { deps: proof })).toEqual(fixed('refused (lock held)', LOCK, 2));
     f.write(holder, local(43, 'local', boot.replace(/^1/, '2')), 0o600);
     expect(f.check('a', { deps: proof })).toEqual(fixed('ok (new)', `${KB}, ${INDEX}`, 0, 'KB_LOCK: removed (owner ended)\n'));
+  });
+
+  it.each(['lock', 'journal'])('does not grant a write if a %s appears during the Git proof', (kind) => {
+    const f = fixture();
+    f.tracked(COMPLETE, COMPLETE_INDEX);
+    const exec = (cmd: string, args: string[], opts: ExecFileSyncOptionsWithBufferEncoding) => {
+      const bytes = execFileSync(cmd, args, opts);
+      if (args.includes('--batch')) {
+        if (kind === 'journal') f.write(JOURNAL, journal(), 0o600);
+        else f.write(`${LOCK}/holder`, local(43), 0o600);
+      }
+      return bytes;
+    };
+    const expected = kind === 'journal' ? fixed('migrate (recovery)', JOURNAL) : fixed('refused (lock held)', LOCK, 2);
+    expect(f.check('a', { deps: { ...proof, exec } })).toEqual(expected);
   });
 
   it('detects a valid journal before the dirty gate, but never before a live lock', () => {

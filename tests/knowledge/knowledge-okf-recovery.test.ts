@@ -147,6 +147,41 @@ it('undoes a killed rename and converts in one commit', async () => {
   expect(existsSync(f.path(JOURNAL))).toBe(false);
 });
 
+it('checks, recovers and converts a bundle larger than the Git child output limit', async () => {
+  const f = fixture();
+  // Distinct blobs matter: the Git batch deduplicates by object ID.
+  const large = ['b', 'c', 'd', 'e', 'f'].map(slug => KB.replace('/a/', `/${slug}/`));
+  const body = 'x'.repeat(220 * 1024);
+  for (const name of large) f.write(name, LEGACY + name + body);
+  f.git('add', '--', ...large);
+  f.git('commit', '-qm', 'large bundle');
+  const start = f.head();
+  expect((await f.check()).line).toContain('migrate (7 files)');
+  await killAt(f, 'after-write:2');
+  const result = await f.migrate();
+  expect(result.notices).toContain('KB_RECOVERY: done (2 undone, 0 finished) — kept: none');
+  expect(result.code).toBe(0);
+  expect(f.git('rev-list', '--count', `${start}..HEAD`).trim()).toBe('1');
+  expect((await f.check()).line).toContain('ok (existing)');
+  for (const name of large) expect(f.read(name)).toBe(OKF + name + body);
+}, 20_000);
+
+it('keeps edits that match a journal record but not the actual conversion', async () => {
+  const f = fixture();
+  const before = f.git('rev-parse', `HEAD:${KB}`).trim();
+  const user = `${LEGACY}Local edit.\n`;
+  f.write(KB, user);
+  const after = f.git('hash-object', '--no-filters', KB).trim();
+  const bytes = journal(f, before, after);
+  f.write(JOURNAL, bytes, 0o600);
+  const result = await f.migrate();
+  expect(result.notices).toContain('KB_RECOVERY: failed (git proof)');
+  expect(result.line).toContain('KB_MIGRATION: failed (recovery)');
+  expect(f.layers(KB)).toEqual([user, LEGACY, LEGACY]);
+  expect(f.head()).toBe(f.base);
+  expect(f.read(JOURNAL)).toBe(bytes);
+});
+
 it('removes a journal after a kill following commit verification without a second commit', async () => {
   const f = fixture();
   await killAt(f, 'before-journal-removal');
@@ -265,6 +300,19 @@ it.each(['before-lock-publish', 'after-lock-claim', 'after-lock-holder-removal']
   expect((await f.migrate()).code).toBe(0);
   expect(f.git('rev-list', '--count', `${f.base}..HEAD`).trim()).toBe('1');
   expect(readdirSync(f.path('.git')).filter((name) => name.startsWith('devflow-knowledge.'))).toEqual([]);
+});
+
+it('keeps the dead lock if a foreign entry appears after the exclusive claim', async () => {
+  const f = fixture();
+  await killAt(f, 'after-lock');
+  const holder = f.read(`${LOCK}/holder`);
+  const result = await f.migrate({ cut: (point) => {
+    if (point === 'after-lock-claim') f.write(`${LOCK}/extra`, 'keep');
+  } });
+  expect(result.line).toContain('skipped (lock held)');
+  expect(f.read(`${LOCK}/holder`)).toBe(holder);
+  expect(f.read(`${LOCK}/extra`)).toBe('keep');
+  expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
 });
 
 it.each(['live', 'dead'] as const)('allows one writer under a %s lock', async (state) => {

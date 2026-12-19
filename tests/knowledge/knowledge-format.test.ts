@@ -178,6 +178,8 @@ describe('index conversion', () => {
     expect(format.appendIndexEntry(base, { ...entry, description: 'x'.repeat(300) })).toMatchObject({ state: 'rejected' });
     expect(format.appendIndexEntry(base, { ...entry, slug: '..' })).toMatchObject({ state: 'rejected' });
     expect(format.appendIndexEntry(base, { ...entry, areas: 'x\ny' })).toMatchObject({ state: 'rejected' });
+    expect(format.appendIndexEntry(base, { ...entry, areas: 'src](b/KNOWLEDGE.md) - other' }))
+      .toMatchObject({ state: 'rejected', reason: 'value' });
   });
 
   it('splits an entry with more than one dash only at the matched KB description', () => {

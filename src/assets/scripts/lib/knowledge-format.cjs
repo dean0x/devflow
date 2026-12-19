@@ -311,7 +311,7 @@ function appendIndexEntry(input, entry) {
   if (entry.areas.length + entry.description.length > BOUNDS.entryChars * 2) return rejected('too-large', view);
   const line = renderEntry(entry);
   if ([...line].length > BOUNDS.entryChars) return rejected('too-large', view);
-  if (/[\r\n]/.test(line) || !okfEntry(OKF_ENTRY.exec(line))) return rejected('value', view);
+  if (/[\[\]]/.test(entry.areas) || /[\r\n]/.test(line) || !okfEntry(OKF_ENTRY.exec(line))) return rejected('value', view);
   const heading = index.heading === -1 ? HEADING + '\n\n' : '';
   const output = parseIndex(text + (text.endsWith('\n') ? '' : '\n') + heading + line + '\n');
   return output.state === 'complete' ? output : rejected(output.reason ?? 'projection', view);
