@@ -252,6 +252,7 @@ async function seedPackage(): Promise<void> {
   await write(path.join(pkg, 'dist', 'commands', 'release.md'), 'release ON\n');
   await write(path.join(complianceOffDir('commands', pkg), 'release.md'), 'release COMPLIANCE-OFF\n');
   await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'code ON\n');
+  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: opus\n---\n\nCurate of the package\n');
   await write(path.join(curationOffDir('agents', pkg), 'code.md'), 'code CURATION-OFF\n');
   await write(path.join(skillsDir(pkg), 'apply-decisions', 'SKILL.md'), 'apply-decisions of the temp package\n');
   await write(path.join(skillsDir(pkg), 'test-driven-development', 'SKILL.md'), 'test-driven-development of the temp package\n');
