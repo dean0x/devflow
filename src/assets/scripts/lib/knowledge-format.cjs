@@ -219,8 +219,7 @@ function legacyEntry(line, descriptions) {
   return Object.freeze({ slug, areas, description: rest.slice(split + SEPARATOR.length) });
 }
 
-function okfEntry(line) {
-  const match = OKF_ENTRY.exec(line);
+function okfEntry(match) {
   if (!match) return undefined;
   const target = TARGET_PATTERN.exec(match[2]);
   if (!target || !SLUG_PATTERN.test(target[1])) return undefined;
@@ -244,6 +243,7 @@ function inspectIndex(input, descriptions) {
   let heading = -1;
   let badHeadings = 0;
   let ambiguous = 0;
+  let invalidTargets = 0;
   for (let i = (root?.close ?? -1) + 1; i < lines.length; i++) {
     const line = lines[i];
     if (line === HEADING) {
@@ -251,16 +251,19 @@ function inspectIndex(input, descriptions) {
       heading = i;
     }
     const old = line.startsWith('- **');
-    const entry = old ? legacyEntry(line, descriptions) : okfEntry(line);
+    const link = old ? null : OKF_ENTRY.exec(line);
+    const entry = old ? legacyEntry(line, descriptions) : okfEntry(link);
     if (!entry) {
       if (old) ambiguous++;
+      else if (link) invalidTargets++;
       continue;
     }
     if (firstEntry === -1) firstEntry = i;
     entries.push(entry);
     if (old) legacy.set(i, entry);
   }
-  const view = Object.freeze({ entries: Object.freeze(entries) });
+  // Foreign links stay byte-identical on writes. The list reader counts their refused targets.
+  const view = Object.freeze({ entries: Object.freeze(entries), invalidTargets });
   if (ambiguous) return { result: rejected('ambiguous-entry', view, ambiguous) };
   if (badHeadings) return { result: rejected('heading', view, badHeadings) };
   const addVersion = !root?.fields.has('okf_version');
@@ -308,7 +311,7 @@ function appendIndexEntry(input, entry) {
   if (entry.areas.length + entry.description.length > BOUNDS.entryChars * 2) return rejected('too-large', view);
   const line = renderEntry(entry);
   if ([...line].length > BOUNDS.entryChars) return rejected('too-large', view);
-  if (/[\r\n]/.test(line) || !okfEntry(line)) return rejected('value', view);
+  if (/[\r\n]/.test(line) || !okfEntry(OKF_ENTRY.exec(line))) return rejected('value', view);
   const heading = index.heading === -1 ? HEADING + '\n\n' : '';
   const output = parseIndex(text + (text.endsWith('\n') ? '' : '\n') + heading + line + '\n');
   return output.state === 'complete' ? output : rejected(output.reason ?? 'projection', view);
@@ -357,7 +360,7 @@ function checkIndexProjection(before, after, descriptions = EMPTY_DESCRIPTIONS) 
     const entry = index.legacy.get(i);
     const line = lines[j++];
     if (entry) {
-      const actual = line?.startsWith('* ') ? okfEntry(line) : undefined;
+      const actual = line?.startsWith('* ') ? okfEntry(OKF_ENTRY.exec(line)) : undefined;
       if (!actual || actual.slug !== entry.slug || actual.areas !== entry.areas ||
           actual.description !== entry.description) return BAD_PROJECTION;
     } else if (line !== index.lines[i]) return BAD_PROJECTION;
@@ -377,6 +380,7 @@ function listView(index, kbs, initialSkips = {}) {
     else present.set(slug, kb.view);
   }
   if (index.state === 'rejected' && (!index.readable || index.count)) count(index.reason, index.count);
+  if (index.view?.invalidTargets) count('index target', index.view.invalidTargets);
   const entries = [];
   const cached = new Set();
   const add = (slug, kb, cache) => {

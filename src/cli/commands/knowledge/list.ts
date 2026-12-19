@@ -1,129 +1,84 @@
-/**
- * devflow knowledge list — list feature knowledge bases.
- *
- * Reads .devflow/features/index.md directly (write-through cache), or falls back
- * to globbing KNOWLEDGE.md frontmatter when index.md is absent or empty. Freshness
- * comes from verify-against-code at read time in the consuming workflow.
- */
-import { promises as fs } from 'fs';
-import * as path from 'path';
+/** devflow knowledge list — read the bounded feature knowledge inventory. */
+import { basename } from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getGitRoot } from '../../../core/git.js';
-import { getFeaturesDir } from '../../../core/project-paths.js';
+import { loadKnowledgeOkf, type KnowledgeFile } from '../../../core/knowledge-okf.js';
 
-/**
- * A lightweight entry parsed from either index.md lines or KNOWLEDGE.md frontmatter.
- */
-interface KbEntry {
-  slug: string;
-  areas: string;
-  description: string;
+const INDEX = '.devflow/features/index.md';
+
+function warnSkipped(skipped: Readonly<Record<string, number>>): void {
+  const reasons = Object.keys(skipped).sort();
+  const count = reasons.reduce((total, reason) => total + skipped[reason], 0);
+  const detail = reasons.map((reason) => `${skipped[reason]} ${reason}`).join(', ');
+  const incomplete = reasons.some((reason) => reason === 'limit' || reason === 'bounds') ? '; listing is incomplete' : '';
+  p.log.warn(`Skipped ${count} ${count === 1 ? 'item' : 'items'} (${detail})${incomplete}.`);
 }
 
-/**
- * Parse entries from index.md lines.
- * Line format: `- **{slug}** — {areas} — {Use-when description}`
- */
-function parseIndexMd(content: string): KbEntry[] {
-  const entries: KbEntry[] = [];
-  for (const line of content.split('\n')) {
-    const m = line.match(/^-\s+\*\*([^*]+)\*\*\s+—\s+([^—]+)\s+—\s+(.+)$/);
-    if (m) {
-      entries.push({ slug: m[1].trim(), areas: m[2].trim(), description: m[3].trim() });
-    }
-  }
-  return entries;
+function countRefusal(file: KnowledgeFile, skipped: Record<string, number>): void {
+  if (file.kind === 'unsafe') skipped['unsafe path'] = (skipped['unsafe path'] ?? 0) + 1;
+  if (file.kind === 'limit') skipped.limit = (skipped.limit ?? 0) + 1;
 }
 
-/**
- * Parse the slug and description from a KNOWLEDGE.md file's YAML frontmatter.
- * Returns null when frontmatter is absent or unparseable.
- */
-function parseFrontmatter(content: string): { slug: string; name: string; description: string; directories: string[] } | null {
-  const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!fmMatch) return null;
-  const fm = fmMatch[1];
-  const get = (key: string): string => {
-    const m = fm.match(new RegExp(`^${key}:\\s*(.+)$`, 'm'));
-    return m ? m[1].trim().replace(/^"(.*)"$/, '$1') : '';
-  };
-  const getArr = (key: string): string[] => {
-    const m = fm.match(new RegExp(`^${key}:\\s*\\[([^\\]]+)\\]`, 'm'));
-    if (!m) return [];
-    return m[1].split(',').map(s => s.trim().replace(/^['"]|['"]$/g, ''));
-  };
-  const slug = get('feature');
-  const name = get('name');
-  const description = get('description');
-  const directories = getArr('directories');
-  if (!slug) return null;
-  return { slug, name, description, directories };
-}
-
-/**
- * Resolve the git root for the current directory, falling back to cwd.
- */
-async function getWorktreePath(): Promise<string> {
-  return (await getGitRoot()) ?? process.cwd();
+/** File text is data. Do not pass terminal control characters to the display. */
+function display(text: string): string {
+  return text.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, ' ');
 }
 
 export async function handleList(): Promise<void> {
+  const loaded = loadKnowledgeOkf();
+  if (!loaded.ok) {
+    p.log.error(`Cannot load the feature knowledge reader (${basename(loaded.error.path)}: ${loaded.error.kind}).`);
+    return;
+  }
+
+  const reader = loaded.value;
+  const location = reader.locateInventoryRoot();
+  if (!location.ok) {
+    p.log.error(`Cannot read the feature knowledge root (${location.reason}).`);
+    return;
+  }
+
+  const root = location.root;
+  const inventory = reader.inventory(root);
+  if (!inventory.ok) {
+    if (inventory.reason === 'limit' || inventory.reason === 'unsafe path') warnSkipped({ [inventory.reason]: 1 });
+    else p.log.error(`Cannot read the feature knowledge inventory (${inventory.reason}).`);
+    return;
+  }
+
   p.intro(color.cyan('Feature Knowledge Bases'));
-
-  const worktreePath = await getWorktreePath();
-  const featuresDir = getFeaturesDir(worktreePath);
-  const indexMdPath = path.join(featuresDir, 'index.md');
-
-  let entries: KbEntry[] = [];
-
-  // Try index.md cache first
-  try {
-    const indexContent = await fs.readFile(indexMdPath, 'utf-8');
-    entries = parseIndexMd(indexContent);
-  } catch {
-    /* index.md absent — fall through to frontmatter glob */
+  const skipped = { ...inventory.skipped };
+  const kbs = [];
+  const descriptions = new Map<string, string>();
+  let index: Buffer | null = null;
+  for (const [name, file] of inventory.files) {
+    if (file.kind !== 'file') countRefusal(file, skipped);
+    else if (name === INDEX) index = file.bytes;
+    else {
+      const slug = name.split('/')[2];
+      const kb = reader.parseKb(file.bytes);
+      if (kb.readable && kb.view.description !== undefined) descriptions.set(slug, kb.view.description);
+      kbs.push({ slug, kb });
+    }
   }
+  const view = reader.listView(reader.parseIndex(index, descriptions), kbs, skipped);
+  const hasSkips = Object.keys(view.skipped).length !== 0;
+  if (hasSkips) warnSkipped(view.skipped);
 
-  // Fallback: glob features/*/KNOWLEDGE.md and parse frontmatter
-  if (entries.length === 0) {
-    try {
-      const slugDirs = await fs.readdir(featuresDir, { withFileTypes: true });
-      for (const dirent of slugDirs) {
-        if (!dirent.isDirectory() || dirent.name.startsWith('.')) continue;
-        const kbPath = path.join(featuresDir, dirent.name, 'KNOWLEDGE.md');
-        try {
-          const kbContent = await fs.readFile(kbPath, 'utf-8');
-          const fm = parseFrontmatter(kbContent);
-          if (fm) {
-            entries.push({
-              slug: fm.slug,
-              areas: fm.directories.join(', ') || dirent.name,
-              description: fm.description || fm.name,
-            });
-          }
-        } catch { /* KNOWLEDGE.md absent or unreadable — skip */ }
-      }
-    } catch { /* featuresDir absent — no KBs */ }
-  }
-
-  if (entries.length === 0) {
+  if (view.entries.length === 0 && !hasSkips) {
     p.log.info(
       'No feature knowledge bases found. Knowledge bases are created automatically ' +
       'when workflows (implement, resolve, self-review, explore, debug) detect documented area changes.',
     );
-    p.outro('');
-    return;
-  }
-
-  p.log.info(`Found ${entries.length} feature knowledge base${entries.length === 1 ? '' : 's'} in ${color.dim(worktreePath)}`);
-  console.log('');
-
-  for (const entry of entries) {
-    console.log(`  ${color.bold(entry.slug)}`);
-    console.log(`    areas:      ${color.dim(entry.areas)}`);
-    console.log(`    use when:   ${color.dim(entry.description)}`);
+  } else if (view.entries.length > 0) {
+    p.log.info(`Found ${view.entries.length} feature knowledge base${view.entries.length === 1 ? '' : 's'} in ${color.dim(display(root))}`);
     console.log('');
+    for (const entry of view.entries) {
+      console.log(`  ${color.bold(entry.slug)}`);
+      console.log(`    areas:      ${color.dim(display(entry.areas))}`);
+      console.log(`    use when:   ${color.dim(display(entry.description))}`);
+      console.log('');
+    }
   }
 
   p.outro('');

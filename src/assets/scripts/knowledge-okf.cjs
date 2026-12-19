@@ -1392,12 +1392,21 @@ function inside(root, file) {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+function bootstrapGitEnv(env) {
+  // Find the physical root without any checkout-relative libraries or Git overrides.
+  return gitEnv(Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_'))));
+}
+
+function locateInventoryRoot() {
+  try { return locate(runner({}), fs.realpathSync(process.cwd()), bootstrapGitEnv(process.env)); }
+  catch { return fail('error'); }
+}
+
 function openInvocation(deps, migration = false) {
   const cwd = fs.realpathSync(deps.cwd ?? process.cwd());
   const run = runner(deps, migration);
   const baseEnv = deps.env ?? process.env;
-  // Bootstrap without relative libraries until the installed copy is outside the checkout.
-  const bootstrap = gitEnv(Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !name.startsWith('GIT_'))));
+  const bootstrap = bootstrapGitEnv(baseEnv);
   const location = locate(run, cwd, bootstrap);
   if (!location.ok) {
     if (migration && location.reason === 'error' &&
@@ -1560,4 +1569,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = Object.freeze({ main, inventory });
+module.exports = Object.freeze({ main, inventory, locateInventoryRoot });
