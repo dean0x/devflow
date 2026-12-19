@@ -4,8 +4,8 @@
  * An agent's final message is read by the orchestrator that spawned it, and every
  * token of it stays in that orchestrator's context for the rest of the run. Each
  * roster agent's Output section therefore ends with a `Report cap:` line: the final
- * message is at most about 1,500 tokens, longer material goes to a file whose path
- * the message gives, and the line names the agent's EXEMPT fields.
+ * message is at most about 1,500 tokens, and the line names its exempt fields.
+ * Longer material goes to a named file unless the agent cannot write report files.
  *
  * An exempt field is one a command or test parses, or an orchestrator passes to
  * another agent. Moving it to a file would break its reader, so it stays inline in
@@ -125,8 +125,6 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
 /** What every cap line states, whatever the agent. */
 const COMMON_CLAUSES: readonly string[] = [
   'about 1,500 tokens',
-  '`mktemp',
-  'gives its path',
   'Exempt',
 ]
 
@@ -158,9 +156,11 @@ function collectCapDefects(name: string, content: string): string[] {
   const last = lines[lines.length - 1] ?? ''
   if (!last.startsWith('Report cap:')) return [`${name}: the "${heading}" section does not end with a "Report cap:" line`]
   const defects: string[] = []
-  for (const clause of COMMON_CLAUSES) {
+  const fileClauses = name === 'knowledge' ? ['No report file.'] : ['`mktemp', 'gives its path']
+  for (const clause of [...COMMON_CLAUSES, ...fileClauses]) {
     if (!last.includes(clause)) defects.push(`${name}: the cap line lacks "${clause}"`)
   }
+  if (name === 'knowledge' && last.includes('`mktemp')) defects.push('knowledge: the cap line permits a report file')
   for (const marker of EXEMPT_MARKERS[name] ?? []) {
     if (!last.includes(marker)) defects.push(`${name}: the cap line does not name its exempt field "${marker}"`)
   }
@@ -268,6 +268,13 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
     const noBlockers = real.replace(', `### Failed Scenarios` and `### Blockers`.', ' and `### Failed Scenarios`.')
     expect(noBlockers, 'the Blockers seed must land').not.toBe(real)
     expect(collectCapDefects('test', noBlockers)).toEqual(['test: the cap line does not name its exempt field "### Blockers"'])
+  })
+
+  it('known-bad probe: the Knowledge report cannot write a separate file', () => {
+    const real = resolveAgentSource('knowledge').content
+    const changed = real.replace('No report file.', 'Put longer material in a `mktemp -d` folder.')
+    expect(changed, 'the seed must land').not.toBe(real)
+    expect(collectCapDefects('knowledge', changed)).toContain('knowledge: the cap line permits a report file')
   })
 
   it('known-bad probe: a validate cap line that drops the Passed alone line is reported', () => {

@@ -29,8 +29,8 @@ Follow these four phases in order.
 
 Map where the code of this area lives and how it is structured: directories, languages and frameworks, entry points, configuration and existing documentation.
 
-With your first scan calls, Glob the target `KNOWLEDGE.md` and run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d"` in Bash.
-**New KB only** (the Glob finds no file): Read `<that directory>/skills/devflow:feature-knowledge/references/new-kb.md` once, with your next reads. It holds the category table, the category templates and a worked example. If the Read fails, choose the category from the frontmatter list and main sections that fit it.
+For `ok (new)`, run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d"` in Bash.
+**New KB only** (`ok (new)`): Read `<that directory>/skills/devflow:feature-knowledge/references/new-kb.md` once. If the Read fails, choose a category from the list below and add sections that fit it.
 
 ### Phase 2: Extract
 
@@ -52,10 +52,11 @@ Write the knowledge file. Follow the output format exactly.
 
 ```markdown
 ---
-feature: {slug}
-name: {human-readable name}
+type: Feature Knowledge
+title: "{human-readable name}"
 description: "Use when [specific scenarios]. Keywords: [relevant terms]."
-category: [architecture | conventions | component-patterns | domain-knowledge | lessons-learned]
+tags: [{category}]
+feature: "{slug}"
 directories: [{dir prefixes}]
 created: {ISO date}
 updated: {ISO date}
@@ -85,6 +86,8 @@ updated: {ISO date}
 [Links to other feature knowledge entries and key source files — never an ADR/PF ID]
 ```
 
+Choose one category: `architecture`, `conventions`, `component-patterns`, `domain-knowledge` or `lessons-learned`. Use YAML string values for the title, slug and directory prefixes.
+
 ### Rules Section
 
 `## Rules` comes first, after the title: the anti-patterns, gotchas and invariants of the feature area as one-line bullets, in about 3–5K characters. A bullet fits one line and never starts with `## `.
@@ -96,7 +99,7 @@ updated: {ISO date}
 
 ### Size Budget
 
-Per KB: target 30,000 characters, ceiling 40,000. An index line is at most 300 characters and a description at most 220, so slug, areas and description fit one line. **Curate, never truncate**: reword or consolidate, and nothing is cut or dropped to meet the budget. Split into focused sub-knowledge bases (each with its own index entry) only when curation cannot bring a KB under the ceiling.
+Per KB: target 30,000 characters, ceiling 40,000. A new or changed index line is at most 300 characters. A byte-identical line is exempt. A description is at most 220 characters. **Curate, never truncate**: reword or consolidate. Split into focused sub-knowledge bases (one entry each) only when curation cannot bring a KB under the ceiling.
 
 ### Refreshing an Existing KB
 
@@ -104,11 +107,11 @@ When `EXISTING_KB` is provided, change only the sections the new work touches, a
 
 ### Description Field
 
-The `description` field is how this entry gets discovered. It starts with "Use when", names the specific scenarios where the knowledge applies, includes the keywords a developer would search for, and stays within 220 characters. Example: `"Use when adding a new vendor integration, implementing API clients, or connecting to external services. Keywords: integration, vendor, API client, webhook."`
+Start `description` with "Use when". Name the specific scenarios and the keywords a developer can search for.
 
 ### Cross-References
 
-The **Related** section links the other feature knowledge entries that cover related topics and the key source files the knowledge references. When a new entry relates to an existing one, note the connection in both.
+In **Related**, link to related KBs and key source files.
 
 A decision or pitfall from DECISIONS_CONTEXT that shapes this area is stated in words in the section it governs, never by its ADR/PF ID: KNOWLEDGE.md is git-tracked and shared with every clone, and ledger IDs resolve only on the machine that recorded them.
 
@@ -125,11 +128,8 @@ Include a code example only when it adds significant unique value beyond a sente
 Run through this before writing. If any check fails, go back and fix it.
 
 **Content:**
-- [ ] Knowledge provides codebase-specific insights, not generic advice ("use dependency injection" without how THIS project does it)
-- [ ] All content reflects current code; no speculation ("we might add caching later")
-- [ ] Business context and domain constraints captured where relevant
-- [ ] Every claim is verifiable in actual code
-- [ ] One focused topic, not an everything-bagel file; no test patterns unless requested
+- [ ] Record relevant business context and domain constraints.
+- [ ] Cover one topic. Add test patterns only on request.
 
 **Examples:**
 - [ ] Every code example has description before, inline comments, and takeaways after
@@ -138,9 +138,7 @@ Run through this before writing. If any check fails, go back and fix it.
 
 **Structure:**
 - [ ] Category is correct; a new KB follows its category template, and a refresh keeps the existing sections
-- [ ] Description field starts with "Use when" and includes keywords
-- [ ] `## Rules` comes first: one-line bullets with `KB-AP-n` / `KB-INV-n` IDs, about 3–5K characters, no volatile numbers
-- [ ] File within the 40,000-character ceiling (curate, never truncate); description at most 220 characters
+- [ ] `## Rules` comes first: one-line bullets with `KB-AP-n` / `KB-INV-n` IDs, about 3–5K characters, no volatile numbers.
 
 **Connections:**
 - [ ] Cross-references to related feature knowledge entries in Related section; decisions and pitfalls stated in words, with no ADR/PF ID anywhere in the file
@@ -150,18 +148,15 @@ Run through this before writing. If any check fails, go back and fix it.
 
 ## Index Registration
 
-After writing KNOWLEDGE.md, register it in `{worktree}/.devflow/features/index.md` with this line:
+Register `KNOWLEDGE.md` in `{worktree}/.devflow/features/index.md`:
 
 ```
-- **{slug}** — {areas} — {Use-when description}
+* [{areas}]({slug}/KNOWLEDGE.md) - {description}
 ```
 
-The whole line is at most 300 characters; reword a longer one, never cut it. Where:
-- `{slug}` matches the `feature:` frontmatter field
-- `{areas}` is a comma-separated summary of the `directories:` frontmatter field
-- `{Use-when description}` is the `description:` frontmatter field value (the full "Use when..." sentence, at most 220 characters)
+Use the checked slug, a comma-separated summary of `directories` without brackets, and the `description` value. Match the exact link target or legacy `- **{slug}** — ` prefix only at the start of an entry. Replace the first match. Delete later matches. If none match, append. Apply the Size Budget only to a new or changed line.
 
-If `index.md` does not exist, create it with just this line. The KNOWLEDGE.md frontmatter is always authoritative; the index line is a cache.
+To create the index, write `---`, `okf_version: "0.3"`, `---`, a blank line, `# Feature Knowledge`, a blank line, then the entry. For a root-only index with no heading, put the heading and a blank line before the first entry. Keep the existing root block byte-identical. The KB frontmatter is the authority. The index is a cache.
 
 ---
 

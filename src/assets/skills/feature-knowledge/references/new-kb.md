@@ -1,6 +1,6 @@
 # New Knowledge Base
 
-Read this file only when you create a knowledge base. A refresh keeps the category and the sections of the existing file.
+Read this file only when you create a knowledge base. Keep the tags and sections of an existing file on refresh.
 
 ## Category
 
@@ -53,10 +53,11 @@ This is what a complete, well-structured feature knowledge entry looks like. Use
 
 ````markdown
 ---
-feature: integrations
-name: Third-Party Integrations
+type: Feature Knowledge
+title: Third-Party Integrations
 description: "Use when adding a new vendor integration, implementing API clients, or connecting to external services. Keywords: integration, vendor, API client, webhook, spawn, config."
-category: component-patterns
+tags: [component-patterns]
+feature: integrations
 directories: [src/lib/]
 created: 2026-04-30
 updated: 2026-04-30

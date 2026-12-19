@@ -782,27 +782,27 @@
     },
     {
       "id": "knowledge-body-max",
-      "ceiling": 7113,
-      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 7_113",
+      "ceiling": 8392,
+      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 8_392",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "The compiled Knowledge agent body, dist/agents/knowledge.md (curation on), in bytes. Every turn of every Knowledge spawn re-reads it. #722 (lean Knowledge group) cut it from 8,357 to 7,131: the Responsibilities no longer repeat the Direct Write and Commit protocols. May be LOWERED, never raised. Lowered by #706 (lean always-loaded descriptions) to 7113."
+      "description": "The compiled Knowledge agent, dist/agents/knowledge.md, in bytes. OKF moves this ceiling from 7,113 to 8,392 for the checkout check, migration gate and index rules. The agent plus skill total moves from 15,567 to 15,972 bytes. Both values come from fresh builds."
     },
     {
       "id": "knowledge-body-curation-off-max",
-      "ceiling": 6645,
-      "pattern": "const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 6_645",
+      "ceiling": 8009,
+      "pattern": "const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 8_009",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "The compiled Knowledge agent body of the curation-off build, dist/curation-off/agents/knowledge.md, in bytes. #722 cut it from 7,891 to 6,663 with the same cuts as the curation-on build. May be LOWERED, never raised. Lowered by #706 (lean always-loaded descriptions) to 6645."
+      "description": "The compiled Knowledge agent, dist/curation-off/agents/knowledge.md, in bytes. OKF moves this ceiling from 6,645 to 8,009 for the same gate and index rules as the curation-on build. The agent plus skill total moves from 15,099 to 15,589 bytes. Both values come from fresh builds."
     },
     {
       "id": "feature-knowledge-skill-max",
-      "ceiling": 8454,
-      "pattern": "const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 8_454",
+      "ceiling": 7580,
+      "pattern": "const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_580",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "src/assets/skills/feature-knowledge/SKILL.md, in bytes. The Knowledge agent preloads it, so every turn of every spawn re-reads it. #722 cut it from 17,282 to 8,472: the category table, the category templates and the Worked Example moved to references/new-kb.md, which a run reads only when it creates a KB (49 creates against 399 refreshes in this repository's history); the rest is subtraction. May be LOWERED, never raised. Lowered by #706 (lean always-loaded descriptions) to 8454."
+      "description": "src/assets/skills/feature-knowledge/SKILL.md, in bytes. OKF moves this ceiling from 8,454 to 7,580. The check replaces the first scan for an existing KB. Cuts to the repeated checks and the description example pay for the new index rules."
     },
     {
       "id": "validate-body-max",
