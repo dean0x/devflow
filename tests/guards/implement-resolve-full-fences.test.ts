@@ -66,7 +66,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, 'bed1e6fbe97f0d1ecd213afb7ee577f985531e7651f7aafadb7adfeba4761d37'],
+    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '53e748a4fbe560e044086e4b9ca8e501ec5fbebb6187d840bfad7717f8a128a9'],
   ],
   'dist/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
@@ -80,7 +80,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'bf062d657f74f51c5918cb661b5b79290d68f2ed883930d092b091e7a61bbe2a'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, 'bed1e6fbe97f0d1ecd213afb7ee577f985531e7651f7aafadb7adfeba4761d37'],
+    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '53e748a4fbe560e044086e4b9ca8e501ec5fbebb6187d840bfad7717f8a128a9'],
   ],
   'dist/curation-off/commands/implement.md': [
     ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
@@ -103,7 +103,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '0796535f4b4dc827c7e9dbe0d75279114cac86e56d6000450e44ae5c881a4101'],
+    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '884b91b734e9c3fd983c8d07748f96c8ec1babc64dd18efa0609b484edced479'],
   ],
   'dist/curation-off/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
@@ -117,7 +117,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'bf062d657f74f51c5918cb661b5b79290d68f2ed883930d092b091e7a61bbe2a'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '0796535f4b4dc827c7e9dbe0d75279114cac86e56d6000450e44ae5c881a4101'],
+    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '884b91b734e9c3fd983c8d07748f96c8ec1babc64dd18efa0609b484edced479'],
   ],
 }
 

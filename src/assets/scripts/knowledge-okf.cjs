@@ -204,7 +204,6 @@ function inventoryProblems(store) {
   return { ok: true };
 }
 
-const GIT_PREFIX = ['-c', 'core.fsmonitor=false', '--literal-pathspecs'];
 const COMMIT_MESSAGE = 'docs(knowledge): store feature knowledge in the Open Knowledge Format';
 
 function childBytes(bytes) {
@@ -235,12 +234,13 @@ function runner(deps, migration = false) {
   };
 }
 
-function gitCall(run, cwd, env, args, input) {
-  return run('git', [...GIT_PREFIX, ...args], cwd, env, input);
+function git(run, cwd, env, args, input) {
+  const argv = ['--literal-pathspecs', ...args];
+  return run('git', ['-c', 'core.fsmonitor=false', ...argv], cwd, env, input);
 }
 
 function scopedCommit(ctx, names) {
-  const args = [...GIT_PREFIX, 'commit', '--only', '-m', COMMIT_MESSAGE, '--', ...names];
+  const args = ['-c', 'core.fsmonitor=false', '--literal-pathspecs', 'commit', '--only', '-m', COMMIT_MESSAGE, '--', ...names];
   const options = childOptions(ctx.root, ctx.env, 300_000);
   if (ctx.deps.exec) {
     try { return Promise.resolve(childBytes(ctx.deps.exec('git', args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] }))); }
@@ -262,7 +262,7 @@ function gitLine(result) {
 }
 
 function locate(run, cwd, env) {
-  const result = gitCall(run, cwd, env, ['rev-parse', '--show-toplevel']);
+  const result = git(run, cwd, env, ['rev-parse', '--show-toplevel']);
   if (result?.status === 128 && result.stderr === 'fatal: not a git repository (or any of the parent directories): .git\n' &&
       lstat(path.join(cwd, '.git')) === null) return { ok: true, root: cwd, repo: false };
   const root = gitLine(result);
@@ -1477,7 +1477,7 @@ function openInvocation(deps, migration = false) {
   const location = locate(run, cwd, bootstrap);
   if (!location.ok) {
     if (migration && location.reason === 'error' &&
-        gitLine(gitCall(run, cwd, bootstrap, ['rev-parse', '--is-bare-repository'])) === 'true') return fail('no work tree');
+        gitLine(git(run, cwd, bootstrap, ['rev-parse', '--is-bare-repository'])) === 'true') return fail('no work tree');
     return location;
   }
   if (deps.helper && inside(location.root, fs.realpathSync(deps.helper))) return fail('untrusted helper');
@@ -1485,8 +1485,7 @@ function openInvocation(deps, migration = false) {
   const installed = libraries();
   const libs = deps.read ? { ...installed, read: deps.read } : installed;
   const env = gitEnv(libs.scrub(baseEnv));
-  const git = (args, input) => gitCall(run, location.root, env, args, input);
-  return { ...location, libs, env, git, run };
+  return { ...location, libs, env, git: git.bind(null, run, location.root, env), run };
 }
 
 function busyMigration(ctx, lockPaths) {
