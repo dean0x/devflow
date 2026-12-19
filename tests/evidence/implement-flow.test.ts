@@ -1160,6 +1160,7 @@ const EVIDENCE_PUSH = 'git push origin HEAD; echo "exit=$?"'
 const EVIDENCE_PUSH_ANCHOR = `${EVIDENCE_PUSH}\n\`\`\`\n\n\`exit=0\` continues to the script`
 
 const KNOWLEDGE_REFERENCE = 'At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.'
+const PERMITTED_PUSH = 'Unless write-back bars it, push once before the script — never force, and no retry:'
 const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
 const PHASE12_REPORT = '### Phase 12: Report'
 const QA_STOP = 'If `qa_retry_count > 2`: Report QA failures to user for decision. The run stops at the report (Phase 12)'
@@ -1172,6 +1173,7 @@ const PHASE11_ORDER: readonly OrderRule[] = [
   { label: 'the reference read sits in Phase 11', before: PHASE11, after: KNOWLEDGE_REFERENCE },
   { label: 'the reference read precedes write-back', before: KNOWLEDGE_REFERENCE, after: KNOWLEDGE_LEAD },
   { label: 'write-back precedes the evidence push', before: KNOWLEDGE_LEAD, after: EVIDENCE_PUSH_ANCHOR },
+  { label: 'the write-back gate precedes the push', before: PERMITTED_PUSH, after: EVIDENCE_PUSH_ANCHOR },
   { label: 'the push precedes the evidence call', before: EVIDENCE_PUSH_ANCHOR, after: EVIDENCE_RUN },
   { label: 'the evidence call sits in Phase 11', before: PHASE11, after: EVIDENCE_RUN },
   { label: 'the report follows the evidence call', before: EVIDENCE_RUN, after: '### Phase 12: Report' },
@@ -1261,7 +1263,9 @@ describe('#891: Phase 11 writes knowledge before the push; early stops reach onl
   it('reports a late write-back, a misplaced reference, a report push and each late writer shape', () => {
     const md = implementMd()
     const violations = (text: string) => collectOrderViolations('implement.md', text, PHASE11_ORDER)
-    const writeBack = md.slice(md.indexOf(KNOWLEDGE_LEAD), md.indexOf('**Push first**: push the branch'))
+    const writeBack = md.slice(md.indexOf(KNOWLEDGE_LEAD), md.indexOf(PERMITTED_PUSH))
+    const lateGate = seedOnce(seedOnce(md, PERMITTED_PUSH, ''), EVIDENCE_PUSH_ANCHOR, `${EVIDENCE_PUSH_ANCHOR}\n${PERMITTED_PUSH}`)
+    expect(violations(lateGate)).toEqual([expect.stringContaining('[the write-back gate precedes the push]')])
     expect(writeBack).toContain('Agent(subagent_type="Knowledge")')
     const late = seedOnce(seedOnce(md, writeBack, ''), PHASE12_REPORT, `${PHASE12_REPORT}\n\n${writeBack}`)
     expect(violations(late)).toEqual([expect.stringContaining('[write-back precedes the evidence push]')])
@@ -1294,7 +1298,7 @@ describe('0b: Phase 11 pushes the branch before the evidence call', () => {
     const md = implementMd()
     expect(md).toContain('or the fresh base step, Phase 10\'s push, Phase 11\'s push or Phase 11\'s script output carried one, surface them verbatim')
     const phase = md.slice(md.indexOf(PHASE11), md.indexOf('### Phase 12: Report'))
-    expect(phase).toContain('push the branch once before the script — never force, and no retry')
+    expect(phase).toContain(PERMITTED_PUSH)
     expect(phase).toContain('does not block: record `TRACEABILITY: DEGRADED (evidence push failed)`')
   })
 

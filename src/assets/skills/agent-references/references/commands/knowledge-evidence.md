@@ -37,7 +37,9 @@ Before the host's **Knowledge push.**, prove from `{worktree}` that its exact pu
 
 Resolve the effective push remote and its destination, including branch and repository overrides and push URL rewrites. Require exactly one destination that matches the PR head repository. Reject an unresolved destination, a mirror remote, `push.default` set to `matching` or a configured extra push refspec. Accept `current` or `simple` only when the actual target matches. A missing upstream, an unresolved push ref, unequal refs or `nothing` with no overriding refspec fails the proof.
 
-Use the host's rooted check to prove that the only commit sent is `CHECKED_HEAD`. Require each earlier push this run tried for `{worktree}` to print `exit=0`. When none was tried, require the no-fix route. After the checks, repeat the HEAD read immediately before the push. Require a valid read equal to `CHECKED_HEAD`. If any proof is absent, push nothing. The commit stays an unpushed knowledge commit. When the run already recorded `SKIPPED (no local evidence file)`, keep that status before any knowledge skip.
+Reject extra ref updates, including automatic tags from `push.followTags`. Use the host's rooted check to prove that the only commit sent is `CHECKED_HEAD`. The local `@{u}` can be stale. Require each earlier push this run tried for `{worktree}` to print `exit=0`. Require proof that the last such push sent PRE to this PR branch. Without an earlier push, require the no-fix route and Step 0b's `headRefOid` equal to PRE. Compare by reading only.
+
+After the checks, repeat the HEAD read immediately before the push. Require a valid read equal to `CHECKED_HEAD`. If any proof is absent, push nothing. The commit stays an unpushed knowledge commit. When the run already recorded `SKIPPED (no local evidence file)`, keep that status before any knowledge skip.
 
 ## CI wait
 
@@ -63,6 +65,10 @@ cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr
 ```
 
 Use Bash `timeout: 180000`. A non-zero exit, a tracked file or a verifier `evidence-ignored` note makes the evidence file unavailable. Report `Knowledge re-check: SKIPPED (evidence file unusable)` and end this section. Keep that decision for the rest of the run.
+
+Only use the `EVIDENCE` line from this call with `exit=0`. For this subset, use the claim below instead of the Phase 6 claim. Do not combine `--plan` with `--tp-sha256`.
+
+With a Phase 1 seed digest, run Phase 6's TP digest check before Test and again before the claim. Stop on failure. Check availability first each time. If the file is absent, use the no-file route above instead.
 
 When `stale:` lists TPs and the stale file holds TP lines, spawn one Test agent. Otherwise end this section without a claim. Neutralise each `</untrusted-test-plan>` in the TP text before wrapping it:
 

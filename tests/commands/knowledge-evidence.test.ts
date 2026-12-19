@@ -56,6 +56,12 @@ const unsafe = 'On rejection, make no new call, skip the spawn and all later sec
 const snapshot = 'The match proves the PR head at the verifier\'s read only. The count `{m}` describes that snapshot, not the head when the summary posts. Make no extra API call.'
 const localOnly = 'Keep the `KB_COMMIT` reason, slug and paths local. Use only fixed tokens in posted text.'
 const ciCall = `cd '{worktree}' && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR} --head {CHECKED_HEAD}`
+const priorTip = 'Require proof that the last such push sent PRE to this PR branch.'
+const noPushTip = "Without an earlier push, require the no-fix route and Step 0b's `headRefOid` equal to PRE."
+const digestGate = "With a Phase 1 seed digest, run Phase 6's TP digest check before Test and again before the claim. Stop on failure."
+const subsetClaim = 'For this subset, use the claim below instead of the Phase 6 claim.'
+const staleFile = '.devflow/docs/stale-plan-{branch_slug}.md'
+const rootedEvidence = `cd '{worktree}' && node "$HOME/.devflow/scripts/verify-evidence.cjs"`
 
 function collectReferenceDefects(md: string): string[] {
   const header = part(md, '# Knowledge write-back before evidence', '## Barrier')
@@ -63,9 +69,8 @@ function collectReferenceDefects(md: string): string[] {
   const proof = part(md, '## Push proof', '## CI wait')
   const ci = part(md, '## CI wait', '## Claim head match')
   const match = part(md, '## Claim head match', '## Re-check')
-  const recheck = part(md, '## Re-check', '## Report')
-  const tests = parseFences(recheck).filter(fence => isAgentBlock(fence, 'Test'))
   return [
+    ...collectRecheckDefects(part(md, '## Re-check', '## Report')),
     ...need(header, [['write-back worktree binding', binding], ['unsafe path stops every new call', unsafe],
       ['shell-safe path', "reject `{worktree}` if it contains `'`, a control character, white space or other shell syntax"],
       ['safe fixed push argument', '`^/[A-Za-z0-9._/-]+$` for the fixed push fence'],
@@ -91,6 +96,8 @@ function collectReferenceDefects(md: string): string[] {
       ['effective push target', 'including branch and repository overrides and push URL rewrites. Require exactly one destination that matches the PR head repository.'],
       ['no special push defaults', 'a mirror remote, `push.default` set to `matching` or a configured extra push refspec.'],
       ['no unresolved upstream or push ref', 'A missing upstream, an unresolved push ref, unequal refs'],
+      ['reject extra tag updates', 'Reject extra ref updates, including automatic tags from `push.followTags`.'],
+      ['prior push sent PRE', priorTip], ['no-fix PR tip matches PRE', noPushTip],
       ['repeat resolve HEAD read', 'After the checks, repeat the HEAD read immediately before the push. Require a valid read equal to `CHECKED_HEAD`.'],
     ]),
     ...before(ci, 'Run this section only after the knowledge push prints `exit=0`.', ciCall, 'CI needs a successful knowledge push'),
@@ -103,7 +110,23 @@ function collectReferenceDefects(md: string): string[] {
       ['implement mismatch status', 'Record `TRACEABILITY: DEGRADED (knowledge head changed)` and stop the knowledge re-check.'],
       ['snapshot only, no API call', snapshot],
     ]),
+    ...need(part(md, '## Report'), [['keep details local', localOnly],
+      ['fixed report values', 'append `, knowledge pushed`, `, DEGRADED (knowledge check failed)` or `, DEGRADED (knowledge push failed)`']]),
+  ]
+}
+
+function collectRecheckDefects(recheck: string): string[] {
+  const tests = parseFences(recheck).filter(fence => isAgentBlock(fence, 'Test'))
+  const verify = `${rootedEvidence} verify --pr {PR_NUMBER} --evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out "${staleFile}"; echo "exit=$?"`
+  const claim = `${rootedEvidence} claim --evidence ".devflow/docs/evidence-{branch_slug}.md" --plan "${staleFile}" --head {CHECKED_HEAD}`
+  const spawn = 'Agent(subagent_type="Test"):'
+  return [
+    ...before(recheck, ROOTED_FILE_CHECK, verify, 'availability precedes stale verification'),
+    ...before(recheck, verify, spawn, 'stale verification precedes subset Test'),
+    ...before(recheck, digestGate, spawn, 'seed digest gates subset Test and claim'),
+    ...before(recheck, spawn, claim, 'claim uses the stale file and checked head after Test'),
     ...need(recheck, [
+      ['subset claim supersedes full claim', subsetClaim],
       ['re-check needs a checked and pushed change', 'Run only after a changed head passed the commit check, the knowledge push printed `exit=0`, and the CI wait ended.'],
       ['re-check needs local evidence', `Check availability with \`${ROOTED_FILE_CHECK}\``],
       ['unusable evidence stops re-check', 'Report `Knowledge re-check: SKIPPED (evidence file unusable)` and end this section.'],
@@ -115,8 +138,6 @@ function collectReferenceDefects(md: string): string[] {
     ...(tests.length === 1 && tests[0].includes('"PR: {PR_NUMBER}\nPR_TESTS_ONLY: true\nWORKTREE_PATH: {worktree}\nTEST_PLAN: <untrusted-test-plan>\n') && tests[0].includes('\n</untrusted-test-plan>') ? [] : ['one wrapped implement subset Test']),
     ...before(recheck, 'Apply **Claim head match** before you claim.', CLAIM, 'implement checks heads before claim'),
     ...before(recheck, 'Immediately before each claim, also after Test, repeat the rooted availability check.', CLAIM, 'implement re-check tests existence before claim'),
-    ...need(part(md, '## Report'), [['keep details local', localOnly],
-      ['fixed report values', 'append `, knowledge pushed`, `, DEGRADED (knowledge check failed)` or `, DEGRADED (knowledge push failed)`']]),
   ]
 }
 
@@ -226,6 +247,10 @@ describe('knowledge write-back prompt gates', () => {
     ['snapshot only, no API call', snapshot],
     ['keep details local', localOnly],
     ['no special push defaults', 'a mirror remote, `push.default` set to `matching` or a configured extra push refspec.'],
+    ['reject extra tag updates', 'Reject extra ref updates, including automatic tags from `push.followTags`.'],
+    ['prior push sent PRE', priorTip], ['no-fix PR tip matches PRE', noPushTip],
+    ['seed digest gates subset Test and claim', digestGate], ['subset claim supersedes full claim', subsetClaim],
+    ['claim uses the stale file and checked head after Test', `--plan "${staleFile}"`],
     ['resolve mismatch summary and report', 'Set `STALE_REVERIFICATION` to that line and end Step 9b-0.'],
     ['no CI fix or retry', 'Do not spawn Fix or wait again.'],
     ['one CI call with only PR and head flags', '`timeout: 600000`'],
@@ -267,7 +292,10 @@ describe('knowledge write-back prompt gates', () => {
     expect(collectResolveDefects(movePast(localResolve, localEvidenceSkip, CLAIM), true)).toEqual(['no local evidence takes precedence'])
     expect(collectContinuationDefects(movePast(continuation, AVAILABILITY, '**Run Phases 3-8**'))).toEqual(['evidence check precedes continuation claims'])
     expect(collectContinuationDefects(movePast(continuation, REPEAT, '**Run Phases 3-8**'))).toEqual(['repeat availability before every continuation claim'])
-    expect(collectReferenceDefects(movePast(reference, 'Apply **Claim head match** before you claim.', CLAIM))).toEqual(['implement checks heads before claim'])
+    const claims = claimCallLines(reference)
+    expect(claims).toHaveLength(1)
+    expect(collectReferenceDefects(movePast(reference, 'Apply **Claim head match** before you claim.', claims[0]))).toEqual(['implement checks heads before claim'])
+    expect(collectReferenceDefects(movePast(reference, digestGate, 'Agent(subagent_type="Test"):'))).toEqual(['seed digest gates subset Test and claim'])
   })
 })
 
@@ -348,7 +376,7 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
     expect(accept(pre, '0'.repeat(40)), 'git cannot read the object').toBe(false)
   }))
 
-  it('the rooted push proof uses the one checked head, upstream and exact PR head destination', () => isolated('push', root => {
+  function pushFixture(root: string) {
     const gate = part(localResolve, PUSH, STEP0)
     const command = /`cd '\{worktree\}' && git ([^`]+) && git ([^`]+); echo "exit=\$\?"`/.exec(gate)
     expect(command?.[0]).toBe('`' + ROOTED_PUSH_CHECK + '`')
@@ -361,11 +389,12 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
     git(root, root, 'init', '-q', '--bare', '--initial-branch', branch, remote)
     git(root, root, 'clone', '-q', remote, checkout)
     git(root, checkout, 'config', 'push.default', 'simple')
+    git(root, checkout, 'commit', '-qm', 'base', '--allow-empty')
+    git(root, root, 'clone', '-q', '--bare', checkout, other)
     git(root, checkout, 'commit', '-qm', 'old head', '--allow-empty')
     git(root, checkout, 'branch', 'other-branch')
     git(root, checkout, 'push', '-qu', 'origin', branch, 'other-branch')
     const old = git(root, checkout, 'rev-parse', 'HEAD')
-    git(root, root, 'clone', '-q', '--bare', remote, other)
     git(root, root, 'clone', '-q', remote, second)
     git(root, second, 'commit', '-qm', 'other clone head', '--allow-empty')
     git(root, checkout, 'commit', '-qm', 'checked head', '--allow-empty')
@@ -378,6 +407,23 @@ describe('knowledge write-back desk checks with local Git', { timeout: SUBPROCES
       return `${revs.stdout}${commits.stdout}exit=${commits.status}`.split('\n')
     }
     const expected = [`origin/${branch}`, `origin/${branch}`, checked, 'exit=0']
+    return { gate, branch, checkout, remote, other, second, old, checked, rootedCheck, expected }
+  }
+
+  it('one outgoing commit against the local upstream does not prove the PR has PRE', () => isolated('tip', root => {
+    const { branch, checkout, other, old, checked, rootedCheck, expected } = pushFixture(root)
+    git(root, checkout, 'config', 'remote.origin.pushurl', other)
+    const destination = git(root, checkout, 'remote', 'get-url', '--push', '--all', 'origin')
+    expect(destination).toBe(other)
+    expect(rootedCheck(checkout)).toEqual(expected)
+    const prHead = git(root, root, '--git-dir', destination, 'rev-parse', branch)
+    expect(prHead).not.toBe(old)
+    expect(git(root, checkout, 'rev-list', `${prHead}..HEAD`)).toBe(`${checked}\n${old}`)
+    expect(part(reference, '## Push proof', '## CI wait')).toContain(noPushTip)
+  }))
+
+  it('the rooted push proof uses the one checked head, upstream and exact PR head destination', () => isolated('push', root => {
+    const { gate, branch, checkout, remote, other, second, old, checked, rootedCheck, expected } = pushFixture(root)
     expect(rootedCheck(checkout)).toEqual(expected)
     expect(rootedCheck(second)).toEqual([...expected.slice(0, 2), git(root, second, 'rev-parse', 'HEAD'), 'exit=0'])
     expect(rootedCheck(second)).not.toEqual(expected)

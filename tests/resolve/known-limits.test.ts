@@ -162,8 +162,8 @@ function resolveBuilds(): ResolveBuild[] {
 
 /** One rooted fetch supplies the body and head facts. A failed fetch supplies neither. */
 const FETCH_DEFAULTS = [
-  'cd \'{worktree}\' && gh pr view {pr_number} --json body,url,isCrossRepository,headRepositoryOwner,headRepository,headRefName; echo "exit=$?"',
-  'Only on `exit=0`, take `PR_DESCRIPTION` from `body` and retain the PR head facts per worktree. Otherwise use `(none)` and no head facts.',
+  'cd \'{worktree}\' && gh pr view {pr_number} --json body,url,isCrossRepository,headRepositoryOwner,headRepository,headRefName,headRefOid; echo "exit=$?"',
+  'Only on `exit=0`, take `PR_DESCRIPTION` from `body` and keep PR head facts per worktree. Else use `(none)` and no head facts.',
 ] as const
 const fetchDefect = (label: string, line: string): string => `${label}: the failed-fetch default is absent or repeated: "${line.slice(0, 50)}"`
 
@@ -348,7 +348,9 @@ describe('/resolve hands the PR body Known limits to Triage and to the issue-fix
     const [command, result] = FETCH_DEFAULTS
     expect(probe(seedOnce(on.text, `${result}\n\n`, ''))).toEqual([fetchDefect(on.label, result)])
     expect(probe(seedOnce(on.text, command, command.replace('; echo "exit=$?"', '')))).toEqual([fetchDefect(on.label, command)])
-    expect(probe(seedOnce(on.text, command, command.replace(',headRefName', '')))).toEqual([fetchDefect(on.label, command)])
+    for (const field of [',headRefName', ',headRefOid']) {
+      expect(probe(seedOnce(on.text, command, command.replace(field, '')))).toEqual([fetchDefect(on.label, command)])
+    }
   })
 
   it('known-bad probes: a field line that is missing, unwrapped, misplaced or in a third fence is reported', () => {

@@ -656,7 +656,7 @@ At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.
 
 {{knowledge_writeback_inline()}}
 
-**Push first**: push the branch once before the script — never force, and no retry:
+Unless write-back bars it, push once before the script — never force, and no retry:
 
 ```bash
 git push origin HEAD; echo "exit=$?"

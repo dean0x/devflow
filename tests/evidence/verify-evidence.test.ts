@@ -915,8 +915,8 @@ describe('knowledge write-back evidence desk check', () => {
     })
   }
 
-  function claimAtCheckedHead(v: VerifyRun, checkedHead: string, testHead: string, claims: string) {
-    if (v.fields?.head !== checkedHead || testHead !== checkedHead) return null
+  function claimAtCheckedHead(v: VerifyRun, pushResult: string, checkedHead: string, testHead: string, claims: string) {
+    if (pushResult !== 'exit=0' || v.fields?.head !== checkedHead || testHead !== checkedHead) return null
     return resolveClaim(v, testHead, claims)
   }
 
@@ -938,7 +938,7 @@ describe('knowledge write-back evidence desk check', () => {
       .map(([, tp, outcome, exit]) => `${tp}=${outcome}:${exit}`).join(' ')
     expect([verified.fields?.head, reportHead]).toEqual([b, b])
     expect(claims).toBe('TP-1=PASS:0 TP-2=PASS:0')
-    expect(claimAtCheckedHead(verified, b, reportHead, claims)).toMatchObject({
+    expect(claimAtCheckedHead(verified, 'exit=0', b, reportHead, claims)).toMatchObject({
       code: 0, stdout: 'CLAIM appended:1 PASS:1 FAIL:0 SKIP:0 skipped:1\n',
     })
 
@@ -952,6 +952,16 @@ describe('knowledge write-back evidence desk check', () => {
     ])
   })
 
+  it.each([
+    ['no push', '', b], ['failed push', 'exit=1', b],
+    ['a different Test head', 'exit=0', a], ['a Test head change', 'exit=0', `${b} → ${a}`],
+  ])('writes no claim after %s even with a stale TP at B', (_, pushResult, testHead) => {
+    const verified = verifyScn({ scn, evidence })
+    expect(verified.fields).toMatchObject({ head: b, stale: [1] })
+    expect(claimAtCheckedHead(verified, pushResult, b, testHead, 'TP-1=PASS:0')).toBeNull()
+    expect(fs.readFileSync(path.join(verified.dir, 'evidence.md'), 'utf8')).toBe(evidence)
+  })
+
   it('the observed PR head C blocks a claim at B; even a forced helper call cannot verify it at C', () => {
     const c = 'd'.repeat(40)
     const moved: Scn = { head: c, ancestry: { [a]: 'in', [b]: 'in' }, diffs: { [a]: [knowledgePath], [b]: ['docs/after.md'] } }
@@ -960,7 +970,7 @@ describe('knowledge write-back evidence desk check', () => {
     expect(verified.code, verified.stderr).toBe(0)
     expect(verified.fields).toMatchObject({ head: c, stale: [1] })
     // Reproduce the host's match inputs, without substituting B for the PR head.
-    expect(claimAtCheckedHead(verified, b, b, 'TP-1=PASS:0')).toBeNull()
+    expect(claimAtCheckedHead(verified, 'exit=0', b, b, 'TP-1=PASS:0')).toBeNull()
     expect(fs.readFileSync(file, 'utf8')).toBe(evidence)
 
     // Negative control: bypass only the head match and let the real helper append.
