@@ -33,6 +33,7 @@ import { countMemoryHooks, hasMemoryHooks } from '../src/cli/commands/memory.js'
 import { hasAmbientHook } from '../src/cli/commands/ambient.js';
 import { hasHudStatusLine } from '../src/cli/commands/hud.js';
 import { addProxyHooks, applyProxyEnv, hasProxyHooks } from '../src/cli/commands/proxy.js';
+import { saveAgentMapping } from '../src/core/agent-models.js';
 import { writeProxyState, buildProxyState, DEFAULT_PROXY_PORT } from '../src/core/proxy-state.js';
 import { DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
@@ -183,9 +184,15 @@ describe('init --no-<feature> switches the feature off in every project', () => 
     expect(existsSync(curationQueue(repoA))).toBe(false);
     expect(existsSync(curationProcessing(repoA))).toBe(false);
 
+    const curate = path.join(claudeDir(), 'agents', 'devflow', 'curate.md');
+    const curateSpawn = 'Agent(subagent_type="Curate"';
+    expect(existsSync(curate)).toBe(false);
     // No Curation directive in the other repo or a non-git cwd…
-    expect(sessionContext(repoB)).not.toContain('CURATION MAINTENANCE');
-    expect(sessionContext(nonGit)).not.toContain('CURATION MAINTENANCE');
+    for (const dir of [repoB, nonGit]) {
+      const context = sessionContext(dir);
+      expect(context).not.toContain('CURATION MAINTENANCE');
+      expect(context).not.toContain(curateSpawn);
+    }
     // …and the capture hooks append nothing to their curation queues.
     for (const dir of [repoB, nonGit]) {
       const before = queueLines(dir);
@@ -198,11 +205,17 @@ describe('init --no-<feature> switches the feature off in every project', () => 
     expect(runCli(repoB, 'knowledge', '--status').out).toContain('Status: disabled');
 
     // Turning it back on from ANOTHER directory restores every repo.
+    const saved = await saveAgentMapping(devflowDir(), { version: 1, agents: { curate: { model: 'haiku' } } });
+    expect(saved.ok).toBe(true);
     runInit(nonGit, '--recommended', '--curation', '--knowledge');
     expect(await readManifestFeatures()).toMatchObject({ curation: true, learning: true, knowledge: true });
+    expect(await fs.readFile(curate, 'utf-8')).toMatch(/^model: haiku$/m);
     await seedCurationQueue(repoA);
-    expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
-    expect(sessionContext(repoB)).toContain('--- CURATION MAINTENANCE ---');
+    for (const dir of [repoA, repoB]) {
+      const context = sessionContext(dir);
+      expect(context).toContain('--- CURATION MAINTENANCE ---');
+      expect(context).toContain(`${curateSpawn}, run_in_background: true`);
+    }
     expect(runCli(repoB, 'knowledge', '--status').out).toContain('Status: enabled');
   }, MULTI_RUN_TIMEOUT_MS);
 

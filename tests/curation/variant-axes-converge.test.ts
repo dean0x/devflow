@@ -25,7 +25,7 @@ import {
   variantToggleSkew,
   type ConvergeVariantAxesResult,
 } from '../../src/targets/claude-code/curation-install.js';
-import { MAX_AGENT_FILE_BYTES } from '../../src/core/agent-models.js';
+import { MAX_AGENT_FILE_BYTES, saveAgentMapping } from '../../src/core/agent-models.js';
 import { bothOffDir, complianceOffDir, skillsDir } from '../../src/core/assets.js';
 import type { VariantSwitches } from '../../src/core/curation-variants.js';
 import { postingStatus, readInstalledVariants } from '../../src/core/installed-variants.js';
@@ -738,6 +738,113 @@ describe('variantToggleSkew', () => {
     expect(message).toContain('compliance-on');
     expect(message).toContain('Run `devflow init`');
     expect(message).not.toContain('posting steps remain');
+  });
+});
+
+describe('applyVariantToggle on the curation axis (AC-10)', () => {
+  const curate = () => installedAgent('curate');
+  const code = () => installedAgent('code');
+  const codeOn = '---\nname: Code\nmodel: sonnet\n---\n\nCuration on\n';
+  const codeOff = codeOn.replace('Curation on', 'Curation off');
+
+  async function seedCurationToggle(): Promise<void> {
+    await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
+      version: '3.3.0',
+      plugins: ['devflow-core-skills', 'devflow-implement'],
+      scope: 'user',
+      features: { ambient: false, memory: false, hud: false, knowledge: true, curation: true, learning: true, rules: false },
+      installedAt: '2026-10-10T00:00:00.000Z',
+      updatedAt: '2026-10-10T00:00:00.000Z',
+    }));
+    const saved = await saveAgentMapping(devflowDir, {
+      version: 1, agents: { curate: { model: 'haiku' }, Curate: { model: 'haiku' }, code: { model: 'opus' } },
+    });
+    expect(saved.ok).toBe(true);
+    await write(path.join(pkg, 'dist', 'agents', 'code.md'), codeOn);
+  }
+
+  const toggle = async (enabled: boolean, runningVersion = '3.3.0') => applyVariantToggle({
+    claudeDir, devflowDir, axis: 'curation', enabled, runningVersion, warn, packageRoot: pkg, backups: await backupsOf(),
+  });
+
+  it('restores the saved Curate model without touching another agent when no variant agent changed', async () => {
+    await seedCurationToggle();
+    await write(code(), codeOn);
+
+    const outcome = await toggle(true);
+
+    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
+    expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
+    expect(await read(code())).toBe(codeOn);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('does not map an unreadable Curate file but applies the saved Code model', async () => {
+    await seedCurationToggle();
+    await write(code(), codeOff);
+    await write(curate(), CURATE_SOURCE);
+    await fs.chmod(curate(), 0o000);
+    const stat = vi.spyOn(fs, 'stat');
+
+    const outcome = await toggle(true);
+
+    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { converged: false, curateAgent: 'failed' } });
+    expect(warnings).toContainEqual(expect.stringContaining('could not read the installed file'));
+    expect(stat).not.toHaveBeenCalledWith(curate());
+    expect((await fs.lstat(curate())).mode & 0o777).toBe(0o000);
+    await fs.chmod(curate(), 0o600);
+    expect(await read(curate())).toBe(CURATE_SOURCE);
+    expect(await read(code())).toMatch(/^model: opus$/m);
+    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
+  });
+
+  it('does not read Curate for the mapping after a failed link replacement but applies the saved Code model', async () => {
+    await seedCurationToggle();
+    await write(code(), codeOff);
+    const outside = path.join(tmp, 'outside.md');
+    await write(outside, CURATE_SOURCE);
+    await fs.symlink(outside, curate(), 'file');
+    await fs.mkdir(`${curate()}.tmp.${process.pid}`);
+    const stat = vi.spyOn(fs, 'stat');
+
+    const outcome = await toggle(true);
+
+    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { converged: false, curateAgent: 'failed' } });
+    const curateReads = stat.mock.calls.filter(([file]) => file === curate() || file === installedAgent('Curate'));
+    expect(curateReads).toEqual([]);
+    expect(await fs.readlink(curate())).toBe(outside);
+    expect(await read(outside)).toBe(CURATE_SOURCE);
+    expect(await read(code())).toMatch(/^model: opus$/m);
+    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
+  });
+
+  it('refuses a linked devflow agents folder without a mapping pass or install record', async () => {
+    await seedCurationToggle();
+    const outside = path.join(tmp, 'outside');
+    await write(path.join(outside, 'curate.md'), CURATE_SOURCE);
+    await write(path.join(outside, 'code.md'), codeOff);
+    const folder = path.dirname(curate());
+    await fs.mkdir(path.dirname(folder), { recursive: true });
+    await fs.symlink(outside, folder, 'dir');
+    const stat = vi.spyOn(fs, 'stat');
+
+    const outcome = await toggle(true);
+
+    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: false, result: { converged: false, curateAgent: 'failed', refusedFolders: [folder] } });
+    expect(warnings).toContainEqual(expect.stringContaining(folder));
+    expect(stat).not.toHaveBeenCalledWith(curate());
+    expect(await read(path.join(outside, 'curate.md'))).toBe(CURATE_SOURCE);
+    expect(await read(path.join(outside, 'code.md'))).toBe(codeOff);
+    expect((await readManifest(devflowDir))?.installedVariants).toBeUndefined();
+  });
+
+  it('leaves Curate in place when the installed version differs and asks for init', async () => {
+    await seedCurationToggle();
+    await write(curate(), CURATE_SOURCE);
+
+    const outcome = await toggle(false, '3.2.0');
+
+    expect(outcome).toMatchObject({ kind: 'skipped', reason: 'version-skew', message: expect.stringContaining('Run `devflow init`') });
+    expect(await read(curate())).toBe(CURATE_SOURCE);
   });
 });
 

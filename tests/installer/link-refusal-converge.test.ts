@@ -31,7 +31,7 @@ import { readManifest, writeManifest } from '../../src/core/manifest.js';
 import { DEVFLOW_PLUGINS } from '../../src/core/plugins.js';
 import { convergeBehaviorRule } from '../../src/targets/claude-code/behavior-install.js';
 import { convergeComplianceArtifacts } from '../../src/targets/claude-code/compliance-install.js';
-import { convergePromptVariants, convergeVariantAxes } from '../../src/targets/claude-code/curation-install.js';
+import { convergeGatedAgents, convergePromptVariants, convergeVariantAxes } from '../../src/targets/claude-code/curation-install.js';
 import { mergeLinkReports, writeFileReplacingLink } from '../../src/targets/claude-code/linked-folder.js';
 import { convergeTrackerArtifacts } from '../../src/targets/claude-code/tracker-install.js';
 import { restampTrackerAgents } from '../../src/targets/claude-code/tracker-servers.js';
@@ -241,7 +241,7 @@ describe('a converge refuses a Devflow folder that is a link', () => {
     await linkFile(file, AGENT_WITH_TOOLS('Setup'));
     await saveAgentMapping(devflowDir, { version: 1, agents: { setup: { model: 'opus' } } });
 
-    const report = await reapplyAgentMappingForInit({ proxyEnabled: false, claudeDir, devflowDir, verbose: false });
+    const report = await reapplyAgentMappingForInit({ proxyEnabled: false, claudeDir, devflowDir, verbose: false, curateFailed: false });
 
     expect(report.replacedLinks).toEqual([]);
     expect(await fs.readlink(file)).toBe(outside);
@@ -611,7 +611,7 @@ describe('init reapplies the agent model mapping and reports its links without -
   });
 
   const reapplyForInit = (verbose: boolean): Promise<Links> =>
-    reapplyAgentMappingForInit({ proxyEnabled: false, claudeDir, devflowDir, verbose });
+    reapplyAgentMappingForInit({ proxyEnabled: false, claudeDir, devflowDir, verbose, curateFailed: false });
 
   it.each([false, true])('a linked agents/devflow, verbose %s: the folder is returned for the summary and printed by no one else', async verbose => {
     await linkFolder(installedAgents(), { 'code.md': CODE_AGENT });
@@ -643,6 +643,32 @@ describe('init reapplies the agent model mapping and reports its links without -
 
     expect(await fs.readFile(path.join(installedAgents(), 'code.md'), 'utf-8')).toContain('model: opus');
     expect(links).toEqual({ replacedLinks: [], refusedFolders: [] });
+  });
+
+  it('does not read Curate after a failed link replacement but applies the saved Code model', async () => {
+    const curate = path.join(installedAgents(), 'curate.md');
+    const curateAgent = AGENT_WITH_TOOLS('Curate');
+    await linkFile(curate, curateAgent);
+    const before = await snapshot(outside);
+    await fs.mkdir(`${curate}.tmp.${process.pid}`);
+    await write(path.join(installedAgents(), 'code.md'), CODE_AGENT);
+    const saved = await saveAgentMapping(devflowDir, {
+      version: 1, agents: { curate: { model: 'haiku' }, Curate: { model: 'haiku' }, code: { model: 'opus' } },
+    });
+    expect(saved.ok).toBe(true);
+
+    const { state } = await convergeGatedAgents({ claudeDir, switches: ALL_SWITCHES_ON, plugins, warn, packageRoot: pkg });
+    expect(state).toBe('failed');
+    const stat = vi.spyOn(fs, 'stat');
+    const options = { proxyEnabled: false, claudeDir, devflowDir, verbose: true, curateFailed: state === 'failed' };
+    const links = await reapplyAgentMappingForInit(options);
+
+    const curateReads = stat.mock.calls.filter(([file]) => file === curate || file === path.join(installedAgents(), 'Curate.md'));
+    expect(curateReads).toEqual([]);
+    expect(links).toEqual({ replacedLinks: [], refusedFolders: [] });
+    expect(await fs.readlink(curate)).toBe(outside);
+    expect(await snapshot(outside)).toEqual(before);
+    expect(await fs.readFile(path.join(installedAgents(), 'code.md'), 'utf-8')).toMatch(/^model: opus$/m);
   });
 
   it('an empty mapping with the proxy off skips the reapply and returns no link', async () => {

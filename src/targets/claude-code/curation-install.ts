@@ -63,8 +63,8 @@
  *     the byte comparison (D-AGENT-OVERRIDE-CARRY, see {@link withInstalledState}),
  *     so the overrides `devflow agents` and the proxy put there are never written
  *     back to the shipped values and a no-op converge writes no agent.
- *     {@link applyVariantToggle} still runs reapplyAgentMapping straight after a
- *     converge that rewrote an agent: it reads agent-models.json and is the authority.
+ *     {@link applyVariantToggle} reapplies the saved mapping after the converge
+ *     rewrites an agent or installs Curate. The mapping remains the authority.
  *
  * D-LEARNING-PRELOAD-MACHINE-ONLY (amended): the apply-decisions preload follows
  * the machine switch only, never a repository's narrowing, because a repository
@@ -1413,8 +1413,9 @@ async function recordInstalledVariants(devflowDir: string, switches: VariantSwit
  * writes (D-AGENT-OVERRIDE-CARRY), so the overrides are already on the file and this
  * reapply is the authority behind that carry, not a repair of a default window: it
  * re-reads agent-models.json and corrects any agent whose installed values had
- * drifted from it. It runs only when the converge rewrote an agent, and a failure
- * there is a warning like every other failure here.
+ * drifted from it. If the converge only installed Curate, reapply only to Curate.
+ * If the Curate step failed, leave that path out of the mapping pass. A failure
+ * in the reapply is a warning like every other failure here.
  *
  * Never throws.
  */
@@ -1447,12 +1448,17 @@ export async function applyVariantToggle(opts: ApplyVariantToggleOptions): Promi
   }
 
   let agentMappingReapplied = false;
-  if (result.agentsRewritten.length > 0) {
+  const rewroteAgents = result.agentsRewritten.length > 0;
+  if (rewroteAgents || result.curateAgent === 'installed') {
     try {
       const applied = await reapplyAgentMapping({
         proxyEnabled: await isProxyEnabled(devflowDir),
         installDir: path.join(claudeDir, 'agents', 'devflow'),
         devflowDir,
+        // A mapping key with different case can name the same file.
+        includeAgent: name => rewroteAgents
+          ? result.curateAgent !== 'failed' || !CURATION_GATED_AGENTS.some(agent => agent === name.toLowerCase())
+          : name === CURATION_GATED_AGENTS[0],
         onWarning: warn,
       });
       agentMappingReapplied = applied.failed.length === 0 && applied.refusedFolders.length === 0;
