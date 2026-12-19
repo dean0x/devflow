@@ -62,7 +62,7 @@ This is the **orchestrated flow** — you stay in the loop between every step. W
 
 **Decisions and pitfalls.** A background agent detects architectural decisions and known pitfalls from your session dialogs and writes them to `.devflow/curation/decisions.md` and `.devflow/curation/pitfalls.md` — informing every future review and implementation session without any manual bookkeeping.
 
-**Feature knowledge bases.** Curated `KNOWLEDGE.md` files per feature area — patterns, conventions, and gotchas — git-tracked and shared with your team. Planning, implementation, and review workflows load them automatically and refresh them after changes.
+**Feature knowledge bases.** Share patterns, conventions, and pitfalls with your team through Git. The Open Knowledge Format (OKF) v0.3 bundle root is `.devflow/features/`. Each `KNOWLEDGE.md` holds the authoritative metadata in its frontmatter. The index cache uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}`. The Knowledge agent uses `knowledge-okf.cjs`, which `devflow init` installs, to check the bundle before a write. On a clean branch, the helper converts eligible tracked files in a separate commit before the first normal write.
 
 **Always-on rules.** 13 ultra-condensed engineering principles (~10 lines each) load on every prompt — security, quality, and language-specific guidance (TypeScript, React, Go, Python, Java, Rust), plus a compliance rule when compliance is enabled. Rules install from your selected plugins only, so a Go project won't get React rules. Override any rule via `~/.devflow/rules/{name}.md` or `devflow rules shadow <name>`.
 
