@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import { requireDistFile, requireDistFiles, resolveAgentSource } from '../helpers.js';
 
-const WRITEBACK_HEADING = '### Feature Knowledge Write-Back (Conditional)';
+const WRITEBACK_HEADING = 'Feature Knowledge Write-Back (Conditional)';
 const DETACHED_OUTCOME = 'KB_COMMIT: skipped (detached HEAD) — uncommitted: ';
 
 /** Named collector: what the agent's commit guard is missing for the detached case. */

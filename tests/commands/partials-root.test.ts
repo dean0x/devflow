@@ -46,7 +46,7 @@ import { requireDistFile, requireDistFiles, resolveAgentSource, resolveVariantOf
 const DECISIONS_HEADING = '### Load DECISIONS_CONTEXT';
 const RELEASE_CONTEXT_HEADING = '### Phase 1b: Load Context';
 const KNOWLEDGE_HEADING = '### Load Feature Knowledge';
-const WRITEBACK_HEADING = '### Feature Knowledge Write-Back (Conditional)';
+const WRITEBACK_HEADING = 'Feature Knowledge Write-Back (Conditional)';
 const DOCS_ROOT_LEAD = '**Docs root (D-DOCS-ROOT).**';
 
 /** The one command every root step runs. */
