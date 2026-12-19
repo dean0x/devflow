@@ -44,7 +44,8 @@ interface MovedParagraph {
 const MOVED_PARAGRAPHS: readonly MovedParagraph[] = [
   { lead: 'LLM-vs-plumbing principle', bytes: 739, sha256: '21fc423e27ee801ddb9ef191e0738b02b10e63e2cf5fc925b6a9f16ff57aac2f' },
   { lead: 'Runtime data', bytes: 2263, sha256: '1f85b67f9e7af66d75f5e2418780fcc746598a408f5bd23d764665467538b6fe' },
-  { lead: 'Feature Knowledge Bases', bytes: 890, sha256: 'dd42a02a5a0163e7e471b3d1610e415b4a0633d1d083e447aaf1362b0ee8512f' },
+  // Moves from 890 to 1534 bytes: state the OKF bundle layout and the migration commit exception.
+  { lead: 'Feature Knowledge Bases', bytes: 1534, sha256: '59079fd0bdfc6cdbfa59754692e8ecefa5d43d863966e5e461db8a01a83e7feb' },
   { lead: 'Rules', bytes: 319, sha256: 'd6826dc4b431132b12df032831419dd384630b6a9b62244122fcbf6bb15963e9' },
   { lead: 'Selection-scoped Skill Installation', bytes: 532, sha256: '6fb4e7f9edd3e3fadfa766384dfcedffaddb178beff86543823dfe0aa8aec9fb' },
   { lead: 'Compliance', bytes: 1678, sha256: 'a018b44dc934f6b7fad19152a393247ba6197799fc476f369b5408e517106284' },
