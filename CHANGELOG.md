@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Consistent merge verdicts in `/code-review`** ([#894](https://github.com/dean0x/devflow/issues/894)). A script now applies the Merge Rules to the issue counts and report flag. Synthesize explains the result. If the security report exists and the only Blocking issue is MEDIUM, the verdict is `APPROVED WITH COMMENTS`. The Synthesize mode reference ceiling rises from 3,780 to 4,082 bytes for the script call and fallback.
 - **Validate result on large test output** ([#901](https://github.com/dean0x/devflow/issues/901)). A run could pass every test and still get a BLOCKED validation, because its exit line went only to the display. The capture form now writes the run's exit line at the end of its log file, and the agent reads the result from that file. This applies to the Code, Fix, Refactor, Validate and Test agents. Validate also finds its `TEST_COMMAND:` header after lines that the host adds before the first message.
+- **Fix agent header after host lines** ([#900](https://github.com/dean0x/devflow/issues/900)). The Fix agent refused every spawn when the host added lines before the caller's header. Fix now skips a reminder block and blank lines before the caller message, and one notice line before a resumed message. Then it reads the `OPERATION:` header.
 
 ---
 
