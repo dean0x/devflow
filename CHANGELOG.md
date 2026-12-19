@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [3.30.0] - 2026-12-19
+## [3.29.1] - 2026-12-19
 
 ### Changed
 
@@ -2795,8 +2795,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.30.0...HEAD
-[3.30.0]: https://github.com/dean0x/devflow/compare/v3.29.0...v3.30.0
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.29.1...HEAD
+[3.29.1]: https://github.com/dean0x/devflow/compare/v3.29.0...v3.29.1
 [3.29.0]: https://github.com/dean0x/devflow/compare/v3.28.0...v3.29.0
 [3.28.0]: https://github.com/dean0x/devflow/compare/v3.27.3...v3.28.0
 [3.27.3]: https://github.com/dean0x/devflow/compare/v3.27.2...v3.27.3
