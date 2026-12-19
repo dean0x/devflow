@@ -14,11 +14,42 @@ import { escapeName, formatCappedList, type BackupSnapshot, type FailureRecord }
 import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-code/linked-folder.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 import { prefixSkillName } from '../../core/plugins.js';
+import type { GateManifestRead } from '../../core/gate-level.js';
+import type { ManifestData } from '../../core/manifest.js';
+import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
   level: 'success' | 'info' | 'warn';
   message: string;
+}
+
+/** Report moved defaults from the feature snapshot the run saved. */
+export function formatDefaultSwitchLines(input: {
+  readonly priorReadable: boolean;
+  readonly reset: boolean;
+  readonly manifestWritten: boolean;
+  readonly saved: ManifestData['features'];
+  readonly rawKind: GateManifestRead['kind'] | null;
+}): SummaryLine[] {
+  if (input.reset || !input.manifestWritten) return [];
+
+  const lines: SummaryLine[] = [];
+  if (input.rawKind === 'rejected' || input.rawKind === 'corrupt') {
+    lines.push({
+      level: 'warn',
+      message: 'Could not read the saved settings, so init started from the defaults for new installs, ' +
+        'where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable',
+    });
+  }
+  if (input.priorReadable) {
+    for (const { key, label, disable } of MOVED_DEFAULT_SWITCHES) {
+      if (input.saved[key]) {
+        lines.push({ level: 'info', message: `${label} is on. New installs now start with it off. To turn it off: ${disable}` });
+      }
+    }
+  }
+  return lines;
 }
 
 /**

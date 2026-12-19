@@ -16,7 +16,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, isPluginListUnchanged, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, isPluginListUnchanged, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -102,10 +102,10 @@ import {
   formatGateLevelRow,
   formatGateLevelSummary,
   readStoredGateLevel,
+  readStoredGateState,
   resolveGateLevelForInit,
   resolveGateLevelInitState,
   type GateLevelDecision,
-  type StoredGateLevel,
 } from './gate-level-prompts.js';
 import type { GateLevel } from '../../core/gate-level.js';
 import {
@@ -1189,7 +1189,7 @@ export const initCommand = new Command('init')
     // is kept as stored unless --reset asks to forget it. A file that cannot be read at all is
     // reported as "unreadable". This is an init-side override; the seed itself still comes from
     // the manifest alone.
-    const storedGate: StoredGateLevel = await readStoredGateLevel(devflowDir, existingManifest, !!options.reset);
+    const { stored: storedGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
     // would be the machine root's), no .claudeignore, no .gitignore block, no
@@ -2834,7 +2834,12 @@ export const initCommand = new Command('init')
           proxyEnabled,
         }), verbose)
         : newLinkReport();
-      return { agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks), trackerLifecycle, installRecord };
+      return {
+        agentMappingLinks: mergeLinkReports(agentMappingLinks, setupMappingLinks),
+        trackerLifecycle,
+        installRecord,
+        savedFeatures: manifestData.features,
+      };
     });
     if (!proxyUpdate.ok || proxyUpdate.value === null) {
       if (!waitedForProxyUpdate) s.stop('');
@@ -2843,7 +2848,7 @@ export const initCommand = new Command('init')
       process.exitCode = 1;
       return;
     }
-    const { agentMappingLinks, trackerLifecycle, installRecord } = proxyUpdate.value;
+    const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = proxyUpdate.value;
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
@@ -3018,6 +3023,13 @@ export const initCommand = new Command('init')
       priorOrigin: storedGate.origin,
       kept: gateDecision.carried && carriedGate.origin === 'rejected',
       manifestWritten: trackerLifecycle.manifestWritten,
+    }));
+    logSummaryLines(formatDefaultSwitchLines({
+      priorReadable: existingManifest !== null,
+      reset: !!options.reset,
+      manifestWritten: trackerLifecycle.manifestWritten,
+      saved: savedFeatures,
+      rawKind,
     }));
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on

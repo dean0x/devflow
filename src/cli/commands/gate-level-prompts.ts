@@ -157,24 +157,33 @@ export function storedGateLevelFromRaw(read: GateManifestRead): StoredGateLevel 
 }
 
 /**
- * Where init finds the stored level when it reads the machine manifest: the manifest
- * readManifest() returned, else the raw file. Never throws — readGateManifest() reports
- * every failure as a result.
- *
- * This is the level the run replaces, which the summary names. Every writer that
- * replaces the manifest reads it through this one function, so `devflow init` and
- * `devflow init --hud-only` report the same stored level. `--reset` forgets a level in
- * what it writes (see {@link carriedGateLevel}), not in what it reports, except for a
- * manifest it cannot read: there is no level to name, and the reset forgets it anyway.
+ * Read the level the run replaces. If readManifest() returned null, read the raw file once.
+ * Return its kind even if it had no level, so init can report an unreadable prior manifest.
+ * `--reset` hides an unreadable level but still reports a level it can read.
  */
+export async function readStoredGateState(
+  devflowDir: string,
+  manifest: ManifestData | null,
+  reset: boolean,
+): Promise<{ stored: StoredGateLevel; rawKind: GateManifestRead['kind'] | null }> {
+  if (manifest !== null) {
+    return { stored: { origin: 'manifest', value: manifest.features.gateLevel }, rawKind: null };
+  }
+  const read = await readGateManifest(devflowDir);
+  const stored = storedGateLevelFromRaw(read);
+  return {
+    stored: reset && stored.origin === 'unreadable' ? { origin: 'manifest', value: undefined } : stored,
+    rawKind: read.kind,
+  };
+}
+
+/** Use the same stored level for `--hud-only`, which does not report moved defaults. */
 export async function readStoredGateLevel(
   devflowDir: string,
   manifest: ManifestData | null,
   reset: boolean,
 ): Promise<StoredGateLevel> {
-  if (manifest !== null) return { origin: 'manifest', value: manifest.features.gateLevel };
-  const stored = storedGateLevelFromRaw(await readGateManifest(devflowDir));
-  return reset && stored.origin === 'unreadable' ? { origin: 'manifest', value: undefined } : stored;
+  return (await readStoredGateState(devflowDir, manifest, reset)).stored;
 }
 
 /**
