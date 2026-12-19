@@ -42,7 +42,7 @@ import {
 import { bothOffDir, complianceOffDir, curationOffDir, variantOffDir } from '../src/core/assets.js'
 import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../src/core/compliance-off-files.js'
 import { generatedReferenceManifest, SKILL_REFS_SKILL_NAME } from '../src/core/mds-variants.js'
-import { CURATION_GATED_SKILLS, TDD_GATED_SKILLS, prefixSkillName } from '../src/core/plugins.js'
+import { CURATION_GATED_AGENTS, CURATION_GATED_SKILLS, TDD_GATED_SKILLS, prefixSkillName } from '../src/core/plugins.js'
 import { initCommand } from '../src/cli/commands/init.js'
 import { uninstallCommand } from '../src/cli/commands/uninstall.js'
 import { ambientCommand } from '../src/cli/commands/ambient.js'
@@ -140,7 +140,7 @@ function offTreeFiles(dir: string, kind: (typeof PROMPT_VARIANT_KINDS)[number]):
 
 /**
  * The surfaces a variant toggle's converge may write (D-LEARNING-VARIANT-FENCE): each
- * roster file's installed path, and each curation-gated skill directory.
+ * roster file's installed path, each curation-gated agent file and each gated skill directory.
  *
  * The roster is the union of the `.md` files in the off trees, read through the
  * converge's directory helpers. Each host has one installed path, even if files
@@ -152,6 +152,7 @@ function promptVariantAllow(): string[] {
   const prompts = [
     ...PROMPT_VARIANT_KINDS.flatMap(kind => OFF_TREE_DIRS.flatMap(dirOf => offTreeFiles(dirOf(kind), kind))),
     ...TDD_AGENT_TREE_DIRS.flatMap(dir => offTreeFiles(dir, 'agents')),
+    ...CURATION_GATED_AGENTS.map(agent => `<HOME>/.claude/agents/devflow/${agent}.md`),
   ]
   const skills = [...CURATION_GATED_SKILLS, ...TDD_GATED_SKILLS].map(skill => `<HOME>/.claude/skills/${prefixSkillName(skill)}/**`)
   return [...new Set([...prompts, ...skills, ...referenceVariantAllow()])]
@@ -511,12 +512,13 @@ describe('write-set fence: the prompt-variant allowlist', () => {
     PROMPT_VARIANT_PATHS.filter(entry => entry.startsWith(`<HOME>/.claude/${kind}/devflow/`))
   const treeFiles = (dir: string): string[] => readdirSync(dir).filter(name => name.endsWith('.md'))
 
-  it('is the union of the off-tree rosters, file by file, plus the gated skill directories', () => {
+  it('is the off-tree union plus the Curate agent file and the gated skill directories', () => {
     // Non-vacuity: the roster really was read, and carries both kinds.
     expect(roster('commands').length).toBeGreaterThan(0)
     expect(roster('agents').length).toBeGreaterThan(0)
     for (const kind of PROMPT_VARIANT_KINDS) {
       const files = OFF_TREE_DIRS.flatMap(dirOf => treeFiles(dirOf(kind)))
+      if (kind === 'agents') files.push('curate.md')
       expect(roster(kind).map(entry => path.posix.basename(entry)).sort()).toEqual([...new Set(files)].sort())
     }
     expect(PROMPT_VARIANT_PATHS).toContain('<HOME>/.claude/skills/devflow:apply-decisions/**')
@@ -549,6 +551,7 @@ describe('write-set fence: the prompt-variant allowlist', () => {
     const [command] = roster('commands')
     const admitted = [
       agent, command,
+      '<HOME>/.claude/agents/devflow/curate.md',
       '<HOME>/.claude/skills/devflow:apply-decisions',
       '<HOME>/.claude/skills/devflow:apply-decisions/SKILL.md',
       '<HOME>/.devflow/manifest.json',
@@ -561,6 +564,11 @@ describe('write-set fence: the prompt-variant allowlist', () => {
     const stray = '<HOME>/.claude/agents/devflow/not-in-the-roster.md'
     expect(PROMPT_VARIANT_PATHS).not.toContain(stray)
     expect(fenceViolations([stray], ROW_ALLOW)).toEqual([stray])
+  })
+
+  it('rejects a write to the user-level Curate file', () => {
+    const userAgent = '<HOME>/.claude/agents/curate.md'
+    expect(fenceViolations([userAgent], ROW_ALLOW)).toEqual([userAgent])
   })
 
   it('rejects a write to a command outside the roster, and to another skill', () => {

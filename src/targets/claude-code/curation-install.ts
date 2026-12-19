@@ -157,7 +157,7 @@ const KINDS: readonly VariantKind[] = ['commands', 'agents'];
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-/** What a converge left the gated skill directories of one axis in. */
+/** What a converge left a gated skill or agent in. */
 export type CurationSkillState =
   /** Installed, or replaced because the bytes differed. */
   | 'installed'
@@ -891,6 +891,8 @@ export interface ConvergeWorkflowFoldersResult {
 }
 
 export interface ConvergeVariantAxesResult extends ConvergeCurationVariantsResult {
+  /** What the converge left the Curate agent in. */
+  curateAgent: CurationSkillState;
   /** What the compliance-artifact converge (the skill and the rule) did. */
   compliance: ConvergeComplianceArtifactsResult;
   /** What the references converge did: the overlay, then the removal list or the restore. */
@@ -996,15 +998,15 @@ export function workflowFoldersPosting(folders: ConvergeWorkflowFoldersResult, c
 
 /**
  * The one converge for every switch: it makes the installed tree match the machine's curation,
- * compliance and tdd switches. `devflow init`, `devflow curation`, `devflow compliance` and
- * `devflow tdd` all call it.
+ * compliance, tdd and design switches. Init and each of those toggles call it.
  *
- * It composes six per-kind converges, each a result and never a throw:
+ * It composes seven per-kind converges, each a result and never a throw:
  *   - {@link convergePromptVariants}: the commands and agents, for every axis;
  *   - {@link sweepLegacyDevflowFiles}: the retired command and rule files, by exact name, on every
  *     converge (a retired command that stays makes a compliance-off `posting` `left`);
  *   - the gated skills: apply-decisions follows the curation switch and test-driven-development
  *     the tdd switch;
+ *   - {@link convergeGatedAgents}: the Curate agent follows the curation switch;
  *   - {@link convergeFromManifest}: the compliance skill and rule, the one place the manifest
  *     becomes compliance options;
  *   - {@link convergeReferences}: the `devflow:git` references, which follow the compliance switch
@@ -1029,6 +1031,7 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
       ...notRun(switches, 'the Claude directory is not an absolute path'),
       skill: 'unchanged',
       tddSkill: 'unchanged',
+      curateAgent: 'unchanged',
       compliance: { removedPreexisting: false, converged: false, replacedLinks: [], refusedFolders: [] },
       references: {
         converged: false,
@@ -1062,6 +1065,13 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
   );
   const { curation: skill, tdd: tddSkill } = skills;
   warnLinkReport(skillLinks, warn);
+  const { state: curateAgent, links: curateLinks } = await attempt<Awaited<ReturnType<typeof convergeGatedAgents>>>(
+    'gated agents',
+    warn,
+    { state: 'failed', links: newLinkReport() },
+    () => convergeGatedAgents({ claudeDir, switches, plugins, warn, packageRoot }),
+  );
+  warnLinkReport({ replacedLinks: curateLinks.replacedLinks, refusedFolders: [] }, warn);
   const compliance = await attempt<ConvergeComplianceArtifactsResult>(
     'compliance artifacts',
     warn,
@@ -1109,6 +1119,7 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
       retired !== null &&
       (switches.compliance || retired.commandsLeft.length === 0) &&
       VARIANT_AXES.every(axis => skills[axis] !== 'failed') &&
+      curateAgent !== 'failed' &&
       compliance.converged &&
       references.converged &&
       workflowFolders.converged,
@@ -1118,6 +1129,7 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
     notInstalled: prompts.notInstalled,
     skill,
     tddSkill,
+    curateAgent,
     compliance,
     references,
     workflowFolders,
@@ -1128,8 +1140,8 @@ export async function convergeVariantAxes(opts: ConvergeVariantAxesOptions): Pro
       ),
       retiredCommandsPosting(retired, switches.compliance),
     ),
-    replacedLinks: [...prompts.replacedLinks, ...skillLinks.replacedLinks, ...compliance.replacedLinks],
-    refusedFolders: [...prompts.refusedFolders, ...compliance.refusedFolders],
+    replacedLinks: [...prompts.replacedLinks, ...skillLinks.replacedLinks, ...curateLinks.replacedLinks, ...compliance.replacedLinks],
+    refusedFolders: [...new Set([...prompts.refusedFolders, ...curateLinks.refusedFolders, ...compliance.refusedFolders])],
   };
 }
 

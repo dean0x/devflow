@@ -198,7 +198,25 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
 
     await expectAll('off');
     expect(await exists(skillDir()), 'the skill has no reader on a curation-off machine').toBe(false);
+    expect(await installedTree()).not.toContain('agents/curate.md');
     expect(await manifestCuration()).toBe(false);
+  }, SCENARIO_TIMEOUT_MS);
+
+  it('init --ambient --no-curation installs Refactor but not Curate', async () => {
+    init('--recommended', '--ambient', '--no-curation');
+
+    const tree = await installedTree();
+    expect(tree).toContain('agents/refactor.md');
+    expect(tree).not.toContain('agents/curate.md');
+  }, SCENARIO_TIMEOUT_MS);
+
+  it('init --curation restores Curate on a machine with curation off', async () => {
+    init('--recommended', '--no-curation');
+    expect(await installedTree()).not.toContain('agents/curate.md');
+
+    init('--recommended', '--curation');
+
+    expect(await installedTree()).toContain('agents/curate.md');
   }, SCENARIO_TIMEOUT_MS);
 
   it('init with curation on installs the curation-on prompts and the skill, byte for byte', async () => {
@@ -223,13 +241,15 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
     init('--recommended', '--curation');
     await expectAll('on');
     expect(await exists(skillDir())).toBe(true);
+    expect(await installedTree()).toContain('agents/curate.md');
 
-    // A partial install copies one plugin's files; every other plugin's installed file
-    // is the converge's to flip, and the skill the copy skipped is the converge's to remove.
+    // A partial install copies one plugin's files. The converge flips the other prompts
+    // and removes the gated skill and agent.
     init('--no-curation', '--plugin=implement');
 
     await expectAll('off');
     expect(await exists(skillDir())).toBe(false);
+    expect(await installedTree()).not.toContain('agents/curate.md');
     expect(await manifestCuration()).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
@@ -250,20 +270,25 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
 // ---------------------------------------------------------------------------
 
 describe('devflow curation --enable/--disable converges the install (AC-140, AC-141)', () => {
-  it('--enable brings back the curation-on prompts and the skill, and --disable reverses it', async () => {
+  it('--enable restores the curation-on prompts, the skill and Curate, and --disable reverses it', async () => {
     init('--recommended', '--no-curation');
     await expectAll('off');
+    expect(await installedTree()).not.toContain('agents/curate.md');
 
     const enabled = okCli(os.tmpdir(), 'curation', '--enable');
     await expectAll('on');
     expect(await fs.readFile(path.join(skillDir(), 'SKILL.md'), 'utf-8')).toBe(await fs.readFile(SKILL_SOURCE, 'utf-8'));
+    const source = await fs.readFile(path.join(ROOT, 'src', 'assets', 'agents', 'curate.md'));
+    expect(await fs.readFile(installedPrompt('agents', 'curate.md'))).toEqual(source);
     expect(await manifestCuration()).toBe(true);
-    expect(enabled).toContain('Installed prompts');
+    expect(enabled).toContain('the Curate agent installed');
 
-    okCli(os.tmpdir(), 'curation', '--disable');
+    const disabled = okCli(os.tmpdir(), 'curation', '--disable');
     await expectAll('off');
     expect(await exists(skillDir())).toBe(false);
+    expect(await installedTree()).not.toContain('agents/curate.md');
     expect(await manifestCuration()).toBe(false);
+    expect(disabled).toContain('the Curate agent removed');
   }, SCENARIO_TIMEOUT_MS);
 
   it('a toggle to the value already installed prints nothing about prompts and writes nothing', async () => {
@@ -318,9 +343,11 @@ describe('devflow curation --enable/--disable converges the install (AC-140, AC-
     const installed = await installedTree();
     expect(installed, 'a partial install carries one plugin\'s command').toContain('commands/implement.md');
     expect(installed).not.toContain('commands/research.md');
+    const gated = ['skills/devflow:apply-decisions', 'agents/curate.md'];
+    expect(installed).toEqual(expect.arrayContaining(gated));
 
     okCli(os.tmpdir(), 'curation', '--disable');
-    expect(await installedTree(), 'no file added; the skill removed').toEqual(installed.filter(f => f !== 'skills/devflow:apply-decisions'));
+    expect(await installedTree(), 'only the gated skill and agent are removed').toEqual(installed.filter(f => !gated.includes(f)));
     expect(await variantOf('commands', 'implement.md')).toBe('off');
     expect(await variantOf('agents', 'code.md')).toBe('off');
 
@@ -356,6 +383,7 @@ describe('devflow curation --enable/--disable converges the install (AC-140, AC-
     expect(out).toContain('0.0.1');
     await expectAll('on');
     expect(await exists(skillDir())).toBe(true);
+    expect(await installedTree()).toContain('agents/curate.md');
     expect(await manifestCuration(), 'the switch itself is still recorded').toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
@@ -373,7 +401,37 @@ describe('devflow curation --enable/--disable converges the install (AC-140, AC-
     expect(await variantOf('commands', 'implement.md'), 'the rest of the fan-out still converged').toBe('off');
     expect(await exists(skillDir())).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
+
+  it('a Curate failure warns and withholds the new install record', async () => {
+    init('--recommended', '--curation');
+    expect(await installedRecord()).toEqual(await machineOf());
+    const priorRecord = await installedRecord();
+    const curate = installedPrompt('agents', 'curate.md');
+    await fs.unlink(curate);
+    await fs.mkdir(curate);
+
+    const out = okCli(os.tmpdir(), 'curation', '--disable');
+
+    expect(out).toContain('could not converge the Curate agent');
+    expect((await fs.lstat(curate)).isDirectory()).toBe(true);
+    expect(await manifestCuration()).toBe(false);
+    expect(await installedRecord()).toEqual(priorRecord);
+  }, SCENARIO_TIMEOUT_MS);
 });
+
+it.each([
+  ['compliance', '--set', 'gdpr'],
+  ['tdd', '--disable'],
+  ['design', '--enable'],
+])('a %s toggle removes a Curate file left on a curation-off machine', async (...args) => {
+  init('--recommended', '--no-curation');
+  await fs.writeFile(installedPrompt('agents', 'curate.md'), '# Curate from an earlier install\n');
+
+  const out = okCli(os.tmpdir(), ...args);
+
+  expect(await installedTree()).not.toContain('agents/curate.md');
+  expect(out).toContain('the Curate agent removed');
+}, SCENARIO_TIMEOUT_MS);
 
 // ---------------------------------------------------------------------------
 // Shadows
