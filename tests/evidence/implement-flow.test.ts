@@ -32,7 +32,7 @@
  *          the publication partial (its third importer, after the policy resolves).
  *   AC-9   /plan's artifact carries a `## Test Plan` section (required section
  *          7): Gate 2 shows the TP lines in the imported TP-line contract, and
- *          Phase 14 runs `check tp` over them before the artifact's one write —
+ *          Phase 14 runs `check tp --section` after the artifact's one DRAFT write —
  *          so the contract text, whose "Write every" would read as a second write
  *          instruction, stays out of Phase 14 (g5-issue-flow's single-write rule).
  *
@@ -598,14 +598,14 @@ describe('T3: a run with a BLOCKING scenario skipped for its environment reports
 // ---------------------------------------------------------------------------
 
 const CONTRACT_HEAD = '**Test-plan line (TP).**'
-const PLAN_CHECK = '**Check the test plan before the artifact exists:**'
+const PLAN_CHECK = 'node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp \'{the artifact path}\' --section; echo "exit=$?"'
 const PLAN_WRITE = '**Write the artifact now**'
 
 const PLAN_ORDER: readonly OrderRule[] = [
   { label: 'Gate 2 shows the TP lines in the contract\'s shape', before: '#### Phase 13: Gate 2', after: CONTRACT_HEAD },
   { label: 'the contract stays out of Phase 14', before: CONTRACT_HEAD, after: '#### Phase 14: Output' },
   { label: 'the Test Plan section is listed in Phase 14', before: '#### Phase 14: Output', after: '8. **Test Plan** — ' },
-  { label: 'the plan is checked before the artifact is written', before: PLAN_CHECK, after: PLAN_WRITE },
+  { label: 'the artifact exists before the on-disk check', before: PLAN_WRITE, after: PLAN_CHECK },
 ]
 
 /** Named collector: what /plan's built text lacks for the `## Test Plan` section. */
@@ -614,28 +614,27 @@ function collectPlanTestPlanDefects(plan: string): string[] {
   const lines = plan.split('\n')
   if (lines.filter(l => l === '### 7. PR Description Guidance').length !== 1) out.push('`### 7.` lost its number')
   if (!lines.some(l => l.startsWith('   - Test strategy — the test plan as TP lines'))) out.push('Gate 2 does not list the TP lines')
-  const check = lines.find(l => l.startsWith('node ') && l.includes('verify-evidence.cjs" check tp <that file>; echo "exit=$?"'))
-  if (check === undefined) out.push('Phase 14 runs no `check tp`')
   return out
 }
 
 describe('AC-9: /plan keeps a checked `## Test Plan` section', () => {
-  it('Gate 2 shows the contract, the Test Plan section is listed and the check precedes the one write', () => {
+  it('Gate 2 shows the contract and Phase 14 checks the section in the written artifact', () => {
     const plan = requireDistFile('plan.md')
     expect(plan.split(CONTRACT_HEAD).length - 1, 'the contract expands exactly once').toBe(1)
     expect(collectPlanTestPlanDefects(plan)).toEqual([])
   })
 
-  it('known-bad probes: a lost Test Plan section and a check moved after the write are reported', () => {
+  it('known-bad probes: a lost Test Plan section and a check moved before the write are reported', () => {
     const plan = requireDistFile('plan.md')
     const noSection = plan.replace('8. **Test Plan** — ', '8. Test plan — ')
     expect(noSection, 'the seed must land').not.toBe(plan)
     expect(collectPlanTestPlanDefects(noSection)).toEqual([
       'plan.md: [the Test Plan section is listed in Phase 14] after anchor absent: "8. **Test Plan** — "',
     ])
-    const late = plan.replace(PLAN_CHECK, 'Check later:').replace(PLAN_WRITE, `${PLAN_WRITE}\n\n${PLAN_CHECK}`)
-    expect(collectPlanTestPlanDefects(late)).toEqual([
-      `plan.md: [the plan is checked before the artifact is written] "${PLAN_CHECK}" does not precede "${PLAN_WRITE}"`,
+    expect(plan).toContain(PLAN_CHECK)
+    const early = plan.replace(PLAN_CHECK, '').replace(PLAN_WRITE, `${PLAN_CHECK}\n\n${PLAN_WRITE}`)
+    expect(collectPlanTestPlanDefects(early)).toEqual([
+      `plan.md: [the artifact exists before the on-disk check] "${PLAN_WRITE}" does not precede "${PLAN_CHECK}"`,
     ])
   })
 })
@@ -679,7 +678,7 @@ const CODE_FAMILY_SPAWNS = CODE_AGENT_TYPES.map(type => `Agent(subagent_type="${
 const TICKET_ASK = '**Ticket link, only when `ISSUE_REQUIRED` is `true`:**'
 const RECORD = '**Record the exception at once**'
 const TEST_PLAN_STEP = '**Test plan.** Before any Code spawn'
-const KEEP_CLAIMED_EXITS = 'keep `## Claims`, and the expected exit of each TP line that has a claim, byte-identical, also when the copied line differs'
+const KEEP_CLAIMS = 'Seed preserves `## Claims` byte for byte.'
 const MISSING_ASK = '**Missing test plan, only when `EVIDENCE_POLICY` is `required`:**'
 const OUTPUTS = '**Test-plan outputs**'
 const STANDARD_LINE = 'When `EVIDENCE_POLICY` is `standard`, a missing test plan is never asked about'
@@ -724,7 +723,7 @@ const PHASE1_ORDER: readonly OrderRule[] = [
   { label: 'the policy resolves before setup-task', before: 'resolve-evidence-policy.cjs', after: 'OPERATION: setup-task' },
   { label: 'setup-task runs before the ticket ask', before: 'OPERATION: setup-task', after: TICKET_ASK },
   { label: 'the ticket exception is recorded before the test-plan step', before: RECORD, after: TEST_PLAN_STEP },
-  { label: 'the test plan is checked before it can be missing', before: 'check tp "{worktree}/.devflow/docs/evidence-{branch_slug}.md"', after: MISSING_ASK },
+  { label: 'the test plan is checked before it can be missing', before: 'seed --evidence', after: MISSING_ASK },
   { label: 'the missing-plan ask precedes the outputs', before: MISSING_ASK, after: OUTPUTS },
   { label: 'the outputs are set before Phase 2', before: OUTPUTS, after: '### Phase 2: Implement' },
   { label: 'the base name is captured before the base resolves', before: CAPTURE, after: RESOLVER },
@@ -846,16 +845,16 @@ describe('AC-9: /implement writes and checks the test plan before any Code spawn
     expect(collectCodeSpawnsBefore(spawned, RESOLVER)).toHaveLength(1)
   })
 
-  it('the check and the render run the installed script over the evidence file', () => {
+  it('seed and render run the installed script over the evidence file', () => {
     const lines = implementMd().split('\n')
     const script = 'node "$HOME/.devflow/scripts/verify-evidence.cjs"'
-    expect(lines).toContain(`${script} check tp "{worktree}/.devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"`)
+    expect(lines).toContain(`${script} seed --evidence '{EVIDENCE_FILE}' --plan '{PLAN_FILE}'; echo "exit=$?"`)
     expect(lines).toContain(`${script} render --plan "{worktree}/.devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"`)
   })
 
-  it.each(IMPLEMENT_KEYS)('%s: /implement preserves claimed expected exits on a re-run', (key) => {
+  it.each(IMPLEMENT_KEYS)('%s: /implement preserves Claims via seed on a re-run', (key) => {
     const rule = implementMdOfKey(key).split('\n').find(line => line.startsWith(TEST_PLAN_STEP))
-    expect(rule).toContain(KEEP_CLAIMED_EXITS)
+    expect(rule).toContain(KEEP_CLAIMS)
   })
 })
 
@@ -1003,10 +1002,11 @@ describe('AC-10/AC-11: the spawns carry the test plan', () => {
     expect(collectTestPlanForwarding(gained).violations).toEqual([expect.stringContaining('a Code spawn carries PR_TEST_PLAN_BLOCK')])
   })
 
-  it('the Phase 7 Test spawn passes TEST_PLAN from the evidence file', () => {
+  it('the Phase 7 Test spawn passes the evidence file and digest', () => {
     const tests = parseFences(phaseSection(implementMd(), H.p7) ?? '').filter(f => isAgentBlock(f, 'Test'))
     expect(tests, 'the Phase 7 Test spawn').toHaveLength(1)
-    expect(tests[0]).toContain("TEST_PLAN: {the TP lines of the evidence file's ## Test Plan section, or (none)}")
+    expect(tests[0]).toContain('TEST_PLAN_FILE: {TEST_PLAN_FILE, or (none)}')
+    expect(tests[0]).toContain('TEST_PLAN_SHA256: {TEST_PLAN_SHA256, or (none)}')
   })
 })
 
@@ -2832,8 +2832,8 @@ function collectOffAskDefects(content: string): string[] {
     need('the missing ask is not keyed on the required policy', missing.startsWith(MISSING_ASK))
     need('the missing ask does not offer exactly the two options', /- \*\*Record an exception\*\* —[\s\S]*- \*\*Stop\*\* — report `BLOCKED \(no test plan\)`/.test(missing))
     need('the missing ask records kind test-plan', missing.includes('as kind `test-plan`'))
-    need('the missing ask writes the evidence file, not the handoff file', missing.includes('`## Evidence Exceptions` section of `EVIDENCE_FILE`') && !missing.includes('handoff-'))
-    need('the missing ask does not set EVIDENCE_EXCEPTIONS', missing.includes('set `EVIDENCE_EXCEPTIONS` to that section'))
+    need('the missing ask writes the evidence file, not the handoff file', missing.includes('to `EVIDENCE_EXCEPTIONS` under `## Evidence Exceptions`') && !missing.includes('handoff-'))
+    need('the missing ask does not set EVIDENCE_EXCEPTIONS', content.includes('reseed once with `--no-plan` and the updated headed exceptions file'))
     need('the missing ask names no project-file remedy', missing.includes('`.devflow/project.json`'))
   }
   // The Handoff Protocol line only forbids a Code agent from rewriting the section the handoff file may hold.
@@ -2930,7 +2930,7 @@ describe('#648 AC-26: the compliance-off builds keep both asks and record an exc
   it('the Test plan step writes EVIDENCE_EXCEPTIONS into the evidence file and the outputs name the evidence file as its one home', () => {
     for (const [label, key] of COMPLIANCE_OFF_IMPLEMENT_BUILDS) {
       const md = implementMdComplianceOff(key)
-      expect(md, label).toContain('`## Evidence Exceptions`, a byte copy of `EVIDENCE_EXCEPTIONS` present only while that is not `(none)`')
+      expect(md, label).toContain('If `EVIDENCE_EXCEPTIONS` is not `(none)`, Write just its headed section')
       expect(md, label).toContain('its `## Evidence Exceptions` section now a byte copy of `EVIDENCE_EXCEPTIONS` (absent when that is `(none)`)')
       expect(md, label).not.toContain('handoff-{branch_slug}.md` exception')
     }
@@ -2947,7 +2947,7 @@ describe('#648 AC-26: the compliance-off builds keep both asks and record an exc
     expect(collectOffAskDefects(md)).toEqual([])
     expect(collectOffAskDefects(seedOnce(md, '- **Stop** — report `BLOCKED (no ticket link)`', '- **Skip** — report `BLOCKED (no ticket link)`'))).toEqual(['the ticket ask does not offer the two options'])
     expect(collectOffAskDefects(seedOnce(md, 'set `EVIDENCE_EXCEPTIONS` to the rendered section.', 'set `PR_EXCEPTIONS` to the rendered section.'))).toEqual(['the record step does not set EVIDENCE_EXCEPTIONS'])
-    expect(collectOffAskDefects(seedOnce(md, '`## Evidence Exceptions` section of `EVIDENCE_FILE`', '`## Evidence Exceptions` section of `{worktree}/.devflow/docs/handoff-{branch_slug}.md`')).length).toBeGreaterThan(0)
+    expect(collectOffAskDefects(seedOnce(md, 'to `EVIDENCE_EXCEPTIONS` under `## Evidence Exceptions`', 'to the `## Evidence Exceptions` section of `{worktree}/.devflow/docs/handoff-{branch_slug}.md`')).length).toBeGreaterThan(0)
     expect(collectOffAskDefects(seedOnce(md, '**Missing test plan, only when', '**Missing plan, only when')).length).toBeGreaterThan(0)
     expect(collectOffAskDefects(seedOnce(md, 'ask with AskUserQuestion before any Code spawn — "No tracker issue', 'ask before any Code spawn — "No tracker issue'))).toEqual(['the ticket ask is not an AskUserQuestion before any Code spawn'])
   })

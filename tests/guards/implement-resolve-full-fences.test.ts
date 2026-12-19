@@ -53,16 +53,19 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 2: Implement', 'Code', 3, 'c7c5e406487300fa427613c300c5d3b465b4918994c34406fac503f9205a77c9'],
     ['Phase 2: Implement', 'Code+Code', 1, '6f7dc352c3da5a501e2142ad82ed3cb3a7eac0692d9a22f793ddbd8a826ac528'],
     ['Phase 3: Polish', 'Polish', 1, '6ed165778357a4b2b4bbeaf9479e56d91b79b369ca33ff560c727b192f3fa5b8'],
-    ['Phase 4: Self-Review', 'Harden', 1, '9386a6f3d97bf66d418986dd7d19823112f8b56d49df6a1185afe2f3a7124374'],
+    // Pass the plan Overview by path and line range.
+    ['Phase 4: Self-Review', 'Harden', 1, '6ba222d6150f53fbf11c08dbdad582f4d9138a92bf2a9439be1f105920a9243d'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],
     ['Phase 5: Alignment Check', 'Fix', 1, 'bfa8ba889fcfc6c9fd64dfb725c3ec6912f6c76ea0ff3d5b802188f14e2caeab'],
     ['Phase 6: Validate', 'Validate', 1, 'ff73c33d68b52ecd8fc8379e16ef21eb616a9f491ccea7ba9398439b584e8c7e'],
     ['Phase 6: Validate', 'Fix', 1, 'fd53825261f6a8dde6a7e4652813cbc5fce3cf8e7eb08341cfeaf350e6f7363a'],
-    ['Phase 7: QA Testing', 'Test', 1, '0a4750b09e0fe56591f9569dc57414a60fca6b32369b9156e0a0e407a09fed1f'],
+    // Pass the test plan by path and digest.
+    ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'ba216845d64d63e6090c291de4fc7c7177f5746b19b6a0c8c7080039da6c065c'],
     ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'f23f8db756871edc4e2a055e9f1e2acfc107406f9eb5829bc3795201c533ba4a'],
     ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
-    ['Phase 9: Open PR', 'Test', 1, '7105efd265c8fca7bd5385adc9f61c142dcb35810c6149499c08f70ce7d35053'],
+    // Pass the plan, digest and selected TP IDs by field.
+    ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
     ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, 'bed1e6fbe97f0d1ecd213afb7ee577f985531e7651f7aafadb7adfeba4761d37'],
   ],
   'dist/commands/resolve.md': [
@@ -87,16 +90,19 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 2: Implement', 'Code', 3, '70b938db21cc6ea52c752d4df80856342b4a2de08310bcea7148eba4f81889a8'],
     ['Phase 2: Implement', 'Code+Code', 1, '0459138039397b653c8a141c74d0e6bd7f0943af29c86a5ff12bf88a6602ba59'],
     ['Phase 3: Polish', 'Polish', 1, '6ed165778357a4b2b4bbeaf9479e56d91b79b369ca33ff560c727b192f3fa5b8'],
-    ['Phase 4: Self-Review', 'Harden', 1, '6609bb6137ed0b608d056afde495d636e855909298585c5fbc0968857c429947'],
+    // Pass the plan Overview by path and line range.
+    ['Phase 4: Self-Review', 'Harden', 1, 'cf2b7f4699c5a04ba4eec24ea854122309b37196913cbc1f090c0f809e32f898'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],
     ['Phase 5: Alignment Check', 'Fix', 1, '55734db9b872111c7b21c8b7c0c698bbce695aa009beb85d482f7236dbac6bf3'],
     ['Phase 6: Validate', 'Validate', 1, 'ff73c33d68b52ecd8fc8379e16ef21eb616a9f491ccea7ba9398439b584e8c7e'],
     ['Phase 6: Validate', 'Fix', 1, '5bcec7eb869c856b9aeb561132729b31fe1f25643cda222d101653096c935aec'],
-    ['Phase 7: QA Testing', 'Test', 1, '0a4750b09e0fe56591f9569dc57414a60fca6b32369b9156e0a0e407a09fed1f'],
+    // Pass the test plan by path and digest.
+    ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'dcc10ca1774583fd086a8daf5ccf8a10c82fb09af7d1542eaaee85423171940a'],
     ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'f23f8db756871edc4e2a055e9f1e2acfc107406f9eb5829bc3795201c533ba4a'],
     ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
-    ['Phase 9: Open PR', 'Test', 1, '7105efd265c8fca7bd5385adc9f61c142dcb35810c6149499c08f70ce7d35053'],
+    // Pass the plan, digest and selected TP IDs by field.
+    ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
     ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '0796535f4b4dc827c7e9dbe0d75279114cac86e56d6000450e44ae5c881a4101'],
   ],
   'dist/curation-off/commands/resolve.md': [

@@ -120,6 +120,8 @@ Assign to each verified finding:
 
 Write the report to `{OUTPUT_PATH}` with the Write tool (run `mkdir -p` on its parent directory first), and confirm the write in your final message.
 
+Number all findings and Suggestions from 1 in body order. Use one title line per finding. Put only extra locations below a group title.
+
 Report format for `{OUTPUT_PATH}`:
 
 ```markdown
@@ -133,33 +135,26 @@ Report format for `{OUTPUT_PATH}`:
 (CRITICAL and HIGH severity bugs — must fix before merge)
 
 ### CRITICAL
-**{Bug Title}** — `file.ts:123`
-**Confidence**: {n}% | **Severity**: CRITICAL
-- Problem: {description of the bug}
-- Impact: {what happens when this triggers}
-- Evidence: {code snippet or line reference from diff}
-- Fix: {specific, implementable suggestion}
+**[I{n}] CRITICAL: {title}** — `file.ts:123` — Confidence: {n}%
+- Problem: {bug}
+- Impact: {effect}
+- Evidence: {code or diff reference}
+- Fix: {specific fix}
 
-**{Bug Title} ({N} occurrences)** — Confidence: {n}%
-- `file1.ts:12`, `file2.ts:45`, `file3.ts:89`
-- Problem: {shared pattern description}
+**[I{n}] CRITICAL: {title} ({N} occurrences)** — `file1.ts:12` — Confidence: {n}%
+- `file2.ts:45`, `file3.ts:89`
+- Problem: {shared pattern}
 - Impact: {combined impact}
-- Fix: {fix that applies to all occurrences}
+- Fix: {fix for all locations}
 
 ### HIGH
-{bugs with **Confidence**: {n}% each...}
+{findings in the same format}
 
 ## Issues in Code You Touched (Should Fix)
-
-(MEDIUM severity bugs — fix while here)
-
-{bugs with **Confidence**: {n}% each...}
+{MEDIUM findings in the same format}
 
 ## Pre-existing Issues (Not Blocking)
-
-(LOW severity bugs — informational only)
-
-{bugs with **Confidence**: {n}% each...}
+{LOW findings in the same format}
 
 ## Acceptance Criteria Coverage
 
@@ -173,7 +168,8 @@ Report format for `{OUTPUT_PATH}`:
 
 (Max 3 items with 60-79% confidence. Brief description only — no code fixes.)
 
-- **{Issue}** — `file.ts:456` (Confidence: {n}%) — {brief description}
+- **[I{n}] {SEVERITY}: {title}** — `file.ts:456` — Confidence: {n}%
+  {brief description}
 
 ## Summary
 | Category | CRITICAL | HIGH | MEDIUM | LOW |

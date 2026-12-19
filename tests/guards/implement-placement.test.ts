@@ -208,20 +208,20 @@ const ROWS: readonly Row[] = [
   },
   {
     no: '13a',
-    item: 'Test-plan check: rewrite once',
-    anchor: 'rewrite the section once',
+    item: 'Test-plan seed: fix fallback lines once',
+    anchor: 'Fix TP lines once.',
     section: PHASE_1,
   },
   {
     no: '13b',
-    item: 'Test-plan check: drop the section if it still fails',
-    anchor: 'drop the `## Test Plan` section from the file',
+    item: 'Test-plan seed: use no plan after a second refusal',
+    anchor: 'A second exit 5 runs `seed --no-plan`.',
     section: PHASE_1,
   },
   {
     no: '13c',
     item: 'Test-plan check: a required policy asks',
-    anchor: 'Missing test plan, only when `EVIDENCE_POLICY` is `required`:** when the check above leaves the test plan missing',
+    anchor: 'Missing test plan, only when `EVIDENCE_POLICY` is `required`:**',
     section: PHASE_1,
   },
   {
@@ -233,7 +233,7 @@ const ROWS: readonly Row[] = [
   {
     no: '14',
     item: 'Test-plan scenario text',
-    anchor: 'a scenario holds no `#`, `@` or `/`',
+    anchor: 'no outer space, `<`, `>`, backtick, `[`, `]`, `#`, `@`, `/` or ` — method:`',
     section: PHASE_1,
   },
   {

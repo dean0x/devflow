@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Smaller session context for workflow commands** ([#848](https://github.com/dean0x/devflow/issues/848)). `/implement`, `/code-review`, `/plan` and `/resolve` keep less text in the main session. The main session reads only the plan parts and report lines that it uses, and agents read the full files by path. A script copies the Test Plan into the evidence file, and the Test agent reads it there. Each review finding starts with a numbered title line, and `/resolve` lists findings from those lines. The Code, Evaluate, Test, Harden and Review agents now also read the plan Overview. There is no new switch or command.
+
 ---
 
 ## [3.29.0] - 2026-12-19

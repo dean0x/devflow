@@ -2251,7 +2251,9 @@ export function collectStoredHeadDefects(body: string, shape: DiffRangeShape): s
   if (read.length !== 1 || !read[0].includes(readPath)) out.push(`the stored ${shape.head} head is not read under the absolute git directory`)
   else if (!read[0].includes(`\`{gd}\` being what \`git -C "{worktree}" rev-parse --absolute-git-dir\` prints:`)) out.push(`${shape.step} does not say what {gd} is`)
   if (new RegExp(`\\.devflow/docs/[^\\s\`"]*${escapeRe(shape.marker)}`).test(body)) out.push(`the ${shape.head} head marker sits in the docs tree`)
-  if (/ls-files/.test(s)) out.push(`${shape.step} checks the ${shape.head} head with the tracked-file probe ls-files`)
+  if (s.split(/^\d+\. /m).some(item => item.includes(readPath) && /\bls-files\b/.test(item))) {
+    out.push(`${shape.step} checks the ${shape.head} head with the tracked-file probe ls-files`)
+  }
   const writes = body.split('\n').filter(l => l.includes(shape.marker) && l.includes('rev-parse HEAD'))
   if (writes.length !== 1) out.push(`the ${shape.head} head is written ${writes.length} times, expected once`)
   else {

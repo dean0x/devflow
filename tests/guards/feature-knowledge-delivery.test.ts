@@ -23,7 +23,7 @@
  *   - the eight load hosts (six call `knowledge_load()`, implement calls `knowledge_load_after_root()`,
  *     and `release`) carry the block
  *     format, the Bash heading listing and the legacy label, and never the Grep tool;
- *   - no shipped prompt tells an agent to read a KB in full or to concatenate whole KBs;
+ *   - no shipped prompt calls for a whole KB by default or concatenates whole KBs;
  *   - every spawn site that passes the input names the variable of its tier;
  *   - every Produces line that lists FEATURE_KNOWLEDGE also lists FEATURE_KNOWLEDGE_RULES;
  *   - each agent's Input line, the quality-gates line and the plan Explore instruction describe the
@@ -37,7 +37,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'fs'
 import * as path from 'path'
 
-import { ROOT, collectCodeSpawnSites, requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
+import { ROOT, collectCodeSpawnSites, compiledBuilds, requireDistFile, requireDistFiles, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
 
 const LOAD_HEADING = '### Load Feature Knowledge'
 
@@ -112,15 +112,12 @@ describe('the load text delivers a block per KB (D-KB-DELIVERY-TIERS, D-KB-LEGAC
     expect(defects).toEqual([])
   })
 
-  it('the curation-off variants of the load hosts deliver the same blocks', () => {
-    let variants = 0
+  it('every emitted variant has the same delivery contract and names no Grep tool', () => {
     for (const name of LOAD_HOSTS) {
-      const off = resolveCurationOffSource('commands', name)
-      if (off === null) continue
-      variants++
-      expect(collectLoadDefects(`curation-off/${name}`, off)).toEqual([])
+      const builds = compiledBuilds('commands', name)
+      expect(builds.map(({ key }) => key), name).toContain('curation-off')
+      expect(builds.flatMap(({ label, text }) => collectLoadDefects(label, text))).toEqual([])
     }
-    expect(variants, 'no load host has a curation-off variant').toBeGreaterThanOrEqual(8)
   })
 
   it('known-bad probe: each missing element, a doubled block and the Grep tool are each reported', () => {

@@ -254,6 +254,7 @@ describe('module surface', () => {
 
 describe('usage (exit 1, stdout empty)', () => {
   const SHA = 'a'.repeat(40)
+  const DIGEST = 'a'.repeat(64)
   const FLAGS = 'the flags are absent, repeated or bad'
   const GATE_ALONE = 'gate takes no plan and no other claim'
   const notOne = (k: number): string => `argument ${k} is not one TP claim of the form TP-n=PASS, FAIL or SKIP with an optional exit`
@@ -270,6 +271,14 @@ describe('usage (exit 1, stdout empty)', () => {
     ['check wave, which is no kind', ['check', 'wave', 'x']],
     ['check wave --links-only, which is no kind', ['check', 'wave', '--links-only', 'x']],
     ['check tp with --links-only', ['check', 'tp', '--links-only', 'a']],
+    ['check tp with ids but no digest', ['check', 'tp', 'f', '--ids', 'TP-1']],
+    ['check tp with a non-hex digest', ['check', 'tp', 'f', '--sha256', `${DIGEST.slice(1)}g`]],
+    ['check tp with a short digest', ['check', 'tp', 'f', '--sha256', DIGEST.slice(1)]],
+    ['check tp with an uppercase digest', ['check', 'tp', 'f', '--sha256', DIGEST.toUpperCase()]],
+    ['check tp with TP-0', ['check', 'tp', 'f', '--sha256', DIGEST, '--ids', 'TP-0']],
+    ['check tp with TP-201', ['check', 'tp', 'f', '--sha256', DIGEST, '--ids', 'TP-201']],
+    ['check block with --section', ['check', 'block', 'f', '--section']],
+    ['check tp with both --section and --sha256', ['check', 'tp', 'f', '--section', '--sha256', DIGEST]],
     ['render without --plan', ['render']],
     ['render with a positional', ['render', 'x']],
     ['verify without --pr', ['verify']],
@@ -292,6 +301,9 @@ describe('usage (exit 1, stdout empty)', () => {
     ['claim with a flag after the gate', ['claim', '--evidence', 'e.md', '--head', SHA, 'gate', '--plan', 'p.md'], GATE_ALONE],
     ['claim with a flag after the TP claims', ['claim', '--evidence', 'e.md', '--head', SHA, 'TP-1=PASS', '--plan', 'p.md'], 'argument 2 is a flag after the claims'],
     ['claim gate with --plan', ['claim', '--evidence', 'e.md', '--head', SHA, '--plan', 'p.md', 'gate'], GATE_ALONE],
+    ['claim gate with --tp-sha256', ['claim', '--evidence', 'e.md', '--head', SHA, '--tp-sha256', DIGEST, 'gate'], GATE_ALONE],
+    ['claim with both --plan and --tp-sha256', ['claim', '--evidence', 'e.md', '--head', SHA, '--plan', 'p.md', '--tp-sha256', DIGEST, 'TP-1=PASS'], FLAGS],
+    ['claim with a short digest', ['claim', '--evidence', 'e.md', '--head', SHA, '--tp-sha256', DIGEST.slice(1), 'TP-1=PASS'], FLAGS],
     ['claim gate with a TP', ['claim', '--evidence', 'e.md', '--head', SHA, 'gate', 'TP-1=PASS'], GATE_ALONE],
     ['claim a TP before gate', ['claim', '--evidence', 'e.md', '--head', SHA, 'TP-1=PASS', 'gate'], GATE_ALONE],
     ['claim with an outcome that is not PASS, FAIL or SKIP', ['claim', '--evidence', 'e.md', '--head', SHA, 'TP-1=PASSED'], notOne(1)],
@@ -317,7 +329,9 @@ describe('usage (exit 1, stdout empty)', () => {
 
   for (const [label, args, cause] of USAGE_CASES) {
     it(`${label} → exit 1, empty stdout, usage on stderr`, () => {
-      const r = runMain(args, { exec: () => { throw new Error('usage must make no call') } })
+      let calls = 0
+      const r = runMain(args, { exec: () => { calls++; return { status: 0 } } })
+      expect(calls).toBe(0)
       expect(r.code).toBe(1)
       expect(r.stdout).toBe('')
       expect(r.stderr).toMatch(/Usage:/)
@@ -401,6 +415,23 @@ describe('check', () => {
       expect(r.stdout).toBe('')
     })
   }
+
+  it('checks a whole artifact only when section mode is set', () => {
+    const file = writeScratch(scratch('check-section'), 'design.md',
+      `# Design\n## Overview\n   \`\`\`md\n## Test Plan\nNot a TP line\n   \`\`\`\n## 2. Test Plan\n${GOOD_TP}\n## Next\nNot a TP line\n`)
+    expect(runMain(['check', 'tp', '--section', file])).toMatchObject({ code: 0, stdout: '', stderr: '' })
+    expect(runMain(['check', 'tp', file])).toMatchObject({ code: 5, stdout: '' })
+  })
+
+  it('checks the final line of a section even without a line terminator', () => {
+    const file = writeScratch(scratch('check-section-last'), 'design.md', `## Test Plan\n${GOOD_TP}\nNot a TP line`)
+    expect(runMain(['check', 'tp', file, '--section'])).toMatchObject({ code: 5, stdout: '' })
+  })
+
+  it('does not accept a bare TP file in section mode', () => {
+    const file = writeScratch(scratch('check-section-bare'), 'lines.md', `${GOOD_TP}\n`)
+    expect(runMain(['check', 'tp', file, '--section'])).toMatchObject({ code: 5, stdout: '' })
+  })
 
   it('an unreadable file is input-unusable (exit 2), never "valid"', () => {
     const dir = scratch('check-missing')
@@ -1733,6 +1764,35 @@ describe('a git-tracked evidence or out file counts as absent, like a tracked co
     if (staged.length > 0) realGit(dir, home, ['add', '--', ...staged])
     return dir
   }
+
+  it('refuses tracked section and digest inputs but keeps the plain TP check unchanged', () => {
+    const section = `## Test Plan\n${tpLine(1, 'x', 'manual')}\n`
+    const repo = repoWith({ 'plan.md': { text: section, state: 'staged' } })
+    const plan = path.join(repo, 'plan.md')
+    const alias = path.join(repo, 'alias.md')
+    fs.symlinkSync(plan, alias)
+    expect(runMain(['check', 'tp', plan])).toMatchObject({ code: 0, stdout: '' })
+    for (const input of [plan, alias]) {
+      expect(runMain(['check', 'tp', input, '--section'])).toMatchObject({ code: 2, stdout: '' })
+      expect(runMain(['check', 'tp', input, '--sha256', sha256(section)])).toMatchObject({ code: 2, stdout: '' })
+    }
+  })
+
+  it('refuses malformed or tracked exceptions without a change to existing evidence', () => {
+    const exceptions = '## Evidence Exceptions\n- `test-plan` self-attested by @octocat at 2026-09-25T10:00:00Z: no plan\n'
+    const repo = fs.realpathSync(repoWith({
+      'tracked.md': { text: exceptions, state: 'staged' },
+      'invalid.md': { text: 'not an exception', state: 'untracked' },
+    }))
+    const dir = path.join(repo, '.devflow', 'docs')
+    fs.mkdirSync(dir, { recursive: true })
+    const evidence = writeScratch(dir, 'evidence-test.md', file)
+    for (const name of ['tracked.md', 'invalid.md']) {
+      const result = runMain(['seed', '--evidence', evidence, '--no-plan', '--exceptions', path.join(repo, name)])
+      expect(result).toMatchObject({ code: 2, stdout: '' })
+      expect(fs.readFileSync(evidence, 'utf8')).toBe(file)
+    }
+  })
 
   it.each(['committed', 'staged'] as const)('a %s evidence file is not read: verify acts as if --evidence was not given', state => {
     const repo = repoWith({ 'evidence.md': { text: file, state } })
@@ -3087,7 +3147,7 @@ describe('claim — appends the claim lines of a report to the evidence file', (
     it.each([
       ['a --plan file that is not a plan', (): string => writeScratch(scratch('claim-plan'), 'plan.md', 'not a plan\n'), noCalls],
       ['a --plan file that git tracks', (): string => writeScratch(scratch('claim-plan'), 'tracked-plan.md', evidenceFile(PLAN)), ((file, args) => (
-        args.includes('ls-files') && args[args.length - 1] === 'tracked-plan.md'
+        args.includes('ls-files') && args.at(-1)?.endsWith('/tracked-plan.md')
           ? { status: 0, stdout: Buffer.from('tracked-plan.md\0'), stderr: Buffer.alloc(0) }
           : noCalls(file, args)
       )) as ExecFn],
@@ -3605,11 +3665,12 @@ describe('source guards (verify-evidence.cjs)', () => {
     expect(collectMarkerLiterals(`${SOURCE}\nconst m = '<!-- devflow:evidence head:';\n`)).toHaveLength(1)
   })
 
-  it('requires only node built-ins and its sibling, by __dirname', () => {
+  it('requires only Node built-ins and installed scripts by __dirname', () => {
     const requires = [...SOURCE.matchAll(/\brequire\(((?:[^()]|\([^()]*\))*)\)/g)].map(m => m[1])
     expect(requires).toEqual([
       "'fs'", "'path'", "'os'", "'crypto'", "'child_process'",
-      "path.join(__dirname, 'pr-evidence.cjs')", "path.join(__dirname, 'ci-wait.cjs')",
+      "path.join(__dirname, 'pr-evidence.cjs')", "path.join(__dirname, 'plan-files.cjs')",
+      "path.join(__dirname, 'hooks/lib/tracked-areas.cjs')", "path.join(__dirname, 'ci-wait.cjs')",
     ])
   })
 

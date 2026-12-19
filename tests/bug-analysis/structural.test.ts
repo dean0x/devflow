@@ -2254,6 +2254,26 @@ function collectDebugSeverityDefects(agent: string): string[] {
     .map(line => `the Debug severity mapping lacks this line, in order: ${line}`);
 }
 
+describe('finding titles for review and bug analysis', () => {
+  it.each([
+    ['review', resolveAgentSource('review').content],
+    ['bug-analysis', agentContent],
+  ])('%s uses one numbered title per finding, including groups and suggestions', (mode, agent) => {
+    const report = extractSection(agent, '## Output', '## Summary');
+    const titles = report.split('\n').filter(line => /^(?:- )?\*\*\[I\{n\}\] /.test(line));
+    expect(titles).toEqual([
+      '**[I{n}] CRITICAL: {title}** — `file.ts:123` — Confidence: {n}%',
+      '**[I{n}] CRITICAL: {title} ({N} occurrences)** — `file1.ts:12` — Confidence: {n}%',
+      '- **[I{n}] {SEVERITY}: {title}** — `file.ts:456` — Confidence: {n}%',
+    ]);
+    expect(report).not.toContain('**Confidence**:');
+    expect(report).toContain('Number all findings and Suggestions from 1 in body order.');
+    const ref = readAgentReference(`synthesize/${mode}.md`);
+    expect(ref).toContain('Use the `[I{n}]` title line as the finding header');
+    expect(ref).toContain('Read reports without anchors whole');
+  });
+});
+
 describe('debug.md — output format section headers', () => {
   it('output template contains "Issues in Your Changes (BLOCKING)" section header', () => {
     expect(agentContent).toContain('## Issues in Your Changes (BLOCKING)');

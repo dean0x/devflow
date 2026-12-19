@@ -117,6 +117,7 @@ Spawn Skim agent for codebase context, in one message with the `resolve-root.cjs
 ```
 Agent(subagent_type="Skim"):
 "Orient in codebase for design planning: {feature/issues}
+REPORT_PATH: {run}/skim-{k}.md (omit without {run})
 <!-- curation:on -->
 CURATION: {CURATION from the settings line}
 <!-- curation:end -->
@@ -370,7 +371,7 @@ User can:
 ---
 type: design-artifact
 version: 1
-status: APPROVED
+status: DRAFT
 issue: 42
 title: "Feature Title"
 slug: feature-slug
@@ -420,19 +421,19 @@ Closes {ISSUE_REF}
 
 Under `github`, `{ISSUE_REF}` is `#`-prefixed, so that line renders `Closes #{n}`.
 
-**Check the test plan before the artifact exists:** place the `## Test Plan` section's lines in a fresh temp file and run:
-
-```bash
-node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp <that file>; echo "exit=$?"
-```
-
-`exit=0` passes. On any other result, correct the lines once — the script names the failing line and its code on stderr — and check again. Still failing ⇒ keep the section as it stands and say so in the report: `/implement` re-checks it before any Code spawn.
-
-Then place the whole artifact text in a fresh temp file and run `node "$HOME/.devflow/scripts/plan-files.cjs" forecast <that file>; echo "exit=$?"`. `exit=0` passes; else correct what the reason names, once, and run it again. Still refused on the Overview ⇒ stop, make no artifact, and report the script's reason. Still refused ⇒ go on with that text, and keep the warning for the report.
-
 Stop on `'` or a control character in the artifact path. Check it first: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim design && node "$HOME/.devflow/scripts/plan-files.cjs" check '{the artifact path}'); echo "exit=$?"`. When the check refuses because a file stands at the path, give the stamp seconds (`YYYY-MM-DD_HHMMSS`) and check once more. Only an `OK=` line with `exit=0` lets the next step run; else stop, make no artifact, and report the script's reason.
 
-**Write the artifact now**, with the checked text — frontmatter `issue: {ISSUE_ID}` if an issue is already known, else `issue: pending`.
+**Write the artifact now**, once at the checked path, as `status: DRAFT`. Set `issue: {ISSUE_ID}` when known, else `issue: pending`. On any failure, stop and report the cause.
+
+```bash
+node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp '{the artifact path}' --section; echo "exit=$?"
+```
+
+Only `exit=0` passes. On refusal, Edit the TP lines once as the line and code on stderr indicate. Check again. If still refused, keep the section and report the warning. `/implement` re-checks it before any Code spawn.
+
+Run `node "$HOME/.devflow/scripts/plan-files.cjs" forecast '{the artifact path}'; echo "exit=$?"`. Only `exit=0` passes. On refusal, Edit the part the reason names once and run the check again. If the Overview still fails, stop. Leave DRAFT, do not spawn Track, and report the path and reason. For any other second refusal, keep the file and report the warning.
+
+Edit only the leading frontmatter status from `status: DRAFT` to `status: APPROVED`. Do not rewrite the artifact. If an Edit fails, Read the frontmatter with `limit: 30` and retry that Edit once. Do not Read the artifact otherwise. If the retry fails, stop and report the path and reason.
 
 {{evidence_policy()}}
 <!-- compliance:off -->

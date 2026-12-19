@@ -351,7 +351,10 @@ export function createGhShim(root: string, scenario: ShimScenario = {}): GhShim 
 // Running the script under the fake
 // ---------------------------------------------------------------------------
 
-const SCRIPTS_COPIED = ['verify-evidence.cjs', 'pr-evidence.cjs', 'ci-wait.cjs'] as const
+const SCRIPTS_COPIED = [
+  'verify-evidence.cjs', 'pr-evidence.cjs', 'ci-wait.cjs', 'plan-files.cjs', 'resolve-settings.cjs',
+  'lib/project-config.cjs', 'hooks/lib/tracked-areas.cjs', 'hooks/lib/project-paths.cjs',
+] as const
 const SCRIPTS_SOURCE = path.dirname(VERIFY_EVIDENCE_SCRIPT)
 
 /**
@@ -431,7 +434,9 @@ export function runScript(options: RunOptions, runs = 1): ScriptRun[] {
   for (const dir of [scripts, work, tmp, home]) fs.mkdirSync(dir, { recursive: true })
   for (const name of SCRIPTS_COPIED) {
     const source = fs.readFileSync(path.join(SCRIPTS_SOURCE, name), 'utf-8')
-    fs.writeFileSync(path.join(scripts, name), name === 'verify-evidence.cjs' && options.mutate ? options.mutate(source) : source)
+    const target = path.join(scripts, name)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, name === 'verify-evidence.cjs' && options.mutate ? options.mutate(source) : source)
   }
   const redact = options.redact ?? 'real'
   const scrubber = path.join(scripts, 'redact-secrets.cjs')

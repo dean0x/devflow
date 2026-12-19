@@ -22,15 +22,15 @@ type Build = 'on' | 'off' | 'design-off' | 'design-on'
 const AGENT_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['research', 'on', 5_218],
   ['research', 'off', 4_858],
-  ['evaluate', 'design-off', 4_216],
-  ['evaluate', 'design-on', 6_019],
-  ['debug', 'on', 9_386],
-  ['debug', 'off', 9_026],
+  ['evaluate', 'design-off', 4_318],
+  ['evaluate', 'design-on', 6_121],
+  ['debug', 'on', 9_323],
+  ['debug', 'off', 8_963],
   ['skim', 'on', 6_570],
   ['skim', 'off', 5_448],
   ['setup', 'on', 17_465],
-  ['harden', 'on', 4_891],
-  ['harden', 'off', 4_323],
+  ['harden', 'on', 5_071],
+  ['harden', 'off', 4_503],
   ['polish', 'on', 4_580],
 ]
 

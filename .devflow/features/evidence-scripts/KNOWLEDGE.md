@@ -1,11 +1,11 @@
 ---
 feature: evidence-scripts
 name: Evidence scripts (test-plan claim and verify)
-description: "Use when editing verify-evidence.cjs claim or verify, pr-evidence.cjs ladder, claim causes, stdout gates, notes. Keywords: TP line, ARMS, CLAIM_CAUSE_RE, settleShape, local-no-exit, run-failed."
+description: "Use when editing verify-evidence.cjs claim, seed or verify, pr-evidence.cjs ladder, claim causes, stdout gates. Keywords: TP line, ARMS, seed, SEEDED, check tp --section, tp-sha256, settleShape, SCRIPTS_COPIED."
 category: domain-knowledge
-directories: [src/assets/scripts/verify-evidence.cjs, src/assets/scripts/pr-evidence.cjs, tests/evidence]
+directories: [src/assets/scripts/verify-evidence.cjs, src/assets/scripts/pr-evidence.cjs, src/assets/scripts/plan-files.cjs, tests/evidence]
 created: 2026-11-19
-updated: 2026-11-22
+updated: 2026-12-18
 ---
 
 # Evidence scripts (test-plan claim and verify)
@@ -27,6 +27,14 @@ updated: 2026-11-22
 - **KB-AP-5** Do not add a stdout shape to a subcommand without adding it to `settleShape`. Unlisted output fails closed.
 - **KB-AP-6** Do not add a TP-to-job link and do not claim one exists. The TP line has no CI job field (a known limit).
 - **KB-AP-7** Do not read a git-tracked evidence or plan file. A tracked path, or a path git cannot answer for, counts as absent.
+- **KB-INV-9** `seed` copies TP lines and keeps `## Claims` byte for byte. It assigns no TP state.
+- **KB-INV-10** `seed` admits its evidence path before it reads any content: absolute, normalized, shape `<root>/.devflow/docs/evidence-<name>.md`, real folders, root its own git toplevel, and untracked by two git probes (from the root and from the folder). A refusal writes nothing.
+- **KB-INV-11** `seed` exit 5 is the fallback signal, not a failure of the destination. It means the plan section is missing, repeated, fenced, unbalanced or invalid, or the `--plan` input is tracked or its tracking state is unknown. A tracked `--tp-file` input exits 2.
+- **KB-INV-12** The digest is over the exact stored Test Plan section, heading and line ends included. `seed` prints it. `check tp --sha256` and `claim --tp-sha256` recompute it from the evidence file and need every listed TP id in that section.
+- **KB-INV-13** `seed` keeps the expected exit of each TP that already has a claim (`keepClaimedExits` in `pr-evidence.cjs`). When the new method cannot hold a non-zero exit, the run refuses and the file stays as it was.
+- **KB-INV-14** `seed` commits through a private sibling file opened with exclusive create. A new file is linked into place, so a file that appeared after admission is never replaced. An existing file is renamed over and keeps its mode. A sibling that already exists stays and the run exits 3.
+- **KB-AP-8** Do not add a script that `verify-evidence.cjs` loads without adding it to `SCRIPTS_COPIED` in `tests/evidence/pr-shim.ts`. The PR-side tests then fail with "Cannot find module".
+- **KB-AP-9** Do not re-seed without `--exceptions` and expect the old exceptions to stay. `seed` writes the exceptions section only from its flag, so a run without the flag drops it.
 
 ## Overview
 
@@ -41,7 +49,7 @@ A TP line has this form: `- [ ] TP-<n> (AC-<m>) <scenario> — method:<ci|local|
 - The scenario reaches the PR body, so the pattern refuses `#`, `@`, `/`, `<`, `>`, a backtick, `[`, `]` and control, bidi and separator characters. Those are the characters an issue reference, a mention, a link, markup or a code span needs.
 - TP numbers ascend and are unique. A plan that breaks this gives a parse error code (`order` or `duplicate`).
 - `files` globs use `GLOB_RE`. A TP with no files goes STALE as soon as the claim commit is not the head.
-- The contract partial (`_plan_contract.mds`) and `TP_LINE_RE` must agree. `tests/evidence/contract-parity.test.ts` compiles the contract shape and runs both over a table. Edit both together.
+- The contract partial (`_plan_contract.mds`) and `TP_LINE_RE` must agree. `tests/evidence/contract-parity.test.ts` compiles the contract shape and runs both over a table. Edit both together. The partial has two defines: `test_plan_entry` (the TP line shape, which /implement expands once) and `test_plan_line` (the entry plus the states, which /plan expands once). The test checks each built command for its own expansion exactly once.
 - A claim line has this form: `- TP-<n>[ expect-exit:<1-125>] <PASS|FAIL|SKIP> sha:<40 hex> by:test[ exit:<0-255>]`. The gate line is `- gate:validate PASS sha:<head> by:validate`. The pattern is `CLAIM_LINE_RE`. In an evidence file the last valid claim for a TP wins, so a claim file only grows.
 
 ## The state ladder
@@ -77,10 +85,29 @@ Form: `claim --evidence <file> --head <sha> [--plan <file>] gate | TP-<n>=<PASS|
 - **Exit field.** `claim` keeps `exit:` only if the parser accepts a number from 0 to 255.
 - **Success.** One line, exit 0: `CLAIM appended:<n> PASS:<n> FAIL:<n> SKIP:<n> skipped:<n>`.
 
+## Seed: copying the plan into the evidence file
+
+Form: `seed --evidence <abs> (--plan <abs> | --tp-file <abs> | --no-plan) [--exceptions <abs>]`. Give exactly one source. Every path is absolute, normalized and free of quotes and control characters (`seedPathOk`).
+
+- **Result file.** The new text is the Test Plan section, then the exceptions section (only when `--exceptions` is given), then the raw Claims section (or an empty `## Claims` when none stood). `parseEvidenceText` must accept the whole text before any write. `--no-plan` writes no Test Plan section.
+- **Section lookup.** `findTestPlanSection` wants exactly one unfenced `## Test Plan` or `## <n>. Test Plan` heading. Fence state comes from `maskFences` of `plan-files.cjs`, the same toggle the plan forecast uses. An unbalanced fence gives no section. The stored heading is normalized to `PE.PLAN_HEADING`, the line ends follow the source heading, and a final line break is added if it is missing. `--tp-file` also takes bare TP lines, or lines under a leading Test Plan heading.
+- **Admission order (`admitSeed`).** (1) Evidence path shape and folder chain (`checkFolderChain`: `.devflow` and `docs` are real folders, the root is its own git toplevel, so a nested repository is refused). (2) Two tracked probes of the evidence path: one from the root (`trackedStateOf` with a root), one from its folder. A tracked or unknown answer refuses with exit 2. A nested repository inside `.devflow` can hide a tracked path from the folder probe, so the root probe is required. (3) Exceptions path shape and untracked state. (4) The source: a tracked or unknown plan gives exit 5 for `--plan` and exit 2 for `--tp-file`. (5) A target that changed after the checks gives exit 3.
+- **Exit codes.** 0 gives `SEEDED tp:<n> sha256:<64 hex|none>` (`none` for `--no-plan`). 2 is an unusable path, a tracked destination, a bad exceptions file or an expected exit that cannot be kept. 3 is a write failure. 5 is the fallback for a plan section that is missing or fails the grammar. The fallback exit leaves the evidence file as it was.
+- **Claimed exits.** For each TP that already has a claim, `keepClaimedExits` puts the old expected exit back on the new TP line, also when the new copy differs. It keeps CRLF. It refuses a non-zero exit on a method other than local, and it refuses claims or an old plan that do not parse.
+- **Mode.** A new file gets mode 0600. A replaced file keeps its own mode. A copy-and-rename takes the umask mode unless the code sets the mode, so the code sets it.
+
+## Bound checks: section, digest and claim
+
+- `check tp <file> --section` checks only the Test Plan section of a larger file (the /plan artifact), by the same lookup as seed. Zero or several unfenced sections, or an unbalanced fence, give exit 5. Error line numbers add the heading row, so they count from the first line of the file. A bare TP file is not accepted in this mode. The file may come before or after the flags.
+- `check tp <file> --sha256 <hex> [--ids TP-1,TP-2]` reads the file without following a final link, cuts the raw Test Plan section (`evidenceSections` with `raw`), and needs the same digest and every listed id (`boundTestPlan`). A mismatch gives exit 5 with a closed stderr line. Duplicate or malformed ids are a usage error (exit 1).
+- A tracked file, a link to a tracked file, or a file git cannot answer for gives exit 2 for `--section` and `--sha256`. The plain `check tp` is unchanged.
+- `claim --tp-sha256 <hex>` replaces `--plan`: the two cannot go together, and `gate` takes neither. It runs `boundTestPlan` over the evidence file with the claimed TP ids. A mismatch refuses with `plan file unusable` (exit 2), and a cause line `the test plan digest or TP ids do not match`. This path takes the seed destination shape too, and it never makes a folder.
+
 ## The stdout gates
 
 `settleShape` is the one place that decides what may print. It runs for every subcommand. The checks run in this order:
 
+0. A line that starts with `SEEDED` prints only with exit 0 and only if it matches `SEED_LINE_RE` whole. Anything else gives exit 4 and empty stdout.
 1. A non-object, an unknown exit code, or a line with no final newline gives exit 4 and empty stdout. A usage exit or an empty stdout prints nothing.
 2. A `## PR Evidence` block prints only on exit 0 and only if `parsePublishBlock` parses it back. The three `TRACEABILITY: DEGRADED` lines print only with exit 2. A `## Merge Readiness` block must parse. Its exit is 2 when the status is DEGRADED, else 0.
 3. `SPLICE` and `READBACK` lines match `SPLICE_LINE_RE` and `READBACK_LINE_RE`. Only `ok` and `resplice` pair with exit 0. Other outcomes pair with exit 5.
@@ -129,6 +156,10 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 
 **KB-AP-2 and KB-AP-3.** A cause line is read by the agent that ran `claim`. An argument or file line in it is an injection path. The sink accepts only a listed template with digits in its slots, so no caller can add its own text, a new caller included. The digits can still be wrong, so a caller must build each number from parsed values.
 
+**KB-AP-8.** `verify-evidence.cjs` requires `plan-files.cjs` (for `checkFolderChain` and `maskFences`) and `hooks/lib/tracked-areas.cjs` (for `gitEnvWithoutRedirects`). Those load `resolve-settings.cjs`, `lib/project-config.cjs` and `hooks/lib/project-paths.cjs`. The shim copies scripts into a scratch folder by name, so `SCRIPTS_COPIED` must list every one of them, with its sub-folder. The source guard in `verify-evidence.test.ts` lists the direct requires, so a new require shows there first.
+
+**KB-AP-9.** The exceptions section has one writer, the `--exceptions` flag. A caller that seeds again, for instance after it records an exception, passes the updated headed exceptions file in the same call. The /implement test-plan step does this with `--no-plan` when it adds an exception.
+
 **KB-AP-6.** A ci TP does not name its own CI job, so the script cannot tell which run belongs to which TP. The fail-closed rule (any failed run fails the TP) is the cost of that. A per-TP job link needs a new field in `TP_LINE_RE`, the contract partial, the claim line and `verify`. Do not fake it with a name match on the scenario text.
 
 ## Gotchas
@@ -143,6 +174,10 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 
 **KB-AP-7.** Tracked-file checks ask git before any read or write. A repository where git gives no answer gives `evidence file tracked` for `claim`, and `evidence-ignored` for `verify`. The same rule serves both.
 
+**KB-INV-11 and plan tracking.** A tracked plan file is not an error for `seed --plan`. Exit 5 tells the caller to fall back to the other ways of getting a plan. Only the destination and a `--tp-file` input are hard refusals (exit 2). `tests/evidence/verify-evidence-seed.test.ts` pins both, with a linked plan too.
+
+**KB-INV-12 and a subset run.** `--ids` lets a deferred Test run bind to part of the plan. The digest still covers the whole section, so any edit of the section, even a blank line, breaks every later `check` and `claim` that carries the old digest.
+
 **Claims section not last.** The append path is cheap and safe. The insert path replaces the whole file, so it is held to `claimInserted`. If you change the section parser, run both paths in the tests (the claim describe block has CRLF and blank-line rows).
 
 **Header comment is the contract.** The comment at the top of `verify-evidence.cjs` states the stdout shapes, causes, notes and exit codes. A test checks that it documents every exit code and that each design marker appears at its code site. Update the header when you change a shape or a cause.
@@ -151,7 +186,10 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 
 - `src/assets/scripts/pr-evidence.cjs` — grammars (`TP_LINE_RE`, `CLAIM_LINE_RE`, `EVIDENCE_LINE_RE`), `ARMS`, `PRECEDENCE`, `classify`, `tally`
 - `src/assets/scripts/verify-evidence.cjs` — subcommands, fact gathering (`gatherFacts`, `runsAt`), `classifyTp`, `noteVerdict`, `runClaim`, `claimCause`, `settleShape`
-- `tests/evidence/verify-evidence.test.ts` — claim, cause, notes and settle tests; source-shape guards
+- `src/assets/scripts/plan-files.cjs` — shares `checkFolderChain` and `maskFences` with `verify-evidence.cjs`
+- `tests/evidence/verify-evidence-seed.test.ts` — seed, digest bound check and claim, and the `SEEDED` settle gate, run through the real CLI
+- `tests/evidence/pr-shim.ts` — the fake `gh` and the script runner; `SCRIPTS_COPIED` is its copy list
+- `tests/evidence/verify-evidence.test.ts` — claim, cause, notes and settle tests; `check tp --section`; source-shape guards
 - `tests/evidence/pr-evidence.test.ts` — pins the exports, `PRECEDENCE` and the bounds
 - `tests/evidence/contract-parity.test.ts` — the contract prose against the script's grammar and precedence
 - `CHANGELOG.md` — the user-facing record of the claim cause and note changes
@@ -161,3 +199,4 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 - `.devflow/features/test-harness-prompt-install/KNOWLEDGE.md` — the harness that holds `tests/evidence` and its prompt guards
 - `.devflow/features/compliance-feature-release-trace/KNOWLEDGE.md` — release evidence that reads the same evidence scripts
 - `src/assets/scripts/ci-wait.cjs` — the CI wait helper that `verify-evidence.cjs` requires
+- `src/assets/commands/_partials/_plan_contract.mds` — the TP-line contract, with its two defines

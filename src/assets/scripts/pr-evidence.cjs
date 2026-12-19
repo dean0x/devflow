@@ -482,6 +482,37 @@ function parsePlan(text) {
 }
 
 /**
+ * D-SEED-CLAIMED-EXIT: a repeat run can refresh a scenario but must keep the
+ * previous TP's expected exit once it has a claim. Keep all other bytes, including
+ * CRLF. Never carry a nonzero exit onto a method that cannot express it.
+ *
+ * @param {string} section  the new, parsed Test Plan section
+ * @param {string | null} previous
+ * @param {string} claims
+ * @returns {string | null}
+ */
+function keepClaimedExits(section, previous, claims) {
+  if (previous === null || section === '') return section;
+  const existing = parseClaims(claims);
+  if (!existing.ok) return null;
+  if (existing.value.tp.size === 0) return section;
+  const old = parsePlan(previous);
+  if (!old.ok) return old.error.code === 'empty' ? section : null;
+  const expected = new Map(old.value.tps.filter(tp => existing.value.tp.has(tp.id)).map(tp => [tp.id, tp.expectedExit]));
+  const rows = section.split('\n');
+  for (let i = 0; i < rows.length; i++) {
+    const tp = parseTpLine(rows[i].replace(/\r$/, ''));
+    if (tp === null) continue;
+    const exit = expected.get(tp.id);
+    if (exit === undefined || exit === tp.expectedExit) continue;
+    if (exit !== 0 && tp.method !== 'local') return null;
+    const line = tp.line.replace(/ \[expect-exit: [0-9]+\]$/, '');
+    rows[i] = line + (exit === 0 ? '' : ` [expect-exit: ${exit}]`) + (rows[i].endsWith('\r') ? '\r' : '');
+  }
+  return rows.join('\n');
+}
+
+/**
  * @param {string} line
  * @returns {Claim | null}
  */
@@ -577,41 +608,40 @@ function parseExceptions(text) {
 }
 
 /**
- * Split the evidence file into its three sections, each returned with its heading
- * line and without trailing blank lines (null when absent). Text before the first
- * level-2 heading is a preamble and ignored; any other level-2 heading, or a
- * repeated one, is refused.
+ * Split the evidence file into its three sections, each with its heading line (null when
+ * absent). Unknown or repeated level-2 headings are refused. The default view normalizes
+ * line endings and drops trailing blank lines; the raw view keeps each byte for seed and
+ * the TP digest. Both views use the same section boundaries.
  *
  * @param {unknown} text
+ * @param {{ raw?: boolean }} [options]
  * @returns {Result<{ testPlan: string | null, claims: string | null, exceptions: string | null }>}
  */
-function evidenceSections(text) {
+function evidenceSections(text, options) {
   if (typeof text !== 'string') return fail('invalid');
   if (text.length > LIMITS.INPUT_CHARS) return fail('oversize');
   const rows = textLines(text);
-  /** @type {Map<string, string[]>} */
-  const buffers = new Map();
-  /** @type {string[] | null} */
-  let current = null;
+  const raw = options?.raw === true ? text.split('\n') : null;
+  /** @type {Map<string, number>} */
+  const starts = new Map();
   for (let i = 0; i < rows.length; i++) {
     const line = rows[i];
-    if (line === '##' || line.startsWith('## ')) {
-      const key = SECTION_KEYS.get(line);
-      if (key === undefined) return fail('malformed', i + 1);
-      if (buffers.has(key)) return fail('duplicate', i + 1);
-      current = [line];
-      buffers.set(key, current);
-      continue;
-    }
-    if (current !== null) current.push(line);
+    if (line !== '##' && !line.startsWith('## ')) continue;
+    const key = SECTION_KEYS.get(line);
+    if (key === undefined) return fail('malformed', i + 1);
+    if (starts.has(key)) return fail('duplicate', i + 1);
+    starts.set(key, i);
   }
+  const headings = [...starts.values()];
   /** @param {string} key @returns {string | null} */
   const section = key => {
-    const lines = buffers.get(key);
-    if (lines === undefined) return null;
-    let end = lines.length;
-    while (end > 1 && lines[end - 1] === '') end--;
-    return lines.slice(0, end).join('\n');
+    const start = starts.get(key);
+    if (start === undefined) return null;
+    const next = headings[headings.indexOf(start) + 1];
+    if (raw !== null) return raw.slice(start, next).join('\n') + (next === undefined ? '' : '\n');
+    let end = next ?? rows.length;
+    while (end > start + 1 && rows[end - 1] === '') end--;
+    return rows.slice(start, end).join('\n');
   };
   return ok(Object.freeze({ testPlan: section('testPlan'), claims: section('claims'), exceptions: section('exceptions') }));
 }
@@ -1730,6 +1760,7 @@ module.exports = Object.freeze({
   GLOB_RE,
   LOGIN_RE,
   parsePlan,
+  keepClaimedExits,
   parseClaims,
   parseExceptions,
   parseBlock,

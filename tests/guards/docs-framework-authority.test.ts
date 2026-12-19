@@ -126,7 +126,7 @@ const BRANCH_SITES: readonly BranchSite[] = [
   { label: '/bug-analysis', file: 'bug-analysis.md',
     sentence: '`branch_slug` is `git -C "{worktree}" branch --show-current` with every `/` replaced by `-`.' },
   { label: '/implement', file: 'implement.md',
-    sentence: '`branch_slug`: `TASK_ID` with every `/` replaced by `-`.' },
+    sentence: '`branch_slug`: `TASK_ID` with `/` replaced by `-`.' },
 ]
 
 /** Named collector: the ways a site's `branch_slug` derivation departs from the skill's. */
@@ -160,7 +160,7 @@ describe('branch_slug is derived one way at every site', () => {
     const ungated = (file: string): string => file === 'implement.md' ? real(file).replaceAll(BRANCH_GATE, '') : real(file)
     expect(collectBranchSlugDefects(BRANCH_SITES, ungated)).toEqual([`/implement: does not gate branch_slug on ${BRANCH_GATE}`])
     const lost = (file: string): string => file === 'implement.md'
-      ? real(file).replace('`TASK_ID` with every `/` replaced by `-`', '`TASK_ID`') : real(file)
+      ? real(file).replace('`TASK_ID` with `/` replaced by `-`', '`TASK_ID`') : real(file)
     expect(collectBranchSlugDefects(BRANCH_SITES, lost)).toHaveLength(1)
   })
 

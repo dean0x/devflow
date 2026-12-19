@@ -17,8 +17,8 @@
  *     earlier phase and no level reference mentions it.
  *     The planning synthesis template copies the steps report's line unchanged, or gives none.
  *     Gate 2 asks one more Plan agent for a missing line, and `plan-files.cjs forecast` checks the artifact
- *     text before the write (its own suite: tests/evidence-policy/plan-files.test.ts). A missing line never
- *     loses a finished plan (#821): after a second refusal, the artifact is written and the report shows the warning.
+ *     at its final path while it is DRAFT (its own suite: tests/evidence-policy/plan-files.test.ts). After a
+ *     second Overview refusal it stays DRAFT. For a second forecast-only refusal it is approved with a warning.
  *     The implement command takes the plan document's Implementation Plan without that line, and its Code
  *     spawns take EXECUTION_PLAN as their setup context, never the whole document, so no agent reads the
  *     forecast as a limit.
@@ -56,11 +56,12 @@ function seed(text: string, from: string, to: string): string {
 // 1. The plan command
 // ---------------------------------------------------------------------------
 
-/** A missing forecast line never loses a finished plan (#821): a second refusal writes the artifact, and the report shows one fixed warning. */
-const WRITE_ANYWAY = 'Still refused ⇒ go on with that text, and keep the warning for the report.'
-/** A plan whose first section is still not the Overview after one correction is never written (#869). */
-const OVERVIEW_STOP = "Still refused on the Overview ⇒ stop, make no artifact, and report the script's reason."
-const FORECAST_CHECK_FACT = 'the artifact text is not checked for its Overview and Size forecast line before the write, a plan with no Overview first is written, or a second forecast refusal does not write the artifact anyway'
+const ARTIFACT_WRITE = '**Write the artifact now**, once at the checked path'
+const FORECAST = 'plan-files.cjs" forecast \'{the artifact path}\''
+const WRITE_ANYWAY = 'For any other second refusal, keep the file and report the warning.'
+const OVERVIEW_STOP = 'If the Overview still fails, stop. Leave DRAFT, do not spawn Track, and report the path and reason.'
+const APPROVE = 'Edit only the leading frontmatter status from `status: DRAFT` to `status: APPROVED`.'
+const EDIT_RETRY = 'If an Edit fails, Read the frontmatter with `limit: 30` and retry that Edit once.'
 const MISSING_REPORT = '- Size forecast line, or after a second refusal this fixed line: `Size forecast: missing`\n'
 const MISSING_REPORT_FACT = 'the run report does not show the Size forecast line, or the fixed warning after a second refusal'
 
@@ -70,8 +71,12 @@ const FORECAST_FACTS: ReadonlyArray<readonly [string, string]> = [
   ['Gate 2 shows a Size forecast line that does not fit the shape, or goes on without one', "the steps report's Size forecast line in the Phase 10 shape. When none fits, spawn one Plan agent with the steps report and the Phase 10 forecast instruction, for that line alone, first; still none ⇒ go on without it"],
   ['the artifact may keep a stale Size forecast line after a Revise', "the one Size forecast line Gate 2 showed (the latest Plan run's)"],
   ['the artifact may keep a second Size forecast line, or none', 'unchanged, and no other copy\n'],
-  [FORECAST_CHECK_FACT, `Then place the whole artifact text in a fresh temp file and run \`node "$HOME/.devflow/scripts/plan-files.cjs" forecast <that file>; echo "exit=$?"\`. \`exit=0\` passes; else correct what the reason names, once, and run it again. ${OVERVIEW_STOP} ${WRITE_ANYWAY}`],
-  ['the artifact is not written with the checked text', '**Write the artifact now**, with the checked text'],
+  ['the artifact is not written once at the checked path', ARTIFACT_WRITE],
+  ['forecast does not check the artifact at its final path', FORECAST],
+  ['a second Overview refusal can publish the plan', OVERVIEW_STOP],
+  ['a second forecast-only refusal can lose the plan or the warning', WRITE_ANYWAY],
+  ['the approval edits more than the frontmatter status', APPROVE],
+  ['a failed Edit has no bounded retry', EDIT_RETRY],
   [MISSING_REPORT_FACT, MISSING_REPORT],
 ]
 
@@ -417,12 +422,20 @@ describe('the Size forecast line has one shape in every plan build and in the co
       .toEqual(['i: the plan document step names the Size forecast line as left out of EXECUTION_PLAN 0 times, expected 1'])
   })
 
-  it('known-bad probes: a second refusal that stops the run, a lost warning and a second warning are each reported (#821)', () => {
+  it.each(builds)('%s claims and writes DRAFT once, checks, approves, then links the issue', (_label, plan) => {
+    const output = plan.slice(plan.indexOf('#### Phase 14:'), plan.indexOf('## Principles'))
+    const steps = [
+      '" claim design &&', ARTIFACT_WRITE, '" check tp \'{the artifact path}\' --section',
+      FORECAST, OVERVIEW_STOP, APPROVE, 'OPERATION: ensure-traceable-issue', 'Patch the frontmatter `issue:` line in place',
+    ].map(step => output.indexOf(step))
+    expect(steps.every((step, i) => step > (steps[i - 1] ?? -1))).toBe(true)
+    expect(output).toMatch(/^status: DRAFT$/m)
+    expect(output).not.toMatch(/mktemp|fresh temp file|^status: APPROVED$/m)
+  })
+
+  it('known-bad probes: a lost warning and a second warning are each reported (#821)', () => {
     const plan = on
     const noWarning = seed(plan, MISSING_REPORT, '- Size forecast line\n')
-    expect(collectPlanFactDefects('p', seed(plan, WRITE_ANYWAY, "Still refused ⇒ stop, make no artifact, and report the script's reason.")))
-      .toEqual([`p: ${FORECAST_CHECK_FACT}`])
-    expect(collectPlanFactDefects('p', seed(plan, `${OVERVIEW_STOP} `, '')), 'a plan with no Overview first is written').toEqual([`p: ${FORECAST_CHECK_FACT}`])
     expect(collectPlanFactDefects('p', noWarning)).toEqual([`p: ${MISSING_REPORT_FACT}`])
     expect(collectForecastShapeDefects('p', noWarning)).toEqual(['p: the fixed missing-forecast warning appears 0 times, expected 1'])
     expect(collectForecastShapeDefects('p', `${plan}\n${MISSING_WARNING}\n`)).toEqual(['p: the fixed missing-forecast warning appears 2 times, expected 1'])

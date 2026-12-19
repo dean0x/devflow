@@ -10,6 +10,8 @@
 //
 // Usage:
 //   node verify-evidence.cjs check tp|block|exceptions <file>
+//   node verify-evidence.cjs check tp <file> (--section | --sha256 <hex> [--ids TP-1,TP-2])
+//   node verify-evidence.cjs seed --evidence <abs> (--plan <abs> | --tp-file <abs> | --no-plan) [--exceptions <abs>]
 //   node verify-evidence.cjs render --plan <file>
 //   node verify-evidence.cjs verify --pr <n> [--publication <mode>] [--evidence <file>]
 //        [--state <dir>] [--block-out <file>] [--comment-out <file>] [--stale-out <file>] [--approval]
@@ -18,12 +20,14 @@
 //   node verify-evidence.cjs publish --pr <n> [--publication auto|full|off|stub] [--evidence <file>]
 //   node verify-evidence.cjs readiness --pr <n> [--require-non-author-approval true|false]
 //        [--evidence <file>] [--out <file>]
-//   node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file>]
+//   node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file> | --tp-sha256 <hex>]
 //        gate | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...
 //
 // stdout (D-VERIFY-STDOUT) is empty or exactly one of these shapes, each closed-vocabulary
 // (the render block's TP lines come from the caller's own plan file):
 //   check     nothing — the exit code is the answer; the diagnostic is on stderr.
+//   seed      SEEDED tp:<n> sha256:<64hex|none> (exit 0); only a plan grammar refusal exits 5.
+//             The digest covers the exact stored Test Plan section, including its heading.
 //   render    the creation block: markers, `## Test Plan`, every TP unticked
 //   verify    EVIDENCE pr:<n> head:<sha> total:<n> VERIFIED-CI:<n> ATTESTED-LOCAL:<n>
 //             UNVERIFIED:<n> STALE:<n> FAILED:<n> INDETERMINATE:<n> stale:<ids|none>
@@ -156,6 +160,8 @@ const crypto = require('crypto');
 const childProcess = require('child_process');
 
 const PE = require(path.join(__dirname, 'pr-evidence.cjs'));
+const { checkFolderChain, maskFences } = require(path.join(__dirname, 'plan-files.cjs'));
+const { DEVFLOW_SPELLINGS, gitEnvWithoutRedirects } = require(path.join(__dirname, 'hooks/lib/tracked-areas.cjs'));
 // D-READINESS-CLASSIFIER: the CI classifier, the merge gate and the workflow-list probe
 // are ci-wait's own, so the two scripts cannot disagree; only ci-wait polls until its
 // deadline, since readiness makes one read. Its main is guarded by
@@ -260,6 +266,12 @@ const PR_FIELDS = 'body,comments,reviews,author,headRefOid,baseRefOid,isCrossRep
 /** A PR number: no leading zero, at most 10 digits (the EVIDENCE line's bound). */
 const PR_RE = /^[1-9][0-9]{0,9}$/;
 const SHA40_RE = /^[0-9a-f]{40}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const TP_ID_RE = /^TP-(200|1[0-9]{2}|[1-9][0-9]?)$/;
+const TEST_PLAN_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Test Plan[ \t]*$/;
+const SEED_TARGET_RE = /\/\.devflow\/docs\/evidence-[A-Za-z0-9._-]{1,200}\.md$/;
+const SEED_FOLDERS = Object.freeze(['.devflow', 'docs']);
+const SEED_LINE_RE = /^SEEDED tp:(?:0 sha256:none|(?:200|1[0-9]{2}|[1-9][0-9]?) sha256:[0-9a-f]{64})$/;
 
 /**
  * A pull-request comment's url, anchored: the pull number, then the numeric id in the
@@ -306,6 +318,7 @@ const CLAIM_CAUSE_TEMPLATES = Object.freeze([
   'TP-<n> at line <n> breaks the order rule: TP numbers ascend and are unique',
   'TP-<n> at line <n> repeats the TP number before it',
   'the plan does not parse',
+  'the test plan digest or TP ids do not match',
   // runClaim and evidenceCause: evidence file unusable
   'the evidence file cannot be read: not a regular file, over the byte cap or not UTF-8',
   'line <n> is a heading the evidence file does not allow',
@@ -352,6 +365,8 @@ const CLAIM_CAUSE_FALLBACK = 'the cause does not pass the stderr check';
 
 const USAGE = [
   'Usage: node verify-evidence.cjs check tp|block|exceptions <file>',
+  '       node verify-evidence.cjs check tp <file> (--section | --sha256 <hex> [--ids TP-1,TP-2])',
+  '       node verify-evidence.cjs seed --evidence <abs> (--plan <abs> | --tp-file <abs> | --no-plan) [--exceptions <abs>]',
   '       node verify-evidence.cjs render --plan <file>',
   '       node verify-evidence.cjs verify --pr <n> [--publication <mode>] [--evidence <file>]',
   '            [--state <dir>] [--block-out <file>] [--comment-out <file>] [--stale-out <file>] [--approval]',
@@ -360,7 +375,7 @@ const USAGE = [
   '       node verify-evidence.cjs publish --pr <n> [--publication auto|full|off|stub] [--evidence <file>]',
   '       node verify-evidence.cjs readiness --pr <n> [--require-non-author-approval true|false]',
   '            [--evidence <file>] [--out <file>]',
-  '       node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file>]',
+  '       node verify-evidence.cjs claim --evidence <file> --head <sha> [--plan <file> | --tp-sha256 <hex>]',
   '            gate | TP-<n>=<PASS|FAIL|SKIP>[:<exit>] ...',
 ].join('\n');
 
@@ -412,7 +427,9 @@ const USAGE = [
 /**
  * @typedef {{ kind: 'usage' }
  *   | { kind: 'usage', cause: string }
- *   | { kind: 'check', what: 'tp' | 'block' | 'exceptions', file: string }
+ *   | { kind: 'check', what: 'tp' | 'block' | 'exceptions', file: string,
+ *       section: boolean, digest: string | null, ids: readonly number[] }
+ *   | { kind: 'seed', evidence: string, source: { kind: 'plan' | 'tp-file', file: string } | null, exceptions: string | null }
  *   | { kind: 'render', plan: string }
  *   | { kind: 'verify', pr: number, publication: string, evidence: string | null, state: string | null,
  *       blockOut: string | null, commentOut: string | null, staleOut: string | null, approval: boolean }
@@ -421,7 +438,7 @@ const USAGE = [
  *   | { kind: 'publish', pr: number, publication: string, evidence: string | null }
  *   | { kind: 'readiness', pr: number, requireNonAuthor: 'true' | 'false' | 'unrecognised',
  *       evidence: string | null, out: string | null }
- *   | { kind: 'claim', evidence: string, head: string, plan: string | null, gate: boolean,
+ *   | { kind: 'claim', evidence: string, head: string, plan: string | null, digest: string | null, gate: boolean,
  *       tps: readonly { id: number, outcome: 'PASS' | 'FAIL' | 'SKIP', exit: string | null }[] }} ParsedArgs
  */
 
@@ -482,12 +499,8 @@ function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
   const sub = rest[0];
   const tail = rest.slice(1);
-  if (sub === 'check') {
-    if (tail.length !== 2 || !['tp', 'block', 'exceptions'].includes(tail[0])) return USAGE_ARGS;
-    const file = tail[1];
-    if (typeof file !== 'string' || file === '' || file.startsWith('-') || file.length > MAX_ARG_CHARS) return USAGE_ARGS;
-    return { kind: 'check', what: /** @type {'tp' | 'block' | 'exceptions'} */ (tail[0]), file };
-  }
+  if (sub === 'check') return parseCheckArgs(tail);
+  if (sub === 'seed') return parseSeedArgs(tail);
   if (sub === 'render') {
     const f = parseFlags(tail, { '--plan': 'value' });
     const plan = f === null ? null : flagValue(f, '--plan');
@@ -558,6 +571,66 @@ function parseArgs(argv) {
 }
 
 /**
+ * @param {readonly string[]} tail
+ * @returns {ParsedArgs}
+ */
+function parseSeedArgs(tail) {
+  if (tail.length < 3 || tail.length > 6) return USAGE_ARGS;
+  const f = parseFlags(tail, { '--evidence': 'value', '--plan': 'value', '--tp-file': 'value', '--no-plan': 'switch', '--exceptions': 'value' });
+  if (f === null) return USAGE_ARGS;
+  const evidence = flagValue(f, '--evidence');
+  const plan = flagValue(f, '--plan');
+  const tpFile = flagValue(f, '--tp-file');
+  const choices = Number(plan !== null) + Number(tpFile !== null) + Number(f.has('--no-plan'));
+  if (evidence === null || choices !== 1) return USAGE_ARGS;
+  let source = null;
+  if (plan !== null) source = /** @type {const} */ ({ kind: 'plan', file: plan });
+  if (tpFile !== null) source = /** @type {const} */ ({ kind: 'tp-file', file: tpFile });
+  return { kind: 'seed', evidence, source, exceptions: flagValue(f, '--exceptions') };
+}
+
+/**
+ * @param {string | null} raw
+ * @returns {number[] | null}
+ */
+function parseTpIds(raw) {
+  if (raw === null) return [];
+  const parts = raw.split(',');
+  if (parts.length > CAPS.TPS) return null;
+  const ids = new Set();
+  for (const part of parts) {
+    const match = TP_ID_RE.exec(part);
+    if (match === null || ids.has(Number(match[1]))) return null;
+    ids.add(Number(match[1]));
+  }
+  return [...ids];
+}
+
+/**
+ * @param {readonly string[]} tail
+ * @returns {ParsedArgs}
+ */
+function parseCheckArgs(tail) {
+  if (tail.length < 2 || tail.length > 6) return USAGE_ARGS;
+  const what = tail[0];
+  if (what !== 'tp' && what !== 'block' && what !== 'exceptions') return USAGE_ARGS;
+  if (typeof tail[1] !== 'string') return USAGE_ARGS;
+  const fileFirst = !tail[1].startsWith('-');
+  const file = fileFirst ? tail[1] : tail[tail.length - 1];
+  if (typeof file !== 'string' || file === '' || file.startsWith('-') || file.length > MAX_ARG_CHARS) return USAGE_ARGS;
+  const flags = fileFirst ? tail.slice(2) : tail.slice(1, -1);
+  if (flags.length === 0) return { kind: 'check', what, file, section: false, digest: null, ids: [] };
+  if (what !== 'tp') return USAGE_ARGS;
+  const f = parseFlags(flags, { '--section': 'switch', '--sha256': 'value', '--ids': 'value' });
+  if (f === null) return USAGE_ARGS;
+  const section = f.has('--section');
+  const digest = flagValue(f, '--sha256');
+  const ids = parseTpIds(flagValue(f, '--ids'));
+  if (section ? f.size !== 1 : digest === null || !SHA256_RE.test(digest) || ids === null) return USAGE_ARGS;
+  return { kind: 'check', what, file, section, digest, ids: ids ?? [] };
+}
+
+/**
  * A `claim` usage error that names its cause: main writes the cause through claimCause,
  * then the usage text.
  *
@@ -599,19 +672,24 @@ function claimArgCause(item, k) {
 function parseClaimArgs(tail) {
   let flagCount = 0;
   while (flagCount < tail.length && tail[flagCount].startsWith('--')) flagCount += 2;
-  const f = parseFlags(tail.slice(0, flagCount), { '--evidence': 'value', '--head': 'value', '--plan': 'value' });
+  const f = parseFlags(tail.slice(0, flagCount), {
+    '--evidence': 'value', '--head': 'value', '--plan': 'value', '--tp-sha256': 'value',
+  });
   const evidence = f === null ? null : flagValue(f, '--evidence');
   const head = f === null ? null : flagValue(f, '--head');
   const plan = f === null ? null : flagValue(f, '--plan');
+  const digest = f === null ? null : flagValue(f, '--tp-sha256');
   const items = tail.slice(flagCount);
-  if (evidence === null || head === null) return claimUsage('the flags are absent, repeated or bad');
+  if (evidence === null || head === null || (digest !== null && (!SHA256_RE.test(digest) || plan !== null))) {
+    return claimUsage('the flags are absent, repeated or bad');
+  }
   if (items.length === 0) return claimUsage('there is no claim');
   if (items.length > CAPS.TPS) {
     return claimUsage('there are ' + Number(items.length) + ' TP arguments; the limit is ' + Number(CAPS.TPS));
   }
   if (items.includes('gate')) {
-    return items.length === 1 && plan === null
-      ? { kind: 'claim', evidence, head, plan, gate: true, tps: [] }
+    return items.length === 1 && plan === null && digest === null
+      ? { kind: 'claim', evidence, head, plan, digest, gate: true, tps: [] }
       : claimUsage('gate takes no plan and no other claim');
   }
   const tps = [];
@@ -631,7 +709,7 @@ function parseClaimArgs(tail) {
       exit: m.groups.exit === undefined ? null : m.groups.exit,
     });
   }
-  return { kind: 'claim', evidence, head, plan, gate: false, tps };
+  return { kind: 'claim', evidence, head, plan, digest, gate: false, tps };
 }
 
 // ---------------------------------------------------------------------------
@@ -662,12 +740,14 @@ function sameFile(a, b) {
  * fstat re-checks the opened object. Malformed UTF-8 is refused, not replaced.
  *
  * @param {string} filePath
+ * @param {boolean} [noFollow]  refuse a link in the final path component
  * @returns {string | null}
  */
-function readTextFile(filePath) {
+function readTextFile(filePath, noFollow = false) {
   let fd;
   try {
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const c = fs.constants;
+    fd = fs.openSync(filePath, c.O_RDONLY | (c.O_NONBLOCK || 0) | (noFollow ? (c.O_NOFOLLOW || 0) : 0));
   } catch (_) {
     return null;
   }
@@ -682,7 +762,7 @@ function readTextFile(filePath) {
       total += n;
       if (total === buf.length) break;
     }
-    if (total > st.size) return null;
+    if (total !== st.size) return null;
     const bytes = buf.subarray(0, total);
     const text = bytes.toString('utf8');
     if (!Buffer.from(text, 'utf8').equals(bytes) || text.length > PE.LIMITS.INPUT_CHARS) return null;
@@ -792,6 +872,22 @@ function replaceTextFile(filePath, text, mode) {
       try { fs.closeSync(probe); } catch (_) { /* the probe wrote nothing */ }
     }
   }
+  return publishTextSibling(filePath, text, mode, true);
+}
+
+/**
+ * D-SEED-COMMIT: write to a private sibling, then rename for a replacement or link for
+ * a new file. Link never replaces a file that appeared after admission. Clean up only
+ * after this call opened the sibling with O_EXCL.
+ *
+ * @param {string} filePath
+ * @param {string} text
+ * @param {number} mode
+ * @param {boolean} replace
+ * @returns {boolean}
+ */
+function publishTextSibling(filePath, text, mode, replace) {
+  const c = fs.constants;
   const temp = path.join(path.dirname(filePath), '.' + path.basename(filePath) + '.claim-' + process.pid);
   let fd;
   try {
@@ -799,19 +895,26 @@ function replaceTextFile(filePath, text, mode) {
   } catch (_) {
     return false;
   }
+  let renamed = false;
   try {
-    fs.fchmodSync(fd, mode);
     fs.writeFileSync(fd, text, 'utf8');
+    fs.fchmodSync(fd, mode);
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(temp, filePath);
+    if (replace) {
+      fs.renameSync(temp, filePath);
+      renamed = true;
+    } else fs.linkSync(temp, filePath);
     return true;
   } catch (_) {
+    return false;
+  } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch (_) { /* the write already failed */ }
     }
-    try { fs.unlinkSync(temp); } catch (_) { /* the temporary file is already gone */ }
-    return false;
+    if (!renamed) {
+      try { fs.unlinkSync(temp); } catch (_) { /* the commit result already stands */ }
+    }
   }
 }
 
@@ -995,22 +1098,26 @@ const NOT_A_REPOSITORY_RE = /\bnot a git repository\b/;
 
 /**
  * D-TRACKED-RESULT: whether git tracks one absolute path, asked of the repository the
- * path sits in (`-C` its directory, the name taken literally). `untracked` is a clear
- * answer only: git exits 0 and lists nothing, or says the directory is in no
- * repository. A listed path is `tracked`. A git that could not run or answered
- * anything else, and a call refused past the deadline, is `unknown`. The call sets no
- * time limit.
+ * path sits in. Match literally but ignore case, as the file system can fold case.
+ * Pass the absolute path to the directory probe so Git also folds the folder prefix.
+ * `untracked` is a clear answer only: Git lists nothing or finds no repository.
+ * A failed or refused call is `unknown`. The call sets no time limit.
  *
  * @param {Io} io
  * @param {string} abs
+ * @param {string} [root]  also query a seed target below `.devflow/` from its known root
  * @returns {'untracked' | 'tracked' | 'unknown'}
  */
-function trackedStateOf(io, abs) {
-  const probe = Object.assign({}, io, { env: Object.assign({}, io.env, { LC_ALL: 'C' }) });
-  const r = git(probe, ['-C', path.dirname(abs), '--literal-pathspecs', 'ls-files', '-z', '--', path.basename(abs)], null, LINE_MAX_BUFFER);
+function trackedStateOf(io, abs, root) {
+  const probe = { ...io, env: { ...gitEnvWithoutRedirects(io.env), LC_ALL: 'C' } };
+  const dir = root ?? path.dirname(abs);
+  const names = root === undefined ? [abs] : DEVFLOW_SPELLINGS.map(spelling =>
+    spelling + path.relative(dir, abs).slice(SEED_FOLDERS[0].length));
+  const specs = names.map(name => ':(icase,literal)' + name);
+  const r = git(probe, ['-C', dir, '--no-literal-pathspecs', 'ls-files', '-z', '--', ...specs], null, LINE_MAX_BUFFER);
   if (!answered(r)) return 'unknown';
   if (r.status === 0) return r.stdout.length === 0 ? 'untracked' : 'tracked';
-  return r.status === 128 && NOT_A_REPOSITORY_RE.test(r.stderr) ? 'untracked' : 'unknown';
+  return root === undefined && r.status === 128 && NOT_A_REPOSITORY_RE.test(r.stderr) ? 'untracked' : 'unknown';
 }
 
 /**
@@ -1063,6 +1170,9 @@ function admitPaths(io, args) {
   if (args.kind === 'claim') {
     const refused = claimRefusalReason(io, args);
     return refused === null ? { args } : { outcome: claimRefusal(io, refused.reason, refused.cause) };
+  }
+  if (args.kind === 'check' && (args.section || args.digest !== null) && trackedState(io, args.file) !== 'untracked') {
+    return { outcome: refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'file is tracked or git could not answer') };
   }
   if (args.kind !== 'verify' && args.kind !== 'publish' && args.kind !== 'readiness') return { args };
   const outs = args.kind === 'verify' ? [args.blockOut, args.commentOut, args.staleOut]
@@ -2291,6 +2401,56 @@ function sectionOrWhole(text, section) {
 }
 
 /**
+ * Locate one unfenced Test Plan heading. Keep the original line ends and the last line,
+ * even if the file has no final newline. The heading itself is not part of `body`.
+ *
+ * @param {string} text
+ * @returns {{ body: string, heading: number, eol: string } | null}
+ */
+function findTestPlanSection(text) {
+  const raw = text.split('\n');
+  const { lines, unbalanced } = maskFences(raw.map(line => line.replace(/\r$/, '')));
+  if (unbalanced) return null;
+  const headings = lines.flatMap((line, i) => TEST_PLAN_HEADING_RE.test(line) ? [i] : []);
+  if (headings.length !== 1) return null;
+  const heading = headings[0];
+  const next = lines.findIndex((line, i) => i > heading && line.startsWith('## '));
+  const eol = raw[heading].endsWith('\r') ? '\r\n' : '\n';
+  const body = next < 0 ? raw.slice(heading + 1).join('\n') : raw.slice(heading + 1, next).join('\n') + '\n';
+  return { body, heading: heading + 1, eol };
+}
+
+/**
+ * D-TP-SECTION-DIGEST: hash the exact stored section, not its parsed lines. Only the
+ * requested ids must be present, so a deferred Test run can use a subset of the plan.
+ *
+ * @param {string} section
+ * @param {string} digest
+ * @param {readonly Tp[]} tps
+ * @param {readonly number[]} ids
+ * @returns {boolean}
+ */
+function tpDigestMatches(section, digest, tps, ids) {
+  if (sha256(section) !== digest) return false;
+  const listed = new Set(tps.map(tp => tp.id));
+  return ids.every(id => listed.has(id));
+}
+
+/**
+ * @param {string} text
+ * @param {string} digest
+ * @param {readonly number[]} ids
+ * @returns {boolean}
+ */
+function boundTestPlan(text, digest, ids) {
+  const cut = PE.evidenceSections(text, { raw: true });
+  if (!cut.ok || cut.value.testPlan === null) return false;
+  const section = cut.value.testPlan;
+  const plan = PE.parsePlan(section);
+  return plan.ok && tpDigestMatches(section, digest, plan.value.tps, ids);
+}
+
+/**
  * `check tp|block|exceptions`: the exit code is the answer, and stdout stays empty.
  *
  * @param {Io} io
@@ -2298,10 +2458,20 @@ function sectionOrWhole(text, section) {
  * @returns {Outcome}
  */
 function runCheck(io, args) {
-  const text = readTextFile(args.file);
+  const text = readTextFile(args.file, args.digest !== null);
   if (text === null) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'file unusable');
+  if (args.digest !== null) {
+    return boundTestPlan(text, args.digest, args.ids) ? { code: EXIT_CODES.OK, stdout: '' }
+      : refuse(io, EXIT_CODES.OUTPUT_GATE_REFUSED, 'check tp: the test plan digest or TP ids do not match');
+  }
   let result;
-  if (args.what === 'tp') result = PE.parsePlan(sectionOrWhole(text, 'testPlan'));
+  let offset = 0;
+  if (args.section) {
+    const section = findTestPlanSection(text);
+    if (section === null) return refuse(io, EXIT_CODES.OUTPUT_GATE_REFUSED, 'check tp: expected one unfenced Test Plan section');
+    result = PE.parsePlan(section.body);
+    offset = section.heading;
+  } else if (args.what === 'tp') result = PE.parsePlan(sectionOrWhole(text, 'testPlan'));
   else if (args.what === 'exceptions') result = PE.parseExceptions(sectionOrWhole(text, 'exceptions'));
   else if (args.what === 'block') {
     const b = PE.parseBlock(text);
@@ -2314,8 +2484,133 @@ function runCheck(io, args) {
   }
   if (result.ok) return { code: EXIT_CODES.OK, stdout: '' };
   io.stderr('verify-evidence: check ' + args.what + ': ' + result.error.code
-    + (result.error.line > 0 ? ' at line ' + result.error.line : '') + '\n');
+    + (result.error.line > 0 ? ' at line ' + (result.error.line + offset) : '') + '\n');
   return { code: EXIT_CODES.OUTPUT_GATE_REFUSED, stdout: '' };
+}
+
+/**
+ * @param {string} file
+ * @returns {boolean}
+ */
+function seedPathOk(file) {
+  return path.isAbsolute(file) && path.normalize(file) === file && !/['\x00-\x1f\x7f]/.test(file);
+}
+
+/**
+ * Normalize only the heading and add a final line break if needed before the next section.
+ * `--tp-file` also accepts bare TP lines, or those lines with a leading Test Plan heading.
+ *
+ * @param {string} text
+ * @param {'plan' | 'tp-file'} kind
+ * @returns {{ section: string, count: number } | null}
+ */
+function seedTestPlan(text, kind) {
+  let body;
+  let eol;
+  if (kind === 'plan') {
+    const found = findTestPlanSection(text);
+    if (found === null) return null;
+    ({ body, eol } = found);
+  } else {
+    const rows = text.split('\n');
+    const first = rows.findIndex(row => row.replace(/\r$/, '') !== '');
+    const headed = first >= 0 && TEST_PLAN_HEADING_RE.test(rows[first].replace(/\r$/, ''));
+    eol = rows[headed ? first : 0].endsWith('\r') ? '\r\n' : '\n';
+    body = headed ? rows.slice(first + 1).join('\n') : text;
+  }
+  const section = PE.PLAN_HEADING + eol + endWithNewline(body, eol);
+  const plan = PE.parsePlan(section);
+  return plan.ok ? { section, count: plan.value.tps.length } : null;
+}
+
+/** @param {string} text @param {string} [eol] */
+function endWithNewline(text, eol = '\n') {
+  return text.endsWith('\n') ? text : text + eol;
+}
+
+/**
+ * D-SEED-ADMISSION: the evidence file and every input pass their path checks before
+ * any content read. An invalid section or a plan not known to be untracked permits
+ * a fallback. Seed copies TP lines and preserves the raw Claims section; it assigns no TP state.
+ *
+ * @param {Io} io
+ * @param {Extract<ParsedArgs, { kind: 'seed' }>} args
+ * @returns {{ old: fs.Stats | undefined } | Outcome}
+ */
+function admitSeed(io, args) {
+  const { evidence, source, exceptions } = args;
+  if (!seedPathOk(evidence) || !SEED_TARGET_RE.test(evidence)) {
+    return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unusable');
+  }
+  const root = path.dirname(path.dirname(path.dirname(evidence)));
+  const probe = { ...io, cwd: root, env: gitEnvWithoutRedirects(io.env) };
+  // Apply the seed run's Git policy without altering the standalone folder check.
+  const admitted = checkFolderChain((_file, argv) => {
+    const r = git(probe, argv, GIT_LOCAL_TIMEOUT_MS, LINE_MAX_BUFFER);
+    return answered(r) ? { status: r.status, stdout: r.stdout } : { status: null };
+  }, evidence, root, SEED_FOLDERS, true);
+  // A nested repository under .devflow can hide a tracked path from a probe in docs.
+  if (!admitted.ok || trackedStateOf(io, evidence, root) !== 'untracked' || trackedState(io, evidence) !== 'untracked') {
+    return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unusable or tracked');
+  }
+  if ((source !== null && !seedPathOk(source.file))
+    || (exceptions !== null && (!seedPathOk(exceptions) || trackedState(io, exceptions) !== 'untracked'))) {
+    return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: an input path is unusable or tracked');
+  }
+  if (source !== null && trackedState(io, source.file) !== 'untracked') {
+    const code = source.kind === 'plan' ? EXIT_CODES.OUTPUT_GATE_REFUSED : EXIT_CODES.INPUT_UNUSABLE;
+    return refuse(io, code, 'seed: the test plan input is tracked or its tracking state is unknown');
+  }
+  let old;
+  try {
+    old = fs.lstatSync(evidence, { throwIfNoEntry: false });
+  } catch (_) {
+    return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence path is unreadable');
+  }
+  if (admitted.standing === 'absent' ? old !== undefined : !old?.isFile()) {
+    return refuse(io, EXIT_CODES.WRITE_FAILED, 'seed: evidence path changed after admission');
+  }
+  return { old };
+}
+
+/**
+ * @param {Io} io
+ * @param {Extract<ParsedArgs, { kind: 'seed' }>} args
+ * @returns {Outcome}
+ */
+function runSeed(io, args) {
+  const admitted = admitSeed(io, args);
+  if ('code' in admitted) return admitted;
+  const { old } = admitted;
+  const { evidence, source, exceptions } = args;
+  const prior = PE.evidenceSections(old === undefined ? '' : readTextFile(evidence, true), { raw: true });
+  if (!prior.ok) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: evidence file is unusable');
+  const claims = prior.value.claims ?? PE.CLAIMS_HEADING + '\n';
+  let exceptionSection = '';
+  if (exceptions !== null) {
+    const text = readTextFile(exceptions);
+    if (text === null || !PE.parseExceptions(text).ok) {
+      return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: exceptions file is unusable');
+    }
+    exceptionSection = endWithNewline(text);
+  }
+  let plan = { section: '', count: 0 };
+  if (source !== null) {
+    const text = readTextFile(source.file);
+    if (text === null) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: the test plan input is unreadable');
+    const parsed = seedTestPlan(text, source.kind);
+    if (parsed === null) return refuse(io, EXIT_CODES.OUTPUT_GATE_REFUSED, 'seed: the test plan section is absent or invalid');
+    plan = parsed;
+  }
+  const section = PE.keepClaimedExits(plan.section, prior.value.testPlan, claims);
+  if (section === null) return refuse(io, EXIT_CODES.INPUT_UNUSABLE, 'seed: cannot keep a claimed expected exit');
+  const text = section + exceptionSection + claims;
+  const written = parseEvidenceText(text) !== null && (old === undefined
+    ? publishTextSibling(evidence, text, 0o600, false)
+    : replaceTextFile(evidence, text, old.mode & 0o777));
+  if (!written) return refuse(io, EXIT_CODES.WRITE_FAILED, 'seed: the evidence file could not be written');
+  const digest = plan.count === 0 ? 'none' : sha256(section);
+  return { code: EXIT_CODES.OK, stdout: 'SEEDED tp:' + plan.count + ' sha256:' + digest + '\n' };
 }
 
 /**
@@ -3480,9 +3775,12 @@ function removeMadeFolders(io) {
  */
 function claimRefusalReason(io, args) {
   if (!SHA40_RE.test(args.head)) return { reason: 'head not one sha', cause: null };
-  if (!EVIDENCE_PATH_RE.test(args.evidence) || !ensureClaimFolder(io, path.dirname(path.resolve(args.evidence)))) {
-    return { reason: 'evidence file unusable', cause: null };
-  }
+  const evidenceOk = EVIDENCE_PATH_RE.test(args.evidence)
+    || (args.digest !== null && seedPathOk(args.evidence) && SEED_TARGET_RE.test(args.evidence));
+  if (!evidenceOk) return { reason: 'evidence file unusable', cause: null };
+  const dir = path.dirname(path.resolve(args.evidence));
+  const hasFolder = args.digest === null ? ensureClaimFolder(io, dir) : isRealDirectory(dir);
+  if (!hasFolder) return { reason: 'evidence file unusable', cause: null };
   if (args.plan !== null && !EVIDENCE_PATH_RE.test(args.plan)) {
     const cause = args.plan.length > EVIDENCE_PATH_MAX_CHARS
       ? 'the plan path is longer than ' + Number(EVIDENCE_PATH_MAX_CHARS) + ' characters'
@@ -3662,8 +3960,11 @@ function runClaim(io, args) {
     return claimRefusal(io, 'evidence file unusable', EVIDENCE_UNREADABLE_CAUSE);
   }
   if (st !== undefined && !st.isFile()) return claimRefusal(io, 'evidence file unusable', EVIDENCE_UNREADABLE_CAUSE);
-  const text = st === undefined ? '' : readTextFile(file);
+  const text = st === undefined ? '' : readTextFile(file, args.digest !== null);
   if (text === null) return claimRefusal(io, 'evidence file unusable', EVIDENCE_UNREADABLE_CAUSE);
+  if (args.digest !== null && !boundTestPlan(text, args.digest, args.tps.map(tp => tp.id))) {
+    return claimRefusal(io, 'plan file unusable', 'the test plan digest or TP ids do not match');
+  }
   const evidence = parseEvidenceText(text);
   if (evidence === null) return claimRefusal(io, 'evidence file unusable', evidenceCause(text));
   const headings = text.split('\n').map(row => row.replace(/\r$/, '')).filter(row => row === '##' || row.startsWith('## '));
@@ -3789,6 +4090,7 @@ function main(argv, deps) {
     else {
       args = admitted.args;
       if (args.kind === 'check') outcome = runCheck(io, args);
+      else if (args.kind === 'seed') outcome = runSeed(io, args);
       else if (args.kind === 'render') outcome = runRender(io, args);
       else if (args.kind === 'verify') outcome = runVerify(io, args, d);
       else if (args.kind === 'splice') outcome = runSplice(io, args);
@@ -3853,6 +4155,10 @@ function settleShape(outcome) {
   const failed = { code: EXIT_CODES.REMOTE_FAILURE, stdout: '' };
   if (o === null || typeof o !== 'object' || typeof o.stdout !== 'string') return failed;
   if (!Object.values(EXIT_CODES).includes(o.code)) return failed;
+  if (o.stdout.startsWith('SEEDED')) {
+    return o.code === EXIT_CODES.OK && o.stdout.endsWith('\n') && SEED_LINE_RE.test(o.stdout.slice(0, -1))
+      ? { code: o.code, stdout: o.stdout } : failed;
+  }
   if (o.code === EXIT_CODES.USAGE || o.stdout === '') return { code: o.code, stdout: '' };
   if (!o.stdout.endsWith('\n')) return failed;
   const pass = { code: o.code, stdout: o.stdout };

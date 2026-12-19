@@ -11,7 +11,7 @@ Synthesize outputs from multiple Debug agents into a single actionable bug repor
 **Process:**
 1. Read all `{focus}.md` files from `${ANALYSIS_BASE_DIR}` — exclude `bug-analysis-summary.md` and `static-findings.md`
 2. Also read `${ANALYSIS_BASE_DIR}/static-findings.md` if it exists (scanner findings and status lines)
-3. Extract all bugs with their confidence percentages and static tool source (if noted)
+3. Use the `[I{n}]` title line as the finding header: take its severity, file:line and confidence. Read reports without anchors whole and use their existing fields. Keep the static tool source if noted.
 4. Cross-track confidence: findings that appear in both `static-findings.md` and a focus report get +10% confidence boost (static-confirmed)
 5. Deduplicate: same file:line from multiple analyzers → keep highest confidence, boost +10% per additional agent (cap 100%)
 6. Merge acceptance criteria coverage tables from the functional analyzer (if present)

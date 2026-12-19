@@ -10,7 +10,7 @@ const POST_STEP = '**Deferred PR tests.**'
 const SKIP_RULE = 'With `PR: none`, skip each scenario that needs this branch\'s PR with reason `needs the PR`. Record SKIP, never FAIL or BLOCKED.'
 const TOOL_RULE = 'For a non-Bash tool call, use its result: failure is FAIL and no result is BLOCKED. Require `EXIT=` only for Bash runs.'
 const LAST_REPORT = 'last Phase 7 report'
-const VALIDATE_IDS = 'unique `TP-<n>` IDs from the evidence file\'s Test Plan'
+const VALIDATE_IDS = 'confirm the IDs are in the bound plan'
 const SUBSET = 'PR_TESTS_ONLY: true'
 const PR_FIELD = 'PR: {PR_NUMBER}'
 const PR_READ = '`gh pr view <PR> --json title,body,labels`'
@@ -54,7 +54,7 @@ function collectImplementDefects(text: string): string[] {
     [phase.includes(PR_CAPTURE) && phase.indexOf(PR_CAPTURE) < phase.indexOf(POST_STEP) && postSpawns.length === 1 && testSpawns(text).length === 2, 'one Test spawn after PR capture and before Phase 10'],
     [afterPr.includes(LAST_REPORT) && afterPr.includes('exactly one `Deferred TPs:` line') && afterPr.includes(VALIDATE_IDS) && afterPr.includes('digits-only `PR_NUMBER`') && afterPr.includes('Only then spawn Test once'), 'the last QA report and known IDs gate the spawn'],
     [afterPr.includes('With `Deferred TPs: none`, do nothing') && afterPr.includes('Otherwise do not spawn') && report.includes('not verified'), 'none runs nothing and invalid handoff reports unverified'],
-    [spawn.includes(`\n"${PR_FIELD}\n`) && spawn.includes(SUBSET) && spawn.includes('FILES_CHANGED:') && spawn.includes('TEST_PLAN: {only the selected TP lines from the evidence file}'), 'Test receives the PR and only the selected TP lines'],
+    [spawn.includes(`\n"${PR_FIELD}\n`) && spawn.includes(SUBSET) && spawn.includes('FILES_CHANGED:') && spawn.includes('TEST_PLAN_FILE: {TEST_PLAN_FILE}') && spawn.includes('TEST_PLAN_SHA256: {TEST_PLAN_SHA256}') && spawn.includes('TEST_PLAN_IDS: {TEST_PLAN_IDS}'), 'Test receives the PR and only the selected TP lines'],
     [afterPr.includes('Phase 6\'s **Evidence claims**') && afterPr.includes('only claims for the selected TPs') && afterPr.includes('PLAN_SHA check as in Phase 7') && afterPr.includes('first word is not PASS') && report.includes('post-PR Test status') && afterPr.includes('No Fix loop') && !parseFences(afterPr).some(fence => isAgentBlock(fence, 'Fix')), 'claims and non-PASS reach evidence and report without a Fix loop'],
   ].flatMap(([ok, defect]) => ok ? [] : [String(defect)])
 }
