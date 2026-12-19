@@ -32,7 +32,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 
-import { PR_EVIDENCE_SCRIPT, VERIFY_EVIDENCE_SCRIPT, functionBodyOf, markerLine, trackedCheckAnswer } from './seam.js'
+import { compiledBuilds, requireDistFile } from '../helpers.js'
+import { PR_EVIDENCE_SCRIPT, VERIFY_EVIDENCE_SCRIPT, claimCallLines, functionBodyOf, markerLine, runClaimCall, trackedCheckAnswer } from './seam.js'
 import {
   type ExecFn,
   type ExecResult,
@@ -891,6 +892,118 @@ describe('verifying SHA (D-VERIFY-VERIFYING-SHA)', () => {
 // ---------------------------------------------------------------------------
 // Ancestry — in the PR = ancestor-or-equal of head AND NOT of the base
 // ---------------------------------------------------------------------------
+
+describe('knowledge write-back evidence desk check', () => {
+  // A is the tested head; B is the head after the knowledge-only push.
+  const a = OLD
+  const b = HEAD
+  const knowledgePath = '.devflow/features/x/KNOWLEDGE.md'
+  const globless = tpLine(1, 'check the feature', 'local')
+  const srcOnly = tpLine(2, 'check the source', 'local', ['src/**'])
+  const evidence = evidenceFile([globless, srcOnly], [claimLine(1, 'PASS', a, 0), claimLine(2, 'PASS', a, 0)])
+  const scn: Scn = { head: b, ancestry: { [a]: 'in' }, diffs: { [a]: [knowledgePath] } }
+
+  function resolveClaim(v: VerifyRun, head: string, claims: string) {
+    const build = compiledBuilds('commands', 'resolve').find(({ key }) => key === 'compliance-off')
+    const calls = claimCallLines(build?.text ?? '')
+    expect(calls).toHaveLength(1)
+    return runClaimCall(calls[0], {
+      head, claims, fill: [
+        ['.devflow/docs/evidence-{branch_slug}.md', path.join(v.dir, 'evidence.md')],
+        ['{TARGET_DIR_REL}/stale-plan.md', path.join(v.dir, 'stale.md')],
+      ],
+    })
+  }
+
+  function claimAtCheckedHead(v: VerifyRun, checkedHead: string, testHead: string, claims: string) {
+    if (v.fields?.head !== checkedHead || testHead !== checkedHead) return null
+    return resolveClaim(v, testHead, claims)
+  }
+
+  it('a no-fix cycle claims only the stale TP after a successful knowledge push at B', () => {
+    const verified = verifyScn({ scn, evidence })
+    expect(verified.code, verified.stderr).toBe(0)
+    expect(verified.fields).toMatchObject({ head: b, stale: [1] })
+    expect(verified.states).toEqual(new Map([[1, 'STALE'], [2, 'ATTESTED-LOCAL']]))
+    expect(verified.stale.trimEnd()).toBe(`## Test Plan\n${globless}`)
+
+    // TP-2 is an extra row to prove that --plan filters the helper's inputs.
+    const testReport = [
+      '### Test Plan Evidence', '', `HEAD: ${b}`, '',
+      '| TP | Outcome | Scenarios | Command | Exit |', '|---|---|---|---|---|',
+      '| TP-1 | PASS | S1 | fixture check | 0 |', '| TP-2 | PASS | S2 | fixture check | 0 |',
+    ].join('\n')
+    const reportHead = /^HEAD: ([0-9a-f]{40})$/m.exec(testReport)?.[1] ?? ''
+    const claims = [...testReport.matchAll(/^\| (TP-\d+) \| (PASS) \| [^|]+ \| [^|]+ \| (\d+) \|$/gm)]
+      .map(([, tp, outcome, exit]) => `${tp}=${outcome}:${exit}`).join(' ')
+    expect([verified.fields?.head, reportHead]).toEqual([b, b])
+    expect(claims).toBe('TP-1=PASS:0 TP-2=PASS:0')
+    expect(claimAtCheckedHead(verified, b, reportHead, claims)).toMatchObject({
+      code: 0, stdout: 'CLAIM appended:1 PASS:1 FAIL:0 SKIP:0 skipped:1\n',
+    })
+
+    const updated = fs.readFileSync(path.join(verified.dir, 'evidence.md'), 'utf8')
+    const final = verifyScn({ scn, evidence: updated })
+    expect(final.code, final.stderr).toBe(0)
+    expect(final.fields).toMatchObject({ head: b, stale: [] })
+    expect(final.records).toMatchObject([
+      { id: 1, state: 'ATTESTED-LOCAL', sha: b, outcome: 'PASS', exit: 0 },
+      { id: 2, state: 'ATTESTED-LOCAL', sha: a, outcome: 'PASS', exit: 0 },
+    ])
+  })
+
+  it('the observed PR head C blocks a claim at B; even a forced helper call cannot verify it at C', () => {
+    const c = 'd'.repeat(40)
+    const moved: Scn = { head: c, ancestry: { [a]: 'in', [b]: 'in' }, diffs: { [a]: [knowledgePath], [b]: ['docs/after.md'] } }
+    const verified = verifyScn({ scn: moved, evidence })
+    const file = path.join(verified.dir, 'evidence.md')
+    expect(verified.code, verified.stderr).toBe(0)
+    expect(verified.fields).toMatchObject({ head: c, stale: [1] })
+    // Reproduce the host's match inputs, without substituting B for the PR head.
+    expect(claimAtCheckedHead(verified, b, b, 'TP-1=PASS:0')).toBeNull()
+    expect(fs.readFileSync(file, 'utf8')).toBe(evidence)
+
+    // Negative control: bypass only the head match and let the real helper append.
+    expect(resolveClaim(verified, b, 'TP-1=PASS:0')).toMatchObject({ code: 0, stdout: 'CLAIM appended:1 PASS:1 FAIL:0 SKIP:0 skipped:0\n' })
+    const forced = verifyScn({ scn: moved, evidence: fs.readFileSync(file, 'utf8') })
+    expect(forced.code, forced.stderr).toBe(0)
+    expect(forced.fields).toMatchObject({ head: c, stale: [1] })
+    expect(forced.records[0]).toMatchObject({ id: 1, sha: b, state: 'STALE' })
+  })
+
+  it('verify refuses a missing evidence input; the compiled gate claim would create one', () => {
+    const dir = scratch('knowledge-no-evidence')
+    const absent = path.join(dir, 'absent.md')
+    const { exec } = twin(scenarioCalls({ head: b }))
+    expect(runMain(['verify', '--pr', String(PR), '--evidence', absent], { cwd: dir, exec })).toMatchObject({ code: 2, stdout: '' })
+    expect(runMain(['verify', '--pr', String(PR)], { cwd: dir, exec }).code).toBe(0)
+    expect(fs.readdirSync(dir)).toEqual([])
+
+    const creationControl = path.join(dir, 'claim-control.md')
+    const calls = claimCallLines(requireDistFile('implement.md'))
+    expect(calls).toHaveLength(1)
+    const fill = [['.devflow/docs/evidence-{branch_slug}.md', creationControl]] as const
+    expect(runClaimCall(calls[0], { head: b, claims: 'gate', fill })).toMatchObject({ code: 0 })
+    expect(fs.readFileSync(creationControl, 'utf8')).toContain(`- gate:validate PASS sha:${b}`)
+    expect(fs.existsSync(absent)).toBe(false)
+
+    fs.writeFileSync(creationControl, '## Notes\nnot evidence\n')
+    expect(runClaimCall(calls[0], { head: b, claims: 'gate', fill })).toMatchObject({
+      code: 2, stdout: 'CLAIM refused (evidence file unusable)\n',
+    })
+    expect(fs.readFileSync(creationControl, 'utf8')).toBe('## Notes\nnot evidence\n')
+  })
+
+  it('does not verify a claim at a commit outside the PR even if its row passed', () => {
+    const v = verifyScn({
+      scn: { ...scn, ancestry: { [OUTSIDE]: 'out' } },
+      evidence: evidenceFile([globless], [claimLine(1, 'PASS', OUTSIDE, 0)]),
+    })
+    expect(v.code, v.stderr).toBe(0)
+    expect(v.fields).toMatchObject({ head: b, stale: [] })
+    expect(v.states.get(1)).toBe('UNVERIFIED')
+  })
+})
 
 describe('ancestry (D-VERIFY-IN-PR, D-VERIFY-BASE-FETCH)', () => {
   const LOCAL = tpLine(1, 'a local check', 'local')
