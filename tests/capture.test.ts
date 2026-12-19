@@ -1,10 +1,17 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import {
   addCaptureHooks,
   removeCaptureHooks,
   hasCaptureHooks,
   countCaptureHooks,
+  captureHookState,
+  removeCaptureHooksFromSettings,
+  type CaptureCleanupIO,
 } from '../src/cli/commands/capture.js';
+import { writeSettingsFileAtomic } from '../src/core/fs-atomic.js';
 
 describe('addCaptureHooks', () => {
   it('adds all 3 capture hook types to empty settings', () => {
@@ -363,5 +370,121 @@ describe('capture hook ownership is exact (#391)', () => {
     const input = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } });
     expect(countCaptureHooks(input)).toBe(1);
     expect(JSON.parse(removeCaptureHooks(input)).hooks).toBeUndefined();
+  });
+});
+
+const INVALID_SETTINGS = '{not json';
+
+describe('captureHookState', () => {
+  it('reports invalid JSON as unreadable', () => {
+    expect(captureHookState(INVALID_SETTINGS)).toBe('unreadable');
+  });
+
+  it('reports no capture when only a user hook mentions a capture marker', () => {
+    const text = JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'my-capture-turn' }] }] } });
+    expect(captureHookState(text)).toBe('none');
+  });
+
+  it.each([
+    ['UserPromptSubmit', 'capture-prompt'],
+    ['Stop', 'capture-turn'],
+    ['PostToolUse', 'capture-question'],
+  ])('reports capture as present with only the %s hook', (event, marker) => {
+    const text = JSON.stringify({ hooks: { [event]: [{ hooks: [{
+      type: 'command', command: `/devflow/scripts/hooks/run-hook ${marker}`,
+    }] }] } });
+    expect(captureHookState(text)).toBe('present');
+  });
+});
+
+describe('removeCaptureHooksFromSettings', () => {
+  const hook = (command: string) => ({ type: 'command', command });
+  const userSettings = JSON.stringify({
+    hooks: {
+      UserPromptSubmit: [{ hooks: [hook('my-capture-prompt'), hook('/devflow/scripts/hooks/run-hook preamble')] }],
+      Stop: [{ hooks: [hook('my-capture-turn'), hook('/devflow/scripts/hooks/run-hook memory-worker')] }],
+      PostToolUse: [{ matcher: 'AskUserQuestion', hooks: [hook('my-capture-question')] }],
+      SessionStart: [{ hooks: [hook('/devflow/scripts/hooks/run-hook ensure-proxy')] }],
+    },
+    statusLine: hook('my-hud'),
+    env: { PROXY_OPTION: 'keep' },
+  }, null, 2) + '\n';
+  const original = addCaptureHooks(userSettings, '/devflow');
+  const io: CaptureCleanupIO = { readFile: fs.readFile, writeSettings: writeSettingsFileAtomic };
+  let dir: string;
+  let settingsPath: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-capture-test-'));
+    settingsPath = path.join(dir, 'settings.json');
+    await fs.writeFile(settingsPath, original);
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('removes only devflow capture hooks and keeps every other entry byte-identical', async () => {
+    expect(countCaptureHooks(original)).toBe(3);
+    expect(await removeCaptureHooksFromSettings(settingsPath, () => true, io)).toBe('removed');
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(userSettings);
+  });
+
+  it('does not write when no capture hook is present', async () => {
+    await fs.writeFile(settingsPath, userSettings);
+    const writeSettings = vi.fn(io.writeSettings);
+
+    expect(await removeCaptureHooksFromSettings(settingsPath, () => true, { ...io, writeSettings })).toBe('none');
+    expect(writeSettings).not.toHaveBeenCalled();
+  });
+
+  it('returns read-failed for invalid JSON and leaves the file unchanged', async () => {
+    await fs.writeFile(settingsPath, INVALID_SETTINGS);
+
+    expect(await removeCaptureHooksFromSettings(settingsPath, () => true, io)).toBe('read-failed');
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(INVALID_SETTINGS);
+  });
+
+  it('returns read-failed when the read fails and leaves the file unchanged', async () => {
+    const readFile = vi.fn<() => Promise<string>>().mockRejectedValue(new Error('read failed'));
+
+    expect(await removeCaptureHooksFromSettings(settingsPath, () => true, { ...io, readFile })).toBe('read-failed');
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(original);
+  });
+
+  it('returns write-failed when the write fails and leaves the file unchanged', async () => {
+    const writeSettings = vi.fn<() => Promise<boolean>>().mockRejectedValue(new Error('write failed'));
+
+    expect(await removeCaptureHooksFromSettings(settingsPath, () => true, { ...io, writeSettings })).toBe('write-failed');
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(original);
+  });
+
+  it.each([
+    ['the lock is lost before the read', () => false],
+    ['the lock check throws before the read', () => { throw new Error('check failed'); }],
+  ] as const)('does not read or write when %s', async (_label, canCommit) => {
+    const readFile = vi.fn(io.readFile);
+    const writeSettings = vi.fn(io.writeSettings);
+
+    expect(await removeCaptureHooksFromSettings(settingsPath, canCommit, { readFile, writeSettings })).toBe('lock-lost');
+    expect(readFile).not.toHaveBeenCalled();
+    expect(writeSettings).not.toHaveBeenCalled();
+  });
+
+  it('does not write when the lock is lost after the read', async () => {
+    const canCommit = vi.fn(() => false).mockReturnValueOnce(true);
+    const writeSettings = vi.fn(io.writeSettings);
+
+    expect(await removeCaptureHooksFromSettings(settingsPath, canCommit, { ...io, writeSettings })).toBe('lock-lost');
+    expect(writeSettings).not.toHaveBeenCalled();
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(original);
+  });
+
+  it('leaves the file unchanged when the lock is lost at the commit check', async () => {
+    const canCommit = vi.fn(() => false).mockReturnValueOnce(true).mockReturnValueOnce(true);
+
+    expect(await removeCaptureHooksFromSettings(settingsPath, canCommit, io)).toBe('lock-lost');
+    expect(await fs.readFile(settingsPath, 'utf-8')).toBe(original);
+    expect(await fs.readdir(dir)).toEqual(['settings.json']);
   });
 });
