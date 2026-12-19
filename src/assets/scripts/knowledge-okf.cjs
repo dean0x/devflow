@@ -3,8 +3,9 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
+const { setImmediate: yieldTurn } = require('node:timers/promises');
 
 const FEATURES = '.devflow/features';
 const INDEX = `${FEATURES}/index.md`;
@@ -201,28 +202,54 @@ function inventoryProblems(store) {
   return { ok: true };
 }
 
-// Spend a fixed share of the operation's child-process budget on each call. This
-// bounds total child time without a clock. The cap also bounds each argv response.
-function runner(deps) {
-  let callsLeft = 16;
+const GIT_PREFIX = ['-c', 'core.fsmonitor=false', '--literal-pathspecs'];
+const COMMIT_MESSAGE = 'docs(knowledge): store feature knowledge in the Open Knowledge Format';
+
+function childBytes(bytes) {
+  return Buffer.isBuffer(bytes) && bytes.length <= GIT_BYTES ? { status: 0, bytes } : null;
+}
+
+function childFailure(status, signal, stderr) {
+  return Number.isInteger(status) && status > 0 && !signal && Buffer.byteLength(stderr ?? '') <= GIT_BYTES
+    ? { status, stderr: String(stderr ?? '') } : null;
+}
+
+function childOptions(cwd, env, timeout) {
+  return { cwd, env, maxBuffer: GIT_BYTES, timeout, killSignal: 'SIGKILL' };
+}
+
+// Give each read a fixed child allowance. Migration yields between paths and
+// checks its operation deadline at each cut.
+function runner(deps, migration = false) {
+  let callsLeft = migration ? 128 + 24 * MAX_TARGETS : 16;
   const exec = deps.exec ?? execFileSync;
   return (file, args, cwd, env, input) => {
     if (callsLeft-- <= 0) return null;
+    const proof = ['ls-files', 'rev-parse', 'symbolic-ref', 'hash-object'].includes(args[3]);
+    const timeout = migration && proof ? 2_000 : 7_500;
     try {
-      const bytes = exec(file, args, {
-        cwd, env, input, stdio: ['pipe', 'pipe', 'pipe'],
-        maxBuffer: GIT_BYTES, timeout: 7_500, killSignal: 'SIGKILL',
-      });
-      return Buffer.isBuffer(bytes) && bytes.length <= GIT_BYTES ? { status: 0, bytes } : null;
-    } catch (error) {
-      return Number.isInteger(error.status) && !error.signal && !error.code
-        ? { status: error.status, stderr: String(error.stderr ?? '') } : null;
-    }
+      return childBytes(exec(file, args, { ...childOptions(cwd, env, timeout), input, stdio: ['pipe', 'pipe', 'pipe'] }));
+    } catch (error) { return error.code ? null : childFailure(error.status, error.signal, error.stderr); }
   };
 }
 
 function gitCall(run, cwd, env, args, input) {
-  return run('git', ['-c', 'core.fsmonitor=false', '--literal-pathspecs', ...args], cwd, env, input);
+  return run('git', [...GIT_PREFIX, ...args], cwd, env, input);
+}
+
+function scopedCommit(ctx, names) {
+  const args = [...GIT_PREFIX, 'commit', '--only', '-m', COMMIT_MESSAGE, '--', ...names];
+  const options = childOptions(ctx.root, ctx.env, 300_000);
+  if (ctx.deps.exec) {
+    try { return Promise.resolve(childBytes(ctx.deps.exec('git', args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] }))); }
+    catch (error) { return Promise.resolve(error.code ? null : childFailure(error.status, error.signal, error.stderr)); }
+  }
+  return new Promise((resolve) => {
+    const child = execFile('git', args, { ...options, encoding: 'buffer' }, (error, bytes, stderr) => {
+      resolve(error ? childFailure(error.code, error.signal, stderr) : childBytes(bytes));
+    });
+    child.stdin.end();
+  });
 }
 
 function gitLine(result) {
@@ -589,7 +616,7 @@ function writeOwner(file, chain, identity, token) {
       fs.writeFileSync(fd, bytes);
       fs.fsyncSync(fd);
       const stat = fs.fstatSync(fd);
-      return unchanged(chain) && sameFile(stat, lstat(file)) ? { file, stat } : null;
+      return unchanged(chain) && sameFile(stat, lstat(file)) ? { file, stat, bytes } : null;
     } finally { fs.closeSync(fd); }
   } catch { return null; }
 }
@@ -601,7 +628,11 @@ function sameArtifact(item) {
 }
 
 function stillHeld(lock) {
-  return unchanged(lock.chain) && sameArtifact(lock.holder);
+  if (!unchanged(lock.chain) || !sameArtifact(lock.holder)) return false;
+  if (!lock.read) return true;
+  const holder = checkedFile(lock.holder.file, lock.chain, lock.read, 256,
+    (stat) => sameEntry(lock.holder.stat, stat) && stat.nlink <= lock.holder.stat.nlink);
+  return holder.kind === 'file' && holder.bytes.equals(lock.holder.bytes);
 }
 
 function unlinkOwned(item, chain) {
@@ -610,18 +641,18 @@ function unlinkOwned(item, chain) {
   return unchanged(chain);
 }
 
-function releaseLock(lock) {
+function releaseLock(lock, checkpoint) {
   for (const entry of lock.cleanup) {
     if (!stillHeld(lock) || !unlinkOwned(entry, lock.chain)) return false;
   }
   if (!stillHeld(lock) || !unlinkOwned(lock.holder, lock.chain)) return false;
-  try {
-    fs.rmdirSync(lock.dir);
-    return true;
-  } catch (error) {
+  const finish = () => {
     // A successor can replace the empty folder after we remove our holder.
-    return error.code === 'ENOENT' || error.code === 'ENOTEMPTY' || error.code === 'EEXIST';
-  }
+    if (!unchanged(lock.chain)) return true;
+    try { fs.rmdirSync(lock.dir); return true; }
+    catch (error) { return ['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code); }
+  };
+  return checkpoint ? checkpoint('after-lock-holder-removal', false).then(finish) : finish();
 }
 
 function lockTempPath(meta, token) {
@@ -646,50 +677,69 @@ function discardLockTemp(temp) {
   try { fs.rmdirSync(temp.dir); } catch { /* Keep a temp we cannot prove empty. */ }
 }
 
-function breakDead(meta, seen, libs, identity, probePid, token) {
+function lockStep(checkpoint, point, finish, discard) {
+  if (checkpoint) return checkpoint(point).then((at) => at.ok ? finish() : null).finally(discard);
+  try { return finish(); } finally { discard(); }
+}
+
+function breakDead(meta, seen, libs, identity, probePid, token, checkpoint) {
   const temp = makeLockTemp(meta, identity, token);
   if (!temp) return null;
   const source = temp.holder.file;
   const claim = path.join(meta.lock, `break-${seen.claim.token}`);
   let published;
   let moved = false;
-  try {
-    if (!stillHeld(temp) || !unchanged(seen.chain) || !sameFile(seen.holder.stat, lstat(seen.holder.file))) return null;
-    fs.linkSync(source, claim);
-    const stat = lstat(claim);
-    if (!sameEntry(temp.holder.stat, stat) || stat.nlink !== 2) return null;
-    published = { file: claim, stat };
-    const current = readOwner(seen.holder.file, seen.chain, libs, identity);
-    if (current.kind !== 'file' || !sameFile(current.stat, seen.holder.stat) || !current.bytes.equals(seen.holder.bytes) ||
-        !ownerEnded(current.owner, identity, probePid) || !unchanged(seen.chain) || !unchanged(temp.chain) ||
-        !sameFile(stat, lstat(source)) || !sameFile(stat, lstat(claim))) return null;
-    fs.renameSync(source, current.file);
-    moved = true;
-    const lock = { dir: meta.lock, chain: seen.chain, holder: { file: current.file, stat },
-      cleanup: [...seen.claim.order, published], token, removed: true };
-    return stillHeld(lock) ? lock : null;
-  } catch { return null; } finally {
+  const discard = () => {
     if (!moved && published) unlinkOwned(published, seen.chain);
     discardLockTemp(temp);
-  }
+  };
+  const finish = () => {
+    try {
+      const { stat } = published;
+      const current = readOwner(seen.holder.file, seen.chain, libs, identity);
+      if (current.kind !== 'file' || !sameFile(current.stat, seen.holder.stat) || !current.bytes.equals(seen.holder.bytes) ||
+          !ownerEnded(current.owner, identity, probePid) || !unchanged(seen.chain) || !unchanged(temp.chain) ||
+          !sameFile(stat, lstat(source)) || !sameFile(stat, lstat(claim))) return null;
+      fs.renameSync(source, current.file);
+      moved = true;
+      const lock = { dir: meta.lock, chain: seen.chain, holder: { file: current.file, stat, bytes: temp.holder.bytes },
+        cleanup: [...seen.claim.order, published], token, removed: true, read: libs.read };
+      return stillHeld(lock) ? lock : null;
+    } catch { return null; }
+  };
+  try {
+    if (stillHeld(temp) && unchanged(seen.chain) && sameFile(seen.holder.stat, lstat(seen.holder.file))) {
+      fs.linkSync(source, claim);
+      const stat = lstat(claim);
+      if (sameEntry(temp.holder.stat, stat) && stat.nlink === 2) {
+        published = { file: claim, stat };
+        return lockStep(checkpoint, 'after-lock-claim', finish, discard);
+      }
+    }
+  } catch { /* A concurrent claimant may hold this lock. */ }
+  discard();
+  return null;
 }
 
-function createLock(meta, identity, token) {
+function createLock(meta, libs, identity, token, checkpoint) {
   const temp = makeLockTemp(meta, identity, token);
   if (!temp) return null;
-  try {
-    if (!stillHeld(temp)) return null;
-    fs.renameSync(temp.dir, meta.lock);
-    const acquired = { dir: meta.lock, chain: [...meta.chain, [meta.lock, temp.chain.at(-1)[1]]],
-      holder: { ...temp.holder, file: path.join(meta.lock, 'holder') }, cleanup: [], token, removed: false };
-    return stillHeld(acquired) ? acquired : null;
-  } catch { return null; } finally { discardLockTemp(temp); }
+  const finish = () => {
+    try {
+      if (!stillHeld(temp)) return null;
+      fs.renameSync(temp.dir, meta.lock);
+      const acquired = { dir: meta.lock, chain: [...meta.chain, [meta.lock, temp.chain.at(-1)[1]]],
+        holder: { ...temp.holder, file: path.join(meta.lock, 'holder') }, cleanup: [], token, removed: false, read: libs.read };
+      return stillHeld(acquired) ? acquired : null;
+    } catch { return null; }
+  };
+  return lockStep(checkpoint, 'before-lock-publish', finish, () => discardLockTemp(temp));
 }
 
-function acquireLock(meta, seen, libs, identity, probePid) {
+function acquireLock(meta, seen, libs, identity, probePid, checkpoint) {
   const token = randomBytes(16).toString('hex');
-  if (seen.kind === 'dead') return breakDead(meta, seen, libs, identity, probePid, token);
-  return seen.kind === 'free' ? createLock(meta, identity, token) : null;
+  if (seen.kind === 'dead') return breakDead(meta, seen, libs, identity, probePid, token, checkpoint);
+  return seen.kind === 'free' ? createLock(meta, libs, identity, token, checkpoint) : null;
 }
 
 function cleanLockTemps(meta, libs, identity, probePid) {
@@ -713,6 +763,606 @@ function cleanLockTemps(meta, libs, identity, probePid) {
   return kept;
 }
 
+function targetCap(name, libs) {
+  return name === INDEX ? libs.format.BOUNDS.indexBytes : libs.format.BOUNDS.kbBytes;
+}
+
+function tempPath(full, token) {
+  return path.join(path.dirname(full), `.${path.basename(full)}.okf-tmp-${token}`);
+}
+
+function sameContents(expected, found) {
+  return found.kind === 'file' && sameFile(expected.stat, found.stat) && expected.bytes.equals(found.bytes);
+}
+
+function privateFile(stat, uid) {
+  return stat.uid === uid && (stat.mode & PERMISSIONS) === PRIVATE && stat.nlink === 1;
+}
+
+function readArtifact(full, chain, libs, cap) {
+  return checkedFile(full, chain, libs.read, cap, (stat) => stat.nlink === 1);
+}
+
+// Use the open descriptor to record the temp before any operation can fail.
+// A rename can consume it only while the name still refers to those bytes.
+function writeTemp(full, chain, bytes, mode) {
+  if (!unchanged(chain) || !present(chain) || !fs.constants.O_NOFOLLOW) return fail('unsafe path');
+  let fd;
+  let item;
+  try {
+    fd = fs.openSync(full, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, PRIVATE);
+    item = { file: full, stat: fs.fstatSync(fd), chain };
+    fs.fchmodSync(fd, mode);
+    fs.writeFileSync(fd, bytes);
+    fs.fsyncSync(fd);
+    item.stat = fs.fstatSync(fd);
+    return unchanged(chain) && sameFile(item.stat, lstat(full)) ? { ok: true, item } : { ...fail('temp changed'), item };
+  } catch {
+    if (item) {
+      try { item.stat = fs.fstatSync(fd); } catch { /* Keep unproved data. */ }
+    }
+    return { ...fail('file write'), item };
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function syncFolder(chain) {
+  if (!unchanged(chain) || !fs.constants.O_NOFOLLOW || !fs.constants.O_DIRECTORY) return false;
+  const [dir, stat] = chain.at(-1);
+  let fd;
+  try {
+    fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_DIRECTORY);
+    if (!sameEntry(stat, fs.fstatSync(fd)) || !unchanged(chain)) return false;
+    fs.fsyncSync(fd);
+    return unchanged(chain);
+  } catch { return false; }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+function inodeHeld(item) {
+  return unchanged(item.chain) && sameFile(item.stat, lstat(item.file));
+}
+
+function unlinkTemp(item) {
+  if (!inodeHeld(item)) return false;
+  try { fs.unlinkSync(item.file); } catch { return false; }
+  return unchanged(item.chain);
+}
+
+function headAt(ctx, expected) {
+  if (!stillHeld(ctx.lock)) return fail('lock changed');
+  const branchResult = ctx.git(['symbolic-ref', '--quiet', 'HEAD']);
+  const branch = gitLine(branchResult);
+  const base = gitLine(ctx.git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']));
+  if ((!branchRef(branch) && branchResult?.status !== 1) || !base || !expected.oid.test(base)) return fail('head unknown');
+  if (!stillHeld(ctx.lock)) return fail('lock changed');
+  return { ok: true, branch, base };
+}
+
+function indexAt(ctx, info, names) {
+  const result = gitLayer(ctx.git(['ls-files', '-s', '-z', '--', ...names]), false, info.oid, ctx.libs.format);
+  return result.ok && [...result.paths.keys()].every((name) => names.includes(name)) ? result : fail('git proof');
+}
+
+function sameIndex(a, b) {
+  return a === b || (!!a && !!b && a.mode === b.mode && a.blob === b.blob && a.stage === b.stage);
+}
+
+function cleanIndexEntry(entry, blob) {
+  return entry?.mode === '100644' && entry.stage === '0' && entry.blob === blob;
+}
+
+function stableHead(ctx, info) {
+  const head = headAt(ctx, info);
+  if (!head.ok) return head;
+  return head.branch === info.branch && head.base === info.base ? head : fail('head moved');
+}
+
+function indexedPaths(ctx, info, names, entries) {
+  const index = indexAt(ctx, info, names);
+  if (!index.ok) return index;
+  const changed = names.filter((name) => !sameIndex(index.paths.get(name), entries.get(name)));
+  return changed.length ? fail('index changed', changed) : { ok: true };
+}
+
+function targetNow(ctx, target) {
+  return readArtifact(target.full, target.dir, ctx.libs, targetCap(target.name, ctx.libs));
+}
+
+function targetProof(ctx, target, expected, proof) {
+  const git = proof();
+  if (!git.ok) return git;
+  if (!unchanged(target.dir)) return fail('unsafe path', [target.name]);
+  const file = targetNow(ctx, target);
+  if (sameContents(expected, file)) return { ok: true };
+  if (file.kind === 'unsafe' && sameFile(expected.stat, lstat(target.full))) return fail('read after write', [target.name]);
+  return fail('target changed', [target.name]);
+}
+
+async function replaceTarget(ctx, target, expected, bytes, token, proof, point, renamed, allowInterrupt) {
+  const before = targetProof(ctx, target, expected, proof);
+  if (!before.ok) return before;
+  const temp = writeTemp(tempPath(target.full, token), target.dir, bytes, expected.stat.mode & PERMISSIONS);
+  if (!temp.item) return fail(temp.reason, [target.name]);
+  const { item } = temp;
+  let moved = false;
+  let result = fail(temp.reason ?? 'file write', [target.name]);
+  try {
+    if (temp.ok) {
+      result = await ctx.cut(point, allowInterrupt);
+      if (result.ok) result = targetProof(ctx, target, expected, proof);
+      if (result.ok) {
+        const written = { stat: item.stat, bytes };
+        if (!sameContents(written, readArtifact(item.file, item.chain, ctx.libs, bytes.length))) {
+          result = fail('temp changed', [target.name]);
+        } else if (!stillHeld(ctx.lock) || !inodeHeld(item) || !unchanged(target.dir) ||
+            !sameFile(expected.stat, lstat(target.full))) {
+          result = fail('unsafe path', [target.name]);
+        } else {
+          fs.renameSync(item.file, target.full);
+          moved = true;
+          renamed(written);
+          if (ctx.deps.cut) result = await ctx.cut('after-rename', allowInterrupt);
+          if (result.ok && (!syncFolder(target.dir) || !sameContents(written, targetNow(ctx, target)))) {
+            result = fail('read after write', [target.name]);
+          }
+        }
+      }
+    }
+  } catch { result = fail(moved ? 'read after write' : 'file write', [target.name]); }
+  if (!moved && inodeHeld(item)) {
+    const leftover = readArtifact(item.file, item.chain, ctx.libs, bytes.length);
+    if (leftover.kind !== 'file' || !sameFile(item.stat, leftover.stat) || !prefixOf(leftover.bytes, bytes)) {
+      return fail('temp changed', [target.name]);
+    }
+    if (!stillHeld(ctx.lock) || !unlinkTemp(item)) return fail('cleanup', [target.name]);
+  }
+  return result;
+}
+
+function journalBytes(token, info, targets) {
+  return Buffer.from([
+    JOURNAL_VERSION, `token ${token}`, `branch ${info.branch}`, `base ${info.base}`, `object-format ${info.objectFormat}`,
+    ...[...targets.values()].map((target) => `100644 ${target.before} ${target.after} ${target.name}`), '',
+  ].join('\n'));
+}
+
+function removeJournal(ctx, file) {
+  const { meta, libs, identity } = ctx;
+  const current = checkedFile(meta.journal, meta.chain, libs.read, JOURNAL_BYTES, (stat) => privateFile(stat, identity.uid));
+  return stillHeld(ctx.lock) && sameContents(file, current) &&
+    unlinkTemp({ file: meta.journal, chain: meta.chain, stat: file.stat }) && syncFolder(meta.chain);
+}
+
+function publishJournal(ctx, info, targets) {
+  const { lock, meta, libs } = ctx;
+  const bytes = journalBytes(lock.token, info, targets);
+  if (!parseJournal(bytes, libs.format) || !stillHeld(lock) || lstat(meta.journal) !== null) return fail('journal');
+  const wrote = writeTemp(`${meta.journal}.new-${lock.token}`, meta.chain, bytes, PRIVATE);
+  const item = wrote.item;
+  let moved = false;
+  try {
+    if (wrote.ok && stillHeld(lock) &&
+        sameContents({ stat: item.stat, bytes }, readArtifact(item.file, item.chain, libs, JOURNAL_BYTES)) &&
+        inodeHeld(item) && lstat(meta.journal) === null) {
+      fs.renameSync(item.file, meta.journal);
+      moved = true;
+      const file = { stat: item.stat, bytes };
+      if (syncFolder(meta.chain) && stillHeld(lock)) return { ok: true, file };
+      removeJournal(ctx, file);
+    }
+  } catch { /* Fail closed before any target write. */ }
+  finally { if (!moved && item && stillHeld(lock)) unlinkTemp(item); }
+  return fail('journal');
+}
+
+function convertTarget(libs, name, bytes, descriptions) {
+  const format = libs.format;
+  const next = name === INDEX ? format.convertIndex(bytes, descriptions) : format.convertKb(bytes);
+  if (next.state !== 'complete') return null;
+  const output = Buffer.from(next.text);
+  return projection(libs, name, bytes, output, descriptions) ? output : null;
+}
+
+function projection({ format }, name, before, after, descriptions) {
+  return (name === INDEX ? format.checkIndexProjection(before, after, descriptions) :
+    format.checkKbProjection(before, after)).ok;
+}
+
+function blobId(ctx, info, bytes) {
+  const blob = gitLine(ctx.git(['hash-object', '--no-filters', '--stdin'], bytes));
+  return blob && info.oid.test(blob) ? blob : null;
+}
+
+function projectedList({ format }, tracked, read, descriptions) {
+  const index = format.parseIndex(read(INDEX) ?? '', descriptions);
+  const kbs = ordered(tracked.keys()).filter((name) => name !== INDEX)
+    .map((name) => ({ slug: name.split('/')[2], kb: format.parseKb(read(name)) }));
+  return JSON.stringify(format.listView(index, kbs).entries);
+}
+
+async function planTargets(ctx, store, admission, plan) {
+  const targets = new Map();
+  const before = (name) => admission.tracked.has(name) ? store.files.get(name).bytes : null;
+  for (const name of plan.targets) {
+    const at = await ctx.cut();
+    if (!at.ok) return at;
+    const file = store.files.get(name);
+    const bytes = convertTarget(ctx.libs, name, file.bytes, plan.descriptions);
+    if (!bytes || bytes.equals(file.bytes)) return fail('conversion check', [name]);
+    const after = blobId(ctx, admission.info, bytes);
+    if (!after) return fail('error', [name]);
+    targets.set(name, { name, ...file, before: admission.tracked.get(name).blob, after, output: bytes });
+  }
+  const after = (name) => targets.get(name)?.output ?? before(name);
+  if (projectedList(ctx.libs, admission.tracked, before, plan.descriptions) !==
+      projectedList(ctx.libs, admission.tracked, after, plan.descriptions)) return fail('conversion check', plan.targets);
+  return { ok: true, targets };
+}
+
+function rawDiff(result, info) {
+  if (result?.status !== 0) return null;
+  if (!result.bytes.length) return new Map();
+  if (result.bytes.at(-1) !== 0) return null;
+  // Preserve arbitrary bytes in unrelated Git paths for a byte-for-byte proof.
+  const fields = result.bytes.toString('latin1').slice(0, -1).split('\0');
+  if (fields.length % 2) return null;
+  const diff = new Map();
+  for (let i = 0; i < fields.length; i += 2) {
+    const meta = fields[i];
+    const name = fields[i + 1];
+    const [a, b, before, after, status, ...extra] = meta.split(' ');
+    if (extra.length || !/^:[0-7]{6}$/.test(a) || !/^[0-7]{6}$/.test(b) || !info.oid.test(before) ||
+        !info.oid.test(after) || !/^[ADMTUXB]$/.test(status) || !name) return null;
+    const values = diff.get(name) ?? [];
+    values.push(meta);
+    diff.set(name, values);
+  }
+  return diff;
+}
+
+const RAW_DIFF = ['--raw', '-z', '--no-renames', '--no-abbrev'];
+
+function stagedDiff(ctx, info, base) {
+  return rawDiff(ctx.git(['diff', '--cached', ...RAW_DIFF, '--no-ext-diff', '--ignore-submodules=none', base, '--']), info);
+}
+
+function exactDiff(diff, targets, info, committed) {
+  if (!diff || diff.size !== targets.size) return false;
+  const zero = '0'.repeat(info.base.length);
+  return [...targets].every(([name, { before, after }]) => {
+    const fields = diff.get(name);
+    return fields?.length === 1 && fields[0] === `:100644 100644 ${before} ${committed ? after : zero} M`;
+  });
+}
+
+function sameStaged(before, after, targets) {
+  return after && before.size === after.size && [...before].every(([name, fields]) =>
+    !targets.has(name) && after.get(name)?.join('\0') === fields.join('\0'));
+}
+
+function ownCommit(ctx, info, head, targets) {
+  const details = ctx.git(['show', '-s', '--no-notes', '--format=format:%P%x00%B', head, '--']);
+  if (details?.status !== 0 || !details.bytes.includes(0)) return fail('git proof');
+  if (details.bytes.toString() !== `${info.base}\0${COMMIT_MESSAGE}\n`) return { ok: true, own: false };
+  const diff = rawDiff(ctx.git(['diff-tree', '--no-commit-id', '-r', ...RAW_DIFF, info.base, head, '--']), info);
+  return diff ? { ok: true, own: exactDiff(diff, targets, info, true) } : fail('git proof');
+}
+
+function writeProof(ctx, info, name, tracked) {
+  const head = stableHead(ctx, info);
+  return head.ok ? indexedPaths(ctx, info, [name], tracked) : head;
+}
+
+function writtenPaths(ctx, targets, written, descriptions) {
+  return [...targets].filter(([name, target]) => {
+    const file = targetNow(ctx, target);
+    return !sameContents(written.get(name), file) ||
+      !projection(ctx.libs, name, target.bytes, file.bytes, descriptions);
+  }).map(([name]) => name);
+}
+
+function migrationLine(status, code, paths = [], notices = []) {
+  const suffix = code ? ` — ${code === 1 ? 'kept' : 'paths'}: ${shownPaths(paths)}` : '';
+  return { code, line: `KB_MIGRATION: ${status}${suffix}`, notices };
+}
+
+const skippedMigration = (error, ctx) => migrationLine(`skipped (${error.reason})`, 2, error.paths, ctx.notices);
+const failedMigration = (error, ctx) => migrationLine(`failed (${error.reason})`, 1, error.paths, ctx.notices);
+
+async function rollbackWrites(ctx, admission, targets, written, publication, cause) {
+  const kept = new Set(cause.paths);
+  const { info, tracked } = admission;
+  let uncertain = ['head unknown', 'head moved', 'git proof', 'lock changed', 'cleanup'].includes(cause.reason);
+  if (!uncertain && written.size) {
+    for (const [name, writtenFile] of [...written].reverse()) {
+      const target = targets.get(name);
+      const restore = await replaceTarget(ctx, target, writtenFile, target.bytes, ctx.lock.token,
+        () => writeProof(ctx, info, name, tracked), 'before-restore', () => {}, false);
+      if (!restore.ok) {
+        kept.add(name);
+        if (['unsafe path', 'target changed', 'index changed'].includes(restore.reason)) continue;
+        uncertain = true;
+        if (['head moved', 'head unknown', 'lock changed', 'git proof'].includes(restore.reason)) {
+          for (const path of written.keys()) kept.add(path);
+          break;
+        }
+      } else if (cause.reason !== 'target changed' && cause.reason !== 'index changed') kept.delete(name);
+    }
+  } else if (uncertain) for (const name of targets.keys()) kept.add(name);
+  if (!uncertain && publication && !removeJournal(ctx, publication.file)) return failedMigration(fail('cleanup', [...kept]), ctx);
+  return failedMigration(fail(cause.reason, [...kept]), ctx);
+}
+
+async function writeAndCommit(ctx, store, admission, plan, targets, staged) {
+  const names = [...targets.keys()];
+  const { info, tracked } = admission;
+  const written = new Map();
+  const rollback = (cause, journal) => rollbackWrites(ctx, admission, targets, written, journal, cause);
+  const initial = await ctx.cut('before-journal');
+  if (!initial.ok) return failedMigration(initial, ctx);
+  const headBefore = stableHead(ctx, info);
+  if (!headBefore.ok) return skippedMigration(headBefore, ctx);
+  const journal = publishJournal(ctx, info, targets);
+  if (!journal.ok) return skippedMigration(fail('journal', [path.relative(ctx.root, ctx.meta.journal)]), ctx);
+  const published = await ctx.cut('after-journal');
+  if (!published.ok) return rollback(published, journal);
+  for (const [name, target] of targets) {
+    const write = await replaceTarget(ctx, target, target, target.output, ctx.lock.token,
+      () => writeProof(ctx, info, name, tracked), `before-rename:${written.size + 1}`, (file) => written.set(name, file), true);
+    if (!write.ok) return rollback(write, journal);
+    const cut = await ctx.cut(`after-write:${written.size}`);
+    if (!cut.ok) return rollback(cut, journal);
+  }
+  const cut = await ctx.cut('before-commit');
+  if (!cut.ok) return rollback(cut, journal);
+  const base = stableHead(ctx, info);
+  if (!base.ok) return rollback(base, journal);
+  const cleanIndex = indexedPaths(ctx, info, names, tracked);
+  if (!cleanIndex.ok) return rollback(cleanIndex, journal);
+  const attrs = attributeGate(ctx.git, ordered(store.files.keys()));
+  if (!attrs.ok) return rollback(attrs.reason === 'error' ? fail('git proof', names) : attrs, journal);
+  const changed = writtenPaths(ctx, targets, written, plan.descriptions);
+  if (changed.length) return rollback(fail('target changed', changed), journal);
+  const diff = rawDiff(ctx.git(['diff-files', ...RAW_DIFF, '--no-ext-diff', '--', ...names]), info);
+  if (!diff) return rollback(fail('git proof', names), journal);
+  if (!exactDiff(diff, targets, info, false)) return rollback(fail('commit mismatch', names), journal);
+  const currentStaged = stagedDiff(ctx, info, info.base);
+  if (!currentStaged) return rollback(fail('git proof', names), journal);
+  if (!sameStaged(staged, currentStaged, targets)) return rollback(fail('staged set changed', names), journal);
+  const proceed = await ctx.cut();
+  if (!proceed.ok) return rollback(proceed, journal);
+  const finalBase = stableHead(ctx, info);
+  if (!finalBase.ok) return rollback(finalBase, journal);
+  const result = await scopedCommit(ctx, names);
+  // Resolve the branch and HEAD after every child result, even on interrupt.
+  const head = headAt(ctx, info);
+  if (!head.ok) return failedMigration(fail(head.reason, names), ctx);
+  if (!result) return failedMigration(fail('head unknown', names), ctx);
+  if (head.branch !== info.branch || (result.status !== 0 && head.base !== info.base)) {
+    return failedMigration(fail('head moved', names), ctx);
+  }
+  const returned = await ctx.cut('after-commit');
+  if (result.status !== 0) return rollback(fail(returned.ok ? 'commit or hook' : returned.reason), journal);
+  if (!returned.ok) return failedMigration(fail(returned.reason, names), ctx);
+  const proof = ownCommit(ctx, info, head.base, targets);
+  const index = indexAt(ctx, info, names);
+  const otherStaged = stagedDiff(ctx, info, head.base);
+  if (!proof.own || !index.ok || !names.every((name) => cleanIndexEntry(index.paths.get(name), targets.get(name).after)) ||
+      !sameStaged(staged, otherStaged, targets) || writtenPaths(ctx, targets, written, plan.descriptions).length) {
+    return failedMigration(fail('commit mismatch', names), ctx);
+  }
+  const cleanup = await ctx.cut('before-journal-removal');
+  if (!cleanup.ok) return failedMigration(fail(cleanup.reason, names), ctx);
+  const finalHead = stableHead(ctx, { ...info, base: head.base });
+  if (!finalHead.ok) return failedMigration(fail(finalHead.reason, names), ctx);
+  if (!removeJournal(ctx, journal.file)) return failedMigration(fail('cleanup', names), ctx);
+  return migrationLine(`done (${names.length} files, commit ${head.base.slice(0, 12)})`, 0, [], ctx.notices);
+}
+
+function treeAt(ctx, info, base, names) {
+  return gitLayer(ctx.git(['ls-tree', '-r', '-z', base, '--', ...names]), true, info.oid, ctx.libs.format);
+}
+
+function recoveryBefore(ctx, info, journal) {
+  const base = treeAt(ctx, info, journal.base, [FEATURES]);
+  if (!base.ok || ![...journal.targets].every(([name, target]) => cleanIndexEntry(base.paths.get(name), target.before))) {
+    return fail('git proof');
+  }
+  const originals = batchBlobs(ctx.git, base.paths);
+  if (!originals.ok) return fail('git proof');
+  const descriptions = new Map();
+  for (const [name, entry] of base.paths) {
+    if (name === INDEX) continue;
+    const description = ctx.libs.format.parseKb(originals.blobs.get(entry.blob)).view?.description;
+    if (description) descriptions.set(name.split('/')[2], description);
+  }
+  return { ok: true, blobs: originals.blobs, descriptions };
+}
+
+function safeRecoveryFile(ctx, features, name) {
+  if (!features) return unsafe;
+  const file = collectFile({ root: ctx.root, features }, name, ctx.libs);
+  return file.kind === 'file' && (file.stat.mode & 0o7111) !== 0 ? unsafe : file;
+}
+
+function prefixOf(candidate, output) {
+  return output && candidate.length <= output.length && candidate.equals(output.subarray(0, candidate.length));
+}
+
+function countRecoveryTemps(ctx, journal, actions) {
+  let kept = 0;
+  let attempts = 0;
+  for (const { target, before, after } of actions) {
+    if (!target.dir || !present(target.dir) || !unchanged(target.dir)) continue;
+    const found = scan(path.dirname(target.full), MAX_ENTRIES);
+    if (!found.ok) { kept++; continue; }
+    const prefix = `.${path.basename(target.full)}.okf-tmp-`;
+    for (const name of found.names) {
+      if (!name.startsWith(prefix)) continue;
+      if (name !== `${prefix}${journal.token}` || ++attempts > MAX_LOCK_TEMPS) { kept++; continue; }
+      const full = tempPath(target.full, journal.token);
+      const file = checkedFile(full, target.dir, ctx.libs.read, targetCap(target.name, ctx.libs),
+        (stat) => stat.uid === ctx.identity.uid && stat.nlink === 1);
+      if (file.kind !== 'file' || (!prefixOf(file.bytes, before) && !prefixOf(file.bytes, after)) || !stillHeld(ctx.lock) ||
+          !unlinkTemp({ file: full, stat: file.stat, chain: target.dir })) kept++;
+    }
+  }
+  const found = scan(path.dirname(ctx.meta.journal), MAX_ENTRIES);
+  if (!found.ok) return kept + 1;
+  for (const name of found.names) {
+    if (!name.startsWith(`${JOURNAL}.new-`)) continue;
+    if (name !== `${JOURNAL}.new-${journal.token}` || ++attempts > MAX_LOCK_TEMPS) { kept++; continue; }
+    const full = `${ctx.meta.journal}.new-${journal.token}`;
+    const file = checkedFile(full, ctx.meta.chain, ctx.libs.read, JOURNAL_BYTES, (stat) => privateFile(stat, ctx.identity.uid));
+    if (file.kind !== 'file' || !stillHeld(ctx.lock) ||
+        !unlinkTemp({ file: full, stat: file.stat, chain: ctx.meta.chain })) kept++;
+  }
+  return kept;
+}
+
+async function recoveryActions(ctx, info, journal, tree, index, original, own) {
+  const features = absoluteDirs(path.join(ctx.root, FEATURES));
+  const actions = [];
+  for (const [name, record] of journal.targets) {
+    const at = await ctx.cut();
+    if (!at.ok) return at;
+    const target = { ...safeRecoveryFile(ctx, features, name), name };
+    const before = original.blobs.get(record.before);
+    const i = index.paths.get(name);
+    const h = tree.paths.get(name);
+    let action = 'keep';
+    let after;
+    if (target.kind === 'file') {
+      const d = target.bytes.equals(before) ? record.before : blobId(ctx, info, target.bytes);
+      if (!d) return fail('git proof');
+      if (d === record.after) after = target.bytes;
+      if (cleanIndexEntry(i, d) && cleanIndexEntry(h, d)) action = 'nothing';
+      else if (after && cleanIndexEntry(i, record.before)) {
+        if (cleanIndexEntry(h, record.before)) action = 'undo';
+        else if (own && cleanIndexEntry(h, record.after)) action = 'finish';
+      }
+    } else if (target.kind === 'absent' && !i && !h) action = 'nothing';
+    if (!after && target.dir) {
+      const output = convertTarget(ctx.libs, name, before, original.descriptions);
+      if (output) {
+        const id = blobId(ctx, info, output);
+        if (!id) return fail('git proof');
+        if (id === record.after) after = output;
+      }
+    }
+    actions.push({ target, before, after, action, record });
+  }
+  return { ok: true, actions };
+}
+
+async function finishRecovery(ctx, info, index, actions) {
+  const ready = await ctx.cut('before-recovery-finish');
+  if (!ready.ok) return ready;
+  const head = stableHead(ctx, info);
+  if (!head.ok) return head;
+  const names = actions.map(({ target }) => target.name);
+  const proof = indexedPaths(ctx, info, names, index.paths);
+  if (!proof.ok) return proof;
+  if (actions.some(({ target }) => !sameContents(target, targetNow(ctx, target)))) return fail('target changed');
+  // --index-info takes literal names, not a pathspec. All names and OIDs came
+  // from the journal grammar and the index and HEAD proofs above.
+  const input = actions.map(({ target, record }) => `100644 ${record.after}\t${target.name}\0`).join('');
+  const updated = ctx.git(['update-index', '-z', '--index-info'], input);
+  if (updated?.status !== 0 || updated.bytes.length) return fail('git proof');
+  const after = indexAt(ctx, info, names);
+  if (!after.ok || !actions.every(({ target, record }) => cleanIndexEntry(after.paths.get(target.name), record.after))) {
+    return fail('git proof');
+  }
+  return ctx.cut('after-recovery-finish');
+}
+
+async function recoverJournal(ctx, publication) {
+  const { journal } = publication;
+  const info = gitBase(ctx.git);
+  if (!info.ok || !info.base || info.objectFormat !== journal.objectFormat) return fail('git proof');
+  const names = [...journal.targets.keys()];
+  const original = recoveryBefore(ctx, info, journal);
+  const index = indexAt(ctx, info, names);
+  const head = treeAt(ctx, info, info.base, names);
+  if (!original.ok || !index.ok || !head.ok) return fail('git proof');
+  const commit = info.base === journal.base ? { ok: true, own: false } :
+    ownCommit(ctx, { ...info, base: journal.base }, info.base, journal.targets);
+  if (!commit.ok) return commit;
+  const proof = await recoveryActions(ctx, info, journal, head, index, original, commit.own);
+  if (!proof.ok) return proof;
+  const ready = await ctx.cut('before-recovery-cleanup');
+  if (!ready.ok) return ready;
+  if (!stillHeld(ctx.lock)) return fail('lock changed');
+  const keptTemps = countRecoveryTemps(ctx, journal, proof.actions);
+  const kept = [];
+  const finish = [];
+  let undone = 0;
+  for (const { action, target, before, record } of proof.actions) {
+    if (action === 'keep') kept.push(target.name);
+    if (action === 'finish') finish.push({ target, record });
+    if (action !== 'undo') continue;
+    const restored = await replaceTarget(ctx, target, target, before, journal.token,
+      () => writeProof(ctx, info, target.name, index.paths), 'before-recovery-undo', () => {}, true);
+    if (!restored.ok) return restored;
+    undone++;
+    const afterUndo = await ctx.cut('after-recovery-undo');
+    if (!afterUndo.ok) return afterUndo;
+  }
+  if (finish.length) {
+    const result = await finishRecovery(ctx, info, index, finish);
+    if (!result.ok) return result;
+  }
+  const done = await ctx.cut('before-recovery-journal-removal');
+  if (!done.ok) return done;
+  const current = stableHead(ctx, info);
+  if (!current.ok) return current;
+  if (!removeJournal(ctx, publication.file)) return fail('cleanup');
+  if (keptTemps) ctx.notices.push(`KB_RECOVERY_TEMPS: kept (${keptTemps})`);
+  ctx.notices.push(`KB_RECOVERY: done (${undone} undone, ${finish.length} finished) — kept: ${shownPaths(kept)}`);
+  return { ok: true };
+}
+
+async function underLock(ctx) {
+  const journal = readJournal(ctx.meta, ctx.libs, ctx.identity.uid);
+  if (!journal.ok) return skippedMigration(fail('journal', [path.relative(ctx.root, ctx.meta.journal)]), ctx);
+  if (journal.journal) {
+    const recovered = await recoverJournal(ctx, journal);
+    if (!recovered.ok) {
+      ctx.notices.push(`KB_RECOVERY: failed (${recovered.reason})`);
+      return failedMigration(fail('recovery', [...journal.journal.targets.keys()]), ctx);
+    }
+  }
+  const info = gitBase(ctx.git);
+  if (!info.ok) return skippedMigration(info, ctx);
+  if (!info.branch) return skippedMigration(fail('detached HEAD'), ctx);
+  if (!info.base) return skippedMigration(fail('unborn branch'), ctx);
+  const store = scanInventory(ctx.root, ctx.libs);
+  if (!store.ok) return skippedMigration(store, ctx);
+  const problems = inventoryProblems(store);
+  if (!problems.ok) return skippedMigration(problems, ctx);
+  const verify = () => inventoryIntact(store) && stillHeld(ctx.lock);
+  const checkedGit = (args, input) => {
+    if (!verify()) return null;
+    const result = ctx.git(args, input);
+    return verify() ? result : null;
+  };
+  const admission = gate(checkedGit, store, ctx.libs);
+  if (!verify()) return skippedMigration(fail('unsafe path'), ctx);
+  if (!admission.ok) return skippedMigration(admission, ctx);
+  if (admission.info.branch !== info.branch || admission.info.base !== info.base) return skippedMigration(fail('head moved'), ctx);
+  const plan = eligible(store, admission.tracked, ctx.libs.format);
+  if (!plan.ok) return skippedMigration(plan, ctx);
+  if (!plan.targets.length) return migrationLine('done (nothing to convert)', 0, [], ctx.notices);
+  if (plan.targets.length > MAX_SLUGS) return skippedMigration(fail('limit', plan.targets), ctx);
+  const staged = stagedDiff(ctx, info, info.base);
+  if (!staged) return skippedMigration(fail('error'), ctx);
+  const converted = await planTargets(ctx, store, admission, plan);
+  if (!converted.ok) return skippedMigration(converted, ctx);
+  return writeAndCommit(ctx, store, admission, plan, converted.targets, staged);
+}
+
 function shownPaths(paths) {
   const safe = ordered(new Set(paths.filter((name) => !CONTROL.test(name))));
   const shown = safe.slice(0, MAX_OUTPUT);
@@ -729,7 +1379,7 @@ function refused(result, notices) {
 }
 
 function gitEnv(base) {
-  const env = { ...base, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' };
+  const env = { ...base, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' };
   for (const name of Object.keys(env)) {
     if (/^GIT_(?:CONFIG(?:_|$)|CEILING_DIRECTORIES$|DISCOVERY_ACROSS_FILESYSTEM$|ATTR_SOURCE$)/.test(name) &&
         name !== 'GIT_CONFIG_NOSYSTEM' && name !== 'GIT_CONFIG_GLOBAL' && name !== 'GIT_CONFIG_SYSTEM') delete env[name];
@@ -742,24 +1392,102 @@ function inside(root, file) {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
-function main(argv, deps = {}) {
+function openInvocation(deps, migration = false) {
+  const cwd = fs.realpathSync(deps.cwd ?? process.cwd());
+  const run = runner(deps, migration);
+  const baseEnv = deps.env ?? process.env;
+  // Bootstrap without relative libraries until the installed copy is outside the checkout.
+  const bootstrap = gitEnv(Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !name.startsWith('GIT_'))));
+  const location = locate(run, cwd, bootstrap);
+  if (!location.ok) {
+    if (migration && location.reason === 'error' &&
+        gitLine(gitCall(run, cwd, bootstrap, ['rev-parse', '--is-bare-repository'])) === 'true') return fail('no work tree');
+    return location;
+  }
+  if (deps.helper && inside(location.root, fs.realpathSync(deps.helper))) return fail('untrusted helper');
+  if (migration && !location.repo) return fail('no work tree');
+  const installed = libraries();
+  const libs = deps.read ? { ...installed, read: deps.read } : installed;
+  const env = gitEnv(libs.scrub(baseEnv));
+  const git = (args, input) => gitCall(run, location.root, env, args, input);
+  return { ...location, libs, env, git, run };
+}
+
+function busyMigration(ctx, lockPaths) {
+  const targets = [];
+  const store = scanInventory(ctx.root, ctx.libs);
+  if (store.ok && inventoryProblems(store).ok) {
+    const gated = gate(ctx.git, store, ctx.libs);
+    if (gated.reason === 'dirty') targets.push(...gated.paths);
+  }
+  const gitTemps = scan(path.dirname(ctx.meta.lock), MAX_ENTRIES);
+  const count = gitTemps.ok ? gitTemps.names.filter((name) => LOCK_TEMP.test(name) || name.startsWith(`${JOURNAL}.new-`)).length : 0;
+  if (count) ctx.notices.push(`KB_LOCK_TEMPS: kept (${count})`);
+  return skippedMigration(fail('lock held', [...lockPaths, ...targets]), ctx);
+}
+
+async function migrate(deps) {
+  const notices = [];
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  let interrupted = false;
+  let expired = false;
+  let lock;
+  let result;
+  const interrupt = () => { interrupted = true; };
+  const deadline = setTimeout(() => { expired = true; }, 480_000);
+  deadline.unref();
+  const cut = async (point, allowInterrupt = true) => {
+    try { if (point && deps.cut) await deps.cut(point); }
+    catch { return fail('cut'); }
+    await yieldTurn();
+    if (allowInterrupt && interrupted) return fail('interrupted');
+    if (allowInterrupt && expired) return fail('limit');
+    return { ok: true };
+  };
+  for (const signal of signals) process.on(signal, interrupt);
+  const ctx = { notices, cut, deps };
+  try {
+    const open = openInvocation(deps, true);
+    if (!open.ok) return skippedMigration(open, ctx);
+    const { root, libs, git, run, env } = open;
+    const meta = pathsForMetadata(git, root);
+    if (!meta.ok) return skippedMigration(meta, ctx);
+    const identity = deps.identity ?? hostIdentity(run, root, env);
+    const probePid = deps.probePid ?? process.kill;
+    Object.assign(ctx, open, { meta, identity, probePid });
+    const lockPaths = [path.relative(root, meta.lock)];
+    const seen = inspectLock(meta, libs, identity, probePid);
+    lock = await acquireLock(meta, seen, libs, identity, probePid, deps.cut ? cut : undefined);
+    if (!lock) {
+      if (interrupted) return failedMigration(fail('interrupted'), ctx);
+      return busyMigration(ctx, lockPaths);
+    }
+    ctx.lock = lock;
+    if (lock.removed) notices.push('KB_LOCK: removed (owner ended)');
+    const acquired = await cut('after-lock');
+    result = acquired.ok ? await underLock(ctx) : failedMigration(acquired, ctx);
+  } catch { result = failedMigration(fail('error'), ctx); }
+  finally {
+    clearTimeout(deadline);
+    for (const signal of signals) process.removeListener(signal, interrupt);
+    if (lock) {
+      if (await releaseLock(lock, deps.cut ? cut : undefined)) {
+        const kept = cleanLockTemps(ctx.meta, ctx.libs, ctx.identity, ctx.probePid);
+        if (kept) notices.push(`KB_LOCK_TEMPS: kept (${kept})`);
+      } else if (result?.code !== 1 || !result.line.startsWith('KB_MIGRATION: failed (lock changed)')) {
+        result = failedMigration(fail('cleanup', [path.relative(ctx.root, ctx.meta.lock), ...(ctx.targets ?? [])]), ctx);
+      }
+    }
+  }
+  return result;
+}
+
+function check(slug, deps) {
   const notices = [];
   try {
-    const slug = argv[3];
-    if (argv[2] !== 'check' || argv.length !== 4 || typeof slug !== 'string' || !/^[a-z0-9-]{1,50}$(?![\s\S])/.test(slug)) {
-      return refused(fail('bad slug'), notices);
-    }
-    const cwd = fs.realpathSync(deps.cwd ?? process.cwd());
-    const run = runner(deps);
-    const baseEnv = deps.env ?? process.env;
-    // Bootstrap without relative libraries until the installed copy is outside the checkout.
-    const bootstrap = Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !name.startsWith('GIT_')));
-    const location = locate(run, cwd, gitEnv(bootstrap));
+    const location = openInvocation(deps);
     if (!location.ok) return refused(location, notices);
-    if (deps.helper && inside(location.root, fs.realpathSync(deps.helper))) return refused(fail('untrusted helper'), notices);
-    const libs = libraries();
-    const env = gitEnv(libs.scrub(baseEnv));
-    const git = (args, input) => gitCall(run, location.root, env, args, input);
+    const { libs, env, git, run } = location;
     const requested = kbPath(slug);
     const store = scanInventory(location.root, libs, requested);
     if (!store.ok) return refused(store, notices);
@@ -809,11 +1537,27 @@ function main(argv, deps = {}) {
   } catch { return refused(fail('error'), notices); }
 }
 
+function dispatch(mode, slug, argc, deps) {
+  if (mode === 'migrate') {
+    return argc === 3 ? migrate(deps) : skippedMigration(fail('arguments'), { notices: [] });
+  }
+  if (mode !== 'check' || argc !== 4 || typeof slug !== 'string' || !/^[a-z0-9-]{1,50}$(?![\s\S])/.test(slug)) {
+    return refused(fail('bad slug'), []);
+  }
+  return check(slug, deps);
+}
+
+function main(argv, deps = {}) {
+  return dispatch(argv[2], argv[3], argv.length, deps);
+}
+
 if (require.main === module) {
-  const result = main(process.argv, { helper: __filename });
-  for (const line of result.notices) process.stdout.write(`${line}\n`);
-  process.stdout.write(`${result.line}\n`);
-  process.exitCode = result.code;
+  const [, , mode, slug] = process.argv;
+  Promise.resolve(dispatch(mode, slug, process.argv.length, { helper: __filename })).then((result) => {
+    for (const line of result.notices) process.stdout.write(`${line}\n`);
+    process.stdout.write(`${result.line}\n`);
+    process.exitCode = result.code;
+  });
 }
 
 module.exports = Object.freeze({ main, inventory });

@@ -1,0 +1,280 @@
+import { execFileSync, spawn, type ChildProcess, type ExecFileSyncOptionsWithBufferEncoding } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+
+const helper = resolve(import.meta.dirname, '../../src/assets/scripts/knowledge-okf.cjs');
+const KB = '.devflow/features/a/KNOWLEDGE.md';
+const INDEX = '.devflow/features/index.md';
+const JOURNAL = '.git/devflow-knowledge.journal';
+const LOCK = '.git/devflow-knowledge.lock';
+const LEGACY = '---\nname: A\ndescription: A.\n---\n';
+const OKF = '---\ntype: Feature Knowledge\ntitle: A\ndescription: A.\n---\n';
+const LEGACY_INDEX = '# Feature Knowledge\n\n- **a** — area — A.\n';
+const token = '1'.repeat(32);
+const message = 'docs(knowledge): store feature knowledge in the Open Knowledge Format';
+const roots: string[] = [];
+afterEach(() => { for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+type Exec = (file: string, args: string[], options: ExecFileSyncOptionsWithBufferEncoding) => Buffer;
+type Result = { code: number; line: string; notices: string[] };
+const { main } = createRequire(import.meta.url)(helper) as {
+  main: (argv: string[], deps: object) => Result | Promise<Result>;
+};
+
+function fixture() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'devflow-okf-recovery-')));
+  roots.push(dir);
+  const home = join(dir, 'home');
+  const root = join(dir, 'repo');
+  mkdirSync(home);
+  mkdirSync(root);
+  const env = { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid' };
+  const path = (name: string) => join(root, name);
+  const write = (name: string, text: string, mode = 0o644) => {
+    mkdirSync(dirname(path(name)), { recursive: true });
+    writeFileSync(path(name), text, { mode });
+    chmodSync(path(name), mode);
+  };
+  const read = (name: string) => readFileSync(path(name), 'utf8');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  const head = () => git('rev-parse', 'HEAD').trim();
+  const layers = (name: string) => [read(name), git('show', `:${name}`), git('show', `HEAD:${name}`)];
+  const migrate = (deps: { cut?: (point: string) => void; exec?: Exec } = {}) =>
+    main([process.execPath, helper, 'migrate'], { cwd: root, env, ...deps });
+  const check = () => main([process.execPath, helper, 'check', 'a'], { cwd: root, env });
+  git('init', '-q', '-b', 'main');
+  write(KB, LEGACY);
+  write(INDEX, LEGACY_INDEX);
+  write('unrelated', 'base\n');
+  git('add', '--', KB, INDEX, 'unrelated');
+  git('commit', '-qm', 'base');
+  return { root, env, path, write, read, git, head, layers, migrate, check, base: head() };
+}
+
+type Fixture = ReturnType<typeof fixture>;
+
+// The child waits at a named cut. Its parent always awaits close, even on test failure.
+async function atCut(f: Fixture, point: string, act: (child: ChildProcess) => void | Promise<void>) {
+  const script = join(f.env.HOME, 'cut.cjs');
+  writeFileSync(script, `const { main } = require(${JSON.stringify(helper)});
+const at = process.argv[2];
+const release = new Promise(resolve => process.on('message', resolve));
+Promise.resolve(main([process.execPath, ${JSON.stringify(helper)}, 'migrate'], {
+  cut: async (point) => { if (point === at) { process.send(point); await release; } },
+})).then(result => { process.send(result, () => process.disconnect()); process.exitCode = result.code; });
+`);
+  const child = spawn(process.execPath, [script, point], { cwd: f.root, env: f.env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  let result: unknown;
+  child.on('message', (message) => { result = message; });
+  const closed = new Promise<{ signal: NodeJS.Signals | null; code: number | null }>((done) => {
+    child.once('close', (code, signal) => done({ code, signal }));
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ready = new Promise<void>((done, reject) => {
+    timer = setTimeout(() => reject(new Error(`No cut: ${point}`)), 4_000);
+    child.once('message', (message) => message === point ? done() : reject(new Error(`No cut: ${JSON.stringify(message)}`)));
+    child.once('error', reject);
+    void closed.then(() => reject(new Error(`Child closed before ${point}`)));
+  });
+  try {
+    await ready;
+    clearTimeout(timer);
+    await act(child);
+    const exit = await Promise.race([closed, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Child did not exit after ${point}`)), 4_000);
+    })]);
+    return { ...exit, result };
+  } finally {
+    clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed;
+  }
+}
+
+async function killAt(f: Fixture, cut: string) {
+  const result = await atCut(f, cut, (child) => { expect(child.kill('SIGKILL')).toBe(true); });
+  expect(result.signal).toBe('SIGKILL');
+}
+
+function journal(f: Fixture, before: string, after: string) {
+  return `devflow-knowledge-journal 1\ntoken ${token}\nbranch refs/heads/main\nbase ${f.base}\nobject-format sha1\n100644 ${before} ${after} ${KB}\n`;
+}
+
+it('publishes a fixed-field journal before any target write and removes it after proof', async () => {
+  const f = fixture();
+  const cuts: string[] = [];
+  expect((await f.migrate({ cut: (point) => {
+    if (point === 'before-journal') expect(existsSync(f.path(JOURNAL))).toBe(false);
+    if (point === 'after-journal') {
+      expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
+      expect(f.layers(INDEX)).toEqual([LEGACY_INDEX, LEGACY_INDEX, LEGACY_INDEX]);
+      expect(f.read(JOURNAL).split('\n')).toEqual([
+        'devflow-knowledge-journal 1', expect.stringMatching(/^token [a-f0-9]{32}$/), 'branch refs/heads/main',
+        `base ${f.base}`, 'object-format sha1', expect.stringMatching(/^100644 [a-f0-9 ]{81} \.devflow\/features\/a\/KNOWLEDGE\.md$/),
+        expect.stringMatching(/^100644 [a-f0-9 ]{81} \.devflow\/features\/index\.md$/), '',
+      ]);
+      expect(readdirSync(dirname(f.path(KB)))).toEqual(['KNOWLEDGE.md']);
+    }
+    if (point.endsWith('-journal')) cuts.push(point);
+  } })).code).toBe(0);
+  expect(cuts).toEqual(['before-journal', 'after-journal']);
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+});
+
+it('clears a killed run before the journal with no file change', async () => {
+  const f = fixture();
+  await killAt(f, 'before-journal');
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+  expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
+  expect((await f.migrate()).code).toBe(0);
+});
+
+it('undoes a killed rename and converts in one commit', async () => {
+  const f = fixture();
+  await killAt(f, 'after-write:1');
+  expect(f.layers(KB)).toEqual([OKF, LEGACY, LEGACY]);
+  expect((await f.check()).line).toContain('migrate (recovery)');
+  const result = await f.migrate();
+  expect(result.notices).toContain('KB_RECOVERY: done (1 undone, 0 finished) — kept: none');
+  expect(result.code).toBe(0);
+  expect(f.layers(KB)).toEqual([OKF, OKF, OKF]);
+  expect(f.git('rev-list', '--count', `${f.base}..HEAD`).trim()).toBe('1');
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+});
+
+it('removes a journal after a kill following commit verification without a second commit', async () => {
+  const f = fixture();
+  await killAt(f, 'before-journal-removal');
+  const committed = f.head();
+  expect(committed).not.toBe(f.base);
+  const result = await f.migrate();
+  expect(result.notices).toContain('KB_RECOVERY: done (0 undone, 0 finished) — kept: none');
+  expect(result.line).toBe('KB_MIGRATION: done (nothing to convert)');
+  expect(f.head()).toBe(committed);
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+});
+
+it.each([true, false])('finishes stale index entries only for a proved commit (%s)', async (proved) => {
+  const f = fixture();
+  const before = f.git('rev-parse', `HEAD:${KB}`).trim();
+  f.write(KB, OKF);
+  f.git('commit', '--only', '-qm', proved ? message : 'another commit', '--', KB);
+  const after = f.git('rev-parse', `HEAD:${KB}`).trim();
+  f.git('update-index', '--cacheinfo', `100644,${before},${KB}`);
+  f.write('unrelated', 'staged\n');
+  f.git('add', '--', 'unrelated');
+  f.write(JOURNAL, journal(f, before, after), 0o600);
+  const result = await f.migrate({ cut: (point) => { if (point === 'before-journal') throw new Error('stop fresh conversion'); } });
+  expect(result.notices).toContain(`KB_RECOVERY: done (0 undone, ${Number(proved)} finished) — kept: ${proved ? 'none' : KB}`);
+  expect(f.layers(KB)).toEqual([OKF, proved ? OKF : LEGACY, OKF]);
+  expect(f.layers('unrelated')).toEqual(['staged\n', 'staged\n', 'base\n']);
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+});
+
+it.each(['disk', 'stage', 'HEAD'] as const)('keeps changes to the %s layer after a kill', async (changed) => {
+  const f = fixture();
+  await killAt(f, 'after-write:1');
+  if (changed === 'disk') f.write(KB, 'user\n');
+  if (changed === 'stage') f.git('add', '--', KB);
+  if (changed === 'HEAD') {
+    f.write(KB, `${LEGACY}revised\n`);
+    f.git('commit', '--only', '-qm', 'other writer', '--', KB);
+    f.write(KB, OKF);
+  }
+  const before = f.layers(KB);
+  const result = await f.migrate();
+  expect(result.notices).toContain(`KB_RECOVERY: done (0 undone, 0 finished) — kept: ${KB}`);
+  expect(result.line).toContain('skipped (dirty)');
+  expect(f.layers(KB)).toEqual(before);
+  expect((await f.check()).line).toContain('refused (dirty)');
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+});
+
+it('cleans only bounded owned temps with a byte prefix or exact journal temp name', async () => {
+  const f = fixture();
+  await killAt(f, 'after-write:1');
+  const runToken = f.read(JOURNAL).split('\n')[1]?.slice(6);
+  const good = `${dirname(KB)}/.KNOWLEDGE.md.okf-tmp-${runToken}`;
+  const bad = `${dirname(INDEX)}/.index.md.okf-tmp-${runToken}`;
+  const other = `${dirname(KB)}/.KNOWLEDGE.md.okf-tmp-${token}`;
+  const journalTemp = `${JOURNAL}.new-${runToken}`;
+  f.write(good, LEGACY.slice(0, 10));
+  f.write(bad, 'unrelated\n');
+  f.write(other, OKF);
+  f.write(journalTemp, 'partial', 0o600);
+  const result = await f.migrate();
+  expect(result.code).toBe(0);
+  expect(result.notices).toContain('KB_RECOVERY_TEMPS: kept (2)');
+  expect([good, journalTemp].map((file) => existsSync(f.path(file)))).toEqual([false, false]);
+  expect([bad, other].map(f.read)).toEqual(['unrelated\n', OKF]);
+});
+
+it('can repeat a killed recovery and reaches the same tree', async () => {
+  const f = fixture();
+  const direct = fixture();
+  await killAt(f, 'after-write:2');
+  await killAt(f, 'after-recovery-undo');
+  expect(existsSync(f.path(JOURNAL))).toBe(true);
+  expect((await f.migrate()).code).toBe(0);
+  expect((await direct.migrate()).code).toBe(0);
+  expect(f.git('rev-parse', 'HEAD^{tree}')).toBe(direct.git('rev-parse', 'HEAD^{tree}'));
+});
+
+it('undoes its writes on detached HEAD before it skips a new conversion', async () => {
+  const f = fixture();
+  await killAt(f, 'after-write:1');
+  f.git('update-ref', '--no-deref', 'HEAD', f.base);
+  const result = await f.migrate();
+  expect(result.notices).toContain('KB_RECOVERY: done (1 undone, 0 finished) — kept: none');
+  expect(result.line).toContain('skipped (detached HEAD)');
+  expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+});
+
+it('keeps a journal when recovery cannot prove the Git layers', async () => {
+  const f = fixture();
+  await killAt(f, 'after-write:1');
+  const bytes = f.read(JOURNAL);
+  const exec: Exec = (file, args, options) => args.includes('ls-tree') ? Buffer.from('truncated') : execFileSync(file, args, options);
+  const result = await f.migrate({ exec });
+  expect(result.notices).toContain('KB_RECOVERY: failed (git proof)');
+  expect(result.line).toContain('KB_MIGRATION: failed (recovery)');
+  expect(f.layers(KB)).toEqual([OKF, LEGACY, LEGACY]);
+  expect(f.read(JOURNAL)).toBe(bytes);
+  expect(existsSync(f.path(LOCK))).toBe(false);
+});
+
+it('handles a real interrupt and restores its writes', async () => {
+  const f = fixture();
+  const exit = await atCut(f, 'after-write:1', (child) => { child.kill('SIGTERM'); child.send('release'); });
+  expect(exit.result).toMatchObject({ code: 1, line: expect.stringContaining('failed (interrupted)') });
+  expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
+  expect(existsSync(f.path(JOURNAL))).toBe(false);
+  expect(existsSync(f.path(LOCK))).toBe(false);
+});
+
+it.each(['before-lock-publish', 'after-lock-claim', 'after-lock-holder-removal'])('recovers a kill at the lock cut %s', async (point) => {
+  const f = fixture();
+  if (point === 'after-lock-claim') await killAt(f, 'after-lock');
+  await killAt(f, point);
+  expect((await f.migrate()).code).toBe(0);
+  expect(f.git('rev-list', '--count', `${f.base}..HEAD`).trim()).toBe('1');
+  expect(readdirSync(f.path('.git')).filter((name) => name.startsWith('devflow-knowledge.'))).toEqual([]);
+});
+
+it.each(['live', 'dead'] as const)('allows one writer under a %s lock', async (state) => {
+  const f = fixture();
+  if (state === 'dead') await killAt(f, 'after-lock');
+  const winner = await atCut(f, 'before-commit', async (child) => {
+    expect((await f.check()).line).toContain('refused (lock held)');
+    expect((await f.migrate()).line).toContain('skipped (lock held)');
+    child.send('release');
+  });
+  expect(winner.code).toBe(0);
+  expect(f.git('rev-list', '--count', `${f.base}..HEAD`).trim()).toBe('1');
+});
