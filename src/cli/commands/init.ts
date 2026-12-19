@@ -1567,8 +1567,8 @@ export const initCommand = new Command('init')
       // B4: compliance wizard step — runs only when the Setup-mode prompt actually ran
       // (modePromptShown=true), preserving the promptless contracts of --recommended and !isTTY.
       // shouldRunComplianceStep gates on modePromptShown rather than the mode name.
-      // Re-init never routes here (seedManifest !== null → banner path → Advanced), so this path
-      // always sees fresh-install defaults.
+      // With a saved manifest, --recommended and non-TTY runs with no mode flag reach this path.
+      // Only a TTY re-init with no mode flag goes straight to Advanced.
       let wizardCompliance: ComplianceFeatureState | undefined;
       if (shouldRunComplianceStep({
         mode: 'recommended',
@@ -1670,9 +1670,9 @@ export const initCommand = new Command('init')
       const defaultFlagCount = countActiveFlags(enabledFlags);
       const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
       const summaryLines = [
-        `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled'}`,
+        `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
         `Working memory:  ${memoryEnabled ? 'enabled' : 'disabled (turn on: devflow memory --enable)'}`,
-        `Curation:        ${curationEnabled ? 'enabled' : 'disabled'}`,
+        `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
         `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
         `Knowledge bases: ${knowledgeEnabled ? 'enabled' : 'disabled'}`,
@@ -1717,7 +1717,7 @@ export const initCommand = new Command('init')
         const ambientChoice = await p.select({
           message: 'Enable ambient mode?',
           options: [
-            { value: true, label: 'Yes', hint: 'Recommended' },
+            { value: true, label: 'Yes', hint: 'Charter and per-prompt reminder' },
             { value: false, label: 'No', hint: 'Plain sessions — no charter, no reminder' },
           ],
           initialValue: seed.features.ambient,
@@ -1794,7 +1794,7 @@ export const initCommand = new Command('init')
           'Curation (Decision/Pitfall Tracking)',
         );
         const curationChoice = await p.confirm({
-          message: 'Enable curation? (Recommended)',
+          message: 'Enable curation?',
           initialValue: seed.features.curation,
         });
         if (p.isCancel(curationChoice)) {

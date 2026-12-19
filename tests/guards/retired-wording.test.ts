@@ -109,7 +109,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     // damaging a correct record to satisfy a check (R2 runs the other way: widen
     // the corpus, then say exactly where each entry applies).
     scope: [
-      'src/assets/', 'src/core/', 'src/cli/', 'src/targets/', 'src/hud/',
+      'src/assets/', 'src/cli.ts', 'src/core/', 'src/cli/', 'src/targets/', 'src/hud/',
       'dist/', 'docs/', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md',
     ],
     removedFrom: 'src/assets/commands/release.mds',
@@ -569,7 +569,7 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     // for the reason the `close milestone` entry gives: a release note that records the
     // removal has to name the thing it removed.
     scope: [
-      'src/assets/', 'src/core/', 'src/cli/', 'src/targets/', 'src/hud/',
+      'src/assets/', 'src/cli.ts', 'src/core/', 'src/cli/', 'src/targets/', 'src/hud/',
       'dist/', 'docs/', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md',
     ],
     removedFrom: 'src/assets/commands/bug-analysis.mds',
@@ -577,10 +577,33 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
       'devflow puts no time limit on scanner calls, so no text tells the user to install a ' +
       'time-limit tool.',
   },
+  {
+    literal: 'Enable curation? (Recommended)',
+    removedFrom: 'src/cli/commands/init.ts',
+    justification: 'The wizard explains the cost of curation without a recommendation.',
+  },
+  {
+    literal: "{ value: true, label: 'Yes', hint: 'Recommended' }",
+    removedFrom: 'src/cli/commands/init.ts',
+    scope: ['src/cli/commands/init.ts'],
+    justification: 'The ambient option describes its effect without a recommendation.',
+  },
+  {
+    literal: 'Install all Devflow plugins',
+    removedFrom: 'src/cli.ts',
+    scope: ['src/cli.ts'],
+    justification: 'Init installs the selected plugins, not every plugin.',
+  },
+  {
+    literal: 'Enable always-on ambient mode',
+    removedFrom: 'src/cli.ts',
+    scope: ['src/cli.ts'],
+    justification: 'The help example uses init to install the ambient plugin and its hooks.',
+  },
 ];
 
 // ---------------------------------------------------------------------------
-// Corpus: src/assets/ + dist/commands/ + the repo's own prose (root .md, docs/)
+// Corpus: shipping sources, compiled prompts, and repo prose
 //
 // The corpus widens when a retired literal lives outside the shipping assets —
 // a Phase-1 entry was retired from CLAUDE.md, which nothing scanned. Widening is
@@ -622,6 +645,7 @@ function buildCorpus(): Array<{ relPath: string; content: string }> {
   for (const sub of ['core', 'cli', 'targets', 'hud']) {
     addDir(path.join(ROOT, 'src', sub), `src/${sub}`, ['.ts', '.cjs']);
   }
+  corpus.push({ relPath: 'src/cli.ts', content: readFileSync(path.join(ROOT, 'src', 'cli.ts'), 'utf-8') });
   addDir(path.join(ROOT, 'src', 'assets', 'scripts'), 'src/assets/scripts', ['.cjs']);
   addDir(path.join(ROOT, 'dist', 'commands'), 'dist/commands', ['.md']);
   addDir(path.join(ROOT, 'dist', 'agents'), 'dist/agents', ['.md']);
@@ -843,7 +867,18 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     }
   });
 
-  it('no retired literal appears in the shipping assets, the compiled output, or the repo docs', () => {
+  it.each([
+    ['Enable curation? (Recommended)', 'src/cli/commands/init.ts'],
+    ["{ value: true, label: 'Yes', hint: 'Recommended' }", 'src/cli/commands/init.ts'],
+    ['Install all Devflow plugins', 'src/cli.ts'],
+    ['Enable always-on ambient mode', 'src/cli.ts'],
+  ])('known-bad probe: flags "%s" in %s', (literal, relPath) => {
+    expect(collectRetiredLiteralViolations([{ relPath, content: literal }])).toEqual([
+      `${relPath}: contains retired literal "${literal}" (removed from ${relPath})`,
+    ]);
+  });
+
+  it('no retired literal appears in the shipping sources, the compiled output, or the repo docs', () => {
     const corpus = buildCorpus();
 
     // Non-vacuity: corpus size must be > 0 so the guard is not trivially green.

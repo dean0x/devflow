@@ -606,7 +606,9 @@ describe('init on→off re-init transitions', () => {
     // Non-vacuity: curation is really on for the seeded queue before the re-init.
     expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
 
-    runInit(repoA, '--recommended', '--no-ambient', '--no-memory', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
+    const out = runInit(repoA, '--recommended', '--no-ambient', '--no-memory', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
+    expect(out).toMatch(/^[│ ]*Ambient mode: {4}disabled \(turn on: devflow init --ambient\)[ │]*$/m);
+    expect(out).toMatch(/^[│ ]*Curation: {8}disabled \(turn on: devflow curation --enable\)[ │]*$/m);
     const off = await readSettings();
     expect(hasMemoryHooks(off)).toBe(false);
     expect(hasAmbientHook(off)).toBe(false);
