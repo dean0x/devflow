@@ -17,6 +17,7 @@ import { prefixSkillName } from '../../core/plugins.js';
 import type { GateManifestRead } from '../../core/gate-level.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
+import type { CaptureCleanupResult } from './capture.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
@@ -50,6 +51,57 @@ export function formatDefaultSwitchLines(input: {
     }
   }
   return lines;
+}
+
+const UNSAVED_SWITCH_LABELS = {
+  ambient: 'Ambient mode',
+  memory: 'Working memory',
+  hud: 'HUD',
+  knowledge: 'Knowledge',
+  curation: 'Curation',
+  rules: 'Rules',
+  behavior: 'Behavior',
+  tdd: 'TDD',
+  design: 'Design',
+  proxy: 'Proxy',
+} as const;
+
+type UnsavedSwitch = keyof typeof UNSAVED_SWITCH_LABELS;
+export type ManifestSwitchSnapshot = Readonly<Pick<ManifestData['features'], UnsavedSwitch>> & {
+  readonly compliance: { readonly enabled: boolean };
+};
+
+/** Report only fixed switch labels and prior on or off values. */
+export function unsavedManifestLines(input: {
+  readonly priorReadable: boolean;
+  readonly persisted: boolean;
+  readonly cleanup: CaptureCleanupResult | null;
+  readonly captureMayBeOn: boolean;
+  readonly prior: ManifestSwitchSnapshot | null;
+  readonly intended: ManifestSwitchSnapshot;
+}): SummaryLine[] {
+  if (input.persisted) return [];
+
+  const { prior, intended, cleanup } = input;
+  if (!input.priorReadable || prior === null) {
+    if (!input.captureMayBeOn && cleanup !== 'read-failed' && cleanup !== 'write-failed') return [];
+    return [{ level: 'warn', message: 'Settings were not saved. Session capture stays on until devflow init succeeds.' }];
+  }
+
+  const changes: string[] = [];
+  const nameChange = (label: string, before: boolean, after: boolean): void => {
+    if (before !== after) changes.push(`${label} ${before ? 'on' : 'off'}`);
+  };
+  for (const key of Object.keys(UNSAVED_SWITCH_LABELS) as UnsavedSwitch[]) {
+    nameChange(UNSAVED_SWITCH_LABELS[key], prior[key], intended[key]);
+  }
+  nameChange('Compliance', prior.compliance.enabled, intended.compliance.enabled);
+
+  const message = changes.length === 0
+    ? 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds.'
+    : `Settings were not saved, so these keep their old values until devflow init succeeds: ${changes.join(', ')}.`;
+  const capture = prior.memory || prior.curation ? ' Session capture stays on.' : '';
+  return [{ level: 'warn', message: message + capture }];
 }
 
 /**

@@ -16,7 +16,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, isPluginListUnchanged, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -44,7 +44,7 @@ import { detectPlatform, detectShell, getProfilePath, getSafeDeleteInfo, hasSafe
 import { generateSafeDeleteBlock, installToProfile, removeFromProfile, getInstalledVersion, SAFE_DELETE_BLOCK_VERSION } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
 import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
-import { addCaptureHooks, removeCaptureHooks } from './capture.js';
+import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
 import { removeDreamHook } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
@@ -541,7 +541,7 @@ export function buildTrackerLifecycleIO(): TrackerLifecycleIO {
   };
 }
 
-/** What `persistManifestThenConvergeTracker` did — reported, never thrown. */
+/** The manifest write and tracker outcomes on a completed callback. */
 export interface ManifestTrackerOutcome {
   /** The manifest reached disk. False means the tracker selection was not persisted. */
   manifestWritten: boolean;
@@ -550,6 +550,15 @@ export interface ManifestTrackerOutcome {
   /** What happened to the Setup agent file — reported so the summary can name it. */
   agent: TrackerAgentState;
   messages: InitLifecycleMessage[];
+}
+
+interface ManifestTrackerOptions {
+  devflowDir: string;
+  claudeDir: string;
+  manifestData: ManifestData;
+  io: TrackerLifecycleIO;
+  /** An agent rename alone leaves the provider attempt counts intact. */
+  preserveAttempts?: boolean;
 }
 
 /**
@@ -571,17 +580,10 @@ export interface ManifestTrackerOutcome {
  * taken as a separate argument, so there is exactly one binding and the sentinel
  * cannot name a value other than the one on disk.
  *
- * Every step reports rather than aborts: a
- * feature-state change must never fail `devflow init`.
+ * A failed manifest write does not abort the install. An unexpected tracker
+ * exception reaches the lock wrapper after the manifest has been saved.
  */
-export async function persistManifestThenConvergeTracker(opts: {
-  devflowDir: string;
-  claudeDir: string;
-  manifestData: ManifestData;
-  io: TrackerLifecycleIO;
-  /** An agent rename alone leaves the provider attempt counts intact. */
-  preserveAttempts?: boolean;
-}): Promise<ManifestTrackerOutcome> {
+export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOptions): Promise<ManifestTrackerOutcome> {
   const { devflowDir, claudeDir, manifestData, io } = opts;
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
@@ -638,6 +640,51 @@ export async function persistManifestThenConvergeTracker(opts: {
     agent: artifacts.agent,
     messages,
   };
+}
+
+type InitSettingsLock = Pick<ProxyUpdateLock, 'stillHeld'>;
+
+/** Commit the install settings only while init owns the update lock. */
+export async function commitInitSettings(settingsPath: string, content: string, handle: InitSettingsLock): Promise<boolean> {
+  if (!handle.stillHeld()) return false;
+  return writeSettingsFileAtomic(settingsPath, content, handle.stillHeld);
+}
+
+/** The outcome that must survive even if the lock callback stops or fails. */
+export interface InitManifestState {
+  intended: ManifestSwitchSnapshot;
+  persisted: boolean;
+  cleanup: CaptureCleanupResult | null;
+}
+
+/**
+ * D-INIT-UNSAVED-CAPTURE: without a readable prior manifest, the capture hooks
+ * can read a missing switch as on. If the write fails, remove only those hooks
+ * before the lock is released. A tracker failure cannot undo a committed write.
+ */
+export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
+  readonly priorReadable: boolean;
+  readonly settingsPath: string;
+  readonly handle: InitSettingsLock;
+  readonly captureIO: CaptureCleanupIO;
+}, state: InitManifestState): Promise<ManifestTrackerOutcome | null> {
+  if (!opts.handle.stillHeld()) return null;
+  state.intended = opts.manifestData.features;
+  const outcome = await persistManifestThenConvergeTracker({
+    ...opts,
+    io: {
+      ...opts.io,
+      writeManifest: async (dir, data) => {
+        await opts.io.writeManifest(dir, data);
+        state.persisted = true;
+      },
+    },
+  });
+  if (!state.persisted && !opts.priorReadable) {
+    state.cleanup = await removeCaptureHooksFromSettings(opts.settingsPath, opts.handle.stillHeld, opts.captureIO);
+    if (state.cleanup === 'lock-lost') return null;
+  }
+  return outcome;
 }
 
 /**
@@ -777,6 +824,8 @@ export interface DisabledQueueDrainIO {
   drainCurationQueue(ledgerRoot: string): Promise<CurationQueueDrain>;
 }
 
+const defaultQueueDrainIO: DisabledQueueDrainIO = { drainMemoryQueue, drainCurationQueue: drainDisabledCurationQueue };
+
 /**
  * Drain this repo's memory and curation queues for each feature init switched
  * off, so stale turns are not processed on a future re-enable — the same drains
@@ -816,7 +865,7 @@ export async function drainDisabledFeatureQueues(
     manifestWritten: boolean;
     shownSkip?: MoveSkipReason | null;
   },
-  io: DisabledQueueDrainIO = { drainMemoryQueue, drainCurationQueue: drainDisabledCurationQueue },
+  io: DisabledQueueDrainIO = defaultQueueDrainIO,
 ): Promise<readonly string[]> {
   if (!opts.manifestWritten) return [];
   const refused: string[] = [];
@@ -830,6 +879,72 @@ export async function drainDisabledFeatureQueues(
     else if (curation.warning !== undefined) refused.push(curation.warning);
   }
   return refused;
+}
+
+export type ManifestLockResult<T> = Awaited<ReturnType<typeof withProxyUpdateLock<T | null>>>;
+
+interface ManifestSettlementIO {
+  stopSpinner(): void;
+  warn(message: string): void;
+  error(message: string): void;
+  setExitCode(code: number): void;
+  readSettings: CaptureCleanupIO['readFile'];
+  lookupDrainLedgerRoot: (input: Parameters<typeof lookupDrainLedgerRoot>[0]) => ReturnType<typeof lookupDrainLedgerRoot>;
+  drain: DisabledQueueDrainIO;
+}
+
+/** Report the write outcome after the lock. Defer the drain until its place in the summary. */
+export async function settleManifestStep<T>(input: {
+  readonly lock: ManifestLockResult<T>;
+  readonly state: Readonly<InitManifestState>;
+  readonly priorReadable: boolean;
+  readonly prior: ManifestSwitchSnapshot | null;
+  readonly settingsPath: string;
+  readonly gitRoot: string | null;
+  readonly memoryEnabled: boolean;
+  readonly curationEnabled: boolean;
+  readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
+}, io: ManifestSettlementIO): Promise<
+  { kind: 'stop' } | { kind: 'continue'; value: T; runDrain: () => Promise<void> }
+> {
+  const { lock, state, priorReadable, prior, settingsPath, gitRoot, memoryEnabled, curationEnabled, curationMove } = input;
+  const { persisted, intended } = state;
+
+  const value = lock.ok ? lock.value : null;
+  let captureMayBeOn = false;
+  if (value === null) {
+    io.stopSpinner();
+    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init');
+    io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
+    io.setExitCode(1);
+
+    if (!persisted && !priorReadable) {
+      try {
+        captureMayBeOn = captureHookState(await io.readSettings(settingsPath, 'utf-8')) !== 'none';
+      } catch {
+        captureMayBeOn = true;
+      }
+    }
+  }
+
+  const cleanup = value === null ? null : state.cleanup;
+  for (const line of unsavedManifestLines({ priorReadable, persisted, cleanup, captureMayBeOn, prior, intended })) {
+    io.warn(line.message);
+  }
+  if (value === null) return { kind: 'stop' };
+
+  return {
+    kind: 'continue', value,
+    runDrain: async () => {
+      const drainRoot = await io.lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: persisted });
+      if (drainRoot.warning !== null) io.warn(drainRoot.warning);
+      const refused = await drainDisabledFeatureQueues({
+        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, curationEnabled, manifestWritten: persisted,
+        shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
+      }, io.drain);
+      for (const line of refused) io.warn(line);
+    },
+  };
 }
 
 /**
@@ -2587,6 +2702,26 @@ export const initCommand = new Command('init')
     }
 
     const settingsPath = path.join(claudeDir, 'settings.json');
+    const priorReadable = existingManifest !== null;
+    const coreFeatures = {
+      ambient: ambientEnabled,
+      memory: memoryEnabled,
+      hud: hudEnabled,
+      knowledge: knowledgeEnabled,
+      curation: curationEnabled,
+      rules: rulesEnabled,
+    };
+    const additionalFeatures = {
+      behavior: behaviorEnabled,
+      tdd: tddEnabled,
+      design: switches.design,
+      compliance: { enabled: complianceEnabled, frameworks: normalizeFrameworks(complianceFrameworks) },
+    };
+    const manifestState: InitManifestState = {
+      intended: { ...coreFeatures, ...additionalFeatures, proxy: proxyChoice ?? proxyEnabled },
+      persisted: false,
+      cleanup: null,
+    };
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
     let waitedForProxyUpdate = false;
@@ -2741,8 +2876,7 @@ export const initCommand = new Command('init')
         if (proxyEnabled) content = applyProxyEnv(content, effectivePort);
 
         if (content !== original) {
-          if (!handle.stillHeld()) return null;
-          await writeSettingsFileAtomic(settingsPath, content);
+          if (!await commitInitSettings(settingsPath, content, handle)) return null;
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
@@ -2772,29 +2906,14 @@ export const initCommand = new Command('init')
         // to detect new non-optional plugins and auto-adopt them.
         knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
         features: {
-          ambient: ambientEnabled,
-          memory: memoryEnabled,
-          hud: hudEnabled,
-          knowledge: knowledgeEnabled,
-          curation: curationEnabled,
-          rules: rulesEnabled,
+          ...coreFeatures,
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: enabledFlags,
           security: securityMode,
           // Final resolved value — may be forced off by preflight failure.
           proxy: proxyEnabled,
-          // Resolved behavior switch (D-BEHAVIOR-OPT-IN) — seeded from the prior manifest,
-          // overridden by --behavior/--no-behavior and the Advanced wizard. The rule file was
-          // converged above to match it.
-          behavior: behaviorEnabled,
-          // The tdd switch, carried from the prior manifest (on under --reset).
-          tdd: tddEnabled,
-          design: switches.design,
-          // Resolved compliance state — seeded from prior manifest, overridden by CLI flags
-          // and Advanced wizard selection. convergeComplianceArtifacts was called above.
-          // normalizeFrameworks: dedup + filter unknowns before persisting.
-          compliance: { enabled: complianceEnabled, frameworks: normalizeFrameworks(complianceFrameworks) },
+          ...additionalFeatures,
           // Resolved tracker selection. Already a validated TrackerProvider — it came
           // through parseTrackerId (CLI), the typed wizard select, or the seed, which
           // itself came through normalizeTrackerFeature on read.
@@ -2816,14 +2935,19 @@ export const initCommand = new Command('init')
       // A full install records the old agent in the pre-clean. A partial install records it in the sweep.
       const renamedSetup = installReport.backups.retiredRemoved.includes(path.join(claudeDir, 'agents', 'devflow', 'tracker.md')) ||
         installReport.sweptOrphans.some(item => item.kind === 'agent' && item.name === 'tracker');
-      const trackerLifecycle = await persistManifestThenConvergeTracker({
+      const trackerLifecycle = await persistManifestFailClosed({
         devflowDir,
         claudeDir,
         manifestData,
+        priorReadable,
+        settingsPath,
+        handle,
         preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
           existingManifest?.features.tracker.provider === trackerProvider,
         io: buildTrackerLifecycleIO(),
-      });
+        captureIO: { readFile: fs.readFile, writeSettings: writeSettingsFileAtomic },
+      }, manifestState);
+      if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const setupMappingLinks = trackerLifecycle.manifestWritten
         // Setup can be new or carry stale defaults, even if the saved mapping is empty.
         ? reportInitAgentReapply(await reapplyAgentMappingLocked(handle, {
@@ -2841,14 +2965,27 @@ export const initCommand = new Command('init')
         savedFeatures: manifestData.features,
       };
     });
-    if (!proxyUpdate.ok || proxyUpdate.value === null) {
-      if (!waitedForProxyUpdate) s.stop('');
-      const reason = proxyUpdate.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(proxyUpdate.error, 'init');
-      p.log.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
-      process.exitCode = 1;
-      return;
-    }
-    const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = proxyUpdate.value;
+    const settlement = await settleManifestStep({
+      lock: proxyUpdate,
+      state: manifestState,
+      priorReadable,
+      prior: existingManifest?.features ?? null,
+      settingsPath,
+      gitRoot,
+      memoryEnabled,
+      curationEnabled,
+      curationMove,
+    }, {
+      stopSpinner: () => { if (!waitedForProxyUpdate) s.stop(''); },
+      warn: p.log.warn,
+      error: p.log.error,
+      setExitCode: code => { process.exitCode = code; },
+      readSettings: fs.readFile,
+      lookupDrainLedgerRoot,
+      drain: defaultQueueDrainIO,
+    });
+    if (settlement.kind === 'stop') return;
+    const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
@@ -2979,18 +3116,8 @@ export const initCommand = new Command('init')
       p.log.info(POSTING_OFF_NOTICE);
     }
 
-    // Only now that the machine-wide switch is on disk (D-INIT-DRAIN-AFTER-SWITCH).
-    const drainRoot = await lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: trackerLifecycle.manifestWritten });
-    if (drainRoot.warning !== null) p.log.warn(drainRoot.warning);
-    const refusedDrains = await drainDisabledFeatureQueues({
-      gitRoot,
-      ledgerRoot: drainRoot.ledgerRoot,
-      memoryEnabled,
-      curationEnabled,
-      manifestWritten: trackerLifecycle.manifestWritten,
-      shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
-    });
-    for (const line of refusedDrains) p.log.warn(line);
+    // Drain only if the machine-wide switch is on disk (D-INIT-DRAIN-AFTER-SWITCH).
+    await settlement.runDrain();
 
     // The hooks' per-directory log folders, capped (D-LOG-DIR-CAP): one pass
     // clears every folder it scans beyond the cap; only a backlog beyond the

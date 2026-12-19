@@ -3,7 +3,8 @@ import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { countCaptureHooks } from '../src/cli/commands/capture.js';
+import { makeManifest, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 const CLI = requireBuiltCli();
@@ -15,6 +16,10 @@ const ALL_ON_FLAGS = [
   '--recommended', '--ambient', '--curation', '--memory', '--hud', '--knowledge',
   '--rules', '--behavior', '--compliance', 'gdpr', '--no-proxy',
 ] as const;
+
+const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable';
+const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
+const UNREADABLE_NOTE = 'Could not read the saved settings, so init started from the defaults for new installs, where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable';
 
 let home: string;
 let repo: string;
@@ -144,8 +149,10 @@ describe('init defaults and saved choices', () => {
       knowledge: true, rules: true, behavior: true, tdd: true, design: true, compliance: { enabled: true },
     } });
 
-    runInit(repo);
+    const out = runInit(repo);
 
+    expect(defaultNotes(out)).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
+    expect(out).not.toMatch(/Setup mode|Step [12] — .*plugins|press Enter through prompts/i);
     expect(await readJson(manifestFile())).toMatchObject({
       ...savedFeatures(prior),
       plugins: expect.arrayContaining(['devflow-ambient']),
@@ -176,6 +183,111 @@ describe('init defaults and saved choices', () => {
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(72);
   }, SCENARIO_TIMEOUT_MS);
 });
+
+function defaultNotes(out: string): string[] {
+  return out.split('\n').map(line => line.replace(/^[│●▲ ]+|[│ ]+$/g, ''))
+    .filter(line => line.includes('New installs now start with') || line.startsWith('Could not read the saved settings'));
+}
+
+describe('init default notices', () => {
+  it('only reports curation when re-init turns ambient mode off', async () => {
+    runInit(repo, '--ambient', '--curation');
+
+    expect(defaultNotes(runInit(repo, '--no-ambient'))).toEqual([CURATION_NOTE]);
+    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: false, curation: true } });
+  }, SCENARIO_TIMEOUT_MS);
+
+  it('reports ambient mode on each opt-in re-init, but not on reset', async () => {
+    expect(defaultNotes(runInit(repo))).toEqual([]);
+    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
+    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
+    expect(defaultNotes(runInit(repo, '--reset', '--ambient'))).toEqual([]);
+    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: true } });
+  }, SCENARIO_TIMEOUT_MS);
+
+  it.each([
+    ['a rejected manifest without ambient', (features: ReturnType<typeof makeManifest>['features']) =>
+      JSON.stringify({ ...makeManifest(), features: { ...features, ambient: undefined } })],
+    ['an invalid JSON manifest', () => '{invalid json'],
+  ] as const)('reports new defaults once for %s but not on reset', async (_name, text) => {
+    await fs.mkdir(devflowDir());
+    const prior = text(makeManifest().features);
+    await fs.writeFile(manifestFile(), prior);
+    expect(defaultNotes(runInit(repo, '--ambient', '--curation'))).toEqual([UNREADABLE_NOTE]);
+    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: true, curation: true } });
+
+    await fs.writeFile(manifestFile(), prior);
+    expect(defaultNotes(runInit(repo, '--reset'))).toEqual([]);
+  }, SCENARIO_TIMEOUT_MS);
+
+  it('keeps a readable legacy manifest without memory and prints no unreadable notice', async () => {
+    await fs.mkdir(devflowDir());
+    const prior = makeManifest();
+    await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, memory: undefined } }));
+
+    expect(defaultNotes(runInit(repo))).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
+    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { memory: true } });
+  }, SCENARIO_TIMEOUT_MS);
+});
+
+type CaptureEvent = 'UserPromptSubmit' | 'Stop';
+
+async function dispatchCommands(event: CaptureEvent, input: object): Promise<void> {
+  const settings = await readJson(settingsFile());
+  const commands = settings as { hooks?: Partial<Record<CaptureEvent, { hooks: { type: string; command: string }[] }[]>> };
+  for (const group of commands.hooks?.[event] ?? []) {
+    for (const hook of group.hooks) {
+      if (hook.type !== 'command') continue;
+      const marker = event === 'UserPromptSubmit' ? 'capture-prompt' : 'capture-turn';
+      const userHook = path.join(home, 'bin', 'mark-prompt');
+      expect([userHook, `${hookFile('run-hook')} ${marker}`]).toContain(hook.command);
+      const args = hook.command === userHook ? [userHook] : [hookFile('run-hook'), marker];
+      const result = spawnSync('bash', args, {
+        cwd: repo, env: childEnv(), input: JSON.stringify(input), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
+      });
+      if (result.error) throw result.error;
+      expect(result.status, `${hook.command} failed:\n${result.stderr}`).toBe(0);
+    }
+  }
+}
+
+it('keeps the user hook but captures no turns after a failed fresh write, then restores capture on retry', async () => {
+  const userHook = path.join(home, 'bin', 'mark-prompt');
+  const mark = path.join(repo, 'prompt-mark');
+  const queue = (feature: 'memory' | 'curation'): string => path.join(repo, '.devflow', feature, '.pending-turns.jsonl');
+  writeFakeExecutable(userHook, '#!/bin/bash\nprintf "ran\\n" >> prompt-mark\n');
+  await fs.writeFile(settingsFile(), JSON.stringify({ hooks: {
+    UserPromptSubmit: [{ hooks: [{ type: 'command', command: userHook }] }],
+  } }));
+  await fs.mkdir(manifestFile(), { recursive: true });
+  const prompt = { cwd: repo, session_id: 'test', prompt: 'Keep the selected fixture value.' };
+  const turn = { cwd: repo, session_id: 'test', last_assistant_message: 'The fixture value is set.' };
+
+  const out = runInit(repo, '--recommended');
+  expect(out.match(/Failed to write installation manifest/g)).toHaveLength(1);
+  expect(out.match(/Tracker selection \(github\) was not persisted/g)).toHaveLength(1);
+  expect(out).not.toContain('Settings were not saved');
+  expect(defaultNotes(out)).toEqual([]);
+  const settings = await fs.readFile(settingsFile(), 'utf-8');
+  expect(/run-hook capture-(?:prompt|turn|question)/.test(settings)).toBe(false);
+  await dispatchCommands('UserPromptSubmit', prompt);
+  await dispatchCommands('Stop', turn);
+  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe('ran\n');
+  expect(existsSync(queue('memory'))).toBe(false);
+  expect(existsSync(queue('curation'))).toBe(false);
+
+  await fs.rmdir(manifestFile());
+  expect(defaultNotes(runInit(repo, '--curation'))).toEqual([]);
+  expect(countCaptureHooks(await fs.readFile(settingsFile(), 'utf-8'))).toBe(3);
+  await dispatchCommands('UserPromptSubmit', prompt);
+  await dispatchCommands('Stop', turn);
+  await expect(fs.readFile(mark, 'utf-8')).resolves.toBe('ran\nran\n');
+  const captured = (await fs.readFile(queue('curation'), 'utf-8')).trim().split('\n');
+  expect(captured).toHaveLength(2);
+  expect(captured[0]).toContain(prompt.prompt);
+  expect(captured[1]).toContain(turn.last_assistant_message);
+  expect(existsSync(queue('memory'))).toBe(false);
+}, SCENARIO_TIMEOUT_MS);
 
 function savedFeatures(manifest: unknown): { features: unknown } {
   if (typeof manifest !== 'object' || manifest === null || !('features' in manifest)) {
