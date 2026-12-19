@@ -625,7 +625,7 @@ Non-blocking: if the Knowledge agent fails, log the failure and continue.
 Unless write-back bars it, push once before the script — never force, and no retry:
 
 ```bash
-git push origin HEAD; echo "exit=$?"
+git -C '{worktree}' push origin HEAD; echo "exit=$?"
 ```
 
 `exit=0` continues to the script. Any other result, a rejected non-fast-forward push included, does not block: record `TRACEABILITY: DEGRADED (evidence push failed)` for the Phase 12 report and run the script anyway.
