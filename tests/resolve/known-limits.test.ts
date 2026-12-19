@@ -160,11 +160,11 @@ function resolveBuilds(): ResolveBuild[] {
   }))
 }
 
-/** The two lines that give PR_DESCRIPTION `(none)` when the fetch fails or no PR exists; KNOWN_LIMITS is then `(none)` as well. */
-const FETCH_DEFAULTS: readonly string[] = [
-  'PR_DESCRIPTION=$(gh pr view {pr_number} --json body --jq \'.body\' 2>/dev/null || echo "(none)")',
-  'If `pr_number` is absent or not digits only, or the command fails, set `PR_DESCRIPTION` to `(none)`.',
-]
+/** One rooted fetch supplies the body and head facts. A failed fetch supplies neither. */
+const FETCH_DEFAULTS = [
+  'cd \'{worktree}\' && gh pr view {pr_number} --json body,url,isCrossRepository,headRepositoryOwner,headRepository,headRefName; echo "exit=$?"',
+  'Only on `exit=0`, take `PR_DESCRIPTION` from `body` and retain the PR head facts per worktree. Otherwise use `(none)` and no head facts.',
+] as const
 const fetchDefect = (label: string, line: string): string => `${label}: the failed-fetch default is absent or repeated: "${line.slice(0, 50)}"`
 
 const RULE_OPENER = '**KNOWN_LIMITS** is'
@@ -342,11 +342,13 @@ describe('/resolve hands the PR body Known limits to Triage and to the issue-fix
     expect(collectResolveKnownLimitsDefects({ ...on, text: reworded })).toEqual([`${on.label}: the rule differs from the pinned text`])
   })
 
-  it('known-bad probes: a failed fetch that no longer gives PR_DESCRIPTION none is reported, so KNOWN_LIMITS cannot read a stale body', () => {
+  it('reports a PR fetch that can use stale data or lacks the head branch', () => {
     const [on] = resolveBuilds()
     const probe = (text: string): string[] => collectResolveKnownLimitsDefects({ ...on, text })
-    expect(probe(seedOnce(on.text, `${FETCH_DEFAULTS[1]}\n\n`, ''))).toEqual([fetchDefect(on.label, FETCH_DEFAULTS[1])])
-    expect(probe(seedOnce(on.text, ' || echo "(none)")', ')'))).toEqual([fetchDefect(on.label, FETCH_DEFAULTS[0])])
+    const [command, result] = FETCH_DEFAULTS
+    expect(probe(seedOnce(on.text, `${result}\n\n`, ''))).toEqual([fetchDefect(on.label, result)])
+    expect(probe(seedOnce(on.text, command, command.replace('; echo "exit=$?"', '')))).toEqual([fetchDefect(on.label, command)])
+    expect(probe(seedOnce(on.text, command, command.replace(',headRefName', '')))).toEqual([fetchDefect(on.label, command)])
   })
 
   it('known-bad probes: a field line that is missing, unwrapped, misplaced or in a third fence is reported', () => {

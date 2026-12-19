@@ -2,11 +2,11 @@
 
 `/implement` reads this in Phase 11 and `/resolve` in Phase 9b, at Step 3 of the write-back. `{PR}` is `{PR_NUMBER}` or `{pr_number}` and must contain only ASCII digits. In `/resolve`, use only the write-back worktree's PR, fork flag, push results, push proof, `CHECKED_HEAD`, CI line and skip values. Other worktrees keep their own routes.
 
-Before the first new call, reject `{worktree}` if it contains `'`, a control character, white space or other shell syntax. Judge the path by reading. On rejection, make no new call, skip the spawn and all later sections here, and report `Knowledge write-back: SKIPPED (unsafe worktree path)`. Push no knowledge commit. Use one single-quoted worktree argument in each new call. The fixed `/resolve` push fence keeps its literal form after this path check.
+Before the first new call, reject `{worktree}` if it contains `'`, a control character, white space or other shell syntax. In `/resolve`, require `^/[A-Za-z0-9._/-]+$` for the fixed push fence. Judge the path by reading. On rejection, make no new call, skip the spawn and all later sections here, and report `Knowledge write-back: SKIPPED (unsafe worktree path)`. Push no knowledge commit. Use one single-quoted worktree argument in each new call. The fixed `/resolve` push fence keeps its literal form after this path check.
 
 ## Barrier
 
-In `/resolve`, when `VERIFICATION_STATUS` is FAILED, skip the spawn and all later sections here. Push no knowledge commit. Otherwise, spawn Knowledge only after every Code, Fix and Polish agent for `{worktree}` has returned. If this is unknown, skip the spawn and all later sections here. Report `Knowledge write-back: SKIPPED (writers unknown)` and push no knowledge commit. Resume no fix after the spawn.
+In `/resolve`, when `VERIFICATION_STATUS` is FAILED, skip the spawn and all later sections here. Push no knowledge commit. Allow only PASS or SKIPPED. Spawn Knowledge only after every Code, Fix and Polish agent for `{worktree}` has returned. If this is unknown, skip the spawn and all later sections here. Report `Knowledge write-back: SKIPPED (writers unknown)` and push no knowledge commit. Resume no fix after the spawn.
 
 ## Head reads
 
@@ -33,11 +33,11 @@ If the commit check fails, or the last `/implement` read fails or differs, recor
 
 ## Push proof (/resolve only)
 
-Before the host's **Knowledge push.**, prove from `{worktree}` that its exact push will make one non-forced update of one branch to the PR head. Use the PR preflight facts `isCrossRepository`, `headRepositoryOwner` and `headRepository` to identify the repository, and the validated `{branch}` to identify the head branch. Compare the full branch name, not a suffix. An unset `fork_no_push` alone does not identify the repository.
+Before the host's **Knowledge push.**, prove from `{worktree}` that its exact push will make one non-forced update of one branch to the PR head. Use that worktree's Step 0b PR facts. Take the host from `url`, and the repository owner and name from `headRepositoryOwner.login` and `headRepository.name`, for both values of `isCrossRepository`. Require `headRefName` to equal the validated `{branch}`. Compare the full branch name, not a suffix. Judge these facts by reading only. Missing or ambiguous facts fail the proof. An unset `fork_no_push` alone does not identify the repository.
 
 Resolve the effective push remote and its destination, including branch and repository overrides and push URL rewrites. Require exactly one destination that matches the PR head repository. Reject an unresolved destination, a mirror remote, `push.default` set to `matching` or a configured extra push refspec. Accept `current` or `simple` only when the actual target matches. A missing upstream, an unresolved push ref, unequal refs or `nothing` with no overriding refspec fails the proof.
 
-Use the host's rooted check to prove that the only commit sent is `CHECKED_HEAD`. Require each earlier push this run tried for `{worktree}` to print `exit=0`. When none was tried, require the no-fix route. If any proof is absent, push nothing. The commit stays an unpushed knowledge commit.
+Use the host's rooted check to prove that the only commit sent is `CHECKED_HEAD`. Require each earlier push this run tried for `{worktree}` to print `exit=0`. When none was tried, require the no-fix route. After the checks, repeat the HEAD read immediately before the push. Require a valid read equal to `CHECKED_HEAD`. If any proof is absent, push nothing. The commit stays an unpushed knowledge commit. When the run already recorded `SKIPPED (no local evidence file)`, keep that status before any knowledge skip.
 
 ## CI wait
 
