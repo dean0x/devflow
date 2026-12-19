@@ -395,7 +395,9 @@ d .devflow/scripts/hud/components/
 - .devflow/scripts/hud/token-format.js
 - .devflow/scripts/hud/tokenmeter.js
 - .devflow/scripts/hud/transcript.js
+x .devflow/scripts/knowledge-okf.cjs
 d .devflow/scripts/lib/
+x .devflow/scripts/lib/knowledge-format.cjs
 x .devflow/scripts/lib/project-config.cjs
 - .devflow/scripts/package.json
 x .devflow/scripts/plan-files.cjs
