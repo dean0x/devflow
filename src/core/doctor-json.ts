@@ -9,10 +9,9 @@ export { isCanonicalUtc, type DoctorSignInState } from './provider-sign-in.js';
 import type { Result } from './proxy-state.js';
 import type { ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
+import { compareRelayVersions } from './relay-facts.js';
 import { isRoutingProviderId, ROUTING_PROVIDERS, type RoutingProviderId } from './routing-providers.js';
-
-/** D-PROVIDER-AUTHORITY: The installed pin gates new use, not listener identity. */
-export const PINNED_RELAY_VERSION = '0.15.1';
+export { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 export const DOCTOR_JSON_ARGV = ['doctor', '--json'] as const;
 export const DOCTOR_POLL_DEADLINE_MS = 30_000;
 export const DOCTOR_POLL_INTERVAL_MS = 100;
@@ -48,19 +47,6 @@ function decode(bytes: Buffer): unknown {
 export function isDoctorVersionOk(version: unknown): boolean {
   const order = compareRelayVersions(version, '0.14.0');
   return order !== null && order >= 0;
-}
-
-function parseRelayVersion(version: unknown): readonly [number, number, number] | null {
-  if (typeof version !== 'string') return null;
-  const match = /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/.exec(version);
-  return match?.[0] === version ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-}
-
-export function compareRelayVersions(left: unknown, right: unknown): number | null {
-  const a = parseRelayVersion(left);
-  const b = parseRelayVersion(right);
-  if (a === null || b === null) return null;
-  return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
 }
 
 function parseRow(row: Record<string, unknown>): DoctorProviderRow {
