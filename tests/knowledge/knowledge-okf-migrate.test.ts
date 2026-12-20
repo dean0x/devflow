@@ -82,7 +82,7 @@ it.each([
   };
   const result = await f.migrate({ cut, exec });
   expect(result.code).toBe(1);
-  expect(result.line).toMatch(new RegExp(`^KB_MIGRATION: failed \\(git proof; site=${site}; git=ls-files; duration=[0-9]+ms; exit=42; signal=none\\) — kept:`));
+  expect(result.line).toMatch(new RegExp(`^KB_MIGRATION: failed \\(git proof; site=${site}; git=ls-files; timeout=no; exit=42; signal=none\\) — kept:`));
   expect(f.head()).toBe(before);
   expect(existsSync(f.path(JOURNAL))).toBe(true);
   expect(existsSync(f.path(LOCK))).toBe(false);

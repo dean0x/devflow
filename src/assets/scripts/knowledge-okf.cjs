@@ -223,12 +223,14 @@ function childOptions(cwd, env, timeout) {
 // and checks its operation deadline at each cut.
 const CHILD_MS = 30_000;
 
-function gitFailure(command, duration, error) {
+function gitFailure(command, error) {
   // Take only the fixed command token and bounded child metadata, never its error text.
   if (!command || !/^[a-z][a-z-]{0,31}$/.test(command)) return null;
+  // Node sets ETIMEDOUT when the execFileSync timeout stops the child.
+  const timedOut = error.code === 'ETIMEDOUT';
   const exit = Number.isInteger(error.status) && error.status >= 0 && error.status <= 255 ? error.status : null;
   const signal = typeof error.signal === 'string' && Object.hasOwn(os.constants.signals, error.signal) ? error.signal : null;
-  return { command, duration, exit, signal };
+  return { command, timedOut, exit, signal };
 }
 
 function expectedMiss(command, args, result) {
@@ -242,13 +244,12 @@ function runner(deps, migration = false, onGitFailure) {
   return (file, args, cwd, env, input) => {
     if (callsLeft-- <= 0) return null;
     const command = onGitFailure && file === 'git' ? args[3] : null;
-    const start = command ? performance.now() : 0;
     try {
       return childBytes(exec(file, args, { ...childOptions(cwd, env, CHILD_MS), input, stdio: ['pipe', 'pipe', 'pipe'] }));
     } catch (error) {
       const result = error.code ? null : childFailure(error.status, error.signal, error.stderr);
       if (command && !expectedMiss(command, args, result)) {
-        const failure = gitFailure(command, Math.round(performance.now() - start), error);
+        const failure = gitFailure(command, error);
         if (failure) onGitFailure(failure);
       }
       return result;
@@ -264,8 +265,8 @@ function failureReason(error) {
   if (!error.site) return error.reason;
   const site = `${error.reason}; site=${error.site}`;
   if (!error.child) return site;
-  const { command, duration, exit, signal } = error.child;
-  return `${site}; git=${command}; duration=${duration}ms; exit=${exit ?? 'none'}; signal=${signal ?? 'none'}`;
+  const { command, timedOut, exit, signal } = error.child;
+  return `${site}; git=${command}; timeout=${timedOut ? 'yes' : 'no'}; exit=${exit ?? 'none'}; signal=${signal ?? 'none'}`;
 }
 
 function git(run, cwd, env, args, input) {

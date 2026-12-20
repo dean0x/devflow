@@ -222,13 +222,28 @@ it.each([
   const result = await f.migrate({ exec });
   expect(calls).toBeGreaterThanOrEqual(occurrence);
   expect(result.notices.filter(line => line.startsWith('KB_RECOVERY:'))).toEqual([
-    expect.stringMatching(new RegExp(`^KB_RECOVERY: failed \\(git proof; site=${site}; git=${command}; duration=[0-9]+ms; exit=none; signal=SIGKILL\\)$`)),
+    `KB_RECOVERY: failed (git proof; site=${site}; git=${command}; timeout=yes; exit=none; signal=SIGKILL)`,
   ]);
   expect(result.line).toContain('KB_MIGRATION: failed (recovery)');
   expect(f.head()).toBe(head);
   expect(f.layers(KB)).toEqual(site === 'finish-index-proof' ? [OKF, OKF, OKF] : layers);
   expect(f.read(JOURNAL)).toBe(bytes);
   expect(existsSync(f.path(LOCK))).toBe(false);
+});
+
+it('reports a timeout when Node stops a proof child at its time limit', async () => {
+  const f = fixture();
+  prepareRecovery(f, 'disk-before');
+  const exec: Exec = (file, args, options) => {
+    if (file === 'git' && args[3] === 'ls-tree') {
+      return execFileSync('/bin/sleep', ['5'], { ...options, timeout: 50 });
+    }
+    return execFileSync(file, args, options);
+  };
+  const result = await f.migrate({ exec });
+  expect(result.notices).toContain(
+    'KB_RECOVERY: failed (git proof; site=before-tree; git=ls-tree; timeout=yes; exit=none; signal=SIGKILL)',
+  );
 });
 
 it('keeps edits that match a journal record but not the actual conversion', async () => {
