@@ -48,11 +48,11 @@ you: /resolve
   Validate · Git         verification gate ✓ → pushed to the PR
 ```
 
-This is the **orchestrated flow** — you stay in the loop between every step. With ambient mode on you don't even need the commands: describe the task and the orchestrator routes it through the same pipelines.
+This is the **orchestrated flow**. You stay in control at each step. With ambient mode on, describe the task without a slash command. The orchestrator selects the same workflows.
 
 ## What you get
 
-**Ambient orchestration.** Your main session becomes the tech lead: a charter injected at session start turns it into an orchestrator that delegates work to specialized agents and keeps judgment mainline, with one bounded inline exception for a single short git, gh or script command. Init and forget.
+**Ambient orchestration is off by default.** Run `devflow init --ambient` to turn it on. A charter at session start tells the main session to delegate work to specialized agents. The main session makes decisions and can run one short git, gh or script command directly.
 
 **A staffed agent roster.** Devflow ships 23 agents with model assignments: Opus for analysis, Sonnet for execution, and Haiku for I/O. Git handles branches, pull requests, and releases. Track handles issues. Use `devflow agents` to change an agent's provider, model, or effort. Turn on `devflow proxy` to use external models.
 
@@ -60,7 +60,7 @@ This is the **orchestrated flow** — you stay in the loop between every step. W
 
 **Working memory is off by default.** Run `devflow memory --enable` to keep a short note across restarts, `/clear`, and context compaction. The note has a limit of 8 KB (8,192 bytes). Use one worktree for each parallel session.
 
-**Decisions and pitfalls.** A background agent detects architectural decisions and known pitfalls from your session dialogs and writes them to `.devflow/curation/decisions.md` and `.devflow/curation/pitfalls.md` — informing every future review and implementation session without any manual bookkeeping.
+**Curation is off by default.** Run `devflow curation --enable` to install the Curate agent. The agent finds decisions and pitfalls in your session text. It records them in `.devflow/curation/decisions.md` and `.devflow/curation/pitfalls.md` for later reviews and implementations.
 
 **Feature knowledge bases.** Curated `KNOWLEDGE.md` files per feature area — patterns, conventions, and gotchas — git-tracked and shared with your team. Planning, implementation, and review workflows load them automatically and refresh them after changes.
 
@@ -120,7 +120,7 @@ After an upgrade, run `devflow init` again. See the [HUD reference](https://gith
 npx devflow-kit init
 ```
 
-The interactive wizard offers Recommended defaults or an Advanced flow with more options. On new installs, ambient mode and curation are on by default. Working memory is off. A standard re-init keeps your memory choice. `devflow init --reset` restores the off default.
+The wizard offers Recommended defaults or an Advanced mode with more options. New installs start with ambient mode, curation, and working memory off. Feature knowledge stays on. Re-init keeps your saved choices. `devflow init --reset` restores the defaults.
 
 For non-interactive setup, run `npx devflow-kit init --recommended`.
 
@@ -274,8 +274,8 @@ For deep dives: [Working Memory](https://github.com/dean0x/devflow/blob/main/doc
 ```bash
 npx devflow-kit init                    # Install (interactive wizard)
 npx devflow-kit init --plugin=implement # Install specific plugin
-npx devflow-kit ambient --enable        # Toggle ambient mode (orchestrator)
-npx devflow-kit curation --enable       # Toggle decision/pitfall tracking (all projects)
+npx devflow-kit init --ambient          # Install and turn on ambient mode
+npx devflow-kit curation --enable       # Turn on decision and pitfall capture
 npx devflow-kit compliance --enable     # Enable compliance (pick frameworks); prints the keys to add to .devflow/project.json
 npx devflow-kit compliance --status     # Show compliance state and this repo's evidence policy
 npx devflow-kit tracker --set jira       # Pick the machine's default tracker (github | jira | linear)

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -17,7 +18,7 @@ import {
 import { resolveTrackerInitState } from '../src/cli/commands/init.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { FLAG_REGISTRY, readViewMode, type ClaudeCodeFlag, type FlagsRecord } from '../src/core/flags.js';
-import { type ManifestData } from '../src/core/manifest.js';
+import { readManifest, type ManifestData } from '../src/core/manifest.js';
 import { TRACKER_PROVIDER_IDS, parseTrackerId, type TrackerProvider } from '../src/core/tracker.js';
 
 // ── Test fixtures ─────────────────────────────────────────────────────────────
@@ -57,6 +58,22 @@ const MOCK_FLAGS: ClaudeCodeFlag[] = [
 
 // ── resolveSeedFeatures ───────────────────────────────────────────────────────
 
+const expectedFeatureDefaults = {
+  ambient: false,
+  memory: false,
+  hud: true,
+  knowledge: true,
+  curation: false,
+  rules: true,
+  proxy: false,
+  behavior: false,
+  tdd: true,
+  design: false,
+  compliance: { enabled: false, frameworks: [] },
+  tracker: { provider: 'github' },
+  gateLevel: undefined,
+} satisfies FeatureSeed;
+
 describe('resolveSeedFeatures', () => {
   it('seeds design off for a fresh install and for --reset', () => {
     const prior = makeManifest({ features: { ...makeManifest().features, design: true } });
@@ -73,13 +90,24 @@ describe('resolveSeedFeatures', () => {
     expect(resolveInitSeed(prior, '{}', DEVFLOW_PLUGINS).features.design).toBe(design === true);
   });
 
-  it('fresh (null manifest) → FEATURE_DEFAULTS', () => {
-    const result = resolveSeedFeatures(null);
-    expect(result).toEqual(FEATURE_DEFAULTS);
+  it('the defaults table starts with ambient and curation off', () => {
+    expect(FEATURE_DEFAULTS).toEqual(expectedFeatureDefaults);
   });
 
-  it('seeds working memory off for a fresh install', () => {
-    expect(resolveSeedFeatures(null).memory).toBe(false);
+  it('uses the new install defaults when there is no manifest', () => {
+    expect(resolveSeedFeatures(null)).toEqual(expectedFeatureDefaults);
+  });
+
+  it('keeps curation and memory on for a legacy manifest with neither key', async () => {
+    const { features: { curation, memory, ...features }, ...manifest } = makeManifest();
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-legacy-seed-'));
+    try {
+      await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, features }));
+      const prior = await readManifest(dir, { heal: false });
+      expect(resolveSeedFeatures(prior)).toMatchObject({ curation: true, memory: true });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('manifest present, no config → reads ambient/hud/rules/proxy and memory/knowledge/curation from manifest', () => {
@@ -244,7 +272,7 @@ describe('resolveSeedPlugins', () => {
     expect(workflowPlugins).toContain('devflow-implement');
   });
 
-  it('fresh never includes excluded always-installed plugins (core-skills, ambient)', () => {
+  it('omits core-skills and ambient from both plugin lists on a fresh install', () => {
     const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS);
     const all = [...workflowPlugins, ...languagePlugins];
     expect(all).not.toContain('devflow-core-skills');
@@ -318,11 +346,16 @@ describe('resolvePluginsToInstall', () => {
     expect(names(resolvePluginsToInstall([], true, DEVFLOW_PLUGINS))).toContain('devflow-ambient');
   });
 
-  it('an explicit selection always gains devflow-core-skills, and devflow-ambient only when ambient is on', () => {
+  it('adds core-skills to the implement selection and adds ambient when the mode is on', () => {
     expect(names(resolvePluginsToInstall(['devflow-implement'], false, DEVFLOW_PLUGINS)))
       .toEqual(['devflow-core-skills', 'devflow-implement']);
     expect(names(resolvePluginsToInstall(['devflow-implement'], true, DEVFLOW_PLUGINS)))
       .toEqual(['devflow-core-skills', 'devflow-implement', 'devflow-ambient']);
+  });
+
+  it('installs an explicitly requested ambient plugin even with ambient off', () => {
+    expect(names(resolvePluginsToInstall(['devflow-ambient'], false, DEVFLOW_PLUGINS)))
+      .toEqual(['devflow-core-skills', 'devflow-ambient']);
   });
 
   it.each([true, false])('a re-init seeded from the first install installs the same list (ambient %s, #388 AC-3)', (ambient) => {
@@ -340,8 +373,7 @@ describe('resolvePluginsToInstall', () => {
 describe('resolveInitSeed', () => {
   it('fresh (null manifest, empty settings) → registry defaults', () => {
     const seed = resolveInitSeed(null, '{}', DEVFLOW_PLUGINS);
-    // features: FEATURE_DEFAULTS
-    expect(seed.features).toEqual(FEATURE_DEFAULTS);
+    expect(seed.features).toEqual(expectedFeatureDefaults);
     // flags: FlagsRecord with all registry flags at their defaults
     expect(typeof seed.flags).toBe('object');
     expect(seed.flags['tui']).toBe(true);
@@ -557,11 +589,11 @@ describe('resolveInitSeed — re-init composability (WS1)', () => {
     expect(seed.languagePlugins).toContain('devflow-typescript');
   });
 
-  it('factory reset (--reset): null manifest → fresh seed, not prior state', () => {
-    // Simulate --reset: seedManifest = null, seedConfig = null (prior state ignored)
-    const seed = resolveInitSeed(null, '{}', DEVFLOW_PLUGINS);
+  it('factory reset uses the new install defaults instead of the prior choices', () => {
+    const { seedManifest, seedSettings } = resolveResetGatedInputs(true, makeManifest(), null, '{}');
+    const seed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
 
-    expect(seed.features).toEqual(FEATURE_DEFAULTS);
+    expect(seed.features).toEqual(expectedFeatureDefaults);
     // view-mode: 'default' (no settings, no manifest — encoded in flags)
     expect(readViewMode(seed.flags)).toBe('default');
     // workflowPlugins: only non-optional workflow plugins (fresh install defaults)
@@ -571,11 +603,6 @@ describe('resolveInitSeed — re-init composability (WS1)', () => {
     }
     // languagePlugins: empty (fresh install)
     expect(seed.languagePlugins).toEqual([]);
-  });
-
-  it('seeds working memory off on reset even if the prior install has it on', () => {
-    const { seedManifest, seedSettings } = resolveResetGatedInputs(true, makeManifest(), null, '{}');
-    expect(resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS).features.memory).toBe(false);
   });
 
   it('composability fix: --no-memory on re-init preserves other prior state via applyCliToggles', () => {
@@ -588,8 +615,7 @@ describe('resolveInitSeed — re-init composability (WS1)', () => {
 
     const result = applyCliToggles(seed.features, { memory: false });
     expect(result).toEqual(seedWithMemoryDisabled);
-    // Other seed fields preserved — pin to hard-coded defaults (FEATURE_DEFAULTS)
-    // rather than re-deriving from seed to ensure the assertion is non-tautological.
+    // Pin the unchanged values from the prior manifest.
     expect(result.ambient).toBe(true);
     expect(result.curation).toBe(true);
     expect(result.knowledge).toBe(true);
@@ -686,11 +712,11 @@ describe('proxy seeding', () => {
   });
 
   it('applyCliToggles: --proxy overrides seed proxy=false', () => {
-    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, proxy: false };
+    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, ambient: true, proxy: false };
     const result = applyCliToggles(seed, { proxy: true });
     expect(result.proxy).toBe(true);
     // other fields untouched
-    expect(result.ambient).toBe(FEATURE_DEFAULTS.ambient);
+    expect(result.ambient).toBe(true);
     expect(result.memory).toBe(FEATURE_DEFAULTS.memory);
   });
 
@@ -857,11 +883,11 @@ describe('compliance seeding', () => {
   });
 
   it('applyCliToggles: --compliance gdpr,soc2 → {enabled:true, frameworks:[gdpr,soc2]}', () => {
-    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, compliance: { enabled: false, frameworks: [] } };
+    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, ambient: true, compliance: { enabled: false, frameworks: [] } };
     const result = applyCliToggles(seed, { compliance: { enabled: true, frameworks: ['gdpr', 'soc2'] } });
     expect(result.compliance).toEqual({ enabled: true, frameworks: ['gdpr', 'soc2'] });
     // Other fields untouched
-    expect(result.ambient).toBe(FEATURE_DEFAULTS.ambient);
+    expect(result.ambient).toBe(true);
     expect(result.proxy).toBe(FEATURE_DEFAULTS.proxy);
   });
 
@@ -949,11 +975,11 @@ describe('tracker seeding', () => {
   });
 
   it('applyCliToggles: --tracker jira overrides the seed', () => {
-    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, tracker: { provider: 'github' } };
+    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, ambient: true, tracker: { provider: 'github' } };
     const result = applyCliToggles(seed, { tracker: { provider: 'jira' } });
     expect(result.tracker).toEqual({ provider: 'jira' });
     // Other fields untouched
-    expect(result.ambient).toBe(FEATURE_DEFAULTS.ambient);
+    expect(result.ambient).toBe(true);
     expect(result.compliance).toEqual(FEATURE_DEFAULTS.compliance);
   });
 

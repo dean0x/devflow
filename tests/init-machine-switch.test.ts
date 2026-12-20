@@ -392,12 +392,15 @@ describe('drainDisabledFeatureQueues (D-INIT-DRAIN-AFTER-SWITCH)', () => {
 
   it('init calls it only after the manifest write, never before (a concurrent session could refill the queue)', () => {
     const src = readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'cli', 'commands', 'init.ts'), 'utf-8');
-    const persistAt = src.indexOf('await persistManifestThenConvergeTracker({');
-    const drainCalls = [...src.matchAll(/await drainDisabledFeatureQueues\(/g)].map(m => m.index ?? -1);
+    const persistAt = src.indexOf('await persistManifestFailClosed({');
+    const settleAt = src.indexOf('await settleManifestStep({');
+    const drainCalls = [...src.matchAll(/await settlement\.runDrain\(/g)];
     expect(persistAt).toBeGreaterThan(-1);
+    expect(settleAt).toBeGreaterThan(persistAt);
     expect(drainCalls).toHaveLength(1);
-    expect(drainCalls[0]).toBeGreaterThan(persistAt);
-    // No direct drain remains in the action body ahead of the manifest write.
+    expect(drainCalls[0].index).toBeGreaterThan(settleAt);
+    // Only the deferred drain may call the queue helper.
+    expect(src.match(/await drainDisabledFeatureQueues\(/g)).toHaveLength(1);
     expect(src.slice(0, persistAt)).not.toMatch(/await drain(Memory|Curation)Queue\(gitRoot\)/);
   });
 });

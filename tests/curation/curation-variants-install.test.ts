@@ -19,6 +19,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { refreshRetainedCommandsAndAgents } from '../../src/cli/commands/uninstall.js';
 import { installViaFileCopy, type Spinner } from '../../src/targets/claude-code/installer.js';
 import {
   applyVariantToggle,
@@ -49,6 +50,7 @@ import {
   DEVFLOW_PLUGINS,
   buildAssetMaps,
   buildScopedSkillsMap,
+  CURATION_GATED_AGENTS,
   CURATION_GATED_SKILLS,
   TDD_GATED_SKILLS,
   omitGatedSkills,
@@ -112,6 +114,7 @@ async function seedPackage(): Promise<void> {
   await write(path.join(curationOffDir('commands', pkg), 'implement.md'), 'implement OFF\n');
   await write(path.join(pkg, 'dist', 'commands', 'no-arm.md'), 'no-arm\n');
   await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'code ON\n');
+  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: sonnet\n---\n\nCurate of the package\n');
   await write(path.join(curationOffDir('agents', pkg), 'code.md'), 'code OFF\n');
   await write(path.join(skillsDir(pkg), SKILL, 'SKILL.md'), PKG_SKILL);
   await write(path.join(skillsDir(pkg), TDD_SKILL, 'SKILL.md'), PKG_TDD_SKILL);
@@ -231,6 +234,10 @@ describe('source order (assets.ts)', () => {
   });
 });
 
+it('gates only Curate on the curation switch', () => {
+  expect(CURATION_GATED_AGENTS).toEqual(['curate']);
+});
+
 describe('the skill condition (plugins.ts)', () => {
   it('the gated sets are pinned as independent literals', () => {
     expect([...CURATION_GATED_SKILLS]).toEqual(['apply-decisions']);
@@ -270,8 +277,7 @@ describe('installViaFileCopy honours the curation switch', () => {
   };
   const selection = (): PluginDefinition[] => [plugin('devflow-core-skills'), plugin('devflow-implement')];
 
-  async function install(curation: boolean, isPartialInstall = false) {
-    const plugins = selection();
+  async function install(curation: boolean, isPartialInstall = false, plugins = selection()) {
     return installViaFileCopy({
       switches: { ...ALL_SWITCHES_ON, curation },
       plugins,
@@ -300,11 +306,42 @@ describe('installViaFileCopy honours the curation switch', () => {
     expect(report.dormantShadows).toEqual([]);
   });
 
-  it('curation on installs the curation-on variant and the skill', async () => {
+  it.each([
+    { mode: 'full install', partial: false, extraPlugins: [], otherAgent: 'code' },
+    { mode: 'full install with ambient', partial: false, extraPlugins: ['devflow-ambient'], otherAgent: 'refactor' },
+    { mode: 'partial install with ambient', partial: true, extraPlugins: ['devflow-ambient'], otherAgent: 'refactor' },
+  ])('curation off skips Curate at copy time in a $mode', async ({ partial, extraPlugins, otherAgent }) => {
+    await install(false, partial, [...selection(), ...extraPlugins.map(plugin)]);
+
+    const copiedAgents = await fs.readdir(path.dirname(installedAgent('curate')));
+    expect(copiedAgents).toContain(`${otherAgent}.md`);
+    expect(copiedAgents).not.toContain('curate.md');
+  });
+
+  it('the selective uninstall re-copy skips Curate with saved curation off and ambient on', async () => {
+    const retained = [plugin('devflow-ambient')];
+    await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
+      version: '3.5.0',
+      plugins: ['devflow-core-skills', 'devflow-ambient'],
+      scope: 'user',
+      features: { ambient: true, memory: false, curation: false },
+      installedAt: 'x',
+      updatedAt: 'x',
+    }));
+
+    await refreshRetainedCommandsAndAgents({ claudeDir, devflowDir, retained, retiredAgents: ['code-fix'] });
+
+    const copiedAgents = await fs.readdir(path.dirname(installedAgent('curate')));
+    expect(copiedAgents).toContain('refactor.md');
+    expect(copiedAgents).not.toContain('curate.md');
+  });
+
+  it('curation on installs the curation-on variant, the Curate agent and the skill', async () => {
     await install(true);
 
     expect(await read(installedCommand('implement'))).toBe(await real('dist', 'commands', 'implement.md'));
     expect(await read(installedAgent('code'))).toBe(await real('dist', 'agents', 'code.md'));
+    expect(await exists(installedAgent('curate'))).toBe(true);
     expect(await exists(installedSkill())).toBe(true);
   });
 
@@ -981,6 +1018,11 @@ describe('describeCurationConverge and readRunningVersion', () => {
     const both = describeCurationConverge({ ...base, skill: 'removed', tddSkill: 'removed' }, false);
     expect(both).toContain('the apply-decisions skill removed');
     expect(both).toContain('the test-driven-development skill removed');
+  });
+
+  it.each(['installed', 'removed'] as const)('names the Curate agent when %s', state => {
+    expect(describeCurationConverge({ ...base, curateAgent: state }, state === 'installed')).toBe(
+      `the Curate agent ${state}`);
   });
 
   it('counts the rewritten prompts and names the skill change', () => {

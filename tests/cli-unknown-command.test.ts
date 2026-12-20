@@ -31,10 +31,12 @@ describe('CLI: bare invocation exits 0 with help', () => {
     expect(result.stdout + result.stderr).toContain('Usage: devflow');
   });
 
-  it('devflow --help exits 0', () => {
+  it('devflow --help names the selected plugins and how to install ambient mode', () => {
     const result = runCli('--help');
     expect(result.status).toBe(0);
-    expect(result.stdout + result.stderr).toContain('Usage: devflow');
+    expect(result.stdout).toContain('Usage: devflow');
+    expect(result.stdout).toMatch(/^  \$ devflow init +Install selected Devflow plugins$/m);
+    expect(result.stdout).toMatch(/^  \$ devflow init --ambient +Enable ambient mode \(plugin, hooks, charter\)$/m);
   });
 });
 

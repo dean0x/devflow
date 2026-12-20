@@ -79,13 +79,17 @@ export interface FeatureSeed {
   gateLevel: unknown;
 }
 
-/** Feature defaults for a new install or factory reset. */
+/**
+ * D-AMBIENT-CURATION-OPT-IN: New installs and `--reset` start with ambient mode and curation off.
+ * Re-init keeps each saved value. Runtime readers still treat absent keys as on for old installs.
+ * `MOVED_DEFAULT_SWITCHES` below defines the notes about the new defaults.
+ */
 export const FEATURE_DEFAULTS: FeatureSeed = {
-  ambient: true,
+  ambient: false,
   memory: false,
   hud: true,
   knowledge: true,
-  curation: true,
+  curation: false,
   rules: true,
   proxy: false,
   behavior: false,
@@ -95,6 +99,11 @@ export const FEATURE_DEFAULTS: FeatureSeed = {
   tracker: { provider: DEFAULT_TRACKER_PROVIDER },
   gateLevel: undefined,
 };
+
+export const MOVED_DEFAULT_SWITCHES = [
+  { key: 'ambient', label: 'Ambient mode', disable: 'devflow ambient --disable' },
+  { key: 'curation', label: 'Curation', disable: 'devflow curation --disable' },
+] as const;
 
 /** The complete initial state passed from the hoisted-reads block to init prompts. */
 export interface InitSeed {
@@ -254,7 +263,7 @@ export function resolveSeedPlugins(
     } else if (languageNames.has(plugin.name)) {
       languagePlugins.push(plugin.name);
     }
-    // excluded always-installed plugins: neither bucket — silently ignored
+    // Neither bucket includes the core or ambient plugin.
   }
 
   return { workflowPlugins, languagePlugins };
@@ -263,22 +272,12 @@ export function resolveSeedPlugins(
 /**
  * The plugins an init run installs, from the selection and the ambient switch.
  *
- * `selectedPlugins` is empty when nothing picked a selection (a fresh
- * non-interactive install), and then every non-optional plugin is installed.
- * `devflow-core-skills` is always added; `devflow-ambient` is added exactly
- * when ambient mode is on.
+ * An empty selection starts with all non-optional plugins except `devflow-ambient`.
+ * Every non-empty install includes `devflow-core-skills`.
  *
- * D-AMBIENT-FOLLOWS-SWITCH: `devflow-ambient` is installed iff ambient mode is
- * on, on EVERY path. It is not a selectable plugin (`EXCLUDED` keeps it out of
- * both multiselect buckets and out of the re-init seed, see
- * {@link resolveSeedPlugins}); since #150 the ambient switch is what includes
- * it, and #150's own test plan reads "`init --no-ambient` — confirm ambient
- * plugin NOT installed". The fresh default branch used to take every
- * non-optional plugin, ambient included, so a first `init --no-ambient`
- * recorded `devflow-ambient` in the manifest and the re-init — seeded without
- * it — dropped it: the first install was the wrong one, not the re-init
- * (#388 AC-3). The default branch therefore leaves ambient out and lets the
- * switch below add it, exactly as it does for an explicit selection.
+ * D-AMBIENT-FOLLOWS-SWITCH: The default selection, wizard and re-init seed
+ * exclude `devflow-ambient` so the switch controls it on each path. An explicit
+ * `--plugin=ambient` selects the plugin even when ambient mode is off.
  *
  * Pure function — no I/O; returns a new array, never mutates its inputs.
  */

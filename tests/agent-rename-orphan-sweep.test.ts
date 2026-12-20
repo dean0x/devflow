@@ -65,7 +65,8 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
     return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
   }
 
-  const OFF = ['--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'] as const;
+  const QUIET = ['--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'] as const;
+  const OFF = [...QUIET, '--no-curation'] as const;
 
   /** The files a previous release left, plus the user's own agent of the same name as one of them. */
   async function seedOldAgents(): Promise<void> {
@@ -96,7 +97,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
     expect(await leftOver()).toEqual([...OLD_SLUGS]);
   });
 
-  it('a full init removes all six and installs the agents that replace them', async () => {
+  it('a full init removes all six and installs the selected replacements', async () => {
     await seedOldAgents();
 
     const run = cli('init', '--recommended', ...OFF);
@@ -104,8 +105,9 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
     expect(run.status, run.out).toBe(0);
     expect(await leftOver(), 'old agent files after init').toEqual([]);
     const installed = await fs.readdir(agentsDir());
-    // refactor ships with the ambient plugin, which this run leaves off.
-    for (const slug of NEW_SLUGS.filter(s => s !== 'refactor')) expect(installed, slug).toContain(`${slug}.md`);
+    // Refactor ships with ambient mode. Curate ships only while curation is on.
+    for (const slug of NEW_SLUGS.filter(s => s !== 'refactor' && s !== 'curate')) expect(installed, slug).toContain(`${slug}.md`);
+    expect(installed).not.toContain('curate.md');
     await expectUserAgentUntouched();
   }, SPAWN_TIMEOUT_MS);
 
@@ -170,7 +172,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
    * place of the six new ones, and the older text in every command.
    */
   async function installOlderRelease(plugins: string): Promise<void> {
-    const run = cli('init', `--plugin=${plugins}`, ...OFF);
+    const run = cli('init', `--plugin=${plugins}`, ...QUIET, '--curation');
     expect(run.status, run.out).toBe(0);
     for (const slug of NEW_SLUGS) await fs.rm(path.join(agentsDir(), `${slug}.md`), { force: true });
     await seedOldAgents();
@@ -197,7 +199,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
   it('a partial init on an older release\'s install leaves every installed plugin with its agents and commands', async () => {
     await installOlderRelease('implement,bug-analysis,code-review');
 
-    const run = cli('init', '--plugin=code-review', ...OFF);
+    const run = cli('init', '--plugin=code-review', ...QUIET, '--curation');
 
     expect(run.status, run.out).toBe(0);
     const names = (await recordedPlugins()).map(plugin => plugin.name);

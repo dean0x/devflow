@@ -14,10 +14,10 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { promises as fs } from 'fs';
+import { promises as fs, readFileSync } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { writeFileAtomicExclusive, writeSettingsFileAtomic } from '../src/core/fs-atomic.js';
+import { atomicTempPath, writeFileAtomicExclusive, writeSettingsFileAtomic } from '../src/core/fs-atomic.js';
 
 const IS_WIN32 = process.platform === 'win32';
 
@@ -160,6 +160,35 @@ describe('writeSettingsFileAtomic (D-SETTINGS-ATOMIC)', () => {
     expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
     expect(await fs.readFile(real, 'utf-8')).toBe('{"a":1}');
     expect(await fs.readdir(dir)).toEqual(['dotfiles-settings.json', 'settings.json']);
+  });
+
+  it('commits to the linked target when the check passes', async () => {
+    const target = path.join(dir, 'dotfiles-settings.json');
+    const link = path.join(dir, 'settings.json');
+    await fs.writeFile(target, '{}');
+    await fs.symlink(target, link);
+
+    await expect(writeSettingsFileAtomic(link, '{"saved":true}', () => true)).resolves.toBe(true);
+
+    expect(await fs.readlink(link)).toBe(target);
+    expect(await fs.readFile(target, 'utf-8')).toBe('{"saved":true}');
+  });
+
+  it('checks after staging the new bytes and discards them when the check fails', async () => {
+    const target = path.join(dir, 'dotfiles-settings.json');
+    const link = path.join(dir, 'settings.json');
+    await fs.writeFile(target, '{}');
+    await fs.symlink(target, link);
+
+    await expect(writeSettingsFileAtomic(link, '{"saved":true}', () => {
+      expect(readFileSync(atomicTempPath(target), 'utf-8')).toBe('{"saved":true}');
+      expect(readFileSync(target, 'utf-8')).toBe('{}');
+      return false;
+    })).resolves.toBe(false);
+
+    expect(await fs.readlink(link)).toBe(target);
+    expect(await fs.readFile(target, 'utf-8')).toBe('{}');
+    expect((await fs.readdir(dir)).sort()).toEqual(['dotfiles-settings.json', 'settings.json']);
   });
 
   it('replaces a dangling symlink with the file, as for a missing one', async () => {

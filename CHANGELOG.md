@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **New install defaults** ([#886](https://github.com/dean0x/devflow/issues/886)). Scripted, non-TTY, and fresh `--plugin` installs start with ambient mode and curation off. With curation off, Devflow omits the Curate agent. After a successful save on re-init, Devflow gives one note for each of these features that is on.
+- **Factory reset.** Without feature overrides, `devflow init --reset` turns both features off and removes Devflow's ambient hooks. It drains the current repository's pending curation captures and keeps recorded decisions and pitfalls.
+- **Missing manifest.** If the machine manifest is missing, Devflow treats curation as on at run time until `devflow init` restores the manifest.
+
 ### Fixed
 
 - `/implement` and `/resolve` now write feature knowledge before they check test-plan evidence. A knowledge commit no longer makes the evidence from that check stale.

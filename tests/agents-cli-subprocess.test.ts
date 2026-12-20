@@ -18,7 +18,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
-import { DEVFLOW_PLUGINS, getAllAgentNames } from '../src/core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, getAllAgentNames } from '../src/core/plugins.js';
 import { requireBuiltCli, resolveAgentSource, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
@@ -142,7 +142,7 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
   });
 
   describe('devflow init at shipped defaults', () => {
-    it('installs every agent at its shipped model and effort, and an agents.memory + validate mapping changes no other agent', async () => {
+    it('installs eligible agents at shipped models and efforts, and a memory + validate mapping changes no other agent', async () => {
       const bare = await freshHome();
       const mapped = await freshHome();
       await writeMapping(mapped, {
@@ -159,11 +159,15 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       // declares (Refactor, which the orchestrator charter routes mechanical edits to) is not installed.
       const ambientOnly = getAllAgentNames().filter(name => !DEVFLOW_PLUGINS.some(p => p.name !== 'devflow-ambient' && p.agents.includes(name)));
       expect(ambientOnly, 'the agents only ambient mode installs').toEqual(['refactor']);
-      for (const name of ambientOnly) {
-        await expect(fs.access(path.join(installedAgentsDir(bare), `${name}.md`)), `${name} is not installed without ambient mode`).rejects.toThrow();
+      const gated = new Set([...ambientOnly, ...CURATION_GATED_AGENTS]);
+      for (const home of [bare, mapped]) {
+        const installed = await fs.readdir(installedAgentsDir(home));
+        for (const name of gated) {
+          expect(installed, `${name} is not installed with ambient mode and curation off`).not.toContain(`${name}.md`);
+        }
       }
 
-      for (const name of getAllAgentNames().filter(n => !ambientOnly.includes(n))) {
+      for (const name of getAllAgentNames().filter(n => !gated.has(n))) {
         const installed = await fs.readFile(path.join(installedAgentsDir(bare), `${name}.md`), 'utf-8');
         const source = resolveAgentSource(name).content;
         const model = readFrontmatterModel(installed);
