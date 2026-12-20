@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
-import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, unprefixSkillName, getAllSkillNames, getAllAgentNames, getAllCommandNames, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
+import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, unprefixSkillName, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
 import { skillsDir, agentSourceDirs, rulesDir, commandSourceDirs, scriptsDir, compiledSkillRefsDir, skillRefsSourceDir, type AgentSourceDirs, type CommandSourceDirs } from '../../core/assets.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { installTokenmeterState } from '../../core/tokenmeter-bin.js';
@@ -2419,8 +2419,8 @@ async function requireVariantFiles(opts: {
  * BOTH is a build/packaging failure and throws rather than silently skipping (matches the
  * command pattern); the message names the build step as well as the tree.
  *
- * D-TRACKER-AGENT-OWNER: every declared agent but ONE. The Setup agent is converged by
- * `convergeTrackerArtifacts` alone (plan A3), which runs after the install in init and
+ * D-TRACKER-AGENT-OWNER: only `convergeTrackerArtifacts` writes the Setup agent
+ * (plan A3). It runs after the install in init and
  * reports whether this run wrote it. Copying it here too would make every install do the
  * work twice, and a fresh install would never report `installed` because converge would
  * find this loop's byte-identical copy already in place. The name is skipped from the COPY
@@ -2474,6 +2474,7 @@ export async function installCommandsAndAgents(opts: CommandsAndAgentsOptions): 
   for (const plugin of plugins) {
     for (const agent of plugin.agents) {
       if (agent === SETUP_AGENT_NAME) continue;
+      if (!switches.curation && CURATION_GATED_AGENTS.some(name => name === agent)) continue;
       if (!allAgentNames.has(agent) && agentsMap.get(agent) === plugin.name) {
         allAgentNames.add(agent);
       }

@@ -33,6 +33,7 @@ import { countMemoryHooks, hasMemoryHooks } from '../src/cli/commands/memory.js'
 import { hasAmbientHook } from '../src/cli/commands/ambient.js';
 import { hasHudStatusLine } from '../src/cli/commands/hud.js';
 import { addProxyHooks, applyProxyEnv, hasProxyHooks } from '../src/cli/commands/proxy.js';
+import { saveAgentMapping } from '../src/core/agent-models.js';
 import { writeProxyState, buildProxyState, DEFAULT_PROXY_PORT } from '../src/core/proxy-state.js';
 import { DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 import type { Settings } from '../src/targets/claude-code/hooks.js';
@@ -183,9 +184,15 @@ describe('init --no-<feature> switches the feature off in every project', () => 
     expect(existsSync(curationQueue(repoA))).toBe(false);
     expect(existsSync(curationProcessing(repoA))).toBe(false);
 
+    const curate = path.join(claudeDir(), 'agents', 'devflow', 'curate.md');
+    const curateSpawn = 'Agent(subagent_type="Curate"';
+    expect(existsSync(curate)).toBe(false);
     // No Curation directive in the other repo or a non-git cwd…
-    expect(sessionContext(repoB)).not.toContain('CURATION MAINTENANCE');
-    expect(sessionContext(nonGit)).not.toContain('CURATION MAINTENANCE');
+    for (const dir of [repoB, nonGit]) {
+      const context = sessionContext(dir);
+      expect(context).not.toContain('CURATION MAINTENANCE');
+      expect(context).not.toContain(curateSpawn);
+    }
     // …and the capture hooks append nothing to their curation queues.
     for (const dir of [repoB, nonGit]) {
       const before = queueLines(dir);
@@ -198,18 +205,24 @@ describe('init --no-<feature> switches the feature off in every project', () => 
     expect(runCli(repoB, 'knowledge', '--status').out).toContain('Status: disabled');
 
     // Turning it back on from ANOTHER directory restores every repo.
+    const saved = await saveAgentMapping(devflowDir(), { version: 1, agents: { curate: { model: 'haiku' } } });
+    expect(saved.ok).toBe(true);
     runInit(nonGit, '--recommended', '--curation', '--knowledge');
     expect(await readManifestFeatures()).toMatchObject({ curation: true, learning: true, knowledge: true });
+    expect(await fs.readFile(curate, 'utf-8')).toMatch(/^model: haiku$/m);
     await seedCurationQueue(repoA);
-    expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
-    expect(sessionContext(repoB)).toContain('--- CURATION MAINTENANCE ---');
+    for (const dir of [repoA, repoB]) {
+      const context = sessionContext(dir);
+      expect(context).toContain('--- CURATION MAINTENANCE ---');
+      expect(context).toContain(`${curateSpawn}, run_in_background: true`);
+    }
     expect(runCli(repoB, 'knowledge', '--status').out).toContain('Status: enabled');
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('memory: a second repo and a non-git cwd stop appending to the memory queue', async () => {
     await writeRepoConfig(repoB, STALE_ON);
 
-    runInit(repoA, '--recommended', '--no-memory');
+    runInit(repoA, '--recommended', '--no-memory', '--curation');
     expect(await readManifestFeatures()).toMatchObject({ memory: false });
     expect(hasMemoryHooks(await readSettings())).toBe(false);
 
@@ -266,7 +279,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a stale repo config saying false switches nothing off, and init drops it', async () => {
-    runInit(repoA, '--recommended', '--memory');
+    runInit(repoA, '--recommended', '--memory', '--curation');
     await writeRepoConfig(repoB, { ...STALE_OFF, tracker: 'jira' });
 
     // Every feature is on for repo B: the stale per-repo false decides nothing.
@@ -291,7 +304,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
 
 describe('devflow memory|curation|knowledge --enable/--disable are machine-wide', () => {
   it('curation --disable from one repo silences every repo and drains that repo; --enable from a non-git cwd restores', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     await seedCurationQueue(repoA);
     await seedCurationQueue(repoB);
 
@@ -357,7 +370,7 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('curation --disable, memory --disable and init --no-curation --no-memory delete nothing through a linked queue folder, and say so (D-CLI-NO-SYMLINK)', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'df-switch-outside-'));
     try {
       // git reports the toplevel with every symlink resolved, so the CLI names the
@@ -399,7 +412,7 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('the commands never write a repo config', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     const body = JSON.stringify({ ...STALE_ON, tracker: 'linear' });
     await fs.mkdir(path.join(repoB, '.devflow'), { recursive: true });
     await fs.writeFile(path.join(repoB, '.devflow', 'config.json'), body, 'utf-8');
@@ -445,7 +458,7 @@ describe('older manifests agree with the runtime gates', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a manifest without the curation key, the legacy learning key and the knowledge key: a plain re-init keeps both enabled (D-FEATURES-ABSENT-ON)', async () => {
-    runInit(repoA, '--recommended');
+    runInit(repoA, '--recommended', '--curation');
     await editManifestFeatures(['curation', 'learning', 'knowledge']);
     // The gates already read the absent keys as on…
     expect(runCli(repoA, 'curation', '--status').out).toContain('Curation: enabled');
@@ -459,7 +472,7 @@ describe('older manifests agree with the runtime gates', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a manifest holding only the legacy decisions:false: curation is off in the hooks and the CLI status (D-LEARNING-LEGACY-DECISIONS)', async () => {
-    runInit(repoA, '--recommended', '--memory');
+    runInit(repoA, '--recommended', '--memory', '--curation');
     await editManifestFeatures(['curation', 'learning'], { decisions: false });
     await seedCurationQueue(repoB);
 
@@ -494,7 +507,7 @@ describe('older manifests agree with the runtime gates', () => {
 
 describe('init --hud-only over a full install (D-HUD-ONLY-PRESERVE)', () => {
   it('keeps every prior manifest value and only turns the HUD on', async () => {
-    runInit(repoA, '--recommended', '--no-hud');
+    runInit(repoA, '--recommended', '--no-hud', '--curation');
     const prior = JSON.parse(await readManifestRaw()) as Record<string, unknown> & { features: Record<string, unknown> };
     expect(prior.features.hud).toBe(false);
     expect(prior.features.learning).toBe(true);
@@ -593,7 +606,9 @@ describe('init on→off re-init transitions', () => {
     // Non-vacuity: curation is really on for the seeded queue before the re-init.
     expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
 
-    runInit(repoA, '--recommended', '--no-ambient', '--no-memory', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
+    const out = runInit(repoA, '--recommended', '--no-ambient', '--no-memory', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
+    expect(out).toMatch(/^[│ ]*Ambient mode: {4}disabled \(turn on: devflow init --ambient\)[ │]*$/m);
+    expect(out).toMatch(/^[│ ]*Curation: {8}disabled \(turn on: devflow curation --enable\)[ │]*$/m);
     const off = await readSettings();
     expect(hasMemoryHooks(off)).toBe(false);
     expect(hasAmbientHook(off)).toBe(false);

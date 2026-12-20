@@ -85,8 +85,8 @@ async function stampCarriers(): Promise<string[]> {
 /** The two machine switches a built variant is keyed on. */
 interface Switches { readonly curation: boolean; readonly compliance: boolean }
 
-/** A fresh machine: curation on, compliance off (the compliance switch is off unless set). */
-const DEFAULT_SWITCHES: Switches = { curation: true, compliance: false };
+/** The switches these tests use for curation-on comparisons unless they enable compliance. */
+const CURATION_ON_SWITCHES: Switches = { curation: true, compliance: false };
 
 /** The build tree that holds the variant for a pair of switches; the all-on build is `dist/commands`. */
 function variantTree({ curation, compliance }: Switches): string {
@@ -117,21 +117,21 @@ afterEach(async () => {
 });
 
 describe('init stamps the installed /code-review from the selection (AC-309)', () => {
-  it('(b) a default selection stamps (none), and the installed file is the build for the default switches, byte for byte', async () => {
-    init();
+  it('(b) a default selection stamps (none) and installs the curation-on, compliance-off build byte for byte', async () => {
+    init('--curation');
 
     expect(await stampOf('code-review')).toBe('(none)');
     expect(await fs.readFile(installedCommand('code-review'), 'utf-8'))
-      .toBe(await variantBytes('code-review', DEFAULT_SWITCHES));
+      .toBe(await variantBytes('code-review', CURATION_ON_SWITCHES));
   }, SCENARIO_TIMEOUT_MS);
 
   it('a machine with compliance on installs the all-on build, byte for byte', async () => {
-    init('--compliance', 'gdpr');
+    init('--curation', '--compliance', 'gdpr');
 
     expect(await stampOf('code-review')).toBe('(none)');
     const installed = await fs.readFile(installedCommand('code-review'), 'utf-8');
     expect(installed).toBe(await variantBytes('code-review', { curation: true, compliance: true }));
-    expect(installed, 'the on build differs from the default (compliance-off) build').not.toBe(await variantBytes('code-review', DEFAULT_SWITCHES));
+    expect(installed, 'the on build differs from the compliance-off build').not.toBe(await variantBytes('code-review', CURATION_ON_SWITCHES));
   }, SCENARIO_TIMEOUT_MS);
 
   it('(a, c) a full install with devflow-typescript selected stamps typescript, and a later selection change re-stamps', async () => {
@@ -149,7 +149,7 @@ describe('init stamps the installed /code-review from the selection (AC-309)', (
 
 describe('a partial install re-stamps without a full re-init (AC-310)', () => {
   it('init --plugin=devflow-typescript leaves the already-installed code-review stamping typescript', async () => {
-    init();
+    init('--curation');
     expect(await stampOf('code-review')).toBe('(none)');
     const before = await fs.stat(installedCommand('release'));
 
@@ -161,7 +161,7 @@ describe('a partial install re-stamps without a full re-init (AC-310)', () => {
     expect((await fs.stat(installedCommand('release'))).ino).toBe(before.ino);
     expect(await stampCarriers(), 'release carries no stamp').toEqual(['code-review.md']);
     expect(await fs.readFile(installedCommand('release'), 'utf-8'))
-      .toBe(await variantBytes('release', DEFAULT_SWITCHES));
+      .toBe(await variantBytes('release', CURATION_ON_SWITCHES));
   }, SCENARIO_TIMEOUT_MS);
 });
 
@@ -195,7 +195,7 @@ describe('selective uninstall re-stamps the remaining selection (AC-311)', () =>
 
 describe('a curation toggle keeps the stamp (the composition with the variant converge)', () => {
   it('--disable then --enable switches the variant of code-review and keeps the list, byte for byte', async () => {
-    init();
+    init('--curation');
     init('--plugin=devflow-typescript');
     init('--plugin=devflow-go');
     const onBytes = await fs.readFile(installedCommand('code-review'), 'utf-8');

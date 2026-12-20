@@ -10,16 +10,16 @@ The interactive wizard offers two modes:
 - **Recommended** (default) — Sensible defaults, quick setup
 - **Advanced** — Full interactive flow with all options, including one attribution question (Recommended never asks); the non-interactive path is `devflow flags --enable/--disable suppress-attribution` — there is no `--attribution` init flag
 
-Use `--recommended` or `--advanced` flags for non-interactive setup.
+For non-interactive setup, use `--recommended` or pass explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
 
 ### Init Options
 
 | Option | Description |
 |--------|-------------|
 | `--plugin <names>` | Comma-separated plugin names (e.g., `implement,code-review`) |
-| `--ambient` / `--no-ambient` | Enable/disable ambient mode — orchestrator charter + per-prompt reminder (default: on) |
+| `--ambient` / `--no-ambient` | Turn ambient mode on or off (default for new installs: off). With it on, init installs the ambient plugin and registers its hooks. |
 | `--memory` / `--no-memory` | Turn working memory on or off (default for new installs: off) |
-| `--curation` / `--no-curation` | Enable/disable curation (default: on); with curation off, init installs the curation-off prompts and not `devflow:apply-decisions` |
+| `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). With it off, init installs the curation-off prompts and omits Curate and `devflow:apply-decisions`. |
 | `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
@@ -29,9 +29,9 @@ Use `--recommended` or `--advanced` flags for non-interactive setup.
 | `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
 | `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Suppresses the gate level wizard question on both init paths. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
 | `--hud-only` | Install only the HUD (no plugins, hooks, or extras) |
-| `--recommended` | Apply recommended defaults after plugin selection (skip advanced prompts) |
-| `--advanced` | Show all configuration prompts |
-| `--reset` | Restore factory defaults, including working memory off. You can set `--memory` to turn it on. Do not combine `--reset` with `--plugin`. |
+| `--recommended` | Apply the saved settings or the defaults for a new install. Skip the Advanced prompts. |
+| `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
+| `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin`. |
 | `--security <user\|managed\|none>` | Security deny list location (default: user) |
 | `--verbose` | Show detailed output |
 
@@ -102,19 +102,24 @@ npx devflow-kit init --plugin=implement,code-review  # Install multiple
 
 ## Ambient Mode
 
+Ambient mode is off on new installs. Run `devflow init --ambient` to install the ambient plugin and turn the mode on.
+
 ```bash
-npx devflow-kit ambient --enable     # Enable ambient mode (orchestrator charter + per-prompt reminder)
-npx devflow-kit ambient --disable    # Disable ambient mode
-npx devflow-kit ambient --status     # Show current status (partial state detected and reported)
+npx devflow-kit init --ambient       # Install the ambient plugin and turn on ambient mode
+npx devflow-kit ambient --enable     # Register ambient hooks for an existing install
+npx devflow-kit ambient --disable    # Remove Devflow's ambient hooks
+npx devflow-kit ambient --status     # Show current status, also for a partial install
 ```
 
-`--enable` registers the hooks under `~/.devflow`, where `init` installs them, and re-points any ambient hook devflow registered under another directory. A hook is devflow's only when its command ends in `/scripts/hooks/run-hook <name>`: your own hooks, and any hooks sharing a matcher group with devflow's, are never removed, even when their commands mention `preamble`. If the manifest lacks `devflow-ambient`, `--enable` warns to run `devflow init`, which installs the ambient agents and the rendered charter.
+`devflow ambient --enable` registers the hooks under `~/.devflow` and replaces Devflow ambient hooks that point to another directory. It does not install the plugin. If the manifest lacks `devflow-ambient`, the toggle warns you to run init. Run `devflow init --ambient` to install the agents and the charter. A hook belongs to Devflow only if its command ends in `/scripts/hooks/run-hook <name>`. The toggle keeps your hooks, even if they share a matcher group or their commands mention `preamble`.
 
 ## Curation
 
+Curation is off on new installs. `devflow curation --enable` or `devflow init --curation` installs the Curate agent for the selected plugins that use it. Devflow then applies any saved Curate model choice again. `devflow curation --disable` removes Devflow's Curate agent but keeps any Curate agent you own elsewhere.
+
 ```bash
-npx devflow-kit curation --enable         # Enable curation (decision + pitfall detection; installs the curation-on prompts and the apply-decisions skill)
-npx devflow-kit curation --disable        # Disable curation (drains the curation queue and the pending rows in the backups; installs the curation-off prompts and removes the skill)
+npx devflow-kit curation --enable         # Install the curation-on prompts, Curate, and the apply-decisions skill
+npx devflow-kit curation --disable        # Install the curation-off prompts, remove Curate and the skill, and drain the current project's queue
 npx devflow-kit curation --status         # Show status and entry counts
 npx devflow-kit curation --list           # List entries, inactive entries with their notes, and observations
 npx devflow-kit curation --show <id>      # Print one entry (ADR-NNN or PF-NNN) or observation as JSON
@@ -193,7 +198,7 @@ npx devflow-kit tdd --disable           # Install the Code agent without them, a
 npx devflow-kit tdd --status            # Show the switch and whether the installed files match it
 ```
 
-The switch changes only the installed files: no command or agent spawn reads it at run time. Both states keep the other test rules: one test for each acceptance-criterion behaviour, an edge-case test only for a named case, tests for trust boundaries, data loss, security and fail-closed paths, and the regression test for a bug fix. `--enable` and `--disable` write the machine switch `features.tdd` (absent means on) and converge the installed files at once, with the same converge as `devflow curation` and `devflow compliance`. A plain re-init keeps the switch, and `devflow init --reset` turns it back on, as it does for the other switches. It is a machine setting only; a repository can not set it. With no install manifest, the command records nothing, says that Devflow is not installed, and exits 1. If the converge is skipped (an unreadable manifest, a version skew or an unknown running version) or does not finish, the command keeps the switch, says so, and exits 1; run `devflow init` to apply it.
+The switch changes only the installed files: no command or agent spawn reads it at run time. Both states keep the other test rules: one test for each acceptance-criterion behaviour, an edge-case test only for a named case, tests for trust boundaries, data loss, security and fail-closed paths, and the regression test for a bug fix. `--enable` and `--disable` write the machine switch `features.tdd` (absent means on) and converge the installed files at once, with the same converge as `devflow curation` and `devflow compliance`. A plain re-init keeps the switch, and `devflow init --reset` turns it back on. It is a machine setting only; a repository can not set it. With no install manifest, the command records nothing, says that Devflow is not installed, and exits 1. If the converge is skipped (an unreadable manifest, a version skew or an unknown running version) or does not finish, the command keeps the switch, says so, and exits 1; run `devflow init` to apply it.
 
 ## Design
 

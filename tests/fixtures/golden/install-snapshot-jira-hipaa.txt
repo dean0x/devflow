@@ -18,7 +18,6 @@ d .claude/agents/
 d .claude/agents/devflow/
 - .claude/agents/devflow/architect.md
 - .claude/agents/devflow/code.md
-- .claude/agents/devflow/curate.md
 - .claude/agents/devflow/debug.md
 - .claude/agents/devflow/design.md
 - .claude/agents/devflow/evaluate.md
@@ -29,7 +28,6 @@ d .claude/agents/devflow/
 - .claude/agents/devflow/knowledge.md
 - .claude/agents/devflow/plan.md
 - .claude/agents/devflow/polish.md
-- .claude/agents/devflow/refactor.md
 - .claude/agents/devflow/research.md
 - .claude/agents/devflow/review.md
 - .claude/agents/devflow/setup.md
@@ -85,8 +83,6 @@ d .claude/skills/devflow:agent-references/references/triage/
 - .claude/skills/devflow:agent-references/references/triage/severity-tiers.md
 d .claude/skills/devflow:agent-references/references/validate/
 - .claude/skills/devflow:agent-references/references/validate/passed-alone.md
-d .claude/skills/devflow:apply-decisions/
-- .claude/skills/devflow:apply-decisions/SKILL.md
 d .claude/skills/devflow:apply-feature-knowledge/
 - .claude/skills/devflow:apply-feature-knowledge/SKILL.md
 d .claude/skills/devflow:architecture/
@@ -458,26 +454,6 @@ d sub/
     "command": "<HOME>/.devflow/scripts/hud.sh"
   },
   "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook preamble",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-prompt",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [
@@ -489,21 +465,12 @@ d sub/
         ]
       }
     ],
-    "SessionStart": [
+    "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-orchestrator",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-context",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-prompt",
             "timeout": 10
           }
         ]
@@ -519,6 +486,17 @@ d sub/
           }
         ],
         "matcher": "AskUserQuestion"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-context",
+            "timeout": 10
+          }
+        ]
       }
     ]
   },
@@ -551,8 +529,7 @@ d sub/
     "devflow-research",
     "devflow-release",
     "devflow-self-review",
-    "devflow-bug-analysis",
-    "devflow-ambient"
+    "devflow-bug-analysis"
   ],
   "scope": "user",
   "knownPlugins": [
@@ -578,12 +555,12 @@ d sub/
     "devflow-rust"
   ],
   "features": {
-    "ambient": true,
+    "ambient": false,
     "memory": false,
     "hud": true,
     "knowledge": true,
-    "curation": true,
-    "learning": true,
+    "curation": false,
+    "learning": false,
     "rules": true,
     "flags": {
       "tui": true,
@@ -638,7 +615,7 @@ d sub/
   "installedAt": "<TIMESTAMP>",
   "updatedAt": "<TIMESTAMP>",
   "installedVariants": {
-    "curation": true,
+    "curation": false,
     "compliance": true,
     "tdd": true,
     "design": false

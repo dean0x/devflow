@@ -616,13 +616,9 @@ describe('LEGACY_SKILL_NAMES consistency', () => {
 });
 
 describe('partitionSelectablePlugins', () => {
-  // Independent oracle. Every other test in this describe derives its expectation
-  // from the imported EXCLUDED, so they move with production and cannot detect a
-  // change to the excluded set itself (dropping devflow-ambient leaves them green
-  // while exposing an always-installed plugin as an uncheckable-by-accident entry
-  // in the init language multiselect). This literal is the only assertion that
-  // pins WHICH plugins are excluded, so a deliberate change must land here.
-  it('EXCLUDED pins exactly the always-installed plugins (independent oracle)', () => {
+  // Use literal names. A test that derives its list from EXCLUDED cannot detect
+  // a change that puts the ambient plugin in the language list.
+  it('keeps exactly core-skills and ambient out of the wizard plugin lists', () => {
     expect([...EXCLUDED].sort()).toEqual(['devflow-ambient', 'devflow-core-skills']);
   });
 

@@ -84,6 +84,16 @@ describe('init passes the settled prompt switches to the installer', () => {
     expect(manifestAfter, 'refused init does not create or change the manifest').toEqual(manifestBefore);
   }, SUBPROCESS_TIMEOUT_MS);
 
+  it('refuses a fresh install with default prompt switches and no variant manifest', () => {
+    const run = runStagedInit();
+
+    expect(run.status, run.out).toBe(1);
+    expect(run.out, 'the refusal names the missing manifest').toContain('dist/variant-axes.json');
+    expect(existsSync(path.join(home, '.claude', 'commands')), 'no commands folder was written').toBe(false);
+    expect(existsSync(path.join(home, '.claude', 'agents')), 'no agents folder was written').toBe(false);
+    expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'no install manifest was written').toBe(false);
+  }, SUBPROCESS_TIMEOUT_MS);
+
   it('installs without a variant manifest when all four axes are on', async () => {
     await seedDesignOn();
     const run = runStagedInit('--curation', '--compliance', 'gdpr');

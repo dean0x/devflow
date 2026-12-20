@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.30.0] - 2026-12-20
+
+### Changed
+
+- **A new install turns on only the core** ([#886](https://github.com/dean0x/devflow/issues/886)). A new `devflow init` installs the core plugins with feature knowledge on. Ambient mode and curation are now optional and start off. This applies to the Recommended setup, `--recommended`, scripted and non-TTY runs, and a fresh `--plugin` install. With curation off, Devflow does not install the Curate agent. To turn the two features on, run `devflow init --ambient` and `devflow curation --enable`.
+- **An upgrade keeps your settings.** An existing install keeps every saved switch after an upgrade and after `devflow init` runs again. If ambient mode or curation is on, init prints one note for each, with the command that turns it off. Init asks no new question.
+- **Factory reset.** Without feature overrides, `devflow init --reset` turns ambient mode and curation off and removes Devflow's ambient hooks. It removes the pending curation captures of the current repository. Recorded decisions and pitfalls stay.
+- **Missing manifest.** If the machine manifest is missing, Devflow treats curation as on until `devflow init` restores the manifest.
+
 ### Fixed
 
-- `/implement` and `/resolve` now write feature knowledge before they check test-plan evidence. A knowledge commit no longer makes the evidence from that check stale.
+- **Test-plan evidence after a knowledge update** ([#891](https://github.com/dean0x/devflow/issues/891)). `/implement` and `/resolve` no longer leave test-plan evidence out of date after they update feature knowledge.
 
 ---
 
@@ -2799,7 +2810,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.29.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.30.0...HEAD
+[3.30.0]: https://github.com/dean0x/devflow/compare/v3.29.1...v3.30.0
 [3.29.1]: https://github.com/dean0x/devflow/compare/v3.29.0...v3.29.1
 [3.29.0]: https://github.com/dean0x/devflow/compare/v3.28.0...v3.29.0
 [3.28.0]: https://github.com/dean0x/devflow/compare/v3.27.3...v3.28.0

@@ -24,6 +24,9 @@ import { requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
 
 const RUNNING = '3.3.0';
 const TDD_SKILL = 'test-driven-development';
+const CODE_FRONTMATTER = '---\nname: Code\nmodel: sonnet\neffort: high\n---\n\n';
+const CODE_ON = `${CODE_FRONTMATTER}code ON\n`;
+const CODE_TDD_OFF = `${CODE_FRONTMATTER}code TDD-OFF\n`;
 
 let tmp: string;
 let claudeDir: string;
@@ -44,12 +47,13 @@ const installedSkill = (): string => path.join(claudeDir, 'skills', `devflow:${T
 const textOf = (result: ApplyTddChangeResult): string => [...result.messages.map(m => m.text), ...warnings].join('\n');
 
 /**
- * A package with one tdd-armed host (the Code agent), one curation-armed command, and the two
- * gated skill folders. The converge reads the curation tree of the commands whatever the toggle.
+ * A package with the TDD variants of Code, a curation-armed command, the Curate agent,
+ * and the two gated skills. The converge checks all axes when TDD changes.
  */
 async function seedPackage(): Promise<void> {
-  await write(path.join(pkg, 'dist', 'agents', 'code.md'), 'code ON\n');
-  await write(path.join(pkg, 'dist', 'tdd-off', 'agents', 'code.md'), 'code TDD-OFF\n');
+  await write(path.join(pkg, 'dist', 'agents', 'code.md'), CODE_ON);
+  await write(path.join(pkg, 'dist', 'tdd-off', 'agents', 'code.md'), CODE_TDD_OFF);
+  await write(path.join(pkg, 'dist', 'agents', 'curate.md'), '---\nname: Curate\nmodel: opus\n---\n\nCurate of the package\n');
   await write(path.join(pkg, 'dist', 'commands', 'implement.md'), 'implement ON\n');
   await write(path.join(pkg, 'dist', 'curation-off', 'commands', 'implement.md'), 'implement CURATION-OFF\n');
   await write(path.join(skillsDir(pkg), TDD_SKILL, 'SKILL.md'), 'test-driven-development of the temp package\n');
@@ -84,7 +88,7 @@ async function writeManifest(
 }
 
 async function installOn(): Promise<void> {
-  await write(installedCode(), 'code ON\n');
+  await write(installedCode(), CODE_ON);
   await write(path.join(claudeDir, 'commands', 'devflow', 'implement.md'), 'implement ON\n');
   await fs.cp(path.join(skillsDir(pkg), TDD_SKILL), installedSkill(), { recursive: true });
 }
@@ -160,7 +164,7 @@ describe('applyTddChange', () => {
 
     expect(result.exitCode, textOf(result)).toBe(0);
     expect(await recordedSwitch()).toBe(false);
-    expect(await fs.readFile(installedCode(), 'utf-8')).toBe('code TDD-OFF\n');
+    expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_TDD_OFF);
     expect(await exists(installedSkill())).toBe(false);
     expect(readInstalledVariants(await recordOf()), warnings.join('\n')).toEqual({ curation: true, compliance: true, tdd: false, design: false });
     expect(result.messages.some(m => m.level === 'error')).toBe(false);
@@ -170,13 +174,13 @@ describe('applyTddChange', () => {
 
   it('enable restores the on Code file and the skill, and records the variants', async () => {
     await writeManifest({ tdd: false, design: false }, { installedVariants: { curation: true, compliance: true, tdd: false, design: false } });
-    await write(installedCode(), 'code TDD-OFF\n');
+    await write(installedCode(), CODE_TDD_OFF);
 
     const result = await change(true);
 
     expect(result.exitCode, textOf(result)).toBe(0);
     expect(await recordedSwitch()).toBe(true);
-    expect(await fs.readFile(installedCode(), 'utf-8')).toBe('code ON\n');
+    expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_ON);
     expect(await fs.readFile(path.join(installedSkill(), 'SKILL.md'), 'utf-8')).toBe('test-driven-development of the temp package\n');
     expect(readInstalledVariants(await recordOf())).toEqual({ curation: true, compliance: true, tdd: true, design: false });
     expect(textOf(result)).toContain('TDD enabled');
@@ -191,7 +195,7 @@ describe('applyTddChange', () => {
 
     expect(again.exitCode).toBe(0);
     expect(again.messages.some(m => m.text.startsWith('Installed prompts:'))).toBe(false);
-    expect(await fs.readFile(installedCode(), 'utf-8')).toBe('code TDD-OFF\n');
+    expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_TDD_OFF);
   });
 
   it('a version skew converges nothing, exits 1, prints the skew message and keeps the switch recorded', async () => {
@@ -207,7 +211,7 @@ describe('applyTddChange', () => {
     expect(errors[0].text).toContain('tdd-off');
     expect(textOf(result)).toContain('recorded as off');
     expect(await recordedSwitch(), 'the switch write is not rolled back').toBe(false);
-    expect(await fs.readFile(installedCode(), 'utf-8'), 'no installed file changed').toBe('code ON\n');
+    expect(await fs.readFile(installedCode(), 'utf-8'), 'no installed file changed').toBe(CODE_ON);
     expect(await exists(installedSkill())).toBe(true);
   });
 
@@ -219,7 +223,7 @@ describe('applyTddChange', () => {
 
     expect(result.exitCode).toBe(1);
     expect(textOf(result)).toContain('unknown version');
-    expect(await fs.readFile(installedCode(), 'utf-8')).toBe('code ON\n');
+    expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_ON);
   });
 
   it('a manifest the reader cannot validate skips the converge, exits 1 and keeps the switch on disk', async () => {
@@ -232,7 +236,7 @@ describe('applyTddChange', () => {
     expect(textOf(result)).toContain('No readable install manifest');
     const raw = JSON.parse(await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
     expect(raw.features.tdd).toBe(false);
-    expect(await fs.readFile(installedCode(), 'utf-8')).toBe('code ON\n');
+    expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_ON);
   });
 
   it('no manifest at all exits 1, says devflow is not installed and creates no manifest', async () => {
@@ -265,7 +269,7 @@ describe('applyTddChange', () => {
     expect(result.exitCode, textOf(result)).toBe(0);
     expect(readInstalledVariants(await recordOf())).toEqual({ curation: false, compliance: true, tdd: false, design: false });
     expect(await fs.readFile(path.join(claudeDir, 'commands', 'devflow', 'implement.md'), 'utf-8')).toBe('implement CURATION-OFF\n');
-    expect(await fs.readFile(installedCode(), 'utf-8')).toBe('code TDD-OFF\n');
+    expect(await fs.readFile(installedCode(), 'utf-8')).toBe(CODE_TDD_OFF);
   });
 });
 

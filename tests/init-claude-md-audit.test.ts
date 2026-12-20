@@ -97,7 +97,9 @@ describe('init.ts wiring (static)', () => {
     expect(use).toBeGreaterThan(source.indexOf("p.note(summaryLines + `\\n\\nCustomize later"));
     expect(use).toBeGreaterThan(source.indexOf('Advanced path: full interactive flow'));
     expect(source.indexOf('auditAndRecordClaudeMd({')).toBeGreaterThan(source.indexOf("s.stop('Installation complete')"));
-    expect(source.indexOf('auditAndRecordClaudeMd({')).toBeGreaterThan(source.indexOf('persistManifestThenConvergeTracker({'));
+    const persistAt = source.indexOf('await persistManifestFailClosed({');
+    expect(persistAt).toBeGreaterThan(-1);
+    expect(source.indexOf('auditAndRecordClaudeMd({')).toBeGreaterThan(persistAt);
   });
 
   it('it audits the git toplevel the run targets (null at HOME), not the working directory', () => {

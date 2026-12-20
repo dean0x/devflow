@@ -108,6 +108,50 @@ export function removeCaptureHooks(input: string | Settings): string {
   return JSON.stringify(settings, null, 2) + '\n';
 }
 
+export type CaptureCleanupResult = 'removed' | 'none' | 'lock-lost' | 'read-failed' | 'write-failed';
+
+export interface CaptureCleanupIO {
+  readonly readFile: (path: string, encoding: 'utf-8') => Promise<string>;
+  readonly writeSettings: (path: string, text: string, canCommit: () => boolean) => Promise<boolean>;
+}
+
+function lockIsHeld(canCommit: () => boolean): boolean {
+  try {
+    return canCommit();
+  } catch {
+    return false;
+  }
+}
+
+/** Remove only capture hooks while the caller holds the settings lock. */
+export async function removeCaptureHooksFromSettings(
+  settingsPath: string, canCommit: () => boolean, io: CaptureCleanupIO,
+): Promise<CaptureCleanupResult> {
+  if (!lockIsHeld(canCommit)) return 'lock-lost';
+
+  let original: string;
+  try {
+    original = await io.readFile(settingsPath, 'utf-8');
+  } catch {
+    return 'read-failed';
+  }
+  if (!lockIsHeld(canCommit)) return 'lock-lost';
+
+  let updated: string;
+  try {
+    updated = removeCaptureHooks(original);
+  } catch {
+    return 'read-failed';
+  }
+  if (updated === original) return 'none';
+
+  try {
+    return (await io.writeSettings(settingsPath, updated, canCommit)) ? 'removed' : 'lock-lost';
+  } catch {
+    return 'write-failed';
+  }
+}
+
 /**
  * Check if ALL 3 capture hooks are registered in settings JSON or parsed Settings object.
  */
@@ -128,4 +172,15 @@ export function countCaptureHooks(input: string | Settings): number {
   }
 
   return count;
+}
+
+export type CaptureHookState = 'present' | 'none' | 'unreadable';
+
+/** Report whether settings contain any capture hook. */
+export function captureHookState(settingsText: string): CaptureHookState {
+  try {
+    return countCaptureHooks(settingsText) > 0 ? 'present' : 'none';
+  } catch {
+    return 'unreadable';
+  }
 }

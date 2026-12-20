@@ -106,9 +106,18 @@ export async function writeFileAtomicExclusive(
  * stays one: the temp file and the rename target the link's resolved file, so
  * the link keeps pointing where the user pointed it. A dangling link has no file
  * to resolve and is replaced like a missing file.
+ *
+ * With `canCommit`, check it just before the rename and return whether the write committed.
  */
-export async function writeSettingsFileAtomic(filePath: string, data: string): Promise<void> {
-  await writeFileAtomicExclusive(await resolveLinkedFile(filePath), data);
+export function writeSettingsFileAtomic(filePath: string, data: string, canCommit?: undefined): Promise<void>;
+export function writeSettingsFileAtomic(filePath: string, data: string, canCommit: () => boolean): Promise<boolean>;
+export async function writeSettingsFileAtomic(
+  filePath: string, data: string, canCommit?: () => boolean,
+): Promise<boolean | void> {
+  const target = await resolveLinkedFile(filePath);
+  return canCommit === undefined
+    ? writeFileAtomicExclusive(target, data)
+    : writeFileAtomicExclusive(target, data, undefined, canCommit);
 }
 
 /** `filePath`, or the file it resolves to when it is a symbolic link that resolves. */

@@ -201,7 +201,7 @@ describe('the toggles over a file of the user', () => {
   const skillFile = (skill: string): string => path.join(tmpHome, '.claude', 'skills', skill, 'mine.md');
 
   it('devflow curation --disable and --enable move the file of the user out of the skill folder', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
-    runCli(INIT_ARGS);
+    runCli([...INIT_ARGS, '--curation']);
     const mine = skillFile('devflow:apply-decisions');
     await fs.writeFile(mine, 'my note on decisions\n', 'utf-8');
 

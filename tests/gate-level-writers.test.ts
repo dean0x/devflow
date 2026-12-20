@@ -129,7 +129,8 @@ afterEach(async () => {
 
 describe.each(STORED)('a stored gate level of $label', ({ value, level }) => {
   it('survives every manifest writer, byte for byte, and init --reset removes it', async () => {
-    const setup = runCli('init', '--recommended');
+    // Start with ambient on so its disable command must rewrite the manifest.
+    const setup = runCli('init', '--recommended', '--ambient');
     expect(setup.status, `setup init failed:\n${setup.out}`).toBe(0);
     await storeGateLevel(value);
 
@@ -178,7 +179,7 @@ describe('a hand-written personal gate level', () => {
 
 describe('a manifest with no stored gate level', () => {
   it('stays without the key after every writer', async () => {
-    const setup = runCli('init', '--recommended');
+    const setup = runCli('init', '--recommended', '--ambient');
     expect(setup.status, `setup init failed:\n${setup.out}`).toBe(0);
     expect(Object.hasOwn((await readRaw()).features, 'gateLevel')).toBe(false);
 

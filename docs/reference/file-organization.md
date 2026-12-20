@@ -123,7 +123,7 @@ devflow/
 │               ├── curation-lock         # Shared helper: mkdir-based locking
 │               ├── curation-move         # Sourced helper: df_curation_move — the one-time move of the old ledger folder, run by session-start-context and ensure-devflow-init before any folder is created
 │               ├── session-start-memory  # SessionStart hook: injects memory + git state; recovers orphaned .pending-turns.processing itself
-│               ├── session-start-context # SessionStart hook: injects the decisions TL;DR counts and index path + the Curate agent spawn directive when the queue is pending
+│               ├── session-start-context # SessionStart hook: when curation is on, adds decision counts and the index path; requests Curate when work is due
 │               ├── session-start-orchestrator # SessionStart hook (ambient, presence-gated): injects orchestrator charter (git repos only)
 │               ├── pre-compact-memory    # PreCompact hook: saves Git state; creates a stamped note with two sections if there is a HEAD commit and no note
 │               ├── preamble              # UserPromptSubmit hook (ambient, presence-gated): slash skip + orchestrator reminder (git repos only)
@@ -283,7 +283,11 @@ All agent sources live in `src/assets/agents/`. Eight (`synthesize`, `polish`, `
 
 The installer resolves each declared agent over `agentSourceDirs()` in `src/core/assets.ts` — `dist/agents/`, then `src/assets/agents/` — and copies the first hit, so a compiled artifact supersedes a hand-authored file of the same name. When neither directory has the agent, the install throws naming both candidate paths and `npm run build:mds` rather than silently skipping it. `npm run build:cli` alone (TypeScript) does not produce installable agents; `npm run build` runs both steps.
 
-The curation, compliance, tdd and design switches select the installed variants. See [Variant build](#variant-build) for the source order. `devflow init` and the four switch commands use `convergeVariantAxes`. The switch commands update only prompts that are already installed. A curation update also adds or removes `devflow:apply-decisions` and reapplies the `devflow agents` mapping. A repository can narrow curation at run time but cannot change the installed variant. The manifest records `installedVariants` (`{ curation, compliance, tdd, design }`) only after a clean update. See [Architecture](architecture.md) for the update and status rules.
+The curation, compliance, tdd and design switches select the installed variants. See [Variant build](#variant-build) for the source order. `devflow init` and the four switch commands use `convergeVariantAxes`. The switch commands update the installed prompt variants without adding prompts for unrelated plugins. A repository can narrow curation at run time but cannot change the installed files.
+
+With the machine's curation switch off, init omits Curate and `devflow:apply-decisions`. This applies with ambient mode on or off. With curation on, Devflow installs Curate if a selected plugin owns it. `devflow curation --enable` and `devflow init --curation` restore it and apply any saved Curate model choice again. The Curate removal step affects only `agents/devflow/curate.md` in the Claude Code config directory. It removes a link at that path without following it. It refuses a linked `agents/devflow` folder and leaves user agents elsewhere alone.
+
+The manifest records `installedVariants` (`{ curation, compliance, tdd, design }`) only after a clean update. If the Curate step fails, that run skips its path in every model update pass. The failure does not stop model updates for other agents. See [Architecture](architecture.md) for the update and status rules.
 
 ## Settings
 
@@ -299,9 +303,9 @@ Included settings:
 
 ## Capture + Curation Hooks
 
-The capture hooks stay registered. Each queue write uses its own switch in `~/.devflow/manifest.json`: `features.memory` or `features.curation`. Devflow keeps `features.learning` equal to `features.curation`. If they disagree, curation is off. At run time, the capture hooks treat a missing manifest or switch as on. The checkout's `.devflow/project.json` or `.devflow/config.json` can turn a feature off with `features.<name>: false`. These files cannot turn a feature on (D-FEATURES-NARROW-ONLY).
+After a successful init, the capture hooks stay registered. Each queue write uses its own switch in `~/.devflow/manifest.json`: `features.memory` or `features.curation`. Devflow keeps `features.learning` equal to `features.curation`. If they disagree, curation is off. At run time, the capture hooks treat a missing manifest or switch as on. The checkout's `.devflow/project.json` or `.devflow/config.json` can turn a feature off with `features.<name>: false`. These files cannot turn a feature on (D-FEATURES-NARROW-ONLY).
 
-Working memory is off by default on new installs. `devflow init --reset` restores the off default. Use `devflow memory --enable/--disable/--status` or `devflow init --memory/--no-memory` for memory. Use `devflow curation --enable/--disable/--status` or `devflow init --curation/--no-curation` for curation.
+Working memory and curation are off on new installs and after `devflow init --reset` without feature overrides. When both are off, the capture hooks run but add no queue rows. With working memory on and curation off, the hooks can still add memory rows. Use `devflow memory --enable/--disable/--status` or `devflow init --memory/--no-memory` for memory. Use `devflow curation --enable/--disable/--status` or `devflow init --curation/--no-curation` for curation.
 
 | Hook / Worker | Event | Purpose |
 |---------------|-------|---------|
@@ -311,14 +315,14 @@ Working memory is off by default on new installs. `devflow init --reset` restore
 | `memory-worker` | Stop (runs in parallel with `capture-turn`; the worker leaves a queue holding only user rows for its next run) | After the 120s throttle (keyed by `.working-memory-last-trigger` mtime), spawns `background-memory-update` as a detached `nohup` worker, a `claude -p` run on `agents.memory` (default `claude-sonnet-5-5`, high effort; `devflow agents` overrides it) |
 | `background-memory-update` | Detached worker (started by `memory-worker`) | Claims a batch under the queue lock and pairs turns by session. Runs `claude -p` on `agents.memory` (default `claude-sonnet-5-5`, high effort). The model writes to `WORKING-MEMORY.md.new`. The worker stamps a copy and checks its sections and its 8,192-byte limit. It swaps the copy into place only if the current note checksum still matches. |
 | `session-start-memory` | SessionStart | Loads the note as `additionalContext` with a Git state header. Skips notes above 8,192 bytes. The header shows a mark for four hours after the last batch that mixes sessions, in the batch or with the session ID in the note stamp. It advises one worktree for each parallel session. Recovers orphaned batches. Shows each worker notice (`path`, `denied`, or `note`) once as `systemMessage`, even if there is no note. |
-| `session-start-context` | SessionStart | Injects the decisions TL;DR counts and the path of `index.md` and, when the curation queue is non-empty (or a crashed run left a stale `.processing` batch), a `--- CURATION MAINTENANCE ---` directive instructing the main model to **silently** spawn the background Curate agent with the resolved model (a valid project `.devflow/curation/curation.json` → the `devflow agents` Curate mapping in `~/.devflow/agent-models.json`, which sends no model so the installed frontmatter decides → a valid global `~/.devflow/curation.json` → none; the first layer that supplies a model decides) |
+| `session-start-context` | SessionStart | When curation is on in the checkout, adds decision counts and the path of `index.md`. With pending work and no fresh claim, adds the `--- CURATION MAINTENANCE ---` directive to start Curate in the background without a message to the user. See [model selection](hooks.md#curation-pipeline). |
 | `pre-compact-memory` | PreCompact | Saves Git state to `backup.json`. If there is a HEAD commit and no note, creates a stamped note with `## Now` and `## Progress`. For a detached HEAD, the stamp uses `branch: (detached)`. |
 | `session-start-orchestrator` | SessionStart (ambient, presence-gated) | Injects the installed orchestrator charter (rendered for the installed plugins by `devflow init`) as `additionalContext`; silent outside git repos |
 | `preamble` | UserPromptSubmit (ambient, presence-gated) | Slash skip and orchestrator reminder; silent outside git repos |
 
 **Memory flow:** When memory is on, the capture hooks add events to the checkout's memory queue. The worker uses this queue to update `WORKING-MEMORY.md`. SessionStart loads the current note. See [Working Memory](../working-memory.md).
 
-**Curation flow:** `session-start-context` adds the decision counts and the index path to context. If the curation queue has work, the main model starts the Curate agent. The agent claims the queue, maintains the entries through the curation ops, and releases the claim. It reports a short summary.
+**Curation flow:** Only when curation is on in the checkout can `session-start-context` ask the main model to start Curate. Devflow installs Curate only when the machine's curation switch is on and a selected plugin owns the agent. When the main model starts Curate, the agent claims the queue. It updates entries through the curation ops, releases the claim, and gives a short report.
 
 `devflow memory --disable` writes `features.memory: false` to `~/.devflow/manifest.json`, removes the three memory hooks and drains the current repo's memory queue; the always-on capture hooks stay registered (shared with curation) and stop appending to the memory queue. Use `devflow memory --clear` to clean up pending memory queue files across all projects, or `devflow curation --clear`/`--reset` for the curation queue and curation state.
 
