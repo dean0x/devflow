@@ -195,7 +195,8 @@ it('reports a bad migration pathspec, option order, shell or fsmonitor setting (
   }
   expect(collectCommitDefects(good.map(arg => arg === 'commit' ? 'push' : arg), false)).toEqual(['wrong commit options or order']);
   const source = readFileSync(HELPER, 'utf8');
-  const scope = /^function scopedCommit\([^\n]*\n([\s\S]*?)^}/m.exec(source)?.[1] ?? '';
-  expect(scope).toContain("execFile('git', args,");
+  const scope = /^(?:async )?function scopedCommit\([^\n]*\n([\s\S]*?)^}/m.exec(source)?.[1] ?? '';
+  // The migration test observes the injected exec path. The production child must use the same argv and options.
+  expect(scope).toContain("spawn('git', args, options)");
   expect(scope).not.toMatch(/\bshell\b|(?<!\.)\bexec\(/);
 });
