@@ -226,8 +226,9 @@ function runner(deps, migration = false) {
   const exec = deps.exec ?? execFileSync;
   return (file, args, cwd, env, input) => {
     if (callsLeft-- <= 0) return null;
-    const proof = ['ls-files', 'rev-parse', 'symbolic-ref', 'hash-object'].includes(args[3]);
-    const timeout = migration && proof ? 2_000 : 7_500;
+    // Blob proofs send file bytes on stdin and need the full child allowance.
+    const shortProof = ['ls-files', 'rev-parse', 'symbolic-ref'].includes(args[3]);
+    const timeout = migration && shortProof ? 2_000 : 7_500;
     try {
       return childBytes(exec(file, args, { ...childOptions(cwd, env, timeout), input, stdio: ['pipe', 'pipe', 'pipe'] }));
     } catch (error) { return error.code ? null : childFailure(error.status, error.signal, error.stderr); }

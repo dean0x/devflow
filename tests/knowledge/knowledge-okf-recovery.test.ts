@@ -147,7 +147,7 @@ it('undoes a killed rename and converts in one commit', async () => {
   expect(existsSync(f.path(JOURNAL))).toBe(false);
 });
 
-it('checks, recovers and converts a bundle larger than the Git child output limit', async () => {
+it.each([0, 2_200])('checks, recovers and converts a large bundle with %i ms Git proof delay', async (delay) => {
   const f = fixture();
   // Distinct blobs matter: the Git batch deduplicates by object ID.
   const large = ['b', 'c', 'd', 'e', 'f'].map(slug => KB.replace('/a/', `/${slug}/`));
@@ -158,8 +158,18 @@ it('checks, recovers and converts a bundle larger than the Git child output limi
   const start = f.head();
   expect((await f.check()).line).toContain('migrate (7 files)');
   await killAt(f, 'after-write:2');
-  const result = await f.migrate();
-  expect(result.notices).toContain('KB_RECOVERY: done (2 undone, 0 finished) — kept: none');
+  let delayed = false;
+  const exec: Exec = (file, args, options) => {
+    // Model a slow first blob proof without a wall-clock delay.
+    if (delay && !delayed && args.includes('hash-object') && (options.input?.length ?? 0) > 200 * 1024) {
+      delayed = true;
+      if ((options.timeout ?? 0) < delay) throw Object.assign(new Error('Git proof timed out'), { code: 'ETIMEDOUT' });
+    }
+    return execFileSync(file, args, options);
+  };
+  const result = await f.migrate(delay ? { exec } : undefined);
+  expect(delayed).toBe(delay > 0);
+  expect(result.notices, JSON.stringify(result)).toContain('KB_RECOVERY: done (2 undone, 0 finished) — kept: none');
   expect(result.code).toBe(0);
   expect(f.git('rev-list', '--count', `${start}..HEAD`).trim()).toBe('1');
   expect((await f.check()).line).toContain('ok (existing)');
