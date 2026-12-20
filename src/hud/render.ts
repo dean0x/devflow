@@ -5,6 +5,7 @@ import type {
   ComponentFn,
 } from './types.js';
 import { dim } from './colors.js';
+import { buildRelayHoldText } from '../core/routing-providers.js';
 
 import directory from './components/directory.js';
 import gitBranch from './components/git-branch.js';
@@ -116,6 +117,13 @@ export async function render(ctx: GatherContext): Promise<string> {
       }
       if (singleLine.length > 0) {
         lines.push(singleLine.join(SEPARATOR));
+      }
+    }
+    if (entry.includes('providers') && enabled.has('providers') && ctx.relayHold !== undefined) {
+      const hold = buildRelayHoldText(ctx.relayHold);
+      if (hold !== null) {
+        const fullFits = ctx.terminalWidthMeasured === true && hold.full.length <= ctx.terminalWidth;
+        lines.push(fullFits ? hold.full : hold.compact);
       }
     }
   }

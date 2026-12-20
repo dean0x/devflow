@@ -8,6 +8,9 @@ import { atomicTempPath } from '../src/core/fs-atomic.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { PINNED_RELAY_VERSION } from '../src/core/relay-facts.js';
 import { clearRelayHold, readRelayHold, RELAY_HOLD_FILE, writeRelayHold } from '../src/core/relay-hold-file.js';
+import { stripAnsi } from '../src/hud/colors.js';
+import { render } from '../src/hud/render.js';
+import type { GatherContext } from '../src/hud/types.js';
 
 const now = Date.parse('2026-12-20T12:00:00Z');
 const hour = 60 * 60_000;
@@ -129,6 +132,32 @@ it('checks the PID of a live test child by default', async () => {
     await exited;
   }
 });
+
+const fullRow = '2 held: 0.14.0; need 0.15.1 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.';
+const compactRow = '2 held: see devflow agents.';
+const noCommandsRow = '2 held: older relay; need 0.15.1 or newer.';
+
+it.each([
+  { terminalWidth: 120, terminalWidthMeasured: true, hold: record, row: fullRow },
+  { terminalWidth: fullRow.length, terminalWidthMeasured: true, hold: record, row: fullRow },
+  { terminalWidth: fullRow.length - 1, terminalWidthMeasured: true, hold: record, row: compactRow },
+  { terminalWidth: 120, hold: record, row: compactRow },
+  { terminalWidth: 120, terminalWidthMeasured: true, hold: { ...record, running: null, commands: false }, row: noCommandsRow },
+  { terminalWidth: 60, terminalWidthMeasured: false, hold: { ...record, running: null, commands: false }, row: noCommandsRow },
+])('places the hold after the providers group at width $terminalWidth (measured: $terminalWidthMeasured)',
+  async ({ hold, row, ...width }) => {
+    const ctx: GatherContext = {
+      stdin: { model: { display_name: 'Test' } }, git: null, transcript: null, usage: null, codexUsage: null,
+      configCounts: null, curationCounts: null, costHistory: null, devflowDir: dir, sessionStartTime: null,
+      providerState: { now, snapshot: { schema: 1, checkStatus: 'ok', resultAt: now, pendingSince: null,
+        providers: [{ id: 'codex', state: 'signed_out', expiresAt: null, renewable: false, active: true }] } },
+      config: { enabled: true, detail: false, forecast: false, components: ['providers', 'model'] },
+      relayHold: hold,
+      ...width,
+    };
+
+    expect(stripAnsi(await render(ctx)).split('\n')).toEqual(['Providers: Codex signed out', row, 'Test']);
+  });
 
 it('publishes the exact record with mode 0600 under umask 022', async () => {
   seed();

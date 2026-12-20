@@ -10,7 +10,8 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { composeScripts } from '../src/targets/claude-code/installer.js';
 import { stripAnsi } from '../src/hud/colors.js';
 import { probeTrackedArea, TRACKED_AREAS_SCRIPT_NAME } from '../src/core/tracked-areas.js';
@@ -19,6 +20,7 @@ import { sandboxEnv } from './helpers.js';
 import { parseDoctorJson } from '../src/core/doctor-json.js';
 import { refreshLocked } from '../src/core/provider-refresh.js';
 import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
+import { RELAY_HOLD_FILE } from '../src/core/relay-hold-file.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 
@@ -139,6 +141,89 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
 
     fs.chmodSync(path.join(devflowDir, PROVIDER_STATE_FILE), 0o644);
     expect(runInstalledHud(tmp, opts)).not.toContain('Providers:');
+  });
+
+  it('shows a hold without a provider snapshot and uses full text only at a measured width', async () => {
+    const holdHome = fs.mkdtempSync(path.join(tmp, 'hold-home-'));
+    const dir = path.join(holdHome, '.devflow');
+    const opts = { home: holdHome, lookupPath: holdHome };
+    const setProxy = (enabled: boolean) => fs.writeFileSync(path.join(dir, 'proxy.json'), JSON.stringify({ enabled }));
+    const preload = path.join(holdHome, 'measure-hold.cjs');
+    const audit = path.join(holdHome, 'hold-audit.json');
+    fs.mkdirSync(dir);
+    // Record file opens. Permit only the usual HUD git calls.
+    fs.writeFileSync(preload, `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const child = require('node:child_process');
+      const reads = [];
+      const unexpected = [];
+      const root = ${JSON.stringify(dir)} + path.sep;
+      for (const [owner, keys] of [[fs, ['openSync', 'readFileSync']], [fs.promises, ['open', 'readFile']]]) {
+        for (const key of keys) {
+          const open = owner[key];
+          owner[key] = (file, ...args) => {
+            if (typeof file === 'string' && file.startsWith(root)) reads.push(file.slice(root.length));
+            return open(file, ...args);
+          };
+        }
+      }
+      const reject = name => () => {
+        unexpected.push(name);
+        throw new Error('Unexpected HUD call');
+      };
+      const git = child.execFile;
+      child.execFile = (file, ...args) => file === 'git' ? git(file, ...args) : reject(file)();
+      for (const key of ['spawn', 'spawnSync', 'execFileSync', 'exec', 'execSync', 'fork']) child[key] = reject(key);
+      require('node:net').Socket.prototype.connect = reject('connect');
+      globalThis.fetch = reject('fetch');
+      require('node:module').syncBuiltinESMExports();
+      Object.assign(process.stderr, { isTTY: true, columns: 120 });
+      process.on('exit', () => fs.writeFileSync(${JSON.stringify(audit)}, JSON.stringify({ reads: reads.sort(), unexpected })));
+    `);
+    setProxy(true);
+
+    const child = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+    const exited = once(child, 'exit');
+    try {
+      await once(child, 'spawn');
+      const hold = { schema: 1, at: Date.now(), pid: child.pid, running: '0.14.0', count: 2, commands: true };
+      const seedHold = (value: unknown) =>
+        fs.writeFileSync(path.join(dir, RELAY_HOLD_FILE), JSON.stringify(value), { mode: 0o600 });
+      seedHold(hold);
+      fs.writeFileSync(path.join(dir, 'proxy.pid'), `${child.pid}\n`);
+      const piped = runInstalledHud(tmp, opts).split('\n');
+      expect(piped.slice(-2)).toEqual(['2 held: see devflow agents.', 'Test']);
+
+      fs.writeFileSync(path.join(dir, PROVIDER_STATE_FILE), '{', { mode: 0o600 });
+      const wide = runInstalledHud(tmp, { ...opts, preload }).split('\n');
+      expect(wide.slice(-2)).toEqual([
+        '2 held: 0.14.0; need 0.15.1 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.',
+        'Test',
+      ]);
+      const observed: unknown = JSON.parse(fs.readFileSync(audit, 'utf8'));
+      expect(observed).toEqual({
+        reads: [PROVIDER_STATE_FILE, RELAY_HOLD_FILE, 'cache/tokenmeter-hud.json', 'hud.json',
+          'manifest.json', 'proxy.json', 'proxy.pid'].sort(),
+        unexpected: [],
+      });
+
+      seedHold({ ...hold, at: hold.at - 6 * 60 * 60_000 - 1 });
+      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      seedHold({ ...hold, running: '0.15.1' });
+      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      seedHold({ ...hold, running: `0.14.0${String.fromCharCode(27)}` });
+      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      seedHold(hold);
+      setProxy(false);
+      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      setProxy(true);
+      fs.writeFileSync(path.join(dir, 'hud.json'), '{"enabled":false}');
+      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+    } finally {
+      child.kill();
+      await exited;
+    }
   });
 
   it('prints a status line with the curation counts for a project git does not track', () => {
