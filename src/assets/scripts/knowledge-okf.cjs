@@ -219,18 +219,17 @@ function childOptions(cwd, env, timeout) {
   return { cwd, env, maxBuffer: GIT_BYTES, timeout, killSignal: 'SIGKILL' };
 }
 
-// Give each read a fixed child allowance. Migration yields between paths and
-// checks its operation deadline at each cut.
+// Give each read the same 30 s child allowance. Migration yields between paths
+// and checks its operation deadline at each cut.
+const CHILD_MS = 30_000;
+
 function runner(deps, migration = false) {
   let callsLeft = migration ? 128 + 24 * MAX_TARGETS : 16 + MAX_BLOB_BATCHES;
   const exec = deps.exec ?? execFileSync;
   return (file, args, cwd, env, input) => {
     if (callsLeft-- <= 0) return null;
-    // Blob proofs send file bytes on stdin and need the full child allowance.
-    const shortProof = ['ls-files', 'rev-parse', 'symbolic-ref'].includes(args[3]);
-    const timeout = migration && shortProof ? 2_000 : 7_500;
     try {
-      return childBytes(exec(file, args, { ...childOptions(cwd, env, timeout), input, stdio: ['pipe', 'pipe', 'pipe'] }));
+      return childBytes(exec(file, args, { ...childOptions(cwd, env, CHILD_MS), input, stdio: ['pipe', 'pipe', 'pipe'] }));
     } catch (error) { return error.code ? null : childFailure(error.status, error.signal, error.stderr); }
   };
 }
