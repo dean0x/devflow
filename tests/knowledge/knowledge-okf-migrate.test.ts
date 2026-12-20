@@ -66,6 +66,28 @@ function expectReleased(f: ReturnType<typeof fixture>) {
   expect(existsSync(f.path(JOURNAL))).toBe(false);
 }
 
+it.each([
+  ['write-ls-files', 'after-journal'],
+  ['precommit-ls-files', 'before-commit'],
+] as const)('reports %s when the shared index proof fails', async (site, checkpoint) => {
+  const f = fixture();
+  const before = f.head();
+  let armed = false;
+  const cut = (point: string) => { if (point === checkpoint) armed = true; };
+  const exec: Exec = (file, args, options) => {
+    if (armed && file === 'git' && args[3] === 'ls-files') {
+      throw Object.assign(new Error('child failed'), { status: 42, signal: null, stderr: Buffer.from(LEGACY) });
+    }
+    return execFileSync(file, args, options);
+  };
+  const result = await f.migrate({ cut, exec });
+  expect(result.code).toBe(1);
+  expect(result.line).toMatch(new RegExp(`^KB_MIGRATION: failed \\(git proof; site=${site}; git=ls-files; duration=[0-9]+ms; exit=42; signal=none\\) — kept:`));
+  expect(f.head()).toBe(before);
+  expect(existsSync(f.path(JOURNAL))).toBe(true);
+  expect(existsSync(f.path(LOCK))).toBe(false);
+});
+
 describe('OKF migration admission', () => {
   it.each(['no repository', 'unborn', 'bare'] as const)('skips a %s checkout', async (state) => {
     const f = fixture(state);

@@ -223,15 +223,49 @@ function childOptions(cwd, env, timeout) {
 // and checks its operation deadline at each cut.
 const CHILD_MS = 30_000;
 
-function runner(deps, migration = false) {
+function gitFailure(command, duration, error) {
+  // Take only the fixed command token and bounded child metadata, never its error text.
+  if (!command || !/^[a-z][a-z-]{0,31}$/.test(command)) return null;
+  const exit = Number.isInteger(error.status) && error.status >= 0 && error.status <= 255 ? error.status : null;
+  const signal = typeof error.signal === 'string' && Object.hasOwn(os.constants.signals, error.signal) ? error.signal : null;
+  return { command, duration, exit, signal };
+}
+
+function expectedMiss(command, args, result) {
+  return result?.status === 1 && (command === 'symbolic-ref' || command === 'show-ref' ||
+    (command === 'rev-parse' && args.includes('--quiet')) || (command === 'config' && args[4] === '--get'));
+}
+
+function runner(deps, migration = false, onGitFailure) {
   let callsLeft = migration ? 128 + 24 * MAX_TARGETS : 16 + MAX_BLOB_BATCHES;
   const exec = deps.exec ?? execFileSync;
   return (file, args, cwd, env, input) => {
     if (callsLeft-- <= 0) return null;
+    const command = onGitFailure && file === 'git' ? args[3] : null;
+    const start = command ? performance.now() : 0;
     try {
       return childBytes(exec(file, args, { ...childOptions(cwd, env, CHILD_MS), input, stdio: ['pipe', 'pipe', 'pipe'] }));
-    } catch (error) { return error.code ? null : childFailure(error.status, error.signal, error.stderr); }
+    } catch (error) {
+      const result = error.code ? null : childFailure(error.status, error.signal, error.stderr);
+      if (command && !expectedMiss(command, args, result)) {
+        const failure = gitFailure(command, Math.round(performance.now() - start), error);
+        if (failure) onGitFailure(failure);
+      }
+      return result;
+    }
   };
+}
+
+function proofFailure(ctx, site) {
+  return { ...fail('git proof'), site, child: ctx.lastGitFailure() };
+}
+
+function failureReason(error) {
+  if (!error.site) return error.reason;
+  const site = `${error.reason}; site=${error.site}`;
+  if (!error.child) return site;
+  const { command, duration, exit, signal } = error.child;
+  return `${site}; git=${command}; duration=${duration}ms; exit=${exit ?? 'none'}; signal=${signal ?? 'none'}`;
 }
 
 function git(run, cwd, env, args, input) {
@@ -905,9 +939,9 @@ function stableHead(ctx, info) {
   return head.branch === info.branch && head.base === info.base ? head : fail('head moved');
 }
 
-function indexedPaths(ctx, info, names, entries) {
+function indexedPaths(ctx, info, names, entries, site) {
   const index = indexAt(ctx, info, names);
-  if (!index.ok) return index;
+  if (!index.ok) return proofFailure(ctx, site);
   const changed = names.filter((name) => !sameIndex(index.paths.get(name), entries.get(name)));
   return changed.length ? fail('index changed', changed) : { ok: true };
 }
@@ -1096,15 +1130,15 @@ function sameStaged(before, after, targets) {
 
 function ownCommit(ctx, info, head, targets) {
   const details = ctx.git(['show', '-s', '--no-notes', '--format=format:%P%x00%B', head, '--']);
-  if (details?.status !== 0 || !details.bytes.includes(0)) return fail('git proof');
+  if (details?.status !== 0 || !details.bytes.includes(0)) return proofFailure(ctx, 'commit-header');
   if (details.bytes.toString() !== `${info.base}\0${COMMIT_MESSAGE}\n`) return { ok: true, own: false };
   const diff = rawDiff(ctx.git(['diff-tree', '--no-commit-id', '-r', ...RAW_DIFF, info.base, head, '--']), info);
-  return diff ? { ok: true, own: exactDiff(diff, targets, info, true) } : fail('git proof');
+  return diff ? { ok: true, own: exactDiff(diff, targets, info, true) } : proofFailure(ctx, 'commit-diff');
 }
 
-function writeProof(ctx, info, name, tracked) {
+function writeProof(ctx, info, name, tracked, site = 'write-ls-files') {
   const head = stableHead(ctx, info);
-  return head.ok ? indexedPaths(ctx, info, [name], tracked) : head;
+  return head.ok ? indexedPaths(ctx, info, [name], tracked, site) : head;
 }
 
 function writtenPaths(ctx, targets, written, descriptions) {
@@ -1121,7 +1155,7 @@ function migrationLine(status, code, paths = [], notices = []) {
 }
 
 const skippedMigration = (error, ctx) => migrationLine(`skipped (${error.reason})`, 2, error.paths, ctx.notices);
-const failedMigration = (error, ctx) => migrationLine(`failed (${error.reason})`, 1, error.paths, ctx.notices);
+const failedMigration = (error, ctx) => migrationLine(`failed (${failureReason(error)})`, 1, error.paths, ctx.notices);
 
 async function rollbackWrites(ctx, admission, targets, written, publication, cause) {
   const kept = new Set(cause.paths);
@@ -1145,7 +1179,7 @@ async function rollbackWrites(ctx, admission, targets, written, publication, cau
     }
   } else if (uncertain) for (const name of targets.keys()) kept.add(name);
   if (!uncertain && publication && !removeJournal(ctx, publication.file)) return failedMigration(fail('cleanup', [...kept]), ctx);
-  return failedMigration(fail(cause.reason, [...kept]), ctx);
+  return failedMigration({ ...cause, paths: [...kept] }, ctx);
 }
 
 function commitReadiness(ctx, store, admission, plan, targets, staged, written) {
@@ -1153,7 +1187,7 @@ function commitReadiness(ctx, store, admission, plan, targets, staged, written) 
   const { info, tracked } = admission;
   const base = stableHead(ctx, info);
   if (!base.ok) return base;
-  const cleanIndex = indexedPaths(ctx, info, [...store.files.keys()], tracked);
+  const cleanIndex = indexedPaths(ctx, info, [...store.files.keys()], tracked, 'precommit-ls-files');
   if (!cleanIndex.ok) return cleanIndex;
   // A complete KB can change while other KBs convert. Do not mark the
   // bundle complete if a file outside the commit no longer passes its proof.
@@ -1239,10 +1273,10 @@ function treeAt(ctx, info, base, names) {
 function recoveryBefore(ctx, info, journal) {
   const base = treeAt(ctx, info, journal.base, [FEATURES]);
   if (!base.ok || ![...journal.targets].every(([name, target]) => cleanIndexEntry(base.paths.get(name), target.before))) {
-    return fail('git proof');
+    return proofFailure(ctx, 'before-tree');
   }
   const originals = batchBlobs(ctx.git, base.paths);
-  if (!originals.ok) return fail('git proof');
+  if (!originals.ok) return proofFailure(ctx, 'before-blobs');
   const descriptions = new Map();
   for (const [name, entry] of base.paths) {
     if (name === INDEX) continue;
@@ -1303,14 +1337,14 @@ async function recoveryActions(ctx, info, journal, tree, index, original, own) {
     // output from its base blob before any undo, index update or temp removal.
     const before = original.blobs.get(record.before);
     const after = convertTarget(ctx.libs, name, before, original.descriptions);
-    if (!after || blobId(ctx, info, after) !== record.after) return fail('git proof');
+    if (!after || blobId(ctx, info, after) !== record.after) return proofFailure(ctx, 'hash-after');
     const target = { ...safeRecoveryFile(ctx, features, name), name };
     const i = index.paths.get(name);
     const h = tree.paths.get(name);
     let action = 'keep';
     if (target.kind === 'file') {
       const d = target.bytes.equals(after) ? record.after : blobId(ctx, info, target.bytes);
-      if (!d) return fail('git proof');
+      if (!d) return proofFailure(ctx, 'hash-disk');
       if (cleanIndexEntry(i, d) && cleanIndexEntry(h, d)) action = 'nothing';
       else if (d === record.after && cleanIndexEntry(i, record.before)) {
         if (cleanIndexEntry(h, record.before)) action = 'undo';
@@ -1328,17 +1362,17 @@ async function finishRecovery(ctx, info, index, actions) {
   const head = stableHead(ctx, info);
   if (!head.ok) return head;
   const names = actions.map(({ target }) => target.name);
-  const proof = indexedPaths(ctx, info, names, index.paths);
+  const proof = indexedPaths(ctx, info, names, index.paths, 'finish-ls-files');
   if (!proof.ok) return proof;
   if (actions.some(({ target }) => !sameContents(target, targetNow(ctx, target)))) return fail('target changed');
   // --index-info takes literal names, not a pathspec. All names and OIDs came
   // from the journal grammar and the index and HEAD proofs above.
   const input = actions.map(({ target, record }) => `100644 ${record.after}\t${target.name}\0`).join('');
   const updated = ctx.git(['update-index', '-z', '--index-info'], input);
-  if (updated?.status !== 0 || updated.bytes.length) return fail('git proof');
+  if (updated?.status !== 0 || updated.bytes.length) return proofFailure(ctx, 'finish-update-index');
   const after = indexAt(ctx, info, names);
   if (!after.ok || !actions.every(({ target, record }) => cleanIndexEntry(after.paths.get(target.name), record.after))) {
-    return fail('git proof');
+    return proofFailure(ctx, 'finish-index-proof');
   }
   return ctx.cut('after-recovery-finish');
 }
@@ -1347,12 +1381,14 @@ async function recoverJournal(ctx) {
   const publication = ctx.journal;
   const { journal } = publication;
   const info = gitBase(ctx.git);
-  if (!info.ok || !info.base || info.objectFormat !== journal.objectFormat) return fail('git proof');
+  if (!info.ok || !info.base || info.objectFormat !== journal.objectFormat) return proofFailure(ctx, 'recovery-base');
   const names = [...journal.targets.keys()];
   const original = recoveryBefore(ctx, info, journal);
+  if (!original.ok) return original;
   const index = indexAt(ctx, info, names);
+  if (!index.ok) return proofFailure(ctx, 'recovery-index');
   const head = treeAt(ctx, info, info.base, names);
-  if (!original.ok || !index.ok || !head.ok) return fail('git proof');
+  if (!head.ok) return proofFailure(ctx, 'recovery-head-tree');
   const commit = info.base === journal.base ? { ok: true, own: false } :
     ownCommit(ctx, { ...info, base: journal.base }, info.base, journal.targets);
   if (!commit.ok) return commit;
@@ -1371,7 +1407,7 @@ async function recoverJournal(ctx) {
     if (action === 'finish') finish.push({ target, record });
     if (action !== 'undo') continue;
     const restored = await replaceTarget(ctx, target, target, before, journal.token,
-      () => writeProof(ctx, info, target.name, index.paths), 'before-recovery-undo', () => {}, true);
+      () => writeProof(ctx, info, target.name, index.paths, 'undo-ls-files'), 'before-recovery-undo', () => {}, true);
     if (!restored.ok) return restored;
     undone++;
     const afterUndo = await ctx.cut('after-recovery-undo');
@@ -1397,7 +1433,7 @@ async function underLock(ctx) {
   if (journal.journal) {
     const recovered = await recoverJournal({ ...ctx, journal });
     if (!recovered.ok) {
-      ctx.notices.push(`KB_RECOVERY: failed (${recovered.reason})`);
+      ctx.notices.push(`KB_RECOVERY: failed (${failureReason(recovered)})`);
       return failedMigration(fail('recovery', [...journal.journal.targets.keys()]), ctx);
     }
   }
@@ -1471,7 +1507,8 @@ function locateInventoryRoot() {
 
 function openInvocation(deps, migration = false) {
   const cwd = fs.realpathSync(deps.cwd ?? process.cwd());
-  const run = runner(deps, migration);
+  let lastFailure = null;
+  const run = runner(deps, migration, migration ? (failure) => { lastFailure = failure; } : undefined);
   const baseEnv = deps.env ?? process.env;
   const bootstrap = bootstrapGitEnv(baseEnv);
   const location = locate(run, cwd, bootstrap);
@@ -1485,7 +1522,7 @@ function openInvocation(deps, migration = false) {
   const installed = libraries();
   const libs = deps.read ? { ...installed, read: deps.read } : installed;
   const env = gitEnv(libs.scrub(baseEnv));
-  return { ...location, libs, env, git: git.bind(null, run, location.root, env), run };
+  return { ...location, libs, env, git: git.bind(null, run, location.root, env), run, lastGitFailure: () => lastFailure };
 }
 
 function busyMigration(ctx, lockPaths) {

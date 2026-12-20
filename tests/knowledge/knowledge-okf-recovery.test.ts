@@ -176,6 +176,61 @@ it.each([0, 2_200])('checks, recovers and converts a large bundle with %i ms Git
   for (const name of large) expect(f.read(name)).toBe(OKF + name + body);
 }, 20_000);
 
+function prepareRecovery(f: Fixture, state: 'disk-before' | 'undo' | 'finish') {
+  const before = f.git('rev-parse', `HEAD:${KB}`).trim();
+  f.write(KB, OKF);
+  const after = f.git('hash-object', '--no-filters', KB).trim();
+  if (state === 'disk-before') f.write(KB, LEGACY);
+  if (state === 'finish') {
+    f.git('commit', '--only', '-qm', message, '--', KB);
+    f.git('update-index', '--cacheinfo', `100644,${before},${KB}`);
+  }
+  const bytes = journal(f, before, after);
+  f.write(JOURNAL, bytes, 0o600);
+  return bytes;
+}
+
+it.each([
+  ['recovery-base', 'disk-before', 'rev-parse', '--show-object-format', 1],
+  ['before-tree', 'disk-before', 'ls-tree', '-z', 1],
+  ['before-blobs', 'disk-before', 'cat-file', '--batch-check', 1],
+  ['before-blobs', 'disk-before', 'cat-file', '--batch', 1],
+  ['recovery-index', 'disk-before', 'ls-files', '-s', 1],
+  ['recovery-head-tree', 'disk-before', 'ls-tree', '-z', 2],
+  ['commit-header', 'finish', 'show', '-s', 1],
+  ['commit-diff', 'finish', 'diff-tree', '-r', 1],
+  ['hash-after', 'undo', 'hash-object', '--stdin', 1],
+  ['hash-disk', 'disk-before', 'hash-object', '--stdin', 2],
+  ['undo-ls-files', 'undo', 'ls-files', '-s', 2],
+  ['finish-ls-files', 'finish', 'ls-files', '-s', 2],
+  ['finish-update-index', 'finish', 'update-index', '--index-info', 1],
+  ['finish-index-proof', 'finish', 'ls-files', '-s', 3],
+] as const)('reports proof site %s in %s recovery when %s %s fails on call %i', async (site, state, command, flag, occurrence) => {
+  const f = fixture();
+  const bytes = prepareRecovery(f, state);
+  const head = f.head();
+  const layers = f.layers(KB);
+  let calls = 0;
+  const exec: Exec = (file, args, options) => {
+    if (file === 'git' && args[3] === command && args.includes(flag) && ++calls === occurrence) {
+      throw Object.assign(new Error(`unexpected diagnostic: ${f.root}`), {
+        code: 'ETIMEDOUT', status: null, signal: 'SIGKILL', stderr: Buffer.from(OKF),
+      });
+    }
+    return execFileSync(file, args, options);
+  };
+  const result = await f.migrate({ exec });
+  expect(calls).toBeGreaterThanOrEqual(occurrence);
+  expect(result.notices.filter(line => line.startsWith('KB_RECOVERY:'))).toEqual([
+    expect.stringMatching(new RegExp(`^KB_RECOVERY: failed \\(git proof; site=${site}; git=${command}; duration=[0-9]+ms; exit=none; signal=SIGKILL\\)$`)),
+  ]);
+  expect(result.line).toContain('KB_MIGRATION: failed (recovery)');
+  expect(f.head()).toBe(head);
+  expect(f.layers(KB)).toEqual(site === 'finish-index-proof' ? [OKF, OKF, OKF] : layers);
+  expect(f.read(JOURNAL)).toBe(bytes);
+  expect(existsSync(f.path(LOCK))).toBe(false);
+});
+
 it('keeps edits that match a journal record but not the actual conversion', async () => {
   const f = fixture();
   const before = f.git('rev-parse', `HEAD:${KB}`).trim();
@@ -185,7 +240,7 @@ it('keeps edits that match a journal record but not the actual conversion', asyn
   const bytes = journal(f, before, after);
   f.write(JOURNAL, bytes, 0o600);
   const result = await f.migrate();
-  expect(result.notices).toContain('KB_RECOVERY: failed (git proof)');
+  expect(result.notices).toContain('KB_RECOVERY: failed (git proof; site=hash-after)');
   expect(result.line).toContain('KB_MIGRATION: failed (recovery)');
   expect(f.layers(KB)).toEqual([user, LEGACY, LEGACY]);
   expect(f.head()).toBe(f.base);
@@ -287,7 +342,7 @@ it('keeps a journal when recovery cannot prove the Git layers', async () => {
   const bytes = f.read(JOURNAL);
   const exec: Exec = (file, args, options) => args.includes('ls-tree') ? Buffer.from('truncated') : execFileSync(file, args, options);
   const result = await f.migrate({ exec });
-  expect(result.notices).toContain('KB_RECOVERY: failed (git proof)');
+  expect(result.notices).toContain('KB_RECOVERY: failed (git proof; site=before-tree)');
   expect(result.line).toContain('KB_MIGRATION: failed (recovery)');
   expect(f.layers(KB)).toEqual([OKF, LEGACY, LEGACY]);
   expect(f.read(JOURNAL)).toBe(bytes);
