@@ -276,7 +276,9 @@ it('exempts unchanged index lines and reports a check or migration skip in every
     const builds = compiledBuilds('commands', name)
     expect(builds.length).toBeGreaterThan(1)
     for (const { label, text } of builds) {
-      const section = text.slice(text.indexOf('### Feature Knowledge Write-Back (Conditional)'))
+      const heading = /^(?:### Feature Knowledge Write-Back \(Conditional\)|\*\*Feature Knowledge Write-Back \(Conditional\)\.\*\*)$/m.exec(text)
+      expect(heading, `${label}: no write-back section`).not.toBeNull()
+      const section = text.slice(heading?.index ?? text.length)
       expect(section, label).toContain(INDEX_LINE)
       expect(section, label).toContain(INDEX_CAP)
       expect(section.replace(INDEX_CAP, 'at most 300 characters, the description at most 220; reword a longer one, never cut it.'), label).not.toContain(INDEX_CAP)
