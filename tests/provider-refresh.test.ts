@@ -213,6 +213,16 @@ it('uninstall clears the provider records and claim folder without the artifact 
   for (const target of [...files, claims]) expect(existsSync(target)).toBe(false);
 });
 
+it.each(['disable', 'reset', 'uninstall'] as const)('%s removes the held-agent record and accepts its absence', async mode => {
+  const hold = join(dir, 'proxy-relay-hold.json');
+  writeFileSync(hold, '{}', { mode: 0o600 });
+  const cleanup = () => withProxyUpdateLock(dir, { wait: 'none' }, handle => cleanupProviderState(handle, dir, mode));
+
+  expect(await cleanup()).toEqual({ ok: true, value: 'done' });
+  expect(existsSync(hold)).toBe(false);
+  expect(await cleanup()).toEqual({ ok: true, value: 'done' });
+});
+
 it('reset removes provider artifact links without changing their targets', async () => {
   const targetDir = join(dir, 'user-dir');
   const override = join(dir, OVERRIDE_FILE);
