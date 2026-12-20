@@ -25,7 +25,7 @@ import {
   variantToggleSkew,
   type ConvergeVariantAxesResult,
 } from '../../src/targets/claude-code/curation-install.js';
-import { MAX_AGENT_FILE_BYTES, saveAgentMapping } from '../../src/core/agent-models.js';
+import { MAX_AGENT_FILE_BYTES, saveAgentMapping, type AgentMappingFile } from '../../src/core/agent-models.js';
 import { bothOffDir, complianceOffDir, skillsDir } from '../../src/core/assets.js';
 import type { VariantSwitches } from '../../src/core/curation-variants.js';
 import { postingStatus, readInstalledVariants } from '../../src/core/installed-variants.js';
@@ -735,7 +735,9 @@ describe('applyVariantToggle on the curation axis (AC-10)', () => {
   const codeOn = '---\nname: Code\nmodel: sonnet\n---\n\nCuration on\n';
   const codeOff = codeOn.replace('Curation on', 'Curation off');
 
-  async function seedCurationToggle(): Promise<void> {
+  async function seedCurationToggle(agents: AgentMappingFile['agents'] = {
+    curate: { model: 'haiku' }, Curate: { model: 'haiku' }, code: { model: 'opus' },
+  }): Promise<void> {
     await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
       version: '3.3.0',
       plugins: ['devflow-core-skills', 'devflow-implement'],
@@ -744,9 +746,7 @@ describe('applyVariantToggle on the curation axis (AC-10)', () => {
       installedAt: '2026-10-10T00:00:00.000Z',
       updatedAt: '2026-10-10T00:00:00.000Z',
     }));
-    const saved = await saveAgentMapping(devflowDir, {
-      version: 1, agents: { curate: { model: 'haiku' }, Curate: { model: 'haiku' }, code: { model: 'opus' } },
-    });
+    const saved = await saveAgentMapping(devflowDir, { version: 1, agents });
     expect(saved.ok).toBe(true);
     await write(path.join(pkg, 'dist', 'agents', 'code.md'), codeOn);
   }
@@ -764,6 +764,49 @@ describe('applyVariantToggle on the curation axis (AC-10)', () => {
     expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
     expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
     expect(await read(code())).toBe(codeOn);
+  });
+
+  async function namesIgnoreCase(): Promise<boolean> {
+    await write(path.join(tmp, 'case-probe'), '');
+    return exists(path.join(tmp, 'CASE-PROBE'));
+  }
+
+  it('restores the model saved only as Curate when both names refer to the installed file', async ({ skip }) => {
+    if (!(await namesIgnoreCase())) skip();
+    await seedCurationToggle({ Curate: { model: 'haiku' } });
+
+    const outcome = await toggle(true);
+
+    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
+    expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
+  });
+
+  it('applies only the exact Curate mapping when both keys name the same file in a full reapply', async ({ skip }) => {
+    if (!(await namesIgnoreCase())) skip();
+    await seedCurationToggle({ curate: { model: 'haiku' }, Curate: { model: 'opus' }, code: { model: 'opus' } });
+    await write(code(), codeOff);
+    const rename = vi.spyOn(fs, 'rename');
+
+    const outcome = await toggle(true);
+
+    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: ['code.md'], curateAgent: 'installed' } });
+    expect(await read(curate())).toBe(CURATE_SOURCE.replace('model: sonnet', 'model: haiku'));
+    expect(rename.mock.calls.filter(([, to]) => to === curate() || to === installedAgent('Curate'))).toHaveLength(2);
+    expect(await read(code())).toMatch(/^model: opus$/m);
+  });
+
+  it('leaves a separate Curate.md file alone when only the gated agent is installed', async ({ skip }) => {
+    if (await namesIgnoreCase()) skip();
+    await seedCurationToggle({ Curate: { model: 'haiku' } });
+    const other = installedAgent('Curate');
+    const otherBytes = CURATE_SOURCE.replace('temp package', 'separate agent');
+    await write(other, otherBytes);
+
+    const outcome = await toggle(true);
+
+    expect(outcome).toMatchObject({ kind: 'converged', agentMappingReapplied: true, result: { agentsRewritten: [], curateAgent: 'installed' } });
+    expect(await read(curate())).not.toContain('model: haiku\n');
+    expect(await read(other)).toBe(otherBytes);
   });
 
   it.skipIf(process.getuid?.() === 0)('withholds the install record until it can create the Curate folder', async () => {

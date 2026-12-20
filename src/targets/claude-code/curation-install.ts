@@ -87,7 +87,15 @@ import {
   variantOffDir,
 } from '../../core/assets.js';
 import { carryStampedTools } from '../../core/agent-frontmatter.js';
-import { carryAgentOverrides, MAX_AGENT_FILE_BYTES, readAgentCarryCatalog, reapplyAgentMapping, type AgentCarryOptions } from '../../core/agent-models.js';
+import {
+  carryAgentOverrides,
+  MAX_AGENT_FILE_BYTES,
+  readAgentCarryCatalog,
+  readAgentMapping,
+  reapplyAgentMappingLocked,
+  type AgentCarryOptions,
+  type AgentMappingFile,
+} from '../../core/agent-models.js';
 import { readFileBytes } from '../../core/read-file-bytes.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
 import { isTrackerStampedAgent } from './tracker-servers.js';
@@ -116,6 +124,7 @@ import { readManifest, writeManifest } from '../../core/manifest.js';
 import { withManifestLock } from '../../core/manifest-lock.js';
 import { getPackageRoot } from '../../core/paths.js';
 import { isProxyEnabled } from '../../core/proxy-state.js';
+import { proxyUpdateLockMessage, withProxyUpdateLock } from '../../core/proxy-update-lock.js';
 import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.js';
 import {
   DEVFLOW_PLUGINS,
@@ -1398,6 +1407,28 @@ async function recordInstalledVariants(devflowDir: string, switches: VariantSwit
   }
 }
 
+/** Use one saved row for the new Curate file. Keep rows that name distinct files. */
+async function mappingForNewCurate(installDir: string, mapping: AgentMappingFile): Promise<AgentMappingFile> {
+  const [curate] = CURATION_GATED_AGENTS;
+  const aliases = Object.keys(mapping.agents).filter(name => name !== curate && name.toLowerCase() === curate).sort();
+  if (aliases.length === 0 || await directoryState(installDir) !== 'real') return mapping;
+
+  const entry = (name: string) => fs.lstat(path.join(installDir, `${name}.md`), { bigint: true }).catch(() => undefined);
+  const target = await entry(curate);
+  // The new file has one directory entry. Do not merge distinct hard links.
+  if (!target?.isFile() || target.nlink !== 1n) return mapping;
+
+  const agents = { ...mapping.agents };
+  for (const name of aliases) {
+    const alias = await entry(name);
+    if (alias?.nlink !== 1n || alias.dev !== target.dev || alias.ino !== target.ino) continue;
+    // The exact key wins. If it is absent, use the first alias in name order.
+    agents[curate] ??= agents[name];
+    delete agents[name];
+  }
+  return { ...mapping, agents };
+}
+
 /**
  * What `devflow curation`, `devflow compliance` and `devflow tdd` do after the switch is
  * written: converge the installed tree onto every switch with the one converge, record the
@@ -1449,19 +1480,34 @@ export async function applyVariantToggle(opts: ApplyVariantToggleOptions): Promi
 
   let agentMappingReapplied = false;
   const rewroteAgents = result.agentsRewritten.length > 0;
-  if (rewroteAgents || result.curateAgent === 'installed') {
+  const newCurate = result.curateAgent === 'installed';
+  if (rewroteAgents || newCurate) {
     try {
-      const applied = await reapplyAgentMapping({
+      const installDir = path.join(claudeDir, 'agents', 'devflow');
+      const reapply = {
         proxyEnabled: await isProxyEnabled(devflowDir),
-        installDir: path.join(claudeDir, 'agents', 'devflow'),
+        installDir,
         devflowDir,
-        // A mapping key with different case can name the same file.
-        includeAgent: name => rewroteAgents
+        includeAgent: (name: string) => rewroteAgents
           ? result.curateAgent !== 'failed' || !CURATION_GATED_AGENTS.some(agent => agent === name.toLowerCase())
           : name === CURATION_GATED_AGENTS[0],
         onWarning: warn,
+      };
+      const locked = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
+        if (!newCurate) return reapplyAgentMappingLocked(handle, reapply);
+        const saved = await readAgentMapping(devflowDir, { onWarning: warn });
+        if (!saved.ok) {
+          warn(`reapplyAgentMapping: failed to read mapping — ${saved.error}`);
+          return undefined;
+        }
+        const mapping = await mappingForNewCurate(installDir, saved.value);
+        return reapplyAgentMappingLocked(handle, { ...reapply, mapping });
       });
-      agentMappingReapplied = applied.failed.length === 0 && applied.refusedFolders.length === 0;
+      if (!locked.ok) {
+        warn(proxyUpdateLockMessage(locked.error));
+      } else if (locked.value !== undefined) {
+        agentMappingReapplied = locked.value.failed.length === 0 && locked.value.refusedFolders.length === 0;
+      }
     } catch (err) {
       warn(`prompt variants: could not reapply the agent model mapping — ${String(err)}`);
     }
