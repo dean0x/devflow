@@ -15,7 +15,8 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { git, pathWithFailingGit, snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
-import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, runHook } from './shell-hooks-helpers.js';
+import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, onRunPath, runHook } from './shell-hooks-helpers.js';
+import { useGitRepoTemplate } from './helpers/git-template.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 const HOOKS_DIR = path.resolve(import.meta.dirname, '..', 'src', 'assets', 'scripts', 'hooks');
@@ -29,9 +30,16 @@ const INPUTS: Readonly<Record<Hook, (cwd: string) => object>> = {
   'capture-question': cwd => ({ cwd, session_id: 't', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Q?' }] }, tool_response: { answers: { 'Q?': 'A' } } }),
 };
 const HOOKS = Object.keys(INPUTS) as Hook[];
+/** The git that the fakes hand over to: found once per file, with no process. */
+const REAL_GIT = onRunPath('git');
 
 describe('capture writes nothing into a folder that git tracks', { timeout: TEST_BUDGET_MS }, () => {
   const writeFakeExecutable = useWarmFakeExecutables();
+  /** A repository with one commit, built once per file and copied to `dir`. */
+  const repo = useGitRepoTemplate((dir) => {
+    git(dir, ['-c', 'init.defaultBranch=main', 'init', '-q']);
+    git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  });
   let base: string;
   let home: string;
   let project: string;
@@ -46,14 +54,6 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
   afterEach(() => {
     fs.rmSync(base, { recursive: true, force: true });
   });
-
-  /** A repository with one commit at `dir`. */
-  function repo(dir: string): string {
-    fs.mkdirSync(dir, { recursive: true });
-    git(dir, ['-c', 'init.defaultBranch=main', 'init', '-q']);
-    git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-    return dir;
-  }
 
   const queueOf = (dir: string, area: 'curation' | 'memory'): string => path.join(dir, '.devflow', area, QUEUE);
   const rowsOf = (file: string): string[] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
@@ -261,8 +261,7 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
       const shim = path.join(base, 'shim');
       const log = path.join(base, 'git-calls.log');
       fs.mkdirSync(shim);
-      const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-      writeFakeExecutable(path.join(shim, 'git'), `#!/bin/bash\necho "$@" >> "${log}"\nexec "${real}" "$@"\n`);
+      writeFakeExecutable(path.join(shim, 'git'), `#!/bin/bash\necho "$@" >> "${log}"\nexec "${REAL_GIT}" "$@"\n`);
 
       capture(hook, plain, { PATH: `${shim}:${process.env.PATH ?? '/usr/bin:/bin'}` });
 

@@ -21,6 +21,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { pollForTerminalLine } from './helpers/poll-for-terminal-line.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
+import { useGitRepoTemplate } from './helpers/git-template.js';
 import { snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
 import { WORKER_AGENTS, validateWorkerValue } from '../src/core/agent-models.js';
 import { MEMORY_MIN_PERMISSION_VERSION } from '../src/cli/commands/memory.js';
@@ -28,10 +29,12 @@ import { FORBIDDEN_ARGV } from './fixtures/forbidden-argv.js';
 import {
   FIFO_RUN_BOUND_MS,
   FIFO_TEST_TIMEOUT_MS,
+  HOOK_BASH,
   HOOK_RUN_ALLOWANCE_MS,
   NODE_EXEC_STALL_MS,
   answersVersion,
   makeFifo,
+  onRunPath,
   releaseFifo,
   resolveOnPath,
   runGitForFarm,
@@ -99,22 +102,19 @@ function runWorker(
   extraEnv: Record<string, string> = {}
 ): { exitCode: number } {
   const fakePath = fakeClaudePath(shimDir);
-  try {
-    execSync(`bash "${BACKGROUND_UPDATER}" "${projectDir}"`, {
-      env: {
-        ...process.env,
-        HOME: homeDir,
-        PATH: fakePath,
-        ...extraEnv,
-      },
-      // stdio:'ignore' prevents Node.js blocking on open pipe (watchdog sleep 120 inherits fds)
-      stdio: 'ignore',
-    });
-    return { exitCode: 0 };
-  } catch (e: unknown) {
-    const err = e as { status?: number };
-    return { exitCode: err.status ?? 1 };
-  }
+  // Bash by its full path, with no shell in front: one process start per run.
+  const run = spawnSync(HOOK_BASH, [BACKGROUND_UPDATER, projectDir], {
+    env: {
+      ...process.env,
+      HOME: homeDir,
+      PATH: fakePath,
+      ...extraEnv,
+    },
+    // stdio:'ignore' prevents Node.js blocking on open pipe (watchdog sleep 120 inherits fds)
+    stdio: 'ignore',
+  });
+  if (run.error !== undefined) throw run.error;
+  return { exitCode: run.status ?? 1 };
 }
 
 function backdateMtime(filePath: string, secondsAgo: number): void {
@@ -270,62 +270,18 @@ function expectClaimedRowsPreserved(projectDir: string, claimed: Buffer): void {
   expect(fs.readFileSync(processingFile)).toEqual(claimed);
 }
 
-/** The committed repo that `initGitRepo` copies; built once per file by the top-level `beforeAll`. */
-let gitTemplateDir = '';
-
-/** A fresh repo holds a few dozen entries; the bound stops a walk that runs away. */
-const GIT_TEMPLATE_ENTRY_LIMIT = 2000;
-
-/** Throws when the template holds what a copy must not carry: a link, a lock file or a worktree entry. */
-function assertTemplateCopyable(root: string): void {
-  const pending = [root];
-  let seen = 0;
-  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
-    for (const name of fs.readdirSync(dir)) {
-      seen += 1;
-      if (seen > GIT_TEMPLATE_ENTRY_LIMIT) {
-        throw new Error(`git template holds more than ${GIT_TEMPLATE_ENTRY_LIMIT} entries`);
-      }
-      const entry = path.join(dir, name);
-      const info = fs.lstatSync(entry);
-      if (info.isSymbolicLink()) throw new Error(`git template holds a symbolic link: ${entry}`);
-      if (name === 'index.lock') throw new Error(`git template holds a lock file: ${entry}`);
-      if (info.isDirectory()) pending.push(entry);
-    }
-  }
-  if (fs.readFileSync(path.join(root, '.git', 'config'), 'utf8').includes('worktree')) {
-    throw new Error('git template config names a worktree');
-  }
-}
-
-beforeAll(() => {
-  gitTemplateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emr-git-template-'));
+/** Init scratch git repo: a copy of one committed repo (`.git` and README), built once per file. */
+const initGitRepo = useGitRepoTemplate((dir) => {
   const git = (...args: string[]): void => {
-    execFileSync('git', args, { cwd: gitTemplateDir });
+    execFileSync('git', args, { cwd: dir });
   };
   git('init', '-q');
   git('config', 'user.email', 'test@test.com');
   git('config', 'user.name', 'Test');
-  fs.writeFileSync(path.join(gitTemplateDir, 'README.md'), '# test\n');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# test\n');
   git('add', 'README.md');
   git('-c', 'maintenance.auto=false', 'commit', '-qm', 'init');
-  assertTemplateCopyable(gitTemplateDir);
 });
-
-afterAll(() => {
-  if (gitTemplateDir !== '') fs.rmSync(gitTemplateDir, { recursive: true, force: true });
-});
-
-/** Init scratch git repo: a copy of the template's `.git` and README */
-function initGitRepo(dir: string): void {
-  // An empty template path would make `.git` relative to the cwd: the checkout's own repository.
-  if (gitTemplateDir === '') throw new Error('initGitRepo ran before the top-level beforeAll built the git template');
-  fs.cpSync(path.join(gitTemplateDir, '.git'), path.join(dir, '.git'), {
-    recursive: true,
-    verbatimSymlinks: true,
-  });
-  fs.copyFileSync(path.join(gitTemplateDir, 'README.md'), path.join(dir, 'README.md'));
-}
 
 // =============================================================================
 // S1 — AC-F2/F3/C3: background-memory-update happy path
@@ -756,24 +712,19 @@ describe('S5: AC-P3 — double-spawn blocked by .working-memory.lock/', () => {
       const lockDir = path.join(projectDir, '.devflow', 'memory', '.working-memory.lock');
       fs.mkdirSync(lockDir);
 
-      // Run the second worker via Node execSync with a 3s timeout.
+      // Run the second worker with a 3s timeout.
       // The worker's acquire_lock loops with `sleep 1` per attempt (90s max).
       // After ~3s Node sends SIGTERM, aborting the lock-wait loop.
-      // We catch the SIGTERM exit and read the log for positive evidence.
-      try {
-        execSync(`bash "${BACKGROUND_UPDATER}" "${projectDir}"`, {
-          env: {
-            ...process.env,
-            HOME: homeDir,
-            PATH: fakeClaudePath(shimDir),
-          },
-          stdio: 'ignore',
-          timeout: 3000,
-        });
-      } catch {
-        // Expected: either SIGTERM from Node timeout (ETIMEDOUT) or non-zero exit.
-        // Either way the worker ran — we verify via the log file.
-      }
+      // The timeout or a non-zero exit is expected; the log file is the positive evidence.
+      spawnSync(HOOK_BASH, [BACKGROUND_UPDATER, projectDir], {
+        env: {
+          ...process.env,
+          HOME: homeDir,
+          PATH: fakeClaudePath(shimDir),
+        },
+        stdio: 'ignore',
+        timeout: 3000,
+      });
 
       // Positive evidence: the worker logged "Starting" (proves it ran, not a command-not-found).
       // The log is written before the lock-acquire loop.
@@ -3015,7 +2966,7 @@ describe('S27: the memory hooks never write through a symbolic link under .devfl
   }
 
   const runMemoryHook = (hook: string) =>
-    spawnWithStdin('bash', [hook], { input: JSON.stringify({ cwd: projectDir }), env: { ...process.env, HOME: homeDir } });
+    spawnWithStdin(HOOK_BASH, [hook], { input: JSON.stringify({ cwd: projectDir }), env: { ...process.env, HOME: homeDir } });
 
   it('background-memory-update: a link at the batch file leaves its target byte-identical, and no LLM run starts', () => {
     fs.mkdirSync(memoryDir, { recursive: true });
@@ -3136,7 +3087,7 @@ describe('S27: the memory hooks never write through a symbolic link under .devfl
     fs.symlinkSync(fifo, memoryFile);
 
     try {
-      const run = spawnWithStdin('bash', [PRE_COMPACT_HOOK], {
+      const run = spawnWithStdin(HOOK_BASH, [PRE_COMPACT_HOOK], {
         input: JSON.stringify({ cwd: projectDir }),
         env: { ...process.env, HOME: homeDir },
         timeout: FIFO_RUN_BOUND_MS,
@@ -3163,7 +3114,7 @@ describe('S27: the memory hooks never write through a symbolic link under .devfl
 
     let received = '';
     try {
-      const run = spawnWithStdin('bash', [PRE_COMPACT_HOOK], {
+      const run = spawnWithStdin(HOOK_BASH, [PRE_COMPACT_HOOK], {
         input: JSON.stringify({ cwd: projectDir }),
         env: { ...process.env, HOME: homeDir },
         timeout: FIFO_RUN_BOUND_MS,
@@ -3472,7 +3423,7 @@ describe('S28: the memory hooks never read through a symbolic link into the sess
   };
 
   const runMemoryHook = (hook: string) =>
-    spawnWithStdin('bash', [hook], { input: JSON.stringify({ cwd: projectDir }), env: { ...process.env, HOME: homeDir } });
+    spawnWithStdin(HOOK_BASH, [hook], { input: JSON.stringify({ cwd: projectDir }), env: { ...process.env, HOME: homeDir } });
 
   const writeRealMemory = (): void => {
     fs.writeFileSync(memoryFile, '## Now\n- the real working memory\n');
@@ -4191,7 +4142,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
     /** The hook runs against `cwd` as one argument, so a folder name is never read as shell syntax. */
     function runWorkerAt(cwd: string, extraEnv: Record<string, string> = {}): void {
-      spawnSync('bash', [BACKGROUND_UPDATER, cwd], {
+      spawnSync(HOOK_BASH, [BACKGROUND_UPDATER, cwd], {
         env: { ...process.env, HOME: homeDir, PATH: fakeClaudePath(shimDir), ...extraEnv },
         stdio: 'ignore',
         timeout: LEAN_RUN_TIMEOUT_MS,
@@ -5460,7 +5411,7 @@ describe('S36: the memory worker pauses while git tracks the memory folder, or d
   const memoryFile = (name: string): string => path.join(memoryDir(), name);
   const workerLog = (): string => fs.readFileSync(workerLogPath(projectDir, homeDir), 'utf-8');
   const runLines = (): string[] => workerLog().split('\n').filter(line => line.includes('] Run: ')).map(line => line.slice(line.indexOf('Run: ')));
-  const REAL_GIT = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const REAL_GIT = onRunPath('git');
   const PAUSED_START = 'SKIP: the memory area is paused (git tracks files in the memory folder, or did not answer); nothing read or written; no LLM run';
   const PAUSED_LATE = 'SKIP: the memory area is paused (git tracks files in the memory folder, or did not answer); nothing swapped or stamped; the batch stays in .processing';
   const SKIP_RUN_LINE = /^Run: cli=(unknown|2\.1\.293) argv=(none|lean) result=skip denials=(n\/a|unknown|\d+) removed=none$/;

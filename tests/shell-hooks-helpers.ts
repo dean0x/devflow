@@ -112,6 +112,30 @@ export function runGitForFarm(): string | undefined {
     : undefined;
 }
 
+/**
+ * The absolute path of the `name` that the run's PATH finds first, found without a
+ * process. Throws when the PATH has none: a fake that execs an empty path would pass
+ * for the wrong reason.
+ */
+export function onRunPath(name: string): string {
+  const found = resolveOnPath(name, process.env.PATH ?? '');
+  if (found === undefined || !path.isAbsolute(found)) {
+    throw new Error(`onRunPath: no absolute ${name} on the run PATH`);
+  }
+  return found;
+}
+
+/**
+ * The bash that runs each hook, found once per test file (each file loads this module
+ * once), by its full path. A start by full path makes no PATH search, and on macOS each
+ * missed PATH entry of a start costs time under a fork-heavy run. With no absolute bash
+ * on the PATH, the bare name keeps the PATH search.
+ */
+export const HOOK_BASH: string = (() => {
+  const found = resolveOnPath('bash', process.env.PATH ?? '');
+  return found !== undefined && path.isAbsolute(found) ? found : 'bash';
+})();
+
 /** A FIFO at `file`: no regular file, and an open of it for writing waits for a reader. */
 export function makeFifo(file: string): void {
   execFileSync('mkfifo', [file]);
@@ -222,7 +246,7 @@ export function execHook(
   input: string,
   options: { readonly env?: NodeJS.ProcessEnv; readonly cwd?: string } = {},
 ): string {
-  const run = spawnWithStdin('bash', [hookPath], { input, ...options });
+  const run = spawnWithStdin(HOOK_BASH, [hookPath], { input, ...options });
   if (run.kind === 'failed') {
     throw new Error(
       `hook ${path.basename(hookPath)} exited with status ${run.status} (signal ${run.signal})\n` +
@@ -238,7 +262,7 @@ export function runHook(
   homeDir: string,
   extraEnv: Record<string, string> = {},
 ): { stdout: string; stderr: string; exitCode: number } {
-  const run = spawnWithStdin('bash', [hookPath], {
+  const run = spawnWithStdin(HOOK_BASH, [hookPath], {
     input: JSON.stringify(input),
     env: { ...process.env, HOME: homeDir, ...extraEnv },
   });

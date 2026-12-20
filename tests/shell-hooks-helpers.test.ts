@@ -19,11 +19,14 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   FIFO_RUN_BOUND_MS,
+  HOOK_BASH,
   HOOKS_DIR,
   classifyStdinRun,
   execHook,
   makeFifo,
+  onRunPath,
   releaseFifo,
+  resolveOnPath,
   runHook,
   spawnWithStdin,
 } from './shell-hooks-helpers.js';
@@ -135,6 +138,33 @@ describe('runHook — exit code as a value, unchanged by the race', () => {
 
   it('reports the real non-zero exit, with stdout and stderr, when the hook fails before reading stdin', () => {
     expect(runHook(failsEarly, bigEvent, dir)).toEqual({ stdout: 'fail-out\n', stderr: 'fail-err\n', exitCode: 3 });
+  });
+});
+
+describe('onRunPath and HOOK_BASH — tools found once, by full path', () => {
+  it('onRunPath gives the absolute path of the first match on the run PATH', () => {
+    const git = onRunPath('git');
+    expect(path.isAbsolute(git)).toBe(true);
+    expect(git).toBe(resolveOnPath('git', process.env.PATH ?? ''));
+  });
+
+  it('onRunPath throws when the run PATH has no such tool', () => {
+    expect(() => onRunPath('devflow-no-such-tool')).toThrow(/no absolute devflow-no-such-tool on the run PATH/);
+  });
+
+  it('HOOK_BASH is the absolute bash that the run PATH finds first', () => {
+    expect(path.isAbsolute(HOOK_BASH)).toBe(true);
+    expect(path.basename(HOOK_BASH)).toBe('bash');
+    expect(HOOK_BASH).toBe(resolveOnPath('bash', process.env.PATH ?? ''));
+  });
+
+  it('runHook starts the hook with a PATH that holds no bash', () => {
+    const emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), 'no-bash-bin-'));
+    try {
+      expect(runHook(exitsCleanEarly, {}, dir, { PATH: emptyBin })).toEqual({ stdout: 'early-out\n', stderr: '', exitCode: 0 });
+    } finally {
+      fs.rmSync(emptyBin, { recursive: true, force: true });
+    }
   });
 });
 
