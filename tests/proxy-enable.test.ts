@@ -1,4 +1,4 @@
-import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
+import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { readProviderState } from '../src/core/provider-state-file.js';
 /**
  * Tests for runEnable spawn paths — the TDD anchor for the ARCH-1/REL-1/REL-2/CPLX-2 batch.
@@ -14,6 +14,8 @@ import { readProviderState } from '../src/core/provider-state-file.js';
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, promises as fs } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -28,6 +30,11 @@ import * as atomic from '../src/core/fs-atomic.js';
 import * as proxyLog from '../src/core/proxy-log.js';
 import * as linkedFolder from '../src/targets/claude-code/linked-folder.js';
 import { readManifest } from '../src/core/manifest.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
+import { RELAY_HOLD_FILE } from '../src/core/relay-hold-file.js';
+import { verifyRelayIdentity } from '../src/core/relay-identity.js';
+import { runSessionStart } from '../src/provider-session-start.js';
+import { requireBuiltCli, sandboxEnv } from './helpers.js';
 import {
   addProxyHooks,
   proxyCommand,
@@ -123,6 +130,46 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     });
   }
 
+  function runHud(home: string): string {
+    const hud = path.join(path.dirname(requireBuiltCli()), 'hud', 'index.js');
+    const result = spawnSync(process.execPath, [hud], {
+      cwd: home, env: sandboxEnv(home, { PATH: home }),
+      input: JSON.stringify({ cwd: home, model: { display_name: 'Test' } }),
+      encoding: 'utf-8', timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Test');
+    return result.stdout;
+  }
+
+  async function disableHeldRelay(home: string, binPath: string, port: number, agentPath: string) {
+    const machineDir = path.join(home, '.devflow');
+    const routingPath = path.join(machineDir, 'proxy-routing.json');
+    const holdPath = path.join(machineDir, RELAY_HOLD_FILE);
+    const readyPath = path.join(home, 'ready');
+    const child = spawn(process.execPath, [binPath, 'listen', 'held'], { cwd: home, env: sandboxEnv(home), stdio: 'ignore' });
+    await once(child, 'spawn');
+    const pid = child.pid;
+    if (pid === undefined || pid === process.pid) throw new Error('Expected the PID of a relay child');
+    await vi.waitFor(async () => expect(await fs.readFile(readyPath, 'utf-8')).toBe(String(pid)), { timeout: 2_000 });
+
+    await fs.writeFile(routingPath, JSON.stringify({ port }));
+    await fs.writeFile(path.join(machineDir, 'proxy.json'), JSON.stringify(proxyState.buildProxyState({
+      enabled: true, port, binPath, configPath: routingPath,
+    })));
+    await fs.writeFile(path.join(machineDir, 'proxy.pid'), `${pid}\n`, { mode: 0o600 });
+    await fs.writeFile(holdPath, JSON.stringify({ schema: 1, at: Date.now(), pid, running: '0.14.0', count: 1, commands: true }), { mode: 0o600 });
+    expect(runHud(home)).toContain('1 held: see devflow agents.');
+
+    await expect(parseProxy('--disable')).resolves.toBe(proxyCommand);
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(existsSync(holdPath)).toBe(false);
+    expect(child.signalCode).toBe('SIGTERM');
+    expect(await fs.readFile(agentPath, 'utf-8')).toContain('model: sonnet\n');
+    await fs.unlink(readyPath);
+  }
+
   async function enableWithRelay(
     version: string,
     mode: 'success' | 'detach_fails' | 'no_listener' | 'late' | 'doctor_fails' = 'success',
@@ -141,6 +188,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       namedFallback?: boolean;
       healthVersion?: string;
       signedIn?: readonly string[];
+      heldCatalog?: 'fresh' | 'stale';
       cursorPaid?: true;
       cursorOff?: true;
       cursorAgent?: true;
@@ -368,14 +416,31 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       if (shouldStop()) return;
       fs.writeFileSync(${JSON.stringify(path.join(home, 'listener-pid'))}, String(process.pid));
       const nonce = require('node:crypto').randomBytes(16).toString('hex');
+      const liveVersion = args[1] === 'held' ? '0.14.0' : ${JSON.stringify(doctorJson.PINNED_RELAY_VERSION)};
       const server = require('node:net').createServer((socket) => socket.once('data', () => {
         const name = ${JSON.stringify(options.health)} === 'foreign' ? 'other' : 'subswitch';
-        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: ${JSON.stringify(doctorJson.PINNED_RELAY_VERSION)}, pid: process.pid, nonce }));
+        socket.end('HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n' + JSON.stringify({ name, version: liveVersion, pid: process.pid, nonce }));
       })).listen(${port}, '127.0.0.1', () => fs.writeFileSync(readyPath, String(process.pid)));
       const stop = setInterval(() => { if (shouldStop()) server.close(); }, 20);
       const deadline = setTimeout(() => server.close(), 10000);
       server.once('close', () => { clearInterval(stop); clearTimeout(deadline); });
     `);
+    if (options.heldCatalog !== undefined) {
+      const isStale = options.heldCatalog === 'stale';
+      const cachedModel = isStale ? 'old-line' : 'sol';
+      const cacheDir = modelCacheDir(machineDir);
+      await writeCache(cacheDir, `external-models-v2-${version}`, JSON.stringify(modelPayload([modelRow('codex', cachedModel)])),
+        60_000, isStale ? Date.now() - 120_000 : undefined);
+      if (isStale) discoverExternal.mockResolvedValue({ ...externalCatalog, source: 'live' });
+      await fs.mkdir(path.dirname(agentPath), { recursive: true });
+      await fs.writeFile(agentPath, pinnedAgent.replace('gemini-3-pro', 'sonnet'));
+      await fs.writeFile(mappingPath, JSON.stringify({ version: 1, agents: { explore: { model: 'sol', provider: 'codex' } } }));
+      await disableHeldRelay(home, binPath, port, agentPath);
+      expect(modelDiscovery.getExternalModelsCached(cacheDir, version)).toMatchObject({
+        known: true, source: isStale ? 'stale-cache' : 'cache', subswitchVersion: version,
+        bareLines: new Map([[cachedModel, expect.objectContaining({ provider: 'codex' })]]),
+      });
+    }
     const settingsBeforeEnable = await fs.readFile(settingsPath, 'utf-8');
     const enable = parseProxy('--enable', '--port', String(port));
     if (mode === 'late') {
@@ -764,6 +829,28 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(process.exitCode).toBe(originalExitCode);
     expect(result.call?.blocks).toEqual({ gemini: { custom: true } });
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
+  });
+
+  it.each(['fresh', 'stale'] as const)('restores a held agent after disable and enable with a %s exact cache', async heldCatalog => {
+    const { agent, machineDir, pid, port } = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['codex'], heldCatalog });
+
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+    expect(await verifyRelayIdentity(port)).toMatchObject({ ok: true, value: {
+      pid: Number(pid.split('\n')[0]), version: doctorJson.PINNED_RELAY_VERSION, relayClass: 'capable',
+    } });
+    expect(modelDiscovery.discoverExternalModels).toHaveBeenCalledOnce();
+    expect(agent).toContain('model: sol\n');
+    expect(existsSync(path.join(machineDir, RELAY_HOLD_FILE))).toBe(false);
+
+    const print = vi.fn();
+    const log = vi.fn();
+    const spawnRefresh = vi.fn(() => { throw new Error('Unexpected provider refresh'); });
+    await runSessionStart({ devflowDir: machineDir, print, spawnRefresh, log });
+    expect(spawnRefresh).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+    expect(print.mock.calls.flat().join('\n')).not.toMatch(/External agents held|Restart external model routing/);
+    expect(runHud(path.dirname(machineDir))).not.toContain('held:');
   });
 
   it('warms only the external catalog on plain enable, not on plain refresh', async () => {
