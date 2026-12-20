@@ -919,8 +919,8 @@ export async function settleManifestStep<T>(input: {
     if (!persisted && !priorReadable) {
       try {
         captureMayBeOn = captureHookState(await io.readSettings(settingsPath, 'utf-8')) !== 'none';
-      } catch {
-        captureMayBeOn = true;
+      } catch (error) {
+        captureMayBeOn = !(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT');
       }
     }
   }

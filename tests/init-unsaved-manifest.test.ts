@@ -198,6 +198,20 @@ describe('settleManifestStep', () => {
     expectNoDrain(run.log);
   });
 
+  it('reports lock loss without a capture warning when the settings file is absent', async () => {
+    const run = fixture(null);
+    run.log.readSettings.mockRejectedValue(Object.assign(new Error('no such file or directory'), { code: 'ENOENT' }));
+    const step = await run.settle({ ok: true, value: null });
+
+    expect(step.kind).toBe('stop');
+    expect(run.log.error.mock.calls).toEqual([[
+      'Devflow no longer holds the update lock.\nDevflow installed files. Run `devflow init` again to finish.',
+    ]]);
+    expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
+    expect(run.log.warn).not.toHaveBeenCalled();
+    expectNoDrain(run.log);
+  });
+
   it('keeps the lock refusal error without adding a capture warning when there are no hooks', async () => {
     const run = fixture(null);
     run.log.readSettings.mockResolvedValue('{}');
