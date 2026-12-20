@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { knowledgeCommand } from '../../src/cli/commands/knowledge/index.js';
 import { handleList } from '../../src/cli/commands/knowledge/list.js';
 import * as assets from '../../src/core/assets.js';
+import * as knowledgeOkf from '../../src/core/knowledge-okf.js';
 
 vi.mock('@clack/prompts', () => ({
   intro: vi.fn(), outro: vi.fn(), log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -28,8 +30,11 @@ let temp: string;
 let checkout: string;
 let home: string;
 let output: string[];
+let previousExitCode: typeof process.exitCode;
 
 beforeEach(() => {
+  previousExitCode = process.exitCode;
+  process.exitCode = undefined;
   temp = realpathSync(mkdtempSync(join(tmpdir(), 'devflow-knowledge-list-')));
   checkout = join(temp, 'checkout');
   home = join(temp, 'home');
@@ -42,6 +47,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  process.exitCode = previousExitCode;
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.clearAllMocks();
@@ -62,6 +68,7 @@ function expectSkipped(text: string | RegExp): void {
   expect(vi.mocked(prompts.log.warn).mock.calls).toHaveLength(1);
   expect(prompts.log.warn).toHaveBeenCalledWith(expect.stringMatching(text));
   expect(prompts.log.info).not.toHaveBeenCalledWith(expect.stringContaining(noKnowledge));
+  expect(process.exitCode ?? 0).toBe(0);
 }
 
 const row = (slug: string) => [`  ${slug}`, `    areas:      src/${slug}, test/${slug}`, `    use when:   About ${slug}.`];
@@ -178,6 +185,7 @@ describe('knowledge list (TP-9, TP-17 to TP-21, TP-52)', () => {
     write(INDEX, oldLine('a'));
     await handleList();
     expect(prompts.log.info).toHaveBeenCalledWith(expect.stringContaining(noKnowledge));
+    expect(process.exitCode ?? 0).toBe(0);
   });
 
   it('refuses a checkout root mismatch before it reads a KB', async () => {
@@ -187,6 +195,7 @@ describe('knowledge list (TP-9, TP-17 to TP-21, TP-52)', () => {
     await handleList();
     expect(output).toEqual([]);
     expect(prompts.log.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('root mismatch'));
+    expect(process.exitCode).toBe(1);
   });
 
   it('does not fall back to the working folder if Git cannot answer', async () => {
@@ -195,6 +204,7 @@ describe('knowledge list (TP-9, TP-17 to TP-21, TP-52)', () => {
     await handleList();
     expect(output).toEqual([]);
     expect(prompts.log.error).toHaveBeenCalledTimes(1);
+    expect(process.exitCode).toBe(1);
   });
 
   it('reports one error if the package helper is present but its format library is missing', async () => {
@@ -205,6 +215,20 @@ describe('knowledge list (TP-9, TP-17 to TP-21, TP-52)', () => {
     await handleList();
     expect(output).toEqual([]);
     expect(prompts.log.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('format'));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('sets a failure status when the inventory reader returns an error', async () => {
+    const loaded = knowledgeOkf.loadKnowledgeOkf();
+    assert(loaded.ok);
+    vi.spyOn(knowledgeOkf, 'loadKnowledgeOkf').mockReturnValue({
+      ok: true,
+      value: { ...loaded.value, inventory: () => ({ ok: false, reason: 'error', paths: [] }) },
+    });
+    await handleList();
+    expect(output).toEqual([]);
+    expect(prompts.log.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('inventory'));
+    expect(process.exitCode).toBe(1);
   });
 
   it('does not emit control characters from index text', async () => {
@@ -212,6 +236,18 @@ describe('knowledge list (TP-9, TP-17 to TP-21, TP-52)', () => {
     write(INDEX, '* [src\x07/a](a/KNOWLEDGE.md) - About a.\n');
     await handleList();
     expect(output.join('\n')).not.toContain('\x07');
+  });
+
+  const formatChars = '\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069';
+  it.each([
+    ['frontmatter', header(`directories: [src${formatChars}/a]\ndescription: About${formatChars}a.`), null],
+    ['index', header('name: a'), `* [src${formatChars}/a](a/KNOWLEDGE.md) - About${formatChars}a.\n`],
+  ])('replaces invisible format characters in areas and descriptions from %s', async (_source, kb, index) => {
+    write('a/KNOWLEDGE.md', kb);
+    if (index !== null) write(INDEX, index);
+    await handleList();
+    const spaces = ' '.repeat(14);
+    expect(output).toEqual(['  a', `    areas:      src${spaces}/a`, `    use when:   About${spaces}a.`]);
   });
 });
 

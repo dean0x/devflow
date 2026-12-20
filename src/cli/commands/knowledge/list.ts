@@ -19,22 +19,27 @@ function countRefusal(file: KnowledgeFile, skipped: Record<string, number>): voi
   if (file.kind === 'limit') skipped.limit = (skipped.limit ?? 0) + 1;
 }
 
-/** File text is data. Do not pass terminal control characters to the display. */
+/** Replace control and invisible format characters before display. */
 function display(text: string): string {
-  return text.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, ' ');
+  return text.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ');
+}
+
+function reportError(message: string): void {
+  p.log.error(message);
+  process.exitCode = 1;
 }
 
 export async function handleList(): Promise<void> {
   const loaded = loadKnowledgeOkf();
   if (!loaded.ok) {
-    p.log.error(`Cannot load the feature knowledge reader (${basename(loaded.error.path)}: ${loaded.error.kind}).`);
+    reportError(`Cannot load the feature knowledge reader (${basename(loaded.error.path)}: ${loaded.error.kind}).`);
     return;
   }
 
   const reader = loaded.value;
   const location = reader.locateInventoryRoot();
   if (!location.ok) {
-    p.log.error(`Cannot read the feature knowledge root (${location.reason}).`);
+    reportError(`Cannot read the feature knowledge root (${location.reason}).`);
     return;
   }
 
@@ -42,7 +47,7 @@ export async function handleList(): Promise<void> {
   const inventory = reader.inventory(root);
   if (!inventory.ok) {
     if (inventory.reason === 'limit' || inventory.reason === 'unsafe path') warnSkipped({ [inventory.reason]: 1 });
-    else p.log.error(`Cannot read the feature knowledge inventory (${inventory.reason}).`);
+    else reportError(`Cannot read the feature knowledge inventory (${inventory.reason}).`);
     return;
   }
 
