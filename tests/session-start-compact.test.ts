@@ -18,7 +18,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { compactDirectiveText } from './helpers.js';
-import { HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS, runHook } from './shell-hooks-helpers.js';
+import { HOOK_RUN_ALLOWANCE_MS, HOOKS_DIR, NODE_EXEC_STALL_MS, runGitForFarm, runHook } from './shell-hooks-helpers.js';
+import { useGitRepoTemplate } from './helpers/git-template.js';
 import {
   claudeMdAuditRoots,
   loadClaudeMdAuditModule,
@@ -68,8 +69,10 @@ function buildFarm(base: string, opts: { jq: boolean; node: boolean }): Farm {
     fs.writeFileSync(wrapper, `#!/bin/bash\nprintf '%s\\n' "${name} $*" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(real)} "$@"\n`);
     fs.chmodSync(wrapper, 0o755);
   };
+  // The git wrapper execs the run's own git when it has one: /usr/bin/git on macOS is a
+  // shim that looks git up again on every call.
   for (const name of ['git', 'stat', 'date']) {
-    const real = system(name);
+    const real = name === 'git' ? runGitForFarm() ?? system(name) : system(name);
     if (real) wrap(name, real);
   }
   if (opts.node) wrap('node', process.execPath);
@@ -125,6 +128,12 @@ describe('session-start-context: Sections 5 and 6', () => {
     farmCache.clear();
   });
 
+  /** An empty repository, made once per file and copied for each test. */
+  const copyRepo = useGitRepoTemplate((dir) => {
+    const init = spawnSync('git', ['init', '-q', dir], { encoding: 'utf-8' });
+    expect(init.status, `git init failed: ${init.stderr}`).toBe(0);
+  });
+
   let tmp: string;
   let home: string;
   let repo: string;
@@ -140,9 +149,7 @@ describe('session-start-context: Sections 5 and 6', () => {
     machine = path.join(home, '.devflow');
     fs.mkdirSync(path.join(machine, 'logs'), { recursive: true });
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
-    repo = path.join(tmp, 'repo');
-    const init = spawnSync('git', ['init', '-q', repo], { encoding: 'utf-8' });
-    expect(init.status, `git init failed: ${init.stderr}`).toBe(0);
+    repo = copyRepo(path.join(tmp, 'repo'));
     plain = path.join(tmp, 'plain');
     fs.mkdirSync(plain);
     scriptsRoot = SCRIPTS_DIR;

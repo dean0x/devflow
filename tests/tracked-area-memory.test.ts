@@ -18,7 +18,8 @@ import * as path from 'path';
 
 import { git, snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
 import { AREA_PAUSE_NOTICE } from '../src/core/area-pause-notice.js';
-import { HOOKS_DIR, HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, answersVersion, runHook } from './shell-hooks-helpers.js';
+import { HOOKS_DIR, HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, answersVersion, onRunPath, runHook } from './shell-hooks-helpers.js';
+import { useGitRepoTemplate } from './helpers/git-template.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 const SESSION_START = path.join(HOOKS_DIR, 'session-start-memory');
@@ -28,6 +29,8 @@ const TEST_BUDGET_MS = 3 * (HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS);
 const MEMORY = '.devflow/memory';
 const NOTE = `${MEMORY}/tracked-note.txt`;
 const CANARY = 'WORKING-MEMORY-CANARY';
+/** The git that the fakes hand over to: found once per file, with no process. */
+const REAL_GIT = onRunPath('git');
 
 interface Envelope {
   hookSpecificOutput?: { additionalContext?: string };
@@ -36,6 +39,11 @@ interface Envelope {
 
 describe('the memory hooks and a memory folder that git tracks', { timeout: TEST_BUDGET_MS }, () => {
   const writeFakeExecutable = useWarmFakeExecutables();
+  /** A repository with one commit, built once per file and copied to `dir`. */
+  const repo = useGitRepoTemplate((dir) => {
+    git(dir, ['-c', 'init.defaultBranch=main', 'init', '-q']);
+    git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  });
   let base: string;
   let home: string;
   let main: string;
@@ -53,7 +61,7 @@ describe('the memory hooks and a memory folder that git tracks', { timeout: TEST
     // git and node log each call and run the real program; nohup logs and starts nothing, so a
     // Stop hook that would spawn the worker leaves a line. claude answers the worker's version probe.
     for (const name of ['git', 'node']) {
-      const real = name === 'node' ? process.execPath : spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+      const real = name === 'node' ? process.execPath : REAL_GIT;
       writeFakeExecutable(path.join(shimBin, name), `#!/bin/bash\necho "${name} $*" >> "${callLog}"\nexec "${real}" "$@"\n`);
     }
     writeFakeExecutable(path.join(shimBin, 'nohup'), `#!/bin/bash\necho "nohup $*" >> "${callLog}"\n`);
@@ -63,14 +71,6 @@ describe('the memory hooks and a memory folder that git tracks', { timeout: TEST
   afterEach(() => {
     fs.rmSync(base, { recursive: true, force: true });
   });
-
-  /** A repository with one commit at `dir`. */
-  function repo(dir: string): string {
-    fs.mkdirSync(dir, { recursive: true });
-    git(dir, ['-c', 'init.defaultBranch=main', 'init', '-q']);
-    git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-    return dir;
-  }
 
   const write = (dir: string, rel: string, content: string): void => {
     const abs = path.join(dir, rel);
@@ -82,10 +82,9 @@ describe('the memory hooks and a memory folder that git tracks', { timeout: TEST
 
   /** Make git fail for `ls-files` only: every other call still runs, so the hook gets as far as the check. */
   function makeListingFail(): void {
-    const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
     writeFakeExecutable(
       path.join(shimBin, 'git'),
-      `#!/bin/bash\necho "git $*" >> "${callLog}"\nfor a in "$@"; do\n  if [ "$a" = ls-files ]; then exit 2; fi\ndone\nexec "${real}" "$@"\n`,
+      `#!/bin/bash\necho "git $*" >> "${callLog}"\nfor a in "$@"; do\n  if [ "$a" = ls-files ]; then exit 2; fi\ndone\nexec "${REAL_GIT}" "$@"\n`,
     );
   }
 

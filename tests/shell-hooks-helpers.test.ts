@@ -19,11 +19,15 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   FIFO_RUN_BOUND_MS,
+  HOOK_BASH,
   HOOKS_DIR,
+  bashFor,
   classifyStdinRun,
   execHook,
   makeFifo,
+  onRunPath,
   releaseFifo,
+  resolveOnPath,
   runHook,
   spawnWithStdin,
 } from './shell-hooks-helpers.js';
@@ -135,6 +139,57 @@ describe('runHook — exit code as a value, unchanged by the race', () => {
 
   it('reports the real non-zero exit, with stdout and stderr, when the hook fails before reading stdin', () => {
     expect(runHook(failsEarly, bigEvent, dir)).toEqual({ stdout: 'fail-out\n', stderr: 'fail-err\n', exitCode: 3 });
+  });
+});
+
+describe('onRunPath, HOOK_BASH and bashFor — tools found by full path, with no process', () => {
+  it('onRunPath gives the absolute path of the first match on the run PATH', () => {
+    const git = onRunPath('git');
+    expect(path.isAbsolute(git)).toBe(true);
+    expect(git).toBe(resolveOnPath('git', process.env.PATH ?? ''));
+  });
+
+  it('onRunPath throws when the run PATH has no such tool', () => {
+    expect(() => onRunPath('devflow-no-such-tool')).toThrow(/no absolute devflow-no-such-tool on the run PATH/);
+  });
+
+  it('HOOK_BASH is the absolute bash that the run PATH finds first', () => {
+    expect(path.isAbsolute(HOOK_BASH)).toBe(true);
+    expect(path.basename(HOOK_BASH)).toBe('bash');
+    expect(HOOK_BASH).toBe(resolveOnPath('bash', process.env.PATH ?? ''));
+  });
+
+  it('bashFor gives the first absolute bash of the child PATH, else HOOK_BASH', () => {
+    const farm = fs.mkdtempSync(path.join(os.tmpdir(), 'bash-farm-'));
+    try {
+      fs.symlinkSync(HOOK_BASH, path.join(farm, 'bash'));
+      expect(bashFor(`${farm}:${process.env.PATH ?? ''}`)).toBe(path.join(farm, 'bash'));
+      expect(bashFor('/devflow-no-such-dir')).toBe(HOOK_BASH);
+      expect(bashFor(undefined)).toBe(HOOK_BASH);
+    } finally {
+      fs.rmSync(farm, { recursive: true, force: true });
+    }
+  });
+
+  it('runHook runs the hook under the bash that the child PATH finds first', () => {
+    const farm = fs.mkdtempSync(path.join(os.tmpdir(), 'bash-farm-'));
+    const marker = path.join(farm, 'ran');
+    try {
+      fs.writeFileSync(path.join(farm, 'bash'), `#!${HOOK_BASH}\n: > ${JSON.stringify(marker)}\nexec ${JSON.stringify(HOOK_BASH)} "$@"\n`, { mode: 0o755 });
+      expect(runHook(exitsCleanEarly, {}, dir, { PATH: farm })).toEqual({ stdout: 'early-out\n', stderr: '', exitCode: 0 });
+      expect(fs.existsSync(marker), 'the farm bash ran the hook').toBe(true);
+    } finally {
+      fs.rmSync(farm, { recursive: true, force: true });
+    }
+  });
+
+  it('runHook starts the hook with a PATH that holds no bash', () => {
+    const emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), 'no-bash-bin-'));
+    try {
+      expect(runHook(exitsCleanEarly, {}, dir, { PATH: emptyBin })).toEqual({ stdout: 'early-out\n', stderr: '', exitCode: 0 });
+    } finally {
+      fs.rmSync(emptyBin, { recursive: true, force: true });
+    }
   });
 });
 

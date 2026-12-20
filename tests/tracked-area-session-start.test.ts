@@ -17,13 +17,16 @@ import * as path from 'path';
 import { git, pathWithFailingGit, snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
 import { AREA_PAUSE_NOTICE } from '../src/core/area-pause-notice.js';
 import { MOVE_SKIP_NOTICE } from '../src/core/curation-move-skip.js';
-import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, runHook } from './shell-hooks-helpers.js';
+import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, onRunPath, runHook } from './shell-hooks-helpers.js';
+import { useGitRepoTemplate } from './helpers/git-template.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 
 const SESSION_CONTEXT = path.resolve(import.meta.dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'session-start-context');
 const TEST_BUDGET_MS = 2 * (HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS);
 const CURATION = '.devflow/curation';
 const LEGACY = '.devflow/learning';
+/** The git that the fakes hand over to: found once per file, with no process. */
+const REAL_GIT = onRunPath('git');
 
 interface Envelope {
   hookSpecificOutput?: { additionalContext?: string };
@@ -32,6 +35,11 @@ interface Envelope {
 
 describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_MS }, () => {
   const writeFakeExecutable = useWarmFakeExecutables();
+  /** A repository with one commit, built once per file and copied to `dir`. */
+  const repo = useGitRepoTemplate((dir) => {
+    git(dir, ['-c', 'init.defaultBranch=main', 'init', '-q']);
+    git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  });
   let base: string;
   let home: string;
   let main: string;
@@ -47,7 +55,7 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
     callLog = path.join(base, 'calls.log');
     fs.mkdirSync(shimBin);
     for (const name of ['git', 'node']) {
-      const real = name === 'node' ? process.execPath : spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+      const real = name === 'node' ? process.execPath : REAL_GIT;
       writeFakeExecutable(path.join(shimBin, name), `#!/bin/bash\necho "${name} $*" >> "${callLog}"\nexec "${real}" "$@"\n`);
     }
   });
@@ -55,13 +63,6 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
   afterEach(() => {
     fs.rmSync(base, { recursive: true, force: true });
   });
-
-  function repo(dir: string): string {
-    fs.mkdirSync(dir, { recursive: true });
-    git(dir, ['-c', 'init.defaultBranch=main', 'init', '-q']);
-    git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-    return dir;
-  }
 
   const write = (dir: string, rel: string, content: string): void => {
     const abs = path.join(dir, rel);
@@ -239,10 +240,9 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
 
     it('a git that does not finish listing is cut at the bound of the check and reads as unknown', () => {
       seedLedger(main);
-      const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
       const hang = path.join(base, 'hang');
       fs.mkdirSync(hang);
-      writeFakeExecutable(path.join(hang, 'git'), `#!/bin/bash\nfor a in "$@"; do\n  if [ "$a" = ls-files ]; then exec sleep 60; fi\ndone\nexec "${real}" "$@"\n`);
+      writeFakeExecutable(path.join(hang, 'git'), `#!/bin/bash\nfor a in "$@"; do\n  if [ "$a" = ls-files ]; then exec sleep 60; fi\ndone\nexec "${REAL_GIT}" "$@"\n`);
 
       const started = Date.now();
       const { envelope } = start('startup', { env: { PATH: `${hang}:${process.env.PATH ?? '/usr/bin:/bin'}` } });
@@ -253,10 +253,9 @@ describe('session start with a tracked curation folder', { timeout: TEST_BUDGET_
 
     it('a git that fails only for the listing, with an old folder present: the unknown notice replaces the move notice', () => {
       write(main, `${LEGACY}/notes.txt`, 'kept\n');
-      const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
       const fail = path.join(base, 'fail');
       fs.mkdirSync(fail);
-      writeFakeExecutable(path.join(fail, 'git'), `#!/bin/bash\nfor a in "$@"; do\n  if [ "$a" = ls-files ]; then exit 2; fi\ndone\nexec "${real}" "$@"\n`);
+      writeFakeExecutable(path.join(fail, 'git'), `#!/bin/bash\nfor a in "$@"; do\n  if [ "$a" = ls-files ]; then exit 2; fi\ndone\nexec "${REAL_GIT}" "$@"\n`);
 
       const { envelope, raw } = start('startup', { env: { PATH: `${fail}:${process.env.PATH ?? '/usr/bin:/bin'}` } });
 
