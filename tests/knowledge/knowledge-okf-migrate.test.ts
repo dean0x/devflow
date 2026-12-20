@@ -3,10 +3,12 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const helper = resolve(import.meta.dirname, '../../src/assets/scripts/knowledge-okf.cjs');
-const { main } = createRequire(import.meta.url)(helper) as {
+const requireScript = createRequire(import.meta.url);
+const fs: typeof import('node:fs') = requireScript('node:fs');
+const { main } = requireScript(helper) as {
   main: (argv: string[], deps: object) => Promise<{ code: number; line: string; notices: string[] }>;
 };
 const KB = '.devflow/features/a/KNOWLEDGE.md';
@@ -22,6 +24,8 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 type Exec = (file: string, args: string[], options: ExecFileSyncOptionsWithBufferEncoding) => Buffer;
+const testIdentity = { pid: 23, uid: process.getuid?.(), hostname: 'test-host', bootId: 'unknown', namespace: 'pid:[12]' };
+type Identity = Omit<typeof testIdentity, 'namespace'> & { namespace: string | null };
 function fixture(state: 'normal' | 'unborn' | 'no repository' | 'bare' = 'normal') {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'devflow-okf-migrate-')));
   roots.push(base);
@@ -43,7 +47,8 @@ function fixture(state: 'normal' | 'unborn' | 'no repository' | 'bare' = 'normal
   const head = () => git('rev-parse', 'HEAD').trim();
   const snapshot = () => ({ status: git('--no-optional-locks', 'status', '--porcelain=v1'), head: head(),
     index: readFileSync(path('.git/index')) });
-  const migrate = (deps: { cut?: (point: string) => void | Promise<void>; exec?: Exec; read?: (...args: unknown[]) => unknown } = {}) =>
+  const migrate = (deps: { cut?: (point: string) => void | Promise<void>; exec?: Exec; read?: (...args: unknown[]) => unknown;
+    identity?: Identity } = {}) =>
     main([process.execPath, helper, 'migrate'], { cwd: root, env, ...deps });
   const hook = (body: string) => {
     git('config', 'core.hooksPath', '.git/local-hooks');
@@ -89,6 +94,35 @@ it.each([
 });
 
 describe('OKF migration admission', () => {
+  it.each([
+    ['unreadable namespace', { ...testIdentity, namespace: null }],
+    ['unsupported hostname', { ...testIdentity, hostname: 'bad host' }],
+    ['oversize owner record', { ...testIdentity, hostname: 'h'.repeat(256) }],
+  ] as const)('leaves no lock residue on repeated refusal: %s', async (_reason, identity) => {
+    const f = fixture();
+    const before = readdirSync(f.path('.git'));
+    const check = await main([process.execPath, helper, 'check', 'a'], { cwd: f.root, env: f.env, identity });
+    const attempts = [await f.migrate({ identity }), await f.migrate({ identity })];
+    expect({ check, attempts, entries: readdirSync(f.path('.git')) }).toMatchObject({
+      check: { code: 2, line: 'KB_CHECK: refused (host identity) — paths: none' },
+      attempts: Array.from({ length: 2 }, () => ({ code: 2, line: 'KB_MIGRATION: skipped (host identity) — paths: none' })),
+      entries: before,
+    });
+  });
+
+  it('removes its temp when it cannot finish the holder write', async () => {
+    const f = fixture();
+    const before = readdirSync(f.path('.git'));
+    const sync = vi.spyOn(fs, 'fsyncSync').mockImplementationOnce(() => { throw new Error('holder sync failed'); });
+    try {
+      const result = await f.migrate();
+      expect({ result, entries: readdirSync(f.path('.git')) }).toMatchObject({
+        result: { code: 2, line: 'KB_MIGRATION: skipped (lock setup) — paths: none' },
+        entries: before,
+      });
+    } finally { sync.mockRestore(); }
+  });
+
   it.each(['no repository', 'unborn', 'bare'] as const)('skips a %s checkout', async (state) => {
     const f = fixture(state);
     const before = readdirSync(f.root);
@@ -183,6 +217,36 @@ describe('OKF migration transaction', () => {
     expect(f.layers(OLD)).toEqual(['disk\n', 'staged\n', 'base\n']);
     expect(f.git('ls-tree', 'HEAD', '--', KB, INDEX).match(/^100644 /gm)).toHaveLength(2);
     expectReleased(f);
+  });
+
+  it.each(['commit', 'rollback'] as const)('reports the %s outcome if lock release fails', async (outcome) => {
+    const f = fixture();
+    const base = f.head();
+    const rmdir = vi.spyOn(fs, 'rmdirSync');
+    const edit = 'user edit\n';
+    const cut = (point: string) => {
+      if (point === 'before-commit' && outcome === 'rollback') f.write(KB, edit);
+      if (point === 'after-lock-holder-removal') {
+        rmdir.mockImplementationOnce(() => { throw Object.assign(new Error('lock release failed'), { code: 'EACCES' }); });
+      }
+    };
+    try {
+      const result = await f.migrate({ cut });
+      const commit = outcome === 'commit' ? `; commit ${f.head().slice(0, 12)}` : '';
+      const paths = outcome === 'commit' ? `${LOCK}, ${KB}, ${INDEX}` : `${LOCK}, ${KB}`;
+      expect(result).toMatchObject({ code: 1, line: `KB_MIGRATION: failed (cleanup${commit}) — kept: ${paths}` });
+      expect(existsSync(f.path(LOCK))).toBe(true);
+      expect(existsSync(f.path(JOURNAL))).toBe(false);
+      if (outcome === 'commit') {
+        expect(f.git('show', '-s', '--format=%P')).toBe(`${base}\n`);
+        expect(f.layers(KB)).toEqual([OKF, OKF, OKF]);
+        expect(f.layers(INDEX)).toEqual([OKF_INDEX, OKF_INDEX, OKF_INDEX]);
+      } else {
+        expect(f.head()).toBe(base);
+        expect(f.layers(KB)).toEqual([edit, LEGACY, LEGACY]);
+        expect(f.layers(INDEX)).toEqual([LEGACY_INDEX, LEGACY_INDEX, LEGACY_INDEX]);
+      }
+    } finally { rmdir.mockRestore(); }
   });
 
   it('records the rename before a failed verification read', async () => {
@@ -368,6 +432,25 @@ describe('OKF migration transaction', () => {
     expect(f.head()).toBe(base);
     expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
     expect(f.layers(INDEX)).toEqual([LEGACY_INDEX, LEGACY_INDEX, LEGACY_INDEX]);
+    expectReleased(f);
+  });
+
+  it.each([0, 1] as const)('uses the exit status %i of a hook with more than 1 MiB of output', async (exit) => {
+    const f = fixture();
+    const base = f.head();
+    f.hook(`awk 'BEGIN { for (i = 0; i < 32768; i++) print "0123456789012345678901234567890123456789" }'\nexit ${exit}`);
+    const result = await f.migrate();
+    if (exit === 0) {
+      expect(result).toMatchObject({ code: 0, line: `KB_MIGRATION: done (2 files, commit ${f.head().slice(0, 12)})` });
+      expect(f.git('show', '-s', '--format=%P')).toBe(`${base}\n`);
+      expect(f.layers(KB)).toEqual([OKF, OKF, OKF]);
+      expect(f.layers(INDEX)).toEqual([OKF_INDEX, OKF_INDEX, OKF_INDEX]);
+    } else {
+      expect(result).toMatchObject({ code: 1, line: 'KB_MIGRATION: failed (commit or hook) — kept: none' });
+      expect(f.head()).toBe(base);
+      expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
+      expect(f.layers(INDEX)).toEqual([LEGACY_INDEX, LEGACY_INDEX, LEGACY_INDEX]);
+    }
     expectReleased(f);
   });
 

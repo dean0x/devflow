@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFile, execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { setImmediate: yieldTurn } = require('node:timers/promises');
 
@@ -24,6 +24,7 @@ const JOURNAL_VERSION = 'devflow-knowledge-journal 1';
 const ATTRS = ['filter', 'text', 'eol', 'ident', 'working-tree-encoding'];
 const TOKEN = '[0-9a-f]{32}';
 const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const OWNER_BYTES = 256;
 const OWNER = new RegExp(`^([1-9][0-9]{0,9}) (${TOKEN}) ([A-Za-z0-9_.-]+) (${UUID}|unknown) (pid:\\[[0-9]+\\]|none)\\n(?![\\s\\S])`);
 const CLAIM = new RegExp(`^break-${TOKEN}$(?![\\s\\S])`);
 const LOCK_TEMP = new RegExp(`^devflow-knowledge\\.lock\\.new-(${TOKEN})$(?![\\s\\S])`);
@@ -216,7 +217,7 @@ function childFailure(status, signal, stderr) {
 }
 
 function childOptions(cwd, env, timeout) {
-  return { cwd, env, maxBuffer: GIT_BYTES, timeout, killSignal: 'SIGKILL' };
+  return { cwd, env, timeout, killSignal: 'SIGKILL' };
 }
 
 // Give each read the same 30 s child allowance. Migration yields between paths
@@ -245,7 +246,7 @@ function runner(deps, migration = false, onGitFailure) {
     if (callsLeft-- <= 0) return null;
     const command = onGitFailure && file === 'git' ? args[3] : null;
     try {
-      return childBytes(exec(file, args, { ...childOptions(cwd, env, CHILD_MS), input, stdio: ['pipe', 'pipe', 'pipe'] }));
+      return childBytes(exec(file, args, { ...childOptions(cwd, env, CHILD_MS), maxBuffer: GIT_BYTES, input, stdio: ['pipe', 'pipe', 'pipe'] }));
     } catch (error) {
       const result = error.code ? null : childFailure(error.status, error.signal, error.stderr);
       if (command && !expectedMiss(command, args, result)) {
@@ -274,18 +275,21 @@ function git(run, cwd, env, args, input) {
   return run('git', ['-c', 'core.fsmonitor=false', ...argv], cwd, env, input);
 }
 
-function scopedCommit(ctx, names) {
+async function scopedCommit(ctx, names) {
   const args = ['-c', 'core.fsmonitor=false', '--literal-pathspecs', 'commit', '--only', '-m', COMMIT_MESSAGE, '--', ...names];
-  const options = childOptions(ctx.root, ctx.env, 300_000);
+  // Only the exit status matters. Hook output must not stop the commit.
+  const options = { ...childOptions(ctx.root, ctx.env, 300_000), stdio: 'ignore' };
+  const exitStatus = (status, signal) => Number.isInteger(status) && status >= 0 && !signal ? { status } : null;
   if (ctx.deps.exec) {
-    try { return Promise.resolve(childBytes(ctx.deps.exec('git', args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] }))); }
-    catch (error) { return Promise.resolve(error.code ? null : childFailure(error.status, error.signal, error.stderr)); }
+    try {
+      ctx.deps.exec('git', args, options);
+      return { status: 0 };
+    } catch (error) { return error.code ? null : exitStatus(error.status, error.signal); }
   }
   return new Promise((resolve) => {
-    const child = execFile('git', args, { ...options, encoding: 'buffer' }, (error, bytes, stderr) => {
-      resolve(error ? childFailure(error.code, error.signal, stderr) : childBytes(bytes));
-    });
-    child.stdin.end();
+    const child = spawn('git', args, options);
+    child.once('error', () => resolve(null));
+    child.once('close', (status, signal) => resolve(exitStatus(status, signal)));
   });
 }
 
@@ -583,6 +587,17 @@ function hostIdentity(run, root, env) {
   };
 }
 
+function lockIdentity(deps, run, root, env) {
+  const identity = deps.identity ?? hostIdentity(run, root, env);
+  const { pid, uid, hostname, bootId, namespace } = identity;
+  const token = randomBytes(16).toString('hex');
+  const bytes = Buffer.from(`${pid} ${token} ${hostname} ${bootId} ${namespace}\n`);
+  const owner = bytes.length <= OWNER_BYTES ? parseOwner(bytes) : null;
+  if (!Number.isInteger(uid) || uid < 0 || !owner || owner.pid !== pid || owner.hostname !== hostname ||
+      owner.bootId !== bootId || owner.namespace !== namespace) return null;
+  return { ...identity, token, bytes };
+}
+
 function parseOwner(bytes) {
   const match = OWNER.exec(bytes.toString('utf8'));
   if (!match || Number(match[1]) > 0x7fff_ffff) return null;
@@ -602,7 +617,7 @@ function ownDirectory(chain, identity) {
 }
 
 function readOwner(file, chain, libs, identity) {
-  const data = checkedFile(file, chain, libs.read, 256,
+  const data = checkedFile(file, chain, libs.read, OWNER_BYTES,
     (stat) => stat.uid === identity.uid && (stat.mode & PERMISSIONS) === PRIVATE && stat.nlink <= 2);
   return data.kind === 'file' ? { ...data, owner: parseOwner(data.bytes), file } : data;
 }
@@ -675,21 +690,6 @@ function inspectLock(meta, libs, identity, probePid) {
   return claim ? { kind: 'dead', chain, holder, claim } : { kind: 'busy' };
 }
 
-function writeOwner(file, chain, identity, token) {
-  const bytes = Buffer.from(`${identity.pid} ${token} ${identity.hostname} ${identity.bootId} ${identity.namespace}\n`);
-  if (!unchanged(chain) || !fs.constants.O_NOFOLLOW || bytes.length > 256 || !parseOwner(bytes)) return null;
-  try {
-    const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, PRIVATE);
-    try {
-      fs.fchmodSync(fd, PRIVATE);
-      fs.writeFileSync(fd, bytes);
-      fs.fsyncSync(fd);
-      const stat = fs.fstatSync(fd);
-      return unchanged(chain) && sameFile(stat, lstat(file)) ? { file, stat, bytes } : null;
-    } finally { fs.closeSync(fd); }
-  } catch { return null; }
-}
-
 function sameArtifact(item) {
   const stat = lstat(item.file);
   // Removing the paired link changes nlink, not the inode or its contents.
@@ -698,8 +698,7 @@ function sameArtifact(item) {
 
 function stillHeld(lock) {
   if (!unchanged(lock.chain) || !sameArtifact(lock.holder)) return false;
-  if (!lock.read) return true;
-  const holder = checkedFile(lock.holder.file, lock.chain, lock.read, 256,
+  const holder = checkedFile(lock.holder.file, lock.chain, lock.read, OWNER_BYTES,
     (stat) => sameEntry(lock.holder.stat, stat) && stat.nlink <= lock.holder.stat.nlink);
   return holder.kind === 'file' && holder.bytes.equals(lock.holder.bytes);
 }
@@ -728,21 +727,39 @@ function lockTempPath(meta, token) {
   return path.join(path.dirname(meta.lock), `${LOCK}.new-${token}`);
 }
 
-function makeLockTemp(meta, identity, token) {
+function makeLockTemp(meta, libs, identity) {
+  const { token, bytes } = identity;
   const dir = lockTempPath(meta, token);
-  if (!unchanged(meta.chain)) return null;
+  if (!unchanged(meta.chain)) return fail('lock setup');
+  let chain;
+  let temp;
   try {
     fs.mkdirSync(dir, { mode: 0o700 });
-    const chain = directories(meta.chain, [path.basename(dir)]);
-    if (!chain || !ownDirectory(chain, identity)) return null;
-    const holder = writeOwner(path.join(dir, 'holder'), chain, identity, token);
-    return holder ? { dir, chain, holder } : null;
-  } catch { return null; }
+    const created = directories(meta.chain, [path.basename(dir)]);
+    if (!created || !ownDirectory(created, identity)) return fail('lock setup');
+    chain = created;
+    const file = path.join(dir, 'holder');
+    const write = writeTemp(file, chain, bytes, PRIVATE);
+    if (!write.ok) {
+      if (write.item) {
+        const { stat } = write.item;
+        // A failed write can leave only a prefix of the owner record.
+        if (sameContents({ stat, bytes: bytes.subarray(0, stat.size) }, readArtifact(file, chain, libs, OWNER_BYTES))) {
+          unlinkTemp(write.item);
+        }
+      }
+      return fail('lock setup');
+    }
+    temp = { ok: true, dir, chain, holder: { file, stat: write.item.stat, bytes }, read: libs.read };
+    return temp;
+  } catch { return fail('lock setup'); }
+  finally { if (chain && !temp) discardLockTemp({ dir, chain }); }
 }
 
 function discardLockTemp(temp) {
   if (!unchanged(temp.chain)) return;
-  if (lstat(temp.holder.file) !== null && !unlinkOwned(temp.holder, temp.chain)) return;
+  if (temp.holder && lstat(temp.holder.file) !== null &&
+      (!stillHeld(temp) || !unlinkOwned(temp.holder, temp.chain))) return;
   try { fs.rmdirSync(temp.dir); } catch { /* Keep a temp we cannot prove empty. */ }
 }
 
@@ -764,9 +781,10 @@ function deadLockIntact(meta, seen, libs, identity, probePid) {
   });
 }
 
-function breakDead(meta, seen, libs, identity, probePid, token, checkpoint) {
-  const temp = makeLockTemp(meta, identity, token);
-  if (!temp) return null;
+function breakDead(meta, seen, libs, identity, probePid, checkpoint) {
+  const { token } = identity;
+  const temp = makeLockTemp(meta, libs, identity);
+  if (!temp.ok) return temp;
   const source = temp.holder.file;
   const claim = path.join(meta.lock, `break-${seen.claim.token}`);
   let published;
@@ -801,9 +819,10 @@ function breakDead(meta, seen, libs, identity, probePid, token, checkpoint) {
   return null;
 }
 
-function createLock(meta, libs, identity, token, checkpoint) {
-  const temp = makeLockTemp(meta, identity, token);
-  if (!temp) return null;
+function createLock(meta, libs, identity, checkpoint) {
+  const { token } = identity;
+  const temp = makeLockTemp(meta, libs, identity);
+  if (!temp.ok) return temp;
   const finish = () => {
     try {
       if (!stillHeld(temp)) return null;
@@ -817,9 +836,8 @@ function createLock(meta, libs, identity, token, checkpoint) {
 }
 
 function acquireLock(meta, seen, libs, identity, probePid, checkpoint) {
-  const token = randomBytes(16).toString('hex');
-  if (seen.kind === 'dead') return breakDead(meta, seen, libs, identity, probePid, token, checkpoint);
-  return seen.kind === 'free' ? createLock(meta, libs, identity, token, checkpoint) : null;
+  if (seen.kind === 'dead') return breakDead(meta, seen, libs, identity, probePid, checkpoint);
+  return seen.kind === 'free' ? createLock(meta, libs, identity, checkpoint) : null;
 }
 
 function cleanLockTemps(meta, libs, identity, probePid) {
@@ -1150,13 +1168,14 @@ function writtenPaths(ctx, targets, written, descriptions) {
   }).map(([name]) => name);
 }
 
-function migrationLine(status, code, paths = [], notices = []) {
-  const suffix = code ? ` — ${code === 1 ? 'kept' : 'paths'}: ${shownPaths(paths)}` : '';
+const migrationResult = (status, code, paths, notices, commit) => ({ status, code, paths, notices, commit });
+const skippedMigration = (error, ctx) => migrationResult(`skipped (${error.reason})`, 2, error.paths, ctx.notices);
+const failedMigration = (error, ctx) => migrationResult(`failed (${failureReason(error)})`, 1, error.paths, ctx.notices);
+
+function migrationLine({ status, code, paths, notices, lockPath }) {
+  const suffix = code ? ` — ${code === 1 ? 'kept' : 'paths'}: ${shownPaths(paths, lockPath)}` : '';
   return { code, line: `KB_MIGRATION: ${status}${suffix}`, notices };
 }
-
-const skippedMigration = (error, ctx) => migrationLine(`skipped (${error.reason})`, 2, error.paths, ctx.notices);
-const failedMigration = (error, ctx) => migrationLine(`failed (${failureReason(error)})`, 1, error.paths, ctx.notices);
 
 async function rollbackWrites(ctx, admission, targets, written, publication, cause) {
   const kept = new Set(cause.paths);
@@ -1263,8 +1282,8 @@ async function applyTargets(ctx, store, admission, plan, targets, staged) {
   if (!cleanup.ok) return failedMigration(fail(cleanup.reason, names), ctx);
   const finalHead = stableHead(ctx, { ...info, base: head.base });
   if (!finalHead.ok) return failedMigration(fail(finalHead.reason, names), ctx);
-  if (!removeJournal(ctx, journal.file)) return failedMigration(fail('cleanup', names), ctx);
-  return migrationLine(`done (${names.length} files, commit ${head.base.slice(0, 12)})`, 0, [], ctx.notices);
+  if (!removeJournal(ctx, journal.file)) return migrationResult('failed (cleanup)', 1, names, ctx.notices, head.base);
+  return migrationResult(`done (${names.length} files, commit ${head.base.slice(0, 12)})`, 0, names, ctx.notices, head.base);
 }
 
 function treeAt(ctx, info, base, names) {
@@ -1458,7 +1477,7 @@ async function underLock(ctx) {
   if (admission.info.branch !== info.branch || admission.info.base !== info.base) return skippedMigration(fail('head moved'), ctx);
   const plan = eligible(store, admission.tracked, ctx.libs.format);
   if (!plan.ok) return skippedMigration(plan, ctx);
-  if (!plan.targets.length) return migrationLine('done (nothing to convert)', 0, [], ctx.notices);
+  if (!plan.targets.length) return migrationResult('done (nothing to convert)', 0, [], ctx.notices);
   if (plan.targets.length > MAX_SLUGS) return skippedMigration(fail('limit', plan.targets), ctx);
   const staged = stagedDiff(ctx, info, info.base);
   if (!staged) return skippedMigration(fail('error'), ctx);
@@ -1467,8 +1486,10 @@ async function underLock(ctx) {
   return writeAndCommit(ctx, store, admission, plan, converted.targets, staged);
 }
 
-function shownPaths(paths) {
+function shownPaths(paths, lockPath) {
   const safe = ordered(new Set(paths.filter((name) => !CONTROL.test(name))));
+  const lockAt = safe.indexOf(lockPath);
+  if (lockAt > 0) safe.unshift(...safe.splice(lockAt, 1));
   const shown = safe.slice(0, MAX_OUTPUT);
   if (safe.length > MAX_OUTPUT) shown.push(`+${safe.length - MAX_OUTPUT} more`);
   return shown.join(', ') || 'none';
@@ -1565,16 +1586,19 @@ async function migrate(deps) {
     const { root, libs, git, run, env } = open;
     const meta = pathsForMetadata(git, root);
     if (!meta.ok) return skippedMigration(meta, ctx);
-    const identity = deps.identity ?? hostIdentity(run, root, env);
+    const identity = lockIdentity(deps, run, root, env);
+    if (!identity) return skippedMigration(fail('host identity'), ctx);
     const probePid = deps.probePid ?? process.kill;
     Object.assign(ctx, open, { meta, identity, probePid });
     const lockPaths = [path.relative(root, meta.lock)];
     const seen = inspectLock(meta, libs, identity, probePid);
-    lock = await acquireLock(meta, seen, libs, identity, probePid, deps.cut ? cut : undefined);
-    if (!lock) {
+    const acquiredLock = await acquireLock(meta, seen, libs, identity, probePid, deps.cut ? cut : undefined);
+    if (!acquiredLock) {
       if (interrupted) return failedMigration(fail('interrupted'), ctx);
       return busyMigration(ctx, lockPaths);
     }
+    if (acquiredLock.ok === false) return skippedMigration(acquiredLock, ctx);
+    lock = acquiredLock;
     ctx.lock = lock;
     if (lock.removed) notices.push('KB_LOCK: removed (owner ended)');
     const acquired = await cut('after-lock');
@@ -1587,8 +1611,10 @@ async function migrate(deps) {
       if (await releaseLock(lock, deps.cut ? cut : undefined)) {
         const kept = cleanLockTemps(ctx.meta, ctx.libs, ctx.identity, ctx.probePid);
         if (kept) notices.push(`KB_LOCK_TEMPS: kept (${kept})`);
-      } else if (result?.code !== 1 || !result.line.startsWith('KB_MIGRATION: failed (lock changed)')) {
-        result = failedMigration(fail('cleanup', [path.relative(ctx.root, ctx.meta.lock), ...(ctx.targets ?? [])]), ctx);
+      } else if (result.status !== 'failed (lock changed)') {
+        const lockPath = path.relative(ctx.root, ctx.meta.lock);
+        const commit = result.commit ? `; commit ${result.commit.slice(0, 12)}` : '';
+        result = { ...failedMigration(fail(`cleanup${commit}`, [lockPath, ...result.paths]), ctx), lockPath };
       }
     }
   }
@@ -1602,6 +1628,7 @@ function pendingCheck(location, meta, store, identity, probePid, notices, allowT
   if (seen.kind === 'busy' || (!allowTakeover && seen.kind === 'dead')) return refused(fail('lock held', lockPaths), notices);
   if (seen.kind === 'dead') {
     const lock = acquireLock(meta, seen, libs, identity, probePid);
+    if (lock?.ok === false) return refused(lock, notices);
     if (!lock || !releaseLock(lock)) return refused(fail('lock held', lockPaths), notices);
     notices.push('KB_LOCK: removed (owner ended)');
     const kept = cleanLockTemps(meta, libs, identity, probePid);
@@ -1629,7 +1656,8 @@ function check(slug, deps) {
       const meta = pathsForMetadata(git, location.root);
       if (!meta.ok) return refused(meta, notices);
       if (!inventoryIntact(store)) return refused(fail('unsafe path'), notices);
-      const identity = deps.identity ?? hostIdentity(run, location.root, env);
+      const identity = lockIdentity(deps, run, location.root, env);
+      if (!identity) return refused(fail('host identity'), notices);
       const probePid = deps.probePid ?? process.kill;
       const pending = pendingCheck(location, meta, store, identity, probePid, notices, true);
       if (pending) return pending;
@@ -1659,7 +1687,7 @@ function check(slug, deps) {
 
 function dispatch(mode, slug, argc, deps) {
   if (mode === 'migrate') {
-    return argc === 3 ? migrate(deps) : skippedMigration(fail('arguments'), { notices: [] });
+    return argc === 3 ? migrate(deps).then(migrationLine) : migrationLine(skippedMigration(fail('arguments'), { notices: [] }));
   }
   if (mode !== 'check' || argc !== 4 || typeof slug !== 'string' || !/^[a-z0-9-]{1,50}$(?![\s\S])/.test(slug)) {
     return refused(fail('bad slug'), []);
