@@ -14,7 +14,7 @@
  * from invoking the real claude binary and hanging for 120s.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync, execSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -33,6 +33,7 @@ import {
   HOOK_RUN_ALLOWANCE_MS,
   NODE_EXEC_STALL_MS,
   answersVersion,
+  bashFor,
   makeFifo,
   onRunPath,
   releaseFifo,
@@ -101,15 +102,15 @@ function runWorker(
   shimDir: string,
   extraEnv: Record<string, string> = {}
 ): { exitCode: number } {
-  const fakePath = fakeClaudePath(shimDir);
-  // Bash by its full path, with no shell in front: one process start per run.
-  const run = spawnSync(HOOK_BASH, [BACKGROUND_UPDATER, projectDir], {
-    env: {
-      ...process.env,
-      HOME: homeDir,
-      PATH: fakePath,
-      ...extraEnv,
-    },
+  const env = {
+    ...process.env,
+    HOME: homeDir,
+    PATH: fakeClaudePath(shimDir),
+    ...extraEnv,
+  };
+  // The bash of the run's PATH, by full path, with no shell in front: one process start per run.
+  const run = spawnSync(bashFor(env.PATH), [BACKGROUND_UPDATER, projectDir], {
+    env,
     // stdio:'ignore' prevents Node.js blocking on open pipe (watchdog sleep 120 inherits fds)
     stdio: 'ignore',
   });
@@ -716,11 +717,12 @@ describe('S5: AC-P3 — double-spawn blocked by .working-memory.lock/', () => {
       // The worker's acquire_lock loops with `sleep 1` per attempt (90s max).
       // After ~3s Node sends SIGTERM, aborting the lock-wait loop.
       // The timeout or a non-zero exit is expected; the log file is the positive evidence.
-      spawnSync(HOOK_BASH, [BACKGROUND_UPDATER, projectDir], {
+      const workerPath = fakeClaudePath(shimDir);
+      spawnSync(bashFor(workerPath), [BACKGROUND_UPDATER, projectDir], {
         env: {
           ...process.env,
           HOME: homeDir,
-          PATH: fakeClaudePath(shimDir),
+          PATH: workerPath,
         },
         stdio: 'ignore',
         timeout: 3000,
@@ -4142,8 +4144,9 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
     /** The hook runs against `cwd` as one argument, so a folder name is never read as shell syntax. */
     function runWorkerAt(cwd: string, extraEnv: Record<string, string> = {}): void {
-      spawnSync(HOOK_BASH, [BACKGROUND_UPDATER, cwd], {
-        env: { ...process.env, HOME: homeDir, PATH: fakeClaudePath(shimDir), ...extraEnv },
+      const env = { ...process.env, HOME: homeDir, PATH: fakeClaudePath(shimDir), ...extraEnv };
+      spawnSync(bashFor(env.PATH), [BACKGROUND_UPDATER, cwd], {
+        env,
         stdio: 'ignore',
         timeout: LEAN_RUN_TIMEOUT_MS,
       });
