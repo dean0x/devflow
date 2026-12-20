@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.31.0] - 2026-12-20
+
+### Changed
+
+- **Feature knowledge uses the Open Knowledge Format** ([#885](https://github.com/dean0x/devflow/issues/885)). Devflow writes new knowledge files and the features index in Open Knowledge Format (OKF) v0.3. The folder stays `.devflow/features/`. Other tools can now read your knowledge as a standard OKF bundle.
+- **Existing knowledge converts automatically.** You do not convert files by hand. On a clean branch, the first knowledge write-back converts the tracked knowledge files of the repository. The conversion has its own commit with a fixed message, before the normal knowledge commit. This commit is part of your branch, so review it with your other changes.
+- **Old and new files stay readable.** `devflow knowledge list` and the workflows read old, new and mixed knowledge files. `knowledge list` prints one warning line that counts the files it skips. Devflow 3.30.0 still lists and loads converted files through their frontmatter, so a team can upgrade one person at a time.
+- **Write-back checks the repository first.** Before each knowledge write, Devflow checks the knowledge files and the Git state. If the state is not safe, the write-back writes nothing and prints one line with the reason and the paths. These states stop the write-back: changed or uncommitted knowledge files, files with CRLF line ends that need conversion, Git filters, and a detached HEAD with unconverted files.
+- **Interrupted conversions recover.** If a conversion stops before it completes, the next write-back recovers it from a journal. Devflow removes a stale conversion lock only when it can prove that the owner process ended. A lock from another machine, a damaged lock or journal, or a Git lock from a stopped Git command needs a person to remove it.
+
+### Upgrade notes
+
+- After the upgrade, run `devflow init`. Init installs the conversion helper, `~/.devflow/scripts/knowledge-okf.cjs`. The Knowledge agent uses it to check and convert the bundle before each write.
+- Before the next knowledge write-back, commit or discard your changes to `.devflow/features/`. The conversion runs only on a clean branch.
+
+---
+
 ## [3.30.0] - 2026-12-20
 
 ### Changed
@@ -2810,7 +2827,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.30.0...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.31.0...HEAD
+[3.31.0]: https://github.com/dean0x/devflow/compare/v3.30.0...v3.31.0
 [3.30.0]: https://github.com/dean0x/devflow/compare/v3.29.1...v3.30.0
 [3.29.1]: https://github.com/dean0x/devflow/compare/v3.29.0...v3.29.1
 [3.29.0]: https://github.com/dean0x/devflow/compare/v3.28.0...v3.29.0
