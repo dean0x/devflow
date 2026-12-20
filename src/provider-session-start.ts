@@ -1,5 +1,5 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { mkdirSync, opendirSync, rmdirSync } from 'node:fs';
+import { existsSync, mkdirSync, opendirSync, rmdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { peekDoctorMarker } from './core/doctor-json.js';
@@ -11,9 +11,12 @@ import {
 } from './core/provider-state-file.js';
 import { logProxyDiagnostic, scrubChildEnv } from './core/proxy-log.js';
 import { isProxyEnabled, readProxyState, recordTrustedEntries, resolveProxyBin } from './core/proxy-state.js';
-import { verifyRelayIdentity, type RelayRestartDecision } from './core/relay-identity.js';
+import { verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision } from './core/relay-identity.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type ProxyUpdateLock } from './core/proxy-update-lock.js';
-import { canLaunchRelayUpgrade, describeRelayUpgrade } from './core/relay-upgrade.js';
+import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from './core/relay-upgrade.js';
+import { readOwnFileSync } from './core/read-own-file.js';
+import { compareRelayVersions, parseRelayPid, PINNED_RELAY_VERSION, RELAY_PID_POLICY } from './core/relay-facts.js';
+import { clearRelayHold, RELAY_HOLD_FILE, writeRelayHold } from './core/relay-hold-file.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -114,16 +117,63 @@ export function launchProviderRefresh(cli: string, devflowDir: string, claudeDir
 }
 
 type SavedRelay = { readonly port: number; readonly binPath: string | null; readonly configPath: string | null };
+type HoldTarget = Readonly<{
+  pid: number | undefined; decision: RelayRestartDecision; installed: InstalledRelay | undefined; holdWanted: boolean;
+}>;
+type HoldLaunchOutcome = 'refused' | 'dispatched' | 'failed';
+const RELAY_IDENTITY_BUDGET_MS = 2_000;
 
-/** @D-RELAY-COLD-SWAP The decision and the text for the relay that the saved state names. Session start and init read it here. */
-async function describeSavedRelay(devflowDir: string, saved: SavedRelay): Promise<ReturnType<typeof describeRelayUpgrade>> {
-  const [identity, installed] = await Promise.all([verifyRelayIdentity(saved.port, undefined, 2_000), resolveProxyBin()]);
-  return describeRelayUpgrade(devflowDir, identity, saved, installed.ok ? installed.value : undefined);
+async function countHeldForProbe(devflowDir: string, probe: RelayProbe): Promise<number | undefined> {
+  if (!isVersionHold(probe)) return undefined;
+  const { readHeldCount } = await import('./core/agent-models.js');
+  return readHeldCount(devflowDir);
+}
+
+/** @D-RELAY-COLD-SWAP Session start and init share the decision. Only session start needs the count. */
+async function describeSavedRelay(devflowDir: string, saved: SavedRelay, countHeld: boolean): Promise<{
+  readonly upgrade: ReturnType<typeof describeRelayUpgrade>; readonly target: HoldTarget;
+}> {
+  const [probe, bin] = await Promise.all([verifyRelayIdentity(saved.port, undefined, RELAY_IDENTITY_BUDGET_MS), resolveProxyBin()]);
+  const installed = bin.ok ? bin.value : undefined;
+  const count = countHeld ? await countHeldForProbe(devflowDir, probe) : undefined;
+  const upgrade = describeRelayUpgrade(devflowDir, probe, saved, installed, undefined, count);
+  return { upgrade, target: { pid: probe.ok ? probe.value.pid : undefined, decision: upgrade.decision,
+    installed, holdWanted: upgrade.parts !== undefined } };
+}
+
+/** @D-RELAY-HOLD-DISPLAY Publish from a fresh decision. Keep the session notice on the outer probe. */
+async function syncRelayHold(devflowDir: string, target: HoldTarget, outcome: HoldLaunchOutcome | undefined,
+  deps: Pick<SessionStartDeps, 'log'>): Promise<void> {
+  if (!target.holdWanted && !existsSync(join(devflowDir, RELAY_HOLD_FILE))) return;
+  const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
+    const dir = handle.devflowDir;
+    const state = await readProxyState(dir, true);
+    if (!state.ok || !state.value.enabled) return;
+    const probe = await verifyRelayIdentity(state.value.port, undefined, RELAY_IDENTITY_BUDGET_MS);
+    const pidFile = readOwnFileSync(join(dir, 'proxy.pid'), RELAY_PID_POLICY);
+    if (!probe.ok || probe.value.pid === undefined || pidFile.kind !== 'ok' || parseRelayPid(pidFile.bytes) !== probe.value.pid) return;
+
+    const { pid, version } = probe.value;
+    const count = await countHeldForProbe(dir, probe);
+    const now = Date.now();
+    const { decision, parts } = describeRelayUpgrade(dir, probe, state.value, target.installed, now, count);
+    if (outcome !== undefined && (pid !== target.pid || decision !== target.decision)) return;
+    const keep = outcome === undefined ? decision === 'hint' || decision === 'wait' : outcome !== 'dispatched';
+    if (!keep || parts === undefined || count === undefined) return clearRelayHold(handle, pid);
+
+    const runningOrder = compareRelayVersions(version, PINNED_RELAY_VERSION);
+    const installedOrder = compareRelayVersions(target.installed?.version, PINNED_RELAY_VERSION);
+    return writeRelayHold(handle, { pid, count, running: runningOrder !== null && runningOrder < 0 ? version : null,
+      commands: installedOrder !== null && installedOrder >= 0 }, now);
+  });
+  if (result.ok ? result.value?.ok === false : result.error !== 'busy') {
+    await (deps.log ?? logProxyDiagnostic)(devflowDir, '[provider session start] Cannot save relay hold state.');
+  }
 }
 
 async function readSwapDecision(devflowDir: string): Promise<RelayRestartDecision> {
   const state = await readProxyState(devflowDir);
-  return state.ok && state.value.enabled ? (await describeSavedRelay(devflowDir, state.value)).decision : 'none';
+  return state.ok && state.value.enabled ? (await describeSavedRelay(devflowDir, state.value, false)).upgrade.decision : 'none';
 }
 
 /**
@@ -156,16 +206,30 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
     const state = await readProxyState(devflowDir);
     if (!state.ok || !state.value.enabled) return 0;
     const print = deps.print ?? (text => process.stdout.write(text));
-    const { decision: skew, notice: upgradeNotice } = await describeSavedRelay(devflowDir, state.value);
+    const { upgrade: { decision: skew, notice: upgradeNotice }, target } = await describeSavedRelay(devflowDir, state.value, true);
+    const syncHold = (outcome?: HoldLaunchOutcome) => syncRelayHold(devflowDir, target, outcome, deps);
     const refreshFree = () => peekProxyUpdateLock(devflowDir) === 'free' && peekDoctorMarker(devflowDir) === 'free';
     const handoverFree = () => canLaunchRelayUpgrade(devflowDir);
     // @D-RELAY-COLD-SWAP A cold swap starts the refresh like a handover. Both skip the throttle.
-    const upgrade = (skew === 'restart' || skew === 'cold') && handoverFree();
     const swapPending = skew === 'restart' || skew === 'cold';
+    const upgrade = swapPending && handoverFree();
+    const heldSwap = swapPending && target.holdWanted;
     let printed = false;
+    let upgradePrinted = false;
     const printLine = (text: string) => { print((printed ? '\n' : '') + text); printed = true; };
-    const printUpgradeNotice = () => { if (upgradeNotice !== undefined) printLine(upgradeNotice); };
-    if (skew === 'hint' || skew === 'wait' || (swapPending && !upgrade)) printUpgradeNotice();
+    const printUpgradeNotice = () => {
+      if (upgradePrinted || upgradeNotice === undefined) return;
+      printLine(upgradeNotice);
+      upgradePrinted = true;
+    };
+    const refuseHeldSwap = async () => {
+      printUpgradeNotice();
+      await syncHold('refused');
+    };
+    if (!heldSwap) {
+      if (skew === 'hint' || skew === 'wait' || (swapPending && !upgrade)) printUpgradeNotice();
+      await syncHold();
+    }
     const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
     if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
     if (snapshot.kind === 'valid') {
@@ -174,17 +238,27 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
         const diagnostic = await showNotice(devflowDir, notice.occurrence, printLine);
         if (diagnostic !== null) await log(diagnostic);
       }
-      if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') return 0;
+      if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') {
+        if (heldSwap) await refuseHeldSwap();
+        return 0;
+      }
     }
     if (!refreshFree() || (upgrade && !handoverFree())) {
-      if (upgrade) printUpgradeNotice();
+      if (heldSwap) await refuseHeldSwap();
+      else if (upgrade) printUpgradeNotice();
       return 0;
     }
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
-    const reportLaunchFailure = () => {
-      if (upgrade) printUpgradeNotice();
-      return logFailure();
+    const reportLaunchFailure = async () => {
+      if (upgrade || target.holdWanted) printUpgradeNotice();
+      if (target.holdWanted) await syncHold('failed');
+      await logFailure();
     };
+    if (heldSwap) {
+      // A refused swap can still permit the regular refresh.
+      if (upgrade) await syncHold('dispatched');
+      else await refuseHeldSwap();
+    }
     try {
       launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh, skew === 'cold');
     } catch {
