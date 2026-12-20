@@ -41,7 +41,7 @@ const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_580
 /** The `knowledge_writeback` prompt as the implement command compiles it. */
 function writebackPrompt(): string {
   const text = requireDistFile('implement.md')
-  const start = text.indexOf('### Feature Knowledge Write-Back (Conditional)')
+  const start = text.indexOf('Feature Knowledge Write-Back (Conditional)')
   if (start === -1) throw new Error('implement.md carries no write-back section')
   return text.slice(start)
 }

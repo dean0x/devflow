@@ -43,7 +43,12 @@ const FILES: ReadonlyArray<{ readonly label: string; readonly text: string }> = 
   ]
 })()
 
-/** The fence table of the four compiled files as last pinned, from the parser below. */
+/**
+ * The fence table of the four compiled files as last pinned, from the parser below.
+ * Knowledge moves to Implement Phase 11 and Resolve Phase 9b so evidence follows write-back.
+ * At those phase keys the OKF index line changes the on digest from bed1e6fb to 53e748a4,
+ * and the curation-off digest from 0796535f to 884b91b7, in both commands.
+ */
 const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/implement.md': [
     ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
@@ -66,7 +71,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '53e748a4fbe560e044086e4b9ca8e501ec5fbebb6187d840bfad7717f8a128a9'],
+    ['Phase 11: Evidence', 'Knowledge', 1, '53e748a4fbe560e044086e4b9ca8e501ec5fbebb6187d840bfad7717f8a128a9'],
   ],
   'dist/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
@@ -77,10 +82,10 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, 'e1fe8256d1d5b2d473356cbd502b08e1b50d02ba83ca865d0f90f7d7defd9e75'],
     ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'c2069f8d526c5933f38886704c6b5371fe79bdd85143f7e88709cd51e9b116a0'],
-    ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'bf062d657f74f51c5918cb661b5b79290d68f2ed883930d092b091e7a61bbe2a'],
+    ['Phase 9b: Thread Resolution + Resolution Comment', 'Knowledge', 1, '53e748a4fbe560e044086e4b9ca8e501ec5fbebb6187d840bfad7717f8a128a9'],
+    ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'ea0cc2b7017d9fae7428a8da2327021f3d9ee75b31f90088353e5db2d0f25f9e'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '53e748a4fbe560e044086e4b9ca8e501ec5fbebb6187d840bfad7717f8a128a9'],
   ],
   'dist/curation-off/commands/implement.md': [
     ['Phase 1: Setup', 'Track', 1, 'ea704c7b935cf83c521105a19e21573432a8f50dcb05122a45cd824571603778'],
@@ -103,7 +108,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '884b91b734e9c3fd983c8d07748f96c8ec1babc64dd18efa0609b484edced479'],
+    ['Phase 11: Evidence', 'Knowledge', 1, '884b91b734e9c3fd983c8d07748f96c8ec1babc64dd18efa0609b484edced479'],
   ],
   'dist/curation-off/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
@@ -114,10 +119,10 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, 'bbd779426a35c58b4a736587a137408a1ebb1f19ed4061855cc5ffa74488f63c'],
     ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'c2069f8d526c5933f38886704c6b5371fe79bdd85143f7e88709cd51e9b116a0'],
-    ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'bf062d657f74f51c5918cb661b5b79290d68f2ed883930d092b091e7a61bbe2a'],
+    ['Phase 9b: Thread Resolution + Resolution Comment', 'Knowledge', 1, '884b91b734e9c3fd983c8d07748f96c8ec1babc64dd18efa0609b484edced479'],
+    ['Phase 9b: Thread Resolution + Resolution Comment', 'Test', 1, 'ea0cc2b7017d9fae7428a8da2327021f3d9ee75b31f90088353e5db2d0f25f9e'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 1, '87cc9e0dd74f4a2097179992b522e3f7ce806ab39b73ca5ca9bac8ee3fb95cc5'],
     ['Phase 9b: Thread Resolution + Resolution Comment', 'Git', 2, '5a032e03562856fb39f3d6f0e87621521e4029c39b863cf10b621337f668759d'],
-    ["Feature Knowledge Write-Back (Conditional)", 'Knowledge', 1, '884b91b734e9c3fd983c8d07748f96c8ec1babc64dd18efa0609b484edced479'],
   ],
 }
 
@@ -331,6 +336,22 @@ describe('every fenced Agent( spawn equals its pinned sha256 (AC-2)', () => {
     const agentTyped = collectFenceDigestDefects(implement.label, seed(implement.text, '### Phase 12: Report\n', '### Phase 12: Report\n\n```\nagentType: "Polish"\n"x"\n```\n'), PINNED_FENCES[implement.label])
     expect(agentTyped, 'a fence that spawns with agentType is pinned too').toHaveLength(1)
     expect(agentTyped[0]).toMatch(/a fence was added under "Phase 12: Report", Polish #1: [0-9a-f]{64}\./)
+  })
+
+  it.each(FILES)('$label: removing the Knowledge fence fails its phase pin', ({ label, text }) => {
+    const heading = label.endsWith('/implement.md') ? 'Phase 11: Evidence' : 'Phase 9b: Thread Resolution + Resolution Comment'
+    const fence = fenceOf(text, heading, 'Knowledge')
+    expect(collectFenceDigestDefects(label, seed(text, fence, ''), PINNED_FENCES[label]))
+      .toEqual([`${label}: the fence under "${heading}", Knowledge #1 is gone. Repin: ${REPIN_COMMAND}`])
+  })
+
+  it.each(FILES.filter(({ label }) => label.endsWith('/resolve.md')))('$label: removing subset mode fails the stale Test fence pin', ({ label, text }) => {
+    const heading = 'Phase 9b: Thread Resolution + Resolution Comment'
+    const fence = fenceOf(text, heading, 'Test')
+    const edited = seed(fence, 'PR_TESTS_ONLY: true\n', '')
+    const defects = collectFenceDigestDefects(label, seed(text, fence, edited), PINNED_FENCES[label])
+    expect(defects).toHaveLength(1)
+    expect(defects[0]).toContain(`the fence under "${heading}", Test #1 changed:`)
   })
 
   it('a heading inside a fence is text, and a spawn in prose is not a fence', () => {

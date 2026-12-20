@@ -54,6 +54,7 @@ import * as path from 'path'
 import {
   CODE_AGENT_TYPES,
   collectOrderViolations,
+  compiledBuilds,
   countOf,
   DEFAULT_BRANCH_FILL,
   ensurePrReadyReference,
@@ -1152,17 +1153,26 @@ const PHASE11 = '### Phase 11: Evidence'
 const EVIDENCE_RUN = 'verify-evidence.cjs" publish --pr {PR_NUMBER}'
 const EVIDENCE_SPAWN = '"OPERATION: update-pr-evidence'
 
-/** The push before the evidence call: claims keyed to a local HEAD must be in the PR before Phase 11 reads them. */
-const EVIDENCE_PUSH = 'git push origin HEAD; echo "exit=$?"'
-
-/** The Phase 11 push, made unique: Phase 10's preamble spells the same command, followed by "the gate". */
+/** Phase 11 must push from the same worktree as the knowledge HEAD check. */
+const EVIDENCE_PUSH = `git -C '{worktree}' push origin HEAD; echo "exit=$?"`
+const EVIDENCE_PUSH_FENCE = `\`\`\`bash\n${EVIDENCE_PUSH}\n\`\`\``
 const EVIDENCE_PUSH_ANCHOR = `${EVIDENCE_PUSH}\n\`\`\`\n\n\`exit=0\` continues to the script`
+
+const KNOWLEDGE_REFERENCE = 'At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.'
+const PERMITTED_PUSH = 'Unless write-back bars it, push once before the script — never force, and no retry:'
+const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
+const PHASE12_REPORT = '### Phase 12: Report'
+const QA_STOP = 'If `qa_retry_count > 2`: Report QA failures to user for decision. The run stops at the report (Phase 12)'
+const PR_STOP = 'If it returns `### Status: BLOCKED` or no PR number, report its reason to the user and stop at the report (Phase 12)'
 
 const PHASE11_ORDER: readonly OrderRule[] = [
   { label: 'the policy resolves before the publication partial reads it', before: 'resolve-evidence-policy.cjs', after: '**Evidence stub:**' },
   { label: 'REVIEW_PUBLICATION resolves in Phase 1', before: '**Evidence stub:**', after: '### Phase 2: Implement' },
   { label: 'Phase 11 follows the CI gate', before: '### Phase 10: CI Status Gate', after: PHASE11 },
-  { label: 'the push sits in Phase 11', before: PHASE11, after: EVIDENCE_PUSH_ANCHOR },
+  { label: 'the reference read sits in Phase 11', before: PHASE11, after: KNOWLEDGE_REFERENCE },
+  { label: 'the reference read precedes write-back', before: KNOWLEDGE_REFERENCE, after: KNOWLEDGE_LEAD },
+  { label: 'write-back precedes the evidence push', before: KNOWLEDGE_LEAD, after: EVIDENCE_PUSH_ANCHOR },
+  { label: 'the write-back gate precedes the push', before: PERMITTED_PUSH, after: EVIDENCE_PUSH_ANCHOR },
   { label: 'the push precedes the evidence call', before: EVIDENCE_PUSH_ANCHOR, after: EVIDENCE_RUN },
   { label: 'the evidence call sits in Phase 11', before: PHASE11, after: EVIDENCE_RUN },
   { label: 'the report follows the evidence call', before: EVIDENCE_RUN, after: '### Phase 12: Report' },
@@ -1199,8 +1209,8 @@ function collectEvidenceRunDefects(content: string): string[] {
 }
 
 /**
- * Named collector: what Phase 11's push lacks. It is the command's only push: one
- * bash fence, never forced, never retried, and a failure is a DEGRADED line rather
+ * Named collector: what Phase 11's push lacks. It uses one rooted Bash fence,
+ * never forces or retries, and a failure is a DEGRADED line rather
  * than a stop — the evidence call still runs, and an unpushed claim reads
  * UNVERIFIED rather than blocking the PR.
  */
@@ -1212,7 +1222,7 @@ function collectEvidencePushDefects(content: string): string[] {
   const out: string[] = []
   const pushes = parseFences(phase).filter(f => /\bgit\b[^\n]*\bpush\b/.test(f))
   if (pushes.length !== 1) out.push(`expected one push fence in Phase 11, found ${pushes.length}`)
-  if (pushes.some(f => !f.includes(EVIDENCE_PUSH))) out.push('the push is not the stated command')
+  if (pushes.some(f => f !== EVIDENCE_PUSH_FENCE)) out.push('the push does not use the checked worktree command')
   if (pushes.some(f => /(^|\s)(--force(-with-lease)?\b|-f\b|\+\S)/.test(f))) out.push('the push may force')
   if (!phase.includes('never force, and no retry')) out.push('the push does not say never force, no retry')
   if (!phase.includes('`TRACEABILITY: DEGRADED (evidence push failed)`')) out.push('a failed push names no DEGRADED reason')
@@ -1220,40 +1230,92 @@ function collectEvidencePushDefects(content: string): string[] {
   return out
 }
 
-describe('0b: Phase 11 pushes the branch before the evidence call', () => {
-  it('one unforced push precedes the call, and its failure is DEGRADED, never a stop', () => {
+function collectKnowledgePlacementDefects(md: string): string[] {
+  const report = phaseSection(md, PHASE12_REPORT)
+  if (report === null) return ['Phase 12 is absent']
+  const out: string[] = []
+  if (report.includes('Feature Knowledge Write-Back (Conditional)')) out.push('Phase 12 contains write-back')
+  if (/\bgit\b[^\n]*\bpush\b/.test(report)) out.push('Phase 12 can push after an early stop')
+  if (!phaseSection(md, H.p7)?.includes(`${QA_STOP}, so ${PHASE_7_STOP}.`)) out.push('QA retries do not stop before write-back')
+  if (!phaseSection(md, H.p9)?.includes(`${PR_STOP}; ${PHASE_9_STOP}.`)) out.push('a BLOCKED or missing PR does not stop before write-back')
+  const lead = md.indexOf(KNOWLEDGE_LEAD)
+  if (lead === -1) return [...out, 'write-back is absent']
+  const after = md.slice(lead)
+  if (['Code', 'Fix', 'Polish'].some(type => isAgentBlock(after, type))) out.push('a code writer follows write-back')
+  return out
+}
+
+describe('#891: Phase 11 writes knowledge before the push; early stops reach only the report', () => {
+  it.each(compiledBuilds('commands', 'implement'))('keeps write-back in Phase 11 in $label', ({ key, label, text }) => {
+    const order = key === 'both-off' || key.includes('compliance') ? PHASE11_ORDER_OFF : PHASE11_ORDER
+    expect(collectOrderViolations(label, text, order)).toEqual([])
+    expect(collectPhase11SkipDefects(text)).toEqual([])
+    expect(collectKnowledgePlacementDefects(text)).toEqual([])
+  })
+
+  it('reports an early stop that no longer skips write-back', () => {
     const md = implementMd()
-    // Per phase: the Phase 10 preamble pushes once for the CI gate, Phase 11 once for the evidence call.
-    const phase11 = md.slice(md.indexOf(PHASE11), md.indexOf('### Phase 12: Report'))
-    expect(phase11.split(EVIDENCE_PUSH).length - 1, 'the Phase 11 push is the corpus').toBe(1)
-    expect(md.split(EVIDENCE_PUSH).length - 1, 'the push command appears in Phase 10 and Phase 11 only').toBe(2)
+    expect(collectKnowledgePlacementDefects(seedOnce(md, QA_STOP, 'After the QA retries, continue'))).toEqual(['QA retries do not stop before write-back'])
+    expect(collectKnowledgePlacementDefects(seedOnce(md, PR_STOP, 'With no PR, continue'))).toEqual(['a BLOCKED or missing PR does not stop before write-back'])
+  })
+
+  it('reports a late write-back, a misplaced reference, a report push and each late writer shape', () => {
+    const md = implementMd()
+    const violations = (text: string) => collectOrderViolations('implement.md', text, PHASE11_ORDER)
+    const writeBack = md.slice(md.indexOf(KNOWLEDGE_LEAD), md.indexOf(PERMITTED_PUSH))
+    const lateGate = seedOnce(seedOnce(md, PERMITTED_PUSH, ''), EVIDENCE_PUSH_ANCHOR, `${EVIDENCE_PUSH_ANCHOR}\n${PERMITTED_PUSH}`)
+    expect(violations(lateGate)).toEqual([expect.stringContaining('[the write-back gate precedes the push]')])
+    expect(writeBack).toContain('Agent(subagent_type="Knowledge")')
+    const late = seedOnce(seedOnce(md, writeBack, ''), PHASE12_REPORT, `${PHASE12_REPORT}\n\n${writeBack}`)
+    expect(violations(late)).toEqual([expect.stringContaining('[write-back precedes the evidence push]')])
+    expect(collectKnowledgePlacementDefects(late)).toEqual(['Phase 12 contains write-back'])
+    const earlyRead = seedOnce(seedOnce(md, KNOWLEDGE_REFERENCE, ''), PHASE11, `${KNOWLEDGE_REFERENCE}\n\n${PHASE11}`)
+    expect(violations(earlyRead)).toEqual([expect.stringContaining('[the reference read sits in Phase 11]')])
+    expect(violations(seedOnce(md, KNOWLEDGE_REFERENCE, ''))).toEqual([
+      expect.stringContaining('[the reference read sits in Phase 11] after anchor absent'),
+      expect.stringContaining('[the reference read precedes write-back] before anchor absent'),
+    ])
+    expect(collectKnowledgePlacementDefects(seedOnce(md, PHASE12_REPORT, `${PHASE12_REPORT}\n\n\`\`\`bash\ngit push origin HEAD\n\`\`\``))).toEqual(['Phase 12 can push after an early stop'])
+    for (const writer of ['Spawn `Agent(subagent_type="Fix")`.', '```\nAgent(subagent_type="Code")\n```', '```\nagentType: "Polish"\n```']) {
+      expect(collectKnowledgePlacementDefects(seedOnce(md, KNOWLEDGE_LEAD, `${KNOWLEDGE_LEAD}\n\n${writer}`))).toEqual(['a code writer follows write-back'])
+    }
+  })
+})
+
+describe('0b: Phase 11 pushes the branch before the evidence call', () => {
+  it.each(IMPLEMENT_KEYS)('%s: pushes once from the checked worktree and continues on failure', key => {
+    const md = implementMdOfKey(key)
     expect(collectEvidencePushDefects(md)).toEqual([])
-    expect(collectOrderViolations('implement.md', md, PHASE11_ORDER)).toEqual([])
+    expect(countOf(md, EVIDENCE_PUSH), 'only Phase 11 uses the rooted push').toBe(1)
+    expect(countOf(md, CI_PUSH), 'only Phase 10 uses the CI push').toBe(1)
   })
 
   it('the Report surfaces the push\'s DEGRADED line and Phase 11 says the push never forces and never stops the run', () => {
     const md = implementMd()
     expect(md).toContain('or the fresh base step, Phase 10\'s push, Phase 11\'s push or Phase 11\'s script output carried one, surface them verbatim')
     const phase = md.slice(md.indexOf(PHASE11), md.indexOf('### Phase 12: Report'))
-    expect(phase).toContain('push the branch once before the script — never force, and no retry')
+    expect(phase).toContain(PERMITTED_PUSH)
     expect(phase).toContain('does not block: record `TRACEABILITY: DEGRADED (evidence push failed)`')
   })
 
-  it('known-bad probes: a push after the spawn, a forced push, a lost push and a blocking failure are reported', () => {
+  it('known-bad probes: a late, unrooted, forced or lost push and a blocking failure are reported', () => {
     const md = implementMd()
     const phase = md.slice(md.indexOf(PHASE11), md.indexOf('### Phase 12: Report'))
-    const pushFence = '```bash\n' + EVIDENCE_PUSH + '\n```\n\n'
+    const pushFence = `${EVIDENCE_PUSH_FENCE}\n\n`
     expect(phase.includes(pushFence), 'the push fence moved').toBe(true)
     const lastFence = md.lastIndexOf(pushFence)
     expect(lastFence, 'the Phase 11 push fence is the last one').toBeGreaterThan(md.indexOf(PHASE11))
     const late = (md.slice(0, lastFence) + md.slice(lastFence + pushFence.length)).replace('### Phase 12: Report', pushFence + '### Phase 12: Report')
     expect(collectOrderViolations('implement.md', late, PHASE11_ORDER).some(v => v.includes('the push precedes the evidence call'))).toBe(true)
-    const reseed = (to: string): string => md.slice(0, md.indexOf(PHASE11)) + md.slice(md.indexOf(PHASE11)).replace(EVIDENCE_PUSH, to)
-    expect(collectEvidencePushDefects(reseed('git push --force origin HEAD; echo "exit=$?"'))).toEqual([
-      'the push is not the stated command',
+    const reseed = (to: string): string => seedOnce(md, EVIDENCE_PUSH, to)
+    const wrongWorktree = 'the push does not use the checked worktree command'
+    expect(collectEvidencePushDefects(reseed(CI_PUSH))).toEqual([wrongWorktree])
+    expect(collectEvidencePushDefects(reseed(EVIDENCE_PUSH.replace('{worktree}', '{cwd}')))).toEqual([wrongWorktree])
+    expect(collectEvidencePushDefects(reseed(EVIDENCE_PUSH.replace('push origin', 'push --force origin')))).toEqual([
+      wrongWorktree,
       'the push may force',
     ])
-    expect(collectEvidencePushDefects(reseed('git push origin +HEAD; echo "exit=$?"'))).toContain('the push may force')
+    expect(collectEvidencePushDefects(reseed(EVIDENCE_PUSH.replace('origin HEAD', 'origin +HEAD')))).toContain('the push may force')
     expect(collectEvidencePushDefects(md.slice(0, lastFence) + md.slice(lastFence + pushFence.length))).toEqual(['expected one push fence in Phase 11, found 0'])
     expect(collectEvidencePushDefects(md.replace('run the script anyway', 'stop'))).toEqual(['a failed push may block the evidence call'])
   })
@@ -1912,8 +1974,8 @@ describe('#675: the Phase 6 lead-in names ALIGNED, the COMPLETE status of the si
   })
 })
 
-/** The push, as Phase 10's preamble spells it; the Phase 11 push spells the same command. */
-const CI_PUSH = EVIDENCE_PUSH
+/** The push in Phase 10's preamble. */
+const CI_PUSH = 'git push origin HEAD; echo "exit=$?"'
 
 /** Named collector: what Phase 10's push lacks — placement, no force, an exit check, a DEGRADED arm that waits for nothing. */
 function collectCiPushDefects(md: string): string[] {

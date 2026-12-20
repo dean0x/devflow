@@ -17,14 +17,12 @@ longer restates it.
 The checkout-root block lives once, in `knowledge_root()`, which expands the shared
 `root_paths()` step of `_docs_root.mds` (one `resolve-root.cjs` call, run once per run) and
 adds the knowledge fact. `knowledge_load()` carries it,
-and so does `knowledge_writeback()`, which a host with no load step uses. A host that renders
-`knowledge_load()` earlier in the same command calls `knowledge_writeback_after_load()`, whose
-Step 1 and Step 3 take the `{worktree}` that the load step resolved.
+and so does `knowledge_writeback()`, which a host with no load step uses. A host that resolves
+`{worktree}` earlier uses `knowledge_writeback_after_load()` for a separate section or
+`knowledge_writeback_inline()` inside a phase. Both forms use that root in Steps 1 and 3.
 
-A host that resolves `{worktree}` earlier with `docs_root()` can call `knowledge_load_after_root()`
-(implement does), which carries the load steps without a second root block. A host that calls it
-then calls `knowledge_writeback_after_load()` too, and the `{worktree}` that the docs-root step
-resolved serves the write-back.
+A host that resolves `{worktree}` with `docs_root()` can call `knowledge_load_after_root()`
+(implement does), which carries the load steps without a second root block.
 
 The import is selective and takes `root_paths` alone: that define has no imports of its own, so
 it adds one node to the scope of each define here.
@@ -149,7 +147,14 @@ Non-blocking: if the Knowledge agent fails, log the failure and continue.
 {{knowledge_writeback_steps()}}
 @end
 
+@define knowledge_writeback_inline():
+**Feature Knowledge Write-Back (Conditional).**
+
+{{knowledge_writeback_steps()}}
+@end
+
 @export knowledge_writeback
 @export knowledge_writeback_after_load
 @export knowledge_writeback_root
 @export knowledge_writeback_steps
+@export knowledge_writeback_inline

@@ -39,7 +39,7 @@ const { SETTINGS_FAIL_CLOSED_LINE } = createRequire(import.meta.url)(SETTINGS_SC
   readonly SETTINGS_FAIL_CLOSED_LINE: string;
 };
 
-const STEP_HEADING = '### Feature Knowledge Write-Back (Conditional)';
+const STEP_HEADING = 'Feature Knowledge Write-Back (Conditional)';
 const STEP_1 = '**Step 1';
 const STEP_2 = '**Step 2';
 const STEP_3 = '**Step 3';

@@ -41,6 +41,7 @@ import { COMPLIANCE_OFF_REMOVED_SKILL_FILES } from '../../src/core/compliance-of
 import { DEVFLOW_PLUGINS, skillsOf } from '../../src/core/plugins.js'
 import { INSTALL_CONFIGS } from '../install-snapshot-helpers.js'
 import { resolvePluginsToInstall } from '../../src/cli/commands/init-seed.js'
+import { seedOnce } from './level-guard-helpers.js'
 
 const REFERENCE_DIR = 'commands'
 const COMMANDS_DIR = path.join(ROOT, 'src', 'assets', 'commands')
@@ -67,7 +68,7 @@ const MOVED: readonly Moved[] = [
   { reference: 'commands/implement-evidence-asks.md', heading: 'Exception grammar', bytes: 1450, sha256: 'ef7b06a10105c86e3d2a572a6d2e2fbb95385bc6e8bf7b971a834e4386e89051', was: '_evidence_policy.mds, the body of evidence_exception()' },
   { reference: 'commands/implement-evidence-asks.md', heading: 'Record the exception', bytes: 566, sha256: '458cf3e415744aab954b2686f16d4c9fb5f1f3b9bfed1790e32a6a429d821ba8', was: 'implement.mds, the record paragraph' },
   { reference: 'commands/implement-evidence-asks.md', heading: 'Missing test plan ask', bytes: 1358, sha256: '032972c8f3a0443a7aed0863ce248e68393f26b666a940da80c1b0284558d59d', was: 'implement.mds, the missing-test-plan ask and its two options' },
-  { reference: 'commands/implement-revalidate.md', heading: 'Continuation path', bytes: 4302, sha256: '3049ede5e5810c50e6cb7bc4201f0d358c41503be71bfc0b02a2c83139bd8a58', was: 'implement.mds, the re-validation continuation path' },
+  { reference: 'commands/implement-revalidate.md', heading: 'Continuation path', bytes: 5726, sha256: 'e110726f9aaf133f4fee44a2dfcc65c323a054127ba1412f3aee0d4bdad117bf', was: 'implement.mds, the re-validation continuation path' },
 ]
 
 const digest = (text: string): string => createHash('sha256').update(Buffer.from(text, 'utf-8')).digest('hex')
@@ -108,6 +109,17 @@ describe('AC-405: the moved text is byte-identical to the text main held', () =>
     expect(wrapped, 'the seed must land').not.toBe(asks)
     expect(collectMoveDefects(MOVED, ref => (ref.endsWith('asks.md') ? wrapped : readAgentReference(ref)))).toEqual([
       'commands/implement-evidence-asks.md ## Ticket link ask: same length, different bytes',
+    ])
+  })
+
+  it.each([
+    ['prints `exit=0`', 'prints `exit=1`'],
+    ['knowledge write-back', 'knowledge write-bacx'],
+  ])('the continuation pin reports a change to %s', (from, to) => {
+    const reference = 'commands/implement-revalidate.md'
+    const changed = seedOnce(readAgentReference(reference), from, to)
+    expect(collectMoveDefects(MOVED, ref => (ref === reference ? changed : readAgentReference(ref)))).toEqual([
+      `${reference} ## Continuation path: same length, different bytes`,
     ])
   })
 
@@ -169,7 +181,7 @@ export function collectReadSiteDefects(name: string, paragraph: string, host: st
 describe('AC-406: every read path exists, is read, and resolves the config directory first', () => {
   it('each path a command names is a file of the skill, and each file is named by a command', () => {
     const files = referenceFiles()
-    expect(files, 'the reference directory is empty, so this guard proves nothing').toEqual(['code-review-levels.md', 'implement-evidence-asks.md', 'implement-levels.md', 'implement-revalidate.md', 'plan-levels.md', 'resolve-levels.md'])
+    expect(files, 'the reference directory is empty, so this guard proves nothing').toEqual(['code-review-levels.md', 'implement-evidence-asks.md', 'implement-levels.md', 'implement-revalidate.md', 'knowledge-evidence.md', 'plan-levels.md', 'resolve-levels.md'])
     const named = new Map(commandSources().map(s => [s.name, namedReferences(s.content)] as const).filter(([, refs]) => refs.length > 0))
     expect([...named.keys()], 'only a host reads a reference, never a shared partial').toEqual(['code-review', 'implement', 'plan', 'resolve'])
     const all = [...new Set([...named.values()].flat())].sort()
@@ -186,10 +198,18 @@ describe('AC-406: every read path exists, is read, and resolves the config direc
         expect(namedReferences(built), `${name}: the compiled command names the same files`).toEqual(namedReferences(content))
       }
     }
-    expect(namedReferences(requireDistFile('implement.md'))).toEqual(['implement-evidence-asks.md', 'implement-levels.md', 'implement-revalidate.md'])
     expect(namedReferences(requireDistFile('code-review.md'))).toEqual(['code-review-levels.md'])
     expect(namedReferences(requireDistFile('plan.md'))).toEqual(['plan-levels.md'])
-    expect(namedReferences(requireDistFile('resolve.md'))).toEqual(['resolve-levels.md'])
+  })
+
+  it.each([
+    { name: 'implement.md', files: ['implement-evidence-asks.md', 'implement-levels.md', 'implement-revalidate.md', 'knowledge-evidence.md'] },
+    { name: 'resolve.md', files: ['knowledge-evidence.md', 'resolve-levels.md'] },
+  ])('$name names the knowledge reference with its other references', ({ name, files }) => {
+    const body = requireDistFile(name)
+    expect(namedReferences(body)).toEqual(files)
+    const edited = seedOnce(body, '`{ref_dir}/knowledge-evidence.md`', 'the knowledge reference')
+    expect(namedReferences(edited)).toEqual(files.filter(file => file !== 'knowledge-evidence.md'))
   })
 
   it('known-bad probes: a path with no file and a read without the config-directory step are told apart', () => {
