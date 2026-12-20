@@ -221,9 +221,10 @@ function decodeConfigBytes(buf) {
  * @param {string} filePath
  * @param {number} maxBytes
  * @param {boolean} followSymlinks
+ * @param {(entry: fs.Stats) => boolean} [verify] - optional caller policy, checked on the descriptor before and after the read
  * @returns {BoundedRead}
  */
-function readBoundedRegularFile(filePath, maxBytes, followSymlinks) {
+function readBoundedRegularFile(filePath, maxBytes, followSymlinks, verify) {
   let st;
   try {
     st = followSymlinks ? fs.statSync(filePath) : fs.lstatSync(filePath);
@@ -243,7 +244,7 @@ function readBoundedRegularFile(filePath, maxBytes, followSymlinks) {
   }
   try {
     const fst = fs.fstatSync(fd);
-    if (!fst.isFile() || fst.size > maxBytes) return { kind: 'refused' };
+    if (!fst.isFile() || fst.size > maxBytes || (verify && !verify(fst))) return { kind: 'refused' };
     // One byte past the stat'd size: a file that grew between the stat and the
     // read is refused rather than truncated into something that parses.
     const buf = Buffer.alloc(fst.size + 1);
@@ -254,7 +255,7 @@ function readBoundedRegularFile(filePath, maxBytes, followSymlinks) {
       total += n;
       if (total === buf.length) break;
     }
-    if (total > fst.size) return { kind: 'refused' };
+    if (total > fst.size || (verify && !verify(fs.fstatSync(fd)))) return { kind: 'refused' };
     return { kind: 'ok', bytes: buf.subarray(0, total) };
   } catch (_) {
     return { kind: 'refused' };

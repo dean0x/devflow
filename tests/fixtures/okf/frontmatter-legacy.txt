@@ -1,0 +1,579 @@
+=== ambient-orchestrator
+---
+feature: ambient-orchestrator
+name: Ambient orchestrator (session-start hooks and charter)
+description: "Use when editing the orchestrator charter, the preamble or session-start hooks, the compact resume directive, the CLAUDE.md import audit or the auto-compact flag. Keywords: ambient, charter, compact, systemMessage."
+category: architecture
+directories: [src/assets/scripts/hooks, src/assets/scripts/hooks/assets, src/assets/scripts/claude-md-audit.cjs, src/core/claude-md-audit.ts, src/core/flags.ts, src/cli/commands/ambient.ts, src/core/plugins.ts, src/targets/claude-code/charter-render.ts]
+created: 2026-07-04
+updated: 2026-11-10
+---
+=== bug-analysis-static-analysis
+---
+feature: bug-analysis-static-analysis
+name: /bug-analysis static analysis (scanner fences, status contract and guards)
+description: "Use when editing Phase 2 or Phase 7 of bug-analysis.mds, a scanner fence, the exit-status rule, STATIC_FINDINGS/STATIC_STATUS, or tests/bug-analysis Group 3b. Keywords: semgrep, snyk, codeql, sarif, exit=."
+category: domain-knowledge
+directories: [src/assets/commands/, tests/bug-analysis/]
+created: 2026-10-23
+updated: 2026-10-28
+---
+=== command-shared-partials
+---
+feature: command-shared-partials
+name: Command Shared Partials
+description: "Use when changing the settings block, decisions step, curation arms, _tracker.mds, COMMAND_INPUT or the ISSUE_REF vocabulary that the command hosts share. Keywords: declared receivers, decisions_load, issue_capture_note."
+category: architecture
+directories:
+  - src/assets/commands/_partials/_decisions.mds
+  - src/assets/commands/_partials/_settings.mds
+  - src/assets/commands/_partials/_tracker.mds
+  - dist/commands
+  - dist/curation-off/commands
+  - tests/decisions
+  - tests/curation
+  - tests/seams
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== compliance-feature-release-trace
+---
+feature: compliance-feature-release-trace
+name: Release Evidence & Trace Map
+description: "Use when changing release evidence: gather-release-evidence, release-trace.cjs, shipped-check, create-release notes and tag gate. Keywords: TRACE_MAP, LAST_TAG, SHIPPED_GRAMMAR, TRACEABILITY_EXCEPTIONS."
+category: domain-knowledge
+directories:
+  - src/assets/scripts/release-trace.cjs
+  - src/assets/commands/release.mds
+  - src/assets/mds/git
+  - tests/tracker
+  - tests/evidence
+created: 2026-10-10
+updated: 2026-12-13
+---
+=== compliance-feature-traceability
+---
+feature: compliance-feature-traceability
+name: Compliance Traceability Contract (Git and Track Agents)
+description: "Use when changing Git or Track agent traceability: D1-D11 markers, D4 degradation, D9/D10/D11 gates, containment, Handoff Values. Keywords: DEGRADED, THREAD_MAP, ISSUE_PR_LINK, PR_HOST_OPS."
+category: architecture
+directories:
+  - src/assets/agents/git.mds
+  - src/assets/agents/track.mds
+  - src/assets/mds/tracker/_github.mds
+  - src/assets/mds/tracker/_common.mds
+  - src/assets/mds/git
+  - src/assets/commands/_partials/_tracker.mds
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== compliance-feature
+---
+feature: compliance-feature
+name: Compliance Feature & SDLC Traceability
+description: "Use when changing the compliance feature: framework registry, converge, CLI, rule stamping, the settings-line lens, evidence floor, review gate level. Keywords: COMPLIANCE_FRAMEWORKS, COMPLIANCE_ACTIVE, GATE_LEVEL."
+category: architecture
+directories:
+  - src/core/compliance.ts
+  - src/core/compliance-compose.ts
+  - src/targets/claude-code/compliance-install.ts
+  - src/cli/commands/compliance.ts
+  - src/cli/commands/compliance-prompts.ts
+  - src/assets/skills/compliance
+  - src/assets/rules/compliance.md
+  - src/assets/scripts/resolve-evidence-policy.cjs
+  - src/assets/commands/_partials/_compliance.mds
+  - src/assets/commands/code-review.mds
+  - src/assets/skills/agent-references/references/commands/code-review-levels.md
+  - src/assets/commands/plan.mds
+  - src/assets/commands/implement.mds
+  - src/assets/commands/resolve.mds
+  - src/assets/commands/debug.mds
+  - src/assets/skills/gap-analysis/references/compliance.md
+created: 2026-08-20
+updated: 2026-10-30
+---
+=== curation-capture-system-agent
+---
+feature: curation-capture-system-agent
+name: Curate agent, queue claim, directives and CLI
+description: "Use when changing the Curate agent, the queue claim and heartbeat, session-start-context directives, the devflow curation CLI, the store TS seam or HUD counts. Keywords: claim-queue, CURATION MAINTENANCE."
+category: architecture
+directories:
+  - src/assets/agents/curate.md
+  - src/assets/skills/agent-references/references/curate
+  - src/assets/agents/setup.md
+  - src/assets/scripts/hooks/session-start-context
+  - src/cli/commands/curation.ts
+  - src/core/curation-store.ts
+  - src/core/curation-move.ts
+  - src/core/curation-move-notice.ts
+  - src/core/curation-move-skip.ts
+  - src/core/tracked-areas.ts
+  - src/core/observations.ts
+  - src/core/curate-tuning-config.ts
+  - src/core/curation-queue-cleanup.ts
+  - src/core/queue-drain.ts
+  - src/hud/components/curation-counts.ts
+created: 2026-10-10
+updated: 2026-10-21
+---
+=== curation-capture-system-delivery
+---
+feature: curation-capture-system-delivery
+name: Decisions delivery and curation variants
+description: "Use when changing how DECISIONS_CONTEXT reaches agents, curation:on/off arms, dist/curation-off, the init and curation --enable/--disable converge, or the session-start Index line. Keywords: apply-decisions."
+category: architecture
+directories:
+  - src/assets/commands/_partials/_decisions.mds
+  - src/assets/skills/apply-decisions/SKILL.md
+  - src/assets/agents/skim.mds
+  - src/assets/agents/_partials/_code.mds
+  - src/assets/agents/code.mds
+  - src/assets/agents/fix.mds
+  - src/assets/agents/refactor.mds
+  - src/core/curation-variants.ts
+  - src/targets/claude-code/curation-install.ts
+  - src/core/assets.ts
+  - src/core/plugins.ts
+created: 2026-10-10
+updated: 2026-12-01
+---
+=== curation-capture-system-links
+---
+feature: curation-capture-system-links
+name: Symbolic-link and safe-create rules under .devflow
+description: "Use when a hook, store writer, CLI command, root .gitignore write or HUD read touches .devflow files, or a queue, batch or backup is created or trimmed. Keywords: symlink, df_no_symlink_below, noclobber."
+category: conventions
+directories:
+  - src/assets/scripts/hooks
+  - src/assets/scripts/hooks/lib/curation-move.cjs
+  - src/core/linked-path.ts
+  - src/core/queue-drain.ts
+  - src/targets/claude-code/post-install.ts
+  - src/hud/components/curation-counts.ts
+created: 2026-10-10
+updated: 2026-10-21
+---
+=== curation-capture-system-memory-backup-json
+---
+feature: curation-capture-system-memory-backup-json
+name: Pre-compact backup and jq-less JSON fallback
+description: "Use when changing pre-compact-memory, backup.json, the first-note bootstrap, hooks/json-parse or the json-helper.cjs generic ops; not the worker. Keywords: backup.json, json-parse, jq-less."
+category: component-patterns
+directories:
+  - src/assets/scripts/hooks/pre-compact-memory
+  - src/assets/scripts/hooks/session-start-memory
+  - src/assets/scripts/hooks/json-parse
+  - src/assets/scripts/hooks/json-helper.cjs
+created: 2026-11-23
+updated: 2026-11-23
+---
+=== curation-capture-system-memory-worker
+---
+feature: curation-capture-system-memory-worker
+name: Memory worker
+description: "Use when changing the memory worker, queue claim and recovery merge, note cap, stamp, session pairing, memory-permission or the claude -p argv; not backup.json or json-parse. Keywords: verify_and_swap."
+category: component-patterns
+directories:
+  - src/assets/scripts/hooks/memory-worker
+  - src/assets/scripts/hooks/background-memory-update
+  - src/assets/scripts/hooks/memory-permission
+  - src/assets/scripts/hooks/pre-compact-memory
+  - src/assets/scripts/hooks/session-start-memory
+  - src/assets/scripts/hooks/is-hex-sha
+  - src/core/agent-models.ts
+  - src/cli/commands/memory.ts
+created: 2026-10-10
+updated: 2026-11-23
+---
+=== curation-capture-system-store
+---
+feature: curation-capture-system-store
+name: Curation store, ops and rendering
+description: "Use when changing curation-store.cjs, a json-helper curation op, the observation or ledger schema, the one lock, or rendered decisions.md, pitfalls.md and index.md. Keywords: put-observation, assign-anchor."
+category: architecture
+directories:
+  - src/assets/scripts/hooks/lib/curation-store.cjs
+  - src/assets/scripts/hooks/lib/curation-move.cjs
+  - src/assets/scripts/hooks/lib/tracked-areas.cjs
+  - src/assets/scripts/hooks/lib/render-decisions.cjs
+  - src/assets/scripts/hooks/lib/decisions-format.cjs
+  - src/assets/scripts/hooks/json-helper.cjs
+  - src/core/curation-store.ts
+  - src/core/curation-move.ts
+  - src/core/observations.ts
+created: 2026-10-10
+updated: 2026-10-21
+---
+=== curation-capture-system
+---
+feature: curation-capture-system
+name: Curation capture system
+description: "Use when changing the capture hooks, memory/curation queues, machine feature switches or ledger root, or choosing which curation KB to read. Keywords: capture-prompt, queue-append, manifest.json, DF_LEDGER_ROOT."
+category: architecture
+directories:
+  - src/assets/scripts/hooks
+  - src/assets/scripts/hooks/lib/curation-move.cjs
+  - src/assets/scripts/hooks/lib/tracked-areas.cjs
+  - src/assets/agents/curate.md
+  - src/assets/agents/setup.md
+  - src/assets/agents/skim.mds
+  - src/assets/commands/_partials/_decisions.mds
+  - src/assets/skills/apply-decisions/SKILL.md
+  - src/cli/commands/curation.ts
+  - src/cli/commands/curation-move-io.ts
+  - src/cli/commands/curation-move-step.ts
+  - src/cli/commands/memory.ts
+  - src/cli/commands/knowledge
+  - src/targets/claude-code/curation-install.ts
+  - src/core/curation-variants.ts
+  - src/core/curation-store.ts
+  - src/core/curation-move.ts
+  - src/core/curation-move-notice.ts
+  - src/core/tracked-areas.ts
+  - src/core/area-pause-notice.ts
+  - src/core/observations.ts
+  - src/core/feature-switch.ts
+  - src/core/manifest.ts
+  - src/core/manifest-lock.ts
+  - src/core/pool.ts
+  - src/core/feature-config.ts
+  - src/core/curate-tuning-config.ts
+  - src/core/curation-queue-cleanup.ts
+  - src/core/linked-path.ts
+  - src/core/queue-drain.ts
+  - src/core/project-paths.ts
+  - src/hud/components/curation-counts.ts
+created: 2026-07-15
+updated: 2026-10-21
+---
+=== evidence-scripts
+---
+feature: evidence-scripts
+name: Evidence scripts (test-plan claim and verify)
+description: "Use when editing verify-evidence.cjs claim, seed or verify, pr-evidence.cjs ladder, claim causes, stdout gates. Keywords: TP line, ARMS, seed, SEEDED, check tp --section, tp-sha256, settleShape, SCRIPTS_COPIED."
+category: domain-knowledge
+directories: [src/assets/scripts/verify-evidence.cjs, src/assets/scripts/pr-evidence.cjs, src/assets/scripts/plan-files.cjs, tests/evidence]
+created: 2026-11-19
+updated: 2026-12-18
+---
+=== external-model-routing-agent-config
+---
+feature: external-model-routing-agent-config
+name: External Model Routing — Per-Agent Model Config, Agents TUI & Model Discovery
+description: "Use when editing agent-models.json, locked agents saves, reapply, dormancy, the agents TUI picker, model catalog or provider pairs. Keywords: devflow agents, providerOfEntry, agents.memory."
+category: architecture
+directories: [src/core/external-models.ts, src/core/routing-providers.ts, src/core/model-choices.ts, src/core/provider-fallback.ts, src/core/agent-models.ts, src/core/agent-state.ts, src/core/agent-frontmatter.ts, src/core/model-discovery.ts, src/core/cache.ts, src/cli/commands/agents.ts, src/cli/agents-view, src/cli/tui]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== external-model-routing-hook
+---
+feature: external-model-routing-hook
+name: External Model Routing — ensure-proxy Hook & Relay Spawn Environment
+description: "Use when editing the ensure-proxy hook, relay spawn env, binPath re-resolution or scrubChildEnv. Keywords: ensure-proxy, SessionStart, env -i, proxy.pid."
+category: component-patterns
+directories: [src/assets/scripts/hooks/ensure-proxy, src/core/proxy-log.ts, src/provider-session-start.ts]
+created: 2026-10-10
+updated: 2026-12-06
+---
+=== external-model-routing
+---
+feature: external-model-routing
+name: External Model Routing & Per-Agent Model Config
+description: "Use when working on the proxy lifecycle (enable, disable, status, preflight), relay teardown or handover, proxy.json or routing config. Keywords: devflow proxy, relay, handover, dormancy, update lock."
+category: architecture
+directories: [src/core/proxy-state.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts, src/core/relay-identity.ts, src/core/doctor-json.ts, src/core/proxy-update-lock.ts, src/core/relay-upgrade.ts, src/core/private-folder.ts, src/cli/commands/proxy.ts]
+created: 2026-07-24
+updated: 2026-12-13
+---
+=== feature-knowledge-system-mds-build
+---
+feature: feature-knowledge-system-mds-build
+name: MDS Build Pipeline
+description: "Use when changing scripts/build-mds.ts, host discovery, frontmatter strips, curation-on/off variants, dist/ pruning or the output-dir allowlist. Keywords: build-mds, mds-variants, curation-variants, dist."
+category: architecture
+directories:
+  - scripts/build-mds.ts
+  - src/core/mds-variants.ts
+  - src/core/curation-variants.ts
+  - src/core/reference-sweep.ts
+  - src/assets/agents/git.mds
+  - tests/fixtures/mds-manifest.ts
+  - tests/build-mds-generator-hosts.test.ts
+  - tests/guards/dist-agents.test.ts
+created: 2026-10-10
+updated: 2026-12-02
+---
+=== feature-knowledge-system-reference-modules
+---
+feature: feature-knowledge-system-reference-modules
+name: MDS Reference-Module Registry
+description: "Use when adding or changing a reference module, VARIANT_MODULES, the _mcp.mds generation gate, op rosters or reference manifests. Keywords: reference module, VARIANT_MODULES, expandVariants, gate, manifest."
+category: architecture
+directories:
+  - src/assets/mds
+  - src/core/mds-variants.ts
+  - tests/mds-variants.test.ts
+  - tests/tracker/reference-structure.test.ts
+created: 2026-10-10
+updated: 2026-12-02
+---
+=== feature-knowledge-system
+---
+feature: feature-knowledge-system
+name: Feature Knowledge Base System
+description: "Use when changing knowledge load or write-back, Rules-plus-heading-index delivery, KB shape or size budget, or the Knowledge agent. Keywords: KNOWLEDGE.md, knowledge_load, knowledge_writeback, index.md."
+category: architecture
+directories:
+  - src/cli/commands/knowledge
+  - src/assets/skills/feature-knowledge
+  - src/assets/skills/apply-feature-knowledge
+  - src/assets/agents/knowledge.mds
+  - src/assets/commands/_partials
+  - tests/guards/feature-knowledge-delivery.test.ts
+  - tests/guards/kb-shape.test.ts
+created: 2026-06-21
+updated: 2026-10-13
+---
+=== hud-status-line
+---
+feature: hud-status-line
+name: HUD status line
+description: "Use for HUD components, hud.json config, the week forecast, provider quotas, or the devflow hud command. Keywords: HUD, statusLine, hud.json, weekForecast, codexQuota, limitQuota, tokenmeter."
+category: architecture
+directories: [src/hud, src/hud/components, src/cli/commands/hud.ts, src/cli/commands/init.ts]
+created: 2026-11-23
+updated: 2026-12-11
+---
+=== installer-shadowing-backups
+---
+feature: installer-shadowing-backups
+name: Install Backup Session & Legacy Sweeps
+description: "Use when changing the install backup session, shipped set, retired name lists, folder swaps or the bare legacy skill hash gate. Keywords: install-backups, retired, hash gate, swap."
+category: architecture
+directories: [src/targets/claude-code/install-backup.ts, src/targets/claude-code/shipped-set.ts, src/targets/claude-code/folder-swap.ts, src/targets/claude-code/rules-folder.ts, src/targets/claude-code/legacy-skill-hashes.ts, src/cli/commands/backup-session.ts, src/targets/claude-code/legacy-sweep.ts, src/core/retired-shipped-names.ts, src/core/path-set.ts]
+created: 2026-10-30
+updated: 2026-10-30
+---
+=== installer-shadowing-curation-variants
+---
+feature: installer-shadowing-curation-variants
+name: Installer prompt variants (curation, compliance, tdd and design axes)
+description: "Use when changing curation, compliance, tdd or design prompt variants, requireVariantFiles, convergeVariantAxes, the install record or the /code-review stamp. Keywords: converge, variant."
+category: architecture
+directories: [src/targets/claude-code/curation-install.ts, src/targets/claude-code/language-stamp.ts, src/cli/commands/curation.ts, src/cli/commands/compliance.ts, src/cli/commands/design.ts, src/targets/claude-code/installer.ts, src/core/assets.ts, src/core/curation-variants.ts, src/core/feature-switch.ts, src/core/installed-variants.ts, src/targets/claude-code/reference-converge.ts, src/targets/claude-code/linked-folder.ts]
+created: 2026-10-10
+updated: 2026-12-01
+---
+=== installer-shadowing-init-artifacts
+---
+feature: installer-shadowing-init-artifacts
+name: Gitignore Carve-out & CLAUDE.md Import Audit
+description: "Use when changing DEVFLOW_GITIGNORE_BLOCK, computeDevflowGitignore, ensure-root-gitignore or init's CLAUDE.md import audit and stamp. Keywords: gitignore carve-out, claudeignore, audit stamp."
+category: architecture
+directories: [src/targets/claude-code/post-install.ts, src/assets/scripts/hooks/ensure-root-gitignore, src/assets/scripts/hooks/ensure-devflow-init, src/core/claude-md-audit.ts, src/core/fs-atomic.ts, src/cli/commands/init.ts]
+created: 2026-10-10
+updated: 2026-10-10
+---
+=== installer-shadowing-init-seed
+---
+feature: installer-shadowing-init-seed
+name: Init Seeding, Manifest & Managed Config
+description: "Use when changing init seeding (resolveInitSeed, resolveSeed*, --reset), manifest self-heal, writeManagedConfig, queue drain, --hud-only, proxy preflight order or migrations. Keywords: init-seed, manifest."
+category: architecture
+directories: [src/cli/commands/init.ts, src/cli/commands/init-seed.ts, src/core/manifest.ts, src/core/feature-config.ts, src/core/migrations.ts, src/cli/commands/proxy.ts]
+created: 2026-10-10
+updated: 2026-10-17
+---
+=== installer-shadowing-reference-overlay
+---
+feature: installer-shadowing-reference-overlay
+name: Generated Reference Overlay & Prune
+description: "Use when changing overlayGeneratedReferences, CONVERGED_SUBTREES, overlay units, staged swaps or sweepOrphanedReferences. Keywords: reference overlay, devflow:git, tracker/pr references, prune, staging."
+category: architecture
+directories: [src/targets/claude-code/installer.ts, src/targets/claude-code/reference-converge.ts, src/targets/claude-code/compliance-off-files.ts, src/core/reference-sweep.ts, src/core/mds-variants.ts, src/cli/commands/install-report.ts]
+created: 2026-10-10
+updated: 2026-10-30
+---
+=== installer-shadowing-tracker-wiring
+---
+feature: installer-shadowing-tracker-wiring
+name: Tracker Selection Wiring in Init & CLI
+description: "Use when changing the tracker wizard step, devflow tracker (--set/--status), the Setup agent install, the manifest tracker group or init's tracker convergence. Keywords: tracker, provider, sentinel."
+category: component-patterns
+directories: [src/core/tracker.ts, src/cli/commands/tracker-prompts.ts, src/cli/commands/tracker.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/tracker-servers.ts, src/targets/claude-code/agent-type-owner.ts, src/core/feature-config.ts, src/core/manifest.ts, src/cli/commands/init.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== installer-shadowing-uninstall
+---
+feature: installer-shadowing-uninstall
+name: Uninstall Scope & Install-Artifact Cleanup
+description: "Use when changing uninstall (removeAllDevFlow, removeSelectedPlugins, installArtifactPaths, project-data cleanup, strippers) or removeManagedDenyList. Keywords: uninstall, artifacts, dry-run."
+category: architecture
+directories: [src/cli/commands/uninstall.ts, src/cli/commands/security.ts, src/targets/claude-code/post-install.ts, src/core/orphan-sweep.ts]
+created: 2026-10-10
+updated: 2026-10-30
+---
+=== installer-shadowing-wizard-flags
+---
+feature: installer-shadowing-wizard-flags
+name: Wizard Steps, Flags CLI/TUI & Managed-shape Oracle
+description: "Use when changing a wizard step, init --gate-level, the flags CLI/TUI, convergeFlagsIntoSettings, settingHoldsManagedShape or the code-mode flag. Keywords: wizard, flags, TUI, gate level, Code Mode, proxy."
+category: component-patterns
+directories: [src/cli/commands/prompt-io.ts, src/cli/commands/compliance-prompts.ts, src/cli/commands/attribution-prompts.ts, src/cli/commands/gate-level-prompts.ts, src/cli/commands/flags.ts, src/cli/flags-view, src/cli/tui, src/core/flags.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts]
+created: 2026-10-10
+updated: 2026-11-19
+---
+=== installer-shadowing
+---
+feature: installer-shadowing
+name: Installer & Skill/Rule Shadowing
+description: "Use when changing installViaFileCopy, InstallReport, installAllRules, composeScripts, skill/rule shadow overrides, asset accessors, orphan sweeps or devflow skills/rules. Keywords: installer, shadow, sweep."
+category: architecture
+directories: [src/targets/claude-code/installer.ts, src/targets/claude-code/legacy.ts, src/cli/commands/rules.ts, src/cli/commands/skills.ts, src/core/plugins.ts, src/core/assets.ts, src/core/paths.ts, src/core/orphan-sweep.ts]
+created: 2026-07-13
+updated: 2026-10-30
+---
+=== resolve-pipeline
+---
+feature: resolve-pipeline
+name: Resolve Pipeline (Triage → Fix → Verify)
+description: "Use when changing /resolve triage or severity tiers, DUPLICATE collapsing, Code-family bodies, resolution-summary.md parser, Verification Gate, thread resolution or base resolver. Keywords: resolve, FIX_NOW, BASE_REF."
+category: architecture
+directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/refactor.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
+created: 2026-07-08
+updated: 2026-11-05
+---
+=== test-harness-goldens-budgets
+---
+feature: test-harness-goldens-budgets
+name: Test Harness - Goldens, Numeric Floors, Byte Budgets
+description: "Use when regenerating a golden, moving a numeric floor or ceiling, pricing a body hop, or counting MDS hosts and partials or editing .mds sources. Keywords: golden, numeric-floors.json, byte-budget, DIST_FILES."
+category: conventions
+directories: [tests/goldens, tests/fixtures, scripts/update-golden.ts, scripts/build-mds.ts, tests/build-mds.test.ts, tests/guards/numeric-floor-manifest.test.ts, tests/guards/command-size.test.ts, tests/guards/command-reference-move.test.ts, tests/tracker/byte-budget.test.ts, tests/tracker/budget-model.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== test-harness-prompt-install
+---
+feature: test-harness-prompt-install
+name: Test Harness - Prompt-Corpus Doctrine Guards and Install-Level Regression Net
+description: "Use when holding a prompt doctrine with a guard, adding an install-snapshot or write-set-fence row, a CLI-spawning or live-claude test, or fixing a full-suite load timeout. Keywords: doctrine, snapshot, plan-levels."
+category: conventions
+directories: [tests/guards, tests/evidence, tests/evidence-policy, tests/commands, tests/integration, tests/setup, tests/core, tests/agent-name-guards.test.ts, tests/registry-integrity.test.ts, tests/migrations.test.ts, tests/install-snapshot.test.ts, tests/install-snapshot-helpers.ts, tests/write-set-fence.test.ts, tests/init-location-invariance.test.ts, tests/install-bound-input.test.ts]
+created: 2026-10-10
+updated: 2026-12-18
+---
+=== test-harness-text-guards
+---
+feature: test-harness-text-guards
+name: Test Harness - Curation, Decisions, KB-Shape, Review-Gating and Corpus-Wide Text Guards
+description: "Use when holding curation variants, the decisions seam, KB shape, /code-review gating, Validate's passed-alone re-runs, compaction, or a text scan like ledger citations or claude-dir. Keywords: curation-off, ledger."
+category: conventions
+directories: [tests/curation, tests/decisions, tests/installer, tests/core, tests/guards, tests/commands, tests/agent-name-guards.test.ts, tests/skill-references.test.ts, tests/session-start-compact.test.ts, tests/hook-log-paths.test.ts, src/assets/agents/validate.md, src/assets/skills/agent-references]
+created: 2026-10-16
+updated: 2026-10-27
+---
+=== test-harness-tracker-guards
+---
+feature: test-harness-tracker-guards
+name: Test Harness - Git-Agent Guard Modes, Command-Agent Seam, Tracker and PR-Host Guards
+description: "Use when reclassifying a git-agent.test.ts guard between 'sole' and 'union', extending the command-agent seam, or adding a tracker or PR-host guard or seam. Keywords: seam, provider-scope."
+category: conventions
+directories: [tests/git-agent.test.ts, tests/registry-integrity.test.ts, tests/seams, tests/tracker, tests/installer, tests/evidence, tests/guards/git-track-roles.test.ts, tests/provider-literals.test.ts, tests/tracker-agent.test.ts, tests/tracker-install.test.ts, tests/scoped-install-e2e.test.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== test-harness
+---
+feature: test-harness
+name: Test Harness (core - agent-source resolver, fence-aware extraction, guard conventions, isolation helpers)
+description: "Use when adding a guard, seam or golden test, changing the agent-source resolver or fence-aware section extraction, or isolating a test's HOME and dist. Keywords: guard, non-vacuity, resolveAgentSource, sandboxEnv."
+category: conventions
+directories: [tests/helpers.ts, tests/git-agent.test.ts, tests/seams, tests/goldens, tests/guards, tests/fixtures, scripts/update-golden.ts, tests/integration, tests/tracker, tests/installer, tests/evidence, tests/provider-literals.test.ts, tests/tracker-agent.test.ts, tests/commands, tests/install-bound-input.test.ts, tests/curation, tests/decisions, tests/bug-analysis]
+created: 2026-09-06
+updated: 2026-11-10
+---
+=== tracker-feature-inference
+---
+feature: tracker-feature-inference
+name: "Tracker Feature: inference (the background Setup agent and session-start hook Section 3)"
+description: "Use when editing src/assets/agents/setup.md, session-start-context Section 3, the claim or attempt-counter lifecycle, or the conventions-file schema. Keywords: Setup agent, TRACKER SETUP, tracker_gates_open."
+category: architecture
+directories: [src/assets/agents/setup.md, src/assets/scripts/hooks/session-start-context, src/targets/claude-code/tracker-install.ts, tests/tracker-agent.test.ts, tests/shell-hooks-tracker.test.ts, tests/seams/tracker-claim-staleness.test.ts, tests/config-disable-guards.test.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== tracker-feature-providers
+---
+feature: tracker-feature-providers
+name: "Tracker Feature: providers (registering a provider, the Jira and Linear mechanics)"
+description: "Use when editing src/assets/mds/tracker/_jira.mds or _linear.mds, adding a fourth tracker provider, or touching dedup markers or ref grammars. Keywords: dedup ladder, rank 4, RATELIMITED, VARIANT_MODULES."
+category: architecture
+directories: [src/assets/mds/tracker/_jira.mds, src/assets/mds/tracker/_linear.mds, src/assets/mds/tracker/_common.mds, src/core/mds-variants.ts, src/targets/claude-code/installer.ts, src/assets/mds/git/_ops_steps.mds, tests/tracker/jira-module.test.ts, tests/tracker/linear-module.test.ts, tests/tracker/hostile-values.test.ts, tests/provider-literals.test.ts, tests/installer/reference-overlay.test.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== tracker-feature-reader
+---
+feature: tracker-feature-reader
+name: "Tracker Feature: reader side (tracker contract, tool-call contract, --emit, DEGRADED registry, byte budget)"
+description: "Use when editing tracker/_contract.mds, _contract_offgithub.mds or _mcp.mds, redact-secrets.cjs --emit, the DEGRADED registry, track.mds Loading the mechanics or the byte budget. Keywords: settings line, D11-OK."
+category: architecture
+directories: [src/assets/agents/track.mds, src/assets/agents/git.mds, src/assets/mds/tracker/_contract.mds, src/assets/mds/tracker/_contract_offgithub.mds, src/assets/mds/tracker/_mcp.mds, src/assets/mds/tracker/_steps.mds, src/assets/mds/git, src/assets/scripts/redact-secrets.cjs, src/core/mds-variants.ts, tests/tracker, tests/guards/mcp-sink-bypass.test.ts, tests/guards/no-config-read.test.ts, tests/guards/provider-scope.test.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== tracker-feature
+---
+feature: tracker-feature
+name: "Tracker Feature (provider selection, machine default, conventions lifecycle)"
+description: "Use when changing how the issue-tracker provider is selected or resolved: features.tracker, project.json tracker, devflow tracker, --tracker, the sentinel and attempt counters. Keywords: TrackerProvider, parseTrackerId."
+category: architecture
+directories: [src/core/tracker.ts, src/targets/claude-code/tracker-servers.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/agent-type-owner.ts, src/cli/commands/tracker.ts, src/cli/commands/tracker-prompts.ts, src/cli/commands/init.ts, src/cli/commands/init-seed.ts, src/cli/commands/uninstall.ts, src/core/manifest.ts, src/core/feature-config.ts, src/core/migrations.ts, tests/core/tracker.test.ts, tests/core/feature-config-managed-write.test.ts, tests/feature-toggle-config.test.ts, tests/tracker-prompts.test.ts, tests/tracker-cli.test.ts, tests/seams/tracker-key-path.test.ts, tests/guards/no-control-bytes.test.ts]
+created: 2026-09-17
+updated: 2026-12-14
+---
+=== tracker-references-build-install
+---
+feature: tracker-references-build-install
+name: "Tracker References: MDS Build Registry, Compiler Cliff and Installer Overlay"
+description: "Use when editing mds-variants.ts, the _common/_steps/_ops/_mcp partials, hitting the MDS compile cliff, or changing the installer's overlay, converged subtrees or tracker-server stamp. Keywords: VARIANT_MODULES."
+category: architecture
+directories: [src/core/mds-variants.ts, src/core/retired-shipped-names.ts, src/core/reference-sweep.ts, src/core/assets.ts, src/targets/claude-code/installer.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/tracker-servers.ts, src/cli/commands/install-report.ts, src/assets/mds/tracker, src/assets/mds/git, src/assets/mds/.mdsroot, tests/installer, tests/build-mds-compile-time.test.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== tracker-references-byte-budget
+---
+feature: tracker-references-byte-budget
+name: "Tracker References: Byte Budget, Loaded-Set Model and Body-Hop Closure"
+description: "Use when editing git.mds, track.mds or a tracker/PR-host reference and a ceiling moves, or touching byte-budget.test.ts, budget-model.ts or numeric-floors ceilings. Keywords: BUDGET_LOADED_SET, closure scan."
+category: architecture
+directories: [tests/tracker/byte-budget.test.ts, tests/tracker/budget-model.ts, tests/fixtures/numeric-floors.json, src/assets/agents/git.mds, src/assets/agents/track.mds, src/assets/skills/git]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== tracker-references-guards
+---
+feature: tracker-references-guards
+name: "Tracker References: Guard Corpora, Single-Authority and Reachability Guards, Floors and Goldens"
+description: "Use when moving text between git.mds, track.mds and references, or editing the git-agent, single-authority, reachability, safety-load-set, capability-hoist or provider-scope guards or the status-lines golden."
+category: architecture
+directories: [tests/git-agent.test.ts, tests/helpers.ts, tests/tracker, tests/guards/capability-hoist.test.ts, tests/guards/provider-scope.test.ts, tests/guards/requires-closure.test.ts, tests/guards/report-cap.test.ts, tests/guards/safety-load-set.test.ts, tests/guards/mcp-sink-bypass.test.ts, tests/guards/posting-absence.test.ts, tests/guards/temp-write-method.test.ts, tests/guards/git-track-roles.test.ts, tests/guards/agent-config.test.ts, tests/seams/pr-link-handoff.test.ts, tests/fixtures/agent-config.ts, tests/fixtures/golden, tests/goldens/github-status-lines.test.ts]
+created: 2026-10-10
+updated: 2026-12-14
+---
+=== tracker-references
+---
+feature: tracker-references
+name: "Tracker References (Git and Track agents: contract/mechanics split, tracker contract, PR-host references)"
+description: "Use when editing git.mds, track.mds, _safety.mds, an operation reference, the tracker contract, setup-task, create-release or adding a provider. Keywords: one reference per operation, _ops.mds, _contract.md."
+category: architecture
+directories: [src/assets/agents/git.mds, src/assets/agents/track.mds, src/assets/agents/_partials/_safety.mds, src/assets/scripts/release-trace.cjs, src/assets/mds/tracker, src/assets/mds/git, src/assets/mds/.mdsroot, src/assets/scripts/resolve-base.cjs, src/core/mds-variants.ts, src/core/reference-sweep.ts, src/targets/claude-code/installer.ts, src/assets/commands/_partials/_tracker.mds, src/assets/skills/git, src/assets/skills/review-methodology, tests/tracker, tests/installer, tests/guards/capability-hoist.test.ts, tests/guards/provider-scope.test.ts, tests/guards/requires-closure.test.ts, tests/guards/report-cap.test.ts, tests/fixtures/agent-config.ts, tests/review/convergence-detection.test.ts, tests/guards/git-track-roles.test.ts, src/assets/skills/agent-references/references/commands]
+created: 2026-09-14
+updated: 2026-12-14
+---

@@ -27,7 +27,7 @@ Invariants:
 9. Prompts never read `project.json` or `config.json`. They take the `resolve-settings.cjs` line (`_partials/_settings.mds`).
 10. Learn `conventions.md` only when `APPLY_CONVENTIONS` is `true`.
 11. Uninstall keeps `~/.devflow/tracker/{provider}.md`. It is user content.
-12. The Knowledge agent commits only `features/index.md` and `{slug}/KNOWLEDGE.md` (`commit --only`). Never `git add -A`, push or force.
+12. The Knowledge agent commits only `features/index.md` and `{slug}/KNOWLEDGE.md` (`commit --only`), plus the knowledge script's one OKF migration commit of its exact list. Never `git add -A`, push or force.
 13. `ensure-root-gitignore` and `ensureDevflowGitignore` write the same bytes.
 14. `KNOWLEDGE` gates write-back only. Explore and debug do not load up-front. Freshness: write-through and verify-on-read only.
 15. Rules install only for selected plugins and keep `paths: []` frontmatter.

@@ -42,7 +42,7 @@ function sharedRows(command: Command, body: string): Row[] {
     locate,
     ...knowledge.books.map((book, i): Row => ({
       ...row('Context', `Rules range ${i + 1}`, 'file read', book.rules),
-      bound: { anchor: 'Read the `## Rules` range' },
+      bound: { anchor: 'Read Rules with the Read tool, using `offset` and `limit`' },
       fallback: sum([locate, book.rules, book.total]),
     })),
   ]

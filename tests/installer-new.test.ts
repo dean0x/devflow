@@ -20,7 +20,7 @@ import { composeScripts, installViaFileCopy } from '../src/targets/claude-code/i
 import { buildAssetMaps, DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import type { PluginDefinition } from '../src/core/plugins.js';
 import { RETIRED_SHIPPED } from '../src/core/retired-shipped-names.js';
-import { agentsDir, compiledAgentsDir, type AgentSourceDirs } from '../src/core/assets.js';
+import { agentsDir, compiledAgentsDir, scriptsDir, type AgentSourceDirs } from '../src/core/assets.js';
 import { ALL_SWITCHES_ON } from '../src/core/curation-variants.js';
 import { resolveAgentSource, splitFrontmatter, testBackups } from './helpers.js';
 import { RESOLVER_SCRIPT, SETTINGS_SCRIPT, buildScriptedShim, createFakeBin, runResolver } from './evidence-policy/scripted-shim.js';
@@ -300,6 +300,36 @@ describe('composeScripts', () => {
     const run = runResolver({ home, args: ['hash', report], script: path.join(target, 'plan-files.cjs') });
     expect(run.status, run.stderr).toBe(0);
     expect(run.stdout).toBe('SHA256=331d26d6d8f862e46ba900811be8a7a1e4dbaa229b14c99becfd5e5151490d95\n');
+  }, SUBPROCESS_TIMEOUT_MS);
+
+  it('runs the installed OKF check with only Git on PATH and refuses an incomplete or misplaced copy', async () => {
+    const home = path.join(tmpDir, 'home');
+    const target = path.join(home, '.devflow', 'scripts');
+    const cwd = await fs.realpath(tmpDir);
+    const checkout = path.join(cwd, 'checkout');
+    const bin = path.join(cwd, 'bin');
+    await fs.mkdir(checkout);
+    await fs.mkdir(bin);
+    const systemGit = await fs.stat('/usr/bin/git').then(() => '/usr/bin/git', () => '/bin/git');
+    await fs.symlink(systemGit, path.join(bin, 'git'));
+    expect(await fs.readdir(bin)).toEqual(['git']);
+    await composeScripts(target);
+
+    const helper = 'knowledge-okf.cjs';
+    const library = path.join('lib', 'knowledge-format.cjs');
+    for (const file of [helper, library]) {
+      expect(await fs.readFile(path.join(target, file))).toEqual(await fs.readFile(path.join(scriptsDir(), file)));
+    }
+    const installed = path.join(target, helper);
+    const check = (script: string) => runResolver({ home, cwd: checkout, args: ['check', 'a'], script, extraEnv: { PATH: bin } });
+    expect(check(installed)).toEqual({
+      status: 0, stderr: '', stdout: 'KB_CHECK: ok (new) — paths: .devflow/features/a/KNOWLEDGE.md, .devflow/features/index.md\n',
+    });
+    await fs.unlink(path.join(target, library));
+    expect(check(installed)).toEqual({ status: 1, stderr: '', stdout: 'KB_CHECK: refused (error) — paths: none\n' });
+    const misplaced = path.join(checkout, helper);
+    await fs.copyFile(installed, misplaced);
+    expect(check(misplaced)).toEqual({ status: 2, stderr: '', stdout: 'KB_CHECK: refused (untrusted helper) — paths: none\n' });
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('runs the review verdict script from beside the installed plan-files.cjs', async () => {

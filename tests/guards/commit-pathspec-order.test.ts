@@ -16,8 +16,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'fs';
-import * as path from 'path';
+import { execFileSync, type ExecFileSyncOptionsWithBufferEncoding } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
 
 import { ROOT, resolveAgentSource, walkFiles } from '../helpers.js';
 
@@ -58,7 +61,7 @@ describe('commit recipes place -m before the -- pathspec separator', () => {
     const step = knowledge.split('\n').find(line => line.includes('**Commit only those paths**'));
     expect(step, 'knowledge.md: the "Commit only those paths" step is missing').toBeDefined();
 
-    const command = /`(git -C "\{worktree\}" commit --only [^`]+)`/.exec(step ?? '')?.[1] ?? '';
+    const command = /`(kb_git commit --only [^`]+)`/.exec(step ?? '')?.[1] ?? '';
     const message = command.indexOf(' -m ');
     const separator = command.indexOf(' -- ');
     expect(
@@ -103,4 +106,97 @@ describe('commit recipes place -m before the -- pathspec separator', () => {
     const flagged = working.filter(([, text]) => MESSAGE_AFTER_SEPARATOR_RE.test(text)).map(([l]) => l);
     expect(flagged, `working shape(s) reported as broken:\n  ${flagged.join('\n  ')}`).toEqual([]);
   });
+});
+
+type ExecOptions = ExecFileSyncOptionsWithBufferEncoding;
+const HELPER = path.join(ROOT, 'src/assets/scripts/knowledge-okf.cjs');
+const { inventory, main } = createRequire(import.meta.url)(HELPER) as {
+  inventory: (root: string) => unknown;
+  main: (argv: string[], deps: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    exec: (file: string, args: string[], options: ExecOptions) => Buffer;
+  }) => Promise<{ code: number; line: string; notices: string[] }>;
+};
+const KB = '.devflow/features/area/KNOWLEDGE.md';
+const INDEX = '.devflow/features/index.md';
+const PREFIX = ['-c', 'core.fsmonitor=false', '--literal-pathspecs'];
+const MESSAGE = 'docs(knowledge): store feature knowledge in the Open Knowledge Format';
+
+function collectCommitDefects(args: readonly string[], shell: ExecOptions['shell']): string[] {
+  const sep = args.indexOf('--');
+  return [
+    ...(shell === undefined || shell === false ? [] : ['uses a shell']),
+    ...(args.slice(0, 3).join(' ') === PREFIX.join(' ') ? [] : ['unsafe Git options']),
+    ...(args.slice(3, sep).join('\n') === ['commit', '--only', '-m', MESSAGE].join('\n') ? [] : ['wrong commit options or order']),
+    ...(sep >= 0 && args.slice(sep + 1).sort().join('\n') === [KB, INDEX].join('\n') ? [] : ['wrong pathspecs']),
+  ];
+}
+
+it('migrates with a literal two-path argv and counts hostile folders without using their names (TP-38, TP-39, TP-55)', async () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'okf-commit-argv-')));
+  try {
+    const cwd = path.join(base, 'work');
+    const home = path.join(base, 'home');
+    mkdirSync(cwd);
+    mkdirSync(home);
+    const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, env, timeout: 4_000 }).toString();
+    const hostile = ['$(printf literal)', `has'quote"`, 'glob[?]*', 'two words', 'Upper', 'a'.repeat(51)];
+    const fieldBytes = 'resource: ../../note.md\nsources: [../../note.md]\nsuperseded_by: ../../note.md\nlicense: ../../note.md\nother: ../../note.md\n';
+    for (const name of ['area', ...hostile]) mkdirSync(path.join(cwd, '.devflow', 'features', name), { recursive: true });
+    const write = (file: string, content: string) => writeFileSync(path.join(cwd, file), content);
+    write(KB, `---\nname: Area\n${fieldBytes}---\n`);
+    write(INDEX, '- **area** — src — Use for tests.\n');
+    write('.devflow/note.md', 'Keep these bytes.\n');
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.invalid');
+    const ungated = hostile.map(name => `.devflow/features/${name}/KNOWLEDGE.md`);
+    for (const name of ungated) write(name, 'Keep this file as it is.\n');
+    git('--literal-pathspecs', 'add', '--', KB, INDEX, '.devflow/note.md', ...ungated);
+    git('commit', '-qm', 'base');
+    expect(hostile.length).toBeGreaterThan(0);
+    expect(inventory(cwd)).toMatchObject({ ok: true, skipped: { slug: hostile.length } });
+
+    const calls: Array<{ file: string; args: string[]; shell: ExecOptions['shell'] }> = [];
+    const result = await main([process.execPath, HELPER, 'migrate'], { cwd, env, exec(file, args, options) {
+      calls.push({ file, args, shell: options.shell });
+      return execFileSync(file, args, { ...options, shell: false });
+    } });
+    expect(result).toMatchObject({ code: 0, line: expect.stringMatching(/^KB_MIGRATION: done \(2 files, commit /) });
+    const commits = calls.filter(call => call.file === 'git' && call.args.includes('commit'));
+    expect(commits).toHaveLength(1);
+    expect(collectCommitDefects(commits[0].args, commits[0].shell)).toEqual([]);
+    expect(calls.some(call => call.shell !== undefined && call.shell !== false)).toBe(false);
+    const observed = [...calls.flatMap(call => call.args), result.line, ...result.notices].join('\n');
+    for (const name of [...hostile, 'note.md']) expect(observed).not.toContain(name);
+    expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').trim().split('\n')).toEqual([KB, INDEX]);
+    expect(git('show', `HEAD:${KB}`)).toBe(`---\ntype: Feature Knowledge\ntitle: Area\n${fieldBytes}---\n`);
+    expect(readFileSync(path.join(cwd, '.devflow/note.md'), 'utf8')).toBe('Keep these bytes.\n');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+it('reports a bad migration pathspec, option order, shell or fsmonitor setting (TP-38)', () => {
+  const good = [...PREFIX, 'commit', '--only', '-m', MESSAGE, '--', INDEX, KB];
+  expect(collectCommitDefects(good, false)).toEqual([]);
+  expect(collectCommitDefects(good, true)).toEqual(['uses a shell']);
+  expect(collectCommitDefects(good.map(arg => arg === 'core.fsmonitor=false' ? 'core.fsmonitor=true' : arg), undefined))
+    .toEqual(['unsafe Git options']);
+  expect(collectCommitDefects(good.map(arg => arg === '--literal-pathspecs' ? '--glob-pathspecs' : arg), false))
+    .toEqual(['unsafe Git options']);
+  expect(collectCommitDefects([...PREFIX, 'commit', '--only', '--', INDEX, KB, '-m', MESSAGE], false))
+    .toEqual(['wrong commit options or order', 'wrong pathspecs']);
+  expect(collectCommitDefects([...good.slice(0, -2), '.devflow/features'], false)).toEqual(['wrong pathspecs']);
+  for (const flag of ['--all', '--force', '--no-verify', '--amend']) {
+    expect(collectCommitDefects([...good.slice(0, 4), flag, ...good.slice(4)], false)).toEqual(['wrong commit options or order']);
+  }
+  expect(collectCommitDefects(good.map(arg => arg === 'commit' ? 'push' : arg), false)).toEqual(['wrong commit options or order']);
+  const source = readFileSync(HELPER, 'utf8');
+  const scope = /^(?:async )?function scopedCommit\([^\n]*\n([\s\S]*?)^}/m.exec(source)?.[1] ?? '';
+  // The migration test observes the injected exec path. The production child must use the same argv and options.
+  expect(scope).toContain("spawn('git', args, options)");
+  expect(scope).not.toMatch(/\bshell\b|(?<!\.)\bexec\(/);
 });

@@ -29,8 +29,10 @@
  * over the superseded wordings.
  */
 import { describe, it, expect } from 'vitest';
-import { createRequire } from 'module';
-import { requireDistFile, requireDistFiles } from '../helpers.js';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { compiledBuilds, requireDistFile, requireDistFiles, ROOT } from '../helpers.js';
 import { SETTINGS_SCRIPT } from '../evidence-policy/scripted-shim.js';
 
 const { SETTINGS_FAIL_CLOSED_LINE } = createRequire(import.meta.url)(SETTINGS_SCRIPT) as {
@@ -142,6 +144,34 @@ function collectBlockOrderProblems(commandText: string): string[] {
     ...(first !== -1 && first < step ? [] : ['no settings block before the write-back step']),
   ];
 }
+
+const BOUNDARIES = '## Boundaries';
+const SCOPE_RULE = 'The Commit Protocol covers only the two knowledge files.';
+const EXCEPTIONS = "The only exceptions are the knowledge script's lock and journal in the Git directory and its migration commit of its exact list.";
+
+function collectScopeDefects(agent: string, skill: string): string[] {
+  const split = agent.indexOf(BOUNDARIES);
+  if (split < 0) return ['no Boundaries'];
+  const line = /^- \*\*Write only to `\.devflow\/features\/`\.\*\*.*$/m.exec(agent.slice(split))?.[0] ?? '';
+  const outside = `${agent.slice(0, split)}\n${skill}`;
+  return [
+    ...(line.includes(SCOPE_RULE) ? [] : ['no normal-commit scope rule']),
+    ...(line.includes(EXCEPTIONS) ? [] : ['no exact script exceptions']),
+    ...(outside.includes(SCOPE_RULE) || outside.includes(EXCEPTIONS) ? ['repeated scope or exceptions'] : []),
+    ...(/Commit \*\*only\*\* the two knowledge files|\*\*Commits only the two knowledge files\*\*/.test(`${agent}\n${skill}`) ? ['unscoped two-file rule'] : []),
+  ];
+}
+
+it('scopes the two-file rule and its exact exceptions to the agent boundaries (TP-60)', () => {
+  const skill = readFileSync(join(ROOT, 'src/assets/skills/feature-knowledge/SKILL.md'), 'utf8');
+  const builds = compiledBuilds('agents', 'knowledge');
+  expect(builds.length).toBeGreaterThan(0);
+  expect(skill).toContain('## Index Registration');
+  for (const { label, text } of builds) expect(collectScopeDefects(text, skill), label).toEqual([]);
+  const old = '## Boundaries\n\n- **Commits only the two knowledge files** (Commit Protocol). No external API calls.';
+  expect(collectScopeDefects(old, skill)).toEqual(['no normal-commit scope rule', 'no exact script exceptions', 'unscoped two-file rule']);
+  expect(collectScopeDefects(builds[0].text, `${skill}\n${EXCEPTIONS}`)).toEqual(['repeated scope or exceptions']);
+});
 
 describe('knowledge write-back gate takes KNOWLEDGE from the settings line', () => {
   it('reads a real corpus: the write-back step is compiled into the commands that import it', () => {

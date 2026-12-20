@@ -2,7 +2,7 @@
 description: Research a topic with parallel multi-type Research agents and trust-aware synthesis
 output-dir: dist/commands
 ---
-@import { knowledge_load } from "./_partials/_knowledge.mds"
+@import "./_partials/_knowledge.mds" as knowledge
 @import { decisions_load } from "./_partials/_decisions.mds"
 @import { docs_root } from "./_partials/_docs_root.mds"
 @import "./_partials/_settings.mds" as settings
@@ -52,9 +52,9 @@ An empty `COMMAND_INPUT` means: use the conversation context.
 Use `DECISIONS_CONTEXT` locally to frame the research. Follow `devflow:apply-decisions` to Read full entry bodies on demand. Pass `DECISIONS_CONTEXT` to each Research agent in Phase 4.
 
 <!-- curation:end -->
-{{knowledge_load()}}
+{{knowledge.knowledge_load()}}
 
-Use `FEATURE_KNOWLEDGE` locally for research framing. Pass to each Research agent in Phase 4.
+Use `FEATURE_KNOWLEDGE` locally for research framing. Pass to each Research agent in Phase 4. Keep the checked index entries or gated Glob slugs for Phase 7.
 
 ### Phase 2: Requirements
 
@@ -135,13 +135,15 @@ If external research was skipped due to tool unavailability: inform user.
 **Requires:** RESEARCH_SUMMARY
 **Produces:** FEATURE_KNOWLEDGE_STATUS (created | skipped)
 
-1. If `codebase` type was not in RESEARCH_PLAN → skip
-2. Check if matching feature knowledge already exists by reading `{worktree}/.devflow/features/index.md` (or globbing frontmatter if absent). If covered → skip
-3. Use AskUserQuestion: "No feature knowledge exists for {researched area}. Create one?"
-4. If user accepts: spawn `Agent(subagent_type="Knowledge")` with researched area context + worktree root, instructing it to write `KNOWLEDGE.md` and update `index.md` directly
-5. Set FEATURE_KNOWLEDGE_STATUS = created or skipped
+Set `FEATURE_KNOWLEDGE_STATUS = skipped` by default. If `codebase` is not in RESEARCH_PLAN, skip this phase.
 
-**Failure handling**: Non-blocking. If Knowledge agent fails, log and continue.
+Reuse the checked index entries or gated Glob slugs from Phase 1. Read no new file. If coverage is unverified or the area is covered, skip.
+
+Use AskUserQuestion: "Create a feature knowledge base for {researched area}?" If the user accepts, spawn `Agent(subagent_type="Knowledge")`. Pass `WORKTREE_PATH: {worktree}`, the feature slug, name and directories, and the findings as `EXPLORATION_OUTPUTS`.
+
+{{knowledge.knowledge_writeback_result()}}
+
+Set `FEATURE_KNOWLEDGE_STATUS = created` only on a confirmed create. If Knowledge fails, log the failure and continue.
 
 ## Worktree Support
 

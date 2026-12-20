@@ -117,9 +117,9 @@ describe('static context budget', () => {
   it('charges the locate and ranges before the whole-file fallback', () => {
     const { stdout } = runBudget(['--current-only'])
     expect(stdout).toContain('| Rules locate | locator output | 1000 | whole |')
-    expect(stdout).toContain('| Rules range 1 | file read | 5408 | range: Read the `## Rules` range | 32321 |')
-    expect(stdout).toContain('| Rules range 2 | file read | 4157 | range: Read the `## Rules` range | 26143 |')
-    expect(stdout).toContain('| Rules range 3 | file read | 9841 | range: Read the `## Rules` range | 55730 |')
+    expect(stdout).toContain('| Rules range 1 | file read | 5408 | range: Read Rules with the Read tool, using `offset` and `limit` | 32321 |')
+    expect(stdout).toContain('| Rules range 2 | file read | 4157 | range: Read Rules with the Read tool, using `offset` and `limit` | 26143 |')
+    expect(stdout).toContain('| Rules range 3 | file read | 9841 | range: Read Rules with the Read tool, using `offset` and `limit` | 55730 |')
   })
 
   it('holds numeric UTF-8 estimates and measured section intervals', () => {

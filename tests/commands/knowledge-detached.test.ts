@@ -14,10 +14,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { agentsDir } from '../../src/core/assets.js';
-import { compiledBuilds, requireDistFile, requireDistFiles, resolveAgentSource, seedOnce } from '../helpers.js';
+import { compiledBuilds, requireDistFile, requireDistFiles, seedOnce } from '../helpers.js';
 
 const WRITEBACK_HEADING = 'Feature Knowledge Write-Back (Conditional)';
 const DETACHED_OUTCOME = 'KB_COMMIT: skipped (detached HEAD) — uncommitted: ';
+const DETACHED_GUARD = '1. **Guard.** Unless `kb_git rev-parse --is-inside-work-tree` returns `true`, report `KB_COMMIT: skipped (no branch)` and stop. If `kb_git symbolic-ref -q HEAD` exits 1 (detached HEAD), run step 2. If it finds changes, report `KB_COMMIT: skipped (detached HEAD) — uncommitted: ` and list the paths from step 2. Never commit on a detached HEAD.';
 const STOP_CLAUSES = [
   'Do NOT push.',
   'Do NOT force.',
@@ -42,6 +43,7 @@ function collectAgentGuardProblems(agentText: string): string[] {
   if (!guard.includes('symbolic-ref -q HEAD')) problems.push('guard: no detached-HEAD test');
   if (!guard.includes(`\`${DETACHED_OUTCOME}\``)) problems.push('guard: detached outcome does not list the uncommitted paths');
   if (!guard.includes('Never commit on a detached HEAD')) problems.push('guard: commits on a detached HEAD');
+  if (guard !== DETACHED_GUARD) problems.push('guard: detached wording changed');
   if (!output.includes('skipped (detached HEAD) — uncommitted: <paths>')) problems.push('output: detached outcome missing');
   return problems;
 }
@@ -58,22 +60,29 @@ function collectSurfacingProblems(commandText: string): string[] {
   if (!step4.includes("workflow's final report")) problems.push('not surfaced in the final report');
   if (!step4.includes('name the uncommitted paths')) problems.push('does not name the paths');
   if (!step4.includes('Never commit them yourself')) problems.push('invites the orchestrator to commit');
+  const report = section.split('\n').find(line => line.startsWith('Report any `KB_COMMIT: skipped (check:')) ?? '';
+  if (!report.includes('`KB_MIGRATION:` in one line each.')) problems.push('check skip and migration lack single-line output');
   return problems;
 }
 
 const writebackCommands = () => requireDistFiles().filter(f => requireDistFile(f).includes(WRITEBACK_HEADING));
 
-describe('a detached-HEAD knowledge write-back is surfaced to the user (TP-52)', () => {
-  it('the Knowledge agent reports the paths it left uncommitted', () => {
-    expect(collectAgentGuardProblems(resolveAgentSource('knowledge').content)).toEqual([]);
+describe('a detached-HEAD knowledge write-back is surfaced to the user (TP-61)', () => {
+  it('the Knowledge agent keeps the detached guard and reports the paths it left uncommitted', () => {
+    const builds = compiledBuilds('agents', 'knowledge');
+    expect(builds.length).toBeGreaterThan(0);
+    for (const { label, text } of builds) expect(collectAgentGuardProblems(text), label).toEqual([]);
   });
 
-  it('every compiled write-back tells the user which paths still need a commit', () => {
+  it('every compiled write-back reports detached paths, check skips and migration results', () => {
     const files = writebackCommands();
     expect(files.length, 'non-vacuity: the write-back step is compiled somewhere').toBeGreaterThan(0);
-    for (const file of files) {
-      expect(collectSurfacingProblems(requireDistFile(file)), file).toEqual([]);
+    for (const { label, text } of files.flatMap(file => compiledBuilds('commands', file.replace(/\.md$/, '')))) {
+      expect(collectSurfacingProblems(text), label).toEqual([]);
     }
+    const real = requireDistFile('implement.md');
+    const old = real.replace(/^Report any `KB_COMMIT: skipped \(check:.*\n/m, '');
+    expect(collectSurfacingProblems(old)).toEqual(['check skip and migration lack single-line output']);
   });
 
   it('known-bad probe: the silent skip is reported by both collectors', () => {
@@ -83,6 +92,7 @@ describe('a detached-HEAD knowledge write-back is surfaced to the user (TP-52)',
     ].join('\n');
     expect(collectAgentGuardProblems(silentGuard)).toEqual([
       'guard: detached outcome does not list the uncommitted paths',
+      'guard: detached wording changed',
       'output: detached outcome missing',
     ]);
     const noStep4 = `${WRITEBACK_HEADING}\n\n**Failure handling**: Non-blocking.`;

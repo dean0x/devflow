@@ -10,8 +10,9 @@
  *   - the template and the Worked Example (in the new-KB reference) put `## Rules` first, and the skill states
  *     the 3-5K size, the `KB-AP-n` / `KB-INV-n` IDs, ID stability, retirement and the citation form;
  *   - the skill and the agent state no volatile numbers (naming the pinning test), a 30,000-character
- *     target, a 40,000-character ceiling, index lines of at most 300 characters, descriptions of at
- *     most 220 and "curate, never truncate"; the write-back prompt states the 300 cap;
+ *     target, a 40,000-character ceiling, a 300-character cap for new or changed index lines,
+ *     descriptions of at most 220 characters, and "curate, never truncate"; the write-back prompt
+ *     states the 300 cap;
  *   - neither file tells the agent to truncate, cut or drop KB content to meet a budget;
  *   - the 500-line cap and the split rule are replaced by the budget, with splitting kept only as the
  *     fallback when curation cannot reach the ceiling;
@@ -33,9 +34,9 @@ const NEW_KB = readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'feature-
 const agentBody = (): string => resolveAgentSource('knowledge').content
 
 /** Byte ceilings (numeric-floors.json): every Knowledge spawn loads the body and the skill, on every turn. */
-const KNOWLEDGE_BODY_MAX_BYTES = 7_113
-const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 6_645
-const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 8_454
+const KNOWLEDGE_BODY_MAX_BYTES = 8_392
+const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 8_009
+const FEATURE_KNOWLEDGE_SKILL_MAX_BYTES = 7_580
 
 /** The `knowledge_writeback` prompt as the implement command compiles it. */
 function writebackPrompt(): string {
@@ -82,6 +83,13 @@ describe('Rules come first and their IDs are stable (D-KB-RULES-SHAPE)', () => {
     expect(collectRulesFirstDefects(SKILL, NEW_KB)).toEqual([])
   })
 
+  it.each([
+    ['template', /### KNOWLEDGE\.md Structure\n\n```markdown\n([\s\S]*?)\n```/.exec(SKILL)?.[1]],
+    ['example', /````markdown\n([\s\S]*?)\n````/.exec(NEW_KB)?.[1]],
+  ])('the %s starts with Open Knowledge Format metadata', (_label, text) => {
+    expect(text).toMatch(/^---\ntype: Feature Knowledge\ntitle: [^\n]+\ndescription: [^\n]+\ntags: \[[^\n]+\]\nfeature: [^\n]+\ndirectories: [^\n]+\ncreated: [^\n]+\nupdated: [^\n]+\n---\n/)
+  })
+
   it('known-bad probe: Rules moved down, in either fence, and each lost rule are reported', () => {
     const movedTemplate = SKILL.replace('## Rules\n- **KB-AP-1** [one-line', '## Overview\n- **KB-AP-1** [one-line')
     expect(movedTemplate, 'the seed must land').not.toBe(SKILL)
@@ -103,7 +111,8 @@ const BUDGET_ELEMENTS: ReadonlyArray<{ readonly label: string; readonly re: RegE
   { label: 'no volatile numbers, naming the pinning test or constant', re: /volatile numbers?[\s\S]{0,400}(?:pinning test|test or constant that pins)/i },
   { label: 'the 30,000-character target', re: /target 30,000 characters/ },
   { label: 'the 40,000-character ceiling', re: /ceiling 40,000/ },
-  { label: 'index lines of at most 300 characters', re: /at most 300 characters/ },
+  { label: 'new or changed index lines of at most 300 characters', re: /new or changed index line[s]? (?:is|are) at most 300 characters/i },
+  { label: 'the byte-identical index line exemption', re: /A byte-identical line is exempt\./ },
   { label: 'descriptions of at most 220 characters', re: /at most 220/ },
   { label: 'curate, never truncate', re: /[Cc]urate, never truncate/ },
 ]
@@ -145,9 +154,7 @@ describe('the budget is a character count that is curated to (D-KB-RULES-SHAPE)'
     expect(agent.length, 'agent: nothing read').toBeGreaterThan(5000)
     expect(collectBudgetDefects('the skill', SKILL)).toEqual([])
     expect(collectBudgetDefects('the agent', agent)).toEqual([])
-    const writeback = writebackPrompt()
-    expect(writeback).toContain('at most 300 characters, the description at most 220')
-    expect(writeback).toContain('reword a longer one, never cut it')
+    expect(writebackPrompt()).toContain('at most 300 characters, the description at most 220')
   })
 
   it('neither the skill nor the agent tells the writer to truncate, cut or drop content to meet a budget', () => {
@@ -164,7 +171,8 @@ describe('the budget is a character count that is curated to (D-KB-RULES-SHAPE)'
   it('known-bad probe: a lost value, a truncation instruction and the old cap are each reported', () => {
     expect(collectBudgetDefects('s', SKILL.replace('ceiling 40,000', 'ceiling 50,000'))).toEqual(['s does not state the 40,000-character ceiling'])
     expect(collectBudgetDefects('s', SKILL.replace(/[Cc]urate, never truncate/g, 'Keep it short'))).toEqual(['s does not state curate, never truncate'])
-    expect(collectBudgetDefects('s', SKILL.replaceAll('at most 300 characters', 'short'))).toEqual(['s does not state index lines of at most 300 characters'])
+    expect(collectBudgetDefects('s', SKILL.replaceAll('at most 300 characters', 'short'))).toEqual(['s does not state new or changed index lines of at most 300 characters'])
+    expect(collectBudgetDefects('s', SKILL.replace('A byte-identical line is exempt.', 'Reword a longer one.'))).toEqual(['s does not state the byte-identical index line exemption'])
     expect(collectTruncationInstructions('s', 'Truncate the file to fit the ceiling.')).toHaveLength(1)
     expect(collectTruncationInstructions('s', 'Drop the oldest sections when over budget.')).toHaveLength(1)
     expect(collectTruncationInstructions('s', 'Curate, never truncate: nothing is cut to meet the budget.')).toEqual([])
@@ -257,6 +265,7 @@ export function collectNewKbBranchDefects(skill: string, newKb: string): string[
   const out: string[] = []
   const branch = skill.split('\n').find(l => l.startsWith('**New KB only**')) ?? ''
   if (!branch) return ['no new-KB branch line']
+  if (!branch.includes('`ok (new)`')) out.push('the branch does not require the new-KB check result')
   if (!branch.includes('Read `<that directory>/skills/devflow:feature-knowledge/references/new-kb.md` once')) out.push('the branch does not name the full reference path')
   if (!branch.includes('If the Read fails')) out.push('the branch has no failed-Read fallback')
   for (const heading of ['## Category', '## Category Templates', '## Worked Example']) {
@@ -279,8 +288,33 @@ describe('the Knowledge body and skill sit under their ceilings, and the create 
     expect(collectSizeDefects(label, text, bytes - 1)).toEqual([`${label} is ${bytes} bytes, ceiling ${bytes - 1}`])
   })
 
-  it('the skill reads the new-KB reference by its full path, once, with a fallback', () => {
+  it('the skill reads the new-KB reference by its full path, once, after the check, with a fallback', () => {
     expect(collectNewKbBranchDefects(SKILL, NEW_KB)).toEqual([])
+  })
+
+  it.each(builds.slice(0, 2))('%s requires a successful check before Phase 1 and the write', (_label, text) => {
+    const check = text.indexOf('## Knowledge Check')
+    const protocol = text.indexOf('## Direct Write Protocol')
+    expect(check).toBeGreaterThan(0)
+    expect(protocol).toBeGreaterThan(check)
+    const gate = text.slice(check, protocol)
+    expect(gate).toContain('Before Phase 1')
+    expect(gate).toContain('`^[a-z0-9-]{1,50}$`')
+    expect(gate).toContain('an apostrophe or a control character')
+    expect(gate).toContain('(cd -P \'{worktree}\' && [ "$PWD" = \'{worktree}\' ] && node "$HOME/.devflow/scripts/knowledge-okf.cjs" check \'{slug}\'); echo "exit=$?"')
+    expect(gate).toContain('KB_CHECK: ok (…)` and `exit=0`')
+    expect(gate).toContain('Run `migrate` only on `KB_CHECK: migrate (…)` and `exit=0`')
+    expect(gate).toContain('Only on `KB_MIGRATION: done (…)` and `exit=0`, run `check` once more')
+    expect(gate).toContain('KB_COMMIT: skipped (check: <reason>) — paths: <paths>')
+    expect(gate).toContain('Never edit a file to convert it.')
+  })
+
+  it('the writer matches the slug at the line start and preserves root metadata', () => {
+    const { direct } = agentSections(agentBody())
+    expect(direct).toContain('Match only at the start of an entry line')
+    expect(direct).toContain('Replace the first match. Delete later matches. If none match, append.')
+    expect(direct).toContain('`---`, `okf_version: "0.3"`, `---`, a blank line, `# Feature Knowledge`, a blank line, then the entry')
+    expect(direct).toContain('leave the root block byte-identical')
   })
 
   it('known-bad probe: a relative path, a lost fallback and a lost heading are each reported', () => {
