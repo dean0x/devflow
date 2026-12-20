@@ -18,7 +18,7 @@ import { compiledBuilds, requireDistFile, requireDistFiles, seedOnce } from '../
 
 const WRITEBACK_HEADING = 'Feature Knowledge Write-Back (Conditional)';
 const DETACHED_OUTCOME = 'KB_COMMIT: skipped (detached HEAD) — uncommitted: ';
-const DETACHED_GUARD = '1. **Guard.** If `git -C "{worktree}" rev-parse --is-inside-work-tree` is not `true`, skip committing and report `KB_COMMIT: skipped (no branch)`. If `git -C "{worktree}" symbolic-ref -q HEAD` prints nothing (detached HEAD), run step 2\'s change check first; if it finds changes, skip committing and report `KB_COMMIT: skipped (detached HEAD) — uncommitted: ` followed by the paths it listed (of `.devflow/features/index.md` and `.devflow/features/{slug}/KNOWLEDGE.md`), so your caller can tell the user which written files still need a commit on a branch. Never commit on a detached HEAD: that commit becomes unreachable as soon as HEAD moves.';
+const DETACHED_GUARD = '1. **Guard.** Unless `kb_git rev-parse --is-inside-work-tree` returns `true`, report `KB_COMMIT: skipped (no branch)` and stop. If `kb_git symbolic-ref -q HEAD` exits 1 (detached HEAD), run step 2. If it finds changes, report `KB_COMMIT: skipped (detached HEAD) — uncommitted: ` and list the paths from step 2. Never commit on a detached HEAD.';
 const STOP_CLAUSES = [
   'Do NOT push.',
   'Do NOT force.',

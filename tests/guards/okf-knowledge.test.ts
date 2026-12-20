@@ -156,6 +156,42 @@ function expectProof(command: string, relative: string, vars: Record<string, str
 }
 
 describe('OKF writer contracts', () => {
+  it('runs each Git recipe at the checked root with signing inputs but no inherited index', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'okf-commit-prompt-')));
+    try {
+      const root = join(base, 'checkout $literal');
+      const config = { HOME: join(base, 'home'), XDG_CONFIG_HOME: join(base, 'config'),
+        SSH_AUTH_SOCK: join(base, 'ssh agent'), GNUPGHOME: join(base, 'gpg home'), GPG_TTY: '/dev/test-tty', TERM: 'xterm' };
+      const expected = ['unset', ...Object.values(config), '-C', root];
+      const fakeGit = '#!/bin/sh\nprintf "%s\\n" "${GIT_INDEX_FILE-unset}" "$HOME" "$XDG_CONFIG_HOME" "$SSH_AUTH_SOCK" "$GNUPGHOME" "$GPG_TTY" "$TERM" "$@"\n';
+      writeFileSync(join(base, 'git'), fakeGit, { mode: 0o700 });
+      const builds = compiledBuilds('agents', 'knowledge');
+      expect(builds.length).toBeGreaterThan(0);
+      for (const { label, text } of builds) {
+        const protocol = section(text, '## Commit Protocol');
+        const setup = /`(kb_git\(\) \{ [^`\n]+\};)`/.exec(protocol)?.[1] ?? '';
+        const calls = [...protocol.matchAll(/`((?:kb_git |git -C ")[^`\n]+)`/g)].map(([, call]) => call);
+        const operations: string[] = [];
+        for (const call of calls) {
+          const script = join(base, 'recipe.sh');
+          writeFileSync(script, `${setup}\n${call}`.replace('"{worktree}"', "'{worktree}'").replaceAll('{worktree}', root));
+          const output = execFileSync('/bin/sh', [script], {
+            env: { ...config, PATH: `${base}:/usr/bin:/bin`, GIT_INDEX_FILE: 'inert-index' },
+            encoding: 'utf8', timeout: 4_000,
+          }).trimEnd().split('\n');
+          expect(output.slice(0, expected.length), `${label}: ${call}`).toEqual(expected);
+          operations.push(output.slice(expected.length, expected.length + 2).join(' '));
+        }
+        expect(operations, label).toEqual([
+          'rev-parse --show-toplevel', 'rev-parse --is-inside-work-tree', 'symbolic-ref -q',
+          'status --porcelain', 'add --', 'commit --only',
+        ]);
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it('pins the exact type line in both templates (TP-1)', () => {
     const copies = { template: read(SKILL), example: read('src/assets/skills/feature-knowledge/references/new-kb.md') };
     expect(TYPE_LINE).toBe('type: Feature Knowledge');

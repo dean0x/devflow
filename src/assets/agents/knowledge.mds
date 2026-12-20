@@ -70,12 +70,12 @@ Use no other script than the knowledge check. Use no intermediate result files. 
 
 ## Commit Protocol
 
-After the normal write, run Git directly without inherited `GIT_*` overrides. In each recipe, replace `"{worktree}"` with the single-quoted checked root. Before you stage, run `rev-parse --show-toplevel`. Stop if it does not give that root. Stop on an indeterminate result.
+After the write, prefix each Git recipe in the same Bash call with `kb_git() { env -i PATH="$PATH" HOME="$HOME" ${XDG_CONFIG_HOME:+XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK="$SSH_AUTH_SOCK"} ${GNUPGHOME:+GNUPGHOME="$GNUPGHOME"} ${GPG_TTY:+GPG_TTY="$GPG_TTY"} ${TERM:+TERM="$TERM"} git -C '{worktree}' "$@"; };`. Substitute the checked root for `{worktree}`. Run `kb_git rev-parse --show-toplevel` first. Stop unless it gives that root. Stop on an indeterminate result.
 
-1. **Guard.** If `git -C "{worktree}" rev-parse --is-inside-work-tree` is not `true`, skip committing and report `KB_COMMIT: skipped (no branch)`. If `git -C "{worktree}" symbolic-ref -q HEAD` prints nothing (detached HEAD), run step 2's change check first; if it finds changes, skip committing and report `KB_COMMIT: skipped (detached HEAD) — uncommitted: ` followed by the paths it listed (of `.devflow/features/index.md` and `.devflow/features/{slug}/KNOWLEDGE.md`), so your caller can tell the user which written files still need a commit on a branch. Never commit on a detached HEAD: that commit becomes unreachable as soon as HEAD moves.
-2. **Detect changes.** If `git -C "{worktree}" status --porcelain -- .devflow/features/index.md .devflow/features/{slug}/KNOWLEDGE.md` is empty, the write produced no change — report `KB_COMMIT: skipped (no changes)` and stop.
-3. **Stage only the two paths:** `git -C "{worktree}" add -- .devflow/features/index.md .devflow/features/{slug}/KNOWLEDGE.md`
-4. **Commit only those paths** (the pathspec keeps any other staged work out of the commit): `git -C "{worktree}" commit --only -m "docs(knowledge): {add when created | update when refreshed} {slug} feature knowledge base" -- .devflow/features/index.md .devflow/features/{slug}/KNOWLEDGE.md`
+1. **Guard.** Unless `kb_git rev-parse --is-inside-work-tree` returns `true`, report `KB_COMMIT: skipped (no branch)` and stop. If `kb_git symbolic-ref -q HEAD` exits 1 (detached HEAD), run step 2. If it finds changes, report `KB_COMMIT: skipped (detached HEAD) — uncommitted: ` and list the paths from step 2. Never commit on a detached HEAD.
+2. **Detect changes.** If `kb_git status --porcelain -- .devflow/features/index.md .devflow/features/{slug}/KNOWLEDGE.md` is empty, report `KB_COMMIT: skipped (no changes)` and stop.
+3. **Stage only the two paths:** `kb_git add -- .devflow/features/index.md .devflow/features/{slug}/KNOWLEDGE.md`
+4. **Commit only those paths**: `kb_git commit --only -m "docs(knowledge): {add when created | update when refreshed} {slug} feature knowledge base" -- .devflow/features/index.md .devflow/features/{slug}/KNOWLEDGE.md`
 5. **Stop there.** Do NOT push. Do NOT force. Do NOT amend or rewrite other commits. The command that spawned you pushes it, if at all, only after it checks it.
 
 **Non-blocking.** Writing the files is the primary outcome. If any git step errors (commit hook rejects, index locked, no remote), report `KB_COMMIT: failed (<one-line reason>)` and finish normally — never abort the task, and never retry in a loop.

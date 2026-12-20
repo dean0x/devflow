@@ -61,7 +61,7 @@ describe('commit recipes place -m before the -- pathspec separator', () => {
     const step = knowledge.split('\n').find(line => line.includes('**Commit only those paths**'));
     expect(step, 'knowledge.md: the "Commit only those paths" step is missing').toBeDefined();
 
-    const command = /`(git -C "\{worktree\}" commit --only [^`]+)`/.exec(step ?? '')?.[1] ?? '';
+    const command = /`(kb_git commit --only [^`]+)`/.exec(step ?? '')?.[1] ?? '';
     const message = command.indexOf(' -m ');
     const separator = command.indexOf(' -- ');
     expect(
