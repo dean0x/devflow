@@ -129,7 +129,7 @@ const format: { convertIndex(input: string): { state: string; text?: string } } 
   createRequire(import.meta.url)(path.join(ROOT, 'src/assets/scripts/lib/knowledge-format.cjs'))
 
 function exceedsLoadCost(span: string, indexBytes: number): boolean {
-  return span.length === 0 || Buffer.byteLength(span) > 1874 || Buffer.byteLength(span) + indexBytes > 14852
+  return span.length === 0 || Buffer.byteLength(span) + indexBytes > 14852
 }
 
 it('pays for the converted index in every compiled load variant', () => {
@@ -141,6 +141,10 @@ it('pays for the converted index in every compiled load variant', () => {
   expect(indexBytes).toBe(12978)
   expect(indexBytes - Buffer.byteLength(legacy)).toBe(313)
   expect(Buffer.byteLength(old)).toBe(2187)
+
+  const exactFit = 'x'.repeat(14852 - indexBytes)
+  expect(exceedsLoadCost(exactFit, indexBytes), 'an exact fit must pass').toBe(false)
+  expect(exceedsLoadCost(exactFit, indexBytes + 1), 'one extra index byte must exceed the ceiling').toBe(true)
 
   for (const name of LOAD_HOSTS) {
     const builds = compiledBuilds('commands', name)
@@ -205,23 +209,30 @@ it('uses the checked checkout from a subdirectory or a linked worktree', () => {
   })
 })
 
-it.each(['.devflow', '.devflow/features', '.devflow/features/index.md', '.devflow/features/repo', '.devflow/features/repo/KNOWLEDGE.md'])(
-  'refuses a link at %s', (relative) => {
-    const commands = proofCommands(spanOf(requireDistFile('implement.md')))
-    withProofTree((base, root) => {
-      const full = path.join(root, relative)
-      const folder = !relative.endsWith('.md')
-      const alternate = path.join(base, 'alternate')
-      if (folder) mkdirSync(alternate)
-      else writeFileSync(alternate, '## Rules\n')
-      rmSync(full, { recursive: true, force: true })
-      mkdirSync(path.dirname(full), { recursive: true })
-      symlinkSync(alternate, full)
-      const cmd = relative.endsWith('/repo') || relative.endsWith('KNOWLEDGE.md') ? commands.headings : commands.index
-      expect(runProof(cmd, root, root, ['repo']).stdout).not.toMatch(/^(?:index\.md|ABSENT|\+repo)$/m)
-    })
-  },
-)
+it.each([
+  { relative: '.devflow', proof: 'index', status: 1, stdout: '' },
+  { relative: '.devflow/features', proof: 'index', status: 1, stdout: '' },
+  { relative: '.devflow/features/index.md', proof: 'index', status: 0, stdout: '' },
+  { relative: '.devflow/features/repo', proof: 'headings', status: 0, stdout: 'Xrepo\n' },
+  { relative: '.devflow/features/repo/KNOWLEDGE.md', proof: 'headings', status: 0, stdout: 'Xrepo\n' },
+] as const)('refuses a link at $relative', ({ relative, proof, status, stdout }) => {
+  const commands = proofCommands(spanOf(requireDistFile('implement.md')))
+  withProofTree((base, root) => {
+    const full = path.join(root, relative)
+    const folder = !relative.endsWith('.md')
+    const alternate = path.join(base, 'alternate')
+    if (folder) mkdirSync(alternate)
+    else writeFileSync(alternate, '## Rules\n')
+    rmSync(full, { recursive: true, force: true })
+    mkdirSync(path.dirname(full), { recursive: true })
+    symlinkSync(alternate, full)
+    const run = runProof(commands[proof], root, root, ['repo'])
+    expect(run.error).toBeUndefined()
+    expect(run.signal).toBeNull()
+    expect(run.status).toBe(status)
+    expect(run.stdout).toBe(stdout)
+  })
+})
 
 it.each(['dangling link', 'fifo', 'directory'])('refuses an index or KB that is a %s', (kind) => {
   const commands = proofCommands(spanOf(requireDistFile('implement.md')))
