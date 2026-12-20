@@ -58,7 +58,23 @@ function fixture() {
 
 type Fixture = ReturnType<typeof fixture>;
 
-// The child waits at a named cut. Its parent always awaits close, even on test failure.
+// Allow for a macOS stall at Node startup. The test reserves one phase for other work.
+const CUT_PHASE_MS = 8_000;
+const cutTestTimeout = (cycles: number) => (3 * cycles + 1) * CUT_PHASE_MS;
+
+async function waitForChild<T>(event: Promise<T>, failure: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(failure)), CUT_PHASE_MS);
+  });
+  try {
+    return await Promise.race([event, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Bound the wait for ready, exit, and close after a kill on failure.
 async function atCut(f: Fixture, point: string, act: (child: ChildProcess) => void | Promise<void>) {
   const script = join(f.env.HOME, 'cut.cjs');
   writeFileSync(script, `const { main } = require(${JSON.stringify(helper)});
@@ -74,25 +90,19 @@ Promise.resolve(main([process.execPath, ${JSON.stringify(helper)}, 'migrate'], {
   const closed = new Promise<{ signal: NodeJS.Signals | null; code: number | null }>((done) => {
     child.once('close', (code, signal) => done({ code, signal }));
   });
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const ready = new Promise<void>((done, reject) => {
-    timer = setTimeout(() => reject(new Error(`No cut: ${point}`)), 4_000);
     child.once('message', (message) => message === point ? done() : reject(new Error(`No cut: ${JSON.stringify(message)}`)));
     child.once('error', reject);
     void closed.then(() => reject(new Error(`Child closed before ${point}`)));
   });
   try {
-    await ready;
-    clearTimeout(timer);
+    await waitForChild(ready, `No cut: ${point}`);
     await act(child);
-    const exit = await Promise.race([closed, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`Child did not exit after ${point}`)), 4_000);
-    })]);
+    const exit = await waitForChild(closed, `Child did not close after ${point}`);
     return { ...exit, result };
   } finally {
-    clearTimeout(timer);
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    await closed;
+    await waitForChild(closed, `Child did not close during cleanup at ${point}`);
   }
 }
 
@@ -132,7 +142,7 @@ it('clears a killed run before the journal with no file change', async () => {
   expect(existsSync(f.path(JOURNAL))).toBe(false);
   expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
   expect((await f.migrate()).code).toBe(0);
-});
+}, cutTestTimeout(1)); // 629 ms alone.
 
 it('undoes a killed rename and converts in one commit', async () => {
   const f = fixture();
@@ -145,9 +155,9 @@ it('undoes a killed rename and converts in one commit', async () => {
   expect(f.layers(KB)).toEqual([OKF, OKF, OKF]);
   expect(f.git('rev-list', '--count', `${f.base}..HEAD`).trim()).toBe('1');
   expect(existsSync(f.path(JOURNAL))).toBe(false);
-});
+}, cutTestTimeout(1)); // 870 ms alone.
 
-it.each([0, 2_200])('checks, recovers and converts a large bundle with %i ms Git proof delay', async (delay) => {
+it.each([0, 2_200])('checks and converts a large bundle after recovery (first large hash input: %i ms minimum child timeout, or 0 to skip)', async (delay) => {
   const f = fixture();
   // Distinct blobs matter: the Git batch deduplicates by object ID.
   const large = ['b', 'c', 'd', 'e', 'f'].map(slug => KB.replace('/a/', `/${slug}/`));
@@ -160,7 +170,7 @@ it.each([0, 2_200])('checks, recovers and converts a large bundle with %i ms Git
   await killAt(f, 'after-write:2');
   let delayed = false;
   const exec: Exec = (file, args, options) => {
-    // Model a slow first blob proof without a wall-clock delay.
+    // Check the timeout for the first large hash input. Add no delay.
     if (delay && !delayed && args.includes('hash-object') && (options.input?.length ?? 0) > 200 * 1024) {
       delayed = true;
       if ((options.timeout ?? 0) < delay) throw Object.assign(new Error('Git proof timed out'), { code: 'ETIMEDOUT' });
@@ -168,13 +178,15 @@ it.each([0, 2_200])('checks, recovers and converts a large bundle with %i ms Git
     return execFileSync(file, args, options);
   };
   const result = await f.migrate(delay ? { exec } : undefined);
+  const output = [...result.notices, result.line].join('\n');
+  expect(result.code, output).toBe(0);
+  expect(result.notices, output).toContain('KB_RECOVERY: done (2 undone, 0 finished) — kept: none');
   expect(delayed).toBe(delay > 0);
-  expect(result.notices, JSON.stringify(result)).toContain('KB_RECOVERY: done (2 undone, 0 finished) — kept: none');
-  expect(result.code).toBe(0);
   expect(f.git('rev-list', '--count', `${start}..HEAD`).trim()).toBe('1');
   expect((await f.check()).line).toContain('ok (existing)');
   for (const name of large) expect(f.read(name)).toBe(OKF + name + body);
-}, 20_000);
+  // Arms: 1,681 and 1,660 ms alone. Allow a 30 s Git child to report a proof failure.
+}, cutTestTimeout(1) + 30_000);
 
 function prepareRecovery(f: Fixture, state: 'disk-before' | 'undo' | 'finish') {
   const before = f.git('rev-parse', `HEAD:${KB}`).trim();
@@ -272,7 +284,7 @@ it('removes a journal after a kill following commit verification without a secon
   expect(result.line).toBe('KB_MIGRATION: done (nothing to convert)');
   expect(f.head()).toBe(committed);
   expect(existsSync(f.path(JOURNAL))).toBe(false);
-});
+}, cutTestTimeout(1)); // 742 ms alone.
 
 it.each([true, false])('finishes stale index entries only for a proved commit (%s)', async (proved) => {
   const f = fixture();
@@ -308,7 +320,7 @@ it.each(['disk', 'stage', 'HEAD'] as const)('keeps changes to the %s layer after
   expect(f.layers(KB)).toEqual(before);
   expect((await f.check()).line).toContain('refused (dirty)');
   expect(existsSync(f.path(JOURNAL))).toBe(false);
-});
+}, cutTestTimeout(1)); // Disk, stage and HEAD arms: 637, 559 and 613 ms alone.
 
 it('cleans only bounded owned temps with a byte prefix or exact journal temp name', async () => {
   const f = fixture();
@@ -327,7 +339,7 @@ it('cleans only bounded owned temps with a byte prefix or exact journal temp nam
   expect(result.notices).toContain('KB_RECOVERY_TEMPS: kept (2)');
   expect([good, journalTemp].map((file) => existsSync(f.path(file)))).toEqual([false, false]);
   expect([bad, other].map(f.read)).toEqual(['unrelated\n', OKF]);
-});
+}, cutTestTimeout(1)); // 821 ms alone.
 
 it('can repeat a killed recovery and reaches the same tree', async () => {
   const f = fixture();
@@ -338,7 +350,7 @@ it('can repeat a killed recovery and reaches the same tree', async () => {
   expect((await f.migrate()).code).toBe(0);
   expect((await direct.migrate()).code).toBe(0);
   expect(f.git('rev-parse', 'HEAD^{tree}')).toBe(direct.git('rev-parse', 'HEAD^{tree}'));
-});
+}, cutTestTimeout(2)); // 1,507 ms alone.
 
 it('undoes its writes on detached HEAD before it skips a new conversion', async () => {
   const f = fixture();
@@ -349,7 +361,7 @@ it('undoes its writes on detached HEAD before it skips a new conversion', async 
   expect(result.line).toContain('skipped (detached HEAD)');
   expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
   expect(existsSync(f.path(JOURNAL))).toBe(false);
-});
+}, cutTestTimeout(1)); // 511 ms alone.
 
 it('keeps a journal when recovery cannot prove the Git layers', async () => {
   const f = fixture();
@@ -362,7 +374,7 @@ it('keeps a journal when recovery cannot prove the Git layers', async () => {
   expect(f.layers(KB)).toEqual([OKF, LEGACY, LEGACY]);
   expect(f.read(JOURNAL)).toBe(bytes);
   expect(existsSync(f.path(LOCK))).toBe(false);
-});
+}, cutTestTimeout(1)); // 365 ms alone.
 
 it('handles a real interrupt and restores its writes', async () => {
   const f = fixture();
@@ -371,7 +383,7 @@ it('handles a real interrupt and restores its writes', async () => {
   expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
   expect(existsSync(f.path(JOURNAL))).toBe(false);
   expect(existsSync(f.path(LOCK))).toBe(false);
-});
+}, cutTestTimeout(1)); // 373 ms alone.
 
 it.each(['before-lock-publish', 'after-lock-claim', 'after-lock-holder-removal'])('recovers a kill at the lock cut %s', async (point) => {
   const f = fixture();
@@ -380,7 +392,7 @@ it.each(['before-lock-publish', 'after-lock-claim', 'after-lock-holder-removal']
   expect((await f.migrate()).code).toBe(0);
   expect(f.git('rev-list', '--count', `${f.base}..HEAD`).trim()).toBe('1');
   expect(readdirSync(f.path('.git')).filter((name) => name.startsWith('devflow-knowledge.'))).toEqual([]);
-});
+}, cutTestTimeout(2)); // Publish, claim and removal arms: 516, 585 and 614 ms alone.
 
 it('keeps the dead lock if a foreign entry appears after the exclusive claim', async () => {
   const f = fixture();
@@ -393,7 +405,7 @@ it('keeps the dead lock if a foreign entry appears after the exclusive claim', a
   expect(f.read(`${LOCK}/holder`)).toBe(holder);
   expect(f.read(`${LOCK}/extra`)).toBe('keep');
   expect(f.layers(KB)).toEqual([LEGACY, LEGACY, LEGACY]);
-});
+}, cutTestTimeout(1)); // 229 ms alone.
 
 it.each(['live', 'dead'] as const)('allows one writer under a %s lock', async (state) => {
   const f = fixture();
@@ -405,4 +417,4 @@ it.each(['live', 'dead'] as const)('allows one writer under a %s lock', async (s
   });
   expect(winner.code).toBe(0);
   expect(f.git('rev-list', '--count', `${f.base}..HEAD`).trim()).toBe('1');
-});
+}, cutTestTimeout(2)); // Live and dead arms: 598 and 664 ms alone.
