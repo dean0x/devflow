@@ -24,7 +24,8 @@ import { promises as fs } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectRoutingBase, readProxyState, readRoutingBase, readRoutingRules, recordTrustedEntries, resolveProxyBin, sameRoutingEntry } from '../../core/proxy-state.js';
 import { classifyLiveRelay, classifyRelayVersion, verifyRelayIdentity, type RelayIdentity } from '../../core/relay-identity.js';
-import { canLaunchRelayUpgrade, describeRelayUpgrade } from '../../core/relay-upgrade.js';
+import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from '../../core/relay-upgrade.js';
+import { readOverride } from '../../core/proxy-providers-override.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
@@ -44,6 +45,7 @@ import {
   LEGACY_AGENT_KEYS,
   WORKER_AGENTS,
   agentOnlyMapping,
+  countHeldAgents,
   isEffortLevel,
   isWorkerAgent,
   readAgentMapping,
@@ -656,14 +658,14 @@ async function buildTuiState(
   view: PickerProviderView,
   catalog: ExternalModelCatalog,
   installDir: string,
-  restartHint: string | undefined,
+  restartHints: readonly string[] | undefined,
   relayOutdated: boolean,
   relayVersion?: string | null,
 ): Promise<AgentsViewState> {
   const proxyEnabled = view.phase !== 'disabled';
   const picker = buildPickerAxes(catalog, view.offered);
   const providerHint = [
-    ...(restartHint === undefined ? [] : [restartHint]),
+    ...(restartHints ?? []),
     ...providerSetupLines(view.configured, view.providers),
   ];
 
@@ -726,12 +728,13 @@ async function buildTuiState(
     }));
   }
 
+  const terminalRows = process.stdout.rows ?? 24;
   return {
     rows,
     cursor: 0,
     activeField: 'provider',
     viewportOffset: 0,
-    viewportHeight: computeViewportHeight(process.stdout.rows ?? 24, wrapProviderHints(providerHint, process.stdout.columns ?? 80).length),
+    viewportHeight: computeViewportHeight(terminalRows, wrapProviderHints(providerHint, process.stdout.columns ?? 80, terminalRows).length),
     proxyEnabled,
     providerUsable: providerUsability(view, catalog),
     providerSignIn: provider => providerSignInLabel(view.providers[provider].evidence),
@@ -1243,8 +1246,11 @@ export const agentsCommand = new Command('agents')
 
     const [discovered, listener, installed, doctor] = opened;
     const runtime = installed?.ok ? installed.value : undefined;
-    const upgrade = listener === undefined ? undefined : describeRelayUpgrade(devflowDir, listener.proof, listener, runtime);
-    const restartHint = upgrade?.decision === 'restart' && canLaunchRelayUpgrade(devflowDir) ? undefined : upgrade?.notice;
+    const heldCount = listener !== undefined && isVersionHold(listener.proof)
+      ? countHeldAgents(mapping, readOverride(devflowDir), getExternalModelsCached(cacheDir)) : undefined;
+    const upgrade = listener === undefined ? undefined : describeRelayUpgrade(devflowDir, listener.proof, listener, runtime, undefined, heldCount);
+    const restartHints = upgrade?.notice === undefined || (upgrade.decision === 'restart' && canLaunchRelayUpgrade(devflowDir))
+      ? undefined : upgrade.parts ?? [upgrade.notice];
     const relay = listener === undefined ? 'unreadable' : classifyLiveRelay(listener.proof, listener.binPath, runtime?.binPath);
     const coldCapable = relay === 'absent' && classifyRelayVersion(runtime?.version ?? null, true) === 'capable';
     const relayVersion = listener?.proof.ok === true ? listener.proof.value.version : coldCapable ? runtime?.version : undefined;
@@ -1258,7 +1264,7 @@ export const agentsCommand = new Command('agents')
       pickerView,
       catalog,
       installDir,
-      restartHint,
+      restartHints,
       relayOutdated,
       relayVersion,
     );

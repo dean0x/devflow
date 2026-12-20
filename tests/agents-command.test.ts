@@ -964,6 +964,59 @@ describe('agents TUI saves and provider view', () => {
       }
     };
     const pair = { running: '0.14.9', installed: '0.16.0' };
+    const heldPickerHints = async () => {
+      const seen = vi.fn<(hints: readonly string[]) => void>();
+      const result = await runTui(async state => {
+        seen(state.providerHint);
+        return { action: 'cancel', state };
+      }, async () => modelCatalog([modelRow('codex', 'sol')]));
+      expect(result.exitCode, result.out).toBeUndefined();
+      expect(seen).toHaveBeenCalledOnce();
+      return seen.mock.calls[0]?.[0] ?? [];
+    };
+
+    it('shows the held notice in separate parts while the update waits', async () => {
+      await prepare({ pair, state: 'waiting', at: Date.now() - 1_000 });
+      await writeMapping('kimi-test', 'opus');
+      vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+      const providers = ['codex', 'kimi', 'gemini', 'cursor'].map(id => ({ id, state: 'signed_in', expiresAt: null, renewable: false }));
+      vi.mocked(doctor.readDoctorView).mockResolvedValue(parseDoctorJson(Buffer.from(JSON.stringify({
+        schema: 1, version: pair.installed, providers,
+      })), 0));
+
+      expect(await heldPickerHints()).toEqual([
+        `External agents held: 1 (relay ${pair.running}; need ${doctor.PINNED_RELAY_VERSION} or newer).`,
+        'This step affects all Claude Code sessions on this computer.',
+        'Replies in progress stop.',
+        'New requests fail until the second command succeeds.',
+        'If devflow did not start the relay, stop it first.',
+        restartLine,
+      ]);
+    });
+
+    it.each([undefined, 'invalid', '0.14.0'])('shows only the held count when the installed version is %s', async version => {
+      await prepare();
+      vi.mocked(proxyState.resolveProxyBin).mockResolvedValue(version === undefined
+        ? { ok: false, error: 'not found' }
+        : { ok: true, value: { binPath: '/fixture', npxWarning: false, version } });
+      const agents = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`agent-${i}`, { model: 'sol', provider: 'codex' }]));
+      await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents }));
+
+      const hints = await heldPickerHints();
+      expect(hints[0]).toBe(`External agents held: 999 or more (relay ${pair.running}; need ${doctor.PINNED_RELAY_VERSION} or newer).`);
+      expect(hints.join('\n')).not.toMatch(/devflow proxy --(?:enable|disable)/);
+    });
+
+    it('uses fixed words for an invalid live version in the held notice', async () => {
+      await prepare();
+      await fs.writeFile(mappingFile(), JSON.stringify({ version: 1, agents: { code: { model: 'sol', provider: 'codex' } } }));
+      const version = `0.14.9${String.fromCharCode(27)}[31m`;
+      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay(version));
+
+      const hints = await heldPickerHints();
+      expect(hints[0]).toBe(`External agents held: 1 (older relay; need ${doctor.PINNED_RELAY_VERSION} or newer).`);
+      expect(hints.join('\n')).not.toContain(version);
+    });
 
     it('shows the waiting line for an old relay with no attempt, never the manual restart line', async () => {
       await prepare();

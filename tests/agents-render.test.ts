@@ -6,8 +6,10 @@
  * row / minimal edge cases.
  */
 
+import { PassThrough } from 'node:stream';
 import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
 import { describe, it, expect } from 'vitest';
+import { runAgentsTui } from '../src/cli/agents-view/terminal.js';
 import {
   renderFrame,
   buildPickerAxes,
@@ -444,6 +446,54 @@ describe('provider hint and labels', () => {
     const notice = lines.slice(lines.findIndex(line => line.includes('Restart external')));
     expect(notice.map(line => line.trim()).join(' ')).toBe(restart);
     expect(notice.every(line => line.length <= 80)).toBe(true);
+  });
+
+  it('keeps the held command pair whole at startup and on resize', async () => {
+    const count = 'External agents held: 999 or more (relay 0.14.9; need 0.15.1 or newer).';
+    const reason = 'The relay update failed: the new relay did not start.';
+    const warning = 'Warning: Devflow skipped fallback rules. Affected agents stay on Claude.';
+    const held = [count, 'This step affects all Claude Code sessions on this computer.',
+      'Replies in progress stop.', 'New requests fail until the second command succeeds.',
+      'If devflow did not start the relay, stop it first.'];
+    const first = 'Restart external model routing: devflow proxy --disable,';
+    const second = 'then devflow proxy --enable.';
+    const providers = providerSetupLines(new Set());
+    const state = makeState({ rows: Array.from({ length: 24 }, () => makeRow()), cursor: 0,
+      providerHint: [reason, ...held, `${first} ${second}`, ...providers, warning] });
+
+    const start = (columns: number, rows: number) => {
+      const stdin = new PassThrough();
+      const stdout = Object.assign(new PassThrough(), { columns, rows });
+      const frames: string[][] = [];
+      stdout.on('data', chunk => {
+        const frame = stripAnsi(String(chunk));
+        if (frame.includes('Devflow Agents')) frames.push(frame.split('\n'));
+      });
+      const done = runAgentsTui(state, { stdin, stdout });
+      return { frames, stdout, finish: () => { stdin.emit('keypress', '', { name: 'escape' }); return done; } };
+    };
+    const live = start(80, 32);
+    try {
+      for (const [columns, rows, full] of [[80, 32, true], [79, 32, false], [80, 24, false], [80, 32, true]] as const) {
+        Object.assign(live.stdout, { columns, rows }).emit('resize');
+        const fresh = start(columns, rows);
+        await fresh.finish();
+        const frame = live.frames.at(-1) ?? [];
+        expect(frame).toEqual(fresh.frames[0]);
+        expect(frame).toHaveLength(rows);
+        expect(frame.every(line => line.length <= columns)).toBe(true);
+        expect(frame.some(line => line.startsWith('❯ Code'))).toBe(true);
+        const footer = frame.slice(frame.findIndex(line => line.trim() === reason)).map(line => line.trim());
+        expect(footer).toEqual([reason, ...(full ? [...held, first, second] : [count]),
+          'Codex: sign-in status unknown.', 'Devflow shows Codex models after a check confirms sign-in: codex login.',
+          'Kimi: sign-in status unknown.', 'Devflow shows Kimi models after a check confirms sign-in: kimi login.',
+          'Gemini: sign-in status unknown.', 'Devflow shows Gemini models after a check confirms sign-in: agy.',
+          'Cursor: sign-in status unknown.', 'Devflow shows Cursor models after a check confirms sign-in: agent login.',
+          warning]);
+      }
+    } finally {
+      await live.finish();
+    }
   });
 
   it('keeps the status command visible when a failed relay update spans two lines', () => {
