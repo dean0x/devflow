@@ -28,9 +28,10 @@ import { lstatSync, opendirSync, promises as fs } from 'fs';
 import { isDeepStrictEqual } from 'node:util';
 import { modelCacheDir } from './cache.js';
 import { parseStoredFallbacks, parseStoredTriggers, type FallbackTrigger } from './fallback-rules.js';
-import { getExternalModelsCached, providerOfEntry, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
+import { getExternalModelsCached, providerOfEntry, providerOfName, type ExternalModelCatalog, type EntryProvider } from './model-discovery.js';
 import { checkModelLinePair, parseQualifiedModel, type ModelLineEntry, type RoutingProviderId } from './routing-providers.js';
-import { readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
+import { decideMode, readProviderView, type FrontmatterGate, type ProviderView } from './provider-fallback.js';
+import { readOverride, type OverrideRead } from './proxy-providers-override.js';
 import { isProxyEnabled, readProxyState } from './proxy-state.js';
 import { proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { readOwnFileSync } from './read-own-file.js';
@@ -1408,4 +1409,29 @@ export function countExternalMappedAgents(mapping: AgentMappingFile, authorized?
     if ('provider' in pair && (authorized?.(entry.model, pair.provider) ?? true)) count++;
   }
   return count;
+}
+
+/** D-RELAY-HOLD-DISPLAY: Count saved choices, not routes. Do not require sign-in or live relay proof. */
+export function countHeldAgents(mapping: AgentMappingFile, override: OverrideRead, catalog: ExternalModelCatalog): number {
+  let count = 0;
+  for (const entry of Object.values(agentOnlyMapping(mapping))) {
+    const { model } = entry;
+    if (model === undefined || !isDormantExternalModel(model, false)) continue;
+    const pair = checkModelLinePair(entry);
+    if (pair.kind === 'claude' || pair.kind === 'mismatch') continue;
+    const provider = pair.kind === 'bare' || pair.kind === 'agreed' ? pair.provider : providerOfName(catalog, model);
+    if (provider === null) continue;
+    const { mode } = decideMode(provider, override);
+    if (mode !== 'on' && mode !== 'auto') continue;
+    count++;
+    if (count === 999) break;
+  }
+  return count;
+}
+
+/** Read only saved data. An invalid mapping gives no held choices. */
+export async function readHeldCount(devflowDir: string): Promise<number> {
+  const mapping = await readAgentMapping(devflowDir);
+  if (!mapping.ok) return 0;
+  return countHeldAgents(mapping.value, readOverride(devflowDir), getExternalModelsCached(modelCacheDir(devflowDir)));
 }

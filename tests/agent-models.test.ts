@@ -1,5 +1,5 @@
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
-import { modelCatalog, modelRow } from './fixtures/model-catalog.js';
+import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/core/agent-models.ts
@@ -31,6 +31,8 @@ import {
   saveAgentMappingEnvelope,
   resolveEffective,
   countExternalMappedAgents,
+  countHeldAgents,
+  readHeldCount,
   readInstalledAgentNames,
   readInstalledFallbackSources,
   readInstalledFallbackUses,
@@ -41,7 +43,9 @@ import {
   type AgentMapping,
   type AgentMappingFile,
 } from '../src/core/agent-models.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { CLAUDE_MODEL_ALIASES } from '../src/core/external-models.js';
+import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
 import { resolveAgentSource } from './helpers.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
@@ -528,6 +532,70 @@ describe('countExternalMappedAgents', () => {
       },
     };
     expect(countExternalMappedAgents(mapping)).toBe(1);
+  });
+});
+
+describe('countHeldAgents', () => {
+  const mapping = (agents: AgentMappingFile['agents']): AgentMappingFile => ({ version: 1, agents });
+  const absent = { kind: 'absent' } as const;
+  const unknownCatalog = { known: false } as const;
+
+  it.each([
+    ['a saved bare pair without catalog proof', 'code', { model: 'carbon', provider: 'gemini' }, 1],
+    ['a qualified choice without a provider block', 'code', { model: 'cursor:sol' }, 1],
+    ['a worker', 'memory', { model: 'kimi:k2' }, 0],
+    ['a Claude model', 'code', { model: 'sonnet' }, 0],
+    ['a provider mismatch', 'code', { model: 'kimi:k2', provider: 'codex' }, 0],
+    ['a provider that is never active', 'code', { model: 'carbon', provider: 'together' }, 0],
+    ['a legacy name without a catalog', 'code', { model: 'carbon' }, 0],
+  ] as const)('counts held choices for %s', (_name, key, entry, expected) => {
+    expect(countHeldAgents(mapping({ [key]: entry }), absent, unknownCatalog)).toBe(expected);
+  });
+
+  it.each([
+    [{ kind: 'valid', map: { kimi: 'on' } }, 1],
+    [{ kind: 'valid', map: { kimi: 'off' } }, 0],
+    [{ kind: 'unreadable', reason: 'invalid' }, 0],
+  ] as const)('uses the mode from %j', (override, expected) => {
+    expect(countHeldAgents(mapping({ code: { model: 'kimi:k2' } }), override, unknownCatalog)).toBe(expected);
+  });
+
+  it('counts a legacy name only when the cache identifies one provider', () => {
+    const catalog = modelCatalog([
+      modelRow('gemini', 'carbon'),
+      modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
+      modelRow('cursor', 'sol', { bareName: null, modelLine: 'cursor:sol' }),
+    ]);
+    expect(catalog.rows).toHaveLength(3);
+    expect(countHeldAgents(mapping({ code: { model: 'carbon' } }), absent, catalog)).toBe(1);
+    expect(countHeldAgents(mapping({ code: { model: 'sol' } }), absent, catalog)).toBe(0);
+  });
+
+  it.each([[998, 998], [1000, 999], [1024, 999]])('counts %i saved choices as %i held choices', (size, expected) => {
+    const agents = Object.fromEntries(Array.from({ length: size }, (_, i) => [`agent-${i}`, { model: 'kimi:k2' }]));
+    expect(countHeldAgents(mapping(agents), absent, unknownCatalog)).toBe(expected);
+  });
+});
+
+describe('readHeldCount', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-held-count-')); });
+  afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+  it('reads saved choices, provider modes and legacy names from disk', async () => {
+    await fs.writeFile(path.join(dir, 'agent-models.json'), JSON.stringify({ version: 1, agents: {
+      code: { model: 'carbon' }, review: { model: 'cursor:sol' }, git: { model: 'carbon' },
+    } }));
+    await fs.writeFile(path.join(dir, OVERRIDE_FILE), JSON.stringify({ version: 1, providers: { cursor: 'off' } }), { mode: 0o600 });
+    const cacheDir = modelCacheDir(dir);
+    await writeCache(cacheDir, `external-models-v2-${PINNED_RELAY_VERSION}`,
+      JSON.stringify(modelPayload([modelRow('gemini', 'carbon')])), 60_000);
+    expect(await readHeldCount(dir)).toBe(2);
+  });
+
+  it('returns zero for a malformed mapping file', async () => {
+    await fs.writeFile(path.join(dir, 'agent-models.json'), '{"agents":{"code":{"model":"kimi:k2"}}');
+    expect(await readHeldCount(dir)).toBe(0);
   });
 });
 

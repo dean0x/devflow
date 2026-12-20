@@ -2,16 +2,17 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { compareRelayVersions, peekDoctorMarker } from './doctor-json.js';
+import { peekDoctorMarker } from './doctor-json.js';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { logProxyDiagnostic, scrubChildEnv } from './proxy-log.js';
 import { readProxyState, readRoutingBase, resolveProxyBin, sameRoutingEntry } from './proxy-state.js';
 import { peekProxySpawnLock, peekProxyUpdateLock, withProxySpawnLock, type ProxyUpdateLock } from './proxy-update-lock.js';
 import { ancestorDirs, checkTrustedPath, readOwnFileSync, type OwnFileRead } from './read-own-file.js';
+import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 import { ownsRoutingConfig, relayRestartDecision, verifyRelayIdentity, type InstalledRelay, type RelayProbe, type RelayRestartDecision,
   type RelayUpgradeAttempt } from './relay-identity.js';
 import { parseRelayPid, proveOwnedRelay, realResolveListeningPid, RELAY_PID_POLICY, relayStartRecord } from './relay-ownership.js';
-import { OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX } from './routing-providers.js';
+import { buildRelayHoldText, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX } from './routing-providers.js';
 
 export const RELAY_UPGRADE_FILE = 'proxy-relay-upgrade.json';
 export const RELAY_UPGRADE_DEADLINE_MS = 4_000;
@@ -130,15 +131,35 @@ export function readRelayUpgradeAttempt(dir: string, probe: RelayProbe, installe
   return attemptFor(record, probe.ok ? probe.value.version : undefined, installed?.version, now);
 }
 
+/** Identify a version hold from a verified relay response, not a failed probe. */
+export function isVersionHold(probe: RelayProbe): boolean {
+  if (!probe.ok) return false;
+  const { relayClass, version } = probe.value;
+  if (relayClass === 'old' || relayClass === 'identity') return true;
+  if (relayClass !== 'unreadable') return false;
+  const order = compareRelayVersions(version, PINNED_RELAY_VERSION);
+  return order !== null && order < 0;
+}
+
 /** @D-RELAY-COLD-SWAP One owner for the decision and its text. The picker, session start and status all read it. */
 export function describeRelayUpgrade(dir: string, probe: RelayProbe, saved: { readonly binPath: string | null; readonly configPath: string | null },
-  installed: InstalledRelay | undefined, now = Date.now()): {
-  readonly decision: RelayRestartDecision; readonly notice: string | undefined; readonly reason?: ColdSwapReason;
+  installed: InstalledRelay | undefined, now = Date.now(), heldCount?: number): {
+  readonly decision: RelayRestartDecision; readonly notice: string | undefined;
+  readonly parts?: readonly string[]; readonly reason?: ColdSwapReason;
 } {
   const record = parseRecord(readOwnFileSync(join(dir, RELAY_UPGRADE_FILE), RECORD_POLICY), now);
-  const attempt = attemptFor(record, probe.ok ? probe.value.version : undefined, installed?.version, now);
+  const running = probe.ok ? probe.value.version : undefined;
+  const attempt = attemptFor(record, running, installed?.version, now);
   const decision = relayRestartDecision(probe, saved.binPath, installed, attempt, ownsRoutingConfig(dir, saved.configPath));
   const reason = attempt === 'failed' && typeof record === 'object' ? record.reason : undefined;
+  if (heldCount !== undefined && decision !== 'none' && isVersionHold(probe)) {
+    const order = compareRelayVersions(installed?.version, PINNED_RELAY_VERSION);
+    const held = buildRelayHoldText({ count: heldCount, running, commands: order !== null && order >= 0 });
+    if (held !== null) {
+      const parts = reason === undefined ? held.parts : [relayFailedReason(reason), ...held.parts];
+      return { decision, notice: parts.join(' '), parts, ...(reason === undefined ? {} : { reason }) };
+    }
+  }
   switch (decision) {
     case 'hint': return reason === undefined ? { decision, notice: OLD_RELAY_NOTICE } : { decision, notice: relayFailedNotice(reason), reason };
     case 'restart': return { decision, notice: OLD_RELAY_NOTICE };
