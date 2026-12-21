@@ -7,6 +7,8 @@ import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { launchRefreshAfterInit, runSessionStart, type SessionStartDeps } from '../src/provider-session-start.js';
+import { modelCacheDir, writeCache } from '../src/core/cache.js';
+import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import * as locks from '../src/core/proxy-update-lock.js';
 import { PINNED_RELAY_VERSION } from '../src/core/relay-facts.js';
@@ -26,6 +28,7 @@ vi.mock(import('../src/core/agent-models.js'), async importOriginal => {
   return { ...actual, readHeldCount: readHeldCount.mockImplementation(actual.readHeldCount) };
 });
 
+const loadedAtImport = agentModels.loaded;
 let devflowDir: string;
 let refreshChild: ChildProcess | undefined;
 let relayStub: Server | undefined;
@@ -105,6 +108,7 @@ it('probes once and loads no mapping or hold lock for a capable relay without a 
   const print = vi.fn();
   await runSessionStart({ ...deps(), print });
   expect(identity.verifyRelayIdentity).toHaveBeenCalledExactlyOnceWith(49123, undefined, 2_000);
+  expect(loadedAtImport).toBe(false);
   expect(agentModels.loaded).toBe(wasLoaded);
   expect(readHeldCount).not.toHaveBeenCalled();
   expect(takeLock).not.toHaveBeenCalled();
@@ -362,6 +366,43 @@ describe('held-agent state at session start', () => {
     await runSessionStart({ ...deps(), print });
     expect(print).toHaveBeenCalledExactlyOnceWith(`External agents held: 999 or more (relay 0.14.0; need ${PINNED_RELAY_VERSION} or newer).`);
     expect(readHold()).toMatchObject({ count: 999, commands: false });
+  });
+
+  it('keeps the swap launch when the display count fails', async () => {
+    readHeldCount.mockRejectedValueOnce(new Error('test count failure'));
+    const print = vi.fn();
+    await runSessionStart({ ...deps(), print });
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, '[provider session start] Cannot count held agents.');
+    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath,
+      expect.arrayContaining(['--swap-relay', '--if-stale']), expect.anything());
+    expect(print).not.toHaveBeenCalled();
+    expect(existsSync(holdPath())).toBe(false);
+  });
+
+  it('updates the display count without a change to installed agents, routes or the refresh decision', async () => {
+    const at = Date.now() - 61_000;
+    await publish(at, null);
+    const { claudeDir, snapshot } = seedInstalledFiles(at);
+    attempt('waiting');
+    seedHold();
+    const code = { model: 'sol', provider: 'codex' };
+    const mapping = join(devflowDir, 'agent-models.json');
+    const saved = JSON.stringify({ version: 1, agents: { code, review: code } });
+    writeFileSync(mapping, saved);
+    await writeCache(modelCacheDir(devflowDir), `external-models-v2-${PINNED_RELAY_VERSION}`,
+      JSON.stringify(modelPayload([modelRow('codex', 'sol')])), 60_000);
+    const before = snapshot();
+    expect(readHold()?.count).toBe(1);
+    const print = vi.fn();
+
+    await runSessionStart({ ...deps(), claudeDir, print });
+
+    expect(print).toHaveBeenCalledExactlyOnceWith(notice());
+    expect(readHold()?.count).toBe(2);
+    expect(snapshot()).toEqual(before);
+    expect(readFileSync(mapping, 'utf8')).toBe(saved);
+    expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, [expect.stringMatching(/\/cli\.js$/),
+      'proxy', '--refresh-state', '--background-refresh', '--if-stale', '--claude-config-dir', claudeDir], expect.anything());
   });
 
   it('keeps hostile probe versions out of the text and the state file', async () => {

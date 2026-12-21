@@ -130,12 +130,17 @@ async function countHeldForProbe(devflowDir: string, probe: RelayProbe): Promise
 }
 
 /** @D-RELAY-COLD-SWAP Session start and init share the decision. Only session start needs the count. */
-async function describeSavedRelay(devflowDir: string, saved: SavedRelay, countHeld: boolean): Promise<{
+async function describeSavedRelay(devflowDir: string, saved: SavedRelay, countHeld: boolean, log = logProxyDiagnostic): Promise<{
   readonly upgrade: ReturnType<typeof describeRelayUpgrade>; readonly target: HoldTarget;
 }> {
   const [probe, bin] = await Promise.all([verifyRelayIdentity(saved.port, undefined, RELAY_IDENTITY_BUDGET_MS), resolveProxyBin()]);
   const installed = bin.ok ? bin.value : undefined;
-  const count = countHeld ? await countHeldForProbe(devflowDir, probe) : undefined;
+  let count: number | undefined;
+  if (countHeld) {
+    // A display failure must not prevent a refresh or a relay upgrade.
+    try { count = await countHeldForProbe(devflowDir, probe); }
+    catch { await log(devflowDir, '[provider session start] Cannot count held agents.'); }
+  }
   const upgrade = describeRelayUpgrade(devflowDir, probe, saved, installed, undefined, count);
   return { upgrade, target: { pid: probe.ok ? probe.value.pid : undefined, decision: upgrade.decision,
     installed, holdWanted: upgrade.parts !== undefined } };
@@ -197,22 +202,36 @@ export async function launchRefreshAfterInit(proxyEnabled: boolean, devflowDir: 
   }
 }
 
-/** @D-REFRESH-RUNNER Read before launch. Recheck a notice under the publication lock. */
+/** @D-REFRESH-RUNNER Claim the provider notice before the final lock checks. */
+async function canRefreshAfterNotice(devflowDir: string, deps: SessionStartDeps, upgrade: boolean,
+  print: (text: string) => void): Promise<boolean> {
+  const log = deps.log ?? logProxyDiagnostic;
+  const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
+  if (snapshot.kind === 'invalid') await log(devflowDir, INVALID_SNAPSHOT);
+  if (snapshot.kind === 'valid') {
+    const { notice } = snapshot.value;
+    if (notice != null) {
+      const diagnostic = await showNotice(devflowDir, notice.occurrence, print);
+      if (diagnostic !== null) await log(devflowDir, diagnostic);
+    }
+    if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') return false;
+  }
+  if (peekProxyUpdateLock(devflowDir) !== 'free' || peekDoctorMarker(devflowDir) !== 'free') return false;
+  return !upgrade || canLaunchRelayUpgrade(devflowDir);
+}
+
+/** @D-RELAY-COLD-SWAP A cold swap and a handover both skip the refresh throttle. */
 export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
   const devflowDir = deps.devflowDir ?? process.cwd();
-  const log = (message: string) => (deps.log ?? logProxyDiagnostic)(devflowDir, message);
-  const logFailure = () => log('[provider session start] Cannot launch provider refresh.');
+  const logFailure = () => (deps.log ?? logProxyDiagnostic)(devflowDir, '[provider session start] Cannot launch provider refresh.');
   try {
     const state = await readProxyState(devflowDir);
     if (!state.ok || !state.value.enabled) return 0;
     const print = deps.print ?? (text => process.stdout.write(text));
-    const { upgrade: { decision: skew, notice: upgradeNotice }, target } = await describeSavedRelay(devflowDir, state.value, true);
+    const { upgrade: { decision: skew, notice: upgradeNotice }, target } = await describeSavedRelay(devflowDir, state.value, true, deps.log);
     const syncHold = (outcome?: HoldLaunchOutcome) => syncRelayHold(devflowDir, target, outcome, deps);
-    const refreshFree = () => peekProxyUpdateLock(devflowDir) === 'free' && peekDoctorMarker(devflowDir) === 'free';
-    const handoverFree = () => canLaunchRelayUpgrade(devflowDir);
-    // @D-RELAY-COLD-SWAP A cold swap starts the refresh like a handover. Both skip the throttle.
     const swapPending = skew === 'restart' || skew === 'cold';
-    const upgrade = swapPending && handoverFree();
+    const upgrade = swapPending && canLaunchRelayUpgrade(devflowDir);
     const heldSwap = swapPending && target.holdWanted;
     let printed = false;
     let upgradePrinted = false;
@@ -222,43 +241,24 @@ export async function runSessionStart(deps: SessionStartDeps = {}): Promise<0> {
       printLine(upgradeNotice);
       upgradePrinted = true;
     };
-    const refuseHeldSwap = async () => {
-      printUpgradeNotice();
-      await syncHold('refused');
-    };
     if (!heldSwap) {
       if (skew === 'hint' || skew === 'wait' || (swapPending && !upgrade)) printUpgradeNotice();
       await syncHold();
     }
-    const snapshot = await (deps.readSnapshot ?? readProviderState)(devflowDir);
-    if (snapshot.kind === 'invalid') await log(INVALID_SNAPSHOT);
-    if (snapshot.kind === 'valid') {
-      const { notice } = snapshot.value;
-      if (notice != null) {
-        const diagnostic = await showNotice(devflowDir, notice.occurrence, printLine);
-        if (diagnostic !== null) await log(diagnostic);
-      }
-      if (!upgrade && isRefreshThrottled(snapshot.value) && peekProxySpawnLock(devflowDir) !== 'abandoned') {
-        if (heldSwap) await refuseHeldSwap();
-        return 0;
-      }
-    }
-    if (!refreshFree() || (upgrade && !handoverFree())) {
-      if (heldSwap) await refuseHeldSwap();
-      else if (upgrade) printUpgradeNotice();
-      return 0;
-    }
+    const launch = await canRefreshAfterNotice(devflowDir, deps, upgrade, printLine);
+    if (heldSwap) {
+      // A refused swap can still permit the regular refresh.
+      const dispatch = launch && upgrade;
+      if (!dispatch) printUpgradeNotice();
+      await syncHold(dispatch ? 'dispatched' : 'refused');
+    } else if (!launch && upgrade) printUpgradeNotice();
+    if (!launch) return 0;
     const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
     const reportLaunchFailure = async () => {
       if (upgrade || target.holdWanted) printUpgradeNotice();
       if (target.holdWanted) await syncHold('failed');
       await logFailure();
     };
-    if (heldSwap) {
-      // A refused swap can still permit the regular refresh.
-      if (upgrade) await syncHold('dispatched');
-      else await refuseHeldSwap();
-    }
     try {
       launchProviderRefresh(cli, devflowDir, deps.claudeDir, true, () => { void reportLaunchFailure(); }, deps.spawnRefresh, skew === 'cold');
     } catch {
