@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: compliance-feature-release-trace
-name: Release Evidence & Trace Map
+title: Release Evidence & Trace Map
 description: "Use when changing release evidence: gather-release-evidence, release-trace.cjs, shipped-check, create-release notes and tag gate. Keywords: TRACE_MAP, LAST_TAG, SHIPPED_GRAMMAR, TRACEABILITY_EXCEPTIONS."
-category: domain-knowledge
+tags: [domain-knowledge]
 directories:
   - src/assets/scripts/release-trace.cjs
   - src/assets/commands/release.mds

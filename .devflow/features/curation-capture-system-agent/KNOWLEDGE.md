@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: curation-capture-system-agent
-name: Curate agent, queue claim, directives and CLI
+title: Curate agent, queue claim, directives and CLI
 description: "Use when changing the Curate agent, the queue claim and heartbeat, session-start-context directives, the devflow curation CLI, the store TS seam or HUD counts. Keywords: claim-queue, CURATION MAINTENANCE."
-category: architecture
+tags: [architecture]
 directories:
   - src/assets/agents/curate.md
   - src/assets/skills/agent-references/references/curate

@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-reference-overlay
-name: Generated Reference Overlay & Prune
+title: Generated Reference Overlay & Prune
 description: "Use when changing overlayGeneratedReferences, CONVERGED_SUBTREES, overlay units, staged swaps or sweepOrphanedReferences. Keywords: reference overlay, devflow:git, tracker/pr references, prune, staging."
-category: architecture
+tags: [architecture]
 directories: [src/targets/claude-code/installer.ts, src/targets/claude-code/reference-converge.ts, src/targets/claude-code/compliance-off-files.ts, src/core/reference-sweep.ts, src/core/mds-variants.ts, src/cli/commands/install-report.ts]
 created: 2026-10-10
 updated: 2026-10-30

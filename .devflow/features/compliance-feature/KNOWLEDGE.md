@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: compliance-feature
-name: Compliance Feature & SDLC Traceability
+title: Compliance Feature & SDLC Traceability
 description: "Use when changing the compliance feature: framework registry, converge, CLI, rule stamping, the settings-line lens, evidence floor, review gate level. Keywords: COMPLIANCE_FRAMEWORKS, COMPLIANCE_ACTIVE, GATE_LEVEL."
-category: architecture
+tags: [architecture]
 directories:
   - src/core/compliance.ts
   - src/core/compliance-compose.ts

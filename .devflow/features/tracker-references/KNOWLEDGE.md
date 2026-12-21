@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-references
-name: "Tracker References (Git and Track agents: contract/mechanics split, tracker contract, PR-host references)"
+title: "Tracker References (Git and Track agents: contract/mechanics split, tracker contract, PR-host references)"
 description: "Use when editing git.mds, track.mds, _safety.mds, an operation reference, the tracker contract, setup-task, create-release or adding a provider. Keywords: one reference per operation, _ops.mds, _contract.md."
-category: architecture
+tags: [architecture]
 directories: [src/assets/agents/git.mds, src/assets/agents/track.mds, src/assets/agents/_partials/_safety.mds, src/assets/scripts/release-trace.cjs, src/assets/mds/tracker, src/assets/mds/git, src/assets/mds/.mdsroot, src/assets/scripts/resolve-base.cjs, src/core/mds-variants.ts, src/core/reference-sweep.ts, src/targets/claude-code/installer.ts, src/assets/commands/_partials/_tracker.mds, src/assets/skills/git, src/assets/skills/review-methodology, tests/tracker, tests/installer, tests/guards/capability-hoist.test.ts, tests/guards/provider-scope.test.ts, tests/guards/requires-closure.test.ts, tests/guards/report-cap.test.ts, tests/fixtures/agent-config.ts, tests/review/convergence-detection.test.ts, tests/guards/git-track-roles.test.ts, src/assets/skills/agent-references/references/commands]
 created: 2026-09-14
 updated: 2026-12-14

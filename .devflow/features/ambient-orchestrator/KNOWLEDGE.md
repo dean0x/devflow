@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: ambient-orchestrator
-name: Ambient orchestrator (session-start hooks and charter)
+title: Ambient orchestrator (session-start hooks and charter)
 description: "Use when editing the orchestrator charter, the preamble or session-start hooks, the compact resume directive, the CLAUDE.md import audit or the auto-compact flag. Keywords: ambient, charter, compact, systemMessage."
-category: architecture
+tags: [architecture]
 directories: [src/assets/scripts/hooks, src/assets/scripts/hooks/assets, src/assets/scripts/claude-md-audit.cjs, src/core/claude-md-audit.ts, src/core/flags.ts, src/cli/commands/ambient.ts, src/core/plugins.ts, src/targets/claude-code/charter-render.ts]
 created: 2026-07-04
 updated: 2026-11-10

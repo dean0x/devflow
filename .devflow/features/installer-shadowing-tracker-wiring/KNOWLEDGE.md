@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-tracker-wiring
-name: Tracker Selection Wiring in Init & CLI
+title: Tracker Selection Wiring in Init & CLI
 description: "Use when changing the tracker wizard step, devflow tracker (--set/--status), the Setup agent install, the manifest tracker group or init's tracker convergence. Keywords: tracker, provider, sentinel."
-category: component-patterns
+tags: [component-patterns]
 directories: [src/core/tracker.ts, src/cli/commands/tracker-prompts.ts, src/cli/commands/tracker.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/tracker-servers.ts, src/targets/claude-code/agent-type-owner.ts, src/core/feature-config.ts, src/core/manifest.ts, src/cli/commands/init.ts]
 created: 2026-10-10
 updated: 2026-12-14

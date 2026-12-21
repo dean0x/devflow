@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-feature-providers
-name: "Tracker Feature: providers (registering a provider, the Jira and Linear mechanics)"
+title: "Tracker Feature: providers (registering a provider, the Jira and Linear mechanics)"
 description: "Use when editing src/assets/mds/tracker/_jira.mds or _linear.mds, adding a fourth tracker provider, or touching dedup markers or ref grammars. Keywords: dedup ladder, rank 4, RATELIMITED, VARIANT_MODULES."
-category: architecture
+tags: [architecture]
 directories: [src/assets/mds/tracker/_jira.mds, src/assets/mds/tracker/_linear.mds, src/assets/mds/tracker/_common.mds, src/core/mds-variants.ts, src/targets/claude-code/installer.ts, src/assets/mds/git/_ops_steps.mds, tests/tracker/jira-module.test.ts, tests/tracker/linear-module.test.ts, tests/tracker/hostile-values.test.ts, tests/provider-literals.test.ts, tests/installer/reference-overlay.test.ts]
 created: 2026-10-10
 updated: 2026-12-14

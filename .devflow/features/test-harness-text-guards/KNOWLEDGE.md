@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: test-harness-text-guards
-name: Test Harness - Curation, Decisions, KB-Shape, Review-Gating and Corpus-Wide Text Guards
+title: Test Harness - Curation, Decisions, KB-Shape, Review-Gating and Corpus-Wide Text Guards
 description: "Use when holding curation variants, the decisions seam, KB shape, /code-review gating, Validate's passed-alone re-runs, compaction, or a text scan like ledger citations or claude-dir. Keywords: curation-off, ledger."
-category: conventions
+tags: [conventions]
 directories: [tests/curation, tests/decisions, tests/installer, tests/core, tests/guards, tests/commands, tests/agent-name-guards.test.ts, tests/skill-references.test.ts, tests/session-start-compact.test.ts, tests/hook-log-paths.test.ts, src/assets/agents/validate.md, src/assets/skills/agent-references]
 created: 2026-10-16
 updated: 2026-10-27

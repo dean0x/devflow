@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: external-model-routing
-name: External Model Routing & Per-Agent Model Config
+title: External Model Routing & Per-Agent Model Config
 description: "Use when working on the proxy lifecycle (enable, disable, status, preflight), relay teardown or handover, proxy.json or routing config. Keywords: devflow proxy, relay, handover, dormancy, update lock."
-category: architecture
+tags: [architecture]
 directories: [src/core/proxy-state.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts, src/core/relay-identity.ts, src/core/doctor-json.ts, src/core/proxy-update-lock.ts, src/core/relay-upgrade.ts, src/core/private-folder.ts, src/cli/commands/proxy.ts]
 created: 2026-07-24
 updated: 2026-12-13

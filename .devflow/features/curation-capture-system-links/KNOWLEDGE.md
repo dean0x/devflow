@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: curation-capture-system-links
-name: Symbolic-link and safe-create rules under .devflow
+title: Symbolic-link and safe-create rules under .devflow
 description: "Use when a hook, store writer, CLI command, root .gitignore write or HUD read touches .devflow files, or a queue, batch or backup is created or trimmed. Keywords: symlink, df_no_symlink_below, noclobber."
-category: conventions
+tags: [conventions]
 directories:
   - src/assets/scripts/hooks
   - src/assets/scripts/hooks/lib/curation-move.cjs

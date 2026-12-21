@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: evidence-scripts
-name: Evidence scripts (test-plan claim and verify)
+title: Evidence scripts (test-plan claim and verify)
 description: "Use when editing verify-evidence.cjs claim, seed or verify, pr-evidence.cjs ladder, claim causes, stdout gates. Keywords: TP line, ARMS, seed, SEEDED, check tp --section, tp-sha256, settleShape, SCRIPTS_COPIED."
-category: domain-knowledge
+tags: [domain-knowledge]
 directories: [src/assets/scripts/verify-evidence.cjs, src/assets/scripts/pr-evidence.cjs, src/assets/scripts/plan-files.cjs, tests/evidence]
 created: 2026-11-19
 updated: 2026-12-18

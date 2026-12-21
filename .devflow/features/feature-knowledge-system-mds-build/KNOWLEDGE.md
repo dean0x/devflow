@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: feature-knowledge-system-mds-build
-name: MDS Build Pipeline
+title: MDS Build Pipeline
 description: "Use when changing scripts/build-mds.ts, host discovery, frontmatter strips, curation-on/off variants, dist/ pruning or the output-dir allowlist. Keywords: build-mds, mds-variants, curation-variants, dist."
-category: architecture
+tags: [architecture]
 directories:
   - scripts/build-mds.ts
   - src/core/mds-variants.ts

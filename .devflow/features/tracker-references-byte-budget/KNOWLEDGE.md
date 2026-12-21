@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-references-byte-budget
-name: "Tracker References: Byte Budget, Loaded-Set Model and Body-Hop Closure"
+title: "Tracker References: Byte Budget, Loaded-Set Model and Body-Hop Closure"
 description: "Use when editing git.mds, track.mds or a tracker/PR-host reference and a ceiling moves, or touching byte-budget.test.ts, budget-model.ts or numeric-floors ceilings. Keywords: BUDGET_LOADED_SET, closure scan."
-category: architecture
+tags: [architecture]
 directories: [tests/tracker/byte-budget.test.ts, tests/tracker/budget-model.ts, tests/fixtures/numeric-floors.json, src/assets/agents/git.mds, src/assets/agents/track.mds, src/assets/skills/git]
 created: 2026-10-10
 updated: 2026-12-14
