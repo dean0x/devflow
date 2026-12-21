@@ -117,8 +117,8 @@ it.each([() => false, () => { throw new Error('test liveness error'); }])('hides
   expect(isAlive).toHaveBeenCalledExactlyOnceWith(record.pid);
 });
 
-it('checks the PID of a live test child by default', async () => {
-  const child = spawn('/bin/sleep', ['15'], { stdio: 'ignore' });
+it('accepts a live PID and rejects it after the test child exits by default', async () => {
+  const child = spawn('/bin/sleep', ['15'], { stdio: 'ignore', env: {} });
   const exited = once(child, 'exit');
   try {
     await once(child, 'spawn');
@@ -131,6 +131,7 @@ it('checks the PID of a live test child by default', async () => {
     child.kill();
     await exited;
   }
+  expect(readRelayHold(dir, now)).toBeNull();
 });
 
 const fullRow = '2 held: 0.14.0; need 0.15.1 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.';

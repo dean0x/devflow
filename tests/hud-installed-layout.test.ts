@@ -183,7 +183,7 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
     `);
     setProxy(true);
 
-    const child = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+    const child = spawn('/bin/sleep', ['60'], { stdio: 'ignore', env: {} });
     const exited = once(child, 'exit');
     try {
       await once(child, 'spawn');
@@ -208,15 +208,21 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
         unexpected: [],
       });
 
+      const expectHudWithoutHold = () => {
+        const output = runInstalledHud(tmp, opts);
+        expect(output.split('\n')).toContain('Test');
+        expect(output).not.toMatch(/held:/);
+      };
+
       seedHold({ ...hold, at: hold.at - 6 * 60 * 60_000 - 1 });
-      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      expectHudWithoutHold();
       seedHold({ ...hold, running: '0.15.1' });
-      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      expectHudWithoutHold();
       seedHold({ ...hold, running: `0.14.0${String.fromCharCode(27)}` });
-      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      expectHudWithoutHold();
       seedHold(hold);
       setProxy(false);
-      expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
+      expectHudWithoutHold();
       setProxy(true);
       fs.writeFileSync(path.join(dir, 'hud.json'), '{"enabled":false}');
       expect(runInstalledHud(tmp, opts)).not.toMatch(/held:/);
