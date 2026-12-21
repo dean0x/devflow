@@ -4,8 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { walkFiles } from './helpers.js';
 import * as routing from '../src/core/routing-providers.js';
 import { isValidAgentModelName, isValidModelName, isValidQualifiedModelName } from '../src/core/agent-frontmatter.js';
+import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
+import { relayFailedReason } from '../src/core/relay-upgrade.js';
 import {
   ROUTING_PROVIDERS,
+  buildRelayHoldText,
   isRoutingProviderId,
   parseQualifiedModel,
   providerSetupLines,
@@ -78,6 +81,64 @@ it('reserves the re-enable notice for the old relay (TP-192)', () => {
     }
   }
   expect(occurrences.sort()).toEqual(['OLD_RELAY_NOTICE', 'assets/scripts/hooks/ensure-proxy']);
+});
+
+describe('held relay text', () => {
+  const need = `need ${PINNED_RELAY_VERSION} or newer`;
+  const commandPair = 'devflow proxy --disable, then devflow proxy --enable.';
+
+  it('gives the count, versions and warnings before the two commands', () => {
+    const text = buildRelayHoldText({ count: 1, running: '0.15.0', commands: true });
+    expect(routing.RELAY_HOLD_PREFIX).toBe('External agents held: ');
+    expect(text).toEqual({
+      parts: [
+        `External agents held: 1 (relay 0.15.0; ${need}).`,
+        'This step affects all Claude Code sessions on this computer.',
+        'Replies in progress stop.',
+        'New requests fail until the second command succeeds.',
+        'If devflow did not start the relay, stop it first.',
+        `Restart external model routing: ${commandPair}`,
+      ],
+      full: `1 held: 0.15.0; ${need}. All sessions: ${commandPair}`,
+      compact: '1 held: see devflow agents.',
+    });
+  });
+
+  it('gives only the count and versions when the commands cannot help', () => {
+    const text = buildRelayHoldText({ count: 999, running: '0.14.9999', commands: false });
+    expect(text).toEqual({
+      parts: [`External agents held: 999 or more (relay 0.14.9999; ${need}).`],
+      full: `999 or more held: 0.14.9999; ${need}.`,
+      compact: `999 or more held: 0.14.9999; ${need}.`,
+    });
+  });
+
+  it.each([0, -1, 1000, 1.5, '1', NaN])('rejects count %j', (count) => {
+    expect(buildRelayHoldText({ count, running: '0.15.0', commands: true })).toBeNull();
+  });
+
+  it.each([
+    '0.15.0\x1b', '0.15.0\u009b', '0.15.0\u202e', '0.15.0\n',
+    '0'.repeat(4096), 'subswitch', null, PINNED_RELAY_VERSION, '9999.9999.9999',
+  ])('uses only the fixed text for an invalid or non-old version at case %#', (running) => {
+    const text = buildRelayHoldText({ count: 999, running, commands: true });
+    expect(text?.parts[0]).toBe(`External agents held: 999 or more (older relay; ${need}).`);
+    expect(text?.full).toBe(`999 or more held: older relay; ${need}. All sessions: ${commandPair}`);
+    expect(text?.compact).toBe('999 or more held: see devflow agents.');
+  });
+
+  it.each([true, false])('fits the display and notice limits with commands set to %s', (commands) => {
+    const text = buildRelayHoldText({ count: 999, running: null, commands });
+    expect(text).toBeTruthy();
+    const parts = text?.parts ?? [];
+    expect(parts.length).toBeGreaterThan(0);
+    const rows = parts.flatMap(part => part === routing.OLD_RELAY_NOTICE ? part.replace(', then ', ',\nthen ').split('\n') : [part]);
+    expect(Math.max(...rows.map(row => row.length))).toBeLessThanOrEqual(78);
+    expect(text?.full.length).toBeLessThanOrEqual(120);
+    expect(text?.compact.length).toBeLessThanOrEqual(60);
+    expect(Buffer.byteLength([relayFailedReason('lsof-unavailable'), ...parts].join(' '))).toBeLessThanOrEqual(512);
+    expect([...parts, text?.full, text?.compact].join(' ')).not.toMatch(/subswitch|agents use Claude models/i);
+  });
 });
 
 describe('qualified model names', () => {

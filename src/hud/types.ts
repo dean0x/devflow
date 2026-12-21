@@ -1,5 +1,6 @@
 import type { CurationMoveNotice } from '../core/curation-move-notice.js';
 import type { ProviderState } from '../core/provider-state-file.js';
+import type { readRelayHold } from '../core/relay-hold-file.js';
 import type { LimitPool, LimitProviderId, LimitWindowKind } from '../core/routing-providers.js';
 
 export type { LimitPool, LimitProviderId, LimitWindowKind } from '../core/routing-providers.js';
@@ -197,6 +198,7 @@ export interface GatherContext {
   codexUsage: CodexUsage | null;
   providerLimits?: readonly ProviderLimit[];
   providerState?: { readonly snapshot: ProviderState; readonly now: number } | undefined;
+  relayHold?: NonNullable<ReturnType<typeof readRelayHold>> | undefined;
   configCounts: ConfigCountsData | null;
   curationCounts: CurationCountsData | null;
   costHistory: CostAggregation | null;
@@ -204,4 +206,5 @@ export interface GatherContext {
   devflowDir: string;
   sessionStartTime: number | null;
   terminalWidth: number;
+  terminalWidthMeasured?: boolean;
 }

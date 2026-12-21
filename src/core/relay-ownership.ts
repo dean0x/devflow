@@ -1,7 +1,9 @@
 import { spawn as cpSpawn } from 'child_process';
 import { readOwnFileSync } from './read-own-file.js';
 import type { Result } from './proxy-state.js';
+import { parseRelayPid, RELAY_PID_POLICY } from './relay-facts.js';
 import { verifyRelayIdentity } from './relay-identity.js';
+export { parseRelayPid, RELAY_PID_POLICY } from './relay-facts.js';
 
 const LISTENER_PID_POLL_DEADLINE_MS = 2_000;
 
@@ -47,15 +49,6 @@ export async function realResolveListeningPid(port: number, budgetMs = LISTENER_
 export async function readPidFile(pidPath: string): Promise<number | null> {
   const file = readOwnFileSync(pidPath, RELAY_PID_POLICY);
   return file.kind === 'ok' ? parseRelayPid(file.bytes) : null;
-}
-
-export const RELAY_PID_POLICY = { maxBytes: 4096, mode: 'any' } as const;
-
-export function parseRelayPid(bytes: Buffer): number | null {
-  const first = bytes.toString('utf8').split('\n', 1)[0]?.trim() ?? '';
-  if (!/^[1-9][0-9]{0,9}$/.test(first)) return null;
-  const pid = Number(first);
-  return pid <= 0x7fff_ffff ? pid : null;
 }
 
 export function relayStartRecord(pid: number, configPath: string): string {

@@ -6,7 +6,7 @@ description: "Use when working on the proxy lifecycle (enable, disable, status, 
 tags: [architecture]
 directories: [src/core/proxy-state.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts, src/core/relay-identity.ts, src/core/doctor-json.ts, src/core/proxy-update-lock.ts, src/core/relay-upgrade.ts, src/core/private-folder.ts, src/cli/commands/proxy.ts]
 created: 2026-07-24
-updated: 2026-12-13
+updated: 2026-12-21
 ---
 
 # External Model Routing & Per-Agent Model Config
@@ -53,6 +53,8 @@ updated: 2026-12-13
 - **KB-INV-24** A failed handover record is cleared only under the update lock, and only after a live relay at the installed version is proven bound to the `proxy.pid` pid. A record that does not parse is retired only if the same owned file is still in place. The restart command runs with its cwd set to the Devflow folder.
 - **KB-INV-25** The model cache folders (`~/.devflow/cache` and its `models` folder) go through `preparePrivateFolder`. An owned folder that is not a link and has a wider mode is repaired to 0700 through an open no-follow handle, then checked again. A link, a non-directory or a folder of another user is refused, and discovery logs one line.
 - **KB-INV-26** When `proxy.pid` names a pid that is not the listener (typically a dead one) but a relay still answers on the port, disable and status say so (pid, port, not started by Devflow) and leave it up: no signal, no pid adoption, and the old `proxy.pid` stays so status can show the mismatch.
+- **KB-INV-27** When the live relay is older than the installed pin and a swap does not run, external agents keep their installed models and every surface (session start, HUD, agents footer) shows the one text from `buildRelayHoldText`; never build a second held-agents string. The HUD row reads the 0600 hold record only through `readRelayHold`, which checks the record, the saved `proxy.pid` match and pid liveness, and shows nothing otherwise.
+- **KB-INV-28** The shared restart decision (`relayRestartDecision` in `relay-identity.ts`) returns `cold` or `restart` only when the relay runs devflow's own `proxy-routing.json` (`ownsRoutingConfig`, passed as `configOwned`); any other config path gives `hint`, never a swap.
 
 ## Overview
 
@@ -200,6 +202,8 @@ When the running relay is older than the installed one, the detached provider re
 
 The restart command's cwd is the Devflow folder (`realRunRestart`), its env is `scrubChildEnv()` plus the config path, and its stdout is capped and drained.
 
+**Held-agent notice (KB-INV-27, KB-INV-28).** Session start probes the live relay, counts held agents (`readHeldCount`) and prints one notice. `syncRelayHold` then writes or clears `proxy-relay-hold.json` (`relay-hold-file.ts`: exact-0600, small cap, fixed keys, pid, running version, count, commands flag) under the update lock with `wait: 'none'`. It re-probes under the lock and requires the probe pid to match `proxy.pid`. It writes only for `hint` or `wait`, or after a swap that was not dispatched, and clears otherwise. An unchanged record is renewed only after half of `PROVIDER_STATE_MAX_AGE_MS`; a record older than that max age is never shown. Session start takes the lock only when a hold is wanted or `hasRelayHoldForSavedPid` finds an old record whose pid matches the saved `proxy.pid` (a record for another pid cannot be cleared by this relay, so it is skipped). A hold-save failure logs one line and never blocks a refresh or swap. `PINNED_RELAY_VERSION` lives in `relay-facts.ts`. The record is a provider-state sibling: the refresh cleanup and full uninstall remove it.
+
 ## Routing Config Contract (D-EFR-4)
 
 `buildRoutingConfigJson(port, existingContent?)` builds `proxy-routing.json`. Devflow carries `port`, `logLevel`, `anthropic`, `providers`, `limits`, and `modelRedirects` (`ROUTING_CONFIG_ALLOWED_TOP_KEYS`). The relay schema also accepts `configVersion`, `accessProfiles`, `routes` and `codexIngress`. Devflow omits them: it uses no explicit subscription routes or native Codex ingress. The `anthropic` and `limits` blocks accept partial values. The relay rejects unknown top-level keys.
@@ -268,7 +272,9 @@ There is no override-confirm prompt: the merge is purely additive (Devflow entri
 - `src/core/routing-providers.ts` — `ROUTING_PROVIDERS` table, `parseQualifiedModel`, `isPaidModelName` (see the agent-config knowledge base)
 - `src/core/code-mode.ts` — the Code Mode predicates, `readSettingsEnv` (bounded settings env reader), signal reader, blockers and fixed message constants that `runEnable` and `runStatus` call
 - `src/core/read-file-bytes.ts` — `readFileBytes`, the bounded regular-file reader behind `readProxyState` and `readSettingsEnv`; any failure, a failed close included, gives `unreadable` (the conservative result)
-- `src/core/relay-identity.ts` — shared TCP and health check
+- `src/core/relay-identity.ts` — shared TCP and health check, `relayRestartDecision`, `ownsRoutingConfig`
+- `src/core/relay-hold-file.ts`, `src/core/relay-facts.ts` — hold record read, write and clear; pinned version and `proxy.pid` parsing
+- `src/provider-session-start.ts` — session notice and `syncRelayHold`; `src/hud/render.ts` and `src/cli/agents-view/render.ts` render the same `buildRelayHoldText`
 - `src/core/doctor-json.ts` — JSON doctor contract, admission and process marker
 - `src/core/proxy-update-lock.ts` — `withProxyUpdateLock`, claim-based stale break, `peekProxyUpdateLock`, `canRemoveMovedProxyLock`
 - `src/core/relay-upgrade.ts` — relay handover: record, reservation, restart, recovery and retirement

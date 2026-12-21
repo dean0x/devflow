@@ -1,5 +1,6 @@
 import { isDormantExternalModel } from './external-models.js';
 import type { ModelChoice } from './model-choices.js';
+import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
@@ -93,6 +94,42 @@ export const HINT_NOT_ENABLED = 'Devflow enables this provider after a check con
 export const OLD_RELAY_NOTICE = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 /** The text that opens every message about a failed relay swap. The renderer wraps after the reason. */
 export const RELAY_FAILED_PREFIX = 'The relay update failed: ';
+export const RELAY_HOLD_PREFIX = 'External agents held: ';
+
+const RELAY_RESTART_COMMANDS = OLD_RELAY_NOTICE.slice(OLD_RELAY_NOTICE.indexOf(': ') + 2);
+
+type RelayHoldText = Readonly<{ parts: readonly string[]; full: string; compact: string }>;
+
+/** Show only checked relay data. Use one command pair on each surface. */
+export function buildRelayHoldText({ count, running, commands }: Readonly<{
+  count: unknown;
+  running: unknown;
+  commands: boolean;
+}>): RelayHoldText | null {
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 999) return null;
+
+  const held = count === 999 ? '999 or more' : String(count);
+  const order = compareRelayVersions(running, PINNED_RELAY_VERSION);
+  const showVersion = typeof running === 'string' && order !== null && order < 0;
+  const live = showVersion ? running : 'older relay';
+  const versions = `${live}; need ${PINNED_RELAY_VERSION} or newer`;
+  const countLine = `${RELAY_HOLD_PREFIX}${held} (${showVersion ? 'relay ' : ''}${versions}).`;
+  const summary = `${held} held: ${versions}.`;
+  if (!commands) return { parts: [countLine], full: summary, compact: summary };
+
+  return {
+    parts: [
+      countLine,
+      'This step affects all Claude Code sessions on this computer.',
+      'Replies in progress stop.',
+      'New requests fail until the second command succeeds.',
+      'If devflow did not start the relay, stop it first.',
+      OLD_RELAY_NOTICE,
+    ],
+    full: `${summary} All sessions: ${RELAY_RESTART_COMMANDS}`,
+    compact: `${held} held: see devflow agents.`,
+  };
+}
 
 export type ProviderMode = 'off' | 'on' | 'auto' | 'unknown' | 'never';
 type SetupRow = Readonly<{

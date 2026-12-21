@@ -1611,6 +1611,15 @@ describe('removeDevFlowInstallArtifacts — proxy artifact removal (TEST-4)', ()
     await expect(fs.access(path.join(devflowDir, 'proxy-routing.json'))).rejects.toThrow();
   });
 
+  it('removes the held-agent record in the artifact sweep', async () => {
+    const hold = path.join(devflowDir, 'proxy-relay-hold.json');
+    await fs.writeFile(hold, '{}', { mode: 0o600 });
+
+    await removeDevFlowInstallArtifacts(devflowDir, false);
+
+    await expect(fs.access(hold)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('removes proxy.pid when present (stale/dead PID — no live process)', async () => {
     // Write a PID that is guaranteed not to exist (high number, well above system max).
     // process.kill(pid, 0) throws ESRCH for non-existent PIDs → caught by inner try/catch.
@@ -2606,7 +2615,7 @@ describe('full uninstall with a routing check', () => {
   const retry = 'A routing check is still running; run devflow uninstall again after it ends.';
   const recovery = 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.';
   const writerFiles = ['agent-models.json', 'proxy-routing.json', `proxy-routing.json.candidate-${process.pid}-${'0'.repeat(16)}`,
-    PROVIDER_STATE_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE];
+    PROVIDER_STATE_FILE, 'proxy-relay-hold.json', OVERRIDE_FILE, ROUTING_OWNED_FILE];
   const writerArtifacts = [...writerFiles, PROVIDER_NOTICE_CLAIM_DIR, DOCTOR_MARKER_NAME];
   const claimPath = (dir: string) => path.join(dir, PROVIDER_NOTICE_CLAIM_DIR, 'abc-0123456789abcdef');
   let home: string;

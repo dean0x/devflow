@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Notices for held external agents** ([#888](https://github.com/dean0x/devflow/issues/888)). If an older relay holds external agents, Devflow shows a notice at session start, a status-line row, and an agents-screen footer. The manual restart affects all Claude Code sessions on this computer. If the notice gives restart commands, run `devflow proxy --disable` first. Then run `devflow proxy --enable`.
+
 ---
 
 ## [3.31.0] - 2026-12-20

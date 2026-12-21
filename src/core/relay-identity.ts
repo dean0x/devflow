@@ -104,6 +104,7 @@ export function relayRestartDecision(
   const skew = decideRelaySkew({ runningVersion: version, installedVersion: installed?.version,
     drainCapable: pid !== undefined && nonce !== undefined && supportsRelayHandover(version),
     hasAttemptRecord: attempt !== 'none', matchesInstalledPath: savedBinPath === installed?.binPath });
+  if (skew === 'restart' && !configOwned) return 'hint';
   return skew === 'none' && relayClass !== 'capable' ? 'hint' : skew;
 }
 

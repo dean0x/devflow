@@ -26,7 +26,7 @@ import {
   type AgentsViewState,
 } from './state.js';
 import { AGENT_STATE_LABELS, formatEffortDisplay } from '../../core/agent-state.js';
-import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
+import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX, RELAY_HOLD_PREFIX, ROUTING_PROVIDERS } from '../../core/routing-providers.js';
 
 // ---------------------------------------------------------------------------
 // Layout constants
@@ -35,19 +35,33 @@ import { CLAUDE_PROVIDER_LABEL, OLD_RELAY_NOTICE, RELAY_FAILED_PREFIX, ROUTING_P
 /** Non-viewport fixed lines in a rendered frame (see layout comment above). */
 export const FIXED_ROWS = 11;
 const MIN_VIEWPORT = 1;
+const MIN_HELD_COLUMNS = 80;
 
 // ---------------------------------------------------------------------------
 // Viewport height (exported so terminal.ts and agents.ts share one definition)
 // ---------------------------------------------------------------------------
 
-/** Keep the sign-in and restart commands visible when a hint spans two lines. */
-export function wrapProviderHints(hints: readonly string[], columns: number): readonly string[] {
-  return hints.flatMap(line => {
-    const split = line === OLD_RELAY_NOTICE ? line.indexOf(', then ') + 1
-      : line.startsWith(RELAY_FAILED_PREFIX) ? line.indexOf('. Run ') + 1 : line.indexOf('. Devflow shows ') + 1;
+/** D-RELAY-HOLD-DISPLAY: Show both commands, or show only the held count. */
+export function wrapProviderHints(hints: readonly string[], columns: number, rows?: number): readonly string[] {
+  const wrap = (line: string): readonly string[] => {
+    let marker = '. Devflow shows ';
+    if (line === OLD_RELAY_NOTICE) marker = ', then ';
+    else if (line.startsWith(RELAY_FAILED_PREFIX)) marker = '. Run ';
+    const split = line.indexOf(marker) + 1;
     const lines = split > 0 && line.length + 2 > columns ? [line.slice(0, split), line.slice(split + 1)] : [line];
-    return lines.map(part => truncateVisible(`  ${part}`, columns));
-  });
+    return lines.map(part => `  ${part}`);
+  };
+  const fit = (line: string) => truncateVisible(line, columns);
+  const start = hints.findIndex(line => line.startsWith(RELAY_HOLD_PREFIX));
+  const end = start < 0 ? -1 : hints.findIndex((line, index) => index > start && line === OLD_RELAY_NOTICE);
+  if (end < 0) return hints.flatMap(wrap).map(fit);
+
+  const before = hints.slice(0, start).flatMap(wrap);
+  const held = hints.slice(start, end + 1).flatMap(wrap);
+  const after = hints.slice(end + 1).flatMap(wrap);
+  const fitsHeight = rows === undefined || rows >= FIXED_ROWS + before.length + held.length + after.length + MIN_VIEWPORT;
+  const fitsWidth = columns >= MIN_HELD_COLUMNS && held.every(line => stripAnsi(line).length <= columns);
+  return [...before, ...(fitsHeight && fitsWidth ? held : held.slice(0, 1)), ...after].map(fit);
 }
 
 /** Reserve space for the footer and the visible provider hint lines. */
@@ -333,7 +347,7 @@ export function renderFrame(
   const proxyHintLine = !proxyEnabled
     ? dim(truncateVisible('  Run devflow proxy --enable to use external models.', dims.cols))
     : '';
-  const providerHintLines = wrapProviderHints(providerHint, dims.cols).map(dim);
+  const providerHintLines = wrapProviderHints(providerHint, dims.cols, dims.rows).map(dim);
 
   // ---------------------------------------------------------------------------
   // Assemble

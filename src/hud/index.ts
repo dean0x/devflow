@@ -13,6 +13,7 @@ import { render } from './render.js';
 import type { GatherContext, StdinData, UsageData } from './types.js';
 import { readProviderState } from '../core/provider-state-file.js';
 import { isProxyEnabled } from '../core/proxy-state.js';
+import { readRelayHold } from '../core/relay-hold-file.js';
 
 const OVERALL_TIMEOUT = 2000; // 2 second overall timeout
 
@@ -67,11 +68,15 @@ async function main(): Promise<void> {
   }
 }
 
-async function gatherProviderState(devflowDir: string): Promise<GatherContext['providerState']> {
-  if (!(await isProxyEnabled(devflowDir))) return undefined;
+/** @D-RELAY-HOLD-DISPLAY Read the hold independently of the provider snapshot. */
+async function gatherProviderState(devflowDir: string): Promise<Pick<GatherContext, 'providerState' | 'relayHold'>> {
+  if (!(await isProxyEnabled(devflowDir))) return {};
   const now = Date.now();
   const state = readProviderState(devflowDir, now);
-  return state.kind === 'valid' ? { snapshot: state.value, now } : undefined;
+  return {
+    providerState: state.kind === 'valid' ? { snapshot: state.value, now } : undefined,
+    relayHold: readRelayHold(devflowDir, now) ?? undefined,
+  };
 }
 
 async function run(): Promise<string> {
@@ -108,7 +113,7 @@ async function run(): Promise<string> {
 
   // Parallel data gathering — only fetch what's needed. The curation counts
   // ride here because resolving the ledger root is one git call.
-  const [git, transcript, curationCountsData, tokenmeter, providerState] = await Promise.all([
+  const [git, transcript, curationCountsData, tokenmeter, providerDisplay] = await Promise.all([
     needsGit ? gatherGitStatus(cwd) : Promise.resolve(null),
     needsTranscript && stdin.transcript_path
       ? parseTranscript(stdin.transcript_path)
@@ -116,7 +121,7 @@ async function run(): Promise<string> {
     needsCurationCounts ? gatherLedgerCurationCounts(cwd) : Promise.resolve(null),
     // The cache write must not use time from the render budget.
     needsTokenmeter ? gatherTokenmeterReading(devflowDir, Date.now(), { waitForCache: false }) : Promise.resolve(null),
-    needsProviders ? gatherProviderState(devflowDir) : Promise.resolve(undefined),
+    needsProviders ? gatherProviderState(devflowDir) : {},
   ]);
 
   // Extract usage quota from stdin rate_limits (replaces OAuth fetch)
@@ -148,9 +153,10 @@ async function run(): Promise<string> {
     ? aggregateCosts(sessionId, costUsd)
     : null;
 
-  // Use measured columns only on a TTY. With both streams piped, show the full form.
+  // The default width does not prove that the relay commands fit.
   const columns = process.stderr.isTTY ? process.stderr.columns : undefined;
-  const terminalWidth = columns && columns > 0 ? columns : 120;
+  const terminalWidthMeasured = columns !== undefined && columns > 0;
+  const terminalWidth = terminalWidthMeasured ? columns : 120;
 
   const ctx: GatherContext = {
     stdin,
@@ -159,7 +165,7 @@ async function run(): Promise<string> {
     usage,
     codexUsage: tokenmeter?.codex ?? null,
     providerLimits: tokenmeter?.limits ?? [],
-    providerState,
+    ...providerDisplay,
     configCounts: configCountsData,
     curationCounts: curationCountsData,
     costHistory,
@@ -167,6 +173,7 @@ async function run(): Promise<string> {
     devflowDir,
     sessionStartTime,
     terminalWidth,
+    terminalWidthMeasured,
   };
 
   return render(ctx);

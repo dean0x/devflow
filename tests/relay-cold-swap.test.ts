@@ -294,16 +294,21 @@ describe('cold swap of an old relay', () => {
       expect(events).toEqual([]);
     });
 
-    it('gives the claim back and stops nothing when another process holds the port at the last count', async () => {
-      const { deps, phaseA, phaseB, record, events } = fixture();
-      const claim = await phaseA();
-      if (claim === undefined) throw new Error('Expected a claim');
-      deps.listeningPid.mockResolvedValueOnce(old.pid).mockResolvedValue(999);
-      deps.countConnections.mockResolvedValue({ ok: false, error: 'no-listener' });
-      expect(await phaseB(claim)).toBe('skipped');
-      expect(record()).toBeUndefined();
-      expect(events).toEqual([]);
-    });
+    it.each([['lives', true], ['exits', false]] as const)(
+      'gives the claim back without a signal when another relay takes the port and the old relay %s', async (_state, alive) => {
+        const { deps, phaseA, phaseB, record, events } = fixture();
+        const claim = await phaseA();
+        if (claim === undefined) throw new Error('Expected a claim');
+        deps.countConnections.mockImplementation(async () => {
+          deps.isAlive.mockReturnValue(alive);
+          deps.listeningPid.mockResolvedValue(next.pid);
+          return { ok: false, error: 'no-listener' };
+        });
+        expect(await phaseB(claim)).toBe('skipped');
+        expect(record()).toBeUndefined();
+        expect(events).toEqual([]);
+      },
+    );
 
     it('records lsof-unavailable at the last count while the relay still holds the port', async () => {
       const { deps, phaseA, phaseB, record, events } = fixture();

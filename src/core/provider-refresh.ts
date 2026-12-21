@@ -22,6 +22,7 @@ import { commitCandidate, discardCandidate, inspectRoutingBase, isProxyEnabled, 
   readProxyState, readRoutingBase, resolveProxyBin, routingCandidateEntry, sameRoutingEntry, writeRoutingConfigHot, type HotChange } from './proxy-state.js';
 import { withProxyUpdateLock, type LockOptions, type ProxyUpdateLock } from './proxy-update-lock.js';
 import type { OwnFileRead } from './read-own-file.js';
+import { RELAY_HOLD_FILE } from './relay-hold-file.js';
 import { classifyLiveRelay, verifyRelayIdentity, type RelayIdentity, type RelayIdentityError } from './relay-identity.js';
 import { claimOwned, planFallbacks, readOwned, releaseOwned, restoreAfterFailure, ROUTING_OWNED_FILE,
   type FallbackPlan, type OwnedRead } from './routing-owned.js';
@@ -625,7 +626,7 @@ export function cleanupProviderState(handle: ProxyUpdateLock, devflowDir: string
   const marker = cleanupDoctorMarker(handle);
   if (mode === 'uninstall' && marker !== 'done') return marker;
 
-  const paths = [PROVIDER_STATE_FILE];
+  const paths = [PROVIDER_STATE_FILE, RELAY_HOLD_FILE];
   if (mode !== 'disable') paths.push(OVERRIDE_FILE, PROVIDER_NOTICE_CLAIM_DIR);
   if (mode === 'uninstall') paths.push(ROUTING_OWNED_FILE);
   let failed = false;

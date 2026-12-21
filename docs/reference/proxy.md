@@ -190,6 +190,8 @@ Status marks results past the age limit as stale. If a check does not complete b
 
 The HUD shows a `Providers:` segment for providers that the snapshot marks as active. It marks a known sign-in problem in red. The full form also shows unknown (`?`) and unavailable states. A stale snapshot shows its age. On narrow terminals with a measured width, the segment shows only known problems and check status.
 
+The HUD can show a separate [held-agents row](#held-external-agents) even without a provider snapshot.
+
 ### Restart after an upgrade
 
 If the live relay supports handover, the background refresh hands the port to the new version. Open requests can finish on the old relay. Devflow sends no stop signal.
@@ -204,12 +206,47 @@ For about 1 to 2 seconds, new connections are refused. Claude Code retries a ref
 
 Each version pair gets one attempt. Any doubt before the stop leaves the old relay running. If `lsof` is missing or fails, Devflow does not swap and records `lsof-unavailable`. If the start fails after the stop, the relay hook starts the installed relay at the next session.
 
-While the update waits, the picker, the session-start notice and `devflow proxy --status` show `The relay update waits for an idle moment.` After a failure, the picker and the session-start notice show `The relay update failed: <reason>. Run devflow proxy --status.` Status shows the reason and the manual steps below.
+When no agents are held and the update waits, the picker and session start show `The relay update waits for an idle moment.` If the automatic update fails, they show `The relay update failed: <reason>. Run devflow proxy --status.`
 
-Devflow does not swap a relay that gives no proof of its identity, a relay below 0.14, a relay that uses another routing config, or a relay with another saved bin path. These relays, and a relay after a failed swap, need a manual restart. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
+`devflow proxy --status` does not show the held count. It shows the same wait text for a recorded wait. For a recorded failure, it shows the reason and the restart commands.
+
+Devflow does not swap a relay without proof of identity or a relay below 0.14. It does not swap a relay with a different route config or a different saved binary path. These relays and a relay after a failed swap need a manual restart. Devflow clears a failed restart notice after it verifies that its own relay runs the installed version. The hook gives its own minimum-version notice only if it cannot verify the session-start entry.
+
+#### Held external agents
+
+An old live relay does not route requests to external models. Devflow counts saved external model choices for agents whose provider mode is `on` or `auto`. The count includes choices for providers that need sign-in. It does not change agent models or routes.
+
+If session start launches an automatic relay update, it omits the notice. An active update reservation also suppresses the notice. If the update must wait or cannot start, Devflow shows the applicable notice below.
+
+| Case | Session start and `devflow agents` footer | Status line |
+|---|---|---|
+| The live relay holds agents, and the installed version meets the requirement | The held count, the versions, the warning and both commands. | The full row if it fits the measured width. Otherwise, the compact row. |
+| The live relay holds agents, and the installed version is absent, invalid, or too old | `External agents held: 2 (relay 0.14.0; need 0.15.1 or newer).` | `2 held: 0.14.0; need 0.15.1 or newer.` at every width. |
+| No agents are held | No held-agent text. The usual relay update notices still apply. | No held-agents row. |
+
+If Devflow cannot confirm the live version, it shows `older relay` instead of the version. If the count is at least 999, Devflow shows `999 or more`.
+
+Here is the full notice at session start. The footer puts the same text on separate rows. If the footer has too little space, it shows only the count line from the notice.
+
+> External agents held: 2 (relay 0.14.0; need 0.15.1 or newer). This step affects all Claude Code sessions on this computer. Replies in progress stop. New requests fail until the second command succeeds. If devflow did not start the relay, stop it first. Restart external model routing: devflow proxy --disable, then devflow proxy --enable.
+
+If Devflow has a reason for a failed swap, the notice and footer put `The relay update failed: <reason>.` before the held text.
+
+- Full status-line row: `2 held: 0.14.0; need 0.15.1 or newer. All sessions: devflow proxy --disable, then devflow proxy --enable.`
+- Compact status-line row: `2 held: see devflow agents.`
+
+Devflow hides the row if the proxy is off or the record is more than six hours old. The row also requires a live process with a PID that matches `proxy.pid`. A change to the model choices can take until the next session start to appear in the row.
+
+#### Manual restart
+
+Before a manual restart, read the warning in the notice. It also applies if `devflow proxy --status` gives the restart commands. If Devflow did not start the relay, stop it first. If the installed relay is absent, invalid, or too old, the notice gives no commands.
+
+If the installed relay meets the version requirement, run the commands in this order:
 
 1. Run `devflow proxy --disable`.
 2. Run `devflow proxy --enable`.
+
+Disable removes the held-agent record. After enable succeeds with a supported relay, the held-agent notice and row go away. Devflow restores eligible saved models for signed-in providers. For a bare model name with a saved provider, Devflow needs a fresh catalog for the live relay version.
 
 After a move of Node.js, run `devflow proxy --enable` or `devflow init` once to restore the background check.
 
