@@ -214,7 +214,9 @@ Devflow does not swap a relay without proof of identity or a relay below 0.14. I
 
 #### Held external agents
 
-An old live relay does not route requests to external models. Devflow counts agents with saved external model choices that the old relay holds. The count does not change agent models or routes.
+An old live relay does not route requests to external models. Devflow counts saved external model choices for agents whose provider mode is `on` or `auto`. The count includes choices for providers that need sign-in. It does not change agent models or routes.
+
+If session start launches an automatic relay update, it omits the notice. An active update reservation also suppresses the notice. If the update must wait or cannot start, Devflow shows the applicable notice below.
 
 | Case | Session start and `devflow agents` footer | Status line |
 |---|---|---|
@@ -244,7 +246,7 @@ If the installed relay meets the version requirement, run the commands in this o
 1. Run `devflow proxy --disable`.
 2. Run `devflow proxy --enable`.
 
-Disable removes the held-agent record. After enable succeeds with a supported relay and a signed-in provider, Devflow restores the saved external models for that provider. The held-agent notice and row go away.
+Disable removes the held-agent record. After enable succeeds with a supported relay, the held-agent notice and row go away. Devflow restores eligible saved models for signed-in providers. For a bare model name with a saved provider, Devflow needs a fresh catalog for the live relay version.
 
 After a move of Node.js, run `devflow proxy --enable` or `devflow init` once to restore the background check.
 
