@@ -85,6 +85,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   const userRules = { 'custom-z': { target: 'kimi:kimi-k2' }, 'custom-a': { target: 'codex:sol' } };
   const userBlocks = { kimi: { custom: { z: 1, a: 2 } }, gemini: { custom: { y: 3, b: 4 } } };
   const userDataError = 'The routing config has an error in user data.';
+  // Readiness took 54 ms. Allow for the 7 s Node startup stall noted in the installed HUD tests.
+  const heldRelayReadyMs = 8_000;
+  const hudTimeoutMs = 10_000;
+  // Each case took under 1 s. Budget for readiness, both HUD calls, and 2 s for the rest.
+  const heldRecoveryTimeoutMs = heldRelayReadyMs + 2 * hudTimeoutMs + 2_000;
 
   afterEach(async () => {
     process.exitCode = originalExitCode;
@@ -135,7 +140,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const result = spawnSync(process.execPath, [hud], {
       cwd: home, env: sandboxEnv(home, { PATH: home }),
       input: JSON.stringify({ cwd: home, model: { display_name: 'Test' } }),
-      encoding: 'utf-8', timeout: 10_000,
+      encoding: 'utf-8', timeout: hudTimeoutMs,
     });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
@@ -152,7 +157,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await once(child, 'spawn');
     const pid = child.pid;
     if (pid === undefined || pid === process.pid) throw new Error('Expected the PID of a relay child');
-    await vi.waitFor(async () => expect(await fs.readFile(readyPath, 'utf-8')).toBe(String(pid)), { timeout: 2_000 });
+    await vi.waitFor(async () => expect(await fs.readFile(readyPath, 'utf-8')).toBe(String(pid)), { timeout: heldRelayReadyMs });
 
     await fs.writeFile(routingPath, JSON.stringify({ port }));
     await fs.writeFile(path.join(machineDir, 'proxy.json'), JSON.stringify(proxyState.buildProxyState({
@@ -164,6 +169,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
 
     await expect(parseProxy('--disable')).resolves.toBe(proxyCommand);
     expect(process.exitCode).toBe(originalExitCode);
+    expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
     expect(existsSync(holdPath)).toBe(false);
     expect(child.signalCode).toBe('SIGTERM');
     expect(await fs.readFile(agentPath, 'utf-8')).toContain('model: sonnet\n');
@@ -442,7 +448,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       });
     }
     const settingsBeforeEnable = await fs.readFile(settingsPath, 'utf-8');
-    const enable = parseProxy('--enable', '--port', String(port));
+    const enable = options.heldCatalog === undefined ? parseProxy('--enable', '--port', String(port)) : parseProxy('--enable');
     if (mode === 'late') {
       await vi.waitFor(() => expect(existsSync(callPath)).toBe(true));
       await vi.advanceTimersByTimeAsync(12_000);
@@ -831,11 +837,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(info.mock.calls.flat().join('\n')).toContain('Saved. Devflow cannot confirm that the running relay uses this change.');
   });
 
-  it.each(['fresh', 'stale'] as const)('restores a held agent after disable and enable with a %s exact cache', async heldCatalog => {
+  it.each(['fresh', 'stale'] as const)('restores a held agent on its saved port with a %s exact cache', { timeout: heldRecoveryTimeoutMs }, async heldCatalog => {
     const { agent, machineDir, pid, port } = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['codex'], heldCatalog });
 
     expect(process.exitCode).toBe(originalExitCode);
-    expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true } });
+    expect(await proxyState.readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true, port } });
     expect(await verifyRelayIdentity(port)).toMatchObject({ ok: true, value: {
       pid: Number(pid.split('\n')[0]), version: doctorJson.PINNED_RELAY_VERSION, relayClass: 'capable',
     } });
