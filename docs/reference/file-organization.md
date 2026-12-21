@@ -462,6 +462,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 | Provider quota tool path | `~/.devflow/tokenmeter.json` | Path that the HUD uses to run `tokenmeter hud` for Codex and other provider quotas |
 | Proxy state | `~/.devflow/proxy.json`, `proxy-routing.json`, `proxy.pid`, `.proxy-spawn.lock/` | Relay runtime state. `proxy.json` can also record the Node.js and Devflow paths for the session-start entry. |
 | Provider state | `~/.devflow/proxy-provider-state.json` | Sign-in snapshot for `proxy --status` and the HUD. It also holds the session notice. |
+| Held-agent state | `~/.devflow/proxy-relay-hold.json` | Session start records the hold for the HUD. The file has mode `0600` and does not control routes. |
 | Provider modes | `~/.devflow/proxy-providers.json` | Saves provider mode overrides. No override means `auto`. |
 | Fallback ownership | `~/.devflow/proxy-routing-owned.json` | Records the exact fallback values that Devflow wrote. |
 | Provider notice claims | `~/.devflow/.proxy-notice-seen/` | Lets only one session show each notice. |
