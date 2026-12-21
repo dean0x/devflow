@@ -920,7 +920,9 @@ describe('agents TUI saves and provider view', () => {
       vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
       vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
         value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
-      await fs.writeFile(proxyFile(), JSON.stringify({ enabled: true, port: 49123, binPath: '/fixture' }));
+      await fs.writeFile(proxyFile(), JSON.stringify({
+        enabled: true, port: 49123, binPath: '/fixture', configPath: routingFile(),
+      }));
       const before = (await fs.readdir(devflowDir())).sort();
       const seen = vi.fn();
       const open = () => runTui(async state => {
@@ -986,6 +988,28 @@ describe('agents TUI saves and provider view', () => {
 
       expect(await heldPickerHints()).toEqual([
         `External agents held: 1 (relay ${pair.running}; need ${doctor.PINNED_RELAY_VERSION} or newer).`,
+        'This step affects all Claude Code sessions on this computer.',
+        'Replies in progress stop.',
+        'New requests fail until the second command succeeds.',
+        'If devflow did not start the relay, stop it first.',
+        restartLine,
+      ]);
+    });
+
+    it('keeps the held notice in the picker when handover would use another routing config', async () => {
+      vi.mocked(relayIdentity.verifyRelayIdentity).mockResolvedValue({
+        ok: true, value: { ...relayFields, version: '0.15.0', relayClass: 'identity' },
+      });
+      vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true,
+        value: { binPath: '/fixture', npxWarning: false, version: doctor.PINNED_RELAY_VERSION } });
+      await fs.writeFile(proxyFile(), JSON.stringify({
+        enabled: true, port: 49123, binPath: '/fixture', configPath: path.join(devflowDir(), 'other-routing.json'),
+      }));
+      await writeMapping('kimi-test', 'opus');
+      vi.spyOn(modelDiscovery, 'getExternalModelsCached').mockReturnValue(catalog);
+
+      expect((await heldPickerHints()).slice(0, 6)).toEqual([
+        `External agents held: 1 (relay 0.15.0; need ${doctor.PINNED_RELAY_VERSION} or newer).`,
         'This step affects all Claude Code sessions on this computer.',
         'Replies in progress stop.',
         'New requests fail until the second command succeeds.',

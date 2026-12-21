@@ -43,14 +43,24 @@ function decodeHold(read: OwnFileRead): RelayHold | null {
   }
 }
 
+function matchesSavedRelayPid(dir: string, pid: number): boolean {
+  const saved = readOwnFileSync(join(dir, 'proxy.pid'), RELAY_PID_POLICY);
+  return saved.kind === 'ok' && parseRelayPid(saved.bytes) === pid;
+}
+
+/** A preflight for a locked clear. Age does not prevent a clear. */
+export function hasRelayHoldForSavedPid(dir: string): boolean {
+  const record = decodeHold(readOwnFileSync(join(dir, RELAY_HOLD_FILE), HOLD_POLICY));
+  return record !== null && matchesSavedRelayPid(dir, record.pid);
+}
+
 /** @D-RELAY-HOLD-DISPLAY Verify the file and its PID before the liveness check. */
 export function readRelayHold(dir: string, now = Date.now(),
   { isAlive = pid => process.kill(pid, 0) }: { readonly isAlive?: (pid: number) => boolean } = {},
 ): RelayHold | null {
   const record = decodeHold(readOwnFileSync(join(dir, RELAY_HOLD_FILE), HOLD_POLICY));
   if (record === null || record.at > now || now - record.at > PROVIDER_STATE_MAX_AGE_MS) return null;
-  const pid = readOwnFileSync(join(dir, 'proxy.pid'), RELAY_PID_POLICY);
-  if (pid.kind !== 'ok' || parseRelayPid(pid.bytes) !== record.pid) return null;
+  if (!matchesSavedRelayPid(dir, record.pid)) return null;
   try {
     return isAlive(record.pid) ? record : null;
   } catch {

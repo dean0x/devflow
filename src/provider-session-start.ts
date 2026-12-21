@@ -1,5 +1,5 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { existsSync, mkdirSync, opendirSync, rmdirSync } from 'node:fs';
+import { mkdirSync, opendirSync, rmdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { peekDoctorMarker } from './core/doctor-json.js';
@@ -16,7 +16,7 @@ import { peekProxySpawnLock, peekProxyUpdateLock, withProxyUpdateLock, type Prox
 import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from './core/relay-upgrade.js';
 import { readOwnFileSync } from './core/read-own-file.js';
 import { compareRelayVersions, parseRelayPid, PINNED_RELAY_VERSION, RELAY_PID_POLICY } from './core/relay-facts.js';
-import { clearRelayHold, RELAY_HOLD_FILE, writeRelayHold } from './core/relay-hold-file.js';
+import { clearRelayHold, hasRelayHoldForSavedPid, writeRelayHold } from './core/relay-hold-file.js';
 
 interface DetachedRefresh {
   once(event: 'error', listener: () => void): unknown;
@@ -149,7 +149,7 @@ async function describeSavedRelay(devflowDir: string, saved: SavedRelay, countHe
 /** @D-RELAY-HOLD-DISPLAY Publish from a fresh decision. Keep the session notice on the outer probe. */
 async function syncRelayHold(devflowDir: string, target: HoldTarget, outcome: HoldLaunchOutcome | undefined,
   deps: Pick<SessionStartDeps, 'log'>): Promise<void> {
-  if (!target.holdWanted && !existsSync(join(devflowDir, RELAY_HOLD_FILE))) return;
+  if (!target.holdWanted && !hasRelayHoldForSavedPid(devflowDir)) return;
   const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
     const dir = handle.devflowDir;
     const state = await readProxyState(dir, true);

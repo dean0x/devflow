@@ -443,6 +443,41 @@ describe('held-agent state at session start', () => {
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
+  it('keeps the held notice and refresh throttle across two starts with another routing config', async () => {
+    writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({
+      enabled: true, port: 49123, binPath: '/fixture', configPath: join(devflowDir, 'other-routing.json'),
+    }));
+    probe().mockResolvedValue(holdProbe('0.15.0'));
+    seedHold();
+    await publish(Date.now(), null);
+    const print = vi.fn();
+
+    await runSessionStart({ ...deps(), print });
+    await runSessionStart({ ...deps(), print });
+
+    const expected = notice('2', 'relay 0.15.0');
+    expect.soft(print.mock.calls).toEqual([[expected], [expected]]);
+    expect.soft(readHold()).toMatchObject({ count: 2, pid: 123, running: '0.15.0' });
+    expect(spawnRefresh).not.toHaveBeenCalled();
+  });
+
+  it('does not lock or probe again across two starts with a prior PID’s hold', async () => {
+    seedHold();
+    const prior = readFileSync(holdPath());
+    writeFileSync(join(devflowDir, 'proxy.pid'), '456\n');
+    probe().mockResolvedValue(holdProbe(PINNED_RELAY_VERSION, 456));
+    const takeLock = vi.spyOn(locks, 'withProxyUpdateLock');
+    const print = vi.fn();
+
+    await runSessionStart({ ...deps(), print });
+    await runSessionStart({ ...deps(), print });
+
+    expect.soft(probe().mock.calls).toEqual([[49123, undefined, 2_000], [49123, undefined, 2_000]]);
+    expect.soft(takeLock).not.toHaveBeenCalled();
+    expect(print).not.toHaveBeenCalled();
+    expect(readFileSync(holdPath())).toEqual(prior);
+  });
+
   it('prints and saves a hold when handover admission changes before dispatch', async () => {
     probe().mockResolvedValue(holdProbe('0.15.0'));
     const print = vi.fn();
