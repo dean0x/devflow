@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: test-harness-tracker-guards
-name: Test Harness - Git-Agent Guard Modes, Command-Agent Seam, Tracker and PR-Host Guards
+title: Test Harness - Git-Agent Guard Modes, Command-Agent Seam, Tracker and PR-Host Guards
 description: "Use when reclassifying a git-agent.test.ts guard between 'sole' and 'union', extending the command-agent seam, or adding a tracker or PR-host guard or seam. Keywords: seam, provider-scope."
-category: conventions
+tags: [conventions]
 directories: [tests/git-agent.test.ts, tests/registry-integrity.test.ts, tests/seams, tests/tracker, tests/installer, tests/evidence, tests/guards/git-track-roles.test.ts, tests/provider-literals.test.ts, tests/tracker-agent.test.ts, tests/tracker-install.test.ts, tests/scoped-install-e2e.test.ts]
 created: 2026-10-10
 updated: 2026-12-14

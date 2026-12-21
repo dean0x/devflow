@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-wizard-flags
-name: Wizard Steps, Flags CLI/TUI & Managed-shape Oracle
+title: Wizard Steps, Flags CLI/TUI & Managed-shape Oracle
 description: "Use when changing a wizard step, init --gate-level, the flags CLI/TUI, convergeFlagsIntoSettings, settingHoldsManagedShape or the code-mode flag. Keywords: wizard, flags, TUI, gate level, Code Mode, proxy."
-category: component-patterns
+tags: [component-patterns]
 directories: [src/cli/commands/prompt-io.ts, src/cli/commands/compliance-prompts.ts, src/cli/commands/attribution-prompts.ts, src/cli/commands/gate-level-prompts.ts, src/cli/commands/flags.ts, src/cli/flags-view, src/cli/tui, src/core/flags.ts, src/core/code-mode.ts, src/core/read-file-bytes.ts]
 created: 2026-10-10
 updated: 2026-11-19

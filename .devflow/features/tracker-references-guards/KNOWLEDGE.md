@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-references-guards
-name: "Tracker References: Guard Corpora, Single-Authority and Reachability Guards, Floors and Goldens"
+title: "Tracker References: Guard Corpora, Single-Authority and Reachability Guards, Floors and Goldens"
 description: "Use when moving text between git.mds, track.mds and references, or editing the git-agent, single-authority, reachability, safety-load-set, capability-hoist or provider-scope guards or the status-lines golden."
-category: architecture
+tags: [architecture]
 directories: [tests/git-agent.test.ts, tests/helpers.ts, tests/tracker, tests/guards/capability-hoist.test.ts, tests/guards/provider-scope.test.ts, tests/guards/requires-closure.test.ts, tests/guards/report-cap.test.ts, tests/guards/safety-load-set.test.ts, tests/guards/mcp-sink-bypass.test.ts, tests/guards/posting-absence.test.ts, tests/guards/temp-write-method.test.ts, tests/guards/git-track-roles.test.ts, tests/guards/agent-config.test.ts, tests/seams/pr-link-handoff.test.ts, tests/fixtures/agent-config.ts, tests/fixtures/golden, tests/goldens/github-status-lines.test.ts]
 created: 2026-10-10
 updated: 2026-12-14

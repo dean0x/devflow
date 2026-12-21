@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: bug-analysis-static-analysis
-name: /bug-analysis static analysis (scanner fences, status contract and guards)
+title: /bug-analysis static analysis (scanner fences, status contract and guards)
 description: "Use when editing Phase 2 or Phase 7 of bug-analysis.mds, a scanner fence, the exit-status rule, STATIC_FINDINGS/STATIC_STATUS, or tests/bug-analysis Group 3b. Keywords: semgrep, snyk, codeql, sarif, exit=."
-category: domain-knowledge
+tags: [domain-knowledge]
 directories: [src/assets/commands/, tests/bug-analysis/]
 created: 2026-10-23
 updated: 2026-10-28

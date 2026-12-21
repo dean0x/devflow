@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: external-model-routing-hook
-name: External Model Routing — ensure-proxy Hook & Relay Spawn Environment
+title: External Model Routing — ensure-proxy Hook & Relay Spawn Environment
 description: "Use when editing the ensure-proxy hook, relay spawn env, binPath re-resolution or scrubChildEnv. Keywords: ensure-proxy, SessionStart, env -i, proxy.pid."
-category: component-patterns
+tags: [component-patterns]
 directories: [src/assets/scripts/hooks/ensure-proxy, src/core/proxy-log.ts, src/provider-session-start.ts]
 created: 2026-10-10
 updated: 2026-12-06

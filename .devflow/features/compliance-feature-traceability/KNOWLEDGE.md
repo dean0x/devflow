@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: compliance-feature-traceability
-name: Compliance Traceability Contract (Git and Track Agents)
+title: Compliance Traceability Contract (Git and Track Agents)
 description: "Use when changing Git or Track agent traceability: D1-D11 markers, D4 degradation, D9/D10/D11 gates, containment, Handoff Values. Keywords: DEGRADED, THREAD_MAP, ISSUE_PR_LINK, PR_HOST_OPS."
-category: architecture
+tags: [architecture]
 directories:
   - src/assets/agents/git.mds
   - src/assets/agents/track.mds

@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing
-name: Installer & Skill/Rule Shadowing
+title: Installer & Skill/Rule Shadowing
 description: "Use when changing installViaFileCopy, InstallReport, installAllRules, composeScripts, skill/rule shadow overrides, asset accessors, orphan sweeps or devflow skills/rules. Keywords: installer, shadow, sweep."
-category: architecture
+tags: [architecture]
 directories: [src/targets/claude-code/installer.ts, src/targets/claude-code/legacy.ts, src/cli/commands/rules.ts, src/cli/commands/skills.ts, src/core/plugins.ts, src/core/assets.ts, src/core/paths.ts, src/core/orphan-sweep.ts]
 created: 2026-07-13
 updated: 2026-10-30

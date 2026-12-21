@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: hud-status-line
-name: HUD status line
+title: HUD status line
 description: "Use for HUD components, hud.json config, the week forecast, provider quotas, or the devflow hud command. Keywords: HUD, statusLine, hud.json, weekForecast, codexQuota, limitQuota, tokenmeter."
-category: architecture
+tags: [architecture]
 directories: [src/hud, src/hud/components, src/cli/commands/hud.ts, src/cli/commands/init.ts]
 created: 2026-11-23
 updated: 2026-12-11

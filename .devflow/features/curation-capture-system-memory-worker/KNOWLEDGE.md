@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: curation-capture-system-memory-worker
-name: Memory worker
+title: Memory worker
 description: "Use when changing the memory worker, queue claim and recovery merge, note cap, stamp, session pairing, memory-permission or the claude -p argv; not backup.json or json-parse. Keywords: verify_and_swap."
-category: component-patterns
+tags: [component-patterns]
 directories:
   - src/assets/scripts/hooks/memory-worker
   - src/assets/scripts/hooks/background-memory-update

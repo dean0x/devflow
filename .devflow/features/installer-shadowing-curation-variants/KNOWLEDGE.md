@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-curation-variants
-name: Installer prompt variants (curation, compliance, tdd and design axes)
+title: Installer prompt variants (curation, compliance, tdd and design axes)
 description: "Use when changing curation, compliance, tdd or design prompt variants, requireVariantFiles, convergeVariantAxes, the install record or the /code-review stamp. Keywords: converge, variant."
-category: architecture
+tags: [architecture]
 directories: [src/targets/claude-code/curation-install.ts, src/targets/claude-code/language-stamp.ts, src/cli/commands/curation.ts, src/cli/commands/compliance.ts, src/cli/commands/design.ts, src/targets/claude-code/installer.ts, src/core/assets.ts, src/core/curation-variants.ts, src/core/feature-switch.ts, src/core/installed-variants.ts, src/targets/claude-code/reference-converge.ts, src/targets/claude-code/linked-folder.ts]
 created: 2026-10-10
 updated: 2026-12-20

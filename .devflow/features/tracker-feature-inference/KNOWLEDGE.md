@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-feature-inference
-name: "Tracker Feature: inference (the background Setup agent and session-start hook Section 3)"
+title: "Tracker Feature: inference (the background Setup agent and session-start hook Section 3)"
 description: "Use when editing src/assets/agents/setup.md, session-start-context Section 3, the claim or attempt-counter lifecycle, or the conventions-file schema. Keywords: Setup agent, TRACKER SETUP, tracker_gates_open."
-category: architecture
+tags: [architecture]
 directories: [src/assets/agents/setup.md, src/assets/scripts/hooks/session-start-context, src/targets/claude-code/tracker-install.ts, tests/tracker-agent.test.ts, tests/shell-hooks-tracker.test.ts, tests/seams/tracker-claim-staleness.test.ts, tests/config-disable-guards.test.ts]
 created: 2026-10-10
 updated: 2026-12-14

@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: command-shared-partials
-name: Command Shared Partials
+title: Command Shared Partials
 description: "Use when changing the settings block, decisions step, curation arms, _tracker.mds, COMMAND_INPUT or the ISSUE_REF vocabulary that the command hosts share. Keywords: declared receivers, decisions_load, issue_capture_note."
-category: architecture
+tags: [architecture]
 directories:
   - src/assets/commands/_partials/_decisions.mds
   - src/assets/commands/_partials/_settings.mds

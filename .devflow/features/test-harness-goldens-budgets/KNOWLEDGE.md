@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: test-harness-goldens-budgets
-name: Test Harness - Goldens, Numeric Floors, Byte Budgets
+title: Test Harness - Goldens, Numeric Floors, Byte Budgets
 description: "Use when regenerating a golden, moving a numeric floor or ceiling, pricing a body hop, or counting MDS hosts and partials or editing .mds sources. Keywords: golden, numeric-floors.json, byte-budget, DIST_FILES."
-category: conventions
+tags: [conventions]
 directories: [tests/goldens, tests/fixtures, scripts/update-golden.ts, scripts/build-mds.ts, tests/build-mds.test.ts, tests/guards/numeric-floor-manifest.test.ts, tests/guards/command-size.test.ts, tests/guards/command-reference-move.test.ts, tests/tracker/byte-budget.test.ts, tests/tracker/budget-model.ts]
 created: 2026-10-10
 updated: 2026-12-14

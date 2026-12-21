@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: test-harness
-name: Test Harness (core - agent-source resolver, fence-aware extraction, guard conventions, isolation helpers)
+title: Test Harness (core - agent-source resolver, fence-aware extraction, guard conventions, isolation helpers)
 description: "Use when adding a guard, seam or golden test, changing the agent-source resolver or fence-aware section extraction, or isolating a test's HOME and dist. Keywords: guard, non-vacuity, resolveAgentSource, sandboxEnv."
-category: conventions
+tags: [conventions]
 directories: [tests/helpers.ts, tests/git-agent.test.ts, tests/seams, tests/goldens, tests/guards, tests/fixtures, scripts/update-golden.ts, tests/integration, tests/tracker, tests/installer, tests/evidence, tests/provider-literals.test.ts, tests/tracker-agent.test.ts, tests/commands, tests/install-bound-input.test.ts, tests/curation, tests/decisions, tests/bug-analysis]
 created: 2026-09-06
 updated: 2026-11-10
