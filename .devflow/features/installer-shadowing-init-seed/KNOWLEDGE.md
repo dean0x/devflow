@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-init-seed
-name: Init Seeding, Manifest & Managed Config
+title: Init Seeding, Manifest & Managed Config
 description: "Use when changing init seeding (resolveInitSeed, resolveSeed*, --reset), manifest self-heal, writeManagedConfig, queue drain, --hud-only, proxy preflight order or migrations. Keywords: init-seed, manifest."
-category: architecture
+tags: [architecture]
 directories: [src/cli/commands/init.ts, src/cli/commands/init-seed.ts, src/core/manifest.ts, src/core/feature-config.ts, src/core/migrations.ts, src/cli/commands/proxy.ts]
 created: 2026-10-10
 updated: 2026-10-17

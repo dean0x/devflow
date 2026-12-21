@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: curation-capture-system
-name: Curation capture system
+title: Curation capture system
 description: "Use when changing the capture hooks, memory/curation queues, machine feature switches or ledger root, or choosing which curation KB to read. Keywords: capture-prompt, queue-append, manifest.json, DF_LEDGER_ROOT."
-category: architecture
+tags: [architecture]
 directories:
   - src/assets/scripts/hooks
   - src/assets/scripts/hooks/lib/curation-move.cjs

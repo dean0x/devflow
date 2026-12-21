@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: curation-capture-system-delivery
-name: Decisions delivery and curation variants
+title: Decisions delivery and curation variants
 description: "Use when changing how DECISIONS_CONTEXT reaches agents, curation:on/off arms, dist/curation-off, the init and curation --enable/--disable converge, or the session-start Index line. Keywords: apply-decisions."
-category: architecture
+tags: [architecture]
 directories:
   - src/assets/commands/_partials/_decisions.mds
   - src/assets/skills/apply-decisions/SKILL.md

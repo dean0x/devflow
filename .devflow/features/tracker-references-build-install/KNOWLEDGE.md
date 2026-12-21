@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-references-build-install
-name: "Tracker References: MDS Build Registry, Compiler Cliff and Installer Overlay"
+title: "Tracker References: MDS Build Registry, Compiler Cliff and Installer Overlay"
 description: "Use when editing mds-variants.ts, the _common/_steps/_ops/_mcp partials, hitting the MDS compile cliff, or changing the installer's overlay, converged subtrees or tracker-server stamp. Keywords: VARIANT_MODULES."
-category: architecture
+tags: [architecture]
 directories: [src/core/mds-variants.ts, src/core/retired-shipped-names.ts, src/core/reference-sweep.ts, src/core/assets.ts, src/targets/claude-code/installer.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/tracker-servers.ts, src/cli/commands/install-report.ts, src/assets/mds/tracker, src/assets/mds/git, src/assets/mds/.mdsroot, tests/installer, tests/build-mds-compile-time.test.ts]
 created: 2026-10-10
 updated: 2026-12-14

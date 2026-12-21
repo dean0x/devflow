@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: external-model-routing-agent-config
-name: External Model Routing — Per-Agent Model Config, Agents TUI & Model Discovery
+title: External Model Routing — Per-Agent Model Config, Agents TUI & Model Discovery
 description: "Use when editing agent-models.json, locked agents saves, reapply, dormancy, the agents TUI picker, model catalog or provider pairs. Keywords: devflow agents, providerOfEntry, agents.memory."
-category: architecture
+tags: [architecture]
 directories: [src/core/external-models.ts, src/core/routing-providers.ts, src/core/model-choices.ts, src/core/provider-fallback.ts, src/core/agent-models.ts, src/core/agent-state.ts, src/core/agent-frontmatter.ts, src/core/model-discovery.ts, src/core/cache.ts, src/cli/commands/agents.ts, src/cli/agents-view, src/cli/tui]
 created: 2026-10-10
 updated: 2026-12-14

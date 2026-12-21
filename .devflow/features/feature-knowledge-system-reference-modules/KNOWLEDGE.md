@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: feature-knowledge-system-reference-modules
-name: MDS Reference-Module Registry
+title: MDS Reference-Module Registry
 description: "Use when adding or changing a reference module, VARIANT_MODULES, the _mcp.mds generation gate, op rosters or reference manifests. Keywords: reference module, VARIANT_MODULES, expandVariants, gate, manifest."
-category: architecture
+tags: [architecture]
 directories:
   - src/assets/mds
   - src/core/mds-variants.ts

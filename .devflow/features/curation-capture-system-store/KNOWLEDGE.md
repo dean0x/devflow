@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: curation-capture-system-store
-name: Curation store, ops and rendering
+title: Curation store, ops and rendering
 description: "Use when changing curation-store.cjs, a json-helper curation op, the observation or ledger schema, the one lock, or rendered decisions.md, pitfalls.md and index.md. Keywords: put-observation, assign-anchor."
-category: architecture
+tags: [architecture]
 directories:
   - src/assets/scripts/hooks/lib/curation-store.cjs
   - src/assets/scripts/hooks/lib/curation-move.cjs

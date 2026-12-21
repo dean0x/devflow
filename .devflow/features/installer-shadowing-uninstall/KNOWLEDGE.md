@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-uninstall
-name: Uninstall Scope & Install-Artifact Cleanup
+title: Uninstall Scope & Install-Artifact Cleanup
 description: "Use when changing uninstall (removeAllDevFlow, removeSelectedPlugins, installArtifactPaths, project-data cleanup, strippers) or removeManagedDenyList. Keywords: uninstall, artifacts, dry-run."
-category: architecture
+tags: [architecture]
 directories: [src/cli/commands/uninstall.ts, src/cli/commands/security.ts, src/targets/claude-code/post-install.ts, src/core/orphan-sweep.ts]
 created: 2026-10-10
 updated: 2026-10-30

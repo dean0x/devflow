@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-init-artifacts
-name: Gitignore Carve-out & CLAUDE.md Import Audit
+title: Gitignore Carve-out & CLAUDE.md Import Audit
 description: "Use when changing DEVFLOW_GITIGNORE_BLOCK, computeDevflowGitignore, ensure-root-gitignore or init's CLAUDE.md import audit and stamp. Keywords: gitignore carve-out, claudeignore, audit stamp."
-category: architecture
+tags: [architecture]
 directories: [src/targets/claude-code/post-install.ts, src/assets/scripts/hooks/ensure-root-gitignore, src/assets/scripts/hooks/ensure-devflow-init, src/core/claude-md-audit.ts, src/core/fs-atomic.ts, src/cli/commands/init.ts]
 created: 2026-10-10
 updated: 2026-10-10

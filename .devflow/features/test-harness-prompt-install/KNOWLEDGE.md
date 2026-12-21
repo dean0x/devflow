@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: test-harness-prompt-install
-name: Test Harness - Prompt-Corpus Doctrine Guards and Install-Level Regression Net
+title: Test Harness - Prompt-Corpus Doctrine Guards and Install-Level Regression Net
 description: "Use when holding a prompt doctrine with a guard, adding an install-snapshot or write-set-fence row, a CLI-spawning or live-claude test, or fixing a full-suite load timeout. Keywords: doctrine, snapshot, plan-levels."
-category: conventions
+tags: [conventions]
 directories: [tests/guards, tests/evidence, tests/evidence-policy, tests/commands, tests/integration, tests/setup, tests/core, tests/agent-name-guards.test.ts, tests/registry-integrity.test.ts, tests/migrations.test.ts, tests/install-snapshot.test.ts, tests/install-snapshot-helpers.ts, tests/write-set-fence.test.ts, tests/init-location-invariance.test.ts, tests/install-bound-input.test.ts]
 created: 2026-10-10
 updated: 2026-12-20

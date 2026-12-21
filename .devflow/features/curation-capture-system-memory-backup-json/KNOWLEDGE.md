@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: curation-capture-system-memory-backup-json
-name: Pre-compact backup and jq-less JSON fallback
+title: Pre-compact backup and jq-less JSON fallback
 description: "Use when changing pre-compact-memory, backup.json, the first-note bootstrap, hooks/json-parse or the json-helper.cjs generic ops; not the worker. Keywords: backup.json, json-parse, jq-less."
-category: component-patterns
+tags: [component-patterns]
 directories:
   - src/assets/scripts/hooks/pre-compact-memory
   - src/assets/scripts/hooks/session-start-memory

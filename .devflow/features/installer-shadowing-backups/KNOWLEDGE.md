@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: installer-shadowing-backups
-name: Install Backup Session & Legacy Sweeps
+title: Install Backup Session & Legacy Sweeps
 description: "Use when changing the install backup session, shipped set, retired name lists, folder swaps or the bare legacy skill hash gate. Keywords: install-backups, retired, hash gate, swap."
-category: architecture
+tags: [architecture]
 directories: [src/targets/claude-code/install-backup.ts, src/targets/claude-code/shipped-set.ts, src/targets/claude-code/folder-swap.ts, src/targets/claude-code/rules-folder.ts, src/targets/claude-code/legacy-skill-hashes.ts, src/cli/commands/backup-session.ts, src/targets/claude-code/legacy-sweep.ts, src/core/retired-shipped-names.ts, src/core/path-set.ts]
 created: 2026-10-30
 updated: 2026-10-30

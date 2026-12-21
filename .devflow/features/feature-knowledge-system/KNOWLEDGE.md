@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: feature-knowledge-system
-name: Feature Knowledge Base System
+title: Feature Knowledge Base System
 description: "Use when changing knowledge load or write-back, Rules-plus-heading-index delivery, KB shape or size budget, or the Knowledge agent. Keywords: KNOWLEDGE.md, knowledge_load, knowledge_writeback, index.md."
-category: architecture
+tags: [architecture]
 directories:
   - src/cli/commands/knowledge
   - src/assets/skills/feature-knowledge

@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-feature
-name: "Tracker Feature (provider selection, machine default, conventions lifecycle)"
+title: "Tracker Feature (provider selection, machine default, conventions lifecycle)"
 description: "Use when changing how the issue-tracker provider is selected or resolved: features.tracker, project.json tracker, devflow tracker, --tracker, the sentinel and attempt counters. Keywords: TrackerProvider, parseTrackerId."
-category: architecture
+tags: [architecture]
 directories: [src/core/tracker.ts, src/targets/claude-code/tracker-servers.ts, src/targets/claude-code/tracker-install.ts, src/targets/claude-code/agent-type-owner.ts, src/cli/commands/tracker.ts, src/cli/commands/tracker-prompts.ts, src/cli/commands/init.ts, src/cli/commands/init-seed.ts, src/cli/commands/uninstall.ts, src/core/manifest.ts, src/core/feature-config.ts, src/core/migrations.ts, tests/core/tracker.test.ts, tests/core/feature-config-managed-write.test.ts, tests/feature-toggle-config.test.ts, tests/tracker-prompts.test.ts, tests/tracker-cli.test.ts, tests/seams/tracker-key-path.test.ts, tests/guards/no-control-bytes.test.ts]
 created: 2026-09-17
 updated: 2026-12-14

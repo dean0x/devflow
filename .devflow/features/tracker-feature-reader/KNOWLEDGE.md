@@ -1,8 +1,9 @@
 ---
+type: Feature Knowledge
 feature: tracker-feature-reader
-name: "Tracker Feature: reader side (tracker contract, tool-call contract, --emit, DEGRADED registry, byte budget)"
+title: "Tracker Feature: reader side (tracker contract, tool-call contract, --emit, DEGRADED registry, byte budget)"
 description: "Use when editing tracker/_contract.mds, _contract_offgithub.mds or _mcp.mds, redact-secrets.cjs --emit, the DEGRADED registry, track.mds Loading the mechanics or the byte budget. Keywords: settings line, D11-OK."
-category: architecture
+tags: [architecture]
 directories: [src/assets/agents/track.mds, src/assets/agents/git.mds, src/assets/mds/tracker/_contract.mds, src/assets/mds/tracker/_contract_offgithub.mds, src/assets/mds/tracker/_mcp.mds, src/assets/mds/tracker/_steps.mds, src/assets/mds/git, src/assets/scripts/redact-secrets.cjs, src/core/mds-variants.ts, tests/tracker, tests/guards/mcp-sink-bypass.test.ts, tests/guards/no-config-read.test.ts, tests/guards/provider-scope.test.ts]
 created: 2026-10-10
 updated: 2026-12-14
