@@ -12,23 +12,23 @@ import * as path from 'path'
 import { ROOT, resolveAgentSource, resolveCurationOffSource } from '../helpers.js'
 
 /** The Review agent body of the curation-on build, dist/agents/review.md, in bytes. */
-const REVIEW_BODY_MAX_BYTES = 10_971
+const REVIEW_BODY_MAX_BYTES = 10_842
 /** The Review agent body of the curation-off build, dist/curation-off/agents/review.md, in bytes. */
-const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_375
+const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_246
 
 /** [skill, ceiling of its SKILL.md in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
 const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
-  ['review-methodology', 3_195],
+  ['review-methodology', 2_073],
   ['architecture', 3_403],
-  ['complexity', 2_465],
-  ['consistency', 2_136],
+  ['complexity', 2_110],
+  ['consistency', 2_100],
   ['database', 3_028],
   ['dependencies', 2_051],
   ['documentation', 2_808],
   ['performance', 3_080],
   ['regression', 3_118],
   ['reliability', 2_524],
-  ['security', 4_063],
+  ['security', 3_513],
 ]
 
 /** Named collector: the file is over its ceiling. */

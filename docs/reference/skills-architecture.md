@@ -13,7 +13,7 @@ Shared patterns used by multiple agents.
 | Skill | Purpose | Used By |
 |-------|---------|---------|
 | `software-design` | Engineering patterns (Result types, DI, immutability, workaround labeling) | Harden, Polish |
-| `review-methodology` | 6-step review process, 3-category issue classification | Review |
+| `review-methodology` | Review process, 3-category issue classification | Review |
 | `quality-gates` | 9-pillar self-review framework | Harden |
 | `docs-framework` | Documentation conventions (.devflow/docs/ structure, naming, templates) | /plan, /research (at their naming step) — the naming authority |
 | `git` | Git safety, atomic commits, PR descriptions, GitHub API patterns | Code, Git |
@@ -184,7 +184,7 @@ Skill descriptions appear in Claude Code's skill catalog and influence when Clau
 
 | Bad (process summary) | Good (trigger-only) |
 |---|---|
-| "Standard review methodology providing the 6-step process and 3-category issue classification used by all review agents." | "Use when performing a code review (the 6-step process)." |
+| "Standard review methodology providing the review process and 3-category issue classification used by all review agents." | "Use when performing a code review." |
 | "Security vulnerability analysis patterns for code review. Detects injection flaws, authentication bypasses, insecure cryptography." | "Use when reviewing code for injection, auth or secrets flaws." |
 | "Enforce RED-GREEN-REFACTOR cycle during implementation. Write failing tests before production code." | "This skill should be used when implementing new features, fixing bugs, or writing new code. Enforces RED-GREEN-REFACTOR." |
 

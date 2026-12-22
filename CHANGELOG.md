@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Review texts are correct and agree** ([#919](https://github.com/dean0x/devflow/issues/919)). The accessibility and security skills now match WCAG 2.2, NIST SP 800-63B-4 and the current OWASP lists. The complexity skill grades a function with one table. The consistency skill reports style only where the project sets the rule. A pre-existing issue is reported only when it is CRITICAL, and the summary tables have a cell for it. Reviews no longer print a score.
+- **Reviews say what they leave out.** Each report has a `Not listed` line with the number of Suggestions above the limit of 3. The review summary gives the total.
+
 ---
 
 ## [3.31.1] - 2026-12-21

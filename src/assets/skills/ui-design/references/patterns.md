@@ -139,7 +139,7 @@ Elevation in dark mode is expressed through lightness (lighter = higher), not sh
   --text-secondary:   #4b5563;  /* Gray-600 on white:  5.7:1 ✓ */
   --text-link:        #2563eb;  /* Blue-600 on white:  4.5:1 ✓ */
 }
-/* 3:1 minimum for large text (18pt+) and UI components [14] */
+/* 3:1 minimum for large text (≥24px, or ≥18.5px bold) and UI components [14] */
 ```
 
 ---

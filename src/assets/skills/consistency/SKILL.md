@@ -20,9 +20,9 @@ Detection patterns for consistency and unnecessary simplification review. Use wi
 ## Consistency Categories
 
 1. **Unnecessary simplification**: user-facing content shortened (detailed error messages cut to "Not found"), configuration options silently removed, error context stripped.
-2. **Pattern violations**: naming conventions, error-handling style (a new function throws where the codebase returns `Result`), import organization and export style that differ from existing modules.
+2. **Pattern violations**: error-handling style (a new function throws where the codebase returns `Result`) and export style that differ from existing modules.
 3. **Feature regression**: CLI options or flags removed without deprecation, return types changed, event emissions removed (listeners stop firing). Every removed function needs explicit justification.
-4. **Style inconsistency**: brace style, quote style, trailing commas, naming case (`Process_Payment` among camelCase functions).
+4. **Style inconsistency**: formatting, naming case and import order. Report it only where CLAUDE.md, .editorconfig or a linter config sets the rule.
 
 ## Extended References
 
@@ -35,6 +35,6 @@ Detection patterns for consistency and unnecessary simplification review. Use wi
 | Severity | Description | Examples |
 |----------|-------------|----------|
 | **CRITICAL** | Breaking changes or significant content loss | API return types changed, CLI options removed, events removed |
-| **HIGH** | Inconsistency requiring attention | Error handling pattern mismatch, naming violations, export pattern change |
-| **MEDIUM** | Style inconsistency | Import organization, brace/quote style, formatting differences |
-| **LOW** | Minor observations | Personal preference territory, linter should catch |
+| **HIGH** | Inconsistency requiring attention | Error handling pattern mismatch, export pattern change |
+| **MEDIUM** | Break of a written style rule | Naming case, import order or formatting that the project config sets |
+| **LOW** | Minor observations | Small difference from a nearby pattern |

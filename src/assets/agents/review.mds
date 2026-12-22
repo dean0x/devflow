@@ -153,7 +153,7 @@ Report format for `{output_path}`:
 
 ### CRITICAL
 **[I{n}] CRITICAL: {title}** — `file.ts:123` — Confidence: {n}%
-- Problem: {description}
+- Problem: {description and effect}
 - Fix: {suggestion with code — mask any credential value per § Secret Handling in Findings}
 
 **[I{n}] CRITICAL: {title} ({N} occurrences)** — `file1.ts:12` — Confidence: {n}%
@@ -177,14 +177,15 @@ Report format for `{output_path}`:
 - **[I{n}] {SEVERITY}: {title}** — `file.ts:456` — Confidence: {n}%
   {brief description}
 
+Not listed: {number of other 60-79% findings, 0 if none}
+
 ## Summary
 | Category | CRITICAL | HIGH | MEDIUM | LOW |
 |----------|----------|------|--------|-----|
 | Blocking | {n} | {n} | {n} | - |
 | Should Fix | - | {n} | {n} | - |
-| Pre-existing | - | - | {n} | {n} |
+| Pre-existing | {n} | - | - | - |
 
-**{Focus} Score**: {1-10}
 **Recommendation**: {BLOCK | CHANGES_REQUESTED | APPROVED_WITH_CONDITIONS | APPROVED}
 ```
 
@@ -207,6 +208,4 @@ use the same prefix so values are not double-masked.
 
 ## Principles
 
-1. **Be decisive** - Make confident severity assessments
-2. **Pattern discovery first** - Understand existing patterns before flagging violations
-3. **Fewest turns** - Send the Skill call of step 1, the diff Read of step 2 and the `mkdir -p` of Output step 1 in one message, and the ranged Reads of all findings of step 8 in one message
+**Fewest turns** - Send the Skill call of step 1, the diff Read of step 2 and the `mkdir -p` of Output step 1 in one message, and the ranged Reads of all findings of step 8 in one message

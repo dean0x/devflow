@@ -4,28 +4,6 @@ Correct patterns for effective code reviews.
 
 ---
 
-## 6-Step Review Process
-
-1. **Understand Context** - Read PR description, linked issues
-2. **Get Diff** - Analyze changed files
-3. **Review by Category** - Security, architecture, performance, etc.
-4. **Classify Issues** - CRITICAL, HIGH, MEDIUM, LOW
-5. **Write Report** - Structured format with file:line references
-6. **Hand Off** - Return the report to the caller, which owns what is published
-
----
-
-## Issue Classification
-
-| Category | Criteria |
-|----------|----------|
-| CRITICAL | Security vulnerabilities, data loss, crashes |
-| HIGH | Bugs, significant performance issues |
-| MEDIUM | Code quality, maintainability |
-| LOW | Style, documentation, minor improvements |
-
----
-
 ## Diff Analysis Commands
 
 ### Getting the Diff
@@ -88,32 +66,6 @@ BRANCH_SLUG=$(echo "$CURRENT_BRANCH" | sed 's/\//-/g')
 
 ---
 
-## Report File Conventions
-
-```bash
-# Get timestamp and branch slug
-TIMESTAMP=$(date +%Y-%m-%d_%H%M)
-BRANCH_SLUG=$(git branch --show-current | sed 's/\//-/g')
-
-# When invoked by /code-review command
-REPORT_FILE=".devflow/docs/reviews/${BRANCH_SLUG}/{domain}-report.${TIMESTAMP}.md"
-
-# When invoked standalone
-REPORT_FILE="${REPORT_FILE:-.devflow/docs/reviews/standalone/{domain}-report.${TIMESTAMP}.md}"
-
-# Ensure directory exists
-mkdir -p "$(dirname "$REPORT_FILE")"
-
-# Save report
-cat > "$REPORT_FILE" <<'REPORT'
-{Generated report content}
-REPORT
-
-echo "Review saved: $REPORT_FILE"
-```
-
----
-
 ## PR Comment Integration
 
 A review writes findings into its report. Publishing them is the Git agent's
@@ -123,9 +75,3 @@ the comment-sink scrub (D11) live.
 Keep the report complete enough to publish from: file, line, severity and a
 suggested fix per finding. Blocking findings (Category 1) are what reaches a PR
 comment; Category 2 and 3 stay in the summary.
-
----
-
-## Quick Reference
-
-See [report-template.md](report-template.md) for full report format.

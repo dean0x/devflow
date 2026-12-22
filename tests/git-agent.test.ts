@@ -4697,6 +4697,6 @@ describe('git references: the posting recipes live in github-posting.md only (AC
     const violations = readFileSync(path.join(skillsDir(), 'review-methodology', 'references', 'violations.md'), 'utf-8');
     expect(patterns).toContain('A review writes findings into its report.');
     expect(violations).toContain('A review that posts its own comments bypasses the repo-visibility gate');
-    expect(patterns, 'the 6-step process no longer has a step that posts').not.toMatch(/Post Comments|Use GitHub API for PR comments/);
+    expect(patterns, 'no part of the review process posts').not.toMatch(/Post Comments|Use GitHub API for PR comments/);
   });
 });

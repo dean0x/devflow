@@ -19,7 +19,7 @@
 | 13 | "Accessibility for Everyone" | Laura Kalbag | 2017 | Purchase | Broad accessibility principles, inclusive design approach |
 | 14 | Deque University — axe-core | Deque Systems | 2024 | [Free resources](https://dequeuniversity.com) | axe-core rules, testing methodology, WCAG mapping |
 | 15 | "No ARIA is better than bad ARIA" | W3C WAI | 2024 | [Free](https://www.w3.org/WAI/ARIA/apg/practices/read-me-first/) | ARIA usage caution, first rule of ARIA |
-| 16 | WCAG 2.2 — New Success Criteria | W3C | 2023 | [Free](https://www.w3.org/TR/WCAG22/#new-features-in-wcag-2-2) | Focus Appearance (2.4.11), Target Size (2.5.8), Accessible Auth (3.3.8) |
+| 16 | WCAG 2.2 — New Success Criteria | W3C | 2023 | [Free](https://www.w3.org/TR/WCAG22/#new-features-in-wcag-2-2) | Focus Not Obscured (2.4.11), Focus Appearance (2.4.13, AAA), Target Size (2.5.8), Accessible Auth (3.3.8) |
 | 17 | W3C Cognitive Accessibility Guidance (COGA) | W3C | 2021 | [Free](https://www.w3.org/TR/coga-usable/) | Cognitive a11y patterns, memory, attention, language |
 | 18 | HTML Living Standard — Semantics | WHATWG | 2024 | [Free](https://html.spec.whatwg.org/multipage/semantics.html) | Native semantic elements, implicit ARIA roles |
 | 19 | CSS Color Contrast Module | W3C | 2024 | [Free](https://www.w3.org/TR/css-color-5/) | APCA and contrast algorithms, perceptual lightness |

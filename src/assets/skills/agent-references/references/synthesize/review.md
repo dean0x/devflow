@@ -20,7 +20,7 @@
 |----------|-------|--------|
 | **Blocking** (1) | Lines added or modified in this branch | CRITICAL/HIGH must block |
 | **Should-Fix** (2) | Same file or function as a change, but a line it did not touch | HIGH/MEDIUM, fix while there |
-| **Pre-existing** (3) | Lines the branch did not touch | Informational only; never blocks |
+| **Pre-existing** (3) | Lines the branch did not touch | CRITICAL only; informational, never blocks |
 
 **Merge Rules** (first matching row applies):
 | Condition | Recommendation |
@@ -56,13 +56,15 @@ Report format:
 |----------|----------|------|--------|-----|-------|
 | Blocking | {n} | {n} | {n} | - | {n} |
 | Should Fix | - | {n} | {n} | - | {n} |
-| Pre-existing | - | - | {n} | {n} | {n} |
+| Pre-existing | {n} | - | - | - | {n} |
 
 ## Blocking Issues
 {List with file:line, confidence %, and suggested fix}
 
 ## Suggestions (Lower Confidence)
 {Max 5 brief items across all Review agents with 60-79% confidence.}
+
+Not listed in the reports: {sum of their `Not listed` counts}
 
 ## Action Plan
 1. {Priority fix}

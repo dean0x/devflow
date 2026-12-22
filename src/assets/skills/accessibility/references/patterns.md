@@ -92,7 +92,7 @@ function Modal({ isOpen, onClose, title, children }) {
 ### Custom Focus Styles [1][16]
 
 ```css
-/* CORRECT: Visible focus — meets WCAG 2.4.11 (≥2px, 3:1 contrast) [16] */
+/* CORRECT: Visible focus — meets WCAG 2.4.7 (AA); ≥2px and 3:1 contrast are 2.4.13 (AAA) [16] */
 :focus-visible {
   outline: 2px solid #005fcc;
   outline-offset: 2px;

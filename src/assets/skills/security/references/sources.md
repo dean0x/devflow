@@ -4,13 +4,13 @@
 
 | # | Source | Author(s) | Year | Access | Topics |
 |---|--------|-----------|------|--------|--------|
-| 1 | OWASP Top 10 (2021) | OWASP Foundation | 2021 | [Free](https://owasp.org/Top10/) | Top vulnerability categories: injection, broken auth, misconfiguration, SSRF |
+| 1 | OWASP Top 10 (2025) | OWASP Foundation | 2025 | [Free](https://top10.owasp.org/2025/) | Top vulnerability categories: broken access control, misconfiguration, supply chain, injection |
 | 2 | OWASP Application Security Verification Standard (ASVS) 4.0 | OWASP Foundation | 2021 | [Free](https://owasp.org/www-project-application-security-verification-standard/) | Application security verification requirements at three assurance levels |
 | 3 | OWASP Proactive Controls (2024) | OWASP Foundation | 2024 | [Free](https://owasp.org/www-project-proactive-controls/) | Top 10 preventive security measures for developers |
 | 4 | OWASP Cheat Sheet Series | OWASP Foundation | 2024 | [Free](https://cheatsheetseries.owasp.org) | Auth, crypto, XSS, injection, session management prevention patterns |
 | 5 | CWE Top 25 Most Dangerous Software Weaknesses (2024) | MITRE | 2024 | [Free](https://cwe.mitre.org/top25/) | Most exploited weakness categories ranked by prevalence and severity |
 | 6 | CWE-20: Improper Input Validation | MITRE | 2024 | [Free](https://cwe.mitre.org/data/definitions/20.html) | Root cause of injection and boundary-violation vulnerabilities |
-| 7 | NIST SP 800-63 Rev 4 — Digital Identity Guidelines | NIST | 2024 | [Free](https://pages.nist.gov/800-63-4/) | Password length/complexity, MFA, phishing-resistant authenticators |
+| 7 | NIST SP 800-63 Rev 4 — Digital Identity Guidelines | NIST | 2024 | [Free](https://pages.nist.gov/800-63-4/) | Password length and blocklists, MFA, phishing-resistant authenticators |
 | 8 | NIST SP 800-218 — Secure Software Development Framework (SSDF) | NIST | 2022 | [Free](https://csrc.nist.gov/publications/detail/sp/800-218/final) | Secure coding practices, code review requirements, vulnerability response |
 | 9 | CERT Secure Coding Standards | SEI Carnegie Mellon | 2024 | [Free](https://wiki.sei.cmu.edu/confluence/display/seccode) | Language-specific secure coding rules (C, C++, Java, Android, Perl) |
 | 10 | Mozilla Web Security Guidelines | Mozilla Corporation | 2024 | [Free](https://infosec.mozilla.org/guidelines/web_security) | CSP, CORS, HSTS, Referrer-Policy, X-Frame-Options recommendations |

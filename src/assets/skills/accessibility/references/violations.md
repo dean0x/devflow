@@ -58,7 +58,7 @@ function Dropdown() {
 ### Poor Focus Visibility [1][16]
 
 ```css
-/* VIOLATION: Focus removed entirely — fails WCAG 2.4.7 and 2.4.11 [1][16] */
+/* VIOLATION: Focus removed entirely — fails WCAG 2.4.7 [1] */
 *:focus { outline: none; }
 
 /* VIOLATION: Focus invisible on dark backgrounds [16] */
@@ -272,7 +272,7 @@ function Carousel({ slides }) {
 
 ```css
 /* VIOLATION: Below WCAG 2.5.8 minimum of 24×24px [16] */
-.icon-btn { width: 24px; height: 24px; padding: 4px; }
+.icon-btn { width: 16px; height: 16px; padding: 2px; }
 
 /* VIOLATION: Inline links with no padding */
 .inline-link { /* Natural text height only — no extra tap area */ }

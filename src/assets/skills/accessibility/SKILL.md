@@ -44,14 +44,14 @@ Reference for web accessibility (WCAG 2.2 AA compliance), keyboard navigation, s
 
 | Element | Ratio | Level | SC |
 |---------|-------|-------|----|
-| Normal text (<18px) | 4.5:1 | AA | 1.4.3 |
-| Large text (≥18px bold, ≥24px) | 3:1 | AA | 1.4.3 |
+| Normal text | 4.5:1 | AA | 1.4.3 |
+| Large text (≥24px, or ≥18.5px bold) | 3:1 | AA | 1.4.3 |
 | UI components & focus indicators | 3:1 | AA | 1.4.11 |
-| Focus appearance (WCAG 2.2 new) | 3:1 + ≥2px perimeter | AA | 2.4.11 |
+| Focus appearance | 3:1 + ≥2px perimeter | AAA | 2.4.13 |
 
 Never convey meaning through color alone — pair with icon, text, or pattern (SC 1.4.1).
 
-WCAG 2.2 new AA: `2.4.11` Focus Appearance (≥2px, 3:1 contrast) · `2.5.8` Target Size (≥24×24px) · `3.3.8` Accessible Auth (paste must work)
+WCAG 2.2 new AA: `2.4.11` Focus Not Obscured (element not fully hidden) · `2.5.8` Target Size (≥24×24px or spaced) · `3.3.8` Accessible Auth (paste must work)
 
 ## Forms and Errors
 

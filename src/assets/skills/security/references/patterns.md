@@ -72,11 +72,10 @@ ejs.render(template, { name: req.body.name });
 ```typescript
 import { z } from 'zod';
 
-// NIST 800-63 minimum: 15-char passphrase or 12-char with complexity [7]
+// NIST SP 800-63B-4: ≥15 characters as the only factor (≥8 with a second factor), no composition rules [7]
 const PasswordSchema = z.string()
-  .min(12, 'Password must be at least 12 characters')
-  .max(128)
-  .regex(/[A-Z]/).regex(/[a-z]/).regex(/[0-9]/).regex(/[^A-Za-z0-9]/);
+  .min(15, 'Password must be at least 15 characters')
+  .max(128);
 
 async function validatePassword(password: string): Promise<Result<void, Error>> {
   const schemaResult = PasswordSchema.safeParse(password);

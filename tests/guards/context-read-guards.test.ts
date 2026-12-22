@@ -301,7 +301,7 @@ describe('anchored resolve findings', () => {
     const anchor = '**[I1] CRITICAL: Example** — `src/file.ts:12` — Confidence: 91%'
     const reports = {
       'security.md': [section, '### CRITICAL', anchor, '- Problem: detail'],
-      '-architecture.md': ['## Suggestions (Lower Confidence)', `- ${anchor}`],
+      '-architecture.md': ['## Suggestions (Lower Confidence)', `- ${anchor}`, '', 'Not listed: 4'],
       'duplicate.md': [section, anchor, anchor],
       'gap.md': [section, anchor, anchor.replace('I1', 'I3')],
       'fenced.md': [section, '   ~~~~md', anchor, '   ~~~~'],
