@@ -694,11 +694,11 @@
     },
     {
       "id": "synthesize-mode-ref-max",
-      "ceiling": 4345,
-      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_345",
+      "ceiling": 4364,
+      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_364",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom. #848: 4082 to 4212 bytes to accept numbered title lines and preserve legacy fields. #919: 4212 to 4345 bytes. Reason: Give the total of the Not listed counts in the review summary."
+      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom. #848: 4082 to 4212 bytes to accept numbered title lines and preserve legacy fields. #919: 4212 to 4364 bytes. Reason: Give the total of the Not listed counts in the review summary."
     },
     {
       "id": "code-review-levels-ref-max",
@@ -822,19 +822,19 @@
     },
     {
       "id": "review-body-max",
-      "ceiling": 10854,
-      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_854",
+      "ceiling": 10865,
+      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_865",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Exact byte ceiling for review-body. Old value: 10690. New value: 10923. Reason: Review gets the Overview range as intent data. #848: 10923 to 10971 bytes to put the issue number, location and confidence on one title line. #919: 10971 to 10854 bytes. Reason: Remove the score and two general lines, and add the Not listed count."
+      "description": "Exact byte ceiling for review-body. Old value: 10690. New value: 10923. Reason: Review gets the Overview range as intent data. #848: 10923 to 10971 bytes to put the issue number, location and confidence on one title line. #919: 10971 to 10865 bytes. Reason: Remove the score and two general lines, and add the Not listed count."
     },
     {
       "id": "review-body-curation-off-max",
-      "ceiling": 10258,
-      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_258",
+      "ceiling": 10269,
+      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_269",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Exact byte ceiling for review-body-curation-off. Old value: 10094. New value: 10327. Reason: Review gets the Overview range as intent data. #848: 10327 to 10375 bytes to put the issue number, location and confidence on one title line. #919: 10375 to 10258 bytes. Reason: Remove the score and two general lines, and add the Not listed count."
+      "description": "Exact byte ceiling for review-body-curation-off. Old value: 10094. New value: 10327. Reason: Review gets the Overview range as intent data. #848: 10327 to 10375 bytes to put the issue number, location and confidence on one title line. #919: 10375 to 10269 bytes. Reason: Remove the score and two general lines, and add the Not listed count."
     },
     {
       "id": "skill-review-methodology-max",
