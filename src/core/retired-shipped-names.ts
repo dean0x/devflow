@@ -303,6 +303,9 @@ export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
       'references/tracker/linear/post-wave-report.md',
       'references/tracker/linear/setup-task.md',
     ]),
+    'devflow:review-methodology': names([
+      'references/report-template.md',
+    ]),
   }),
 });
 

@@ -126,17 +126,6 @@ grep -rn "function [A-Z][A-Z]" --include="*.ts" | head -10
 grep -rn "const [a-z].*= function" --include="*.ts" | head -10
 ```
 
-### Quote Style Detection
-
-```bash
-# Find inconsistent quotes
-echo "Double quotes:"
-grep -rn '"[^"]*"' --include="*.ts" | head -5
-
-echo "Single quotes:"
-grep -rn "'[^']*'" --include="*.ts" | head -5
-```
-
 ---
 
 ## Event Emission Detection

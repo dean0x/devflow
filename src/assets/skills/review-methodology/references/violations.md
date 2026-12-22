@@ -8,7 +8,7 @@ Common anti-patterns that undermine effective code reviews.
 
 | Violation | Problem | Fix |
 |-----------|---------|-----|
-| Blocking for pre-existing issues | Unfair to author | Only flag issues in changed code |
+| Blocking for pre-existing issues | Unfair to author | Only block for issues in changed code |
 | Missing severity classification | Unclear priority | Use CRITICAL/HIGH/MEDIUM/LOW |
 | No file:line references | Hard to locate | Always include specific locations |
 | Vague feedback | Not actionable | Provide concrete fixes |
@@ -85,16 +85,6 @@ not touch reads as a request to fix unrelated code.
 <!-- No fix provided, no severity, no impact -->
 ```
 
-### Incorrect File Naming
-
-```bash
-# VIOLATION: Non-standard naming
-REPORT_FILE="review.md"  # No timestamp, no branch
-
-# VIOLATION: Wrong directory
-REPORT_FILE="./reviews/report.md"  # Should be .devflow/docs/reviews/
-```
-
 ---
 
 ## Detection Patterns
@@ -109,9 +99,3 @@ grep -r 'BASE_BRANCH="main"' --include="*.sh"
 grep -rn 'gh pr comment' --include="*.md" --include="*.sh"
 grep -rn 'gh api .*/comments' --include="*.md" --include="*.sh"
 ```
-
----
-
-## Quick Reference
-
-See [report-template.md](report-template.md) for proper review format.

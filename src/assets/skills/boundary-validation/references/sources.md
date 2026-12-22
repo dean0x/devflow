@@ -7,7 +7,7 @@
 | 1 | "Parse, don't validate" | Alexis King | 2019 | [Free](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/) | Core principle: parsing vs validation, type-driven design |
 | 2 | "Secure by Design" Ch. 3–5 | Bernsmed, Deogun, Sawano | 2019 | Purchase | Domain primitives, trust boundaries, input validation architecture |
 | 3 | OWASP Input Validation Cheat Sheet | OWASP Foundation | 2024 | [Free](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html) | Allow-lists, deny-lists, canonicalization, validation strategies |
-| 4 | OWASP Top 10 (2021) | OWASP Foundation | 2021 | [Free](https://owasp.org/Top10/) | A03:Injection, A08:Software and Data Integrity Failures |
+| 4 | OWASP Top 10 (2025) | OWASP Foundation | 2025 | [Free](https://top10.owasp.org/2025/) | A05:Injection, A08:Software or Data Integrity Failures |
 | 5 | Zod Documentation | Colin McDonnell | 2024 | [Free](https://zod.dev) | TypeScript-first schema validation, safeParse, transforms, pipes |
 | 6 | "Railway Oriented Programming" | Scott Wlaschin | 2014 | [Free](https://fsharpforfunandprofit.com/rop/) | Result type composition, error handling as data flow |
 | 7 | CWE-20: Improper Input Validation | MITRE | 2024 | [Free](https://cwe.mitre.org/data/definitions/20.html) | Root cause taxonomy for input validation failures |

@@ -8,7 +8,7 @@
 **Process:**
 1. Read `${REVIEW_BASE_DIR}/*.md` except `review-summary.md` and `resolution-summary.md`.
 2. Use the `[I{n}]` title line as the finding header: take its severity, file:line and confidence. Read reports without anchors whole and use their existing fields. For the same file:line, add 10% per additional Review agent, up to 100%. Merge a compliance and security finding at the same file:line without a boost.
-3. Keep findings with confidence ≥80%. On later cycles with PRIOR_RESOLUTIONS, distinguish recurring from new issues.
+3. Use findings with confidence ≥80% in the categories, 60-79% only in Suggestions. On later cycles with PRIOR_RESOLUTIONS, distinguish recurring from new issues.
 4. Classify by position in the branch diff. Count by severity. Run
    `node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R`
    with Blocking counts for `C`, `H` and `M`. Set `R` to `yes` if the security focus wrote a report, or `no` if not.
@@ -19,7 +19,7 @@
 | Category | Scope | Effect |
 |----------|-------|--------|
 | **Blocking** (1) | Lines added or modified in this branch | CRITICAL/HIGH must block |
-| **Should-Fix** (2) | Same file or function as a change, but a line it did not touch | HIGH/MEDIUM, fix while there |
+| **Should-Fix** (2) | Same file or function as a change, but a line it did not touch | Any severity, fix while there |
 | **Pre-existing** (3) | Lines the branch did not touch | Informational only; never blocks |
 
 **Merge Rules** (first matching row applies):
@@ -54,15 +54,17 @@ Report format:
 ## Issue Summary
 | Category | CRITICAL | HIGH | MEDIUM | LOW | Total |
 |----------|----------|------|--------|-----|-------|
-| Blocking | {n} | {n} | {n} | - | {n} |
-| Should Fix | - | {n} | {n} | - | {n} |
-| Pre-existing | - | - | {n} | {n} | {n} |
+| Blocking | {n} | {n} | {n} | {n} | {n} |
+| Should Fix | {n} | {n} | {n} | {n} | {n} |
+| Pre-existing | {n} | - | - | - | {n} |
 
 ## Blocking Issues
 {List with file:line, confidence %, and suggested fix}
 
 ## Suggestions (Lower Confidence)
 {Max 5 brief items across all Review agents with 60-79% confidence.}
+
+Not listed in the reports: {sum of their `Not listed` counts; a report without the line counts as 0}
 
 ## Action Plan
 1. {Priority fix}

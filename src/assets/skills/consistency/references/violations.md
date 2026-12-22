@@ -72,7 +72,7 @@ import express from 'express';           // External
 import { Logger } from '@internal/logger'; // Internal
 import { User } from './models';          // Relative
 
-// VIOLATION: Mixed order
+// VIOLATION: Mixed order, where the project config sets an import order
 import { User } from './models';
 import express from 'express';
 import { Logger } from '@internal/logger';
@@ -156,58 +156,4 @@ class OrderService {
     return order;  // Events removed - listeners won't fire!
   }
 }
-```
-
----
-
-## Style Inconsistency
-
-### Brace Style
-
-```typescript
-// EXISTING PATTERN: Same-line braces
-function existing() {
-  if (condition) {
-    // ...
-  }
-}
-
-// VIOLATION: Next-line braces
-function newFunction()
-{
-  if (condition)
-  {
-    // ...
-  }
-}
-```
-
-### Quote Style
-
-```typescript
-// EXISTING PATTERN: Single quotes
-const name = 'John';
-const message = 'Hello';
-
-// VIOLATION: Double quotes
-const name = "Jane";  // Inconsistent
-
-// CORRECT: Match existing
-const name = 'Jane';
-```
-
-### Trailing Commas
-
-```typescript
-// EXISTING PATTERN: Trailing commas
-const config = {
-  name: 'app',
-  version: '1.0',
-};
-
-// VIOLATION: No trailing comma
-const newConfig = {
-  name: 'app',
-  version: '1.0'  // Missing trailing comma
-};
 ```

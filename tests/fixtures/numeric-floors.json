@@ -694,11 +694,11 @@
     },
     {
       "id": "synthesize-mode-ref-max",
-      "ceiling": 4212,
-      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_212",
+      "ceiling": 4364,
+      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_364",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom. #848: 4082 to 4212 bytes to accept numbered title lines and preserve legacy fields."
+      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom. #848: 4082 to 4212 bytes to accept numbered title lines and preserve legacy fields. #919: 4212 to 4364 bytes. Reason: Give the total of the Not listed counts in the review summary."
     },
     {
       "id": "code-review-levels-ref-max",
@@ -822,27 +822,27 @@
     },
     {
       "id": "review-body-max",
-      "ceiling": 10971,
-      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_971",
+      "ceiling": 10865,
+      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_865",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Exact byte ceiling for review-body. Old value: 10690. New value: 10923. Reason: Review gets the Overview range as intent data. #848: 10923 to 10971 bytes to put the issue number, location and confidence on one title line."
+      "description": "Exact byte ceiling for review-body. Old value: 10690. New value: 10923. Reason: Review gets the Overview range as intent data. #848: 10923 to 10971 bytes to put the issue number, location and confidence on one title line. #919: 10971 to 10865 bytes. Reason: Remove the score and two general lines, and add the Not listed count."
     },
     {
       "id": "review-body-curation-off-max",
-      "ceiling": 10375,
-      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_375",
+      "ceiling": 10269,
+      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_269",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Exact byte ceiling for review-body-curation-off. Old value: 10094. New value: 10327. Reason: Review gets the Overview range as intent data. #848: 10327 to 10375 bytes to put the issue number, location and confidence on one title line."
+      "description": "Exact byte ceiling for review-body-curation-off. Old value: 10094. New value: 10327. Reason: Review gets the Overview range as intent data. #848: 10327 to 10375 bytes to put the issue number, location and confidence on one title line. #919: 10375 to 10269 bytes. Reason: Remove the score and two general lines, and add the Not listed count."
     },
     {
       "id": "skill-review-methodology-max",
-      "ceiling": 3195,
-      "pattern": "['review-methodology', 3_195],",
+      "ceiling": 2449,
+      "pattern": "['review-methodology', 2_449],",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "src/assets/skills/review-methodology/SKILL.md, in bytes. The Review agent preloads it, so every turn of every Review spawn reads it. Added by #720 (lean Review group) at 3,217, after the cut from 4,403. Lowered by #706 (lean always-loaded descriptions) to 3195."
+      "description": "src/assets/skills/review-methodology/SKILL.md, in bytes. The Review agent preloads it, so every turn of every Review spawn reads it. Added by #720 (lean Review group) at 3,217, after the cut from 4,403. Lowered by #706 (lean always-loaded descriptions) to 3195. #919: 3195 to 2449 bytes. Reason: Remove text that repeats another review text or disagrees with it."
     },
     {
       "id": "skill-architecture-max",
@@ -854,19 +854,19 @@
     },
     {
       "id": "skill-complexity-max",
-      "ceiling": 2465,
-      "pattern": "['complexity', 2_465],",
+      "ceiling": 2088,
+      "pattern": "['complexity', 2_088],",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "src/assets/skills/complexity/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 2,487, after the cut from 4,390. Lowered by #706 (lean always-loaded descriptions) to 2465."
+      "description": "src/assets/skills/complexity/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 2,487, after the cut from 4,390. Lowered by #706 (lean always-loaded descriptions) to 2465. #919: 2465 to 2088 bytes. Reason: Remove text that repeats another review text or disagrees with it."
     },
     {
       "id": "skill-consistency-max",
-      "ceiling": 2136,
-      "pattern": "['consistency', 2_136],",
+      "ceiling": 2034,
+      "pattern": "['consistency', 2_034],",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "src/assets/skills/consistency/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 2,158, after the cut from 4,266. Lowered by #706 (lean always-loaded descriptions) to 2136."
+      "description": "src/assets/skills/consistency/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 2,158, after the cut from 4,266. Lowered by #706 (lean always-loaded descriptions) to 2136. #919: 2136 to 2034 bytes. Reason: Remove text that repeats another review text or disagrees with it."
     },
     {
       "id": "skill-database-max",
@@ -918,11 +918,11 @@
     },
     {
       "id": "skill-security-max",
-      "ceiling": 4063,
-      "pattern": "['security', 4_063],",
+      "ceiling": 3513,
+      "pattern": "['security', 3_513],",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "src/assets/skills/security/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 4,085, after the cut from 4,811. Lowered by #706 (lean always-loaded descriptions) to 4063."
+      "description": "src/assets/skills/security/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 4,085, after the cut from 4,811. Lowered by #706 (lean always-loaded descriptions) to 4063. #919: 4063 to 3513 bytes. Reason: Remove the outdated OWASP table and correct the password line."
     },
     {
       "id": "validate-passed-alone-ref-max",
@@ -950,19 +950,19 @@
     },
     {
       "id": "command-code-review-max",
-      "ceiling": 33748,
-      "pattern": "['code-review', 'on', 33_748],",
+      "ceiling": 33282,
+      "pattern": "['code-review', 'on', 33_282],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-code-review. Old value: 31755. New value: 33632. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 33632. New value: 33748. Reason: Pass an Overview range only when Git confirms the file is untracked."
+      "description": "Exact byte ceiling for command-code-review. Old value: 31755. New value: 33632. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 33632. New value: 33748. Reason: Pass an Overview range only when Git confirms the file is untracked. #919: 33748 to 33282 bytes. Reason: Remove spawn lines that repeat the Review agent body."
     },
     {
       "id": "command-code-review-curation-off-max",
-      "ceiling": 32211,
-      "pattern": "['code-review', 'off', 32_211],",
+      "ceiling": 31799,
+      "pattern": "['code-review', 'off', 31_799],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-code-review-curation-off. Old value: 30139. New value: 32095. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 32095. New value: 32211. Reason: Pass an Overview range only when Git confirms the file is untracked."
+      "description": "Exact byte ceiling for command-code-review-curation-off. Old value: 30139. New value: 32095. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 32095. New value: 32211. Reason: Pass an Overview range only when Git confirms the file is untracked. #919: 32211 to 31799 bytes. Reason: Remove spawn lines that repeat the Review agent body."
     },
     {
       "id": "command-debug-max",
@@ -1126,19 +1126,19 @@
     },
     {
       "id": "command-code-review-compliance-off-max",
-      "ceiling": 30951,
-      "pattern": "['code-review', 'compliance-off', 30_951],",
+      "ceiling": 30800,
+      "pattern": "['code-review', 'compliance-off', 30_800],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE (#648, AC-33): dist/compliance-off/commands/code-review.md, the compliance-off build, in bytes. Measured 29,568 after the shared command partials were cut for #715, 29,864 after the lean Review group (#720) and #683 met in one merge, 30,436 after the shared root step was cut again for #683, 30,571 after the roots were resolved by one script call for #683, and 31,269 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (31,377 after the knowledge write-back filter and the index file name were restored for #675,31,369 after the decisions partial was condensed for #675, 31,539 after the knowledge partial was condensed for #675, 31,958 at its first build), with no headroom. The rule sets no comparison with the all-on build. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 29547. Lowered by #756 to 29225, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 29,225 to 29,102, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 29,102 to 28,764, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 28,764 to 29,061, the measured size with no headroom (+297 bytes, 41 under the 29,102 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 29,061 to 29,146, the measured size with no headroom (+85 bytes, 79 under the 29,225 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 29,146 to 29,206, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 29206 to 28991 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 28,991. New value: 28,986. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 28986. New value: 31150. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 31150. New value: 31266. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 31266. New value: 30951. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes."
+      "description": "D-CMD-SIZE (#648, AC-33): dist/compliance-off/commands/code-review.md, the compliance-off build, in bytes. Measured 29,568 after the shared command partials were cut for #715, 29,864 after the lean Review group (#720) and #683 met in one merge, 30,436 after the shared root step was cut again for #683, 30,571 after the roots were resolved by one script call for #683, and 31,269 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (31,377 after the knowledge write-back filter and the index file name were restored for #675,31,369 after the decisions partial was condensed for #675, 31,539 after the knowledge partial was condensed for #675, 31,958 at its first build), with no headroom. The rule sets no comparison with the all-on build. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 29547. Lowered by #756 to 29225, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 29,225 to 29,102, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 29,102 to 28,764, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 28,764 to 29,061, the measured size with no headroom (+297 bytes, 41 under the 29,102 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 29,061 to 29,146, the measured size with no headroom (+85 bytes, 79 under the 29,225 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 29,146 to 29,206, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 29206 to 28991 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 28,991. New value: 28,986. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 28986. New value: 31150. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 31150. New value: 31266. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 31266. New value: 30951. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. #919: 30951 to 30800 bytes. Reason: Remove spawn lines that repeat the Review agent body."
     },
     {
       "id": "command-code-review-both-off-max",
-      "ceiling": 29414,
-      "pattern": "['code-review', 'both-off', 29_414],",
+      "ceiling": 29317,
+      "pattern": "['code-review', 'both-off', 29_317],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE (#648, AC-33): dist/curation-compliance-off/commands/code-review.md, the build with curation and compliance both off, in bytes. Measured 27,952 after the shared command partials were cut for #715, 28,130 after the lean Review group (#720) and #683 met in one merge, 28,565 after the shared root step was cut again for #683, 28,621 after the roots were resolved by one script call for #683, and 28,694 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (28,802 after the knowledge write-back filter and the index file name were restored for #675,28,794 after the knowledge partial was condensed for #675, 29,213 at its first build), with no headroom. The rule sets no comparison with the other builds. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 27931. Lowered by #756 to 27609, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 27,609 to 27,486, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 27,486 to 27,148, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 27,148 to 27,445, the measured size with no headroom (+297 bytes, 41 under the 27,486 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 27,445 to 27,530, the measured size with no headroom (+85 bytes, 79 under the 27,609 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 27,530 to 27,590, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 27590 to 27534 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 27,534. New value: 27,449. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 27449. New value: 29613. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 29613. New value: 29729. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 29729. New value: 29414. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes."
+      "description": "D-CMD-SIZE (#648, AC-33): dist/curation-compliance-off/commands/code-review.md, the build with curation and compliance both off, in bytes. Measured 27,952 after the shared command partials were cut for #715, 28,130 after the lean Review group (#720) and #683 met in one merge, 28,565 after the shared root step was cut again for #683, 28,621 after the roots were resolved by one script call for #683, and 28,694 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (28,802 after the knowledge write-back filter and the index file name were restored for #675,28,794 after the knowledge partial was condensed for #675, 29,213 at its first build), with no headroom. The rule sets no comparison with the other builds. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 27931. Lowered by #756 to 27609, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 27,609 to 27,486, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 27,486 to 27,148, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 27,148 to 27,445, the measured size with no headroom (+297 bytes, 41 under the 27,486 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 27,445 to 27,530, the measured size with no headroom (+85 bytes, 79 under the 27,609 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 27,530 to 27,590, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 27590 to 27534 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 27,534. New value: 27,449. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 27449. New value: 29613. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 29613. New value: 29729. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 29729. New value: 29414. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. #919: 29414 to 29317 bytes. Reason: Remove spawn lines that repeat the Review agent body."
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
@@ -1422,11 +1422,11 @@
     },
     {
       "id": "skill-accessibility-max",
-      "ceiling": 3455,
-      "pattern": "['accessibility', 3_455],",
+      "ceiling": 3462,
+      "pattern": "['accessibility', 3_462],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "src/assets/skills/accessibility/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 3,455, after the cut from 5,068."
+      "description": "src/assets/skills/accessibility/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 3,455, after the cut from 5,068. #919: 3455 to 3462 bytes. Reason: Correct the WCAG numbers, levels and text sizes."
     },
     {
       "id": "skill-ui-design-max",

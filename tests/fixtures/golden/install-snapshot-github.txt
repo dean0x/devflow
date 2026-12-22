@@ -260,7 +260,6 @@ d .claude/skills/devflow:review-methodology/
 - .claude/skills/devflow:review-methodology/SKILL.md
 d .claude/skills/devflow:review-methodology/references/
 - .claude/skills/devflow:review-methodology/references/patterns.md
-- .claude/skills/devflow:review-methodology/references/report-template.md
 - .claude/skills/devflow:review-methodology/references/violations.md
 d .claude/skills/devflow:security/
 - .claude/skills/devflow:security/SKILL.md

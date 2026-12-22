@@ -29,7 +29,7 @@ Detection patterns for security vulnerability review. Use with `devflow:review-m
 ### 2. Authentication & Authorization
 
 Every state-changing route needs layered auth middleware (`requireAuth`, `requireRole('admin')`); a `DELETE` handler without it is broken access control.
-NIST 800-63 minimum: 15-char passphrase or 12-char complex, phishing-resistant MFA.
+NIST SP 800-63B-4 passwords: ≥15 characters as the only factor, ≥8 with a second factor, a blocklist check, no composition rules. Offer phishing-resistant MFA.
 JWT: pin algorithm explicitly, set `expiresIn`, store refresh tokens server-side.
 
 ### 3. Cryptography & Secrets
@@ -53,7 +53,8 @@ SameSite=Strict cookies prevent CSRF. SRI hashes prevent CDN tampering.
 
 Race conditions: wrap check-then-act in database transactions with row locks.
 Mass assignment: explicitly allowlist fields — never `User.create(req.body)`.
-OWASP API Top 10: Broken Object Auth (API1), Excessive Data Exposure (API3), SSRF (API7).
+OWASP API Top 10 (2023): Broken Object Level Authorization (API1), Broken Object Property Level Authorization (API3), SSRF (API7).
+Never deserialize untrusted data. Log security events.
 
 ### 6. Supply Chain
 
@@ -77,18 +78,3 @@ Sigstore/SLSA provenance in CI/CD to verify artifact integrity.
 | **HIGH** | Significant risk | XSS, broken access control, weak crypto, CSRF |
 | **MEDIUM** | Moderate with conditions | Missing headers, permissive CORS, missing rate limits |
 | **LOW** | Minor improvement | Outdated deps (no CVE), suboptimal CSP |
-
-## OWASP Top 10 Reference
-
-| ID | Category | Examples |
-|----|----------|----------|
-| A01 | Broken Access Control | Missing auth, IDOR, privilege escalation |
-| A02 | Cryptographic Failures | Weak hashing, hardcoded secrets |
-| A03 | Injection | SQL, NoSQL, command, XSS |
-| A04 | Insecure Design | Missing rate limits, mass assignment |
-| A05 | Security Misconfiguration | Debug enabled, missing headers |
-| A06 | Vulnerable Components | Outdated deps, supply chain risks |
-| A07 | Auth Failures | Weak passwords, session issues, JWT misuse |
-| A08 | Data Integrity Failures | Untrusted deserialization, no SRI |
-| A09 | Logging Failures | Missing security event logs |
-| A10 | SSRF | Unvalidated URLs in server requests |

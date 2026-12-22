@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { variantArm } from '../../src/core/curation-variants.js'
-import { compiledBuilds, resolveAgentSource } from '../helpers.js'
+import { compiledBuilds, readAgentReference, resolveAgentSource } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
 // Pin each boundary at its consumer or sink. A mention elsewhere is not a substitute.
@@ -292,6 +292,12 @@ describe('anchored resolve findings', () => {
     expect(collectProtectedContextLines(build, [codeReportRead])).toEqual([])
   })
 
+  it('counts the Suggestions that are not listed, in the report and in the summary', () => {
+    expect(compiledBuilds('agents', 'review').length).toBeGreaterThan(1)
+    for (const build of compiledBuilds('agents', 'review')) expect(build.text, build.label).toMatch(/^Not listed: \{.+\}$/m)
+    expect(readAgentReference('synthesize/review.md')).toMatch(/^Not listed in the reports: \{.+\}$/m)
+  })
+
   it('locates ambiguous and valid markers per report without printing report bodies', () => {
     const phase = compiledBuilds('commands', 'resolve')[0]?.text.split('### Phase 1: Parse Issues')[1] ?? ''
     const patterns = [...phase.matchAll(/\/usr\/bin\/grep (-H[cn]) -E '([^']+)' --/g)]
@@ -301,7 +307,7 @@ describe('anchored resolve findings', () => {
     const anchor = '**[I1] CRITICAL: Example** — `src/file.ts:12` — Confidence: 91%'
     const reports = {
       'security.md': [section, '### CRITICAL', anchor, '- Problem: detail'],
-      '-architecture.md': ['## Suggestions (Lower Confidence)', `- ${anchor}`],
+      '-architecture.md': ['## Suggestions (Lower Confidence)', `- ${anchor}`, '', 'Not listed: 4'],
       'duplicate.md': [section, anchor, anchor],
       'gap.md': [section, anchor, anchor.replace('I1', 'I3')],
       'fenced.md': [section, '   ~~~~md', anchor, '   ~~~~'],

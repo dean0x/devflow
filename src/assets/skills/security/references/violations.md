@@ -6,7 +6,7 @@ Extended violation patterns for security reviews with literature citations.
 
 ### SQL Injection [1][6]
 ```typescript
-// VULNERABLE: String interpolation in query — A03:Injection [1]
+// VULNERABLE: String interpolation in query [1]
 const user = await db.query(`SELECT * FROM users WHERE id = '${userId}'`);
 const result = await db.query(`SELECT * FROM products WHERE name LIKE '%${search}%'`);
 ```
@@ -29,7 +29,7 @@ db.users.find({ name: { $regex: userInput } });
 
 ### Command Injection [1][6][9]
 ```typescript
-// VULNERABLE: User input in shell command — A03:Injection [1]
+// VULNERABLE: User input in shell command [1]
 exec(`ls ${userInput}`);
 exec(`convert ${filename} output.png`);
 exec(`ping -c 4 ${hostname}`);
@@ -76,9 +76,9 @@ res.setHeader('Location', `/user/${userInput}`);
 
 ### Weak Password Policies [7]
 ```typescript
-// VULNERABLE: Below NIST 800-63 minimum [7]
+// VULNERABLE: Below the NIST SP 800-63B-4 minimum [7]
 if (password.length >= 6) { /* accept */ }
-// NIST requires: ≥8 chars minimum (recommend 15-char passphrase or 12-char complex)
+// NIST requires ≥15 characters as the only factor, ≥8 with a second factor, and no composition rules
 ```
 
 ### Session Management Issues [4][7]
@@ -128,7 +128,7 @@ app.get('/api/orders/:id', requireAuth, async (req, res) => {
 
 ### Hardcoded Secrets [1][4]
 ```typescript
-// VULNERABLE: Secrets in source code — A02:Cryptographic Failures [1]
+// VULNERABLE: Secrets in source code [1]
 const API_KEY = 'sk-abc123xyz789';
 const dbPassword = 'admin123';
 const jwtSecret = 'mysecret';
@@ -211,7 +211,7 @@ if (balance >= amount) {
 
 ### Mass Assignment [1][11]
 ```typescript
-// VULNERABLE: API6:Mass Assignment — user can set role, verified, etc. [11]
+// VULNERABLE: Mass assignment (API3: Broken Object Property Level Authorization) — user can set role, verified, etc. [11]
 await User.create(req.body);
 await User.update(userId, req.body);
 // Attack: POST { "email": "x@y.com", "role": "admin", "verified": true }

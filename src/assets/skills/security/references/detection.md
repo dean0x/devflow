@@ -114,7 +114,7 @@ grep -rn "session.*=.*req\.query\|session.*=.*req\.params" --include="*.ts" --in
 ```bash
 # Weak password requirements
 grep -rn "password.*length" --include="*.ts" --include="*.js" | \
-  grep -v "minLength.*12\|min.*12"
+  grep -v "minLength.*15\|min.*15"
 
 # Plain text password storage
 grep -rn "password.*=.*req\." --include="*.ts" --include="*.js" | \

@@ -29,7 +29,7 @@ import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-v
 const SYNTHESIZE_BODY_MAX_BYTES = 3_304
 
 /** The largest single Synthesize mode reference, in bytes. Registered as `synthesize-mode-ref-max`. */
-const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_212
+const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_364
 
 /** The `/code-review` gate-level reference, in bytes. Registered as `code-review-levels-ref-max`; lowered, never raised. */
 const CODE_REVIEW_LEVELS_REF_MAX_BYTES = 1_349

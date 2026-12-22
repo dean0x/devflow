@@ -34,7 +34,7 @@ Review agents load language/framework skills for the files in the diff:
 
 These skills are installed whenever a selected plugin owns or requires them, and are loaded by agents internally at runtime rather than by a command:
 
-- devflow:review-methodology — Full review process (6-step, 3-category classification)
+- devflow:review-methodology — Full review process (3-category classification)
 - devflow:complexity — Cyclomatic complexity, deep nesting analysis
 - devflow:consistency — Naming convention, pattern deviation detection
 - devflow:database — Index analysis, query optimization, migration safety
