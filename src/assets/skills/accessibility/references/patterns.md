@@ -279,7 +279,7 @@ function StatusBadge({ status }) {
 ## Touch Target Patterns [1][8][16]
 
 ```css
-/* CORRECT: Meets WCAG 2.5.8 minimum (24×24px) and Material recommendation (48px) [8][16] */
+/* CORRECT: Meets WCAG 2.5.8 minimum (24×24px) [16] */
 .button { min-width: 44px; min-height: 44px; padding: 12px 16px; }
 
 /* CORRECT: Expand touch area with padding while preserving visual size */

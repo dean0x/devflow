@@ -73,5 +73,5 @@ A review writes findings into its report. Publishing them is the Git agent's
 the comment-sink scrub (D11) live.
 
 Keep the report complete enough to publish from: file, line, severity and a
-suggested fix per finding. Blocking findings (Category 1) are what reaches a PR
-comment; Category 2 and 3 stay in the summary.
+suggested fix per finding. The operation posts the review summary, or only its
+counts table.

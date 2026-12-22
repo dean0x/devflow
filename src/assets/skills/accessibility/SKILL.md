@@ -51,7 +51,7 @@ Reference for web accessibility (WCAG 2.2 AA compliance), keyboard navigation, s
 
 Never convey meaning through color alone — pair with icon, text, or pattern (SC 1.4.1).
 
-WCAG 2.2 new AA: `2.4.11` Focus Not Obscured (element not fully hidden) · `2.5.8` Target Size (≥24×24px or spaced) · `3.3.8` Accessible Auth (paste must work)
+WCAG 2.2 new AA include: `2.4.11` Focus Not Obscured (element not fully hidden) · `2.5.8` Target Size (≥24×24px or spaced) · `3.3.8` Accessible Auth (paste must work)
 
 ## Forms and Errors
 

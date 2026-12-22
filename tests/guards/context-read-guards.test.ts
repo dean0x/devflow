@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { variantArm } from '../../src/core/curation-variants.js'
-import { compiledBuilds, resolveAgentSource } from '../helpers.js'
+import { compiledBuilds, readAgentReference, resolveAgentSource } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
 // Pin each boundary at its consumer or sink. A mention elsewhere is not a substitute.
@@ -290,6 +290,12 @@ describe('protected context clauses', () => {
 describe('anchored resolve findings', () => {
   it.each(compiledBuilds('agents', 'code'))('binds Code to the report for $label', build => {
     expect(collectProtectedContextLines(build, [codeReportRead])).toEqual([])
+  })
+
+  it('counts the Suggestions that are not listed, in the report and in the summary', () => {
+    expect(compiledBuilds('agents', 'review').length).toBeGreaterThan(1)
+    for (const build of compiledBuilds('agents', 'review')) expect(build.text, build.label).toMatch(/^Not listed: \{.+\}$/m)
+    expect(readAgentReference('synthesize/review.md')).toMatch(/^Not listed in the reports: \{.+\}$/m)
   })
 
   it('locates ambiguous and valid markers per report without printing report bodies', () => {

@@ -15,7 +15,7 @@ function createOrder(data: OrderData) { }
 function validateInput(input: string) { }
 function processPayment(amount: number) { }
 
-// All new functions MUST match this style
+// New functions match this style. Report a difference only where the project config sets it
 ```
 
 ### Class Naming

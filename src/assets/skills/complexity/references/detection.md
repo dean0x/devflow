@@ -220,26 +220,6 @@ jobs:
 
 ## Interpreting Results
 
-### When to Act
-
-**Immediate refactor required:**
-- Cyclomatic complexity > 20
-- Function > 200 lines
-- Nesting > 6 levels
-- Same code block duplicated 5+ times
-
-**Schedule refactor:**
-- Cyclomatic complexity 10-20
-- Function 50-200 lines
-- Nesting 4-6 levels
-- Parameter list > 5
-
-**Note for future:**
-- Cyclomatic complexity 5-10
-- Function 30-50 lines
-- Minor magic values
-- Small duplication
-
 ### False Positives
 
 Some patterns look complex but are acceptable:

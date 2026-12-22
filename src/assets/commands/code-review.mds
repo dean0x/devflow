@@ -344,7 +344,7 @@ Spawn Review agents **in a single message**, one per focus in REVIEW_FOCUS_LIST 
 
 ```
 Agent(subagent_type="Review", run_in_background=false):
-"Review {focus}.
+"Review {focus}. Load Skill(skill="devflow:{focus}").
 PR: #{pr_number}, Base: {base_branch}
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
 DIFF_FILE: {diff_file}  (absolute: {REVIEW_DIR}/diff.patch, or {REVIEW_DIR}/diff-{focus}.patch for a language focus, per the table)

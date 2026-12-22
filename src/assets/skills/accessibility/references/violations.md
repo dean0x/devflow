@@ -86,13 +86,13 @@ button:hover, button:focus { background: #eee; }
 ### Missing Labels [1][5]
 
 ```tsx
-// VIOLATION: Icon button without accessible name — WebAIM Million #4 violation [5]
+// VIOLATION: Icon button without accessible name — common in WebAIM Million [5]
 <button onClick={handleClose}><CloseIcon /></button>
 
-// VIOLATION: Input without label — WebAIM Million #1 violation [5]
+// VIOLATION: Input without label — common in WebAIM Million [5]
 <input type="text" placeholder="Search" />
 
-// VIOLATION: Image without alt — WebAIM Million #3 violation [5]
+// VIOLATION: Image without alt — common in WebAIM Million [5]
 <img src="/logo.png" />
 
 // VIOLATION: Link without text content [1] §2.4.4
@@ -142,7 +142,7 @@ button:hover, button:focus { background: #eee; }
 ### Insufficient Contrast [1]
 
 ```css
-/* VIOLATION: Light gray on white — ~1.5:1, fails AA [1] §1.4.3 — WebAIM Million #2 [5] */
+/* VIOLATION: Light gray on white — ~2.3:1, fails AA [1] §1.4.3 — common in WebAIM Million [5] */
 .muted-text { color: #aaa; background: #fff; }
 
 /* VIOLATION: Placeholder text too light */
@@ -194,7 +194,7 @@ button:disabled { color: #eee; background: #f5f5f5; }
 ### Placeholder as Label [1][5]
 
 ```tsx
-// VIOLATION: Placeholder disappears — WebAIM Million #1 violation [5]
+// VIOLATION: Placeholder disappears — common in WebAIM Million [5]
 <input placeholder="Email address" />
 
 // VIOLATION: Floating label hidden initially — no persistent label [1] §1.3.1
@@ -274,9 +274,6 @@ function Carousel({ slides }) {
 /* VIOLATION: Below WCAG 2.5.8 minimum of 24×24px [16] */
 .icon-btn { width: 16px; height: 16px; padding: 2px; }
 
-/* VIOLATION: Inline links with no padding */
-.inline-link { /* Natural text height only — no extra tap area */ }
-
 /* VIOLATION: Close button too small and in corner */
 .modal-close { position: absolute; top: 4px; right: 4px; width: 16px; height: 16px; }
 ```
@@ -289,7 +286,7 @@ function Carousel({ slides }) {
   <button className="icon-btn">A</button>
   <button className="icon-btn">B</button>
   <button className="icon-btn">C</button>
-  {/* No spacing between 24px buttons — combined miss area */}
+  {/* No spacing between 20px buttons — fails WCAG 2.5.8 */}
 </div>
 ```
 

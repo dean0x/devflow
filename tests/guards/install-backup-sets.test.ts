@@ -225,7 +225,7 @@ describe('RETIRED_SHIPPED', () => {
 
   it('keeps only files of skill folders that exist today in skillFiles', () => {
     const skillsToday = shippedToday().skills;
-    expect(Object.keys(RETIRED_SHIPPED.skillFiles).sort()).toEqual(['devflow:agent-references', 'devflow:git']);
+    expect(Object.keys(RETIRED_SHIPPED.skillFiles).sort()).toEqual(['devflow:agent-references', 'devflow:git', 'devflow:review-methodology']);
     for (const folder of Object.keys(RETIRED_SHIPPED.skillFiles)) {
       expect(skillsToday.has(folder), `${folder} is not a skill folder shipped today`).toBe(true);
     }

@@ -13,9 +13,9 @@ Detection patterns for consistency and unnecessary simplification review. Use wi
 
 > **Match existing patterns or justify deviation.**
 >
-> New code should look like existing code. If the codebase uses camelCase, use camelCase.
-> If errors return Result types, return Result types. Consistency trumps personal preference.
-> Deviation requires explicit justification and team agreement. One codebase, one style.
+> New code should look like existing code. If errors return Result types, return Result types.
+> Consistency trumps personal preference.
+> Deviation requires explicit justification and team agreement.
 
 ## Consistency Categories
 
@@ -37,4 +37,4 @@ Detection patterns for consistency and unnecessary simplification review. Use wi
 | **CRITICAL** | Breaking changes or significant content loss | API return types changed, CLI options removed, events removed |
 | **HIGH** | Inconsistency requiring attention | Error handling pattern mismatch, export pattern change |
 | **MEDIUM** | Break of a written style rule | Naming case, import order or formatting that the project config sets |
-| **LOW** | Minor observations | Small difference from a nearby pattern |
+| **LOW** | Minor observations | Pattern difference with no effect on callers |

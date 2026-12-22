@@ -28,7 +28,7 @@ const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
   ['java', 2_506],
   ['rust', 2_776],
   ['react', 4_222],
-  ['accessibility', 3_454],
+  ['accessibility', 3_462],
   ['ui-design', 5_191],
   ['research-codebase', 2_636],
   ['research-competitor', 3_400],

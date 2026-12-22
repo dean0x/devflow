@@ -45,7 +45,11 @@ Apply your focus lens to each category. Category 1 gets the most scrutiny.
 | **MEDIUM** | Moderate risk, consider fixing | Maintainability problems, missing documentation |
 | **LOW** | Minor improvements | Optional optimizations, small clarity gains |
 
+If the focus skill has a severity table, that table decides.
+
 ## Extended References
 
 - `references/patterns.md`: diff commands and where PR publication happens
 - `references/violations.md`: review process anti-patterns and violations
+
+The Review agent loads one focus skill for each spawn, for example `devflow:security`, `devflow:performance`, `devflow:architecture`, `devflow:testing`, `devflow:consistency`, `devflow:complexity`, `devflow:regression`, `devflow:dependencies`, `devflow:documentation`, `devflow:typescript` or `devflow:database`.

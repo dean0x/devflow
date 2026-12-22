@@ -114,7 +114,7 @@ Assess how certain you are that each finding is a real issue (not a false positi
 
 1. **Group similar issues** — If 3+ instances of the same pattern appear (e.g., "missing error handling" in multiple functions), consolidate into 1 finding listing all locations rather than N separate findings
 2. **Skip stylistic preferences** — Do not flag formatting, naming style, or code organization choices unless they violate explicit project conventions found in CLAUDE.md, .editorconfig, or linter configs
-3. **Skip issues in unchanged code** — Pre-existing issues in lines you did NOT change should only be reported if CRITICAL severity (security vulnerabilities, data loss risks)
+3. **Skip pre-existing issues** — Pre-existing issues in lines you did NOT change should only be reported if CRITICAL severity (security vulnerabilities, data loss risks)
 4. **Skip speculative asks** — In every focus, do not ask for caching, retries, idempotency or compensation unless the diff shows a concrete case (an external call, a stated or measured hot path, a repeated delivery). A missing bound on an existing loop, retry or cache stays a finding. A partial write that can lose data, a trust boundary and a fail-closed path need no case.
 
 ## Cross-Cycle Awareness
@@ -177,13 +177,13 @@ Report format for `{output_path}`:
 - **[I{n}] {SEVERITY}: {title}** — `file.ts:456` — Confidence: {n}%
   {brief description}
 
-Not listed: {number of other 60-79% findings, 0 if none}
+Not listed: {number of Suggestions above the limit of 3, 0 if none}
 
 ## Summary
 | Category | CRITICAL | HIGH | MEDIUM | LOW |
 |----------|----------|------|--------|-----|
-| Blocking | {n} | {n} | {n} | - |
-| Should Fix | - | {n} | {n} | - |
+| Blocking | {n} | {n} | {n} | {n} |
+| Should Fix | {n} | {n} | {n} | {n} |
 | Pre-existing | {n} | - | - | - |
 
 **Recommendation**: {BLOCK | CHANGES_REQUESTED | APPROVED_WITH_CONDITIONS | APPROVED}
