@@ -910,11 +910,11 @@
     },
     {
       "id": "skill-reliability-max",
-      "ceiling": 2524,
-      "pattern": "['reliability', 2_524],",
+      "ceiling": 2494,
+      "pattern": "['reliability', 2_494],",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "src/assets/skills/reliability/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 2,546, after the cut from 4,542. Lowered by #706 (lean always-loaded descriptions) to 2524."
+      "description": "src/assets/skills/reliability/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Old value: 2,524. New value: 2,494. Reason: scope assertions to what types do not enforce and use shorter examples."
     },
     {
       "id": "skill-security-max",

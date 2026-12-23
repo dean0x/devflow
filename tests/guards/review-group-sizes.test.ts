@@ -27,7 +27,7 @@ const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
   ['documentation', 2_808],
   ['performance', 3_080],
   ['regression', 3_118],
-  ['reliability', 2_524],
+  ['reliability', 2_494],
   ['security', 3_513],
 ]
 
