@@ -55,7 +55,7 @@ Return: branch, branch-slug, PR#, review count, DIFF_FILES"
 
 **Capture per worktree:** `branch`, `base_branch`, `branch_slug`, `pr_number`, `review_count`, `diff_files`. Set `fork_no_push` on `TRACEABILITY: DEGRADED (cannot push to fork)`.
 
-For each worktree, start with `PR_DESCRIPTION` and KNOWN_LIMITS `(none)` and no PR head facts. Without a valid number, skip both calls. A failed body call gives no path and no limits. A failed head-facts call gives no head facts.
+For each worktree, start with `PR_DESCRIPTION` and KNOWN_LIMITS `(none)` and no PR head facts.
 
 **Fetch PR body** (after extracting `pr_number`), only when `pr_number` is digits only:
 ```bash

@@ -164,7 +164,7 @@ function resolveBuilds(): ResolveBuild[] {
   }))
 }
 
-const FETCH_DEFAULT = 'For each worktree, start with `PR_DESCRIPTION` and KNOWN_LIMITS `(none)` and no PR head facts. Without a valid number, skip both calls. A failed body call gives no path and no limits. A failed head-facts call gives no head facts.'
+const FETCH_DEFAULT = 'For each worktree, start with `PR_DESCRIPTION` and KNOWN_LIMITS `(none)` and no PR head facts.'
 const BODY_CALL = 'cd \'{worktree}\' && D="$(mktemp -d)" && gh pr view {pr_number} --json body --jq \'.body\' > "$D/pr-description.txt" 2>/dev/null && printf \'PR_FILE=%s\\n\' "$D/pr-description.txt"; echo "exit=$?"'
 const HEAD_FIELDS = 'url,isCrossRepository,headRepositoryOwner,headRepository,headRefName,headRefOid'
 const HEAD_CALL = `cd '{worktree}' && gh pr view {pr_number} --json ${HEAD_FIELDS}; echo "exit=$?"`
