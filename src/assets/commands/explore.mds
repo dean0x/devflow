@@ -140,6 +140,6 @@ Structured exploration findings with concrete code references:
 
 ## Error Handling
 
-- If Skim agent returns no relevant files: report "No files found matching exploration scope"
+- Skim: if "file list unavailable", say files could not be listed; else if no files match, say "No files found matching exploration scope".
 - If all explorers error: report partial findings from any that succeeded, note gaps
 - If an explorer errors: continue with remaining results, note the gap

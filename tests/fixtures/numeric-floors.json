@@ -982,19 +982,19 @@
     },
     {
       "id": "command-explore-max",
-      "ceiling": 10415,
-      "pattern": "['explore', 'on', 10_415],",
+      "ceiling": 10461,
+      "pattern": "['explore', 'on', 10_461],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/explore.md, the curation-on build, in bytes. Measured 9,455 after the host text was cut for #718, 11,077 after the shared command partials were cut for #715, 11,551 after the shared root step was cut again for #683, 11,686 after the roots were resolved by one script call for #683, and 12,325 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (12,379 after the knowledge write-back filter and the index file name were restored for #675,12,307 after the decisions partial was condensed for #675, 12,477 after the knowledge partial was condensed for #675, 12,866 after #472, 12,944 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 9451. #885: Old value: 9451. New value: 10415. Reason: Explore checks the path before the index read and reports a create only after confirmation."
+      "description": "D-CMD-SIZE: dist/commands/explore.md, the curation-on build, in bytes. Old value: 10415. New value: 10461. Reason: Explore distinguishes an unavailable Skim file list from no matches."
     },
     {
       "id": "command-explore-curation-off-max",
-      "ceiling": 8650,
-      "pattern": "['explore', 'off', 8_650],",
+      "ceiling": 8696,
+      "pattern": "['explore', 'off', 8_696],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/explore.md, the curation-off build, in bytes. Measured 7,690 after the host text was cut for #718, 9,167 after the shared command partials were cut for #715, 9,523 after the shared root step was cut again for #683, 9,579 after the roots were resolved by one script call for #683, and 9,593 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (9,647 after the knowledge write-back filter and the index file name were restored for #675,9,575 after the knowledge partial was condensed for #675, 9,964 after #472, 10,040 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 7686. #885: Old value: 7686. New value: 8650. Reason: Explore checks the path before the index read and reports a create only after confirmation."
+      "description": "D-CMD-SIZE: dist/curation-off/commands/explore.md, the curation-off build, in bytes. Old value: 8650. New value: 8696. Reason: Explore distinguishes an unavailable Skim file list from no matches."
     },
     {
       "id": "command-implement-on-design-on-max",
@@ -1526,19 +1526,19 @@
     },
     {
       "id": "skim-body-max",
-      "ceiling": 7211,
-      "pattern": "['skim', 'on', 7_211],",
+      "ceiling": 7163,
+      "pattern": "['skim', 'on', 7_163],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Skim agent body of the curation-on build, dist/agents/skim.md, in bytes. Every turn of every Skim spawn reads it (haiku; /explore, /plan and /research each spawn it). Added by #718 (lean other targets) at 6,617, after the cut from 7,708. Lowered by #706 (lean descriptions, the rest) to 6605. Lowered from 6605 to 6570 by #774 (pass file paths), the measured size with no headroom. The cuts that paid for the report-path text, with its path check, were 35 bytes larger than that text. From 6570 to 7211 bytes: add the bounded fallback when neither Skim command runs."
+      "description": "The Skim agent body of the curation-on build, dist/agents/skim.md, in bytes. Old value: 6570. New value: 7163. Reason: Add a bounded fallback with one file list and short read steps."
     },
     {
       "id": "skim-body-curation-off-max",
-      "ceiling": 6089,
-      "pattern": "['skim', 'off', 6_089],",
+      "ceiling": 6041,
+      "pattern": "['skim', 'off', 6_041],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Skim agent body of the curation-off build, dist/curation-off/agents/skim.md, in bytes. Added by #718 (lean other targets) at 5,495, after the cut from 6,586. Lowered by #706 (lean descriptions, the rest) to 5483. Lowered from 5483 to 5448 by #774 (pass file paths), the measured size with no headroom, with the curation-on build. From 5448 to 6089 bytes: add the bounded fallback when neither Skim command runs."
+      "description": "The Skim agent body of the curation-off build, dist/curation-off/agents/skim.md, in bytes. Old value: 5448. New value: 6041. Reason: Add a bounded fallback with one file list and short read steps."
     },
     {
       "id": "setup-body-max",

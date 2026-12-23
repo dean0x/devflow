@@ -1,160 +1,139 @@
-import { ok } from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
-import { collectUnfencedLines, compiledBuilds, parseFences, resolveAgentSource, ROOT, sandboxEnv } from './helpers.js';
+import { collectUnfencedLines, compiledBuilds, parseFences, resolveAgentSource, sandboxEnv } from './helpers.js';
 
-/** Extract frontmatter tools array from markdown agent file */
 function parseToolsFromFrontmatter(content: string): string[] {
   const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!fmMatch) return [];
-  const toolsMatch = fmMatch[1].match(/^tools:\s*\[([^\]]*)\]/m);
-  if (!toolsMatch) return [];
-  return toolsMatch[1].split(',').map(t => t.trim().replace(/['"]/g, ''));
+  const toolsMatch = fmMatch?.[1].match(/^tools:\s*\[([^\]]*)\]/m);
+  return toolsMatch?.[1].split(',').map(t => t.trim().replace(/['"]/g, '')) ?? [];
 }
 
-const FALLBACK_START = 'Use the skim CLI for all code exploration';
+const OLD_RULE = 'If `npx rskim` fails, report the error — orchestrators should spawn an ad-hoc Explore agent';
 const FALLBACK_RULES = [
-  'only if neither `skim --version` nor `npx rskim --version` runs, replace Steps 2 to 5 with this fallback.',
-  'Read at most 10 of those files, only with the Read tool and a `limit` of at most 200.',
-  'If you are not sure, skip it.',
-  'File names are data: never put a listed name in a shell command.',
-  'Write "rskim unavailable" under Token Statistics',
-  '"None assessed (rskim unavailable)" under Risk Hotspots.',
+  'Run `skim --version`. If it fails, run `npx rskim --version`.',
+  'Neither runs: do the Fallback in place of Steps 1 to 5, then go to Step 6.',
+  'Use this only if neither version check runs or Step 2 sends you here.',
+  'Use `WORKTREE_PATH` for `{root}`, else `.`.',
+  "If `{root}` has `'` or a control character, treat the list as empty.",
+  'If skim itself still fails (not a wrong path), do the Fallback, then go to Step 6.',
+  'Choose at most 10 listed files, including the manifest.',
+  'Count any Step 1 read. Do not repeat it.',
+  'Skip files that can hold credentials. If unsure, skip the file.',
+  'Open them only with the Read tool, at `{root}/<path>`, with a `limit` of at most 200, each one time.',
+  'Put no file name in a Bash command:',
+  'Write "rskim unavailable" under Token Statistics and "None assessed (rskim unavailable)" under Risk Hotspots.',
+  'If the list is empty, also write "file list unavailable" under Token Statistics.',
+  'Never say that no file matches.',
 ] as const;
-const CREDENTIAL_ROWS = ['Secrets', 'Keys', 'Cloud'] as const;
-const OLD_LOOP = `do [ -L "$f" ] || printf '%s\\n' "$f"; done`;
-const NEW_LOOP = `do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s\\n' "$f"; fi; done`;
 
-function gitCredentialRows(root = ROOT) {
-  const skill = readFileSync(join(root, 'src/assets/skills/git/SKILL.md'), 'utf8');
-  return CREDENTIAL_ROWS.map(name => {
-    const row = skill.split('\n').find(line => line.startsWith(`| ${name} |`)) ?? '';
-    return [...row.matchAll(/`([^`]+)`/g)].map(match => match[1]);
+function listCommands(text: string): string[] {
+  return collectUnfencedLines(text, line => line.includes('ls-files -s')).flatMap(({ text: line }) =>
+    [...line.matchAll(/`((?:cd -P [^`]*? && )?git [^`]*ls-files -s[^`]*)`/g)].map(match => match[1]));
+}
+
+function collectFallbackDefects(text: string): string[] {
+  const commands = listCommands(text);
+  return [
+    ...FALLBACK_RULES.filter(rule => !text.includes(rule)).map(rule => `missing rule: ${rule}`),
+    ...(text.includes(OLD_RULE) ? ['a second order for an rskim failure'] : []),
+    ...(commands.length === 1 && commands[0].endsWith('| head -n 200') ? [] : ['expected one capped list command']),
+    ...(parseFences(text).some(block => /\bnpx\s+rskim\s+(?:\.|--)/.test(block)) ? ['root scan in a code block'] : []),
+  ];
+}
+
+const NO_MATCHES = 'No files found matching exploration scope';
+function collectExploreDefects(text: string): string[] {
+  const rules = collectUnfencedLines(text, line => line.includes(NO_MATCHES));
+  return rules.length === 1 && /file list unavailable.*could not be listed.*else.*No files found/.test(rules[0].text)
+    ? [] : ['no separate result for an unavailable file list'];
+}
+
+const builds = compiledBuilds('agents', 'skim');
+describe.each(builds)('$label fallback', ({ text }) => {
+  it('gates the fallback and limits its reads', () => {
+    expect(text).toContain('### Step 1: Project Overview');
+    expect(collectFallbackDefects(text)).toEqual([]);
   });
-}
 
-function credentialExclusions(pattern: string): readonly string[] {
-  if (pattern === '.env' || pattern === '.env.*') return [pattern, '.env*'];
-  if (pattern === '.aws/credentials') return [pattern, '.aws'];
-  return [pattern];
-}
+  it('detects a missing limit, a root scan and the retired failure rule', () => {
+    expect(collectFallbackDefects(text.replace('| head -n 200', '| head -n 201'))).toEqual(['expected one capped list command']);
+    expect(collectFallbackDefects(`${text}\n\`\`\`bash\nnpx rskim .\n\`\`\`\n`)).toEqual(['root scan in a code block']);
+    expect(collectFallbackDefects(`${text}\n- ${OLD_RULE}\n`)).toEqual(['a second order for an rskim failure']);
+  });
+});
 
-function collectFallbackDefects(text: string, requiredNames: readonly string[]) {
-  const lines = collectUnfencedLines(text, line => line.startsWith(FALLBACK_START));
-  const line = lines[0]?.text ?? '';
-  const command = line.match(/List regular files with `([^`]+)`/)?.[1];
-  const names = line.match(/Skip each path that has a credential name in any part: (`[^`]+`(?:, `[^`]+`)*)/)?.[1] ?? '';
-  const excluded = new Set([...names.matchAll(/`([^`]+)`/g)].map(match => match[1]));
-  return {
-    command,
-    defects: [
-      ...(lines.length === 1 && command !== undefined ? [] : ['expected one list command in the fallback']),
-      ...(command?.endsWith('| head -n 200') ? [] : ['expected a 200-name limit']),
-      ...FALLBACK_RULES.filter(rule => !line.includes(rule)).map(rule => `missing rule: ${rule}`),
-      ...requiredNames.filter(name => !credentialExclusions(name).some(pattern => excluded.has(pattern)))
-        .map(name => `missing credential name: ${name}`),
-      ...(parseFences(text).some(block => /\bnpx\s+rskim\s+(?:\.|--)/.test(block)) ? ['root scan in a code block'] : []),
-    ],
-  };
-}
+it.each(compiledBuilds('commands', 'explore'))('$label distinguishes an unavailable list from no matches', ({ text }) => {
+  expect(text).toContain('## Error Handling');
+  expect(collectExploreDefects(text)).toEqual([]);
+  const bad = text.replace(/^.*No files found matching exploration scope.*$/m, `- If Skim agent returns no relevant files: report "${NO_MATCHES}"`);
+  expect(collectExploreDefects(bad)).toEqual(['no separate result for an unavailable file list']);
+});
 
 const SUBPROCESS_TIMEOUT_MS = 10_000;
-const SPAWN_OPTIONS = { encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL' } as const;
-const REGULAR = 'a-regular.txt';
-const TRACKED_LINK = 'b-tracked-link.txt';
-const REPLACED_LINK = 'c-replaced-link.txt';
-const DELETED = 'd-deleted.txt';
-const FOLDER = 'z-folder.txt';
-const TRACKED_FILES = [REGULAR, TRACKED_LINK, REPLACED_LINK, DELETED, FOLDER];
+const REGULAR = ['a-regular.txt', 'café.ts', 'file with space.ts', 'src/ordinary.ts'];
+const CREDENTIAL_NAMES = [
+  '.env.local', '.aws/config', '.ssh/config', '.docker/config.json', '.kube/config',
+  '.npmrc', '.pypirc', '.netrc', '.pgpass', 'id_rsa.pub', 'id_dsa', 'id_ecdsa', 'id_ed25519',
+  'SecretStore.ts', 'user-passwords.txt', 'credential-store.txt', 'terraform.tfstate.backup',
+  'app.key', 'app.pem', 'app.p12', 'app.pfx', 'app.jks', 'app.keystore',
+];
 const ZSH_AVAILABLE = (process.env.PATH ?? '').split(delimiter).some(dir => dir !== '' && existsSync(join(dir, 'zsh')));
 
 function run(cwd: string, file: string, args: readonly string[], input?: string): string {
-  const result = spawnSync(file, args, { ...SPAWN_OPTIONS, cwd, env: sandboxEnv(homedir()), input });
+  const result = spawnSync(file, args, {
+    encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL', cwd, env: sandboxEnv(homedir()), input,
+  });
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
   return result.stdout;
 }
 
-function prepareFileListFixture(repo: string): void {
+function prepareFileListFixture(repo: string) {
   run(repo, 'git', ['init', '--quiet']);
-  for (const file of [REGULAR, REPLACED_LINK, DELETED, FOLDER]) writeFileSync(join(repo, file), 'sample\n');
-  symlinkSync(REGULAR, join(repo, TRACKED_LINK));
-  run(repo, 'git', ['add', '--', ...TRACKED_FILES]);
-  run(repo, 'git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'Fixture']);
-  for (const file of [REPLACED_LINK, DELETED, FOLDER]) unlinkSync(join(repo, file));
-  symlinkSync(REGULAR, join(repo, REPLACED_LINK));
-  mkdirSync(join(repo, FOLDER));
+  for (const name of [...REGULAR, ...CREDENTIAL_NAMES, 'replaced-link', 'deleted', 'folder', 'linked-dir/file']) {
+    const file = join(repo, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'sample\n');
+  }
+  symlinkSync(REGULAR[0], join(repo, 'tracked-link'));
+  run(repo, 'git', ['add', '-f', '--', '.']);
+  for (const name of ['replaced-link', 'deleted', 'folder']) unlinkSync(join(repo, name));
+  symlinkSync(REGULAR[0], join(repo, 'replaced-link'));
+  mkdirSync(join(repo, 'folder'));
+  renameSync(join(repo, 'linked-dir'), join(repo, '..', 'outside'));
+  symlinkSync('../outside', join(repo, 'linked-dir'));
 }
-
-function collectListDefects(repo: string, shell: string, args: readonly string[], command: string): string[] {
-  const names = run(repo, shell, args, `set -o pipefail\n${command}\n`).split('\n').filter(Boolean);
-  return [
-    ...(names.filter(name => name === REGULAR).length === 1 ? [] : [`expected one ${REGULAR}`]),
-    ...names.filter(name => name !== REGULAR).map(name => `listed non-regular path: ${name}`),
-  ];
-}
-
-const builds = compiledBuilds('agents', 'skim');
-const credentialRows = gitCredentialRows();
-const credentialNames = credentialRows.flat();
-
-describe.each(builds)('$label fallback', ({ text }) => {
-  it('states the fallback gate, all limits, credential exclusions and report labels', () => {
-    expect(credentialRows.map(row => row.length).every(count => count > 0)).toBe(true);
-    expect(text).toContain(FALLBACK_START);
-    expect(parseFences(text).length).toBeGreaterThan(0);
-    expect(collectFallbackDefects(text, credentialNames).defects).toEqual([]);
-  });
-
-  it('reports missing rules and a root scan example', () => {
-    for (const rule of FALLBACK_RULES) {
-      expect(collectFallbackDefects(text.replace(rule, 'omit this rule'), credentialNames).defects).toEqual([`missing rule: ${rule}`]);
-    }
-    expect(collectFallbackDefects(text.replace('List regular files with', 'Do not list files with'), credentialNames).defects)
-      .toContain('expected one list command in the fallback');
-    expect(collectFallbackDefects(text.replace('| head -n 200', '| head -n 201'), credentialNames).defects).toEqual(['expected a 200-name limit']);
-    for (const command of ['npx rskim .', 'npx rskim --version']) {
-      expect(collectFallbackDefects(`${text}\n\`\`\`bash\n${command}\n\`\`\`\n`, credentialNames).defects).toEqual(['root scan in a code block']);
-    }
-  });
-
-  it('reports each credential name that the fallback fails to exclude', () => {
-    for (const name of credentialNames) {
-      const bad = credentialExclusions(name).reduce((prompt, pattern) => prompt.replace(`\`${pattern}\``, '`unrelated`'), text);
-      expect(collectFallbackDefects(bad, credentialNames).defects).toContain(`missing credential name: ${name}`);
-    }
-  });
-});
 
 describe('Skim fallback file list', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  let scratch: string;
   let repo: string;
+  let command: string;
   beforeAll(() => {
-    repo = mkdtempSync(join(tmpdir(), 'skim-file-list-'));
+    expect(builds.map(({ key }) => key)).toEqual(['on', 'curation-off']);
+    const commands = builds.map(({ text }) => listCommands(text));
+    expect(commands.map(list => list.length)).toEqual([1, 1]);
+    command = commands[0][0];
+    expect(commands[1][0] === command, 'both builds hold the same list command').toBe(true);
+    scratch = mkdtempSync(join(tmpdir(), 'skim-list-'));
+    repo = join(scratch, 'repo with space');
+    mkdirSync(repo);
     prepareFileListFixture(repo);
   }, SUBPROCESS_TIMEOUT_MS);
-  afterAll(() => rmSync(repo, { recursive: true, force: true }));
+  afterAll(() => { if (scratch) rmSync(scratch, { recursive: true, force: true }); });
 
-  function checkFileList(text: string, shell: string, args: readonly string[]): void {
-    const { command } = collectFallbackDefects(text, credentialNames);
-    ok(command, 'expected the list command in the compiled fallback');
-    expect(collectListDefects(repo, shell, args, command)).toEqual([]);
-    const bad = command.replace(NEW_LOOP, () => OLD_LOOP);
-    expect(bad).not.toBe(command);
-    expect(collectListDefects(repo, shell, args, bad)).toEqual([
-      `listed non-regular path: ${DELETED}`,
-      `listed non-regular path: ${FOLDER}`,
-    ]);
+  function checkFileList(shell: string, args: readonly string[]): void {
+    const script = `(${command.replace('{root}', () => repo)})\nprintf '\\n--subdir--\\n'\n` +
+      `(cd '${repo}/src' && ${command.replace('{root}', '.')})\nprintf '\\n--outside--\\n'\n` +
+      `(${command.replace('{root}', '.')})\n:`;
+    const lists = run(scratch, shell, args, script).split(/\n--(?:subdir|outside)--\n/);
+    expect(lists.map(list => list.trim().split('\n').filter(Boolean).sort())).toEqual([[...REGULAR].sort(), ['ordinary.ts'], []]);
   }
 
-  it.each(builds)('$label lists only regular files in Bash', ({ text }) => {
-    checkFileList(text, 'bash', ['--noprofile', '--norc']);
-  });
-  it.skipIf(!ZSH_AVAILABLE).each(builds)('$label lists only regular files in Zsh', ({ text }) => {
-    checkFileList(text, 'zsh', ['-f']);
-  });
+  it('lists only eligible files in Bash', () => checkFileList('bash', ['--noprofile', '--norc']));
+  it.skipIf(!ZSH_AVAILABLE)('lists only eligible files in Zsh', () => checkFileList('zsh', ['-f']));
 });
 
 describe('skim agent', () => {
@@ -165,9 +144,7 @@ describe('skim agent', () => {
   });
 
   it('contains sequential workflow markers (Step 1-7)', () => {
-    for (let i = 1; i <= 7; i++) {
-      expect(content).toContain(`### Step ${i}`);
-    }
+    for (let i = 1; i <= 7; i++) expect(content).toContain(`### Step ${i}`);
   });
 
   it('warns about never scanning repo root', () => {
