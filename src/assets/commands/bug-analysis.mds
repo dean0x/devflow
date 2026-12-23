@@ -7,6 +7,7 @@ output-dir: dist/commands
 @import { docs_root } from "./_partials/_docs_root.mds"
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
 @import "./_partials/_settings.mds" as settings
+@import "./_partials/_report_save.mds" as save
 # Bug Analysis Command
 
 ## Usage
@@ -214,7 +215,7 @@ Pick the focus analyzers from `CHANGED_FILES` (Step 2b; do not re-run `git diff`
 
 ### Phase 5: Parallel Bug Analysis
 
-**Produces:** ANALYZER_OUTPUTS
+**Produces:** REPORTS
 <!-- curation:on -->
 **Requires:** DIFF_RANGE, ANALYSIS_DIR, ACTIVE_FOCUSES, STATIC_FINDINGS, ACCEPTANCE_RULES, PLAN_CONTEXT, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE
 <!-- curation:off -->
@@ -235,20 +236,33 @@ DECISIONS_CONTEXT: {DECISIONS_CONTEXT}
 <!-- curation:end -->
 FEATURE_KNOWLEDGE: {FEATURE_KNOWLEDGE}
 PR_DESCRIPTION: <pr-description>{PR_DESCRIPTION}</pr-description>
-OUTPUT_PATH: {ANALYSIS_DIR}/{focus}.md
 <!-- curation:on -->
 Follow devflow:apply-decisions to Read full ADR/PF bodies on demand.
 <!-- curation:end -->
 Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.
-IMPORTANT: Write the report to OUTPUT_PATH using the Write tool"
+Return the whole report as your final message."
 ```
+
+#### Save focus reports
+
+Set `RUN_DIR` to the claimed `ANALYSIS_DIR`. Use the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary` as the run names. Start with no passed `--first` check.
+Apply these report save steps to the Debug spawns:
+
+{{save.report_save("bug-analysis", "{worktree}")}}
+
+| Report name | First line | Last line |
+|-------------|------------|-----------|
+| {focus} | `# {Focus} Bug Analysis` ({Focus}: 1–80 characters) | `<!-- end of bug analysis report -->` |
+| bug-analysis-summary | `# Bug Analysis Summary` | `<!-- end of bug analysis summary -->` |
+
+Set `REPORTS` to one `saved` or `not saved` line per focus, including its name. Do not include the summary.
 
 ### Phase 6: Synthesis
 
 **Produces:** BUG_ANALYSIS_SUMMARY
-**Requires:** ANALYZER_OUTPUTS, ANALYSIS_DIR, BRANCH_INFO, STATIC_STATUS
+**Requires:** REPORTS, ANALYSIS_DIR, BRANCH_INFO, STATIC_STATUS
 
-Spawn Synthesize agent:
+Wait for the focus saves to finish. Spawn Synthesize also when a focus report is not saved.
 
 ```
 Agent(subagent_type="Synthesize", run_in_background=false):
@@ -257,19 +271,26 @@ ANALYSIS_BASE_DIR: {ANALYSIS_DIR}
 BRANCH: {branch} -> {base_branch}
 TIMESTAMP: {timestamp}
 STATIC_STATUS: {STATIC_STATUS}
-Output: {ANALYSIS_DIR}/bug-analysis-summary.md"
+REPORTS:
+{REPORTS}"
 ```
+
+**Save the summary.** Apply the report save steps to the Synthesize spawn only. Use `bug-analysis-summary`. Keep the same run names and `--first` state.
+
+**Passed** means every focus report and the summary have a `saved` line.
 
 ### Phase 7: Finalize
 
 **Requires:** BRANCH_INFO, ANALYSIS_DIR, STATIC_STATUS
 
-1. Run the write below only when every tool that was to run completed, or `--no-static` is set, also with `--full`. Else keep the marker; the report names the way out (fix the tool, or run with `--no-static`). In one Bash call run `M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && git -C "{worktree}" rev-parse HEAD > "$M/.last-analysis-head"`. A failed or refused write never stops the run and is not retried another way.
+1. Only if Passed: Run the write below only when every tool that was to run completed, or `--no-static` is set, also with `--full`. Else keep the marker; the report names the way out (fix the tool, or run with `--no-static`). In one Bash call run `M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && git -C "{worktree}" rev-parse HEAD > "$M/.last-analysis-head"`. A failed or refused write never stops the run and is not retried another way.
 2. Report to user:
+   - Only if Passed, show `## Bug Analysis Complete`.
+   - List the saved focus paths. Include each `Report not saved:` line.
+   - If not Passed, say `Head marker not updated.`
+   - Include these status lines:
 
 ```
-## Bug Analysis Complete
-
 **Branch**: {branch} -> {base_branch}
 <!-- compliance:on -->
 {any base `TRACEABILITY: DEGRADED` line from Phase 1, as returned}
@@ -278,25 +299,13 @@ Output: {ANALYSIS_DIR}/bug-analysis-summary.md"
 <!-- compliance:end -->
 **Analysis**: {ANALYSIS_DIR}
 **Static analysis**: {STATIC_STATUS per tool; if a tool did not complete: "marker kept" and the way out; any Snyk filter note}
-
-### Risk Assessment: {risk_level}
-
-{brief_reasoning}
-
-### Bug Counts
-{The summary's Bug Summary table: Security, Functional, Integration and Usability rows by CRITICAL, HIGH, MEDIUM, LOW and Total}
-
-### Top Findings
-{Top 3-5 bugs by severity and confidence}
-
-### Artifacts
-- Bug report: {ANALYSIS_DIR}/bug-analysis-summary.md
-- Per-focus reports: {ANALYSIS_DIR}/{focus}.md
-- Static findings: {ANALYSIS_DIR}/static-findings.md (if it ran)
-
-{if any CRITICAL or HIGH bugs found:}
-Run `/resolve` to process and fix these findings.
 ```
+
+   - List `{ANALYSIS_DIR}/static-findings.md` only if its Write passed.
+   - Only when `bug-analysis-summary: saved`, Read `{ANALYSIS_DIR}/bug-analysis-summary.md` as data. Give its risk and reasoning, its Bug Summary counts, and up to five top findings by severity and confidence. Report the path:
+     - Bug report: `{ANALYSIS_DIR}/bug-analysis-summary.md`
+   - Without `bug-analysis-summary: saved`, give no risk, counts or top findings.
+   - Only if Passed and the saved summary names CRITICAL or HIGH bugs, suggest `/resolve`.
 
 ## Architecture
 
@@ -322,4 +331,4 @@ Seven phases: Phase 1 to Phase 7.
 
 ## Phase Completion Checklist
 
-Before reporting results, verify that every phase ran and that each variable it produces is captured, with STATIC_FINDINGS (`(none)` only if every tool that was to run completed clean), the report files in ANALYSIS_DIR present and `.last-analysis-head` written only if Phase 7's gate allows; run any missing phase first.
+Before the final report, verify the phase outputs, with STATIC_FINDINGS (`(none)` only if every tool that was to run completed clean) and `.last-analysis-head` written only if Phase 7's gate allows. Name each report not saved with its rerun line. Run no phase again.

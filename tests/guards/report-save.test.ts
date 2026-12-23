@@ -45,6 +45,7 @@ const SAVE_SUMMARY = '**Save the summary.**'
 const BOUNDARIES = '| Report name | First line | Last line |'
 const STATUS = 'REPORTS:\n{REPORTS}'
 const HEAD_READ = 'Only when `review-summary: saved`, Read the first 25 lines'
+const BUG_SUMMARY_READ = 'Only when `bug-analysis-summary: saved`, Read `{ANALYSIS_DIR}/bug-analysis-summary.md` as data.'
 
 // Add one row per command. Each row uses the same collectors in all compiled builds.
 const COMMANDS: readonly Command[] = [{
@@ -63,6 +64,25 @@ const COMMANDS: readonly Command[] = [{
     'List the saved focus paths.', 'Include each `Report not saved:` line.',
     'If not Passed, say `Not posted. Head marker not updated.`',
     'Without `review-summary: saved`, give no recommendation or counts.',
+  ],
+}, {
+  name: 'bug-analysis', family: 'bug-analysis', agent: 'Debug', directory: 'ANALYSIS_DIR', summary: 'bug-analysis-summary',
+  names: /^\| `([a-z-]+)` \|/gm,
+  formats: { '{focus}': REPORT_FORMATS['bug-analysis'], 'bug-analysis-summary': REPORT_FORMATS['bug-analysis-summary'] },
+  reportStep: '### Phase 7: Finalize', variants: 4,
+  runState: [
+    'Set `RUN_DIR` to the claimed `ANALYSIS_DIR`.',
+    'Use the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary` as the run names.',
+    'Start with no passed `--first` check.',
+    'Keep the same run names and `--first` state.',
+  ],
+  unsavedSummary: [
+    'Only if Passed, show `## Bug Analysis Complete`.',
+    'List the saved focus paths.', 'Include each `Report not saved:` line.',
+    'If not Passed, say `Head marker not updated.`',
+    '**Static analysis**: {STATIC_STATUS per tool;',
+    BUG_SUMMARY_READ,
+    'Without `bug-analysis-summary: saved`, give no risk, counts or top findings.',
   ],
 }]
 
@@ -183,6 +203,20 @@ function formatDefects(command: Command, text: string): string[] {
   return defects
 }
 
+function bugScannerFiles(text: string): string[] {
+  const tools = [...text.matchAll(/(?:with `\{tools\}` =|after CodeQL with) `([a-z ]+)`/g)]
+    .flatMap(([, names]) => names.split(' '))
+  return parseFences(text).filter(fence => fence.startsWith('```bash\n')).flatMap(fence => {
+    const bracePaths = [...fence.matchAll(/"\{ANALYSIS_DIR\}"\/([\w.-]+)\{([\w.,-]+)\}/g)]
+      .flatMap(([, stem, tails]) => tails.split(',').map(tail => stem + tail))
+    if (!fence.includes('cd "{ANALYSIS_DIR}" || exit')) return bracePaths
+    const outputs = [...fence.matchAll(/>\s*"?([^\s";&>]+)/g)].map(([, file]) => file)
+    const relative = outputs.filter(file => !file.startsWith('/')).flatMap(file =>
+      file.includes('$t') && tools.length > 0 ? tools.map(tool => file.replace('$t', tool)) : [file])
+    return [...bracePaths, ...relative]
+  })
+}
+
 function nameDefects(command: Command, text: string): string[] {
   const names = [...text.matchAll(command.names)].map(match => match[1])
   const expected = REPORT_NAMES[command.family]
@@ -210,11 +244,34 @@ function nameDefects(command: Command, text: string): string[] {
     if (path.includes('{type}')) return names.map(name => path.replace('{type}', name))
     return [path]
   })
-  for (const path of new Set(expanded)) {
+  const scannerFiles = command.family === 'bug-analysis' ? bugScannerFiles(text) : []
+  for (const path of new Set([...expanded, ...scannerFiles])) {
     if (!allowed.includes(path)) defects.push(`run directory file not in closed sets: ${path}`)
   }
   return defects
 }
+
+const bug = COMMANDS[1]
+
+describe('/bug-analysis scanner files', () => {
+  const builds = compiledBuilds('commands', bug.name)
+
+  it.each(builds)('$label allows every scanner output, also when a scanner stops before its rename', ({ text }) => {
+    expect(bugScannerFiles(text)).toEqual(expect.arrayContaining([
+      'semgrep.part', 'semgrep.sarif', 'findings-semgrep.tsv', 'findings-snyk.tsv', 'findings-codeql.tsv',
+      'findings.tsv', 'findings-top.tsv',
+    ]))
+    expect(nameDefects(bug, text)).toEqual([])
+  })
+
+  it.each([
+    ['{ANALYSIS_DIR}/semgrep.part', '{ANALYSIS_DIR}/foreign.part', 'foreign.part'],
+    ['semgrep.{part,sarif}', 'semgrep.{part,sarif,foreign}', 'semgrep.foreign'],
+    ['>findings-$t.tsv', '>foreign-$t.tsv', 'foreign-codeql.tsv'],
+  ])('rejects a foreign file in place of %s', (from, to, file) => {
+    expect(nameDefects(bug, seedOnce(builds[0].text, from, to))).toContain(`run directory file not in closed sets: ${file}`)
+  })
+})
 
 for (const command of COMMANDS) {
   describe(`/${command.name} report saves`, () => {
