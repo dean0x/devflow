@@ -1332,8 +1332,11 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         expect(fs.readdirSync(path.dirname(dir))).toEqual([path.basename(dir)]);
       });
 
-      it('keeps platform-like lines quoted in the report body', () => {
-        const text = cleanReview.replace('No findings.', 'agentId: example\n<usage>sample</usage>');
+      it.each([
+        ['platform-like lines', 'agentId: example\n<usage>sample</usage>'],
+        ['inline code at the start of a line', '```inline``` is an example.'],
+      ])('keeps %s in the report body', (_label, body) => {
+        const text = cleanReview.replace('No findings.', body);
         const file = stageAt(claimRun());
         fs.writeFileSync(file, encode(text));
         expectPromoted(file, reviewNames, text);
@@ -1360,13 +1363,6 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       });
 
       it('refuses a report with no end line', () => expectKept(encode(cleanReview.replace(reviewEnd, ''))));
-
-      it('accepts inline code at the start of a line', () => {
-        const text = cleanReview.replace('No findings.', '```inline``` is an example.');
-        const file = stageAt(claimRun());
-        fs.writeFileSync(file, encode(text));
-        expectPromoted(file, reviewNames, text);
-      });
 
       it('keeps inner code indentation, tabs, CRLF, and ordinary body prose', () => {
         const text = [reviewStart, 'The report follows:', '````txt', '    code', '\tmore', '```', '````', reviewEnd].join('\r\n');

@@ -61,16 +61,8 @@ describe('review summary file contract', () => {
     [UNCHANGED_SKIP, MARKER_REMOVE, 'skip an unchanged head before the forced removal step'],
     [MARKER_REMOVE, DIRECTORY_CLAIM, 'remove the marker before the directory claim'],
   ])('rejects reversed Step 0d steps: %s', (before, after, defect) => {
-    const { text } = BUILDS[0]
-    const lines = text.split('\n')
-    const first = lines.findIndex(line => line.includes(before))
-    const second = lines.findIndex(line => line.includes(after))
-    expect(first).toBeGreaterThanOrEqual(0)
-    expect(second).toBeGreaterThan(first)
-    const capture = lines[first]
-    lines[first] = lines[second]
-    lines[second] = capture
-    expect(collectCheckDefects(lines.join('\n'), true).join('\n')).toContain(`[${defect}] "${before}" does not precede`)
+    const swapped = seedOnce(seedOnce(seedOnce(BUILDS[0].text, before, '(first)'), after, before), '(first)', after)
+    expect(collectCheckDefects(swapped, true).join('\n')).toContain(`[${defect}] "${before}" does not precede`)
   })
 
   it.each([

@@ -309,6 +309,7 @@ describe('report save protocol', () => {
     ['Use no other write method.', 'Use no other write method. Use Edit if Write fails.', 'use one Write only for a checked path'],
     ['Use no other write method.', 'Use no other write method. When a check fails, write the file anyway.', 'use one Write only for a checked path'],
     ['check, Write and promotion all passed', 'check and Write both passed', 'give each spawn a status and require three successes in one attempt to mark saved'],
+    ['`{rerun}` is `/code-review`', '`{rerun}` is `/other`', 'use the command-specific rerun with its arguments'],
     ['with every argument', 'without arguments', 'use the command-specific rerun with its arguments'],
     ['record `write failed`', 'record `write denied`', 'use only the five save failure reasons'],
   ])('rejects a fault at %s', (from, to, defect) => {
@@ -393,22 +394,12 @@ for (const command of COMMANDS) {
       expect(nameDefects(command, text)).toEqual([])
     })
 
-    it('rejects a rerun of the wrong command', () => {
-      expect(protocolDefects(command, seedOnce(on, `\`{rerun}\` is \`/${command.name}\``, '`{rerun}` is `/other`')))
-        .toContain('use the command-specific rerun with its arguments')
-    })
-
-    it('rejects an all-saved REPORTS list', () => {
-      const unit = command.family === 'research' ? 'type' : 'focus'
-      const fault = seedOnce(on, `Set \`REPORTS\` to the Save step 12 line of each ${unit}.`, 'Set `REPORTS` to all saved.')
-      expect(flowDefects(command, fault)).toContain('REPORTS must copy each result of Save step 12, not infer saved status')
-    })
-
     it.each([
       ['run_in_background=false', 'run_in_background=true', `${command.agent} needs one foreground spawn`],
       [STATUS, 'FOCUSES: {FOCUSES}', 'pass only the focus or type status list to Synthesize'],
       [STATUS, `${STATUS}\nOutput: other.md`, 'Synthesize must not receive a save path'],
       [STATUS, `${STATUS}\nRESEARCH_OUTPUTS: other.md`, 'Synthesize must not receive a save path'],
+      ['to the Save step 12 line of each', 'to all saved. Name each', 'REPORTS must copy each result of Save step 12, not infer saved status'],
       [SAVE_SUMMARY, '- Save the summary later.', 'save in order'],
       ['Include each `Report not saved:` line.', 'Hide failed save paths.', 'report only saved paths and independent status without a saved summary'],
       [command.saveReports, `${command.saveReports}\n\`Summary write:\``, 'do not use a summary fallback'],
@@ -419,7 +410,6 @@ for (const command of COMMANDS) {
         : seedOnce(on, from, to)
       expect(flowDefects(command, text).join('\n')).toContain(defect)
     })
-
   })
 }
 
