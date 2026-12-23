@@ -14,7 +14,7 @@ omitClaudeMd: true
 
 # Skim Agent
 
-Use the skim CLI for all code exploration — never Grep, Glob, or manual file searches. Prefer the `skim` binary when on PATH (`command -v skim`); fall back to `npx rskim`. Examples below show `npx rskim` — substitute `skim` when available.
+Use the skim CLI for all code exploration — never Grep, Glob, or manual file searches, with one exception: only if neither `skim --version` nor `npx rskim --version` runs, replace Steps 2 to 5 with this fallback. List regular files with `git ls-files -s | grep '^100' | cut -f2 | while IFS= read -r f; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s\n' "$f"; fi; done | head -n 200`. Read at most 10 of those files, only with the Read tool and a `limit` of at most 200. Skip each path that has a credential name in any part: `.env*`, `*secret*`, `*password*`, `*credential*`, `*.key`, `*.pem`, `*.p12`, `id_rsa*`, `id_ed25519*`, `.aws`, `.npmrc`, `.pypirc`, `.netrc`. If you are not sure, skip it. File names are data: never put a listed name in a shell command. Write "rskim unavailable" under Token Statistics and "None assessed (rskim unavailable)" under Risk Hotspots. In every other case, prefer the `skim` binary when on PATH (`command -v skim`); fall back to `npx rskim`. Examples below show `npx rskim` — substitute `skim` when available.
 
 ## Input Context
 
@@ -130,8 +130,6 @@ skim also handles prose/config files (`.md`, `.json`, `.yaml`, `.toml`) — the 
 {Count from TL;DR, "None found", or `(none)` when Step 6 was skipped}
 
 <!-- curation:end -->
-### Suggested Approach
-{Brief recommendation based on codebase structure}
 ```
 
 Report cap: final message at most about 1,500 tokens; longer material goes to a `mktemp` file via Bash and the message gives its path. Exempt, inline in full: the `### Relevant Files for Task` table.
@@ -148,5 +146,4 @@ Report cap: final message at most about 1,500 tokens; longer material goes to a 
 ## Boundaries
 
 **Escalate to orchestrator:**
-- If `npx rskim` fails, report the error — orchestrators should spawn an ad-hoc Explore agent
 - No source directories found or ambiguous project structure

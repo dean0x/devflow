@@ -1526,19 +1526,19 @@
     },
     {
       "id": "skim-body-max",
-      "ceiling": 6570,
-      "pattern": "['skim', 'on', 6_570],",
+      "ceiling": 7211,
+      "pattern": "['skim', 'on', 7_211],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Skim agent body of the curation-on build, dist/agents/skim.md, in bytes. Every turn of every Skim spawn reads it (haiku; /explore, /plan and /research each spawn it). Added by #718 (lean other targets) at 6,617, after the cut from 7,708. Lowered by #706 (lean descriptions, the rest) to 6605. Lowered from 6605 to 6570 by #774 (pass file paths), the measured size with no headroom. The cuts that paid for the report-path text, with its path check, were 35 bytes larger than that text."
+      "description": "The Skim agent body of the curation-on build, dist/agents/skim.md, in bytes. Every turn of every Skim spawn reads it (haiku; /explore, /plan and /research each spawn it). Added by #718 (lean other targets) at 6,617, after the cut from 7,708. Lowered by #706 (lean descriptions, the rest) to 6605. Lowered from 6605 to 6570 by #774 (pass file paths), the measured size with no headroom. The cuts that paid for the report-path text, with its path check, were 35 bytes larger than that text. From 6570 to 7211 bytes: add the bounded fallback when neither Skim command runs."
     },
     {
       "id": "skim-body-curation-off-max",
-      "ceiling": 5448,
-      "pattern": "['skim', 'off', 5_448],",
+      "ceiling": 6089,
+      "pattern": "['skim', 'off', 6_089],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Skim agent body of the curation-off build, dist/curation-off/agents/skim.md, in bytes. Added by #718 (lean other targets) at 5,495, after the cut from 6,586. Lowered by #706 (lean descriptions, the rest) to 5483. Lowered from 5483 to 5448 by #774 (pass file paths), the measured size with no headroom, with the curation-on build."
+      "description": "The Skim agent body of the curation-off build, dist/curation-off/agents/skim.md, in bytes. Added by #718 (lean other targets) at 5,495, after the cut from 6,586. Lowered by #706 (lean descriptions, the rest) to 5483. Lowered from 5483 to 5448 by #774 (pass file paths), the measured size with no headroom, with the curation-on build. From 5448 to 6089 bytes: add the bounded fallback when neither Skim command runs."
     },
     {
       "id": "setup-body-max",
