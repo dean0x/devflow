@@ -185,17 +185,17 @@ describe('/plan and /research load docs-framework where they name a document (D-
     expect(path, 'the path is built after the load').toBeGreaterThan(load)
   })
 
-  it('/research loads it once, in Phase 2 and before the first output path is named', () => {
+  it('/research loads it once, in Phase 2 and before the report directory claim', () => {
     const text = requireDistFile('research.md')
     const hits = loadLines(text)
     expect(hits).toHaveLength(1)
     expect(hits[0]).toContain('Load via Skill tool: `devflow:docs-framework`')
     const phase = text.indexOf('### Phase 2: Requirements')
     const load = text.indexOf(hits[0])
-    const output = text.indexOf('- `OUTPUT_PATH`:')
+    const claim = text.indexOf("claim research '{topic-slug}'")
     expect(phase, 'Phase 2 was not found').toBeGreaterThan(-1)
     expect(load, 'the load comes after the Phase 2 heading').toBeGreaterThan(phase)
-    expect(output, 'the first output path comes after the load').toBeGreaterThan(load)
+    expect(claim, 'the directory claim comes after the load').toBeGreaterThan(load)
   })
 
   it('no other command and no agent names the skill: every other writer is handed its paths', () => {

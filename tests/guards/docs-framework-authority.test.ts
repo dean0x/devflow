@@ -19,7 +19,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import * as path from 'path'
 
-import { ROOT, requireDistFile, requireDistFiles } from '../helpers.js'
+import { ROOT, requireDistFile, requireDistFiles, seedOnce } from '../helpers.js'
 
 const SKILL = readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'docs-framework', 'SKILL.md'), 'utf-8')
 const PR_EVIDENCE_OP = readFileSync(
@@ -105,6 +105,14 @@ describe('/plan writes the three design-document names the skill lists', () => {
     const missing = planDesignNames(requireDistFile('plan.md')).filter(n => !probe.includes(`── ${n}`))
     expect(missing).toEqual(['multi-{topic-slug}.{timestamp}.md'])
   })
+})
+
+it('names the report agents whose replies the command saves', () => {
+  const nonWriters = (text: string): string => /### Agents That Don't Persist\n([\s\S]*?)(?=\n## )/.exec(text)?.[1] ?? ''
+  const names = ['Review', 'Debug', 'Research', 'Synthesize']
+  const missing = (text: string): string[] => names.filter(name => !nonWriters(text).includes(name))
+  expect(missing(SKILL)).toEqual([])
+  expect(missing(seedOnce(SKILL, 'Research, Synthesize', 'Research'))).toEqual(['Synthesize'])
 })
 
 // ---------------------------------------------------------------------------

@@ -102,7 +102,7 @@ After the folder check, `/code-review`, `/bug-analysis` and `/research` save eac
 - **Reviews**: `/code-review` saves them in `reviews/{branch-slug}/{timestamp}/`. It writes HEAD to `.last-review-head` under the git directory only when all are saved. `/resolve` adds `resolution-summary.md` in Phase 5.
 - **Bug analysis**: `/bug-analysis` saves them in `bug-analysis/{branch-slug}/{timestamp}/`. Scanner calls write the SARIF files, Snyk changed-name list and CodeQL log there. The counts step writes the findings tables there. The command writes HEAD to `.last-analysis-head` under the git directory only when all reports and the summary are saved. Every tool due to run must also complete, unless `--no-static` is set.
 - **Research**: `/research` saves `{type}.md` and `research-summary.md` in `research/{topic-slug}/{timestamp}/`.
-- **Design**: `/plan` writes the design document. Its Skim and Design agents write `plan/{timestamp}/{agent}-{k}.md`. `/plan` uses the Synthesize replies as text and saves no separate Synthesize report.
+- **Design**: `/plan` writes the design document. Its Skim and Design agents write `plan/{timestamp}/{agent}-{k}.md`.
 - **Handoff and evidence**: `/implement` writes `evidence-{branch-slug}.md`, which stays after the PR, and the handoff file, to which each Code agent appends one phase section and which is deleted once the PR exists.
 - **Memory and curation**: The worker updates `WORKING-MEMORY.md` when working memory is on (`devflow memory --enable`). `decisions.md` and `pitfalls.md` come from `decisions-ledger.jsonl` (full active entries; Inactive table).
 
@@ -110,12 +110,13 @@ After the folder check, `/code-review`, `/bug-analysis` and `/research` save eac
 
 - Track (`fetch-issue`: read-only); Git (`post-review-summary`: one consolidated PR comment)
 - Code agent (commits to git; its only file is the handoff section it appends when `HANDOFF_FILE` is given)
+- Review, Debug, Research, Synthesize (the command saves the replies)
 
 ## Implementation Checklist
 
 When creating or modifying persisting agents or commands:
 
-- [ ] Document output location in agent's final message
+- [ ] If you write a file, give its location in your final message.
 - [ ] Update relevant index files
 
 ## Extended References
