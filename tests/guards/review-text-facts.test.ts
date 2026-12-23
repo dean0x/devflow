@@ -85,6 +85,17 @@ describe('Review text facts', () => {
     },
   )
 
+  it('uses PCRE2 for the duplicate label search with a backreference', () => {
+    const file = 'accessibility/references/detection.md'
+    const text = readSkill(file)
+    const head = String.raw`rg 'aria-label="([^"]+)"[^>]*>\1<'`
+    const expected = `${head} -P -g '*.tsx'`
+    expect(text).toContain(head)
+    expect(collectLineDefects(file, text, head, expected)).toEqual([])
+    const bad = text.replace(expected, `${head} -g '*.tsx'`)
+    expect(collectLineDefects(file, bad, head, expected)).toEqual([`${file}: expected one ${expected}`])
+  })
+
   it.each(SEVERITY_ROWS)('%s states the correct severity row', (file, head, expected) => {
     const text = readSkill(file)
     expect(text).toContain(head)

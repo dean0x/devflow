@@ -123,7 +123,7 @@ rg '\.icon(-btn|Button)' --type css -A5 | rg '(width|height)'
 rg '>click here<|>here<|>read more<|>learn more<' -g '*.tsx' -i
 
 # aria-label duplicating visible text
-rg 'aria-label="([^"]+)"[^>]*>\1<' -g '*.tsx'
+rg 'aria-label="([^"]+)"[^>]*>\1<' -P -g '*.tsx'
 
 # Missing landmark regions
 rg '<div[^>]*class="(header|footer|nav|sidebar|main)"' -g '*.tsx' | rg -v 'role='
