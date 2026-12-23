@@ -15,10 +15,6 @@ git add file.ts && git commit -m "message" && git push
 # Never run in parallel - use sequential execution
 ```
 
-### Lock Handling
-
-If Git reports `index.lock`, wait or stop; never delete it.
-
 ### Safe Amend
 
 ```bash

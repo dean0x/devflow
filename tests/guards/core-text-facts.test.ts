@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { collectUnfencedLines, parseFences, ROOT } from '../helpers.js'
 
 const GIT_TEXTS = ['skills/git/SKILL.md', 'skills/git/references/patterns.md']
-const LOCK_RULE = 'If Git reports `index.lock`, wait or stop; never delete it.'
+const LOCK_RULE = 'If Git reports `index.lock`, wait 5 seconds and retry, at most 3 times. If the lock is still there, stop and report it. Never delete it.'
 const ASSERT_RULE = '- Assert the preconditions and invariants that types do not enforce, in production code — not just tests; always at a trust boundary or fail-closed path'
 const INDIRECTION_RULE = '- Limit indirection depth — no pointer-to-pointer, Box<Box<T>>, or triple-nested references'
 const REQUIRED_LINES = [
@@ -58,16 +58,19 @@ function collectReliabilityScopeDefects(text: string): string[] {
 }
 
 describe('core text facts', () => {
-  it.each(GIT_TEXTS)('%s forbids lock deletion and gives no lock check', file => {
-    const text = readAsset(file)
+  it('the Git skill bounds lock retries and forbids lock deletion and prechecks', () => {
+    const text = readAsset(GIT_TEXTS[0])
     expect(text).toContain('## Safety')
     expect(collectLockDefects(text)).toEqual([])
     const check = '[ -f .git/index.lock ] && exit 1'
     expect(collectLockDefects(`${text}\n\`\`\`bash\n${check}\n\`\`\`\n`)).toEqual([`extra index lock text: ${check}`])
-    expect(collectLockDefects(text.replace('never delete it', 'delete it'))).toEqual([
-      `expected one ${LOCK_RULE}`,
-      'extra index lock text: If Git reports `index.lock`, wait or stop; delete it.',
-    ])
+    for (const [from, to] of [['Never delete it.', 'Delete it.'], [', at most 3 times', '']]) {
+      const bad = LOCK_RULE.replace(from, to)
+      expect(collectLockDefects(text.replace(LOCK_RULE, bad))).toEqual([
+        `expected one ${LOCK_RULE}`,
+        `extra index lock text: ${bad}`,
+      ])
+    }
   })
 
   it.each(GIT_TEXTS)('%s stages named files in its examples', file => {

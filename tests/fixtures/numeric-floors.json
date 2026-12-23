@@ -470,11 +470,11 @@
     },
     {
       "id": "budget-skill-md",
-      "ceiling": 6154,
-      "pattern": "const BUDGET_SKILL_MD = 6_154;",
+      "ceiling": 5982,
+      "pattern": "const BUDGET_SKILL_MD = 5_982;",
       "occurrences": 1,
       "sourceFile": "tests/tracker/byte-budget.test.ts",
-      "description": "Max characters of src/assets/skills/git/SKILL.md, derived at design time from the pre-split capture of that file less the projected cut, and pinned to that derivation rather than re-derived from whatever the file measures today. The skill carries doctrine, not mechanics: anything that grows it back past this is mechanics that belong in a generated reference. May be LOWERED, never raised. #423 (the skills diet) re-derived it downward to min(6_600, 6_365 + 80) = 6_445: the skill's description, catalog text that rides in every session, fell from 361 to 144 characters (D-SKILL-DESCRIPTION-CAP)."
+      "description": "Max characters of src/assets/skills/git/SKILL.md. The skill carries doctrine; generated references carry mechanics. May be LOWERED, never raised. Old value: 6,154. New value: 5,982. Reason: the skill puts a bound on lock retries and cuts its redundant lead-in."
     },
     {
       "id": "budget-loaded-set",
@@ -630,19 +630,19 @@
     },
     {
       "id": "fix-preload-max-bytes",
-      "ceiling": 12851,
-      "pattern": "const FIX_PRELOAD_MAX_BYTES = 12_851",
+      "ceiling": 12844,
+      "pattern": "const FIX_PRELOAD_MAX_BYTES = 12_844",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-preload.test.ts",
-      "description": "D-CODE-PRELOADS: total bytes of the four SKILL.md files in Fix's frontmatter preload (git, testing, worktree-support, apply-decisions). A gate-failure fix compiles and runs the named tests; it is not a test-first build, and no fix spawn passes FEATURE_KNOWLEDGE, so test-driven-development and apply-feature-knowledge stay with Code. The set measured 14,850; #708 (lean Code-path skills) cut it to 14,264. #710 (lean spawn-wide skills) cut it to 13,883. May be LOWERED, never raised: Fix is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 13848, and by #756 (lean plans) to 13839, and to the measured 13,815 when the testing severity row named security and fail-closed paths and a restated checklist clause paid for it. Old value: 13,815. New value: 13,061, the measured size with no headroom. Reason: the testing skill cuts the shapes and doubles tables and the suite safety example, and scopes its Result advice. Old value: 13,061. New value: 12,851, the measured size with no headroom. Reason: the Git skill replaces its lock check with one rule, and the worktree skill omits the HUD note."
+      "description": "D-CODE-PRELOADS: total bytes of the four SKILL.md files in Fix's frontmatter preload (git, testing, worktree-support, apply-decisions). A gate-failure fix compiles and runs the named tests; it is not a test-first build, and no fix spawn passes FEATURE_KNOWLEDGE, so test-driven-development and apply-feature-knowledge stay with Code. The set measured 14,850; #708 (lean Code-path skills) cut it to 14,264. #710 (lean spawn-wide skills) cut it to 13,883. May be LOWERED, never raised: Fix is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 13848, and by #756 (lean plans) to 13839, and to the measured 13,815 when the testing severity row named security and fail-closed paths and a restated checklist clause paid for it. Old value: 13,815. New value: 12,844, the measured size with no headroom. Reason: the testing skill cuts tables and scopes its error advice, Git uses one bounded lock rule, and worktree-support omits the HUD note."
     },
     {
       "id": "refactor-preload-max-bytes",
-      "ceiling": 9283,
-      "pattern": "const REFACTOR_PRELOAD_MAX_BYTES = 9_283",
+      "ceiling": 9276,
+      "pattern": "const REFACTOR_PRELOAD_MAX_BYTES = 9_276",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-preload.test.ts",
-      "description": "D-CODE-PRELOADS: total bytes of the three SKILL.md files in Refactor's frontmatter preload (git, worktree-support, apply-decisions). A mechanical edit adds no behaviour and no tests, so it loads no test skill. The set measured 10,202; #708 (lean Code-path skills) cut it to 9,909. #710 (lean spawn-wide skills) cut it to 9,528. May be LOWERED, never raised: Refactor is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 9493. Old value: 9,493. New value: 9,283, the measured size with no headroom. Reason: the Git skill replaces its lock check with one rule, and the worktree skill omits the HUD note."
+      "description": "D-CODE-PRELOADS: total bytes of the three SKILL.md files in Refactor's frontmatter preload (git, worktree-support, apply-decisions). A mechanical edit adds no behaviour and no tests, so it loads no test skill. The set measured 10,202; #708 (lean Code-path skills) cut it to 9,909. #710 (lean spawn-wide skills) cut it to 9,528. May be LOWERED, never raised: Refactor is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 9493. Old value: 9,493. New value: 9,276, the measured size with no headroom. Reason: Git uses one bounded lock rule, and worktree-support omits the HUD note."
     },
     {
       "id": "code-body-max",

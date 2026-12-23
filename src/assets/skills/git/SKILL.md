@@ -7,8 +7,6 @@ allowed-tools: Bash, Read, Grep, Glob
 
 # Git & GitHub Patterns
 
-Safe git operations, atomic commits, honest PR descriptions, and GitHub API calls.
-
 ## Iron Law
 
 > **Every commit tells an honest, atomic story.**
@@ -21,7 +19,7 @@ Safe git operations, atomic commits, honest PR descriptions, and GitHub API call
 
 ### Lock File Handling
 
-If Git reports `index.lock`, wait or stop; never delete it.
+If Git reports `index.lock`, wait 5 seconds and retry, at most 3 times. If the lock is still there, stop and report it. Never delete it.
 
 ### Sequential Operations
 
