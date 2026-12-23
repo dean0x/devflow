@@ -105,17 +105,17 @@ Batch pre-flight spawns in one message. **If BLOCKED:** report and skip that wor
 
 For each worktree:
 
-1. Stop on `'` or a control character in `{worktree}`.
+1. Stop on `'` or a control character in `{worktree}`. Set `{head_sha}` from `git -C "{worktree}" rev-parse HEAD`. Stop unless it is 40 or 64 lowercase hex.
 2. Check if `{gd}/devflow/reviews/{branch-slug}/.last-review-head` exists, `{gd}` being what `git -C "{worktree}" rev-parse --absolute-git-dir` prints:
    - **If yes AND `--full` NOT set:**
      - The stored review head is checked as a commit ID: use it only when it is exactly 40 or 64 lowercase hex, else take the full-range path
      - Verify reachable: `git -C "{worktree}" cat-file -t {sha}` must print `commit` (else take the full-range path)
-     - Check if SHA == current HEAD → if so, skip review: "No new commits since last review. Use --full for a full re-review."
-     - Set `DIFF_RANGE` to `{last-review-sha}...HEAD`
+     - Check if SHA == `{head_sha}` → if so, skip review: "No new commits since last review. Use --full for a full re-review."
+     - Set `DIFF_RANGE` to `{last-review-sha}...{head_sha}`
    - **Full-range path (no marker, or `--full`):**
      - Stop as for a (rejected) Base line unless `base_ref` is 40 or 64 hex.
-     - Set `DIFF_RANGE` to `{base_ref}...HEAD`
-   - With `--full`, also read the marker. Only if it equals HEAD, remove it: require absolute `{gd}` without `'` or controls before `rm '{marker}'; echo "exit=$?"`, where `{marker}` is the exact path above. On an unsafe path or no `exit=0`, stop this worktree with the reason; do not retry.
+     - Set `DIFF_RANGE` to `{base_ref}...{head_sha}`
+   - With `--full`, also read the marker. Only if it equals `{head_sha}`, remove it: require absolute `{gd}` without `'` or controls before `rm '{marker}'; echo "exit=$?"`, where `{marker}` is the exact path above. On an unsafe path or no `exit=0`, stop this worktree with the reason; do not retry.
 3. Claim the review directory: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim reviews '{branch-slug}'); echo "exit=$?"`. Only a `RUN_DIR=<path>` line with `exit=0` sets `REVIEW_DIR` to that path and `TIMESTAMP` to its last part; else stop with the script's reason. Then, only when `pr_number` is digits only, fetch the PR body:
 
 ```bash
@@ -233,7 +233,7 @@ If `COMPLIANCE_ACTIVE` AND the diff touches regulated surface (data models, auth
 
 Installed language focuses: (none)
 
-A language focus is spawned only when its file-type condition above fires AND its name appears in that stamped line. A focus missing from the line is never spawned, even when its trigger fires. On a `code` diff, REVIEW_FOCUS_LIST starts with the eight core focuses. Step 1.2b may narrow them; they are never stamp-gated.
+A language focus is spawned only when its file-type condition above fires AND its name appears in that stamped line. A focus missing from the line is never spawned, even when its trigger fires. On a `code` diff, REVIEW_FOCUS_LIST starts with the eight `core` rows in the Phase 2 table. Step 1.2b may narrow them; they are never stamp-gated.
 
 #### Step 1.2b: Narrow by gate level
 
@@ -307,16 +307,16 @@ Pass `DECISIONS_CONTEXT` to all Review agents as one shared slice for the diff.
 
 Spawn Review agents **in a single message**, one per focus in REVIEW_FOCUS_LIST (max 20 per worktree):
 
-| Focus | Runs | DIFF_FILE |
+| Focus | Kind | DIFF_FILE |
 |-------|------|-----------|
-| security | ✓ | diff.patch |
-| architecture | ✓ | diff.patch |
-| performance | ✓ | diff.patch |
-| complexity | ✓ | diff.patch |
-| consistency | ✓ | diff.patch |
-| regression | ✓ | diff.patch |
-| testing | ✓ | diff.patch |
-| reliability | ✓ | diff.patch |
+| security | core | diff.patch |
+| architecture | core | diff.patch |
+| performance | core | diff.patch |
+| complexity | core | diff.patch |
+| consistency | core | diff.patch |
+| regression | core | diff.patch |
+| testing | core | diff.patch |
+| reliability | core | diff.patch |
 | typescript | stamp-gated | diff-typescript.patch |
 | react | stamp-gated | diff-react.patch |
 | accessibility | stamp-gated | diff-accessibility.patch |
@@ -352,18 +352,23 @@ Return the whole report as your final message."
 
 #### Save focus reports
 
-Run Phases 1–4 for each worktree in sequence. Keep the name list, save status list and `--first` state separate for each worktree.
-Set `RUN_DIR` to the claimed `REVIEW_DIR`. Use the distinct names in `REVIEW_FOCUS_LIST` plus `review-summary` as the run names. Start with no passed `--first` check.
-Apply these report save steps to the Review spawns:
+Run Phases 1–4 for each worktree in sequence.
+Use these steps for the Review spawns:
 
-{{save.report_save("code-review", "{worktree}")}}
+{{save.report_wait()}}
 
-| Report name | First line | Last line |
-|-------------|------------|-----------|
+Set `{names}` to the distinct names in `REVIEW_FOCUS_LIST` plus `review-summary`, comma-separated with no spaces.
+Check the run folder once: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" check '{REVIEW_DIR}/review-summary.md.part' --run {names} --first); echo "exit=$?"`.
+Without `OK={REVIEW_DIR}/review-summary.md.part` and `exit=0`, record `check failed` and `{name}: not saved` for every run name. Save nothing. Prepare the Save step 13 lines. Go to Phase 4.
+
+{{save.report_save("code-review", "{REVIEW_DIR}")}}
+
+| Report name | Start line | End line |
+|-------------|------------|----------|
 | {focus} | `# {Focus} Review Report` (any letter case; {Focus}: 1–80 characters) | `<!-- end of review report -->` |
 | review-summary | `# Code Review Summary` | `<!-- end of review summary -->` |
 
-Set `REPORTS` to one `saved` or `not saved` line per focus, including its name. Do not include the summary.
+Set `REPORTS` to the Save step 12 line of each focus.
 
 <!-- compliance:on -->
 ### Phase 3: Synthesis → Review Comment (Sequential)
@@ -376,7 +381,7 @@ Set `REPORTS` to one `saved` or `not saved` line per focus, including its name. 
 <!-- compliance:end -->
 **Requires:** REPORTS, REVIEW_DIR, PR_INFO, GATE_LEVEL
 
-**Step 3a — Synthesize agent** per worktree. Wait for the focus saves to finish. Spawn Synthesize also when a focus report is not saved.
+**Step 3a — Synthesize agent** per worktree. Spawn Synthesize also when a focus report is not saved.
 
 ```
 Agent(subagent_type="Synthesize", run_in_background=false):
@@ -391,7 +396,7 @@ REPORTS:
 {REPORTS}"
 ```
 
-**Save the summary.** Apply the report save steps to the Synthesize spawn only. Use `review-summary`. Keep the same run names and `--first` state.
+**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Use `review-summary` and the same run names.
 
 **Passed** means every focus report and the summary have a `saved` line.
 
@@ -408,13 +413,14 @@ REVIEW_PUBLICATION: {REVIEW_PUBLICATION}
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
 Posts the consolidated review-summary comment (marker-deduped on the cycle+timestamp pair)."
 ```
+Wait for the Git reply as in **Wait**.
 
 <!-- compliance:end -->
 ### Phase 4: Write Review Head Marker & Report
 
 **Requires:** BRANCH_INFO, REVIEW_DIR
 
-1. Only if Passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
+1. Only if Passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && printf '%s\n' '{head_sha}' > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
 2. Report per worktree:
    - List the saved focus paths. Include each `Report not saved:` line.
    - If not Passed, say `Not posted. Head marker not updated.`
@@ -424,11 +430,8 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 <!-- compliance:off -->
      - Review summary: `.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md` (local; not posted)
 <!-- compliance:end -->
-   - Without `review-summary: saved`, give no recommendation or counts.
 <!-- compliance:on -->
-   - Only if Passed:
-     - Review comment status.
-     - Publication status: FULL (private repo) | FULL (config override) | STUB (public repository) | OFF (publication disabled by config) | STUB (visibility undeterminable) | STUB (evidence policy) (from Git agent)
+   - Only if Passed and Git replied, report its Review comment status and Publication status. A launch receipt sets neither.
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned
 <!-- compliance:off -->
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned, and the compliance-off line of Step 0b-ii
@@ -450,7 +453,7 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 ## Principles
 
 1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews resolved`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
-2. **Parallel spawns** - Use one message for each spawn group. Set `run_in_background=false`. Wait for replies at each save point.
-3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1; its writes print nothing
+2. **Parallel spawns** - Use one message for each spawn group. Set `run_in_background=false`.
+3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1
 4. **Honest reporting** - Follow Phase 4. Never show the raw Synthesize reply.
 5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.

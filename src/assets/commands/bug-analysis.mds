@@ -69,15 +69,17 @@ If `pr_number` is absent or not digits only, set `PR_DESCRIPTION` to `(none)`.
 **Produces:** DIFF_RANGE, ANALYSIS_DIR
 **Requires:** BRANCH_INFO
 
+Set `{head_sha}` from `git -C "{worktree}" rev-parse HEAD`. Stop unless it is 40 or 64 lowercase hex.
+
 1. Check `{gd}/devflow/bug-analysis/{branch-slug}/.last-analysis-head`, `{gd}` being what `git -C "{worktree}" rev-parse --absolute-git-dir` prints:
    - **If exists AND `--full` NOT set:**
      - The stored analysis head is checked as a commit ID: use it only when it is exactly 40 or 64 lowercase hex, else take the full-range path
      - Verify reachable: `git -C "{worktree}" cat-file -t {sha}` must print `commit`; if not (rebase invalidated SHA), take the full-range path
-     - If SHA == current HEAD → "No new commits since last analysis. Use --full for a full re-analysis." Stop.
-     - Set `DIFF_RANGE` to `{sha}...HEAD`
+     - If SHA == `{head_sha}` → "No new commits since last analysis. Use --full for a full re-analysis." Stop.
+     - Set `DIFF_RANGE` to `{sha}...{head_sha}`
    - **Full-range path (no marker, or `--full`):**
      - Stop as for a (rejected) Base line unless `base_ref` is 40 or 64 hex.
-     - Set `DIFF_RANGE` to `{base_ref}...HEAD`
+     - Set `DIFF_RANGE` to `{base_ref}...{head_sha}`
 2. Stop on `'` or a control character in `{worktree}`. Claim the analysis directory: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim bug-analysis '{branch-slug}'); echo "exit=$?"`.
 3. Only a `RUN_DIR=<path>` line with `exit=0` sets `ANALYSIS_DIR` to that path and `{timestamp}` to its last part; else stop with the script's reason.
 
@@ -245,24 +247,29 @@ Return the whole report as your final message."
 
 #### Save focus reports
 
-Set `RUN_DIR` to the claimed `ANALYSIS_DIR`. Use the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary` as the run names. Start with no passed `--first` check.
-Apply these report save steps to the Debug spawns:
+Use these steps for the Debug spawns:
 
-{{save.report_save("bug-analysis", "{worktree}")}}
+{{save.report_wait()}}
 
-| Report name | First line | Last line |
-|-------------|------------|-----------|
+Set `{names}` to the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary`, comma-separated with no spaces.
+Check the run folder once: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" check '{ANALYSIS_DIR}/bug-analysis-summary.md.part' --run {names} --first); echo "exit=$?"`.
+Without `OK={ANALYSIS_DIR}/bug-analysis-summary.md.part` and `exit=0`, record `check failed` and `{name}: not saved` for every run name. Save nothing. Prepare the Save step 13 lines. Go to Phase 7.
+
+{{save.report_save("bug-analysis", "{ANALYSIS_DIR}")}}
+
+| Report name | Start line | End line |
+|-------------|------------|----------|
 | {focus} | `# {Focus} Bug Analysis` (any letter case; {Focus}: 1–80 characters) | `<!-- end of bug analysis report -->` |
 | bug-analysis-summary | `# Bug Analysis Summary` | `<!-- end of bug analysis summary -->` |
 
-Set `REPORTS` to one `saved` or `not saved` line per focus, including its name. Do not include the summary.
+Set `REPORTS` to the Save step 12 line of each focus.
 
 ### Phase 6: Synthesis
 
 **Produces:** BUG_ANALYSIS_SUMMARY
 **Requires:** REPORTS, ANALYSIS_DIR, BRANCH_INFO, STATIC_STATUS
 
-Wait for the focus saves to finish. Spawn Synthesize also when a focus report is not saved.
+Spawn Synthesize also when a focus report is not saved.
 
 ```
 Agent(subagent_type="Synthesize", run_in_background=false):
@@ -275,7 +282,7 @@ REPORTS:
 {REPORTS}"
 ```
 
-**Save the summary.** Apply the report save steps to the Synthesize spawn only. Use `bug-analysis-summary`. Keep the same run names and `--first` state.
+**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Use `bug-analysis-summary` and the same run names.
 
 **Passed** means every focus report and the summary have a `saved` line.
 
@@ -283,7 +290,7 @@ REPORTS:
 
 **Requires:** BRANCH_INFO, ANALYSIS_DIR, STATIC_STATUS
 
-1. Only if Passed: Run the write below only when every tool that was to run completed, or `--no-static` is set, also with `--full`. Else keep the marker; the report names the way out (fix the tool, or run with `--no-static`). In one Bash call run `M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && git -C "{worktree}" rev-parse HEAD > "$M/.last-analysis-head"`. A failed or refused write never stops the run and is not retried another way.
+1. Only if Passed and every tool that was to run completed (or `--no-static` is set), also with `--full`, write the marker. In one Bash call run `M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && printf '%s\n' '{head_sha}' > "$M/.last-analysis-head"`. A failed or refused write never stops the run and is not retried another way.
 2. Report to user:
    - Only if Passed, show `## Bug Analysis Complete`.
    - List the saved focus paths. Include each `Report not saved:` line.
@@ -298,7 +305,7 @@ REPORTS:
 {any base `TRACEABILITY: DEGRADED` line from Phase 1, as returned, and the compliance-off line of Phase 1}
 <!-- compliance:end -->
 **Analysis**: {ANALYSIS_DIR}
-**Static analysis**: {STATIC_STATUS per tool; if a tool did not complete: "marker kept" and the way out; any Snyk filter note}
+**Static analysis**: {STATIC_STATUS per tool; if a tool did not complete: "marker kept" and the way out (fix the tool or run with `--no-static`); any Snyk filter note}
 ```
 
    - List `{ANALYSIS_DIR}/static-findings.md` only if its Write passed.
@@ -331,4 +338,4 @@ Seven phases: Phase 1 to Phase 7.
 
 ## Phase Completion Checklist
 
-Before the final report, verify the phase outputs, with STATIC_FINDINGS (`(none)` only if every tool that was to run completed clean) and `.last-analysis-head` written only if Phase 7's gate allows. Name each report not saved with its rerun line. Run no phase again.
+Before the final report, verify the phase outputs, with STATIC_FINDINGS (`(none)` only if every tool that was to run completed clean) and `.last-analysis-head` written only if Phase 7's gate allows. Run no phase again.

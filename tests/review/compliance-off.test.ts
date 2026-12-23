@@ -83,7 +83,7 @@ const REVIEW_PHASE3 = '### Phase 3: Synthesis → Review Summary (Sequential)'
 const REVIEW_PHASE4 = '### Phase 4: Write Review Head Marker & Report'
 const REVIEW_STEP0C = '#### Step 0c: Per-Worktree Pre-Flight (Git Agent)'
 const REVIEW_STEP0B2 = '#### Step 0b-ii: Resolve the evidence policy'
-const HEAD_WRITE = '`M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`'
+const HEAD_WRITE = '`M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && printf \'%s\\n\' \'{head_sha}\' > "$M/.last-review-head"`'
 
 /** The order the off build keeps: the policy, its line, the PR-opening spawn, the synthesis, the report. */
 const REVIEW_ORDER: readonly OrderRule[] = [
@@ -200,7 +200,7 @@ const BUG_ORDER: readonly OrderRule[] = [
   { label: 'synthesis precedes the summary save', before: 'Agent(subagent_type="Synthesize",', after: '**Save the summary.**' },
   { label: 'the summary save precedes the report', before: '**Save the summary.**', after: BUG_PHASE7 },
 ]
-const BUG_HEAD_WRITE = '`M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && git -C "{worktree}" rev-parse HEAD > "$M/.last-analysis-head"`'
+const BUG_HEAD_WRITE = '`M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && printf \'%s\\n\' \'{head_sha}\' > "$M/.last-analysis-head"`'
 
 /**
  * Named collector: how an off /bug-analysis keeps its flow local — the one Phase 1 spawn is the plain
@@ -229,7 +229,7 @@ function collectBugLocalDefects(md: string, onMd: string): string[] {
   if (!phase7.includes('Only when `bug-analysis-summary: saved`, Read `{ANALYSIS_DIR}/bug-analysis-summary.md`') ||
       !phase7.includes('- Bug report: `{ANALYSIS_DIR}/bug-analysis-summary.md`')) out.push('the report does not name the saved local bug report')
   const write = phase7.split('\n').find(line => line.includes(BUG_HEAD_WRITE))
-  if (countOf(md, BUG_HEAD_WRITE) !== 1 || !write?.startsWith('1. Only if Passed: Run the write below only when')) out.push('the analysis-head write is not gated in Phase 7 once')
+  if (countOf(md, BUG_HEAD_WRITE) !== 1 || !write?.startsWith('1. Only if Passed and every tool')) out.push('the analysis-head write is not gated in Phase 7 once')
   out.push(...collectOrderViolations('bug-analysis.md', md, BUG_ORDER))
   if (countOf(onMd, BUG_HEAD_WRITE) !== 1) out.push('the on build does not hold the analysis-head write the off build is compared with')
   return out
@@ -277,7 +277,7 @@ describe('#648 AC-13, AC-24: the compliance-off builds of /bug-analysis post not
     const md = offBuild('compliance-off', 'bug-analysis')
     expect(collectBugLocalDefects(seedOnce(md, 'REPORTS:\n{REPORTS}', 'Output: elsewhere.md'), on)).toContain('Synthesize must get STATIC_STATUS and REPORTS and no output path')
     expect(collectBugLocalDefects(seedOnce(md, '**Save the summary.**', '**Save later.**'), on).join('\n')).toContain('the summary save precedes the report')
-    expect(collectBugLocalDefects(seedOnce(md, 'Only if Passed: ', ''), on)).toContain('the analysis-head write is not gated in Phase 7 once')
+    expect(collectBugLocalDefects(seedOnce(md, '1. Only if Passed and ', '1. Only if '), on)).toContain('the analysis-head write is not gated in Phase 7 once')
   })
 })
 

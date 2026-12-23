@@ -30,13 +30,10 @@ function collectSpawnDefects({ mode, field }: ModeRow, text: string): string[] {
   const spawn = synthesizeSpawn(text, mode)
   if (spawn === undefined) return [`no Synthesize spawn in ${mode} mode`]
   const defects: string[] = []
-  const base = new RegExp(`^${field}: (\\S+)$`, 'm').exec(spawn)?.[1]
-  if (!base) defects.push(`pass ${field}`)
+  const base = `{${field.replace('_BASE', '')}}`
+  if (!spawn.split('\n').includes(`${field}: ${base}`)) defects.push(`pass ${field}`)
   if (!spawn.includes(REPORTS_INPUT)) defects.push('pass the saved-report list')
   if (/^\s*(?:RESEARCH_OUTPUTS|OUTPUT(?:_PATH)?|REPORT_PATH):/im.test(spawn)) defects.push('pass no report or save path')
-  if (mode === 'research' && !text.includes(`- \`OUTPUT_PATH\`: \`${base}/{type}.md\``)) {
-    defects.push('use the claimed report directory as RESEARCH_BASE_DIR')
-  }
   return defects
 }
 
@@ -52,7 +49,7 @@ for (const row of MODES) {
     })
 
     it('rejects a missing base directory, a missing list and an output path', () => {
-      expect(collectSpawnDefects(row, seedOnce(on, `${row.field}:`, 'OTHER_DIR:'))).toContain(`pass ${row.field}`)
+      expect(collectSpawnDefects(row, seedOnce(on, `${row.field}: {${row.field.replace('_BASE', '')}}`, `${row.field}: {other}`))).toContain(`pass ${row.field}`)
       expect(collectSpawnDefects(row, seedOnce(on, REPORTS_INPUT, 'NO_REPORTS:'))).toContain('pass the saved-report list')
       expect(collectSpawnDefects(row, seedOnce(on, REPORTS_INPUT, `Output: report.md\n${REPORTS_INPUT}`)))
         .toContain('pass no report or save path')

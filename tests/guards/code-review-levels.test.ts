@@ -473,7 +473,7 @@ export function collectGateLevelBlockDefects(body: string): string[] {
     if (!dataFlowNames(phase3(body), 'Requires').includes(name)) out.push(`Phase 3 Requires does not list ${name}`)
   }
   if (/Resolve the compliance lens$/m.test(body)) out.push('a Step 0b title names the compliance lens alone, but the step also yields GATE_LEVEL')
-  if (!(own ?? '').includes('REVIEW_FOCUS_LIST starts with the eight core focuses')) out.push('Step 1.2 does not say the code list starts with the eight core focuses')
+  if (!/REVIEW_FOCUS_LIST starts with .*`core` rows.*Phase 2/.test(own ?? '')) out.push('Step 1.2 does not say the code list starts with the eight core focuses')
   if (/core focuses are unconditional/.test(own ?? '')) out.push('Step 1.2 calls the core focuses unconditional, but Step 1.2b narrows them')
   if (!body.includes('sets the diff range, never the gate level')) out.push('Edge Cases does not say --full sets the diff range, never the gate level')
   if (!body.includes('one per focus in REVIEW_FOCUS_LIST')) out.push('Phase 2 does not spawn one Review agent per REVIEW_FOCUS_LIST focus')
@@ -923,7 +923,7 @@ describe('the command carries the gate-level block, outside the curation arms (A
     }
     expect(defects(seed(ON, '#### Step 0b: Resolve the compliance lens and gate level', '#### Step 0b: Resolve the compliance lens')))
       .toContain('a Step 0b title names the compliance lens alone, but the step also yields GATE_LEVEL')
-    const unconditional = seed(ON, 'REVIEW_FOCUS_LIST starts with the eight core focuses', 'the eight core focuses are unconditional; REVIEW_FOCUS_LIST holds the language focuses')
+    const unconditional = seed(ON, 'REVIEW_FOCUS_LIST starts with the eight `core` rows in the Phase 2 table', 'the eight core focuses are unconditional; REVIEW_FOCUS_LIST holds the language focuses')
     expect(defects(unconditional)).toContain('Step 1.2 calls the core focuses unconditional, but Step 1.2b narrows them')
     expect(defects(unconditional)).toContain('Step 1.2 does not say the code list starts with the eight core focuses')
     expect(defects(seed(ON, 'one per focus in REVIEW_FOCUS_LIST', 'for the focus set `DIFF_CLASS` selects')))

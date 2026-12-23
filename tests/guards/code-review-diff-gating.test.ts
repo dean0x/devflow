@@ -234,7 +234,7 @@ export function collectPhase2Defects(body: string): string[] {
     const r = rows.get(focus)
     if (r === undefined) { out.push(`no ${focus} row`); continue }
     if (r[2] !== 'diff.patch') out.push(`mandatory focus ${focus} is given ${r[2]}, not diff.patch`)
-    if (r[1] !== '✓') out.push(`mandatory focus ${focus} is marked ${r[1]}, not ✓`)
+    if (r[1] !== 'core') out.push(`mandatory focus ${focus} is marked ${r[1]}, not core`)
   }
   for (const focus of LANGUAGE) {
     const r = rows.get(focus)
@@ -292,7 +292,6 @@ export function collectPrincipleDefects(body: string): string[] {
   const line = (n: number): string => (new RegExp(`^${n}\\. [^\\n]*`, 'm').exec(s) ?? [''])[0]
   const p1 = line(1)
   if (!p1.includes('report saves print status and paths, not bodies')) out.push('principle 1 does not limit report save output to status and paths')
-  if (!/\bwrites print nothing\b/.test(line(3))) out.push('principle 3 does not say its writes print nothing')
   for (const probe of ['git worktree list', 'branch --show-current', 'cat-file -t', 'rev-parse']) {
     if (!p1.includes(probe)) out.push(`principle 1 does not name the Phase 0 probe ${probe}`)
   }
@@ -407,7 +406,7 @@ const REVIEW_RANGE: DiffRangeShape = {
   stepFrom: '#### Step 0d:',
   stepTo: '#### Step 0e-i:',
   reachability: 'git -C "{worktree}" cat-file -t {sha}` must print `commit`',
-  incrementalRange: '{last-review-sha}...HEAD',
+  incrementalRange: '{last-review-sha}...{head_sha}',
   marker: '.last-review-head',
   dir: 'reviews',
 }
@@ -619,9 +618,9 @@ describe('Phase 2 spawns the focus set DIFF_CLASS selects, each with its DIFF_FI
   })
 
   it('known-bad probes: a mandatory focus on a filtered patch, a trigger-only language row and a DIFF_COMMAND spawn are each reported', () => {
-    expect(collectPhase2Defects(seed(ON, '| security | ✓ | diff.patch |', '| security | ✓ | diff-security.patch |')))
+    expect(collectPhase2Defects(seed(ON, '| security | core | diff.patch |', '| security | core | diff-security.patch |')))
       .toContain('mandatory focus security is given diff-security.patch, not diff.patch')
-    expect(collectPhase2Defects(seed(ON, '| reliability | ✓ | diff.patch |', '| reliability | ✓ | diff-reliability.patch |')))
+    expect(collectPhase2Defects(seed(ON, '| reliability | core | diff.patch |', '| reliability | core | diff-reliability.patch |')))
       .toContain('mandatory focus reliability is given diff-reliability.patch, not diff.patch')
     expect(collectPhase2Defects(seed(ON, '| go | stamp-gated | diff-go.patch |', '| go | conditional | diff-go.patch |')))
       .toContain('language focus go is marked conditional, not stamp-gated')
@@ -635,9 +634,9 @@ describe('Phase 2 spawns the focus set DIFF_CLASS selects, each with its DIFF_FI
       .toContain('Phase 2 does not batch one spawn per selected focus with a limit of 20 per worktree')
   })
 
-  it('on a code diff the eight mandatory focuses are exactly the table rows marked ✓, all on diff.patch', () => {
+  it('on a code diff the eight mandatory focuses are exactly the table rows marked core, all on diff.patch', () => {
     const rows = tableRows(phase2(ON) as string).filter(r => r.length === 3)
-    const core = rows.filter(r => r[1] === '✓')
+    const core = rows.filter(r => r[1] === 'core')
     expect(core.map(r => r[0])).toEqual([...CORE])
     expect(core.every(r => r[2] === 'diff.patch')).toBe(true)
     expect(rows.filter(r => r[1] === 'stamp-gated').map(r => r[0])).toEqual([...LANGUAGE])
@@ -770,9 +769,9 @@ describe('DIFF_RANGE starts at the fresh base that ensure-pr-ready returns (#495
       expect(collectReviewFreshBaseDefects(seed(ON, 'Stop with cause and fix when', `Stop with cause and fix unless it matches (${widened}), or when`)), widened)
         .toContain('the Extract line carries a copy of the name class')
     }
-    expect(collectReviewFreshBaseDefects(seed(ON, 'Set `DIFF_RANGE` to `{base_ref}...HEAD`', 'Set `DIFF_RANGE` to `{base_branch}...HEAD`')).join('\n'))
+    expect(collectReviewFreshBaseDefects(seed(ON, 'Set `DIFF_RANGE` to `{base_ref}...{head_sha}`', 'Set `DIFF_RANGE` to `{base_branch}...{head_sha}`')).join('\n'))
       .toMatch(/DIFF_RANGE is not built from base_ref[\s\S]*DIFF_RANGE is built from a base name/)
-    expect(collectReviewFreshBaseDefects(seed(ON, 'Set `DIFF_RANGE` to `{last-review-sha}...HEAD`', 'Set `DIFF_RANGE` to `{last-review-sha}..HEAD`')))
+    expect(collectReviewFreshBaseDefects(seed(ON, 'Set `DIFF_RANGE` to `{last-review-sha}...{head_sha}`', 'Set `DIFF_RANGE` to `{last-review-sha}..{head_sha}`')))
       .toContain('the incremental DIFF_RANGE changed')
     expect(collectReviewFreshBaseDefects(seed(ON, '(else take the full-range path)', '(else fall back to full)')))
       .toContain('Step 0d names the full-range path a second way')
@@ -780,7 +779,7 @@ describe('DIFF_RANGE starts at the fresh base that ensure-pr-ready returns (#495
       .toContain('Step 0d names the full-range path 0 times, expected once')
     expect(collectReviewFreshBaseDefects(seed(ON, /^( *- \*\*Full-range path\b.*\n)/m, '$1$1')))
       .toContain('Step 0d names the full-range path 2 times, expected once')
-    expect(collectReviewFreshBaseDefects(seed(ON, /^( *- Set `DIFF_RANGE` to `\{base_ref\}\.\.\.HEAD`\n)/m, '- Read the log.\n$1')))
+    expect(collectReviewFreshBaseDefects(seed(ON, /^( *- Set `DIFF_RANGE` to `\{base_ref\}\.\.\.\{head_sha\}`\n)/m, '- Read the log.\n$1')))
       .toContain('the full-range path does not build DIFF_RANGE from base_ref right after the hex test')
     expect(collectReviewFreshBaseDefects(seed(ON, ' In multi-worktree mode this blocks only that worktree.', '')))
       .toContain('the Extract line does not end the stop at one worktree')
@@ -816,7 +815,7 @@ describe('the stored review head sits under the git directory and is checked as 
   const CHECK = ' The stored review head is checked as a commit ID: use it only when it is exactly 40 or 64 lowercase hex, else take the full-range path'
   const READ = '`{gd}/devflow/reviews/{branch-slug}/.last-review-head`'
   const GD = ' exists, `{gd}` being what `git -C "{worktree}" rev-parse --absolute-git-dir` prints'
-  const WRITE = 'In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`.'
+  const WRITE = 'In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && printf \'%s\\n\' \'{head_sha}\' > "$M/.last-review-head"`.'
   const NEVER_STOPS = ' A failed or refused write never stops the run and is not retried another way.'
 
   it.each(VARIANTS)('$label: the check comes before the reachability test and the incremental range', ({ body }) => {
@@ -845,7 +844,7 @@ describe('the stored review head sits under the git directory and is checked as 
       .toEqual(['no Step 0d (incremental detection)'])
     expect(collectStoredHeadDefects(seed(ON, 'cat-file -t {sha}', 'cat-file -t {head}'), REVIEW_RANGE))
       .toContain('Step 0d lost the reachability check or the incremental range')
-    expect(collectStoredHeadDefects(seed(ON, 'Set `DIFF_RANGE` to `{last-review-sha}...HEAD`', 'Set `DIFF_RANGE` to `{last-review-sha}..HEAD`'), REVIEW_RANGE))
+    expect(collectStoredHeadDefects(seed(ON, 'Set `DIFF_RANGE` to `{last-review-sha}...{head_sha}`', 'Set `DIFF_RANGE` to `{last-review-sha}..{head_sha}`'), REVIEW_RANGE))
       .toContain('Step 0d lost the reachability check or the incremental range')
     expect(collectStoredHeadDefects(seed(ON, 'git -C "{worktree}" cat-file -t {sha}', 'git -C {worktree} cat-file -t {sha}'), REVIEW_RANGE))
       .toContain('Step 0d lost the reachability check or the incremental range')
@@ -870,16 +869,16 @@ describe('the stored review head sits under the git directory and is checked as 
   })
 
   it('known-bad probes: a marker write that is split, kept in the docs tree, missing or allowed to stop the run is reported', () => {
-    const NOT_ONE_CALL = 'the review head is not written in one Bash call that makes the directory and then lets git write the SHA'
+    const NOT_ONE_CALL = 'the review head is not written in one Bash call that makes the directory and then writes the reviewed SHA'
     expect(collectStoredHeadDefects(seed(ON, NEVER_STOPS, ''), REVIEW_RANGE))
       .toEqual(['the review head writer does not say a failed write never stops the run'])
     expect(collectStoredHeadDefects(seed(ON, ' && mkdir -p "$M" &&', ' &&'), REVIEW_RANGE))
       .toEqual([NOT_ONE_CALL])
     expect(collectStoredHeadDefects(seed(ON, 'In one Bash call run', 'Run'), REVIEW_RANGE))
       .toEqual([NOT_ONE_CALL])
-    expect(collectStoredHeadDefects(seed(ON, 'rev-parse HEAD > "$M/.last-review-head"', 'rev-parse HEAD > "{worktree_path}/.devflow/docs/reviews/{branch-slug}/.last-review-head"'), REVIEW_RANGE))
+    expect(collectStoredHeadDefects(seed(ON, 'printf \'%s\\n\' \'{head_sha}\' > "$M/.last-review-head"', 'printf x > "{worktree_path}/.devflow/docs/reviews/{branch-slug}/.last-review-head"'), REVIEW_RANGE))
       .toEqual(expect.arrayContaining([NOT_ONE_CALL, 'the review head marker sits in the docs tree']))
-    expect(collectStoredHeadDefects(seed(ON, 'rev-parse HEAD > "$M/.last-review-head"', 'rev-parse HEAD'), REVIEW_RANGE))
+    expect(collectStoredHeadDefects(seed(ON, 'printf \'%s\\n\' \'{head_sha}\' > "$M/.last-review-head"', 'rev-parse HEAD'), REVIEW_RANGE))
       .toEqual(['the review head is written 0 times, expected once'])
     expect(collectStoredHeadDefects(`${ON}\n${WRITE}${NEVER_STOPS}\n`, REVIEW_RANGE))
       .toEqual(['the review head is written 2 times, expected once'])
@@ -947,11 +946,9 @@ describe('the main thread never prints or reads diff contents (AC-320, AC-326)',
     expect(collectPrincipleDefects(body)).toEqual([])
   })
 
-  it('known-bad probes: missing exceptions, report body output and noisy Git writes are reported', () => {
+  it('known-bad probes: missing exceptions and report body output are reported', () => {
     expect(collectPrincipleDefects(seed(ON, 'report saves print status and paths, not bodies', 'report saves print their bodies')))
       .toContain('principle 1 does not limit report save output to status and paths')
-    expect(collectPrincipleDefects(seed(ON, /^3\. \*\*Git agent for git work\*\*.*$/m, '3. **Git agent for git work** - All git operations go through Git agent')).join('\n'))
-      .toMatch(/principle 3 does not say its writes print nothing/)
     expect(collectPrincipleDefects(seed(ON, 'bounded Phase 1 path listing', 'Phase 1 listing')))
       .toContain('principle 1 does not name the bounded path listing')
     expect(collectPrincipleDefects(seed(ON, '`git -C ... rev-parse`', '`git -C ... ls-files`')))

@@ -152,7 +152,7 @@ const ANALYSIS_RANGE: DiffRangeShape = {
   stepFrom: 'Step 2a:',
   stepTo: 'Step 2b:',
   reachability: 'git -C "{worktree}" cat-file -t {sha}` must print `commit`',
-  incrementalRange: '{sha}...HEAD',
+  incrementalRange: '{sha}...{head_sha}',
   marker: '.last-analysis-head',
   dir: 'bug-analysis',
 };
@@ -215,9 +215,9 @@ describe('bug-analysis.md — DIFF_RANGE starts at the fresh base that ensure-pr
       expect(collectAnalysisFreshBaseDefects(seed('Stop with cause and fix when', `Stop with cause and fix unless it matches (${widened}), or when`)), widened)
         .toContain('the Extract line carries a copy of the name class');
     }
-    expect(collectAnalysisFreshBaseDefects(seed('Set `DIFF_RANGE` to `{base_ref}...HEAD`', 'Set `DIFF_RANGE` to `{base_branch}...HEAD`')).join('\n'))
+    expect(collectAnalysisFreshBaseDefects(seed('Set `DIFF_RANGE` to `{base_ref}...{head_sha}`', 'Set `DIFF_RANGE` to `{base_branch}...{head_sha}`')).join('\n'))
       .toMatch(/DIFF_RANGE is not built from base_ref[\s\S]*DIFF_RANGE is built from a base name/);
-    expect(collectAnalysisFreshBaseDefects(seed('Set `DIFF_RANGE` to `{sha}...HEAD`', 'Set `DIFF_RANGE` to `{sha}..HEAD`')))
+    expect(collectAnalysisFreshBaseDefects(seed('Set `DIFF_RANGE` to `{sha}...{head_sha}`', 'Set `DIFF_RANGE` to `{sha}..{head_sha}`')))
       .toContain('the incremental DIFF_RANGE changed');
     expect(collectAnalysisFreshBaseDefects(seed(' A non-zero diff exit stops.', '')))
       .toContain('Step 2b does not say a non-zero diff exit stops');
@@ -229,7 +229,7 @@ describe('bug-analysis.md — DIFF_RANGE starts at the fresh base that ensure-pr
       .toContain('Step 2a names the full-range path 0 times, expected once');
     expect(collectAnalysisFreshBaseDefects(seed(/^( *- \*\*Full-range path\b.*\n)/m, '$1$1')))
       .toContain('Step 2a names the full-range path 2 times, expected once');
-    expect(collectAnalysisFreshBaseDefects(seed(/^( *- Set `DIFF_RANGE` to `\{base_ref\}\.\.\.HEAD`\n)/m, '- Read the log.\n$1')))
+    expect(collectAnalysisFreshBaseDefects(seed(/^( *- Set `DIFF_RANGE` to `\{base_ref\}\.\.\.\{head_sha\}`\n)/m, '- Read the log.\n$1')))
       .toContain('the full-range path does not build DIFF_RANGE from base_ref right after the hex test');
     expect(collectAnalysisFreshBaseDefects(seed("name the Git agent's fix, never your own", 'name a fix')))
       .toContain('the Extract line does not name the fix the Git agent returned');
@@ -258,9 +258,9 @@ describe('bug-analysis.md — the stored analysis head sits under the git direct
   const CHECK = ' The stored analysis head is checked as a commit ID: use it only when it is exactly 40 or 64 lowercase hex, else take the full-range path';
   const READ = '`{gd}/devflow/bug-analysis/{branch-slug}/.last-analysis-head`';
   const GD = ', `{gd}` being what `git -C "{worktree}" rev-parse --absolute-git-dir` prints';
-  const WRITE = 'In one Bash call run `M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && git -C "{worktree}" rev-parse HEAD > "$M/.last-analysis-head"`.';
+  const WRITE = 'In one Bash call run `M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && printf \'%s\\n\' \'{head_sha}\' > "$M/.last-analysis-head"`.';
   const NEVER_STOPS = ' A failed or refused write never stops the run and is not retried another way.';
-  const NOT_ONE_CALL = 'the analysis head is not written in one Bash call that makes the directory and then lets git write the SHA';
+  const NOT_ONE_CALL = 'the analysis head is not written in one Bash call that makes the directory and then writes the reviewed SHA';
   const seed = (from: string, to: string): string => {
     const next = content.replace(from, to);
     expect(next, `the seed ${from} must change the text`).not.toBe(content);
@@ -293,7 +293,7 @@ describe('bug-analysis.md — the stored analysis head sits under the git direct
       .toEqual(['no Step 2a (incremental detection)']);
     expect(collectStoredHeadDefects(seed('cat-file -t {sha}', 'cat-file -t {head}'), ANALYSIS_RANGE))
       .toContain('Step 2a lost the reachability check or the incremental range');
-    expect(collectStoredHeadDefects(seed('Set `DIFF_RANGE` to `{sha}...HEAD`', 'Set `DIFF_RANGE` to `{sha}..HEAD`'), ANALYSIS_RANGE))
+    expect(collectStoredHeadDefects(seed('Set `DIFF_RANGE` to `{sha}...{head_sha}`', 'Set `DIFF_RANGE` to `{sha}..{head_sha}`'), ANALYSIS_RANGE))
       .toContain('Step 2a lost the reachability check or the incremental range');
     expect(collectStoredHeadDefects(seed('git -C "{worktree}" cat-file -t {sha}', 'git -C {worktree} cat-file -t {sha}'), ANALYSIS_RANGE))
       .toContain('Step 2a lost the reachability check or the incremental range');
@@ -324,9 +324,9 @@ describe('bug-analysis.md — the stored analysis head sits under the git direct
       .toEqual([NOT_ONE_CALL]);
     expect(collectStoredHeadDefects(seed('In one Bash call run', 'Run'), ANALYSIS_RANGE))
       .toEqual([NOT_ONE_CALL]);
-    expect(collectStoredHeadDefects(seed('rev-parse HEAD > "$M/.last-analysis-head"', 'rev-parse HEAD > "{worktree}/.devflow/docs/bug-analysis/{branch-slug}/.last-analysis-head"'), ANALYSIS_RANGE))
+    expect(collectStoredHeadDefects(seed('printf \'%s\\n\' \'{head_sha}\' > "$M/.last-analysis-head"', 'printf x > "{worktree}/.devflow/docs/bug-analysis/{branch-slug}/.last-analysis-head"'), ANALYSIS_RANGE))
       .toEqual(expect.arrayContaining([NOT_ONE_CALL, 'the analysis head marker sits in the docs tree']));
-    expect(collectStoredHeadDefects(seed('rev-parse HEAD > "$M/.last-analysis-head"', 'rev-parse HEAD'), ANALYSIS_RANGE))
+    expect(collectStoredHeadDefects(seed('printf \'%s\\n\' \'{head_sha}\' > "$M/.last-analysis-head"', 'rev-parse HEAD'), ANALYSIS_RANGE))
       .toEqual(['the analysis head is written 0 times, expected once']);
     expect(collectStoredHeadDefects(`${content}\n${WRITE}${NEVER_STOPS}\n`, ANALYSIS_RANGE))
       .toEqual(['the analysis head is written 2 times, expected once']);
@@ -555,19 +555,14 @@ function collectStatusAssignmentDefects(phase2: string): string[] {
   return out;
 }
 
-const GATE = 'Run the write below only when every tool that was to run completed, or `--no-static` is set, also with `--full`. Else keep the marker; the report names the way out (fix the tool, or run with `--no-static`). ';
-const GATE_PARTS = [
-  'Run the write below only when every tool that was to run completed',
-  'or `--no-static` is set, also with `--full`',
-  'Else keep the marker',
-  '(fix the tool, or run with `--no-static`)',
-];
+const SAVE_GATE = '1. Only if Passed and ';
+const TOOLS_GATE = 'every tool that was to run completed (or `--no-static` is set)';
+const FULL_GATE = 'also with `--full`';
 const WRITE_START = 'In one Bash call run';
-const SAVE_GATE = 'Only if Passed: ';
 const PASSED = '**Passed** means every focus report and the summary have a `saved` line.';
 const SAVE_UNGATED = 'the marker write does not require every focus and the summary saved';
-const NO_RERUN = 'Name each report not saved with its rerun line. Run no phase again.';
-const CHECKLIST_RERUN = 'the checklist does not report unsaved paths without running a phase again';
+const NO_RERUN = 'Run no phase again.';
+const CHECKLIST_RERUN = 'the checklist does not prohibit a phase rerun';
 const REPORT_WAY_OUT = '"marker kept" and the way out';
 /** The completion checklist asks for the marker only through the gate, so it never sends the session back to write past it. */
 const CHECKLIST_MARKER = "`.last-analysis-head` written only if Phase 7's gate allows";
@@ -578,17 +573,18 @@ const CHECKLIST_UNGATED = 'the completion checklist asks for the marker without 
  * The checklist uses the same gate and reports unsaved paths without a rerun.
  */
 function collectMarkerGateDefects(body: string): string[] {
-  const writes = body.split('\n').filter(line => line.includes('.last-analysis-head') && line.includes('rev-parse HEAD'));
+  const writes = body.split('\n').filter(line => line.includes('.last-analysis-head') && line.includes(WRITE_START));
   if (writes.length !== 1) return [`${writes.length} marker write lines, expected 1`];
   const at = writes[0].indexOf(WRITE_START);
   const gate = at === -1 ? '' : writes[0].slice(0, at);
-  const out = GATE_PARTS.filter(part => !gate.includes(part)).map(part => `no gate before "${WRITE_START}" says: ${part}`);
-  if (out.length === 0) {
-    if (!gate.includes(GATE)) out.push(`the gate before "${WRITE_START}" has text between its parts: it is not the whole sentence ${GATE.trim()}`);
-    else if (!gate.endsWith(SAVE_GATE + GATE) || !body.slice(0, body.indexOf(writes[0])).includes(PASSED)) out.push(SAVE_UNGATED);
-  }
+  const out: string[] = [];
+  if (!gate.includes(SAVE_GATE) || !body.slice(0, body.indexOf(writes[0])).includes(PASSED)) out.push(SAVE_UNGATED);
+  if (!gate.includes(TOOLS_GATE) || !gate.includes(FULL_GATE)) out.push('the marker write does not require complete tools or --no-static');
   const report = body.split('\n').find(line => line.startsWith('**Static analysis**:')) ?? '';
-  if (!report.includes(REPORT_WAY_OUT)) out.push('the Static analysis report line does not name the kept marker and the way out');
+  if (!report.includes(REPORT_WAY_OUT) || !report.includes('if a tool did not complete:') ||
+      !report.includes('fix the tool or run with `--no-static`')) {
+    out.push('the Static analysis report line does not name the kept marker and the way out');
+  }
   const checklist = sectionBetween(body, '## Phase Completion Checklist', null) ?? '';
   if (!checklist.includes(CHECKLIST_MARKER)) out.push(CHECKLIST_UNGATED);
   if (!checklist.includes(NO_RERUN) || checklist.includes('run any missing phase first')) out.push(CHECKLIST_RERUN);
@@ -1254,20 +1250,10 @@ describe('bug-analysis.md — static analysis never reads as clean when it did n
   it.each(builds)('known-bad probes: a lost, weakened or late marker gate, or a report without the way out, is reported (%s)', (_label, body) => {
     expect(body, 'the build is absent: run `npm run build:mds`').not.toBeNull();
     const defects = probe(collectMarkerGateDefects, body);
-    const says = (part: number): string => `no gate before "${WRITE_START}" says: ${GATE_PARTS[part]}`;
-    expect(defects(GATE, '')).toEqual(GATE_PARTS.map((_part, index) => says(index)));
-    expect(defects('write below only when every tool that was to run completed', 'write below when a tool ran')).toContain(says(0));
-    expect(defects(', also with `--full`', '')).toContain(says(1));
-    expect(defects('or `--no-static` is set,', 'or `--no-static` is not set,')).toContain(says(1));
-    expect(defects('keep the marker', 'move the marker')).toContain(says(2));
-    expect(defects('(fix the tool, or run with `--no-static`)', '(see the log)')).toContain(says(3));
-    expect(defects('`--no-static`). In one Bash call run', '`--no-static`). Then in one Bash call run')).toEqual(GATE_PARTS.map((_part, index) => says(index)));
-    const between = [expect.stringContaining('has text between its parts')];
-    expect(defects('completed, or `--no-static` is set', 'completed, or a tool ran, or `--no-static` is set')).toEqual(between);
-    expect(defects('Else keep the marker;', 'Else keep the marker, and move it when a tool ran;')).toEqual(between);
-    expect(defects('(fix the tool, or run with `--no-static`). ', '(fix the tool, or run with `--no-static`), also with `--full`. ')).toEqual(between);
-    const late = ' A failed or refused write never stops the run and is not retried another way.';
-    expect(collectMarkerGateDefects(seed(seed(body ?? '', GATE, ''), late, `${late} ${GATE.trim()}`))).toEqual(GATE_PARTS.map((_part, index) => says(index)));
+    const tools = 'the marker write does not require complete tools or --no-static';
+    expect(defects(TOOLS_GATE, 'a tool ran')).toContain(tools);
+    expect(defects(FULL_GATE, '')).toContain(tools);
+    expect(defects('if a tool did not complete:', 'if not Passed:')).toContain('the Static analysis report line does not name the kept marker and the way out');
     const wayOut = 'the Static analysis report line does not name the kept marker and the way out';
     expect(defects(REPORT_WAY_OUT, 'the reason')).toContain(wayOut);
     expect(defects('"marker kept" and ', '')).toContain(wayOut);
@@ -1280,7 +1266,7 @@ describe('bug-analysis.md — static analysis never reads as clean when it did n
 
   it.each(builds)('rejects a marker without all saves or a checklist that runs a phase again (%s)', (_label, body) => {
     const defects = probe(collectMarkerGateDefects, body);
-    expect(defects(SAVE_GATE + GATE, GATE)).toEqual([SAVE_UNGATED]);
+    expect(defects(SAVE_GATE, '1. Only if ')).toEqual([SAVE_UNGATED]);
     expect(defects(PASSED, '**Passed** means any focus report has a `saved` line.')).toEqual([SAVE_UNGATED]);
     expect(defects(NO_RERUN, 'Run any missing phase first.')).toEqual([CHECKLIST_RERUN]);
   });

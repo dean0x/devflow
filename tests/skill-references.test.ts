@@ -846,7 +846,7 @@ function parseReviewFocusAreas(content: string): Map<string, string> {
 const REVIEW_SKILL_CALL = 'Load Skill(skill="devflow:{focus}")';
 
 function codeReviewFocuses(phase: string): string[] {
-  return [...phase.matchAll(/^\| ([\w-]+) \| (?:✓|stamp-gated|conditional) \| diff(?:-[\w-]+)?\.patch \|$/gm)]
+  return [...phase.matchAll(/^\| ([\w-]+) \| (?:core|stamp-gated|conditional) \| diff(?:-[\w-]+)?\.patch \|$/gm)]
     .map(match => match[1]);
 }
 
@@ -879,7 +879,7 @@ describe('Cross-component runtime alignment', () => {
   it('reports a fixed spawn skill and a focus with no canonical skill', () => {
     const fixed = seedOnce(phase, REVIEW_SKILL_CALL, 'Load Skill(skill="devflow:security")');
     expect(collectReviewSkillDefects(fixed, reviewFocusAreas)).toEqual(['the Review spawn does not load the skill named by its focus']);
-    const unknown = seedOnce(phase, '| testing | ✓ | diff.patch |', '| not-a-focus | ✓ | diff.patch |');
+    const unknown = seedOnce(phase, '| testing | core | diff.patch |', '| not-a-focus | core | diff.patch |');
     expect(collectReviewSkillDefects(unknown, reviewFocusAreas)).toEqual([
       "focus 'not-a-focus' does not name a canonical skill",
       "focus 'not-a-focus' does not match the Review agent's skill",
