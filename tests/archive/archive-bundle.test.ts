@@ -1,0 +1,136 @@
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle } from '../../src/core/archive-bundle.js';
+import { loadArchiveConsent } from '../../src/core/archive-consent.js';
+
+const V1 = '1.0.0';
+const V2 = '2.0.0';
+const V3 = '3.0.0';
+let home: string;
+let devflow: string;
+let archive: string;
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'archive-bundle-')));
+  devflow = join(home, '.devflow');
+  archive = join(devflow, 'archive');
+  mkdirSync(devflow, { mode: 0o700 });
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+function fixture(version: string) {
+  const root = mkdtempSync(join(home, 'package-'));
+  const dist = join(root, 'dist');
+  mkdirSync(dist);
+  writeFileSync(join(root, 'package.json'), JSON.stringify({
+    name: '@dean0x/archive', version, type: 'module', bin: { archive: './dist/bin.js' },
+  }));
+  writeFileSync(join(dist, 'bin.js'), 'import { value } from "./chunk.js"; console.log(value);');
+  writeFileSync(join(dist, 'chunk.js'), `export const value = ${JSON.stringify(version)};`);
+  return root;
+}
+
+function consent() {
+  const loaded = loadArchiveConsent();
+  if (!loaded.ok) throw new Error(`Cannot load archive consent: ${loaded.error.kind}`);
+  return loaded.value;
+}
+
+async function seed(version: string) {
+  const loaded = await resolveArchivePackage(fixture(version));
+  if (!loaded.ok) throw new Error(`Cannot resolve archive package: ${loaded.error}`);
+  expect(installArchiveBundle(devflow, loaded.value)).toEqual({ ok: true, value: version });
+  expect(consent().projectYes(devflow, '/example/.git', version).ok).toBe(true);
+}
+
+function snapshot(version: string) {
+  const dir = join(archive, version);
+  return Object.fromEntries(readdirSync(dir).map(name => [name, readFileSync(join(dir, name), 'utf8')]));
+}
+
+const supported = process.platform === 'darwin' || process.platform === 'linux';
+describe.skipIf(!supported)('archive bundle', () => {
+  it('checks the platform, minimum Node version, and regular bin with one function', () => {
+    const loaded = loadArchiveRuntime();
+    if (!loaded.ok) throw new Error(`Cannot load archive runtime: ${loaded.error.kind}`);
+    const bin = join(fixture(V1), 'dist', 'bin.js');
+    const linked = join(home, 'linked.js');
+    symlinkSync(bin, linked);
+    const check = loaded.value.checkArchiveRuntime;
+    expect(check(bin, { platform: 'win32', nodeVersion: '24.0.0' })).toEqual({ ok: false, error: 'UNSUPPORTED_PLATFORM' });
+    expect(check(bin, { platform: 'linux', nodeVersion: '22.21.9' })).toEqual({ ok: false, error: 'UNSUPPORTED_NODE' });
+    expect(check(linked, { platform: 'darwin', nodeVersion: '22.22.0' })).toEqual({ ok: false, error: 'MISSING_BIN' });
+    expect(check(bin, { platform: 'darwin', nodeVersion: '22.22.0' }).ok).toBe(true);
+    expect(check(bin, { platform: 'linux', nodeVersion: '24.0.0' }).ok).toBe(true);
+  });
+
+  it('leaves the previous bundle and consent unchanged after a stopped copy', async () => {
+    await seed(V1);
+    const before = snapshot(V1);
+    const file = consent().consentPath(devflow);
+    const bytes = readFileSync(file, 'utf8');
+    let copies = 0;
+    const copyFile: typeof copyFileSync = (from, to, flags) => {
+      if (copies++ === 1) throw new Error('fixture copy interruption');
+      copyFileSync(from, to, flags);
+    };
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V2), copyFile })).toEqual({ ok: false, error: 'ARCHIVE_COPY_FAILED' });
+    expect(copies).toBe(2);
+    expect(snapshot(V1)).toEqual(before);
+    expect(readFileSync(file, 'utf8')).toBe(bytes);
+    expect(readdirSync(archive).sort()).toEqual([V1, 'consent.json']);
+  });
+
+  it('retains each older bundle and does not overwrite an installed version', async () => {
+    await seed(V1);
+    const first = snapshot(V1);
+    const v2 = fixture(V2);
+    expect(await updateArchiveBundle(devflow, { packageDir: v2 })).toEqual({ ok: true, value: { updated: true } });
+    const second = snapshot(V2);
+    writeFileSync(join(v2, 'dist', 'chunk.js'), 'export const value = "replacement";');
+    expect(await updateArchiveBundle(devflow, { packageDir: v2 })).toEqual({ ok: true, value: { updated: false } });
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V3) })).toEqual({ ok: true, value: { updated: true } });
+    expect(snapshot(V1)).toEqual(first);
+    expect(snapshot(V2)).toEqual(second);
+    expect(JSON.parse(snapshot(V3)['package.json'])).toMatchObject({ type: 'module' });
+    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V3, projects: { '/example/.git': { state: 'on' } } } } });
+  });
+
+  it('does not copy a bundle without valid consent or replace the invalid file', async () => {
+    const packageDir = fixture(V1);
+    expect(await updateArchiveBundle(devflow, { packageDir })).toEqual({ ok: true, value: { updated: false } });
+    expect(existsSync(archive)).toBe(false);
+    mkdirSync(archive, { mode: 0o700 });
+    const file = consent().consentPath(devflow);
+    writeFileSync(file, '{}', { mode: 0o600 });
+    expect(await updateArchiveBundle(devflow, { packageDir })).toEqual({ ok: true, value: { updated: false } });
+    expect(readdirSync(archive)).toEqual(['consent.json']);
+    expect(readFileSync(file, 'utf8')).toBe('{}');
+  });
+
+  it('keeps the previous consent when the optional package is absent', async () => {
+    await seed(V1);
+    const file = consent().consentPath(devflow);
+    const bytes = readFileSync(file, 'utf8');
+    expect(await updateArchiveBundle(devflow, { packageDir: join(home, 'missing') })).toEqual({ ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' });
+    expect(readFileSync(file, 'utf8')).toBe(bytes);
+  });
+
+  it('does not publish a bundle with a linked chunk', async () => {
+    await seed(V1);
+    const packageDir = fixture(V2);
+    symlinkSync(join(archive, V1, 'chunk.js'), join(packageDir, 'dist', 'linked.js'));
+    expect((await updateArchiveBundle(devflow, { packageDir })).ok).toBe(false);
+    expect(existsSync(join(archive, V2))).toBe(false);
+  });
+
+  it('does not replace or select a version folder linked to another folder', async () => {
+    await seed(V1);
+    const packageDir = fixture(V2);
+    symlinkSync(join(packageDir, 'dist'), join(archive, V2), 'dir');
+    expect((await updateArchiveBundle(devflow, { packageDir })).ok).toBe(false);
+    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { bundle: V1 } } });
+  });
+});

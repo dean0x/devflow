@@ -6,6 +6,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
+import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
 import { LEDGER_ROOT_TIMEOUT_MS, lookupLedgerRoot } from '../../core/ledger-root.js';
@@ -1034,6 +1035,11 @@ export function formatHudOnlySkew(recordedVersion: string | null, runningVersion
     '--hud-only refreshed only the scripts, so run `devflow init` to update the prompts.';
 }
 
+async function refreshArchiveBundle(devflowDir: string, warn: (message: string) => void): Promise<void> {
+  const updated = await updateArchiveBundle(devflowDir);
+  if (!updated.ok) warn(`Could not update the optional session archive (${updated.error}).`);
+}
+
 /** What `init` does with the retired `--scope` value it was given. */
 export type RetiredScopeDecision =
   | { kind: 'proceed' }
@@ -1241,6 +1247,8 @@ export const initCommand = new Command('init')
         p.log.error(`Failed to install HUD scripts: ${error instanceof Error ? error.message : error}`);
         process.exit(1);
       }
+
+      await refreshArchiveBundle(devflowDir, msg => p.log.warn(msg));
 
       // A manifest readManifest() refuses reads as none, but its machine gate level is still
       // stored there: --hud-only keeps it and says so, as the full init does. --reset does not
@@ -2414,6 +2422,8 @@ export const initCommand = new Command('init')
       backupReport.print();
       process.exit(1);
     }
+
+    await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg));
 
     // The one converge for every switch (D-LEARNING-VARIANT-INSTALL, AC-27): the file copy
     // above installed the variant of everything IT installed; on a `--plugin` install the
