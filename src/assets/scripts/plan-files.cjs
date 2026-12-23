@@ -3,11 +3,11 @@
 //
 // The checks a command makes before it writes under <root>/.devflow/docs: claim a run folder
 // (/plan, /code-review, /bug-analysis, /research) or the design folder (/plan), check one
-// report or design path before it is written, save complete reports, check the Overview and
+// plan or design path before it is written, save complete reports, check the Overview and
 // Size forecast line of design file text (/plan), hash a plan file (/implement), and
 // list reviews for the current branch. The name comes from its first user, /plan. Installed as a top-level
 // sibling of resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file,
-// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim, check and report use gitToplevel
+// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim, check and collect use gitToplevel
 // from resolve-settings.cjs, which also supplies defaultExec. The bounded plan file
 // read is lib/project-config.cjs's (readBoundedRegularFile), and the `.devflow` folder
 // spellings and the git environment without redirects are tracked-areas.cjs's
@@ -21,8 +21,6 @@
 //        node plan-files.cjs claim research <topic-slug>
 //        node plan-files.cjs claim design
 //        node plan-files.cjs check <path>
-//        node plan-files.cjs check <path> --run <names> [--first] [--retry]
-//        node plan-files.cjs report <path> --run <names>
 //        node plan-files.cjs collect <run-dir> --run <names> <name>=<value> ...
 //        node plan-files.cjs store   (hook JSON on stdin)
 //        node plan-files.cjs forecast <file>
@@ -41,8 +39,6 @@
 //   check  OK=<path>                 <path> may be written: a new <word>-<n>.md file in a
 //                                    stamp folder under the root's own plan folder, or a new
 //                                    design file in the root's own design folder
-//   check --run  OK=<path>           the report staging name <name>.md.part may be written
-//   report  OK=<final path>          the complete report now has its final <name>.md name
 //   forecast  OK=<file>              the design file opens with its Overview section, and
 //                                    its Implementation Plan section ends with the Size
 //                                    forecast total line
@@ -78,23 +74,17 @@
 //   - a design file: its folder is <root>/.devflow/docs/design and its name is
 //     <name>.<stamp>.md, <name> being a letter or digit, then letters, digits, `.`, `_`, `-`.
 //
-// `check --run` admits only .md.part names in the run list for a review, bug analysis or
-// research run. The folder must contain only single-link regular files from the run list or
-// the family's preparatory set. The root must be the working directory's git toplevel, or the working
-// directory outside a checkout. Every folder from the root to the stamp must be real.
-// Neither target name may exist. `--retry` permits a regular staging file with one link.
-// `--first` still permits only preparatory files, even with `--retry`.
-//
-// `report` repeats the path checks, requires a staging file, and reads it as `hash` does.
-// It requires the kind's start and end lines, a nonblank body, balanced fences, and for
-// review and bug analysis reports, ordered anchors that match the whole-file Confidence count.
-// Remove the two-space frame, if present. Check the title against the report name.
-// Save through the last end line outside a fence. Drop blank lines and platform trailers without a note.
-// For other text, refuse report structure or print a short note. A refusal keeps the staging bytes.
-//
 // A report claim arms private copies for its session. `store` silently accepts hook JSON on stdin
 // and keeps the first report text for each agent. A different reply cancels the copy.
-// `collect` checks the run folder, then saves each copy or @written staging file independently.
+// `collect` requires a real run folder under the git toplevel, or under the cwd outside git.
+// It permits only single-link regular files in the closed run set. The first focus call permits
+// only preparatory files. A summary or an @written call also permits report and staging names.
+// Each final name must be absent. A source copy requires an absent staging name. An @written
+// pair requires a regular, single-link staging file. A refusal keeps those staging bytes.
+// Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
+// It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
+// It saves through the end line. It drops blank lines and platform trailers with no note.
+// If other text follows the end line, it either refuses the candidate or prints a short note.
 // Stdout gives one closed answer per pair. Refusal details and notes go to stderr.
 //
 // Only the plan folder has the tracking rule: a team may commit reviews, bug analyses,
@@ -151,7 +141,7 @@ const EXIT_CODES = Object.freeze({
   INTERNAL_ERROR: 4,
 });
 
-const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> [--run <names> [--first] [--retry]] | report <path> --run <names> | collect <run-dir> --run <names> <name>=<value> ... | store | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
+const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | collect <run-dir> --run <names> <name>=<value> ... | store | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
 
 /** The plan folder, relative to the root. */
 const PLAN_PATHSPEC = '.devflow/docs/plan';
@@ -324,7 +314,7 @@ const MAX_ZONE_OFFSET_MS = 14 * 60 * 60 * 1000;
 
 /**
  * @param {unknown} argv  process.argv
- * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | { kind: 'check-report' | 'report', target: string, names: string, first: boolean, retry: boolean } | CollectArgs | { kind: 'list', mode: ReviewMode, stamp?: string } | { kind: 'store' | 'usage' }}
+ * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | CollectArgs | { kind: 'list', mode: ReviewMode, stamp?: string } | { kind: 'store' | 'usage' }}
  */
 function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
@@ -338,16 +328,9 @@ function parseArgs(argv) {
     return { kind: rest[0], target: rest[1] };
   }
   if (rest.length === 1 && rest[0] === 'store') return { kind: 'store' };
-  const [verb, target, option, names, ...flags] = rest;
-  if (rest.length >= 4 && option === '--run') {
-    if (verb === 'collect' && flags.length >= 1 && flags.length <= MAX_COLLECT_NAMES) {
-      return { kind: 'collect', target, names, pairs: flags };
-    }
-    const unique = new Set(flags);
-    if ((verb === 'report' && flags.length === 0) || (verb === 'check' && unique.size === flags.length
-      && flags.every(flag => flag === '--first' || flag === '--retry'))) {
-      return { kind: verb === 'report' ? 'report' : 'check-report', target, names, first: unique.has('--first'), retry: unique.has('--retry') };
-    }
+  const [verb, target, option, names, ...pairs] = rest;
+  if (verb === 'collect' && option === '--run' && pairs.length >= 1 && pairs.length <= MAX_COLLECT_NAMES) {
+    return { kind: 'collect', target, names, pairs };
   }
   if (rest[0] === 'list' && rest[1] === 'reviews') {
     const mode = rest[2];
@@ -795,15 +778,13 @@ function checkBelowRoot(exec, target, root, folders, planRule) {
 }
 
 /**
- * The syntax and closed name list of a report save, or null when either is invalid.
+ * Parse the run folder and its closed name list.
  * @param {string} target
  * @param {string} runNames
- * @param {boolean} [directory]
  */
-function parseReportPath(target, runNames, directory = false) {
+function parseReportPath(target, runNames) {
   const parts = plainParts(target);
-  if (parts === null || parts.length < (directory ? 6 : 7)) return null;
-  const file = directory ? undefined : parts.pop();
+  if (parts === null || parts.length < 6) return null;
   const [devflow, docs, familyName, slug, stamp] = parts.slice(-5);
   if (devflow !== '.devflow' || docs !== 'docs' || !Object.hasOwn(REPORT_NAMES, familyName)) return null;
   const family = /** @type {ReportFamily} */ (familyName);
@@ -814,12 +795,11 @@ function parseReportPath(target, runNames, directory = false) {
   if (runNames.length > MAX_PATH_CHARS) return null;
   const names = runNames.split(',', familyNames.length + 1);
   const run = new Set(names);
-  const name = file === undefined ? undefined : familyNames.find(name => file === name + STAGING_EXT);
-  if ((!directory && (name === undefined || !run.has(name))) || run.size !== names.length
+  if (run.size !== names.length
     || names.some(name => !familyNames.includes(name)) || !run.has(REPORT_SUMMARIES[family])) return null;
 
   const root = '/' + parts.slice(0, -5).join('/');
-  return { root, folders: [...familyParts, stamp], family, name, names };
+  return { root, folders: [...familyParts, stamp], family, names };
 }
 
 /**
@@ -842,36 +822,6 @@ function containsOnlyReportFiles(dir, allowed) {
   } finally {
     listing.closeSync();
   }
-}
-
-/**
- * Reapply the path rules at promotion. Do not trust an earlier check or a Write result.
- * @param {Exec} exec
- * @param {string} cwd
- * @param {{ kind: 'check-report' | 'report', target: string, names: string, first: boolean, retry: boolean }} args
- * @returns {Outcome}
- */
-function saveReport(exec, cwd, args) {
-  const { kind, first, retry } = args;
-  const parsed = parseReportPath(args.target, args.names);
-  if (parsed === null) return fail(EXIT_CODES.REFUSED, 'invalid report path or run names');
-  const { family, name, names } = parsed;
-  const walked = reportRunFolder(exec, cwd, parsed);
-  if (!walked.ok) return fail(walked.code, walked.reason);
-  const target = path.join(walked.dir, name + STAGING_EXT);
-  const final = path.join(walked.dir, name + '.md');
-  if (standingAt(final) !== 'absent') return fail(EXIT_CODES.REFUSED, 'something stands at the final path');
-  const staging = standingAt(target);
-  const promoting = kind === 'report';
-  const retryFile = retry && !first && staging === 'file';
-  if (promoting ? staging !== 'file' : staging !== 'absent' && !retryFile) {
-    return fail(EXIT_CODES.REFUSED, 'the staging path has the wrong state');
-  }
-  if (!containsOnlyReportFiles(walked.dir, reportFileSet(family, first ? [] : names))) {
-    return fail(EXIT_CODES.REFUSED, 'the run folder contains a foreign entry');
-  }
-  if (!promoting) return { code: EXIT_CODES.OK, line: 'OK=' + target };
-  return promoteReport(target, final, family, name);
 }
 
 /** @param {ReportFamily} family @param {string[]} names */
@@ -919,7 +869,7 @@ function collectPairs(args, names, summary) {
 
 /** @param {Exec} exec @param {string} cwd @param {CollectArgs} args @param {CopyContext} context */
 function collectReports(exec, cwd, args, context) {
-  const parsed = parseReportPath(args.target, args.names, true);
+  const parsed = parseReportPath(args.target, args.names);
   if (parsed === null) return fail(EXIT_CODES.REFUSED, 'invalid report path or run names');
   const { family, names } = parsed;
   const entries = collectPairs(args.pairs, names, REPORT_SUMMARIES[family]);
@@ -1139,10 +1089,9 @@ function listReviews(exec, now, cwd, mode, stamp) {
  * or the failure outcome.
  *
  * @param {string} file
- * @param {(stat: fs.Stats) => boolean} [verify]
  * @returns {{ ok: true, bytes: Buffer } | { ok: false, outcome: { code: number, line: string } }}
  */
-function readPlainFile(file, verify) {
+function readPlainFile(file) {
   const refuse = reason => ({ ok: /** @type {false} */ (false), outcome: fail(EXIT_CODES.REFUSED, reason) });
   if (plainParts(file) === null) return refuse('the path is not an absolute path of plain names');
   let stat;
@@ -1156,7 +1105,7 @@ function readPlainFile(file, verify) {
   // The lstat above only names the reason. The read opens the file once, never through a link
   // and never waiting on a FIFO, and checks the opened file again, so a file changed after the
   // lstat is refused, not read.
-  const read = projectConfig.readBoundedRegularFile(file, MAX_HASH_BYTES, false, verify);
+  const read = projectConfig.readBoundedRegularFile(file, MAX_HASH_BYTES, false);
   if (read.kind !== 'ok') return refuse('the file cannot be read');
   return { ok: true, bytes: read.bytes };
 }
@@ -1360,9 +1309,9 @@ function splitReport(bytes, endLine) {
 }
 
 /** @param {Buffer} bytes @param {ReportFormat} format */
-function completeReport(bytes, format) {
+function isCompleteReport(bytes, format) {
   const opening = reportOpening(bytes, format);
-  if (!opening.valid) return null;
+  if (!opening.valid) return false;
   let fence = '';
   let body = false;
   let anchors = 0;
@@ -1371,13 +1320,13 @@ function completeReport(bytes, format) {
     const { line, next } = reportRow(bytes, pos);
     pos = next;
     if (format.anchored && REPORT_CONFIDENCE_RE.test(line)) confidence++;
-    if (line === format.end) return pos === bytes.length && body && fence === '' && anchors === confidence ? { title: opening.title } : null;
+    if (line === format.end) return pos === bytes.length && body && fence === '' && anchors === confidence;
     if (line.trim() !== '') body = true;
     const anchor = format.anchored && fence === '' ? REPORT_ANCHOR_RE.exec(line) : null;
-    if (anchor !== null && anchor[1] !== String(++anchors)) return null;
+    if (anchor !== null && anchor[1] !== String(++anchors)) return false;
     fence = reportFenceAfter(fence, line);
   }
-  return null;
+  return false;
 }
 
 /** @param {string} text */
@@ -1431,36 +1380,6 @@ function reportTrailerState(text, framed) {
 }
 
 /**
- * @param {string} target
- * @param {string} final
- * @param {ReportFamily} family
- * @param {string} name
- * @returns {Outcome}
- */
-function promoteReport(target, final, family, name) {
-  let mode = 0;
-  const read = readPlainFile(target, stat => {
-    mode = stat.mode & 0o777;
-    return stat.nlink === 1;
-  });
-  if (!read.ok) return read.outcome;
-  const format = reportFormatFor(family, name);
-  const split = splitReport(read.bytes, format.end);
-  if (!split.ok) return fail(EXIT_CODES.REFUSED, 'the report format is invalid');
-  const report = completeReport(split.body, format);
-  if (report === null) return fail(EXIT_CODES.REFUSED, 'the report format is invalid');
-  const trailer = reportTrailerState(read.bytes.toString('utf8', split.end), split.framed);
-  if (trailer.defect !== undefined) return fail(EXIT_CODES.REFUSED, trailer.defect);
-  const title = report.title === undefined ? {} : reportTitleState(family, name, report.title);
-  if (title.defect !== undefined) return fail(EXIT_CODES.REFUSED, title.defect);
-  if (split.framed || split.end < read.bytes.length) publishCleanReport(target, final, split.body, mode);
-  else fs.renameSync(target, final);
-  if (title.note !== undefined) process.stderr.write('plan-files: NOTE ' + title.note + '\n');
-  if (trailer.note !== undefined) process.stderr.write('plan-files: NOTE ' + trailer.note + '\n');
-  return { code: EXIT_CODES.OK, line: 'OK=' + final };
-}
-
-/**
  * Judge a source title before its format can hide a swap.
  * @param {Buffer} bytes @param {ReportFamily} family @param {string} name
  * @param {string | null} stage @param {string} final @param {number} mode
@@ -1474,7 +1393,7 @@ function collectPublish(bytes, family, name, stage, final, mode) {
   if (!opening.valid) return collectRefusal(name, 'no start line', 'the report start line or trust tier is invalid');
   const split = splitReport(bytes, format.end);
   if (!split.ok && split.missingEnd) return collectRefusal(name, 'no end line', 'the report end line is absent or inside a fence');
-  if (!split.ok || completeReport(split.body, format) === null) {
+  if (!split.ok || !isCompleteReport(split.body, format)) {
     return collectRefusal(name, 'check failed', 'the report format is invalid');
   }
   const trailer = reportTrailerState(bytes.toString('utf8', split.end), split.framed);
@@ -1537,8 +1456,6 @@ function main(argv, deps) {
       case 'claim': return claim(exec, now, cwd, args.family, args.slug, Object.hasOwn(SLUG_FAMILIES, args.family) ? copies() : {});
       case 'collect': return collectReports(exec, cwd, args, copies());
       case 'check': return check(exec, args.target);
-      case 'check-report':
-      case 'report': return saveReport(exec, cwd, args);
       case 'forecast': return forecast(args.target);
       case 'hash': return hash(args.target);
       case 'list': return listReviews(exec, now, cwd, args.mode, args.stamp);
