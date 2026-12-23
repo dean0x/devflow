@@ -218,7 +218,6 @@ describe('private report copies', () => {
     expect(fs.readdirSync(copies)).toEqual(['agent-1.md']);
   });
 
-  let showedHookHome = false;
   describe.each(['review', 'debug', 'research', 'synthesize'])('%s report hooks', agent => {
     const scriptsDir = () => path.join(machineDir, 'scripts');
     const installScript = () => fs.symlinkSync(path.dirname(script), scriptsDir(), 'dir');
@@ -230,13 +229,8 @@ describe('private report copies', () => {
       const doc = parseDocument(splitFrontmatter(source.content)?.inner ?? '');
       const command: unknown = doc.getIn(['hooks', event, 0, 'hooks', 0, 'command']);
       assert(typeof command === 'string' && command !== '', `${agent}: missing ${event} hook command`);
-      const homePath = fs.realpathSync(home);
-      if (!showedHookHome) {
-        console.info(`Report hook test HOME=${homePath}`);
-        showedHookHome = true;
-      }
       const { status, stdout, stderr } = spawnSync('/bin/sh', ['-c', command], {
-        cwd: root, env: scopedEnv(homePath, { CLAUDE_CODE_SESSION_ID: sessionId, ...extra }),
+        cwd: root, env: scopedEnv(fs.realpathSync(home), { CLAUDE_CODE_SESSION_ID: sessionId, ...extra }),
         input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
       });
       expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
