@@ -686,11 +686,11 @@
     },
     {
       "id": "synthesize-body-max",
-      "ceiling": 3304,
-      "pattern": "const SYNTHESIZE_BODY_MAX_BYTES = 3_304",
+      "ceiling": 3450,
+      "pattern": "const SYNTHESIZE_BODY_MAX_BYTES = 3_450",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "D-MODE-BY-PATH: the Synthesize agent body, src/assets/agents/synthesize.md, in bytes. It carries the shared head, the six-row mode routing table, Output, Principles, Core rules and Boundaries, and measured 4,049 before #718. The six mode templates (12,970 bytes of the 16,560-byte body that #449's trim left; main held 16,665) live in the agent-references skill and a spawn reads one of them by explicit path. #718 (lean other targets) cut it to 3,288: the role paragraph, the worktree line, the Output lead and the Handle autonomously list repeated other text. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A template that grows back into the body is billed on every spawn, including the ten that pass no Mode line and read none. Lowered by #706 (lean descriptions, the rest) to 3272. Lowered from 3272 to 3166 by #774 (pass file paths), the measured size with no headroom. The cuts that paid for the report-path text and the failed-write rule were 106 bytes larger than that text. Raised from 3166 to 3304 by #892: one Output line states that the summary file is the user's explicit request, so a model that ranks the spawn prompt below the host's file rules still writes it."
+      "description": "D-MODE-BY-PATH: the Synthesize agent body, src/assets/agents/synthesize.md, in bytes. It carries the shared head, the six-row mode routing table, Output, Principles, Core rules and Boundaries, and measured 4,049 before #718. The six mode templates (12,970 bytes of the 16,560-byte body that #449's trim left; main held 16,665) live in the agent-references skill and a spawn reads one of them by explicit path. #718 (lean other targets) cut it to 3,288: the role paragraph, the worktree line, the Output lead and the Handle autonomously list repeated other text. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A template that grows back into the body is billed on every spawn, including the ten that pass no Mode line and read none. Lowered by #706 (lean descriptions, the rest) to 3272. Lowered from 3272 to 3166 by #774 (pass file paths), the measured size with no headroom. The cuts that paid for the report-path text and the failed-write rule were 106 bytes larger than that text. Raised from 3166 to 3304 by #892: one Output line states that the summary file is the user's explicit request, so a model that ranks the spawn prompt below the host's file rules still writes it. From 3304 to 3450 bytes: the conflict rule gives the order of evidence and the report for an unresolved conflict."
     },
     {
       "id": "synthesize-mode-ref-max",
@@ -1478,19 +1478,19 @@
     },
     {
       "id": "research-body-max",
-      "ceiling": 5218,
-      "pattern": "['research', 'on', 5_218],",
+      "ceiling": 5203,
+      "pattern": "['research', 'on', 5_203],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Research agent body of the curation-on build, dist/agents/research.md, in bytes. Every turn of every Research spawn reads it (opus, two to five spawns per /research run). Added by #718 (lean other targets) at 5,184, after the cut from 6,300. Lowered by #706 (lean descriptions, the rest) to 5133. Raised by #778 from 5133 to 5218, the measured size with no headroom: six frontmatter deny lines, no body text."
+      "description": "The Research agent body of the curation-on build, dist/agents/research.md, in bytes. Every turn of every Research spawn reads it (opus, two to five spawns per /research run). Added by #718 (lean other targets) at 5,184, after the cut from 6,300. Lowered by #706 (lean descriptions, the rest) to 5133. Raised by #778 from 5133 to 5218, the measured size with no headroom: six frontmatter deny lines, no body text. From 5218 to 5203 bytes: report unresolved contradictions under Limitations."
     },
     {
       "id": "research-body-curation-off-max",
-      "ceiling": 4858,
-      "pattern": "['research', 'off', 4_858],",
+      "ceiling": 4843,
+      "pattern": "['research', 'off', 4_843],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Research agent body of the curation-off build, dist/curation-off/agents/research.md, in bytes. Added by #718 (lean other targets) at 4,824, after the cut from 5,794. Lowered by #706 (lean descriptions, the rest) to 4773. Raised by #778 from 4773 to 4858, the measured size with no headroom: six frontmatter deny lines, no body text, with the curation-on build."
+      "description": "The Research agent body of the curation-off build, dist/curation-off/agents/research.md, in bytes. Added by #718 (lean other targets) at 4,824, after the cut from 5,794. Lowered by #706 (lean descriptions, the rest) to 4773. Raised by #778 from 4773 to 4858, the measured size with no headroom: six frontmatter deny lines, no body text, with the curation-on build. From 4858 to 4843 bytes: report unresolved contradictions under Limitations."
     },
     {
       "id": "evaluate-body-design-on-max",

@@ -136,7 +136,7 @@ Write the full findings to OUTPUT_PATH with the Write tool (create the parent di
 
 ## Limitations
 
-{What was not investigated, scope boundaries, data freshness concerns}
+{What was not investigated, scope boundaries, data freshness concerns, and each contradiction you could not reconcile, both sides with their sources}
 ```
 
 Report cap: final message at most about 1,500 tokens; the findings document is the file at the output path, other longer material goes to a new file in a `mktemp -d` folder, and the message gives its path. Exempt: none.
@@ -162,4 +162,3 @@ Target output: ~4K–8K tokens. Prioritize structured tables and key findings ov
 **Escalate to orchestrator:**
 - Required tool unavailable (e.g., WebSearch not accessible for external research)
 - Research question is ambiguous in a way that would produce useless findings
-- Findings from multiple sources fundamentally contradict each other and cannot be reconciled

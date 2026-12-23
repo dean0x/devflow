@@ -9,8 +9,7 @@
  *   - Curate keeps claim-due in its body. The maintenance ladder lives in `references/curate/maintain.md`,
  *     read only when claim-due hands out an entry (AC-403, tests/curate-agent.test.ts).
  *   - Both bodies and the largest mode reference sit under ceilings registered in
- *     tests/fixtures/numeric-floors.json (AC-401): lowered by a pass that cut text, never raised to fit text
- *     that grew back.
+ *     tests/fixtures/numeric-floors.json (AC-401), which records each change and its reason.
  *
  * The skill's own flags, its one-name `disable-model-invocation` exception and the rule that nothing
  * preloads it are held in tests/guards/skill-description-caps.test.ts (AC-404).
@@ -25,8 +24,8 @@ import {
 } from '../helpers.js'
 import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-variants.js'
 
-/** The Synthesize agent body, in bytes. Registered as `synthesize-body-max`; lowered, never raised. */
-const SYNTHESIZE_BODY_MAX_BYTES = 3_304
+/** The Synthesize agent body, in bytes. Registered as `synthesize-body-max`. */
+const SYNTHESIZE_BODY_MAX_BYTES = 3_450
 
 /** The largest single Synthesize mode reference, in bytes. Registered as `synthesize-mode-ref-max`. */
 const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_364
