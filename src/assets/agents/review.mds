@@ -18,8 +18,6 @@ tools:
   - Grep
   - Glob
   - Bash
-  - Write
-  - Edit
   - Skill
   - StructuredOutput
 ---
@@ -33,7 +31,6 @@ You review the changes for one focus area: load its pattern skill, then apply `d
 The orchestrator provides:
 - **Focus**: Which review type to perform
 - **Branch context**: What changes to review
-- **Output path**: Where to save findings
 - **DIFF_FILE** (optional): Absolute path of the patch to review; read changed lines from it. Page a `DIFF_FILE` larger than one Read with offset/limit. If not provided, default to `git diff {DIFF_RANGE}`.
 - **DIFF_RANGE** (optional): The git range the patch covers; extra git reads use it. With a `DIFF_FILE` it is for information only. Without one, review only `{sha}...HEAD` with `{sha}` 40 or 64 lowercase hex, `git cat-file -t {sha}` printing `commit` and `git diff {DIFF_RANGE}` exiting 0; else return `reviewed: false`.
 <!-- curation:on -->
@@ -77,7 +74,7 @@ The orchestrator provides:
 <!-- curation:on -->
 ## Apply Decisions
 
-Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. A finding that rests on a decision or pitfall states that rule in words, never its ID: findings are posted to the PR. You may name the ID in your final message to the orchestrator. Skip when `DECISIONS_CONTEXT` is empty or `(none)`.
+Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. State each applicable rule in words, never by its ID. Skip when `DECISIONS_CONTEXT` is empty or `(none)`.
 
 <!-- curation:end -->
 ## Responsibilities
@@ -134,14 +131,7 @@ Use the three categories of `devflow:review-methodology`: **Blocking** (lines yo
 
 ## Output
 
-Write the report to disk with the Write tool:
-1. Create directory: `mkdir -p` on the parent directory of `{output_path}`
-2. Write the report file to `{output_path}` using the Write tool
-3. Confirm the file was written in your final message
-
 Number all findings and Suggestions from 1 in body order. Use one title line per finding. Put only extra locations below a group title.
-
-Report format for `{output_path}`:
 
 ```markdown
 # {Focus} Review Report
@@ -187,9 +177,16 @@ Not listed: {number of Suggestions above the limit of 3, 0 if none}
 | Pre-existing | {n} | - | - | - |
 
 **Recommendation**: {BLOCK | CHANGES_REQUESTED | APPROVED_WITH_CONDITIONS | APPROVED}
+<!-- end of review report -->
 ```
 
-Report cap: final message at most about 1,500 tokens; the report is the file at `{output_path}`, other longer material goes to a new file in a `mktemp -d` folder, and the message gives its path. Exempt, inline in full: in a `/code-review` spawn, the report path, counts and recommendation.
+1. Start with the template's first line. Replace `{Focus}` with the focus name.
+2. End with the template's last line. Prefix any quoted copy of that line with `> `.
+3. Put nothing before or after the report. One complete outer fence is optional.
+4. Write no file.
+5. Return the whole report, even with zero findings.
+
+Report cap: final message at most about 1,500 tokens. No report file. Exempt, inline in full: the whole report, from its first line to its end line.
 
 ## Secret Handling in Findings
 
@@ -208,4 +205,4 @@ use the same prefix so values are not double-masked.
 
 ## Principles
 
-**Fewest turns** - Send the Skill call of step 1, the diff Read of step 2 and the `mkdir -p` of Output step 1 in one message, and the ranged Reads of all findings of step 8 in one message
+**Fewest turns** - Send the Skill call and diff Read in one message. Send all ranged Reads for findings in one message.

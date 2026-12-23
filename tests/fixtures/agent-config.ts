@@ -88,9 +88,8 @@ export interface AgentConfigRow {
  * are not denylist agents: they hold an allowlist and reach their tracker servers
  * through whole-server entries the installer stamps (D-GIT-ROW, D-TRACKER-ROW).
  *
- * Code, Fix, Refactor and Research deny exactly this list. Harden and Polish deny it plus
- * `Skill`, and `mcp__*` as their own `extra` (D-SCAN-IN-CODE): the only wildcards a denylist
- * may hold, which MCP_DENY_AGENTS names.
+ * Code, Fix and Refactor deny exactly this list. Research also denies file tools.
+ * Harden and Polish deny it plus `Skill` and `mcp__*` as their own extra entries.
  *
  * The six names after DesignSync are unused by all six agents, and each start pays tokens for
  * every tool it lists. Workflow starts agents and ListAgents finds agents to message; none of
@@ -98,10 +97,8 @@ export interface AgentConfigRow {
  * on one; none of these agents starts a background run (Harden runs only the test files it
  * changed, and Polish runs no build, test or lint command), and the end notice re-invokes a
  * spawned subagent whose foreground call passes its timeout, so none needs Monitor. Artifact
- * publishes a page; none of them does. ReportFindings reports review
- * findings; Harden reports in its final message and Research writes its findings to OUTPUT_PATH
- * with Write. Workflow, TaskStop, ListAgents and Artifact stay members whatever their measured
- * cost.
+ * publishes a page; none of them does. Harden and Research return findings in their final replies.
+ * Workflow, TaskStop, ListAgents and Artifact stay members whatever their measured cost.
  */
 export const SHARED_DENYLIST: readonly string[] = [
   'Agent',
@@ -131,7 +128,7 @@ export const SHARED_DENYLIST: readonly string[] = [
 
 /**
  * The tools every deny-list agent outside MCP_DENY_AGENTS keeps, because its work or its scan
- * step needs them (today Code, Fix, Refactor and Research). `collectDenylistViolations` reports a
+ * step needs them. Research keeps these tools except Write and Edit. `collectDenylistViolations` reports a
  * deny of WebFetch, WebSearch or any `mcp__` name for all agents. This set lists the built-in
  * tools these agents keep, WebFetch and WebSearch included, and no `mcp__` name. No name here is
  * on SHARED_DENYLIST.
@@ -153,6 +150,8 @@ export const DENY_AGENT_KEEP: readonly string[] = [
   'ReadMcpResourceDirTool',
   'RefreshMcpTools',
 ];
+
+export const RESEARCH_FILE_TOOLS: readonly string[] = ['Write', 'Edit'];
 
 /**
  * D-SCAN-IN-CODE: the code-scanning tool runs in the Code agent, once per changed file
@@ -291,7 +290,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
   research: {
     model: 'opus',
     effort: 'medium',
-    policy: { kind: 'deny', extra: [] },
+    policy: { kind: 'deny', extra: RESEARCH_FILE_TOOLS },
     omitClaudeMd: true,
     skills: ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
     digest: ['context-economy', 'untrusted-input'],
@@ -305,7 +304,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
   review: {
     model: 'opus',
     effort: 'high',
-    policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit', 'Skill', 'StructuredOutput'] },
+    policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Skill', 'StructuredOutput'] },
     omitClaudeMd: false,
     skills: ['review-methodology', 'worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
     digest: [],
@@ -359,7 +358,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
   debug: {
     model: 'opus',
     effort: 'medium',
-    policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Skill'] },
+    policy: { kind: 'allow', tools: ['Read', 'Grep', 'Glob', 'Bash', 'Skill'] },
     omitClaudeMd: false,
     skills: ['worktree-support', 'apply-decisions', 'apply-feature-knowledge'],
     digest: [],
@@ -416,7 +415,7 @@ export const AGENT_CONFIG: Readonly<Record<string, AgentConfigRow>> = {
   synthesize: {
     model: 'haiku',
     effort: 'medium',
-    policy: { kind: 'allow', tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'StructuredOutput'] },
+    policy: { kind: 'allow', tools: ['Read', 'Bash', 'Grep', 'Glob', 'StructuredOutput'] },
     omitClaudeMd: true,
     skills: ['worktree-support'],
     digest: ['context-economy', 'untrusted-input', 'no-secrets'],
