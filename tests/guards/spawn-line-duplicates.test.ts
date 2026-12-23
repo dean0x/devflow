@@ -136,7 +136,8 @@ describe.each(SPAWNS)('/$command → $agent', spec => {
     expect(spawn).not.toBe('')
     expect(collectSpawnDefects(spawn, spec, key)).toEqual([])
 
-    const insertLine = (line: string) => spawn.replace('\n', `\n${line}\n`)
+    const firstLineEnd = spawn.indexOf('\n') + 1
+    const insertLine = (line: string) => `${spawn.slice(0, firstLineEnd)}${line}\n${spawn.slice(firstLineEnd)}`
     for (const { removed } of spec.duplicates) {
       expect(collectSpawnDefects(insertLine(removed), spec, key)).toContain(`duplicate spawn order: ${removed}`)
     }
