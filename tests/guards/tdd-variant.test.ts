@@ -31,7 +31,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { describe, it, expect } from 'vitest'
 
-import { ROOT, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource } from '../helpers.js'
+import { ROOT, compiledBuilds, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource } from '../helpers.js'
 import { TDD_GATED_SKILLS } from '../../src/core/plugins.js'
 import type { OffVariantKey } from '../../src/core/curation-variants.js'
 
@@ -98,6 +98,7 @@ export function collectTddOffDefects(text: string): string[] {
   const out: string[] = []
   if (text.includes(`devflow:${TDD_GATED_SKILLS[0]}`)) out.push(`preloads or names the ${TDD_GATED_SKILLS[0]} skill`)
   if (/failing test first/i.test(text)) out.push('says "failing test first"')
+  if (/test first, fix/i.test(text)) out.push('says "test first, fix"')
   if (/\bTDD\b/.test(text)) out.push('names TDD')
   if (/test-driven/i.test(text)) out.push('names test-driven development')
   for (const [label, kept] of KEPT_TEXT) {
@@ -126,9 +127,17 @@ export function deriveTddOff(on: string): string {
 }
 
 describe('the tdd-off Code file (#758)', () => {
-  it.each(pairs())('with $label: no skill preload, no test-first wording, and the test rules kept', ({ off }) => {
-    expect(off.length, 'the file was read (non-vacuity)').toBeGreaterThan(1000)
-    expect(collectTddOffDefects(off)).toEqual([])
+  const offBuilds = compiledBuilds('agents', 'code').filter(({ key }) => key.endsWith('tdd-off'))
+
+  it.each(offBuilds)('$label: no skill preload, no test-first wording, and the test rules kept', ({ text }) => {
+    expect(text.length, 'the file was read (non-vacuity)').toBeGreaterThan(1000)
+    expect(collectTddOffDefects(text)).toEqual([])
+  })
+
+  it.each(offBuilds)('$label reports the old careful-scope test-first order', ({ text }) => {
+    const order = 'Plan, fix with the test that step 4 asks for, verify.'
+    expect(text).toContain(order)
+    expect(collectTddOffDefects(text.replace(order, 'Plan, test first, fix, verify.'))).toEqual(['says "test first, fix"'])
   })
 
   it('both trees are the tdd-on file with exactly the preload, the step 3 sentence and the gate words replaced', () => {

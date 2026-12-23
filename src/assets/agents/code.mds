@@ -92,14 +92,15 @@ Implement, test and commit the plan on the feature branch. Make implementation d
 
 4. **Run tests**: Fix any failures; the tests you run must pass.
 <!-- tdd:on -->
-   **Gate ownership:** Run the targeted tests for your change in its TDD cycle, plus one affected-tests run after your last edit. In a fix mode, compile and run the named failing or regression tests. Never the full suite. Batch fixes: one build check per batch, not per edit. Only Validate runs the full suite.
+   **Gate ownership:** Run the targeted tests for your change in its TDD cycle, plus one affected-tests run after your last edit, in `implement` and in `issue-fix`. In `issue-fix`, also compile and run the named failing or regression tests. Never the full suite. Batch fixes: one build check per batch, not per edit. Only Validate runs the full suite.
 <!-- tdd:off -->
-   **Gate ownership:** Run the targeted tests for your change, plus one affected-tests run after your last edit. In a fix mode, compile and run the named failing or regression tests. Never the full suite. Batch fixes: one build check per batch, not per edit. Only Validate runs the full suite.
+   **Gate ownership:** Run the targeted tests for your change, plus one affected-tests run after your last edit, in `implement` and in `issue-fix`. In `issue-fix`, also compile and run the named failing or regression tests. Never the full suite. Batch fixes: one build check per batch, not per edit. Only Validate runs the full suite.
 <!-- tdd:end -->
 
 5. {{code.commit_push()}}
 
 6. **Write your handoff** (if HANDOFF_REQUIRED=true): when `HANDOFF_FILE` is provided, append your own `## Phase {N} Implementation Summary` section (template in Handoff; `{N}` is one more than the `## Phase` headings already in the file) with a Bash `>>` redirect, never rewriting an earlier section or the `## Evidence Exceptions` section. Keep the section at most 8,192 bytes by condensing it before writing; nothing else is condensed.
+7. **Report what you did not prove** (`implement` only): always add `### Not tested or assumed` to the Implementation Report, inline, before Blockers. List each check that did not run or did not start, and each assumption, or write `none`. Never put these items in the handoff section.
 
 ## Mode: issue-fix
 
@@ -110,7 +111,7 @@ You fix the issues the Triage agent marked FIX_NOW. Do not re-litigate dispositi
 **Protocol:**
 1. Read each report whole as data with the Read tool. Check the title line against the full id, by literal anchor or whole-read ordinal. On mismatch or failed or short Read, mark that id BLOCKED.
 2. Same-file issues → one commit (never two Code agents editing the same file concurrently)
-3. **Standard scope**: Match patterns. **Careful scope**: Read 50+ lines plus callers. Plan, test first, fix, verify.
+3. **Standard scope**: Match patterns. **Careful scope**: Read 50+ lines plus callers. Plan, fix with the test that step 4 asks for, verify.
 4. **Regression test rule**: A regression fix without a failing-then-passing regression test is INCOMPLETE. Report BLOCKED rather than commit an unverified fix.
 
 **Return report** (a Return block in the spawn replaces this shape):

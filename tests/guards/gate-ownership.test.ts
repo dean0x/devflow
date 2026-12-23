@@ -14,8 +14,8 @@
  *   - every body but Validate's also says that only Validate runs the full suite;
  *   - no body but Validate's instructs a full-suite run, and Polish and
  *     Evaluate instruct no build, test or lint command at all;
- *   - the TDD skill says "affected tests" where it used to say "all tests", and
- *     defines the term once.
+ *   - the TDD skill defines affected tests and orders one affected-tests run
+ *     after the last edit. Its cycle orders targeted tests.
  *
  * The rows are pinned as text, not as intent. A rewording that kept the meaning
  * would still have to change this file, which is the point: the table is the
@@ -26,7 +26,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { ROOT, resolveAgentSource } from '../helpers.js'
+import { ROOT, compiledBuilds, resolveAgentSource } from '../helpers.js'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
@@ -36,8 +36,8 @@ const ONLY_VALIDATE = 'Only Validate runs the full suite.'
 /** The eight bodies that carry a gate row: the three Code variants (D-CODE-VARIANTS) and five reviewing or gating agents. */
 const GATE_ROWS: Readonly<Record<string, string>> = {
   code:
-    'Run the targeted tests for your change in its TDD cycle, plus one affected-tests run after your last edit. ' +
-    'In a fix mode, compile and run the named failing or regression tests. Never the full suite. ' +
+    'Run the targeted tests for your change in its TDD cycle, plus one affected-tests run after your last edit, in `implement` and in `issue-fix`. ' +
+    'In `issue-fix`, also compile and run the named failing or regression tests. Never the full suite. ' +
     'Batch fixes: one build check per batch, not per edit.',
   // Each variant states the part of Code's row that its modes use.
   fix:
@@ -54,15 +54,16 @@ const GATE_ROWS: Readonly<Record<string, string>> = {
 const GATE_BODIES = Object.keys(GATE_ROWS)
 
 /** The line a body must carry: the row, plus the ownership sentence for everyone but Validate. */
-function expectedLine(name: string): string {
-  return `${LABEL} ${GATE_ROWS[name]}${name === 'validate' ? '' : ` ${ONLY_VALIDATE}`}`
+function expectedLine(name: string, tddOff = false): string {
+  const row = tddOff ? GATE_ROWS[name].replace(' in its TDD cycle', '') : GATE_ROWS[name]
+  return `${LABEL} ${row}${name === 'validate' ? '' : ` ${ONLY_VALIDATE}`}`
 }
 
 /** Named collector: gate lines a body does not carry exactly once, or carries reworded. */
-function collectRowDefects(name: string, content: string): string[] {
+function collectRowDefects(name: string, content: string, tddOff = false): string[] {
   const lines = content.split('\n').map(l => l.trim()).filter(l => l.startsWith(LABEL))
   if (lines.length !== 1) return [`${name}: expected exactly one "${LABEL}" line, found ${lines.length}`]
-  return lines[0] === expectedLine(name) ? [] : [`${name}: gate row differs from the pinned text`]
+  return lines[0] === expectedLine(name, tddOff) ? [] : [`${name}: gate row differs from the pinned text`]
 }
 
 /**
@@ -95,15 +96,23 @@ function collectCommandDefects(name: string, content: string): string[] {
     .map(l => `${name}: instructs a build, test or lint command: ${l.trim()}`)
 }
 
-/** Named collector: how the TDD skill departs from "affected tests". */
+const AFFECTED_RUN_ORDER = /\b(?:run\b[^.!?\n]*\baffected[- ]tests\b|affected[- ]tests run\b)/gi
+const TARGETED_REFACTOR = 'Run the targeted tests after every refactoring step.'
+
+/** Named collector: the TDD cycle orders targeted tests and one affected-tests run follows the last edit. */
 function collectTddDefects(skill: string): string[] {
   const defects: string[] = []
   const need = (what: string, ok: boolean): void => { if (!ok) defects.push(what) }
-  need('Step 2 checkpoint says "All affected tests pass"', skill.includes('**Checkpoint:** All affected tests pass.'))
-  need('Step 3 runs the affected tests after every refactoring step', skill.includes('Run the affected tests after every refactoring step.'))
-  need('Step 3 checkpoint says "All affected tests still pass"', skill.includes('**Checkpoint:** All affected tests still pass.'))
-  need('the cycle checklist says "ALL affected tests pass"', skill.includes('ALL affected tests pass, not just the new one'))
-  need('"all tests" no longer stands for the whole suite', !/^\*\*Checkpoint:\*\* All tests (still )?pass/m.test(skill) && !skill.includes('ALL tests pass'))
+  need('the cycle orders targeted tests and assigns one affected-tests run after the last edit', skill.includes(
+    'In each step below, run the targeted tests: the tests of the behavior you work on. The one affected-tests run comes after your last edit; the full suite belongs to Validate.',
+  ))
+  const runs = [...skill.matchAll(AFFECTED_RUN_ORDER)].length
+  need(`the skill orders one affected-tests run (found ${runs})`, runs === 1)
+  need('Step 2 checkpoint says "The targeted tests pass"', skill.includes('**Checkpoint:** The targeted tests pass.'))
+  need('Step 3 runs the targeted tests after every refactoring step', skill.includes(TARGETED_REFACTOR))
+  need('Step 3 checkpoint says "The targeted tests still pass"', skill.includes('**Checkpoint:** The targeted tests still pass.'))
+  need('the cycle checklist says "The targeted tests pass"', skill.includes('The targeted tests pass, not just the new one'))
+  need('the cycle does not order "all tests"', !/^\*\*Checkpoint:\*\* All tests (still )?pass/m.test(skill) && !skill.includes('ALL tests pass'))
   const definitions = skill.split('**Affected tests**').length - 1
   need(`the term is defined exactly once (found ${definitions})`, definitions === 1)
   need('the definition names Jest and Vitest related-test selection', skill.includes('`--findRelatedTests`') && skill.includes("Vitest's `related`"))
@@ -112,17 +121,23 @@ function collectTddDefects(skill: string): string[] {
 }
 
 const body = (name: string): string => resolveAgentSource(name).content
+const codeBuilds = compiledBuilds('agents', 'code').map(build => ({ ...build, tddOff: build.key.endsWith('tdd-off') }))
 
-const tddSkill = (): string =>
-  readFileSync(path.join(ROOT, 'src', 'assets', 'skills', 'test-driven-development', 'SKILL.md'), 'utf-8')
+const tddSkill = (root = ROOT): string =>
+  readFileSync(path.join(root, 'src', 'assets', 'skills', 'test-driven-development', 'SKILL.md'), 'utf-8')
 
 describe('D-GATE-OWNERSHIP: who runs which check', () => {
   it('there are eight gate bodies, one per gate row', () => {
     expect(GATE_BODIES.length).toBeGreaterThanOrEqual(8)
   })
 
-  it('each of the eight bodies carries exactly its pinned gate row', () => {
-    for (const name of GATE_BODIES) expect(collectRowDefects(name, body(name))).toEqual([])
+  it('each other body carries exactly its pinned gate row', () => {
+    for (const name of GATE_BODIES.filter(name => name !== 'code')) expect(collectRowDefects(name, body(name))).toEqual([])
+  })
+
+  it.each(codeBuilds)('$label orders one affected-tests run in both modes', ({ text, tddOff }) => {
+    expect(text.trim().length).toBeGreaterThan(0)
+    expect(collectRowDefects('code', text, tddOff)).toEqual([])
   })
 
   it('every body but Validate\'s says that only Validate runs the full suite', () => {
@@ -139,8 +154,10 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
     for (const name of ['polish', 'evaluate']) expect(collectCommandDefects(name, body(name))).toEqual([])
   })
 
-  it('the TDD skill says "affected tests" and defines the term once', () => {
-    expect(collectTddDefects(tddSkill())).toEqual([])
+  it('the TDD skill orders targeted tests in the cycle and one affected-tests run after the last edit', () => {
+    const skill = tddSkill()
+    expect(skill).toContain('## The Cycle')
+    expect(collectTddDefects(skill)).toEqual([])
   })
 
   it('known-bad probe: a seeded "run the full test suite" line in a copy of code.md is reported', () => {
@@ -151,24 +168,44 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
     expect(collectFullSuiteDefects('validate', seeded), 'Validate owns the suite').toEqual([])
   })
 
-  it('known-bad probe: a reworded row, a lost row and a doubled row are reported', () => {
-    const code = body('code')
-    expect(collectRowDefects('code', code.replace('Never the full suite.', 'Run the suite if you like.'))).toEqual([
-      'code: gate row differs from the pinned text',
-    ])
-    expect(collectRowDefects('code', code.replace(LABEL, '**Gate:**'))).toEqual([
+  it.each(codeBuilds)('$label reports a row without either mode, a lost row and a doubled row', ({ text, tddOff }) => {
+    expect(collectRowDefects('code', text, tddOff)).toEqual([])
+    for (const mode of ['`implement` and ', ' and in `issue-fix`']) {
+      expect(collectRowDefects('code', text.replace(mode, ''), tddOff)).toEqual([
+        'code: gate row differs from the pinned text',
+      ])
+    }
+    expect(collectRowDefects('code', text.replace(LABEL, '**Gate:**'), tddOff)).toEqual([
       'code: expected exactly one "**Gate ownership:**" line, found 0',
     ])
-    expect(collectRowDefects('code', `${code}\n${expectedLine('code')}\n`)).toEqual([
+    expect(collectRowDefects('code', `${text}\n${expectedLine('code', tddOff)}\n`, tddOff)).toEqual([
       'code: expected exactly one "**Gate ownership:**" line, found 2',
     ])
   })
 
-  it('known-bad probe: a build command in Polish and an unqualified "all tests" in the skill are reported', () => {
+  it('known-bad probe: a build command in Polish is reported', () => {
     expect(collectCommandDefects('polish', `${body('polish')}\nThen run \`npm run lint\` to confirm.\n`)).toEqual([
       'polish: instructs a build, test or lint command: Then run `npm run lint` to confirm.',
     ])
-    expect(collectTddDefects(tddSkill().replace('**Checkpoint:** All affected tests pass.', '**Checkpoint:** All tests pass.')).length)
-      .toBeGreaterThan(0)
+  })
+
+  it('reports a second affected-tests run if the old refactor order returns', () => {
+    const skill = tddSkill()
+    expect(collectTddDefects(skill)).toEqual([])
+    expect(collectTddDefects(skill.replace(TARGETED_REFACTOR, 'Run the affected tests after every refactoring step.'))).toEqual([
+      'the skill orders one affected-tests run (found 2)',
+      'Step 3 runs the targeted tests after every refactoring step',
+    ])
+  })
+
+  it.each([
+    ['The one affected-tests run comes after your last edit;', 'Run the affected tests now;', 'the cycle orders targeted tests and assigns one affected-tests run after the last edit'],
+    ['**Checkpoint:** The targeted tests pass.', '**Checkpoint:** All tests pass.', 'the cycle does not order "all tests"'],
+    ['**Checkpoint:** The targeted tests still pass.', '**Checkpoint:** All affected tests still pass.', 'Step 3 checkpoint says "The targeted tests still pass"'],
+    ['The targeted tests pass, not just the new one', 'ALL affected tests pass, not just the new one', 'the cycle checklist says "The targeted tests pass"'],
+  ])('reports a changed TDD rule: %s', (rule, wrong, defect) => {
+    const skill = tddSkill()
+    expect(collectTddDefects(skill)).toEqual([])
+    expect(collectTddDefects(skill.replace(rule, wrong))).toContain(defect)
   })
 })
