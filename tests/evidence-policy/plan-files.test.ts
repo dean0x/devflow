@@ -1297,6 +1297,20 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expectPath(run(['report', file, '--run', names], cwd), file.slice(0, -5));
     });
 
+    it('promotes only the passing path in a group and leaves refused entries alone', () => {
+      const dir = claimRun();
+      const refused = stageAt(dir, 'performance');
+      const passing = stageAt(dir);
+      const names = `performance,${reviewNames}`;
+      fs.writeFileSync(refused, 'kept');
+      expectClosed(checkStage(refused, names), 2);
+      expectPath(checkStage(passing, names), passing);
+      fs.writeFileSync(passing, cleanReview);
+      expectPromoted(passing, names, cleanReview);
+      expect(fs.readFileSync(refused, 'utf8')).toBe('kept');
+      expect(fs.readdirSync(dir).sort()).toEqual(['performance.md.part', 'security.md']);
+    });
+
     it.each(['link', 'foreign', 'final'])('rechecks for a %s entry at promotion', (kind) => {
       const dir = claimRun();
       const file = stageAt(dir);
