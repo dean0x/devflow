@@ -7,10 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.31.2] - 2026-12-23
+
 ### Fixed
 
-- **Review texts are correct and agree** ([#919](https://github.com/dean0x/devflow/issues/919)). The accessibility and security skills now match WCAG 2.2, NIST SP 800-63B-4 and the current OWASP lists. The complexity skill grades a function with one table. The consistency skill reports style only where the project sets the rule. A pre-existing issue is reported only when it is CRITICAL, and the summary tables have a cell for it. Reviews no longer print a score.
-- **Reviews say what they leave out.** Each report has a `Not listed` line with the number of Suggestions above the limit of 3. The review summary gives the total.
+- **Review facts are correct** ([#919](https://github.com/dean0x/devflow/issues/919)). Some accessibility and security review texts had wrong or old facts, so a review could report a false problem. For example, they put the Focus Appearance rule of WCAG 2.2 at level AA, but it is level AAA. The texts now match WCAG 2.2, NIST SP 800-63B-4, the OWASP Top 10 of 2025 and the OWASP API Security Top 10 of 2023.
+- **Review rules agree.** Some review texts gave different rules for the same problem. For example, the complexity texts had two sets of limits, so one function could get two grades. Now one table sets the grade. Reviews report formatting, naming case and import order only where CLAUDE.md, `.editorconfig` or a linter config sets the rule. They report a pre-existing issue only if it is CRITICAL, and the summary tables now count it.
+- **Reviews say what they leave out.** A review report lists at most 3 Suggestions. Before, it did not tell you when it left some out. Now each report has a `Not listed` line with the number, and the review summary gives the total.
+- **No score in review reports.** The reports no longer have a score from 1 to 10. The issue counts and the recommendation stay.
+
+### Upgrade notes
+
+- Update Devflow, then run `devflow init`. Init installs the corrected review texts. It also removes one file that Devflow no longer uses: `references/report-template.md` of the `review-methodology` skill.
 
 ---
 
@@ -2840,7 +2850,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.31.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.31.2...HEAD
+[3.31.2]: https://github.com/dean0x/devflow/compare/v3.31.1...v3.31.2
 [3.31.1]: https://github.com/dean0x/devflow/compare/v3.31.0...v3.31.1
 [3.31.0]: https://github.com/dean0x/devflow/compare/v3.30.0...v3.31.0
 [3.30.0]: https://github.com/dean0x/devflow/compare/v3.29.1...v3.30.0
