@@ -251,7 +251,9 @@ describe('computeFpRatio — pure fp_ratio formula', () => {
 // Each read is loud, so a missing build fails the file instead of skipping it.
 // -------------------------------------------------------------------------
 
-const WRITER_LINE = 'Put text not for public posting in a final `## Private notes` section.'
+const PRIVATE_NOTE = 'Put text not for public posting in a final `## Private notes` section'
+const WRITER_LINE = `${PRIVATE_NOTE}.`
+const RETURN_LINE = `${PRIVATE_NOTE} before the end line.`
 const RESOLVE_TEMPLATE_LINE = 'Use the template from the Output Artifact section below.'
 /** What the generated post rule and Step 0e-i step 4 state alike: the word boundary and the end rank of a section. */
 const SHARED_RULE_PHRASES = [
@@ -314,7 +316,7 @@ const defectIf = (defective: boolean, message: string): string[] => (defective ?
 /** The cut holds the writer line once, and holds `expected` (that line with the text around it that fixes its place) once. */
 const writerLineCheck = (expected: string): KindRule['check'] => (part, at, name) => [
   ...defectIf(countOf(part, expected) !== 1, `${at}: the ${name} lacks the writer line in its place`),
-  ...defectIf(countOf(part, WRITER_LINE) !== 1, `${at}: the ${name} holds ${countOf(part, WRITER_LINE)} writer lines, expected 1`),
+  ...defectIf(countOf(part, PRIVATE_NOTE) !== 1, `${at}: the ${name} holds ${countOf(part, PRIVATE_NOTE)} writer lines, expected 1`),
 ]
 
 /** Step 4 of Step 0e-i is one line; each needle is a clause of the cut that it states. */
@@ -325,15 +327,15 @@ const priorSummaryCheck: KindRule['check'] = (part, at, name) => {
 }
 
 /**
- * How each kind of file falls short of the private-section lines: the Synthesize Output list holds the writer line as its
- * second item, before the Write step, /resolve Phase 5 holds it once right after the template sentence, /code-review
+ * Synthesize keeps the private section before the end line of its reply. /resolve Phase 5 holds the rule once
+ * right after the template sentence. /code-review
  * Step 0e-i step 4 states the grammar of the cut (fenced or not, the word boundary and the end rank of the post rule, the
  * tie-break and the failure outcome), and the generated post rule states the two shared phrases that step 4 copies.
  */
 const KIND_RULES: Readonly<Record<PrivateMarkerKind, KindRule>> = {
   synthesize: {
     scope: { name: 'Output list', start: '**Output:**', end: 'Report format:' },
-    check: writerLineCheck(`\n2. ${WRITER_LINE}\n`),
+    check: writerLineCheck(RETURN_LINE),
   },
   resolve: {
     scope: { name: 'Phase 5', start: '### Phase 5: Write resolution-summary.md', end: '### Phase 6: Polish' },
@@ -387,7 +389,7 @@ describe('private sections stay out of posted summaries — writer lines and the
   const CODE_REVIEW_CLAUSE = ` minus each section from a heading line (fenced or not) with ${BOUNDARY_PHRASE}, to the next unfenced heading ${RANK_PHRASE}. Close any fence it leaves open. When unsure, cut more; if the cut fails, PRIOR_RESOLUTIONS=(none). ${WRITE_NEEDLE}; ${NEVER_COPY_NEEDLE}`
   const SEEDED_REMOVALS: Readonly<Record<PrivateMarkerKind, { readonly remove: (body: string) => string; readonly defects: (label: string) => string[] }>> = {
     synthesize: {
-      remove: body => seedOnce(body, `2. ${WRITER_LINE}\n`, ''),
+      remove: body => seedOnce(body, `3. ${RETURN_LINE}\n`, ''),
       defects: label => [`${label}: the Output list lacks the writer line in its place`, `${label}: the Output list holds 0 writer lines, expected 1`],
     },
     resolve: {
@@ -409,8 +411,8 @@ describe('private sections stay out of posted summaries — writer lines and the
     expect(collectPrivateMarkerDefects(seeded)).toEqual(SEEDED_REMOVALS[kind].defects(label))
   })
 
-  it.each(PRIVATE_MARKER_FILES.filter(f => f.kind === 'synthesize'))('known-bad probe, $label: a writer line numbered 4 instead of 2 is reported', ({ label }) => {
-    const seeded = withEditedFile(label, body => seedOnce(body, `\n2. ${WRITER_LINE}\n`, `\n4. ${WRITER_LINE}\n`))
+  it.each(PRIVATE_MARKER_FILES.filter(f => f.kind === 'synthesize'))('known-bad probe, $label: a private section after the end line is reported', ({ label }) => {
+    const seeded = withEditedFile(label, body => seedOnce(body, RETURN_LINE, `${PRIVATE_NOTE} after the end line.`))
     expect(collectPrivateMarkerDefects(seeded)).toEqual([`${label}: the Output list lacks the writer line in its place`])
   })
 

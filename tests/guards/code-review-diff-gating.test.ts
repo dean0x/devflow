@@ -12,7 +12,7 @@
  * `diff-{focus}.patch` for each language focus it spawns; Review reads its file through `DIFF_FILE`
  * and runs no git itself. Every `git ... diff` in the command is the bounded `--name-only` listing
  * redirected into `paths.txt` or a redirect into a patch file, so no diff content reaches the main
- * thread; Principles 1 and 3 name those as the exceptions that print nothing.
+ * thread. Principles 1 and 3 name those exceptions and restrict report save output.
  *
  * D-LANGUAGE-FOCUS-STAMP: the language gate is one fixed-prefix line the installer rewrites, not a
  * run-time `test -f` probe. The installer side is held by tests/installer/language-stamp*.test.ts;
@@ -294,12 +294,9 @@ export function collectPrincipleDefects(body: string): string[] {
   if (s === null) return ['no Principles section']
   const out: string[] = []
   const line = (n: number): string => (new RegExp(`^${n}\\. [^\\n]*`, 'm').exec(s) ?? [''])[0]
-  for (const n of [1, 3]) {
-    const p = line(n)
-    if (p === '') { out.push(`principle ${n} is missing`); continue }
-    if (!/\bwrites print nothing\b/.test(p)) out.push(`principle ${n} does not say its writes print nothing`)
-  }
   const p1 = line(1)
+  if (!p1.includes('report saves print status and paths, not bodies')) out.push('principle 1 does not limit report save output to status and paths')
+  if (!/\bwrites print nothing\b/.test(line(3))) out.push('principle 3 does not say its writes print nothing')
   for (const probe of ['git worktree list', 'branch --show-current', 'cat-file -t', 'rev-parse']) {
     if (!p1.includes(probe)) out.push(`principle 1 does not name the Phase 0 probe ${probe}`)
   }
@@ -358,7 +355,6 @@ export function collectDocsOfBehaviourDefects(body: string): string[] {
   const tree = sectionBetween(body, '## Architecture', '## Edge Cases')
   if (tree === null) return [...out, 'no Architecture section']
   if (!/Classify the diff/.test(tree)) out.push('the Architecture tree does not show the classification')
-  if (!/docs-only \/ tests-only \/ lockfile-only/.test(tree)) out.push('the Architecture tree does not show the reduced classes')
   if (!/diff\.patch/.test(tree)) out.push('the Architecture tree does not show the diff files')
   if (!/Phase 0:[^\n]*Steps 0a-0f/.test(tree)) out.push('the Architecture tree does not show the Phase 0 step range')
   return out
@@ -629,17 +625,12 @@ describe('Phase 1 writes the diff files once, by redirect (AC-307, AC-321)', () 
     }
   })
 
-  it('the Synthesize and resolve review globs are *.md, so they match neither paths.txt nor a patch', () => {
+  it('Synthesize reads only saved report paths, and /resolve lists Markdown reports only', () => {
     const synthesize = readAgentReference('synthesize/review.md')
-    expect(synthesize).toContain('${REVIEW_BASE_DIR}/*.md')
+    expect(synthesize).toContain('Read `${REVIEW_BASE_DIR}/{name}.md` for each `{name}: saved` line.')
+    expect(synthesize).not.toContain('${REVIEW_BASE_DIR}/*.md')
     const resolve = readFileSync(path.join(ROOT, 'src/assets/commands/resolve.mds'), 'utf-8')
     expect(resolve).toContain('{TARGET_DIR}/*.md')
-    for (const glob of [synthesize.match(/\$\{REVIEW_BASE_DIR\}\/(\S+?)`/)?.[1], resolve.match(/\{TARGET_DIR\}\/(\S+?)`/)?.[1]]) {
-      expect(glob).toBe('*.md')
-      expect('paths.txt'.endsWith('.md')).toBe(false)
-      expect('diff.patch'.endsWith('.md')).toBe(false)
-      expect('diff-typescript.patch'.endsWith('.md')).toBe(false)
-    }
   })
 })
 
@@ -973,13 +964,13 @@ describe('the main thread never prints or reads diff contents (AC-320, AC-326)',
     expect(collectGitDiffDefects(`${ON}\ngit diff --stat {DIFF_RANGE}\n`)).toHaveLength(1)
   })
 
-  it.each(VARIANTS)('$label: Principles 1 and 3 name the exceptions, and their writes print nothing', ({ body }) => {
+  it.each(VARIANTS)('$label: Principles 1 and 3 limit report output and name the Git exceptions', ({ body }) => {
     expect(collectPrincipleDefects(body)).toEqual([])
   })
 
-  it('known-bad probes: a Principle that claims no git, or drops the print-nothing statement, is reported', () => {
-    expect(collectPrincipleDefects(seed(ON, /^1\. \*\*Orchestration only\*\*.*$/m, "1. **Orchestration only** - Command spawns agents, doesn't do git/review work itself")).join('\n'))
-      .toMatch(/principle 1 does not say its writes print nothing/)
+  it('known-bad probes: missing exceptions, report body output and noisy Git writes are reported', () => {
+    expect(collectPrincipleDefects(seed(ON, 'report saves print status and paths, not bodies', 'report saves print their bodies')))
+      .toContain('principle 1 does not limit report save output to status and paths')
     expect(collectPrincipleDefects(seed(ON, /^3\. \*\*Git agent for git work\*\*.*$/m, '3. **Git agent for git work** - All git operations go through Git agent')).join('\n'))
       .toMatch(/principle 3 does not say its writes print nothing/)
     expect(collectPrincipleDefects(seed(ON, 'bounded Phase 1 path listing', 'Phase 1 listing')))

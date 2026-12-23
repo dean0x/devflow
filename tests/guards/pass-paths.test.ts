@@ -681,7 +681,7 @@ describe('/code-review passes the PR body and the cut prior resolutions as files
         .toEqual(['c: the Review spawn does not pass the PR body path', "c: a spawn still wraps a file's text in containment markers"])
       expect(collectCodeReviewDefects('c', seedOnce(text, `${PRIOR_LINE}\n{COMPLIANCE_FOCUS_DIRECTIVE}`, 'PRIOR_RESOLUTIONS: {prior_resolutions}\n{COMPLIANCE_FOCUS_DIRECTIVE}')))
         .toEqual(['c: the Review spawn does not pass the prior resolutions path'])
-      expect(collectCodeReviewDefects('c', seedOnce(text, `${PRIOR_LINE}\nOutput:`, `PRIOR_RESOLUTIONS: ${wrappedPrior}\nOutput:`)))
+      expect(collectCodeReviewDefects('c', seedOnce(text, `${PRIOR_LINE}\nREPORTS:`, `PRIOR_RESOLUTIONS: ${wrappedPrior}\nREPORTS:`)))
         .toEqual(['c: the Synthesize spawn does not pass the prior resolutions path', "c: a spawn still wraps a file's text in containment markers"])
     }
   })
