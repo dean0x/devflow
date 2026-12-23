@@ -252,7 +252,7 @@ Use these steps for the Debug spawns:
 {{save.report_wait()}}
 
 Set `{names}` to the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary`, comma-separated with no spaces.
-If the first call of Save step 2 does not pass, set {name}: not saved with the reason check failed for every run name. Print the Save step 5 lines. Go to Phase 7.
+If the first call of Save step 2 does not pass, set `{name}: not saved` with the reason `check failed` for every run name. Print each Save step 5 line once. Go to Phase 7.
 
 {{save.report_save("bug-analysis", "{ANALYSIS_DIR}")}}
 

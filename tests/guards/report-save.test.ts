@@ -93,7 +93,7 @@ const collectCall = (directory: string): string =>
   `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" collect '{${directory}}' --run {names} {pairs}); echo "exit=$?"`
 
 const setupFailure = (command: Command): string =>
-  `If the first call of Save step 2 does not pass, set {name}: not saved with the reason check failed for every run name. Print the Save step 5 lines. Go to ${command.reportStep.match(/Phase \d+/)?.[0]}.`
+  `If the first call of Save step 2 does not pass, set \`{name}: not saved\` with the reason \`check failed\` for every run name. Print each Save step 5 line once. Go to ${command.reportStep.match(/Phase \d+/)?.[0]}.`
 
 function protocolDefects(command: Command, text: string): string[] {
   const [, afterHeading = ''] = text.split(command.saveReports)

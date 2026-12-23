@@ -112,7 +112,7 @@ Use these steps for the Research spawns:
 {{save.report_wait()}}
 
 Set `{names}` to the distinct types in `RESEARCH_PLAN` plus `research-summary`, comma-separated with no spaces.
-If the first call of Save step 2 does not pass, set {name}: not saved with the reason check failed for every run name. Print the Save step 5 lines. Go to Phase 6.
+If the first call of Save step 2 does not pass, set `{name}: not saved` with the reason `check failed` for every run name. Print each Save step 5 line once. Go to Phase 6.
 
 {{save.report_save("research", "{RESEARCH_DIR}")}}
 
