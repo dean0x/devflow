@@ -38,7 +38,7 @@ If the agent returns a report as text and writes no file, use this cap line inst
 Report cap: none. No report file. Return the whole report, even with zero findings.
 ```
 
-The command that starts the agent saves the report. `/code-review`, `/bug-analysis` and `/research` do this for each agent report and for the summary.
+For such agents, `/code-review`, `/bug-analysis` and `/research` save each report and the summary.
 
 ## Tool Restrictions
 
