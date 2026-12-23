@@ -30,7 +30,11 @@ const floors = [
   ['implement', 'large, with Overview', 30],
   ['plan', 'small', 11],
   ['plan', 'large', 30],
-  ['code-review', '8 focuses', 10],
+  // This case does not count the saved reports. It counts 2,000 bytes per focus reply.
+  // The command gets each full reply and writes it once. The mean report size in the median fixture set is 8,284 bytes after rounding.
+  // Count eight such reports twice instead of the reply estimates: 277,635 bytes against the frozen 179,533 bytes.
+  // The plan accepts this cost.
+  ['code-review', '8 focuses, prompt text only', 10],
   ['resolve', 'lean, 3 focuses', 10],
 ] as const
 
@@ -39,7 +43,7 @@ const frozenTotals = [
   ['implement / large, with Overview', 234_259],
   ['plan / small', 252_656],
   ['plan / large', 438_131],
-  ['code-review / 8 focuses', 179_533],
+  ['code-review / 8 focuses, prompt text only', 179_533],
   ['resolve / lean, 3 focuses', 164_606],
 ] as const
 

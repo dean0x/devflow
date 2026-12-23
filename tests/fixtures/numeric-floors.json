@@ -37,7 +37,7 @@
     {
       "id": "context-savings-code-review",
       "floor": 10,
-      "pattern": "['code-review', '8 focuses', 10]",
+      "pattern": "['code-review', '8 focuses, prompt text only', 10]",
       "occurrences": 1,
       "sourceFile": "tests/context-budget.test.ts",
       "description": "Old value: 0 (placeholder). New value: 10 percent. Enforce the static target for the default 8-focus review with a guidance range."
