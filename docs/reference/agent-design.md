@@ -32,6 +32,12 @@ Report cap: [the final message is at most about 1,500 tokens; longer material go
 [What to escalate vs handle autonomously]
 ```
 
+If the agent returns a report as text and writes no file, use this cap line instead:
+
+```markdown
+Report cap: none. No report file. Return the whole report, even with zero findings.
+```
+
 ## Tool Restrictions
 
 Use the `tools` frontmatter field to restrict which tools an agent can access. Claude Code enforces this at platform level — the agent physically cannot call tools outside the allowlist. This is far more reliable than prompt-level prohibitions.

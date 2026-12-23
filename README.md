@@ -40,7 +40,7 @@ you: /code-review
 
   Review ×12             security, architecture, performance, complexity, … (up to 20, in parallel)
   Synthesize             18 findings ranked by severity + confidence
-  /code-review           saves the focus reports and review-summary.md
+  /code-review           saves the focus reports and review-summary.md from the replies
 
 you: /resolve
 
@@ -169,6 +169,8 @@ To keep the knowledge bases or conventions local, add `.devflow/features/` or `.
 | `/release` | Adaptive release with learned configuration |
 
 See [docs/commands.md](https://github.com/dean0x/devflow/blob/main/docs/commands.md) for detailed usage.
+
+If a focus report or the summary is missing, `/code-review` posts no summary comment and does not update its head marker.
 
 **PR-comment publication** for `/code-review` and `/resolve` is visibility-gated (counts-only stub on public repos by default) and every posted body is secret-scrubbed before it leaves your machine. Configure via `reviewPublication` (`auto`, `full` or `off`) in your personal `.devflow/config.json`; a team value in [`.devflow/project.json`](#team-settings) is only a ceiling: it can lower yours, never raise it. A summary section whose heading starts with the word `Private`, for example `## Private notes`, stays out of the comment. Under a `required` evidence policy, `off` still posts the counts-only stub, so a record reaches the PR unless no public text remains. The [test-plan evidence](#test-plan-evidence) comment is a stub unless `reviewPublication` is `full` — details in [docs/commands.md](https://github.com/dean0x/devflow/blob/main/docs/commands.md).
 

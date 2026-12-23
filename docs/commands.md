@@ -98,7 +98,7 @@ Each Review agent produces findings with:
 - **Location**: Exact file:line reference
 - **Fix**: Specific code solution
 
-One command can review several worktrees. `/code-review` checks the run folder and saves each focus report and the summary from the agent replies. It lists the saved paths. If a save fails, it names the report and tells you to run the command again. It marks the head as reviewed and can post the summary only when all reports and the summary are saved. The [publication rules](#pr-comment-publication) also apply to each comment. If a comment already exists for the same cycle and timestamp, `/code-review` does not post it again.
+One command can review several worktrees. `/code-review` saves each focus report and the summary from the agent replies. It lists the saved paths and [gives rerun instructions](#report-saves) for each report it cannot save. The diff ends at the commit that `/code-review` reads before it builds the diff. It updates the marker to that commit only if it saves every focus report and the summary. A commit that you make during the run stays for the next review. The command can post the summary only if it saves every focus report and the summary. The [publication rules](#pr-comment-publication) also apply. If a comment already exists for the same cycle and timestamp, `/code-review` does not post it again.
 
 ```
 /code-review                 # Review current branch (or all worktrees)
@@ -187,6 +187,8 @@ Multi-type research with parallel investigators and trust-aware synthesis:
 3. **Synthesize** — Trust-aware synthesis weights sources by reliability
 4. **Report** — `/research` saves each type report and the summary from the agent replies in `.devflow/docs/research/`
 
+`/research` prints the saved type and summary paths. See [report saves](#report-saves) for what happens if a report is missing.
+
 ```
 /research "what rate limiting libraries exist for Node.js"
 /research "how do competitors handle file uploads"
@@ -219,12 +221,22 @@ Proactive bug finding with static and semantic analysis. Runs specialized analyz
 4. **Synthesize** — Combine static and semantic findings into actionable report
 5. **Report** — `/bug-analysis` saves each focus report and the summary from the agent replies in `.devflow/docs/bug-analysis/`
 
-By default, `/bug-analysis` analyzes only commits since the last marked run. The marker moves only if it saves every report and the summary. This also requires that every tool due to run completed or that `--no-static` is set. If a tool did not complete, fix the tool or run with `--no-static`. The next run covers the same commits. Findings are compatible with `/resolve` for automatic issue resolution.
+By default, `/bug-analysis` analyzes only commits since the last marked run. The marker records the commit that `/bug-analysis` reads before it builds the diff. A commit that you make during the run stays for the next analysis. The marker moves only if the command saves every focus report and the summary. This also requires every scheduled scan to complete, unless `--no-static` is set. If a scan does not complete, fix the tool or run with `--no-static`. See [report saves](#report-saves) for rerun instructions. `/resolve` can use the findings.
 
 ```
 /bug-analysis                # Analyze current branch (incremental)
 /bug-analysis --full         # Full analysis (ignore previous runs)
 ```
+
+## Report saves
+
+Review, Debug, Research and Synthesize return the whole report as text, even when you start them directly. They write no report file. `/code-review`, `/bug-analysis` and `/research` save these replies, even when there are no findings.
+
+Each group can wait up to 60 minutes for pending replies. If the timer ends first, the command marks pending replies as missing and ignores late replies. The command uses `check --first` once per run folder, before the first save. If that check fails, it saves no reports and skips synthesis. Otherwise, synthesis can use the reports that the command saved and names each missing focus or type.
+
+The save script checks the report and keeps its contents through the last end line outside a code fence. It drops blank lines and known platform trailers after that line. If other text follows, it prints a note or refuses the save if it finds more report structure. For titles that it checks, it refuses an empty title, a placeholder or a title that names another report in the same family. It keeps other unusual titles and prints a note.
+
+If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.` The rerun line keeps the same arguments in the same order, including `--full` if you used it.
 
 ## Ambient Mode
 
