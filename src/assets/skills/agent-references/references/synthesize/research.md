@@ -1,12 +1,16 @@
 ## Mode: Research
 
 **Mode inputs:**
-- **Research outputs** (research mode): Paths to Research agent output files on disk + RESEARCH_BASE_DIR for writing summary
+- **RESEARCH_BASE_DIR**: Directory for this run.
+- **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per research type.
 
 Synthesize outputs from multiple Research agents with trust-aware merging.
 
 **Process:**
-1. Read all Research agent output files from the provided RESEARCH_OUTPUTS paths
+1. Use the `REPORTS:` list.
+   - Read `${RESEARCH_BASE_DIR}/{name}.md` for each `{name}: saved` line.
+   - Do not read the file for a `{name}: not saved` line.
+   - Do not list the folder.
 2. Extract trust tier from each output's `<!-- trust: {tier} -->` header
 3. Group findings by topic across Research agents
 4. Apply trust-aware merging:
@@ -17,10 +21,8 @@ Synthesize outputs from multiple Research agents with trust-aware merging.
 6. Identify convergent findings (multiple Research agents agree) and divergent findings (Research agents disagree)
 
 **Output:**
-**CRITICAL**: Write the summary to disk using the Write tool:
-1. Create directory: `mkdir -p ${RESEARCH_BASE_DIR}`
-2. Write to `${RESEARCH_BASE_DIR}/research-summary.md` using Write tool
-3. Confirm file written in final message
+1. Return the whole summary from the template's first line to its last line. Write no file.
+2. If all reports are `not saved`, show `0 (none)` for Research agents. Give no findings or recommendations. State that no reports were saved under Limitations. Use `unknown` for any missing metadata.
 
 Report format:
 
@@ -58,4 +60,5 @@ Report format:
 
 ## Limitations
 {scope boundaries, what was not researched}
+<!-- end of research summary -->
 ```

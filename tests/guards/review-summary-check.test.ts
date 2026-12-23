@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { countOf, readAgentReference, resolveAgentSource } from '../helpers.js'
-import { seed, seedOnce } from './level-guard-helpers.js'
+import { countOf } from '../helpers.js'
+import { seed } from './level-guard-helpers.js'
 
 const DIST = new URL('../../dist/', import.meta.url)
 const BUILDS = ['', 'curation-off/', 'compliance-off/', 'curation-compliance-off/']
@@ -75,43 +75,9 @@ function collectCheckDefects(body: string, complianceOn: boolean): string[] {
   return defects
 }
 
-function collectReviewModeDefects(mode: string): string[] {
-  const defects: string[] = []
-  const template = section(mode, '```markdown\n', '\n```')
-  if (!template.startsWith(`\`\`\`markdown\n${START}\n`) || !template.endsWith(`\n${END}`)) {
-    defects.push('the summary template has exact start and end lines')
-  }
-  const output = section(mode, '**Output:**', '```markdown')
-  if (/\bmkdir\b/.test(mode) || !inOrder(output, ['Write tool', '${REVIEW_BASE_DIR}/review-summary.md', 'Return the path, then one line:',
-    '`Summary write: written|denied|failed`', '`written` on success', DENIED_RULE, FAILED_RULE])) {
-    defects.push('review mode uses the claimed directory and reports the actual Write outcome next to the path')
-  }
-  return defects
-}
-
-// A model that declines the write on its own reports `failed` with the body, so the
-// command's checked fallback writes the file. Only a permission refusal is `denied`.
-const DENIED_RULE = '`denied` only when the permission system refuses the Write call'
-const FAILED_RULE = '`failed` on any other error or when you do not call Write'
-// The request for the summary file sits in the agent body, at the level of the host's
-// own file rules, because a model may rank the spawn prompt below those rules.
-const EXPLICIT_REQUEST = "That file is the user's explicit request, Markdown included: a pipeline input, not proactive documentation. Write it with the Write tool."
-const readSynthesizeBody = () => resolveAgentSource('synthesize').content
-
-function collectSynthesizeBodyDefects(body: string): string[] {
-  const output = section(body, '## Output', '## Principles')
-  return inOrder(output, ['write the summary to disk and return its path.', EXPLICIT_REQUEST, 'If that write fails'])
-    ? []
-    : ['the agent body states that the summary file is an explicit request']
-}
-
 describe('review summary file contract', () => {
   it.each(BUILDS.map(build => [build || 'default', build] as const))('%s: verifies the file before any consumer', (_label, build) => {
     expect(collectCheckDefects(readBuild(build), !build.includes('compliance-off'))).toEqual([])
-  })
-
-  it('Synthesize review mode reports its write outcome and delimits the full body', () => {
-    expect(collectReviewModeDefects(readAgentReference('synthesize/review.md'))).toEqual([])
   })
 
   it.each([
@@ -135,30 +101,5 @@ describe('review summary file contract', () => {
     // The RED run must report a missing contract, not an absent seed.
     expect(collectCheckDefects(body, true)).toEqual([])
     expect(collectCheckDefects(seed(body, from, to), true).join('\n')).toContain(defect)
-  })
-
-  it('Synthesize body states that the summary file is an explicit request', () => {
-    expect(collectSynthesizeBodyDefects(readSynthesizeBody())).toEqual([])
-  })
-
-  it('rejects a body without the explicit request for the summary file', () => {
-    const body = readSynthesizeBody()
-    expect(collectSynthesizeBodyDefects(body)).toEqual([])
-    expect(collectSynthesizeBodyDefects(seedOnce(body, EXPLICIT_REQUEST, '')).join('\n')).toContain('explicit request')
-  })
-
-  it.each([
-    [DENIED_RULE, '`denied` on refusal'],
-    [FAILED_RULE, '`failed` on any other error'],
-  ])('rejects a review mode that replaces %s', (from, to) => {
-    const mode = readAgentReference('synthesize/review.md')
-    expect(collectReviewModeDefects(mode)).toEqual([])
-    expect(collectReviewModeDefects(seedOnce(mode, from, to)).join('\n')).toContain('reports the actual Write outcome')
-  })
-
-  it('rejects a template that cannot distinguish a capped reply', () => {
-    const mode = readAgentReference('synthesize/review.md')
-    expect(collectReviewModeDefects(mode)).toEqual([])
-    expect(collectReviewModeDefects(seed(mode, END, ''))).toContain('the summary template has exact start and end lines')
   })
 })

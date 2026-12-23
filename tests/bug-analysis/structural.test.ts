@@ -2108,6 +2108,36 @@ describe('bug-analysis.md — Debug agent spawning', () => {
 // Group 5: Synthesize agent — bug-analysis mode
 // ---------------------------------------------------------------------------
 
+const REPORTS_RISK = 'UNKNOWN (report not saved)';
+
+function collectMissingReportRiskDefects(reference: string): string[] {
+  const out: string[] = [];
+  const process = sectionBetween(reference, '**Process:**', '**Output:**') ?? '';
+  const clean = process.split('\n').find(line => line.includes('CLEAN only when STATIC_STATUS')) ?? '';
+  if (!/every focus in `REPORTS:` to be `saved`/.test(clean)) out.push('CLEAN requires every focus saved');
+  const riskRule = process.split('\n').find(line => line.includes(REPORTS_RISK)) ?? '';
+  if (!/any focus[^\n]*`not saved`/.test(riskRule) || !/unless[^\n]*CRITICAL or HIGH/.test(riskRule)) {
+    out.push('a missing report yields unknown risk unless findings give CRITICAL or HIGH');
+  }
+  const template = reference.split('\n').find(line => line.startsWith('## Risk Assessment:')) ?? '';
+  if (!template.includes(REPORTS_RISK)) out.push('the template offers unknown risk for a missing report');
+  return out;
+}
+
+it('bug-analysis mode requires saved reports before it can report CLEAN', () => {
+  expect(collectMissingReportRiskDefects(readAgentReference('synthesize/bug-analysis.md'))).toEqual([]);
+});
+
+it('bug-analysis mode rejects a CLEAN rule that ignores missing reports', () => {
+  const reference = readAgentReference('synthesize/bug-analysis.md');
+  expect(collectMissingReportRiskDefects(seedOnce(reference, 'every focus in `REPORTS:` to be `saved`', 'at least one saved focus')))
+    .toEqual(['CLEAN requires every focus saved']);
+  expect(collectMissingReportRiskDefects(seedOnce(reference, 'unless the findings give CRITICAL or HIGH', 'in every case')))
+    .toEqual(['a missing report yields unknown risk unless findings give CRITICAL or HIGH']);
+  expect(collectMissingReportRiskDefects(seedOnce(reference, ` | ${REPORTS_RISK} |`, ' |')))
+    .toEqual(['the template offers unknown risk for a missing report']);
+});
+
 describe('bug-analysis.md — Synthesize agent', () => {
   it('Phase 6 spawns the Synthesize agent with mode: bug-analysis', () => {
     const phase6 = extractSection(content, '### Phase 6:', '### Phase 7:');
