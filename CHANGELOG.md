@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Debug judges the cause in the main session** ([#922](https://github.com/dean0x/devflow/issues/922)). `/debug` tries at most one extra round of hypotheses. If the reports do not establish a cause, `/debug` says so and offers no fix.
-- **Implementation reports show gaps.** The final `/implement` report lists the checks that Code did not run and the assumptions it made.
+- **Implementation reports show gaps.** The final `/implement` report lists the checks that Code did not run and the assumptions it made. Code no longer reports a task as complete if a required check did not run or did not pass.
 - **Code runs the affected tests once after its last edit.** It runs only targeted tests during the test cycle. New code follows the project's error style. New projects use Result types.
 
 ### Fixed
