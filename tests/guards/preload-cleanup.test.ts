@@ -8,8 +8,8 @@
  *     `apply-feature-knowledge` and its own body says to check a kept assertion against the code;
  *   - Setup holds its input rules in its Core rules, so it drops `boundary-validation`;
  *   - Synthesize reads no skill: the three review categories sit in its review mode as a table
- *     (`review-methodology` is gone), and its callers pass every output path (`docs-framework` is gone,
- *     with `/plan` and `/research` loading the skill on the main thread where they name a document);
+ *     (`review-methodology` is gone), and its report commands save its reply (`docs-framework` is gone).
+ *     `/plan` and `/research` load the skill in the main session where they name a document;
  *   - Triage drops `security` for D-TRIAGE-SECURITY-INLINE: the security-finding definition and the
  *     never-quote-a-live-secret rule, inline in about 400 bytes.
  *
