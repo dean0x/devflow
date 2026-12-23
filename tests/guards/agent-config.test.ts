@@ -64,6 +64,8 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
+import { isDeepStrictEqual } from 'node:util';
+import { parseDocument } from 'yaml';
 
 import { getAllAgentNames } from '../../src/core/plugins.js';
 import { CODE_AGENT_TYPES, ROOT, codeSlugOf, compiledBuilds, resolveAgentSource, splitFrontmatter, walkFiles } from '../helpers.js';
@@ -105,6 +107,7 @@ const KNOWN_KEYS: readonly string[] = [
   'tools',
   'disallowedTools',
   'omitClaudeMd',
+  'hooks',
 ];
 
 // ---------------------------------------------------------------------------
@@ -606,6 +609,44 @@ describe('completeness: every registered agent has a row', () => {
     expect(collectCompletenessViolations(['code'], ['code', 'gone'])).toEqual([
       'gone: has a row but is not a registered agent',
     ]);
+  });
+});
+
+const REPORT_HOOK_AGENTS = ['review', 'debug', 'research', 'synthesize'];
+const REPORT_HOOK = {
+  type: 'command',
+  command: '[ -d "$HOME/.devflow/report-copies" ] && node "$HOME/.devflow/scripts/plan-files.cjs" store >/dev/null 2>&1; exit 0',
+  timeout: 10,
+};
+const REPORT_HOOKS = {
+  PostToolUse: [{ matcher: 'SubagentHandback', hooks: [REPORT_HOOK] }],
+  Stop: [{ hooks: [REPORT_HOOK] }],
+};
+
+function collectReportHookViolations(name: string, text: string): string[] {
+  const split = splitFrontmatter(text);
+  if (!split) return ['no frontmatter'];
+  const doc = parseDocument(split.inner);
+  if (doc.errors.length > 0) return doc.errors.map(error => error.message);
+  const parsed: unknown = doc.toJS();
+  if (typeof parsed !== 'object' || parsed === null) return ['frontmatter is not a map'];
+  if (!REPORT_HOOK_AGENTS.includes(name)) return 'hooks' in parsed ? ['unexpected hooks block'] : [];
+  return 'hooks' in parsed && isDeepStrictEqual(parsed.hooks, REPORT_HOOKS) ? [] : ['wrong report hooks block'];
+}
+
+describe('report hooks in the shipped agent frontmatter', () => {
+  it.each(AGENT_NAMES)('%s has only its expected hooks in every build', name => {
+    const source = resolveAgentSource(name);
+    const builds = source.origin === 'dist' ? compiledBuilds('agents', name) : [{ label: name, text: source.content }];
+    expect(builds.length).toBeGreaterThan(0);
+    for (const { label, text } of builds) {
+      expect(collectReportHookViolations(name, text), label).toEqual([]);
+    }
+  });
+
+  it('reports a wrong block and a hook on an agent that does not save reports', () => {
+    expect(collectReportHookViolations('review', '---\nname: Review\nhooks: { Stop: [] }\n---\n')).toEqual(['wrong report hooks block']);
+    expect(collectReportHookViolations('plan', '---\nname: Plan\nhooks: null\n---\n')).toEqual(['unexpected hooks block']);
   });
 });
 

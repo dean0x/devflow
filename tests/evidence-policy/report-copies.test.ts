@@ -1,10 +1,13 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseDocument } from 'yaml';
 
+import { resolveAgentSource, splitFrontmatter } from '../helpers.js';
 import { scopedEnv, scriptedExec, type ExecFn } from './scripted-shim.js';
 
 const script = path.resolve(import.meta.dirname, '../../src/assets/scripts/plan-files.cjs');
@@ -213,5 +216,64 @@ describe('private report copies', () => {
     expect(stat.size).toBe(0);
     expect(fs.readFileSync(outside, 'utf8')).toBe(report);
     expect(fs.readdirSync(copies)).toEqual(['agent-1.md']);
+  });
+
+  let showedHookHome = false;
+  describe.each(['review', 'debug', 'research', 'synthesize'])('%s report hooks', agent => {
+    const scriptsDir = () => path.join(machineDir, 'scripts');
+    const installScript = () => fs.symlinkSync(path.dirname(script), scriptsDir(), 'dir');
+    const entries = () => fs.readdirSync(root, { recursive: true }).sort();
+
+    function runHook(event: 'PostToolUse' | 'Stop', input: string, extra: Record<string, string> = {}) {
+      const source = resolveAgentSource(agent);
+      if (agent !== 'synthesize') expect(source.origin).toBe('dist');
+      const doc = parseDocument(splitFrontmatter(source.content)?.inner ?? '');
+      const command: unknown = doc.getIn(['hooks', event, 0, 'hooks', 0, 'command']);
+      assert(typeof command === 'string' && command !== '', `${agent}: missing ${event} hook command`);
+      const homePath = fs.realpathSync(home);
+      if (!showedHookHome) {
+        console.info(`Report hook test HOME=${homePath}`);
+        showedHookHome = true;
+      }
+      const { status, stdout, stderr } = spawnSync('/bin/sh', ['-c', command], {
+        cwd: root, env: scopedEnv(homePath, { CLAUDE_CODE_SESSION_ID: sessionId, ...extra }),
+        input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+      });
+      expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
+    }
+
+    it.each([
+      { event: 'PostToolUse', input: handback(), file: 'agent-1.md' },
+      { event: 'Stop', input: stop('default'), file: 'agent-2.md' },
+    ] as const)('$event saves a copy from stdin', ({ event, input, file }) => {
+      arm();
+      installScript();
+      runHook(event, JSON.stringify(input));
+      expect(fs.readdirSync(copies)).toEqual([file]);
+      expect(fs.readFileSync(path.join(copies, file), 'utf8')).toBe(report);
+    }, 65_000);
+
+    it('does not start Node before the copies folder exists', () => {
+      installScript();
+      const before = entries();
+      // Node creates a coverage file if the hook starts it.
+      runHook('PostToolUse', JSON.stringify(handback()), { NODE_V8_COVERAGE: path.join(root, 'coverage') });
+      expect(entries()).toEqual(before);
+    }, 65_000);
+
+    it('writes nothing if the installed script is absent', () => {
+      arm();
+      const before = entries();
+      runHook('PostToolUse', JSON.stringify(handback()));
+      expect(entries()).toEqual(before);
+    }, 65_000);
+
+    it('writes nothing if stdin is not JSON', () => {
+      arm();
+      installScript();
+      const before = entries();
+      runHook('PostToolUse', '{');
+      expect(entries()).toEqual(before);
+    }, 65_000);
   });
 });
