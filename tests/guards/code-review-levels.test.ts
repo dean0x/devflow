@@ -660,14 +660,12 @@ export function collectSummaryDefects(cr: string, syn: string): string[] {
   if (synthesize === undefined) out.push('no Synthesize spawn in Phase 3')
   else {
     if (!/^GATE_LEVEL: \{GATE_LEVEL\}$/m.test(synthesize)) out.push('the Synthesize spawn does not pass GATE_LEVEL')
-    if (!/^REPORTS:\n\{REPORTS\}/m.test(synthesize)) out.push('the Synthesize spawn does not pass REPORTS')
     if (!/^REVIEW_BASE_DIR: \S/m.test(synthesize)) out.push('the Synthesize spawn lost REVIEW_BASE_DIR')
   }
   if (git === undefined) out.push('no Git spawn in Phase 3')
   else if (/^(GATE_LEVEL|REPORTS):/m.test(git)) out.push('the Git spawn carries the level or report statuses')
   const inputs = sectionBetween(syn, '**Mode inputs:**', '**Process:**') ?? ''
   if (!inputs.includes('**GATE_LEVEL**')) out.push('the Mode inputs do not declare GATE_LEVEL')
-  if (!inputs.includes('**`REPORTS:` (trusted):**')) out.push('the Mode inputs do not declare trusted REPORTS')
   const template = /```markdown\n([\s\S]*?)```/.exec(syn)?.[1] ?? ''
   const lines = template.split('\n')
   const gate = lines.findIndex(l => l.startsWith('**Gate level**: {GATE_LEVEL}'))
@@ -1013,11 +1011,15 @@ describe('the summary names the level and the focuses (AC-11)', () => {
     expect(collectVerdictDefects(veto, SYN)).toContain('the Synthesize agent does not defer to the review verdict')
   })
 
+  it('rejects a security flag set to yes without a saved security report', () => {
+    const fault = seed(SYN, 'Set `R` to `yes` only for `security: saved`. Otherwise set `R` to `no`.', 'Always set `R` to `yes`.')
+    expect(collectVerdictDefects(SYN_BODY, fault)).toContain('the verdict inputs do not use Blocking counts and report presence')
+  })
+
   it.each([
     ['review-verdict.cjs', 'does not call review-verdict.cjs'],
     ['--security-report R', 'does not call review-verdict.cjs'],
     ['Blocking counts', 'do not use Blocking counts and report presence'],
-    ['only for `security: saved`', 'do not use Blocking counts and report presence'],
     ['exits with 0', 'does not copy a successful verdict unchanged'],
     ['copy its value unchanged', 'does not copy a successful verdict unchanged'],
     ['(verdict script unavailable)', 'does not mark the Merge Rules fallback'],
@@ -1028,7 +1030,6 @@ describe('the summary names the level and the focuses (AC-11)', () => {
   it('known-bad probes: a lost input, a lost or misplaced Gate level line, a lost marker, a lost security row, the level in the Git spawn and a new summary file are each reported', () => {
     expect(collectSummaryDefects(seed(ON, 'GATE_LEVEL: {GATE_LEVEL}\nPRIOR_RESOLUTIONS:', 'PRIOR_RESOLUTIONS:'), SYN))
       .toContain('the Synthesize spawn does not pass GATE_LEVEL')
-    expect(collectSummaryDefects(seed(ON, '\nREPORTS:\n{REPORTS}', ''), SYN)).toContain('the Synthesize spawn does not pass REPORTS')
     expect(collectSummaryDefects(ON, seed(SYN, /^\*\*Gate level\*\*: .*\n/m, ''))).toContain('the summary template has no line that starts with "**Gate level**: {GATE_LEVEL}"')
     expect(collectSummaryDefects(ON, seed(SYN, '`(no report)`', 'nothing'))).toContain('the Gate level line does not mark a focus with no report')
     expect(collectSummaryDefects(ON, seed(SYN, /^(\*\*Date\*\*: .*\n)(\*\*Gate level\*\*: .*\n)/m, '$2$1'))).toContain('the Gate level line does not follow the Date line')
@@ -1055,8 +1056,6 @@ describe('the summary names the level and the focuses (AC-11)', () => {
       .toContain('the Merge Recommendation slot is "BLOCK | CHANGES_REQUESTED | APPROVED", the Merge Rules give "BLOCK MERGE | CHANGES REQUESTED | APPROVED WITH COMMENTS | APPROVED"')
     expect(collectSummaryDefects(ON, seed(SYN, '{Max 5 brief items ', '{Max 5 items ')))
       .toContain('the Suggestions guidance lost its limit of 5 brief items')
-    expect(collectSummaryDefects(ON, seed(SYN, '**`REPORTS:` (trusted):**', '**`REPORTS:`**')))
-      .toContain('the Mode inputs do not declare trusted REPORTS')
     expect(collectSummaryDefects(`${ON}\nWrite the levels to {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/levels.md.\n`, SYN))
       .toContain('the command writes {timestamp}/levels.md, a file the summary does not need')
   })

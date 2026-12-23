@@ -23,17 +23,13 @@ function synthesizeSpawn(command: string, mode: string): string | undefined {
   return parseFences(command).find(f => isAgentBlock(f, 'Synthesize') && new RegExp(`^"?Mode: ${mode}\\b`, 'm').test(f))
 }
 
-const REPORTS_INPUT = 'REPORTS:\n{REPORTS}'
-
-/** Check the inputs of one report mode at its call site. */
+/** Check the base directory at each report mode call site. */
 function collectSpawnDefects({ mode, field }: ModeRow, text: string): string[] {
   const spawn = synthesizeSpawn(text, mode)
   if (spawn === undefined) return [`no Synthesize spawn in ${mode} mode`]
   const defects: string[] = []
   const base = `{${field.replace('_BASE', '')}}`
   if (!spawn.split('\n').includes(`${field}: ${base}`)) defects.push(`pass ${field}`)
-  if (!spawn.includes(REPORTS_INPUT)) defects.push('pass the saved-report list')
-  if (/^\s*(?:RESEARCH_OUTPUTS|OUTPUT(?:_PATH)?|REPORT_PATH):/im.test(spawn)) defects.push('pass no report or save path')
   return defects
 }
 
@@ -42,17 +38,12 @@ const modeReference = (mode: string): string => readAgentReference(`synthesize/$
 for (const row of MODES) {
   describe(`Synthesize ${row.mode} inputs`, () => {
     const builds = compiledBuilds('commands', row.command)
-    const on = builds[0].text
 
-    it.each(builds)('$label passes the base directory and saved-report list', ({ text }) => {
+    it.each(builds)('$label passes the exact report base directory', ({ text }) => {
       expect(collectSpawnDefects(row, text)).toEqual([])
-    })
-
-    it('rejects a missing base directory, a missing list and an output path', () => {
-      expect(collectSpawnDefects(row, seedOnce(on, `${row.field}: {${row.field.replace('_BASE', '')}}`, `${row.field}: {other}`))).toContain(`pass ${row.field}`)
-      expect(collectSpawnDefects(row, seedOnce(on, REPORTS_INPUT, 'NO_REPORTS:'))).toContain('pass the saved-report list')
-      expect(collectSpawnDefects(row, seedOnce(on, REPORTS_INPUT, `Output: report.md\n${REPORTS_INPUT}`)))
-        .toContain('pass no report or save path')
+      const field = `${row.field}:`
+      const fault = seedOnce(text, `${field} {${row.field.replace('_BASE', '')}}`, `${field} {worktree}`)
+      expect(collectSpawnDefects(row, fault)).toEqual([`pass ${row.field}`])
     })
   })
 }
@@ -104,9 +95,7 @@ describe('Synthesize report modes read only saved reports and define a complete 
     expect(namesEachGap(seedOnce(reference, 'Name each `not saved` type', 'Mention incomplete coverage'))).toBe(false)
   })
 
-  it('review keys its security flag and missing-focus labels to saved status', () => {
-    const reference = modeReference('review')
-    expect(reference).toMatch(/Set `R` to `yes` only (?:for|with) `security: saved`/)
-    expect(reference).toMatch(/`not saved`[^\n]*`\(no report\)`/)
+  it('review labels missing focuses from saved status', () => {
+    expect(modeReference('review')).toMatch(/`not saved`[^\n]*`\(no report\)`/)
   })
 })

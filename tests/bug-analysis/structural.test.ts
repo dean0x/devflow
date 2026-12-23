@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { describe, it, expect } from 'vitest';
-import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, resolveCurationOffSource, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
+import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, resolveCurationOffSource, compiledBuilds, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
 
 const content = loadFile('dist/commands/bug-analysis.md');
 const agentContent = resolveAgentSource('debug').content;
@@ -2188,14 +2188,14 @@ function collectSynthesizeStatusDefects(body: string, reference: string): string
   const out: string[] = [];
   const phase6 = sectionBetween(body, '### Phase 6:', '### Phase 7:') ?? '';
   if (!declaredNames(phase6, 'Requires').includes(OUTCOME_VAR)) out.push(`Phase 6 does not require ${OUTCOME_VAR}`);
-  const spawns = parseFences(phase6).filter(fence => fence.includes('Mode: bug-analysis'));
+  const spawns = parseFences(phase6).filter(fence => isAgentBlock(fence, 'Synthesize') && fence.includes('Mode: bug-analysis'));
   if (spawns.length !== 1) out.push(`${spawns.length} Synthesize spawn fences in Phase 6, expected 1`);
   else {
     const lines = spawns[0].split('\n').map(line => line.trim());
     const passed = lines.filter(line => line === SYNTHESIZE_STATUS_LINE).length;
     const at = lines.indexOf(SYNTHESIZE_STATUS_LINE);
     if (passed !== 1) out.push(`the Synthesize spawn passes ${passed} "${SYNTHESIZE_STATUS_LINE}" lines, expected 1`);
-    else if (!/^TIMESTAMP:/.test(lines[at - 1] ?? '') || lines[at + 1] !== 'REPORTS:') out.push(`the Synthesize spawn line ${OUTCOME_VAR} is not between TIMESTAMP and REPORTS`);
+    else if (lines[at - 1] !== 'TIMESTAMP: {timestamp}' || lines[at + 1] !== 'REPORTS:') out.push(`the Synthesize spawn line ${OUTCOME_VAR} is not between TIMESTAMP and REPORTS`);
   }
   out.push(...SYNTHESIZE_REFERENCE_PARTS.filter(([, sentence]) => !reference.includes(sentence)).map(([what]) => `the Synthesize reference does not ${what}`));
   if (reference.includes(RAW_OUTPUT_TEXT)) out.push(`the Synthesize reference still says static-findings.md ${RAW_OUTPUT_TEXT}`);
@@ -2209,29 +2209,27 @@ function collectSynthesizeStatusDefects(body: string, reference: string): string
 }
 
 describe('bug-analysis.md — Synthesize takes the static analysis status only from the STATIC_STATUS input (#652)', () => {
-  const off = resolveCurationOffSource('commands', 'bug-analysis');
-  const builds: Array<[string, string | null]> = [['curation-on', content], ['curation-off', off]];
+  const builds = compiledBuilds('commands', 'bug-analysis');
   const reference = readAgentReference(SYNTHESIZE_REFERENCE);
   const lacks = (index: number): string => `the Synthesize reference does not ${SYNTHESIZE_REFERENCE_PARTS[index][0]}`;
 
-  it.each(builds)('the Phase 6 spawn passes STATIC_STATUS and the reference takes the status only from it (%s)', (_label, body) => {
-    expect(body, 'the build is absent: run `npm run build:mds`').not.toBeNull();
+  it.each(builds)('the Phase 6 spawn passes STATIC_STATUS and the reference takes the status only from it ($label)', ({ text }) => {
     expect(Buffer.byteLength(reference), 'the reference is read: the guard would pass vacuously on an empty one').toBeGreaterThan(2_000);
-    expect(collectSynthesizeStatusDefects(body ?? '', reference)).toEqual([]);
+    expect(collectSynthesizeStatusDefects(text, reference)).toEqual([]);
   });
 
-  it.each(builds)('known-bad probes: a lost spawn line, a file-text status or a CLEAN without the status is reported (%s)', (_label, body) => {
-    expect(body, 'the build is absent: run `npm run build:mds`').not.toBeNull();
-    const command = body ?? '';
+  it.each(builds)('known-bad probes: a lost spawn line, a file-text status or a CLEAN without the status is reported ($label)', ({ text: command }) => {
     const inCommand = (from: string, to: string): string[] => collectSynthesizeStatusDefects(seedOnce(command, from, to), reference);
     const inReference = (from: string, to: string): string[] => collectSynthesizeStatusDefects(command, seedOnce(reference, from, to));
     const passes = (count: number): string => `the Synthesize spawn passes ${count} "${SYNTHESIZE_STATUS_LINE}" lines, expected 1`;
+    expect(inCommand('subagent_type="Synthesize"', 'subagent_type="Debug"')).toEqual(['0 Synthesize spawn fences in Phase 6, expected 1']);
     expect(inCommand(`${SYNTHESIZE_STATUS_LINE}\n`, '')).toEqual([passes(0)]);
     expect(inCommand(SYNTHESIZE_STATUS_LINE, 'STATIC_STATUS: {STATIC_FINDINGS}')).toEqual([passes(0)]);
     expect(inCommand(SYNTHESIZE_STATUS_LINE, `${SYNTHESIZE_STATUS_LINE}\n${SYNTHESIZE_STATUS_LINE}`)).toEqual([passes(2)]);
     const timestamp = 'TIMESTAMP: {timestamp}';
     const reports = 'REPORTS:\n{REPORTS}"';
     const order = `the Synthesize spawn line ${OUTCOME_VAR} is not between TIMESTAMP and REPORTS`;
+    expect(inCommand(timestamp, 'TIMESTAMP: {other}')).toEqual([order]);
     expect(inCommand(`${timestamp}\n${SYNTHESIZE_STATUS_LINE}`, `${SYNTHESIZE_STATUS_LINE}\n${timestamp}`)).toEqual([order]);
     expect(inCommand(`${SYNTHESIZE_STATUS_LINE}\n${reports}`, `REPORTS:\n${SYNTHESIZE_STATUS_LINE}\n{REPORTS}"`)).toEqual([order]);
     expect(inCommand('REPORTS, ANALYSIS_DIR, BRANCH_INFO, STATIC_STATUS', 'REPORTS, ANALYSIS_DIR, BRANCH_INFO')).toEqual([`Phase 6 does not require ${OUTCOME_VAR}`]);
@@ -2263,10 +2261,16 @@ describe('bug-analysis.md — Synthesize takes the static analysis status only f
 // ---------------------------------------------------------------------------
 
 describe('bug-analysis.md — resolve compatibility', () => {
-  it('suggests /resolve when CRITICAL or HIGH bugs found', () => {
-    const phase7 = extractSection(content, '### Phase 7:', '## Architecture');
-    expect(phase7).toMatch(/\/resolve/);
-    expect(phase7).toMatch(/CRITICAL|HIGH/);
+  function checksResolveGate(body: string): boolean {
+    const phase7 = sectionBetween(body, '### Phase 7:', '## Architecture') ?? '';
+    const suggestions = phase7.split('\n').filter(line => line.includes('`/resolve`'));
+    return suggestions.length === 1 && /^\s*- Only if Passed and\b[^.\n]*saved summary\b[^.\n]*CRITICAL or HIGH\b[^.\n]*, suggest `\/resolve`\.$/.test(suggestions[0]);
+  }
+
+  it.each(compiledBuilds('commands', 'bug-analysis'))('suggests /resolve only for a passed run with blocking bugs ($label)', ({ text }) => {
+    expect(checksResolveGate(text)).toBe(true);
+    const fault = seedOnce(text, 'Only if Passed and the saved summary names', 'If any report names');
+    expect(checksResolveGate(fault)).toBe(false);
   });
 
   it('documents that /resolve detects bug analysis reports automatically', () => {

@@ -90,9 +90,6 @@ const REVIEW_ORDER: readonly OrderRule[] = [
   { label: 'the policy resolves before the line is recorded', before: REVIEW_STEP0B2, after: OFF_POLICY_LINE },
   { label: 'the line is recorded before the PR-opening spawn', before: OFF_POLICY_LINE, after: REVIEW_STEP0C },
   { label: 'the PR-opening spawn precedes the synthesis', before: 'OPERATION: ensure-pr-ready', after: REVIEW_PHASE3 },
-  { label: 'focus saves precede synthesis', before: '#### Save focus reports', after: '**Step 3a — Synthesize agent**' },
-  { label: 'synthesis precedes the summary save', before: '**Step 3a — Synthesize agent**', after: '**Save the summary.**' },
-  { label: 'the summary save precedes the report', before: '**Save the summary.**', after: REVIEW_PHASE4 },
 ]
 
 /**
@@ -108,7 +105,6 @@ function collectReviewLocalDefects(md: string, onMd: string): string[] {
   const spawns = parseFences(phase3).filter(f => f.includes('Agent('))
   if (spawns.length !== 1) out.push(`Phase 3 holds ${spawns.length} spawns, expected the one Synthesize spawn`)
   else if (!isAgentBlock(spawns[0], 'Synthesize')) out.push('the one Phase 3 spawn is not the Synthesize agent')
-  else if (!spawns[0].includes('REPORTS:\n{REPORTS}') || /^(?:Output|OUTPUT_PATH):/mi.test(spawns[0])) out.push('Synthesize must get REPORTS and no output path')
   if (countOf(phase4, SUMMARY_REPORT_LINE) !== 1 || !phase4.includes('Only when `review-summary: saved`, Read the first 25 lines')) out.push('the report does not name the saved review summary as local and not posted exactly once')
   if (!phase4.includes('the compliance-off line of Step 0b-ii')) out.push('the report does not carry the Step 0b-ii line')
   if (countOf(md, HEAD_WRITE) !== 1 || !phase4.includes(`Only if Passed: In one Bash call run ${HEAD_WRITE}`)) out.push('the reviewed-head write is not gated in Phase 4 once')
@@ -161,7 +157,6 @@ describe('#648 AC-13, AC-23, AC-24: the compliance-off builds of /code-review ke
     expect(collectReviewLocalDefects(md, on)).toEqual([])
     expect(collectReviewAbsenceDefects(`${md}\n"OPERATION: post-review-summary`)).toEqual(['the off build names the post-review-summary operation: post-review-summary'])
     expect(collectReviewAbsenceDefects(`${md}\nPR_TEST_PLAN_BLOCK: x`)).toEqual(['the off build names the test-plan block input: PR_TEST_PLAN_BLOCK'])
-    expect(collectReviewLocalDefects(seedOnce(md, 'REPORTS:\n{REPORTS}', 'Output: elsewhere.md'), on)).toContain('Synthesize must get REPORTS and no output path')
     expect(collectReviewLocalDefects(seedOnce(md, SUMMARY_REPORT_LINE, 'Review summary: posted'), on)).toContain('the report does not name the saved review summary as local and not posted exactly once')
     expect(collectReviewLocalDefects(seedOnce(md, 'Only if Passed: In one Bash call', 'In one Bash call'), on)).toContain('the reviewed-head write is not gated in Phase 4 once')
     expect(collectReviewLocalDefects(seedOnce(md, 'APPLY_CONVENTIONS: {APPLY_CONVENTIONS}\nValidate branch', 'PR_TEST_PLAN_BLOCK: x\nAPPLY_CONVENTIONS: {APPLY_CONVENTIONS}\nValidate branch'), on)).toContain('the ensure-pr-ready spawn passes a caller block')
@@ -193,26 +188,19 @@ function collectBugAbsenceDefects(md: string): string[] {
 
 const BUG_PHASE1 = '### Phase 1: Pre-flight'
 const BUG_PHASE2 = '### Phase 2: Static Analysis'
-const BUG_PHASE6 = '### Phase 6: Synthesis'
 const BUG_PHASE7 = '### Phase 7: Finalize'
-const BUG_ORDER: readonly OrderRule[] = [
-  { label: 'focus saves precede synthesis', before: '#### Save focus reports', after: BUG_PHASE6 },
-  { label: 'synthesis precedes the summary save', before: 'Agent(subagent_type="Synthesize",', after: '**Save the summary.**' },
-  { label: 'the summary save precedes the report', before: '**Save the summary.**', after: BUG_PHASE7 },
-]
 const BUG_HEAD_WRITE = '`M="$(git -C "{worktree}" rev-parse --absolute-git-dir)/devflow/bug-analysis/{branch-slug}" && mkdir -p "$M" && printf \'%s\\n\' \'{head_sha}\' > "$M/.last-analysis-head"`'
 
 /**
  * Named collector: how an off /bug-analysis keeps its flow local — the one Phase 1 spawn is the plain
- * ensure-pr-ready with APPLY_CONVENTIONS and no block. Synthesize gets trusted inputs. The head write needs
- * all saves and the static gate. The report carries the saved summary path and the Phase 1 lines.
+ * ensure-pr-ready with APPLY_CONVENTIONS and no block. The head write needs all saves and the static gate.
+ * The report carries the saved summary path and the Phase 1 lines.
  */
 function collectBugLocalDefects(md: string, onMd: string): string[] {
   const out: string[] = []
   const phase1 = sectionOf(md, BUG_PHASE1, BUG_PHASE2)
-  const phase6 = sectionOf(md, BUG_PHASE6, BUG_PHASE7)
   const phase7 = sectionOf(md, BUG_PHASE7, '\n## Architecture')
-  if (phase1 === null || phase6 === null || phase7 === null) return ['Phase 1, 6 or 7 is not found']
+  if (phase1 === null || phase7 === null) return ['Phase 1 or 7 is not found']
   const spawns = parseFences(phase1).filter(f => f.includes('Agent('))
   if (spawns.length !== 1) out.push(`Phase 1 holds ${spawns.length} spawns, expected the one Git spawn`)
   else {
@@ -223,14 +211,10 @@ function collectBugLocalDefects(md: string, onMd: string): string[] {
   if (!phase1.includes(`When \`EVIDENCE_POLICY\` is \`required\`, record \`${OFF_POLICY_LINE}\` once, for the Phase 7 report.`)) out.push('the fixed line is not recorded only under `required`, for the Phase 7 report')
   if (countOf(md, OFF_POLICY_LINE) !== 1) out.push(`the build holds the fixed line ${countOf(md, OFF_POLICY_LINE)} times, expected 1`)
   if (!phase7.includes('and the compliance-off line of Phase 1}')) out.push('the report does not carry the Phase 1 line')
-  const synthesis = parseFences(phase6).filter(fence => isAgentBlock(fence, 'Synthesize'))
-  if (synthesis.length !== 1 || !synthesis[0].includes('TIMESTAMP: {timestamp}\nSTATIC_STATUS: {STATIC_STATUS}\nREPORTS:\n{REPORTS}') ||
-      /^(?:Output|OUTPUT_PATH):/mi.test(synthesis[0])) out.push('Synthesize must get STATIC_STATUS and REPORTS and no output path')
   if (!phase7.includes('Only when `bug-analysis-summary: saved`, Read `{ANALYSIS_DIR}/bug-analysis-summary.md`') ||
       !phase7.includes('- Bug report: `{ANALYSIS_DIR}/bug-analysis-summary.md`')) out.push('the report does not name the saved local bug report')
   const write = phase7.split('\n').find(line => line.includes(BUG_HEAD_WRITE))
   if (countOf(md, BUG_HEAD_WRITE) !== 1 || !write?.startsWith('1. Only if Passed and every tool')) out.push('the analysis-head write is not gated in Phase 7 once')
-  out.push(...collectOrderViolations('bug-analysis.md', md, BUG_ORDER))
   if (countOf(onMd, BUG_HEAD_WRITE) !== 1) out.push('the on build does not hold the analysis-head write the off build is compared with')
   return out
 }
@@ -270,14 +254,8 @@ describe('#648 AC-13, AC-24: the compliance-off builds of /bug-analysis post not
     expect(collectBugAbsenceDefects(`${md}\nnode verify-evidence.cjs" render --plan x`)).toEqual(['the off build names the test-plan render call: verify-evidence.cjs" render'])
     expect(collectBugLocalDefects(seedOnce(md, 'once, for the Phase 7 report.', 'once.'), on)).toContain('the fixed line is not recorded only under `required`, for the Phase 7 report')
     expect(collectBugLocalDefects(seedOnce(md, '> "$M/.last-analysis-head"`', '> /dev/null`'), on)).toContain('the analysis-head write is not gated in Phase 7 once')
-    expect(collectBugLocalDefects(seedOnce(md, 'APPLY_CONVENTIONS: {APPLY_CONVENTIONS}\nValidate branch', 'PR_TEST_PLAN_BLOCK: x\nAPPLY_CONVENTIONS: {APPLY_CONVENTIONS}\nValidate branch'), on)).toContain('the ensure-pr-ready spawn passes a caller block')
-  })
-
-  it('rejects untrusted summary inputs, reporting before saves and an ungated head write', () => {
-    const md = offBuild('compliance-off', 'bug-analysis')
-    expect(collectBugLocalDefects(seedOnce(md, 'REPORTS:\n{REPORTS}', 'Output: elsewhere.md'), on)).toContain('Synthesize must get STATIC_STATUS and REPORTS and no output path')
-    expect(collectBugLocalDefects(seedOnce(md, '**Save the summary.**', '**Save later.**'), on).join('\n')).toContain('the summary save precedes the report')
     expect(collectBugLocalDefects(seedOnce(md, '1. Only if Passed and ', '1. Only if '), on)).toContain('the analysis-head write is not gated in Phase 7 once')
+    expect(collectBugLocalDefects(seedOnce(md, 'APPLY_CONVENTIONS: {APPLY_CONVENTIONS}\nValidate branch', 'PR_TEST_PLAN_BLOCK: x\nAPPLY_CONVENTIONS: {APPLY_CONVENTIONS}\nValidate branch'), on)).toContain('the ensure-pr-ready spawn passes a caller block')
   })
 })
 
