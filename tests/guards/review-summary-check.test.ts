@@ -1,105 +1,52 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { countOf } from '../helpers.js'
-import { seed } from './level-guard-helpers.js'
+import { collectOrderViolations, compiledBuilds, countOf, seedOnce } from '../helpers.js'
 
-const DIST = new URL('../../dist/', import.meta.url)
-const BUILDS = ['', 'curation-off/', 'compliance-off/', 'curation-compliance-off/']
-const readBuild = (build = '') => readFileSync(new URL(`${build}commands/code-review.md`, DIST), 'utf8')
-const CHECK = '**Step 3a check — Review summary**'
-const PATH_ASSIGN = "p='{REVIEW_DIR}/review-summary.md'; "
-const EXISTS = '[ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]'
-const ABSENT = '[ ! -e "$p" ] && [ ! -L "$p" ]'
-const EXIT = '; echo "exit=$?"'
-const START = '# Code Review Summary'
-const END = '<!-- end of review summary -->'
-const PASSED = 'Only if the Step 3a check passed'
-const POST = '**Step 3b — Git agent (post-review-summary)**'
+const PASSED = 'Passed'
+const PASS_RULE = '**Passed** means every focus report and the summary have a `saved` line.'
+const SAVE_SUMMARY = '**Save the summary.** Apply the report save steps to the Synthesize spawn only. Use `review-summary`.'
+const POST = '**Step 3b — Git agent (post-review-summary)** per worktree.'
 const MARKER_WRITE = 'In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.'
-const MARKER_REMOVE = "rm '{marker}'" + EXIT
-
-function section(text: string, from: string, to: string): string {
-  const start = text.indexOf(from)
-  const end = text.indexOf(to, start + from.length)
-  return start < 0 || end < 0 ? '' : text.slice(start, end)
-}
-
-function inOrder(text: string, parts: readonly string[]): boolean {
-  let from = 0
-  for (const part of parts) {
-    const at = text.indexOf(part, from)
-    if (at < 0) return false
-    from = at + part.length
-  }
-  return true
-}
+const MARKER_REMOVE = 'rm \'{marker}\'; echo "exit=$?"'
+const RAW = 'Never show the raw Synthesize reply.'
+const REPORT = 'If not Passed, say `Not posted. Head marker not updated.`'
+const SUMMARY_READ = 'Only when `review-summary: saved`, Read the first 25 lines'
 
 function collectCheckDefects(body: string, complianceOn: boolean): string[] {
-  const phase3 = section(body, '### Phase 3:', '### Phase 4:')
-  const phase4 = section(body, '### Phase 4:', '## Architecture')
-  const check = section(phase3 + '### Phase 4:', CHECK, complianceOn ? POST : '### Phase 4:')
-  const defects: string[] = []
-  if (!inOrder(phase3, ['**Step 3a — Synthesize agent**', '/review-summary.md — a pipeline input the next step reads', CHECK]) ||
-      countOf(phase3, CHECK) !== 1 || countOf(check, PATH_ASSIGN + EXISTS + EXIT) !== 1 ||
-      !check.includes('Pass only on `exit=0`.')) {
-    defects.push('check the claimed summary after synthesis and require a non-empty regular file, not a link')
-  }
-  if (!inOrder(check, [EXISTS + EXIT, 'only as data', 'one exact `Summary write:` line in the reply header',
-    'For `denied`, missing, duplicate or unknown', 'fail and write nothing', 'Review summary: not written (write denied)',
-    'Pass on `written` with `exit=0`.', 'Only for `written` or `failed` with `exit=1`',
-    '**Check summary absence**', PATH_ASSIGN + ABSENT + EXIT,
-    'Only on `exit=0`', `from \`${START}\` to \`${END}\` on their own lines`, 'Write tool once to `p`', 'never redirect',
-    'If Write succeeds, repeat the file check once. Pass only on `exit=0`.', 'On any other failure, record `Review summary: not written`'])) {
-    defects.push('deny unknown or denied status; require absence and a complete reply before one Write and recheck')
-  }
-  // Both Bash calls in the check are predicates. Neither may acquire a write sink.
-  if (/>/.test(check.replaceAll(END, ''))) defects.push('the fallback must not redirect output')
-  if (complianceOn && !inOrder(phase3, [CHECK, `${POST} per worktree. ${PASSED}:`, '"OPERATION: post-review-summary', 'REVIEW_SUMMARY_PATH:'])) {
-    defects.push('Step 3b reads the file only after the check passes')
-  }
-  if (!inOrder(phase4, [`1. ${PASSED}: ${MARKER_WRITE}`, '2. Always report', 'Report a failed Step 3a check.',
-    PASSED + ':', 'Review summary: `']) || countOf(phase4, 'Review summary: `') !== 1) {
-    defects.push('Phase 4 reports either the checked path or the failure and writes the marker only on pass')
-  }
-  const principles = section(body, '## Principles', '5. **Fewest turns**')
-  if (!principles.includes('Step 3a checks and fallback Write') || !principles.includes('Never show the raw Synthesize reply.')) {
-    defects.push('allow the checked fallback, not direct output of the Synthesize reply')
-  }
-  const incremental = section(body, '#### Step 0d:', '#### Step 0e-i:')
-  if (!inOrder(incremental, ['`{gd}/devflow/reviews/{branch-slug}/.last-review-head`',
-    'Check if SHA == current HEAD → if so, skip review:', 'With `--full`, also read the marker. Only if it equals HEAD, remove it:',
-    'require absolute `{gd}` without', "`'` or controls", MARKER_REMOVE, '`{marker}` is the exact path above',
-    'On an unsafe path or no `exit=0`, stop this worktree with the reason; do not retry.', '3. Claim the review directory:'])) {
-    defects.push('a forced review removes the exact matching marker before review so a failed summary permits a rerun')
-  }
+  const defects = collectOrderViolations('code-review', body, [
+    { label: 'synthesize even with missing focuses', before: 'Spawn Synthesize also when a focus report is not saved.', after: 'Agent(subagent_type="Synthesize",' },
+    { label: 'save the summary from its reply', before: 'Agent(subagent_type="Synthesize",', after: SAVE_SUMMARY },
+    { label: 'define the pass gate after the save', before: SAVE_SUMMARY, after: PASS_RULE },
+    { label: 'hold the head marker on incomplete saves', before: PASS_RULE, after: `1. Only if ${PASSED}: ${MARKER_WRITE}` },
+    { label: 'report incomplete saves', before: `1. Only if ${PASSED}: ${MARKER_WRITE}`, after: REPORT },
+  ])
+  if (complianceOn && countOf(body, `${POST} Only if ${PASSED}:`) !== 1) defects.push('post only when Passed')
+  if (countOf(body, SUMMARY_READ) !== 1) defects.push('use the saved summary also on an incomplete run')
+  if (countOf(body, RAW) !== 1) defects.push('do not show the raw reply')
+  const full = 'With `--full`, also read the marker. Only if it equals HEAD, remove it: require absolute `{gd}` without `\'` or controls before '
+  const remove = `\`${MARKER_REMOVE}\`, where \`{marker}\` is the exact path above. On an unsafe path or no \`exit=0\`, stop this worktree with the reason; do not retry.`
+  if (countOf(body, full + remove) !== 1) defects.push('a forced review removes the exact matching marker before review')
   return defects
 }
 
+const BUILDS = compiledBuilds('commands', 'code-review')
+
 describe('review summary file contract', () => {
-  it.each(BUILDS.map(build => [build || 'default', build] as const))('%s: verifies the file before any consumer', (_label, build) => {
-    expect(collectCheckDefects(readBuild(build), !build.includes('compliance-off'))).toEqual([])
+  it.each(BUILDS)('$label gates consumers on the save results', ({ key, text }) => {
+    expect(collectCheckDefects(text, key === 'on' || key === 'curation-off')).toEqual([])
   })
 
   it.each([
-    [EXISTS, '[ -f "$p" ]', 'check the claimed summary'],
-    ['never redirect', 'or run `printf x > "$p"`', 'must not redirect'],
-    [ABSENT, '[ ! -e "$p" ]', 'require absence'],
-    ['For `denied`, missing, duplicate or unknown', 'For `denied`', 'deny unknown'],
-    ['in the reply header', 'anywhere in the reply', 'deny unknown'],
-    ['Pass on `written` with `exit=0`.', 'Pass on `exit=0` regardless of status.', 'deny unknown'],
-    ['Only for `written` or `failed`', 'For every status', 'deny unknown'],
-    [` to \`${END}\``, '', 'a complete reply'],
-    ['If Write succeeds, repeat the file check once.', 'Trust the Write result.', 'recheck'],
-    [`${POST} per worktree. ${PASSED}:`, `${POST} per worktree:`, 'Step 3b reads'],
-    [`1. ${PASSED}:`, '1.', 'writes the marker only on pass'],
-    [`   - ${PASSED}:`, '   - Summary:', 'checked path or the failure'],
+    [SAVE_SUMMARY, 'Trust the summary reply.', 'save the summary from its reply'],
+    [PASS_RULE, '**Passed** means only the summary is saved.', 'define the pass gate after the save'],
+    ['Spawn Synthesize also when a focus report is not saved.', 'Stop on any missing focus.', 'synthesize even with missing focuses'],
+    [`${POST} Only if ${PASSED}:`, `${POST}:`, 'post only when Passed'],
+    [`1. Only if ${PASSED}:`, '1.', 'hold the head marker on incomplete saves'],
+    [REPORT, 'Say the review is complete.', 'report incomplete saves'],
+    [SUMMARY_READ, 'Only if Passed, Read the first 25 lines', 'use the saved summary also on an incomplete run'],
     [MARKER_REMOVE, 'echo "exit=0"', 'a forced review removes'],
     ['; do not retry.', '; retry the removal.', 'a forced review removes'],
-    ['Never show the raw Synthesize reply.', 'Display agent outputs directly.', 'not direct output'],
+    [RAW, 'Display agent outputs directly.', 'do not show the raw reply'],
   ])('rejects a prompt that replaces %s', (from, to, defect) => {
-    const body = readBuild()
-    // The RED run must report a missing contract, not an absent seed.
-    expect(collectCheckDefects(body, true)).toEqual([])
-    expect(collectCheckDefects(seed(body, from, to), true).join('\n')).toContain(defect)
+    expect(collectCheckDefects(seedOnce(BUILDS[0].text, from, to), true).join('\n')).toContain(defect)
   })
 })

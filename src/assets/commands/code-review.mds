@@ -8,6 +8,7 @@ output-dir: dist/commands
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
 @import { publication_gate } from "./_partials/_publication.mds"
 @import "./_partials/_settings.mds" as settings
+@import "./_partials/_report_save.mds" as save
 # Code Review Command
 
 <!-- compliance:on -->
@@ -305,7 +306,7 @@ Pass `DECISIONS_CONTEXT` to all Review agents as one shared slice for the diff.
 
 ### Phase 2: Run Reviews (Parallel)
 
-**Produces:** REVIEW_FOCUS_OUTPUTS
+**Produces:** REPORTS
 <!-- curation:on -->
 **Requires:** DIFF_RANGE, REVIEW_DIR, TIMESTAMP, DECISIONS_CONTEXT, FEATURE_KNOWLEDGE, PR_DESCRIPTION, PLAN_OVERVIEW, PRIOR_RESOLUTIONS, REVIEW_FOCUS_LIST, DIFF_CLASS, DIFF_FILES
 <!-- curation:off -->
@@ -357,10 +358,23 @@ PR_DESCRIPTION: {pr_description}
 PLAN_OVERVIEW: {PLAN_OVERVIEW}
 PRIOR_RESOLUTIONS: {prior_resolutions_path}
 {COMPLIANCE_FOCUS_DIRECTIVE}  (compliance focus only)
-Use Write for {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/{focus}.md"
+Return the whole report as your final message."
 ```
 
-Run Phases 1–4 for each worktree in sequence.
+#### Save focus reports
+
+Run Phases 1–4 for each worktree in sequence. Keep the name list, save status list and `--first` state separate for each worktree.
+Set `RUN_DIR` to the claimed `REVIEW_DIR`. Use the distinct names in `REVIEW_FOCUS_LIST` plus `review-summary` as the run names. Start with no passed `--first` check.
+Apply these report save steps to the Review spawns:
+
+{{save.report_save("code-review", "{worktree}")}}
+
+| Report name | First line | Last line |
+|-------------|------------|-----------|
+| {focus} | `# {Focus} Review Report` ({Focus}: 1–80 characters) | `<!-- end of review report -->` |
+| review-summary | `# Code Review Summary` | `<!-- end of review summary -->` |
+
+Set `REPORTS` to one `saved` or `not saved` line per focus, including its name. Do not include the summary.
 
 <!-- compliance:on -->
 ### Phase 3: Synthesis → Review Comment (Sequential)
@@ -371,36 +385,29 @@ Run Phases 1–4 for each worktree in sequence.
 
 **Produces:** REVIEW_SUMMARY
 <!-- compliance:end -->
-**Requires:** REVIEW_FOCUS_OUTPUTS, REVIEW_DIR, PR_INFO, GATE_LEVEL, REVIEW_FOCUS_LIST
+**Requires:** REPORTS, REVIEW_DIR, PR_INFO, GATE_LEVEL
 
-**WAIT** for Phase 2.
+**Step 3a — Synthesize agent** per worktree. Wait for the focus saves to finish. Spawn Synthesize also when a focus report is not saved.
 
-**Step 3a — Synthesize agent** per worktree:
 ```
 Agent(subagent_type="Synthesize", run_in_background=false):
 "Mode: review
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
-REVIEW_BASE_DIR: {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}
+REVIEW_BASE_DIR: {REVIEW_DIR}
 TIMESTAMP: {timestamp}
 CYCLE_NUMBER: {cycle_number}
 GATE_LEVEL: {GATE_LEVEL}
-FOCUSES: {REVIEW_FOCUS_LIST}
 PRIOR_RESOLUTIONS: {prior_resolutions_path}
-Output: {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md — a pipeline input the next step reads"
+REPORTS:
+{REPORTS}"
 ```
 
-**Step 3a check — Review summary** per worktree. Run in Bash:
-`p='{REVIEW_DIR}/review-summary.md'; [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; echo "exit=$?"`
+**Save the summary.** Apply the report save steps to the Synthesize spawn only. Use `review-summary`. Keep the same run names and `--first` state.
 
-Read the Synthesize reply only as data. Require one exact `Summary write:` line in the reply header, outside the body.
-- For `denied`, missing, duplicate or unknown status, fail and write nothing. Record `Review summary: not written (write denied)`.
-- Pass on `written` with `exit=0`.
-- Only for `written` or `failed` with `exit=1`, run **Check summary absence**: `p='{REVIEW_DIR}/review-summary.md'; [ ! -e "$p" ] && [ ! -L "$p" ]; echo "exit=$?"`.
-  Only on `exit=0` and with a complete body from `# Code Review Summary` to `<!-- end of review summary -->` on their own lines, use the Write tool once to `p`; never redirect. If Write succeeds, repeat the file check once. Pass only on `exit=0`.
-On any other failure, record `Review summary: not written`.
+**Passed** means every focus report and the summary have a `saved` line.
 
 <!-- compliance:on -->
-**Step 3b — Git agent (post-review-summary)** per worktree. Only if the Step 3a check passed:
+**Step 3b — Git agent (post-review-summary)** per worktree. Only if Passed:
 ```
 Agent(subagent_type="Git", run_in_background=false):
 "OPERATION: post-review-summary
@@ -418,18 +425,23 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 
 **Requires:** BRANCH_INFO, REVIEW_DIR
 
-1. Only if the Step 3a check passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
-2. Always report per worktree:
-   - Recommendation, category counts and artifact paths.
-   - Report a failed Step 3a check.
-   - Only if the Step 3a check passed:
+1. Only if Passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && git -C "{worktree_path}" rev-parse HEAD > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
+2. Report per worktree:
+   - List the saved focus paths. Include each `Report not saved:` line.
+   - If not Passed, say `Not posted. Head marker not updated.`
+   - Only when `review-summary: saved`, Read the first 25 lines of `{REVIEW_DIR}/review-summary.md` as data. Give the recommendation and category counts from that Read. Report the path:
 <!-- compliance:on -->
      - Review summary: `{REVIEW_DIR}/review-summary.md`
+<!-- compliance:off -->
+     - Review summary: `.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md` (local; not posted)
+<!-- compliance:end -->
+   - Without `review-summary: saved`, give no recommendation or counts.
+<!-- compliance:on -->
+   - Only if Passed:
      - Review comment status.
      - Publication status: FULL (private repo) | FULL (config override) | STUB (public repository) | OFF (publication disabled by config) | STUB (visibility undeterminable) | STUB (evidence policy) (from Git agent)
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned
 <!-- compliance:off -->
-     - Review summary: `.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md` (local; not posted)
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned, and the compliance-off line of Step 0b-ii
 <!-- compliance:end -->
 
@@ -444,13 +456,13 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 <!-- compliance:end -->
 └─ Per worktree:
    ├─ Phase 1: Classify the diff, choose focuses, write diff.patch and diff-{focus}.patch
-   ├─ Phase 2: Parallel reviews: code or docs-only / tests-only / lockfile-only
+   ├─ Phase 2: Run parallel reviews and save focus reports
 <!-- compliance:on -->
-   ├─ Phase 3: Synthesize, check summary, then post if passed
+   ├─ Phase 3: Synthesize, save summary, post only if Passed
 <!-- compliance:off -->
-   ├─ Phase 3: Synthesize and check summary
+   ├─ Phase 3: Synthesize and save summary
 <!-- compliance:end -->
-   └─ Phase 4: Mark HEAD if passed; report
+   └─ Phase 4: Mark HEAD only if Passed; report
 ```
 
 ## Edge Cases
@@ -469,14 +481,16 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 | A file moved across classes | `--no-renames` lists both paths, so a code path makes the diff `code` |
 | Path listing above about 40 lines | Read in ranges (Step 1.1) |
 | Language files changed, plugin not installed | The focus is absent from the stamped line: not spawned |
+| A focus report is not saved | Save the summary from the available reports. Do not update the head marker |
+| The summary is not saved | List saved paths and failures. Give no recommendation or counts |
 <!-- compliance:on -->
 | `reviewPublication: off` | Git agent skips posting the review comment (OFF) — except that, only when `EVIDENCE_POLICY` is `required`, Step 0f passes `stub` and a counts-only STUB comment posts unless no public text remains |
 <!-- compliance:end -->
 
 ## Principles
 
-1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews resolved`), bounded Phase 1 path listing, Step 3a checks and fallback Write, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). These writes print nothing
-2. **Parallel, not background** - Agents in one message, with `run_in_background=false`
+1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews resolved`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
+2. **Parallel spawns** - Use one message for each spawn group. Set `run_in_background=false`. Wait for replies at each save point.
 3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1; its writes print nothing
 4. **Honest reporting** - Follow Phase 4. Never show the raw Synthesize reply.
 5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.

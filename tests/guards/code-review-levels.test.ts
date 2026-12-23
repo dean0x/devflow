@@ -469,7 +469,7 @@ export function collectGateLevelBlockDefects(body: string): string[] {
   for (const name of ['REVIEW_FOCUS_LIST', 'DIFF_CLASS', 'CHANGED_PATHS', 'GATE_LEVEL']) {
     if (!dataFlowNames(narrow, 'Requires').includes(name)) out.push(`Step 1.2b Requires does not list ${name}`)
   }
-  for (const name of ['GATE_LEVEL', 'REVIEW_FOCUS_LIST']) {
+  for (const name of ['GATE_LEVEL', 'REPORTS']) {
     if (!dataFlowNames(phase3(body), 'Requires').includes(name)) out.push(`Phase 3 Requires does not list ${name}`)
   }
   if (/Resolve the compliance lens$/m.test(body)) out.push('a Step 0b title names the compliance lens alone, but the step also yields GATE_LEVEL')
@@ -633,7 +633,7 @@ function collectVerdictDefects(body: string, syn: string): string[] {
   if (!steps.includes('node "$HOME/.devflow/scripts/review-verdict.cjs" --critical C --high H --medium M --security-report R')) {
     out.push('the review process does not call review-verdict.cjs with all four inputs')
   }
-  if (!steps.includes('Blocking counts for `C`, `H` and `M`') || !steps.includes('`yes` if the security focus wrote a report, or `no` if not')) {
+  if (!steps.includes('Blocking counts for `C`, `H` and `M`') || !steps.includes('only for `security: saved`. Otherwise set `R` to `no`.')) {
     out.push('the verdict inputs do not use Blocking counts and report presence')
   }
   if (!steps.includes('exits with 0 and stdout has one valid `VERDICT=` line, copy its value unchanged to `## Merge Recommendation:`')) {
@@ -654,13 +654,14 @@ export function collectSummaryDefects(cr: string, syn: string): string[] {
   if (synthesize === undefined) out.push('no Synthesize spawn in Phase 3')
   else {
     if (!/^GATE_LEVEL: \{GATE_LEVEL\}$/m.test(synthesize)) out.push('the Synthesize spawn does not pass GATE_LEVEL')
-    if (!/^FOCUSES: \{REVIEW_FOCUS_LIST\}$/m.test(synthesize)) out.push('the Synthesize spawn does not pass FOCUSES')
+    if (!/^REPORTS:\n\{REPORTS\}/m.test(synthesize)) out.push('the Synthesize spawn does not pass REPORTS')
     if (!/^REVIEW_BASE_DIR: \S/m.test(synthesize)) out.push('the Synthesize spawn lost REVIEW_BASE_DIR')
   }
   if (git === undefined) out.push('no Git spawn in Phase 3')
-  else if (/^(GATE_LEVEL|FOCUSES):/m.test(git)) out.push('the Git spawn carries the level or the focuses')
+  else if (/^(GATE_LEVEL|REPORTS):/m.test(git)) out.push('the Git spawn carries the level or report statuses')
   const inputs = sectionBetween(syn, '**Mode inputs:**', '**Process:**') ?? ''
-  for (const input of ['GATE_LEVEL', 'FOCUSES']) if (!inputs.includes(`**${input}**`)) out.push(`the Mode inputs do not declare ${input}`)
+  if (!inputs.includes('**GATE_LEVEL**')) out.push('the Mode inputs do not declare GATE_LEVEL')
+  if (!inputs.includes('**`REPORTS:` (trusted):**')) out.push('the Mode inputs do not declare trusted REPORTS')
   const template = /```markdown\n([\s\S]*?)```/.exec(syn)?.[1] ?? ''
   const lines = template.split('\n')
   const gate = lines.findIndex(l => l.startsWith('**Gate level**: {GATE_LEVEL}'))
@@ -901,7 +902,7 @@ describe('the command carries the gate-level block, outside the curation arms (A
       .toContain('Step 1.2 Produces claims every class, which only Step 1.2b narrows')
     const P12B = '**Produces:** REVIEW_FOCUS_LIST, GATE_LEVEL'
     const R12B = '**Requires:** REVIEW_FOCUS_LIST, DIFF_CLASS, CHANGED_PATHS, GATE_LEVEL'
-    const R3 = '**Requires:** REVIEW_FOCUS_OUTPUTS, REVIEW_DIR, PR_INFO, GATE_LEVEL, REVIEW_FOCUS_LIST'
+    const R3 = '**Requires:** REPORTS, REVIEW_DIR, PR_INFO, GATE_LEVEL'
     for (const [from, to, defect] of [
       [P12B, '**Produces:** REVIEW_FOCUS_LIST', 'Step 1.2b Produces does not list GATE_LEVEL'],
       [P12B, '**Produces:** GATE_LEVEL', 'Step 1.2b Produces does not list REVIEW_FOCUS_LIST'],
@@ -909,8 +910,8 @@ describe('the command carries the gate-level block, outside the curation arms (A
       [R12B, '**Requires:** REVIEW_FOCUS_LIST, DIFF_CLASS, GATE_LEVEL', 'Step 1.2b Requires does not list CHANGED_PATHS'],
       [R12B, '**Requires:** REVIEW_FOCUS_LIST, CHANGED_PATHS, GATE_LEVEL', 'Step 1.2b Requires does not list DIFF_CLASS'],
       [R12B, '**Requires:** DIFF_CLASS, CHANGED_PATHS, GATE_LEVEL', 'Step 1.2b Requires does not list REVIEW_FOCUS_LIST'],
-      [R3, '**Requires:** REVIEW_FOCUS_OUTPUTS, REVIEW_DIR, PR_INFO, REVIEW_FOCUS_LIST', 'Phase 3 Requires does not list GATE_LEVEL'],
-      [R3, '**Requires:** REVIEW_FOCUS_OUTPUTS, REVIEW_DIR, PR_INFO, GATE_LEVEL', 'Phase 3 Requires does not list REVIEW_FOCUS_LIST'],
+      [R3, '**Requires:** REPORTS, REVIEW_DIR, PR_INFO', 'Phase 3 Requires does not list GATE_LEVEL'],
+      [R3, '**Requires:** REVIEW_DIR, PR_INFO, GATE_LEVEL', 'Phase 3 Requires does not list REPORTS'],
     ] as const) {
       expect(defects(seed(ON, from, to)), defect).toContain(defect)
     }
@@ -1006,7 +1007,7 @@ describe('the summary names the level and the focuses (AC-11)', () => {
     ['review-verdict.cjs', 'does not call review-verdict.cjs'],
     ['--security-report R', 'does not call review-verdict.cjs'],
     ['Blocking counts', 'do not use Blocking counts and report presence'],
-    ['the security focus wrote a report', 'do not use Blocking counts and report presence'],
+    ['only for `security: saved`', 'do not use Blocking counts and report presence'],
     ['exits with 0', 'does not copy a successful verdict unchanged'],
     ['copy its value unchanged', 'does not copy a successful verdict unchanged'],
     ['(verdict script unavailable)', 'does not mark the Merge Rules fallback'],
@@ -1015,16 +1016,16 @@ describe('the summary names the level and the focuses (AC-11)', () => {
   })
 
   it('known-bad probes: a lost input, a lost or misplaced Gate level line, a lost marker, a lost security row, the level in the Git spawn and a new summary file are each reported', () => {
-    expect(collectSummaryDefects(seed(ON, 'GATE_LEVEL: {GATE_LEVEL}\nFOCUSES: {REVIEW_FOCUS_LIST}\n', 'FOCUSES: {REVIEW_FOCUS_LIST}\n'), SYN))
+    expect(collectSummaryDefects(seed(ON, 'GATE_LEVEL: {GATE_LEVEL}\nPRIOR_RESOLUTIONS:', 'PRIOR_RESOLUTIONS:'), SYN))
       .toContain('the Synthesize spawn does not pass GATE_LEVEL')
-    expect(collectSummaryDefects(seed(ON, 'FOCUSES: {REVIEW_FOCUS_LIST}\n', ''), SYN)).toContain('the Synthesize spawn does not pass FOCUSES')
+    expect(collectSummaryDefects(seed(ON, '\nREPORTS:\n{REPORTS}', ''), SYN)).toContain('the Synthesize spawn does not pass REPORTS')
     expect(collectSummaryDefects(ON, seed(SYN, /^\*\*Gate level\*\*: .*\n/m, ''))).toContain('the summary template has no line that starts with "**Gate level**: {GATE_LEVEL}"')
     expect(collectSummaryDefects(ON, seed(SYN, '`(no report)`', 'nothing'))).toContain('the Gate level line does not mark a focus with no report')
     expect(collectSummaryDefects(ON, seed(SYN, /^(\*\*Date\*\*: .*\n)(\*\*Gate level\*\*: .*\n)/m, '$2$1'))).toContain('the Gate level line does not follow the Date line')
     expect(collectSummaryDefects(ON, seed(SYN, /^\*\*Date\*\*: .*\n/m, ''))).toContain('the Gate level line does not follow the Date line')
     expect(collectSummaryDefects(ON, seed(SYN, /^## Merge Recommendation: .*\n/m, ''))).toContain('the Gate level line does not come before the Merge Recommendation')
     expect(collectSummaryDefects(seed(ON, 'OPERATION: post-review-summary\n', 'OPERATION: post-review-summary\nGATE_LEVEL: {GATE_LEVEL}\n'), SYN))
-      .toContain('the Git spawn carries the level or the focuses')
+      .toContain('the Git spawn carries the level or report statuses')
     expect(collectSummaryDefects(ON, seed(SYN, `${SECURITY_ROW}\n`, '')))
       .toContain('the Merge Rules have no row for the security focus with no report')
     expect(collectSummaryDefects(ON, seed(SYN, SECURITY_ROW, '| Security focus has no report (it runs in every review) | APPROVED WITH COMMENTS |')))
@@ -1044,8 +1045,8 @@ describe('the summary names the level and the focuses (AC-11)', () => {
       .toContain('the Merge Recommendation slot is "BLOCK | CHANGES_REQUESTED | APPROVED", the Merge Rules give "BLOCK MERGE | CHANGES REQUESTED | APPROVED WITH COMMENTS | APPROVED"')
     expect(collectSummaryDefects(ON, seed(SYN, '{Max 5 brief items ', '{Max 5 items ')))
       .toContain('the Suggestions guidance lost its limit of 5 brief items')
-    expect(collectSummaryDefects(ON, seed(SYN, '- **GATE_LEVEL**, **FOCUSES**', '- **GATE_LEVEL**')))
-      .toContain('the Mode inputs do not declare FOCUSES')
+    expect(collectSummaryDefects(ON, seed(SYN, '**`REPORTS:` (trusted):**', '**`REPORTS:`**')))
+      .toContain('the Mode inputs do not declare trusted REPORTS')
     expect(collectSummaryDefects(`${ON}\nWrite the levels to {worktree_path}/.devflow/docs/reviews/{branch-slug}/{timestamp}/levels.md.\n`, SYN))
       .toContain('the command writes {timestamp}/levels.md, a file the summary does not need')
   })
