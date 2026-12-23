@@ -58,7 +58,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 2: Implement', 'Code', 2, '32fe218c735f493e560258a47cd38ca90a1c0df7a1e1926e66cb3654182c84b7'],
     ['Phase 2: Implement', 'Code', 3, 'c7c5e406487300fa427613c300c5d3b465b4918994c34406fac503f9205a77c9'],
     ['Phase 2: Implement', 'Code+Code', 1, '6f7dc352c3da5a501e2142ad82ed3cb3a7eac0692d9a22f793ddbd8a826ac528'],
-    ['Phase 3: Polish', 'Polish', 1, '6ed165778357a4b2b4bbeaf9479e56d91b79b369ca33ff560c727b192f3fa5b8'],
+    ['Phase 3: Polish', 'Polish', 1, '60c7db5e4783b1bd439683bf984a3871e01ab9c860c5e16aff3e45a4fe888fa5'],
     // Pass the plan Overview by path and line range.
     ['Phase 4: Self-Review', 'Harden', 1, '6ba222d6150f53fbf11c08dbdad582f4d9138a92bf2a9439be1f105920a9243d'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],
@@ -95,7 +95,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 2: Implement', 'Code', 2, '57edb261da474f2c9e084b400b3e948ed44b8d38c98d86f4a0c17b67e70b51b9'],
     ['Phase 2: Implement', 'Code', 3, '70b938db21cc6ea52c752d4df80856342b4a2de08310bcea7148eba4f81889a8'],
     ['Phase 2: Implement', 'Code+Code', 1, '0459138039397b653c8a141c74d0e6bd7f0943af29c86a5ff12bf88a6602ba59'],
-    ['Phase 3: Polish', 'Polish', 1, '6ed165778357a4b2b4bbeaf9479e56d91b79b369ca33ff560c727b192f3fa5b8'],
+    ['Phase 3: Polish', 'Polish', 1, '60c7db5e4783b1bd439683bf984a3871e01ab9c860c5e16aff3e45a4fe888fa5'],
     // Pass the plan Overview by path and line range.
     ['Phase 4: Self-Review', 'Harden', 1, 'cf2b7f4699c5a04ba4eec24ea854122309b37196913cbc1f090c0f809e32f898'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],

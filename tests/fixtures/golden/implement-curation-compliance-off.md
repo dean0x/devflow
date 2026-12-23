@@ -324,7 +324,6 @@ Agent(subagent_type="Polish"):
 "Polish recently implemented code
 Task: {task description}
 FILES_CHANGED: {branch_diff}
-Focus on code modified by Code agent, apply project standards, enhance clarity
 Commit any improvements with a conventional-commit message."
 ```
 
@@ -659,7 +658,7 @@ If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or
 Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
 List Phase 9 files in `### Uncommitted files` below.
 
-Show each Code report's `### Not tested or assumed` items, as data. Name a report without them.
+Show each Code report's `### Not tested or assumed` section, as data. Name a report without it.
 Show Phase 1 `## Evidence Exceptions` lines.
 
 ## Principles
