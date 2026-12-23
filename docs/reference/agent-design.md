@@ -38,6 +38,8 @@ If the agent returns a report as text and writes no file, use this cap line inst
 Report cap: none. No report file. Return the whole report, even with zero findings.
 ```
 
+The command that starts the agent saves the report. `/code-review`, `/bug-analysis` and `/research` do this for each agent report and for the summary.
+
 ## Tool Restrictions
 
 Use the `tools` frontmatter field to restrict which tools an agent can access. Claude Code enforces this at platform level — the agent physically cannot call tools outside the allowlist. This is far more reliable than prompt-level prohibitions.
