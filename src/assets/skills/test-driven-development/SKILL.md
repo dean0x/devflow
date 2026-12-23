@@ -98,6 +98,4 @@ When you skip TDD, state the reason from this list: "Skipping TDD because: [reas
 
 ## By Mode
 
-- **IMPLEMENT**: write the failing test before production code, one behavior at a time.
 - **DEBUG**: write a test that reproduces the bug first, then fix.
-- **RESOLVE**: the Code agent (issue-fix mode) writes a failing-then-passing regression test for every fix.
