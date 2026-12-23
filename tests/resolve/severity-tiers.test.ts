@@ -323,8 +323,16 @@ const PHASE_3_BULLETS = [
 const ROUTE_EMPTY = 'If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.'
 const COLLECT_STATUS = '- `{status, commitShas, unresolved}` per batch'
 const COLLECT_VERIFICATION = '- `## Verification` block (commands run + results)'
-/** The Phase 4 collect bullet: only a prose-only issue that Code names as needing a logic change, and that is no `security` type, moves to the backlog path. */
-const COLLECT_MOVE = '- An unresolved prose-only issue that Code names as needing a logic change, and whose type is not `security` → FIX_SEPARATE in TRIAGE_RESULTS, Reason `needs a logic change`; every other unresolved issue stays Blocked'
+const COLLECT_FIXED = '- Count an issue as Fixed only if the Status is COMPLETE or PARTIAL and the report gives its id as fixed with a commit SHA, and not as unresolved. Any other issue of the batch is Blocked, also with no Status.'
+const COLLECT_MOVE = '- Exception: An unresolved prose-only issue that Code names as needing a logic change, and whose type is not `security` → FIX_SEPARATE in TRIAGE_RESULTS, Reason `needs a logic change`.'
+const COLLECT_DEFECT = 'the Phase 4 collect list must order status, Verification, Fixed, then the FIX_SEPARATE exception'
+
+function collectCodeResultDefects(body: string): string[] {
+  const phase = sectionBetween(body, '### Phase 4: Fix (Code agent × N)\n', '### Phase 5:')
+  const collect = phase?.split('Collect from each Code agent:\n')[1]?.trim()
+  if (collect === undefined) return ['Phase 4 has no collect list']
+  return collect === [COLLECT_STATUS, COLLECT_VERIFICATION, COLLECT_FIXED, COLLECT_MOVE].join('\n') ? [] : [COLLECT_DEFECT]
+}
 /** The Phase 2 clause that shows a degraded tier run: Triage's Summary line is the level note. */
 const TIERS_NOTE = 'A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.'
 const SEVERITY_SENTENCE = 'Open each Issue cell with its severity in brackets when it has one, as `[HIGH]`.'
@@ -378,10 +386,7 @@ export function collectResolveSideDefects(body: string, ref: string): string[] {
     if (countOf(phase3, ROUTE_EMPTY) !== 1) out.push('Phase 3 lacks the pinned empty-route line')
   }
 
-  const phase4 = sectionBetween(body, '### Phase 4: Fix (Code agent × N)\n', '### Phase 5:')
-  const collect = phase4?.split('Collect from each Code agent:\n')[1]
-  if (collect === undefined) out.push('Phase 4 has no collect list')
-  else if (collect.split('\n').filter(line => line.startsWith('- ')).join('\n') !== [COLLECT_STATUS, COLLECT_VERIFICATION, COLLECT_MOVE].join('\n')) out.push('the Phase 4 collect list is not the status bullet, the Verification bullet and the move bullet, in that order')
+  out.push(...collectCodeResultDefects(body))
 
   const phase5 = sectionBetween(body, '### Phase 5: Write resolution-summary.md\n', '### Phase 6:')
   if (phase5 === null) out.push('no Phase 5')
@@ -763,17 +768,6 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
     expect(collectResolveSideDefects(seedOnce(body, ROUTE_EMPTY, 'If FIX_NOW list is empty: skip to Phase 5.'), REFERENCE), 'the empty route').toEqual(['Phase 3 lacks the pinned empty-route line'])
   })
 
-  it.each(RESOLVE_BUILDS)('$label: known-bad probes on Phase 4: a dropped move bullet, a move bullet before the Verification bullet, a changed Reason and a widened move are each reported', ({ body }) => {
-    const list = 'the Phase 4 collect list is not the status bullet, the Verification bullet and the move bullet, in that order'
-    expect(collectResolveSideDefects(seedOnce(body, `\n${COLLECT_MOVE}`, ''), REFERENCE), 'the move bullet dropped').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, `${COLLECT_VERIFICATION}\n${COLLECT_MOVE}`, `${COLLECT_MOVE}\n${COLLECT_VERIFICATION}`), REFERENCE), 'the move bullet first').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, 'Reason `needs a logic change`;', 'Reason `deferred`;'), REFERENCE), 'a changed Reason').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, 'An unresolved prose-only issue', 'An unresolved issue'), REFERENCE), 'a move for every unresolved issue').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, ' that Code names as needing a logic change', ''), REFERENCE), 'a move for an item that Code did not name').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, ', and whose type is not `security`', ''), REFERENCE), 'a move for a security type').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, '; every other unresolved issue stays Blocked', ''), REFERENCE), 'the Blocked rule dropped').toEqual([list])
-  })
-
   it.each(RESOLVE_BUILDS)('$label: known-bad probe on Phase 2: a dropped or reworded Tiers level-note clause is reported', ({ body }) => {
     const lacks = 'Phase 2 lacks the line that makes the Tiers: not applied Summary line the level note'
     expect(collectResolveSideDefects(seedOnce(body, `${TIERS_NOTE}\n\n`, ''), REFERENCE), 'the clause dropped').toEqual([lacks])
@@ -913,6 +907,26 @@ const RESOLVE_ALL_BUILDS: ReadonlyArray<{ readonly label: string; readonly body:
   if (both === null) throw new Error('dist/curation-compliance-off/commands/resolve.md is absent: run `npm run build:mds`')
   return [...RESOLVE_BUILDS, { label: 'compliance off', body: compliance }, { label: 'both off', body: both }]
 })()
+
+describe('/resolve classifies each issue from the Code report', () => {
+  it.each(RESOLVE_ALL_BUILDS)('$label requires status and a fixed issue SHA, with one deferral exception', ({ body }) => {
+    expect(collectCodeResultDefects(body)).toEqual([])
+    const faults = [
+      [`${COLLECT_FIXED}\n`, ''],
+      [', and not as unresolved', ''],
+      ['Blocked, also with no Status', 'Blocked if Status is present'],
+      [`${COLLECT_MOVE}\n`, ''],
+      [`${COLLECT_FIXED}\n${COLLECT_MOVE}`, `${COLLECT_MOVE}\n${COLLECT_FIXED}`],
+      ['Reason `needs a logic change`.', 'Reason `deferred`.'],
+      ['An unresolved prose-only issue', 'An unresolved issue'],
+      [' that Code names as needing a logic change', ''],
+      [', and whose type is not `security`', ''],
+    ] as const
+    for (const [from, to] of faults) {
+      expect(collectCodeResultDefects(seedOnce(body, from, to)), from).toEqual([COLLECT_DEFECT])
+    }
+  })
+})
 
 describe('resolve.mds records a blocked validation as a failed gate with a fixed reason (#680)', () => {
   it('the four builds are the corpus', () => {

@@ -208,7 +208,7 @@ const PR_SITES: readonly { command: string; sites: readonly PrSite[] }[] = [
   { command: 'code-review', sites: [['PR body', PR_FETCH, 'Then, only when `pr_number` is digits only, fetch the PR body:']] },
   { command: 'bug-analysis', sites: [['PR body', PR_FETCH, '**Fetch PR body** (after the claim), only when `pr_number` is digits only:']] },
   { command: 'resolve', sites: [
-    ['PR body', PR_FETCH, '**Fetch PR body** (after extracting `pr_number`), only when `pr_number` is digits only:'],
+    ['PR body', PR_FETCH, '**Fetch PR body**, only when `pr_number` is digits only:'],
     ['PR head facts', `${PR_VIEW} --json url,`, '**Fetch PR head facts**, only when `pr_number` is digits only:'],
   ] },
 ]
