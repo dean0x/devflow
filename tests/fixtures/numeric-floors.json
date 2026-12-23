@@ -622,19 +622,19 @@
     },
     {
       "id": "code-preload-max-bytes",
-      "ceiling": 19998,
-      "pattern": "const CODE_PRELOAD_MAX_BYTES = 19_998",
+      "ceiling": 19244,
+      "pattern": "const CODE_PRELOAD_MAX_BYTES = 19_244",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-preload.test.ts",
-      "description": "Total bytes of the six SKILL.md files in Code's frontmatter preload (git, testing, test-driven-development, worktree-support, apply-feature-knowledge, apply-decisions) (D-CODE-PRELOAD-CAP, D-CODE-PRELOADS). The ten-file preload was 53,450 bytes; the four mode skills left the preload and then left the agent altogether (D-NO-RUNTIME-SKILLS), and the set measured 25,489, which was the ceiling; #708 (lean Code-path skills) cut it to 20,820. #710 (lean spawn-wide skills) cut it to 20,208. Code keeps test-driven-development and apply-feature-knowledge because only its modes write tests first and only its spawns pass FEATURE_KNOWLEDGE; Fix and Refactor hold their own ceilings below. git, testing and test-driven-development are fixed terms here, so growth in any of the six pays for itself inside the six. May be LOWERED, never raised: a preload ceiling raised to fit what the six grew into is a description of their size, and Code is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 20159, and by #756 (lean plans) to 20138, and to the measured 20,014 when the testing and test-driven-development rows named security and fail-closed paths and a restated clause of the testing checklist paid for them. Old value: 20,014. New value: 19,998, the measured size with no headroom. Reason: the TDD skill separates the targeted tests from the affected-tests run after the last edit."
+      "description": "Total bytes of the six SKILL.md files in Code's frontmatter preload (git, testing, test-driven-development, worktree-support, apply-feature-knowledge, apply-decisions) (D-CODE-PRELOAD-CAP, D-CODE-PRELOADS). The ten-file preload was 53,450 bytes; the four mode skills left the preload and then left the agent altogether (D-NO-RUNTIME-SKILLS), and the set measured 25,489, which was the ceiling; #708 (lean Code-path skills) cut it to 20,820. #710 (lean spawn-wide skills) cut it to 20,208. Code keeps test-driven-development and apply-feature-knowledge because only its modes write tests first and only its spawns pass FEATURE_KNOWLEDGE; Fix and Refactor hold their own ceilings below. git, testing and test-driven-development are fixed terms here, so growth in any of the six pays for itself inside the six. May be LOWERED, never raised: a preload ceiling raised to fit what the six grew into is a description of their size, and Code is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 20159, and by #756 (lean plans) to 20138, and to the measured 20,014 when the testing and test-driven-development rows named security and fail-closed paths and a restated clause of the testing checklist paid for them. Old value: 20,014. New value: 19,998, the measured size with no headroom. Reason: the TDD skill separates the targeted tests from the affected-tests run after the last edit. Old value: 19,998. New value: 19,244, the measured size with no headroom. Reason: the testing skill cuts the shapes and doubles tables and the suite safety example, and scopes its Result advice."
     },
     {
       "id": "fix-preload-max-bytes",
-      "ceiling": 13815,
-      "pattern": "const FIX_PRELOAD_MAX_BYTES = 13_815",
+      "ceiling": 13061,
+      "pattern": "const FIX_PRELOAD_MAX_BYTES = 13_061",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-preload.test.ts",
-      "description": "D-CODE-PRELOADS: total bytes of the four SKILL.md files in Fix's frontmatter preload (git, testing, worktree-support, apply-decisions). A gate-failure fix compiles and runs the named tests; it is not a test-first build, and no fix spawn passes FEATURE_KNOWLEDGE, so test-driven-development and apply-feature-knowledge stay with Code. The set measured 14,850; #708 (lean Code-path skills) cut it to 14,264. #710 (lean spawn-wide skills) cut it to 13,883. May be LOWERED, never raised: Fix is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 13848, and by #756 (lean plans) to 13839, and to the measured 13,815 when the testing severity row named security and fail-closed paths and a restated checklist clause paid for it."
+      "description": "D-CODE-PRELOADS: total bytes of the four SKILL.md files in Fix's frontmatter preload (git, testing, worktree-support, apply-decisions). A gate-failure fix compiles and runs the named tests; it is not a test-first build, and no fix spawn passes FEATURE_KNOWLEDGE, so test-driven-development and apply-feature-knowledge stay with Code. The set measured 14,850; #708 (lean Code-path skills) cut it to 14,264. #710 (lean spawn-wide skills) cut it to 13,883. May be LOWERED, never raised: Fix is billed on it at every spawn. Lowered by #706 (lean always-loaded descriptions) to 13848, and by #756 (lean plans) to 13839, and to the measured 13,815 when the testing severity row named security and fail-closed paths and a restated checklist clause paid for it. Old value: 13,815. New value: 13,061, the measured size with no headroom. Reason: the testing skill cuts the shapes and doubles tables and the suite safety example, and scopes its Result advice."
     },
     {
       "id": "refactor-preload-max-bytes",
@@ -1358,11 +1358,11 @@
     },
     {
       "id": "skill-boundary-validation-max",
-      "ceiling": 3081,
-      "pattern": "['boundary-validation', 3_081],",
+      "ceiling": 3192,
+      "pattern": "['boundary-validation', 3_192],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "src/assets/skills/boundary-validation/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 3,081, after the cut from 5,013."
+      "description": "src/assets/skills/boundary-validation/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 3,081, after the cut from 5,013. Old value: 3,081. New value: 3,192, the measured size with no headroom. Reason: the skill names the project error style and states that a failed parse always stops the flow."
     },
     {
       "id": "skill-patterns-max",

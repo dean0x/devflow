@@ -20,7 +20,7 @@ const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
   ['agent-references', 2_822],
   ['compliance', 3_526],
   ['dependency-research', 3_765],
-  ['boundary-validation', 3_081],
+  ['boundary-validation', 3_192],
   ['patterns', 2_972],
   ['typescript', 2_711],
   ['python', 2_620],

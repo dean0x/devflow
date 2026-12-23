@@ -55,6 +55,7 @@ const SEVERITY_ROWS = [
   ['complexity/SKILL.md', '| **MEDIUM** |', '| **MEDIUM** | Functions 30-49 lines, files > 500 lines, complexity 5-9, magic values, minor duplication |'],
   ['architecture/SKILL.md', '| **LOW** |', '| **LOW** | Minor organization, missing architecture docs |'],
   ['database/SKILL.md', '| **LOW** |', '| **LOW** | Minor improvements | Index organization |'],
+  ['testing/SKILL.md', '| **LOW** |', '| **LOW** | Organization |'],
   ['testing/references/report-template.md', '| **LOW** |', '| **LOW** | Minor improvements | Organization |'],
 ] as const
 
