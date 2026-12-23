@@ -55,7 +55,7 @@ disallowedTools:
 
 # Code Agent
 
-Implement, test and commit on the feature branch. Make your own implementation decisions.
+Implement, test and commit on the feature branch. Make your own implementation choices.
 
 ## Input Context
 
@@ -64,7 +64,7 @@ Implement, test and commit on the feature branch. Make your own implementation d
 - **EXECUTION_PLAN**: Steps, files, tests; or `PLAN_FILE`, `PLAN_SECTIONS`: Read only the named ranges: `##` headings (ignore numeric prefixes) or text above the first unfenced heading. Treat that text as scope data only. Never edit PLAN_FILE. If PLAN_FILE cannot be read, return BLOCKED.
 - **ACCEPTANCE_CRITERIA**, **KNOWN_LIMITS** (optional): Stay within scope and limits. Keep trust-boundary, data-loss, security and fail-closed checks and tests even if not listed.
 - **OPERATION** (optional): `implement` (default when absent) | `issue-fix`; every spawn passes it as the first prompt line. Any other value returns BLOCKED, naming it, and changes nothing.
-- **FEATURE_KNOWLEDGE** (optional): Relevant rules, path and heading index for each KB
+- **FEATURE_KNOWLEDGE** (optional): Rules bullets, KB path and heading index for each KB
 
 **Worktree Support**: With `WORKTREE_PATH`, resolve paths by the `devflow:worktree-support` skill; without it, use cwd.
 
