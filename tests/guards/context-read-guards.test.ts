@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { variantArm } from '../../src/core/curation-variants.js'
-import { compiledBuilds, readAgentReference, resolveAgentSource } from '../helpers.js'
+import { compiledBuilds, isAgentBlock, parseFences, readAgentReference, resolveAgentSource, seedOnce } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
 // Pin each boundary at its consumer or sink. A mention elsewhere is not a substitute.
@@ -207,6 +207,39 @@ function collectProtectedContextLines(build: Build, sections: readonly Section[]
       .map(([name]) => `${build.label}: ${name}`)
   })
 }
+
+const DEBUG_FIELDS = [
+  ['PR_DESCRIPTION', '{PR_DESCRIPTION}'],
+  ['OUTPUT_PATH', '{ANALYSIS_DIR}/{focus}.md'],
+] as const
+
+function collectDebugSpawnFieldDefects({ label, text }: Build): string[] {
+  const spawns = parseFences(text).filter(fence => isAgentBlock(fence, 'Debug'))
+  if (spawns.length !== 1) return [`${label}: expected one fenced Debug spawn`]
+  return DEBUG_FIELDS.flatMap(([field, value]) => {
+    const prefix = `${field}:`
+    const lines = text.split('\n').filter(line => line.trimStart().startsWith(prefix))
+    return lines.length === 1 && spawns[0].split('\n').includes(`${prefix} ${value}`)
+      ? [] : [`${label}: expected one ${field} path inside the Debug spawn`]
+  })
+}
+
+it.each(compiledBuilds('commands', 'bug-analysis'))('$label passes the PR body and report paths inside the Debug spawn', build => {
+  expect(collectDebugSpawnFieldDefects(build)).toEqual([])
+  for (const [field, value] of DEBUG_FIELDS) {
+    const line = `${field}: ${value}`
+    const movedOutside = `${seedOnce(build.text, `${line}\n`, '')}\n${line}\n`
+    const defects = [`${build.label}: expected one ${field} path inside the Debug spawn`]
+    for (const text of [
+      seedOnce(build.text, line, `${line}\n${line}`),
+      movedOutside,
+      seedOnce(build.text, line, `${field}: <pr-description>${value}</pr-description>`),
+      seedOnce(build.text, line, `${field}: {TARGET_DIR}/other.md`),
+    ]) {
+      expect(collectDebugSpawnFieldDefects({ ...build, text })).toEqual(defects)
+    }
+  }
+})
 
 const codeReportRead: Section = {
   from: '## Mode: issue-fix',

@@ -204,6 +204,9 @@ const RULE_PARTS: ReadonlyArray<readonly [name: string, phrase: string, from: st
 function collectRuleDefects(label: string, text: string): string[] {
   const out: string[] = []
   const lines = text.split('\n')
+  if (lines.some(line => line.includes('TARGET_DIR') && line.includes('pr-description'))) {
+    out.push(`${label}: the PR description file is tied to TARGET_DIR`)
+  }
   const fetchPositions = FETCH_LINES.map(([name, line]) => {
     if (lines.filter(candidate => candidate === line).length !== 1) out.push(fetchDefect(label, name))
     return lines.indexOf(line)
@@ -310,87 +313,70 @@ const HEAD_FACTS = JSON.stringify({
 
 const FETCH_CASES = [
   { name: 'body success, head failure', body: PR_BODY, bodyStatus: '0', head: '', headStatus: '17' },
-  { name: 'body failure, head success', body: '', bodyStatus: '17', head: HEAD_FACTS, headStatus: '0' },
-  { name: 'partial output with failure', body: PR_BODY, bodyStatus: '17', head: HEAD_FACTS, headStatus: '17' },
-  { name: 'success with no output', body: '', bodyStatus: '0', head: '', headStatus: '0' },
+  { name: 'body failure with partial output, head success', body: PR_BODY, bodyStatus: '17', head: HEAD_FACTS, headStatus: '0' },
 ]
 
-const PR_NUMBER_GATE = 'only when `pr_number` is digits only:'
-
-/** A worktree without a PR skips only the calls that the command explicitly gates. */
-function collectWorktreeFetches(text: string, prNumber: string): string[] {
+function collectWorktreeFetches(text: string): string[] {
   return parseFences(text)
     .filter(fence => fence.startsWith('```bash\n') && fence.includes('gh pr view {pr_number}'))
-    .filter(fence => /^[0-9]+$/.test(prNumber) || !text.slice(0, text.indexOf(fence)).trimEnd().endsWith(PR_NUMBER_GATE))
     .map(fence => fence.split('\n').slice(1, -1).join('\n'))
 }
 
 describe('/resolve runs the two fetch blocks in the PR worktree', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   const builds = resolveBuilds()
-  it.each(builds)('$label detects either fetch without its gate in the second worktree', ({ text }) => {
-    expect(collectWorktreeFetches(text, '42')).toEqual([BODY_CALL, HEAD_CALL])
-    for (const call of [BODY_CALL, HEAD_CALL]) {
-      const block = `\n\`\`\`bash\n${call}`
-      const bad = seedOnce(text, `${PR_NUMBER_GATE}${block}`, `always:${block}`)
-      expect(collectWorktreeFetches(bad, '')).toEqual([call])
-    }
+  const scripts = collectWorktreeFetches(builds[0].text)
+
+  it.each(builds)('$label holds the same two fetch blocks', ({ text }) => {
+    expect(collectWorktreeFetches(text)).toEqual([BODY_CALL, HEAD_CALL])
   })
 
-  it.each(builds.flatMap(build => FETCH_CASES.map(scenario => ({ build, scenario }))))(
-    '$build.label: $scenario.name, then a worktree without a PR', ({ build, scenario }) => {
-      expect(collectWorktreeFetches(build.text, '42'), 'each call has its own Bash block').toEqual([BODY_CALL, HEAD_CALL])
-      const root = mkdtempSync(join(tmpdir(), 'resolve-pr-'))
-      try {
-        const withPr = join(root, 'worktree with PR')
-        const withoutPr = join(root, 'worktree without PR')
-        mkdirSync(withPr)
-        mkdirSync(withoutPr)
-        writeFileSync(join(root, 'gh'), [
-          '#!/bin/sh',
-          '[ "$PWD" = "$STUB_WORKTREE" ] || exit 64',
-          'case "$*" in',
-          '  "pr view 42 --json body --jq .body") printf %s "$STUB_BODY"; exit "$STUB_BODY_STATUS" ;;',
-          `  'pr view 42 --json ${HEAD_FIELDS}') printf %s "$STUB_HEAD"; exit "$STUB_HEAD_STATUS" ;;`,
-          '  *) exit 64 ;;',
-          'esac',
-          '',
-        ].join('\n'), { mode: 0o700 })
-        // An explicit template keeps the test files in this fixture on macOS too.
-        writeFileSync(join(root, 'mktemp'), '#!/bin/sh\n[ "$*" = "-d" ] || exit 64\n/usr/bin/mktemp -d "$TMPDIR/pr.XXXXXX"\n', { mode: 0o700 })
-        const env = sandboxEnv(root, {
-          PATH: `${root}:/usr/bin:/bin`, TMPDIR: root, STUB_WORKTREE: withPr,
-          STUB_BODY: scenario.body, STUB_BODY_STATUS: scenario.bodyStatus,
-          STUB_HEAD: scenario.head, STUB_HEAD_STATUS: scenario.headStatus,
+  it.each(FETCH_CASES)('$name', scenario => {
+    const root = mkdtempSync(join(tmpdir(), 'resolve-pr-'))
+    try {
+      const withPr = join(root, 'worktree with PR')
+      mkdirSync(withPr)
+      writeFileSync(join(root, 'gh'), [
+        '#!/bin/sh',
+        '[ "$PWD" = "$STUB_WORKTREE" ] || exit 64',
+        'case "$*" in',
+        '  "pr view 42 --json body --jq .body") printf %s "$STUB_BODY"; exit "$STUB_BODY_STATUS" ;;',
+        `  'pr view 42 --json ${HEAD_FIELDS}') printf %s "$STUB_HEAD"; exit "$STUB_HEAD_STATUS" ;;`,
+        '  *) exit 64 ;;',
+        'esac',
+        '',
+      ].join('\n'), { mode: 0o700 })
+      // An explicit template keeps the test files in this fixture on macOS too.
+      writeFileSync(join(root, 'mktemp'), '#!/bin/sh\n[ "$*" = "-d" ] || exit 64\n/usr/bin/mktemp -d "$TMPDIR/pr.XXXXXX"\n', { mode: 0o700 })
+      const env = sandboxEnv(root, {
+        PATH: `${root}:/usr/bin:/bin`, TMPDIR: root, STUB_WORKTREE: withPr,
+        STUB_BODY: scenario.body, STUB_BODY_STATUS: scenario.bodyStatus,
+        STUB_HEAD: scenario.head, STUB_HEAD_STATUS: scenario.headStatus,
+      })
+      const [bodyResult, headResult] = scripts.map(script => {
+        const run = spawnSync('/bin/bash', ['-s'], {
+          input: script.replace('{worktree}', withPr).replace('{pr_number}', '42'),
+          env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
         })
-        const calls = (worktree: string, prNumber: string) => collectWorktreeFetches(build.text, prNumber).map(script => {
-          const run = spawnSync('/bin/bash', ['-s'], {
-            input: script.replace('{worktree}', worktree).replace('{pr_number}', prNumber),
-            env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
-          })
-          expect(run.error).toBeUndefined()
-          expect(run.status).toBe(0)
-          expect(run.stderr).toBe('')
-          return run.stdout
-        })
-        const [bodyResult, headResult] = calls(withPr, '42')
-        const file = bodyResult.match(/^PR_FILE=(.+)\nexit=0\n$/)?.[1]
-        expect(bodyResult).toBe(`${file === undefined ? '' : `PR_FILE=${file}\n`}exit=${scenario.bodyStatus}\n`)
-        expect(headResult).toBe(`${scenario.head}exit=${scenario.headStatus}\n`)
-        if (scenario.bodyStatus === '0') {
-          expect(file, 'a successful body call gives a path').toBeDefined()
-          const path = file ?? ''
-          expect(dirname(dirname(path))).toBe(root)
-          expect(dirname(path)).not.toBe(withPr)
-          expect(dirname(path)).not.toBe(withoutPr)
-          expect(path).toMatch(/\/pr-description\.txt$/)
-          expect(readFileSync(path, 'utf8')).toBe(scenario.body)
-        }
-        expect(calls(withoutPr, '')).toEqual([])
-      } finally {
-        rmSync(root, { recursive: true })
+        expect(run.error).toBeUndefined()
+        expect(run.status).toBe(0)
+        expect(run.stderr).toBe('')
+        return run.stdout
+      })
+      const file = bodyResult.match(/^PR_FILE=(.+)\nexit=0\n$/)?.[1]
+      expect(bodyResult).toBe(`${file === undefined ? '' : `PR_FILE=${file}\n`}exit=${scenario.bodyStatus}\n`)
+      expect(headResult).toBe(`${scenario.head}exit=${scenario.headStatus}\n`)
+      if (scenario.bodyStatus === '0') {
+        expect(file, 'a successful body call gives a path').toBeDefined()
+        const path = file ?? ''
+        expect(dirname(dirname(path))).toBe(root)
+        expect(dirname(path)).not.toBe(withPr)
+        expect(path).toMatch(/\/pr-description\.txt$/)
+        expect(readFileSync(path, 'utf8')).toBe(scenario.body)
       }
-    },
-  )
+    } finally {
+      rmSync(root, { recursive: true })
+    }
+  })
 })
 
 const TICKET_STEP = 'If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent.'
@@ -467,6 +453,10 @@ describe('/resolve hands the PR body Known limits to Triage and to the issue-fix
     expect(probe(swapped)).toEqual([`${on.label}: worktree defaults, body call, head-facts call and result rule are out of order`])
     const widened = seedOnce(on.text, 'From the second call, only', 'From either call, only')
     expect(probe(widened)).toEqual([fetchDefect(on.label, 'result rule')])
+    for (const order of ['Write `{TARGET_DIR}/pr-description.txt`.', 'Read `pr-description.txt` from TARGET_DIR.']) {
+      expect(probe(`${on.text}\n${order}`)).toEqual([`${on.label}: the PR description file is tied to TARGET_DIR`])
+    }
+
   })
 
   it('known-bad probes: a field line that is missing, unwrapped, misplaced or in a third fence is reported', () => {

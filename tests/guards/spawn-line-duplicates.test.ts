@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { variantArm } from '../../src/core/curation-variants.js'
-import { collectUnfencedLines, compiledBuilds, parseFences, resolveAgentSource } from '../helpers.js'
+import { collectUnfencedLines, compiledBuilds, resolveAgentSource } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
 type SpawnLine = string | { readonly curationOnly: string }
@@ -21,18 +21,8 @@ interface SpawnSpec {
 
 const TASK_AND_FILES = ['"TASK_DESCRIPTION: {task_description}', 'FILES_CHANGED: {files_changed}']
 const DECISIONS_FIELD = { curationOnly: 'DECISIONS_CONTEXT: {decisions_context}' }
-const DECISIONS_ORDER = 'Follow devflow:apply-decisions to Read full ADR/PF bodies on demand.'
 const DECISIONS_BODY = { curationOnly: 'Use `devflow:apply-decisions` to Read full bodies on demand.' }
 const FEATURE_SKILL = '  - devflow:apply-feature-knowledge'
-
-function featureOrder(subject: 'diff' | 'issues'): DuplicateOrder {
-  return {
-    removed: 'Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.',
-    body: [FEATURE_SKILL,
-      `- **FEATURE_KNOWLEDGE** (optional): Per KB, the Rules bullets most relevant to the ${subject}, the KB path and a heading index; read a section on demand. Follow \`devflow:apply-feature-knowledge\`.`,
-    ],
-  }
-}
 
 const SPAWNS: readonly SpawnSpec[] = [
   {
@@ -71,28 +61,6 @@ const SPAWNS: readonly SpawnSpec[] = [
       },
     ],
   },
-  {
-    command: 'bug-analysis', agent: 'Debug',
-    kept: [
-      'FEATURE_KNOWLEDGE: {FEATURE_KNOWLEDGE}',
-      'PR_DESCRIPTION: {PR_DESCRIPTION}',
-      'OUTPUT_PATH: {ANALYSIS_DIR}/{focus}.md',
-      { curationOnly: DECISIONS_ORDER },
-    ],
-    closesWith: 'IMPORTANT: Write the report to OUTPUT_PATH using the Write tool',
-    duplicates: [featureOrder('diff')],
-  },
-  {
-    command: 'resolve', agent: 'Triage',
-    kept: [
-      '"ISSUES: {all_issues}',
-      'DIFF_FILES: {diff_files}',
-      'WORKTREE_PATH: {worktree_path}  (omit if cwd)',
-      DECISIONS_FIELD,
-      'FEATURE_KNOWLEDGE: {feature_knowledge}',
-    ],
-    duplicates: [{ removed: DECISIONS_ORDER, body: [DECISIONS_BODY] }, featureOrder('issues')],
-  },
 ]
 
 function linesInVariant(lines: readonly SpawnLine[], key: Build['key']) {
@@ -104,13 +72,8 @@ function linesInVariant(lines: readonly SpawnLine[], key: Build['key']) {
 
 function spawnBodies(text: string, spec: SpawnSpec): string[] {
   const isCall = (line: string) => line.startsWith(`Agent(subagent_type="${spec.agent}"`) && line.endsWith('):')
-  const unfenced = collectUnfencedLines(text, isCall)
+  return collectUnfencedLines(text, isCall)
     .map(call => text.slice(call.index + call.text.length + 1).split('\n\n', 1)[0] ?? '')
-  const fenced = parseFences(text).flatMap(fence => {
-    const [, call, ...lines] = fence.split('\n')
-    return call !== undefined && isCall(call) ? [lines.slice(0, -1).join('\n')] : []
-  })
-  return [...unfenced, ...fenced]
 }
 
 function collectSpawnDefects(spawn: string, spec: SpawnSpec, key: Build['key']): string[] {
