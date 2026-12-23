@@ -6,7 +6,7 @@ description: "Use when editing Phase 2 or Phase 7 of bug-analysis.mds, a scanner
 tags: [domain-knowledge]
 directories: [src/assets/commands/, tests/bug-analysis/]
 created: 2026-10-23
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 # /bug-analysis static analysis (scanner fences, status contract and guards)
@@ -21,7 +21,7 @@ updated: 2026-10-28
 - **KB-AP-6** Never build a scanner file list from `CHANGED_FILES` or unterminated `git diff` output: names reach a scanner only through `-z`, `xargs -0` and after `--`.
 - **KB-AP-7** Never put a time limit of devflow's own on a scanner: the Bash `timeout` of the call, set at the ceiling (600000 ms, or `BASH_MAX_TIMEOUT_MS` when set), is the only limit, and a call that reaches it is waited for to its end notice with no tool call and read for the last `exit=` line of the output file that notice names, never a scanner file.
 - **KB-AP-8** Never add text to the compiled command without cutting some first: it sits at its byte ceiling in every build, and the guard ceilings are lowered as text is cut. #677 raised them once, by 68 bytes, so that the scanner wait names the file that sets the status.
-- **KB-AP-9** Never add a guard as one broad test: one named collector per concern, each with an `it.each` over both builds and known-bad probes through the same collector.
+- **KB-AP-9** Use one collector per check and run its known-bad probes through it. Compare the PR body fetch across all builds before shell tests run one copy.
 - **KB-AP-10** Never give `codeql database create` a language that is not from the closed table: `{lang}` is the first of javascript-typescript, python, ruby whose extension a changed file has; with none, CodeQL does not run and its status is `no supported language`. A failed extension list prints `extension list failed`, which means CodeQL did not complete, not that no language was found.
 - **KB-INV-1** A missing `exit=` line means "did not complete": the Semgrep and Snyk fences open with `cd "{worktree}" || exit`, and the CodeQL fence with `CODEQL_TMP=$(mktemp -d) || exit`, so a failed setup prints no status and fails closed.
 - **KB-INV-2** Each scanner runs in its own foreground Bash call with the Bash `timeout` at the ceiling; past it, no tool call runs until the call's end notice, and the last `exit=` line of the output file that notice names alone sets its status, never the notice or a scanner file; a call with no `exit=` line read did not complete.
@@ -45,7 +45,7 @@ All of it lives in `src/assets/commands/bug-analysis.mds` (Phase 2 steps 2c and 
 - The counts and table fence runs after Snyk (the CodeQL trigger needs the severities) and once more for `codeql.sarif`. For each SARIF file that exists it prints `<tool> docs=<n> results=<m> error=<a> warning=<b> note=<c>` or `<tool> sarif=unreadable`, and writes one row per result to `findings-<tool>.tsv` (tool, file, line, level, rule or "—", message cut to 200 chars) or prints "findings table incomplete: {tool}"; `cat` then combines the tables into `findings.tsv`. `error` reads as HIGH, `warning` as MEDIUM, `note` as LOW. `findings-top.tsv` keeps the top 50 rows by level, and the session reads only that file. A tool that ran completes only with its own counts line and a readable SARIF; Semgrep exit 0 with `docs=0` means no file to scan, completed; Snyk 3 skips the counts checks.
 - CodeQL runs when `--full` OR Semgrep/Snyk found HIGH/CRITICAL findings, and a changed file has a supported language. The gate line contains no "complet" or "skip" wording; a sentence that skips CodeQL for another scanner's result is a defect.
 - After the fences: set `STATIC_FINDINGS` to the rows of `findings-top.tsv` and write them with the status lines to `{ANALYSIS_DIR}/static-findings.md`. For each tool that did not complete, add under any rows "Static analysis did not complete: {tool}: exit {n} ({meaning})." or "no exit status." or "no counts line." or "SARIF not read." A Snyk call that printed "Snyk scope filter failed: unfiltered" adds that line too. Exit meanings: 126-127 scanner did not start, else failed. Last, set `STATIC_STATUS` to one `{tool}: {value}` per tool: `completed`, `not installed`, `not needed` (CodeQL, not triggered) or `no supported language` (CodeQL with no table row, or Snyk 3), all covered, or `did not complete ({why})`.
-- **Phase 5** hands the Debug agents `STATIC_FINDINGS` inside a `<static-findings>` tag pair, as `PR_DESCRIPTION` goes inside `<pr-description>`.
+- **Phase 5** passes `STATIC_FINDINGS` in `<static-findings>` tags (findings only for the security focus) and `PR_DESCRIPTION` as the path of `{ANALYSIS_DIR}/pr-description.txt`, or `(none)`.
 - **Phase 7** runs the marker write only when every tool that was to run completed, or `--no-static` is set. The gate is its own sentence before the one-line write (marker, `rev-parse HEAD` and the never-stops sentence stay on one line). The report line adds any Snyk filter note.
 
 ## Scanner fence shapes

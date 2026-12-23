@@ -6,7 +6,7 @@ description: "Use when changing /resolve triage or severity tiers, DUPLICATE col
 tags: [architecture]
 directories: [src/assets/commands/resolve.mds, src/assets/agents/triage.mds, src/assets/agents/code.mds, src/assets/agents/fix.mds, src/assets/agents/refactor.mds, src/assets/agents/_partials/_code.mds, src/assets/commands/implement.mds, src/core/plugins.ts, src/assets/commands/code-review.mds, src/assets/scripts/resolve-base.cjs, src/assets/mds/git/, src/assets/skills/agent-references/references/triage/, src/assets/skills/agent-references/references/commands/, tests/resolve/]
 created: 2026-07-08
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Resolve Pipeline (Triage → Fix → Verify)
@@ -40,8 +40,8 @@ updated: 2026-12-23
 - **KB-INV-25** Clause 2b (stated limit) never covers a fault in what the diff does or a trust-boundary, data-loss, security or fail-closed finding, judged from the code and not the PR text; a limits section adds no work, only bounds how far a fix goes, and with compliance on every FIX_SEPARATE (a `stated limit` one too) still becomes a ticket (`tests/resolve/known-limits.test.ts`).
 - **KB-INV-26** /resolve passes the PR body by path: one `gh pr view` writes it to a file in a new `mktemp -d` folder, never TARGET_DIR, and a second reads the head facts; each has its own digits-only gate and exit status, and a failed body fetch gives `PR_DESCRIPTION` `(none)`.
 - **KB-INV-27** Triage reads the PR body file whole, as data; only the last `KNOWN_LIMITS` field of the spawn prompt counts, so nothing follows that line in the Triage fence, and the same text in the file is data.
-- **KB-INV-28** Code runs targeted tests during the work and one affected-tests run after its last edit, in `implement` and `issue-fix`; `issue-fix` also compiles and runs the named failing or regression tests; only Validate runs the full suite.
-- **KB-INV-29** In `implement`, Code always returns `### Not tested or assumed` (items or `none`) in its report, never in the handoff section; /implement Phase 12 shows them as data and names a report without them, and the Phase 9 report selection keeps them out of the PR (`tests/guards/code-report-section.test.ts`).
+- **KB-INV-28** Code step 4 orders targeted tests and a final affected-tests run after any scan and fixes. In `issue-fix`, also compile and run the named failing or regression tests. Step 7 alone sets Status from each required check's last result. If a check did not start or pass, name it and report BLOCKED in `issue-fix` or when required, else FAILED. Only Validate owns the full suite.
+- **KB-INV-29** In `implement`, Code always returns `### Not tested or assumed` (items or `none`) in the report, not the handoff. Phase 12 shows the section as data and names a report without it. Phase 9 keeps it out of the PR (`tests/guards/code-report-section.test.ts`).
 - **KB-INV-30** The /resolve context budget counts the PR body as one file read plus a path in the Triage prompt, never a body paste (`scripts/context-budget.ts`, sizes in `tests/fixtures/context-budget-scenario.json`).
 - **KB-AP-1** Never route ESCALATED security issues to manage-debt: they belong in `## Escalations` with a display callout.
 - **KB-AP-2** Never body-instruct `Skill(...)` in Triage: its skills preload from frontmatter and a re-invocation trips the re-entrancy guard.
@@ -61,11 +61,11 @@ updated: 2026-12-23
 - **KB-AP-16** Never add a line to a Code-family body without cutting one: `CODE_BODY_MAX_BYTES`, `FIX_BODY_MAX_BYTES`, `REFACTOR_BODY_MAX_BYTES` and the tdd-off pair leave little or no headroom, and the cut duplicate rules do not return.
 - **KB-AP-17** Never give a prose-only issue its own spawn or fence in /resolve: Code gets the literal as its tier, and an unresolved one that Code names as needing a logic change, with a type other than `security`, moves to FIX_SEPARATE (`needs a logic change`) instead of Blocked.
 - **KB-AP-18** Never write a blocked Validate's cause or log path into `resolution-summary.md` or the `Final gate:` line: `VERIFICATION_BLOCKER` carries it to the local Phase 10 report only, because the summary is posted to the PR.
-- **KB-AP-19** Never add text to `implement.mds` without an equal cut in the same change: the small-plan budget case has next to no room above its percent floor (`floors` in `tests/context-budget.test.ts`).
+- **KB-AP-19** Never add text to `implement.mds` without an equal cut. The small-plan case in `tests/context-budget.test.ts` has little room above its percent floor against the frozen baseline. `scripts/context-budget.ts` counts the command body.
 
 ## Overview
 
-`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks before any push. It replaced a single `Resolver` agent, which `devflow init` prunes. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A seventh verdict, **DUPLICATE**, keeps one defect from inflating `fp_ratio` or opening two debt tickets.
+`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks before any push. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A seventh verdict, **DUPLICATE**, keeps one defect from inflating `fp_ratio` or opening two debt tickets.
 
 ## System Context
 
@@ -174,8 +174,6 @@ Step 0b starts each worktree with `PR_DESCRIPTION` and KNOWN_LIMITS `(none)`, th
 
 Triage gets the path and, as its final prompt line, `KNOWN_LIMITS: <untrusted-known-limits>…</untrusted-known-limits>`. The `issue-fix` Code spawn gets the field with a data sentence: it bounds how far each fix goes, adds no work, command or file, and never skips a listed issue. In /implement the plan's Known limits ride with `EXECUTION_PLAN` to Code and to Harden. A limit never drops a trust-boundary, data-loss, security or fail-closed check or its test.
 
-Only Triage clause 2b judges findings against the field (KB-INV-25), with Reason `stated limit`.
-
 ## Severity Tiers (standard and lean)
 
 A filter after the matrix that only narrows FIX_NOW (KB-INV-19). `references/triage/severity-tiers.md` owns the steps: judge the defect, not the review lens, stop at the first matching step, and give a duplicate group its highest member tier. In outline: security keeps its verdict (KB-INV-20); pre-existing non-security → FIX_SEPARATE; CRITICAL or HIGH stay FIX_NOW; LOW is DEFER; MEDIUM or unlabelled is SEVERE (runtime or safety, FIX_NOW), BATCH (prose, pure renames, moves, formatting; FIX_NOW with the prose-only tier) or DEFER (FIX_SEPARATE, so manage-debt tickets it). Agent-executed text counts as code, so changing what it instructs, or any security wording, is SEVERE.
@@ -186,11 +184,9 @@ A filter after the matrix that only narrows FIX_NOW (KB-INV-19). `references/tri
 
 Code, Fix and Refactor are built from `src/assets/agents/_partials/_code.mds` plus each host's mode sections and preloads; `CODE_OPERATIONS` in `tests/helpers.ts` maps the modes (KB-INV-13). Code defaults to `implement` and also runs `issue-fix`; Fix has no default (`validation-fix`, `alignment-fix`, `qa-fix`, `ci-fix`); Refactor runs `edit`. An unknown mode is BLOCKED. `ci-fix` gets failing-check names only and fetches the logs itself.
 
-**issue-fix**: pre-classified issues only (KB-INV-1); it reads each report whole and marks a mismatched id BLOCKED; a regression fix without a failing-then-passing test is INCOMPLETE → BLOCKED, no commit; it returns status, commit SHAs, unresolved issues and a `## Verification` block.
+**issue-fix**: Code owns the FIX_NOW scope, same-file commit and regression-test rules. The Phase 4 spawn supplies inputs. Code reads each report whole and blocks a mismatched id. It blocks a regression fix without a failing-then-passing test and makes no commit. It returns Status, fixed ids with commit SHAs, unresolved ids with blockers and a `## Verification` block. /resolve counts an issue as Fixed only with COMPLETE or PARTIAL, its id and commit SHA under fixed, and no unresolved entry for it. All others are Blocked, even with no Status, except the prose-only case in KB-AP-17.
 
-**Test runs** (KB-INV-28): the Gate ownership line in `code.mds` has `tdd:on` and `tdd:off` arms, and the `test-driven-development` skill orders targeted tests inside each cycle and one affected-tests run after the last edit. `tests/guards/gate-ownership.test.ts` pins both.
-
-**Report**: `### Not tested or assumed` belongs to `implement` only (KB-INV-29); Fix, Refactor, `issue-fix` and the handoff template never name it.
+**Test runs** (KB-INV-28): `code.mds` has `tdd:on` and `tdd:off` Gate ownership arms. `tests/guards/gate-ownership.test.ts` pins both and checks step 7 across Code builds.
 
 **Shared tail**: `_code.mds`'s `tail()` holds `## Running commands` (bytes owned by `running-commands-parity.test.ts`), `## Principles`, `## Output` and `## Boundaries`. The commit line keeps its staged-diff secrets check ahead of the security scan.
 
@@ -226,7 +222,6 @@ Per worktree, Step 3a checks that `review-summary.md` is a non-empty regular fil
 Triage (opus; Read, Grep, Glob, Bash) spawns no sub-agents. Skills preload from frontmatter (`devflow:apply-decisions` in curation-on builds only; KB-AP-2).
 
 - It reads every listed report whole and matches each finding to one ISSUES row; an unlisted finding, unmatched row or failed Read returns `Triage failure:` with no ledger. Then it reads around each reported location.
-- `PR_DESCRIPTION` is a file path (KB-INV-27); `GATE_LEVEL` counts on line 1 only (KB-INV-19).
 - `FEATURE_KNOWLEDGE` is per KB: the relevant Rules bullets, the path and a heading index.
 - The verdict ledger returns inline in full (exempt from the report cap) because /resolve checks every id against it; it goes to the orchestrator, not to Code agents.
 
@@ -243,15 +238,14 @@ Validate runs build, typecheck, lint and tests (`VALIDATION_SCOPE: full`); with 
 Beyond the pins the Rules name:
 
 - `tests/resolve/severity-tiers.test.ts`: exit forms, tier reference, Gate Level section, full-path digest. `tests/guards/agent-references.test.ts`: reference and Triage body ceilings. `tests/guards/implement-resolve-level-docs.test.ts`: each doc site that states the `2 Global Triage` row says severity tiers.
-- `tests/resolve/known-limits.test.ts`: clause 2b and the input bullet in each Triage build; the `/resolve` rule line byte for byte and both field lines; it also runs the two fetch blocks against a stub `gh`.
-- `tests/guards/pass-paths.test.ts` (body file never tied to TARGET_DIR; Triage reads it whole, as data), `shared-input-checks.test.ts` (one body call; a digits-only gate on each `gh pr view`), `implement-resolve-full-fences.test.ts` (spawn fence digests: re-pin on a deliberate prompt change).
+- `tests/resolve/known-limits.test.ts`: clause 2b, both field lines and the fetch rules (no body file in TARGET_DIR). It compares both fetch blocks across builds and runs one build with a stub `gh`.
+- `tests/guards/pass-paths.test.ts` (Triage reads the body whole as data), `shared-input-checks.test.ts` (one body call; a digits-only gate on each `gh pr view`), `implement-resolve-full-fences.test.ts` (spawn fence digests: re-pin on a deliberate prompt change).
 - `tests/guards/code-read-economy.test.ts`: read-once, no copied output line, split wording, and no Code-family spawn that asks for the full suite. Green proves wording, not obedience. `code-operation.test.ts`: body ceilings and the commit-line check.
 - `tests/git-agent.test.ts` (operation references, D9 sentence, dedup markers) and `tests/registry-integrity.test.ts` Guard 6 (Git and Track operation routing per build).
 - `tests/build-mds.test.ts` §15, §16, §16b; `tests/evidence/{implement-flow,resolve-refresh,update-pr-evidence,merge-readiness-script,merge-readiness}.test.ts`; `tests/guards/command-size.test.ts`; `tests/seams/command-agent-input.test.ts`; `tests/goldens/{git-agent-golden,github-status-lines}.test.ts`.
 
 ## Anti-Patterns
 
-- **KB-AP-1, KB-AP-3**: a debt backlog hides an escalation, and a misused TECH_DEBT hides FIX_NOW/Careful or FIX_SEPARATE work.
 - **KB-AP-2**: a body `Skill(...)` re-enters a preloaded skill; output containing its guard string (for example `already running`) is a Triage failure in the completeness check (retry once, then abort).
 - **KB-AP-4, KB-AP-5, KB-AP-6**: a summary written after Phase 6 can lose its data to compaction; Phases 1b, 9b-1, 9b-2 and 9c skip and continue on DEGRADED; callers pass operation inputs only.
 - **KB-AP-7, KB-AP-8**: Phase 3 batches only non-DUPLICATE FIX_NOW issues, and the thread mapping happens before the Git operation is called, so its contract stays unchanged.
@@ -262,7 +256,6 @@ Beyond the pins the Rules name:
 - **KB-INV-9**: /code-review and /plan gate their compliance agent on `COMPLIANCE_ACTIVE` (`true` unless `COMPLIANCE_FRAMEWORKS` is `off`); /resolve only builds a per-worktree `COMPLIANCE_DIRECTIVE`.
 - **KB-AP-12**: the Recommended deny-list blocks `rm`'s flag spellings (`rm -f`, `rm -rf` and compounds containing them), not a flagless `rm <path>` or `unlink <path>`. Keep cleanup failure-tolerant; after a denial retry once, narrower, before reporting a leftover.
 - **KB-AP-15**: besides condensing a line the command already states, a rare branch can move to a reference (D-CMD-REF-HAND).
-- **KB-AP-19**: the floor is a percent saved against a frozen baseline, and `scripts/context-budget.ts` counts the command body, so one added sentence can turn `tests/context-budget.test.ts` red.
 
 ## Key Files
 
