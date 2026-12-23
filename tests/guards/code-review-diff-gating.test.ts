@@ -605,7 +605,7 @@ describe('Phase 1 writes the diff files once, by redirect (AC-307, AC-321)', () 
 
   it('Synthesize reads only saved report paths, and /resolve lists Markdown reports only', () => {
     const synthesize = readAgentReference('synthesize/review.md')
-    expect(synthesize).toContain('Read `${REVIEW_BASE_DIR}/{name}.md` for each `{name}: saved` line.')
+    expect(/Read `\$\{REVIEW_BASE_DIR\}\/\{name\}\.md`[^.\n]*only[^.\n]*`\{name\}: saved`/.test(synthesize)).toBe(true)
     expect(synthesize).not.toContain('${REVIEW_BASE_DIR}/*.md')
     const resolve = readFileSync(path.join(ROOT, 'src/assets/commands/resolve.mds'), 'utf-8')
     expect(resolve).toContain('{TARGET_DIR}/*.md')
