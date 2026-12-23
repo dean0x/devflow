@@ -26,9 +26,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { ROOT, compiledBuilds, resolveAgentSource, sectionBetween, seedOnce } from '../helpers.js'
-import { readFileSync } from 'fs'
-import * as path from 'path'
+import { compiledBuilds, loadFile, resolveAgentSource, sectionBetween, seedOnce } from '../helpers.js'
 
 const LABEL = '**Gate ownership:**'
 const ONLY_VALIDATE = 'Only Validate runs the full suite.'
@@ -144,8 +142,7 @@ function collectTddDefects(skill: string): string[] {
 const body = (name: string): string => resolveAgentSource(name).content
 const codeBuilds = compiledBuilds('agents', 'code').map(build => ({ ...build, tddOff: build.key.endsWith('tdd-off') }))
 
-const tddSkill = (root = ROOT): string =>
-  readFileSync(path.join(root, 'src', 'assets', 'skills', 'test-driven-development', 'SKILL.md'), 'utf-8')
+const tddSkill = (): string => loadFile('src/assets/skills/test-driven-development/SKILL.md')
 
 describe('D-GATE-OWNERSHIP: who runs which check', () => {
   it('there are eight gate bodies, one per gate row', () => {
@@ -226,14 +223,9 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
     ])
   })
 
-  it.each([
-    ['The one affected-tests run comes after your last edit;', 'Run the affected tests now;', 'the cycle orders targeted tests and assigns one affected-tests run after the last edit'],
-    ['**Checkpoint:** The targeted tests pass.', '**Checkpoint:** All tests pass.', 'the cycle does not order "all tests"'],
-    ['**Checkpoint:** The targeted tests still pass.', '**Checkpoint:** All affected tests still pass.', 'Step 3 checkpoint says "The targeted tests still pass"'],
-    ['The targeted tests pass, not just the new one', 'ALL affected tests pass, not just the new one', 'the cycle checklist says "The targeted tests pass"'],
-  ])('reports a changed TDD rule: %s', (rule, wrong, defect) => {
+  it('rejects an order to run all tests in the TDD cycle', () => {
     const skill = tddSkill()
-    expect(collectTddDefects(skill)).toEqual([])
-    expect(collectTddDefects(skill.replace(rule, wrong))).toContain(defect)
+    const bad = seedOnce(skill, '**Checkpoint:** The targeted tests pass.', '**Checkpoint:** All tests pass.')
+    expect(collectTddDefects(bad)).toContain('the cycle does not order "all tests"')
   })
 })

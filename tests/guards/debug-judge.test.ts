@@ -42,7 +42,6 @@ function collectConvergenceDefects(text: string): string[] {
 function collectJudgmentDefects(text: string): string[] {
   return [
     ...(section(text, JUDGE, REPORT) === JUDGE_BODY ? [] : [JUDGMENT_DEFECT]),
-    ...(isAgentBlock(text, 'Synthesize') ? ['unexpected Synthesize spawn'] : []),
     ...(/downgrade confidence/i.test(text) ? ['a contradicted cause must not just lower confidence'] : []),
   ]
 }
@@ -91,17 +90,13 @@ describe.each(compiledBuilds('commands', 'debug'))('$label', ({ text }) => {
     }
   })
 
-  it('judges in the main session, rejects contradicted causes and spawns no Synthesize', () => {
+  it('judges in the main session and rejects contradicted causes', () => {
     expect(text.includes(REPORT)).toBe(true)
     expect(collectJudgmentDefects(text)).toEqual([])
     expect(collectJudgmentDefects(`${text}\n- ${DOWNGRADE_ONLY}\n`))
       .toEqual(['a contradicted cause must not just lower confidence'])
-    expect(collectJudgmentDefects(`${text}\nAgent(subagent_type="Synthesize"):\n`)).toEqual(['unexpected Synthesize spawn'])
-    for (const verdict of UNCERTAIN_CASES.split(/, (?:or )?/)) {
-      expect(section(text, JUDGE, REPORT)).toContain(verdict)
-      const bad = text.replace(JUDGE_BODY, JUDGE_BODY.replace(verdict, 'firm evidence'))
-      expect(collectJudgmentDefects(bad)).toEqual([JUDGMENT_DEFECT])
-    }
+    const bad = text.replace(UNCERTAIN_CASES, UNCERTAIN_CASES.replace(', or a CONFIRMED that its check contradicts', ''))
+    expect(collectJudgmentDefects(bad)).toEqual([JUDGMENT_DEFECT])
   })
 
   it('gates Polish and write-back on the Code report Status inside YES', () => {

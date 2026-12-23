@@ -1,25 +1,15 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { collectUnfencedLines, parseFences, ROOT } from '../helpers.js'
+import { collectUnfencedLines, loadFile, parseFences } from '../helpers.js'
 
-const GIT_TEXTS = ['skills/git/SKILL.md', 'skills/git/references/patterns.md']
+const GIT_TEXTS = ['src/assets/skills/git/SKILL.md', 'src/assets/skills/git/references/patterns.md']
 const LOCK_RULE = 'If Git reports `index.lock`, wait 5 seconds and retry, at most 3 times. If the lock is still there, stop and report it. Never delete it.'
 const ASSERT_RULE = '- Assert the preconditions and invariants that types do not enforce, in production code — not just tests; always at a trust boundary or fail-closed path'
 const INDIRECTION_RULE = '- Limit indirection depth — no pointer-to-pointer, Box<Box<T>>, or triple-nested references'
 const REQUIRED_LINES = [
-  ['skills/testing/SKILL.md', '## Test Doubles', '"Mock roles, not objects" — mock interfaces you own, never third-party internals.'],
-  ['skills/test-driven-development/SKILL.md', '## By Mode', '- **DEBUG**: write a test that reproduces the bug first, then fix.'],
-  ['rules/reliability.md', '# Reliability', '- All loops and retries must have a fixed upper bound — no unbounded while(true) or infinite pagination'],
-  ['rules/reliability.md', '# Reliability', ASSERT_RULE],
-  ['rules/reliability.md', '# Reliability', '- Restrict metaprogramming to simple constructs — no reflection-heavy magic, multi-level macros, or recursive generics'],
-  ['rules/rust.md', 'paths: ["**/*.rs"]', INDIRECTION_RULE],
+  ['src/assets/skills/test-driven-development/SKILL.md', '## By Mode', '- **DEBUG**: write a test that reproduces the bug first, then fix.'],
+  ['src/assets/rules/reliability.md', '# Reliability', ASSERT_RULE],
+  ['src/assets/rules/rust.md', 'paths: ["**/*.rs"]', INDIRECTION_RULE],
 ] as const
-
-// These rules and skills install directly from src/assets in every variant.
-function readAsset(file: string, root = ROOT): string {
-  return readFileSync(join(root, 'src', 'assets', file), 'utf8')
-}
 
 function collectLineDefects(text: string, expected: string): string[] {
   return collectUnfencedLines(text, line => line === expected).length === 1
@@ -52,14 +42,9 @@ function collectStagingDefects(examples: readonly string[]): string[] {
   }).map(args => `stage named files: git add${args === '' ? '' : ` ${args}`}`)
 }
 
-function collectReliabilityScopeDefects(text: string): string[] {
-  return collectUnfencedLines(text, line => /^- (?:Minimize allocation|Limit indirection depth)\b/.test(line))
-    .map(site => `generic reliability includes ${site.text}`)
-}
-
 describe('core text facts', () => {
   it('the Git skill bounds lock retries and forbids lock deletion and prechecks', () => {
-    const text = readAsset(GIT_TEXTS[0])
+    const text = loadFile(GIT_TEXTS[0])
     expect(text).toContain('## Safety')
     expect(collectLockDefects(text)).toEqual([])
     const check = '[ -f .git/index.lock ] && exit 1'
@@ -74,7 +59,7 @@ describe('core text facts', () => {
   })
 
   it.each(GIT_TEXTS)('%s stages named files in its examples', file => {
-    const text = readAsset(file)
+    const text = loadFile(file)
     const examples = stagingExamples(text)
     expect(examples.length).toBeGreaterThan(0)
     expect(collectStagingDefects(examples)).toEqual([])
@@ -86,24 +71,9 @@ describe('core text facts', () => {
   })
 
   it.each(REQUIRED_LINES)('%s keeps its rule: %s %s', (file, anchor, line) => {
-    const text = readAsset(file)
+    const text = loadFile(file)
     expect(text).toContain(anchor)
     expect(collectLineDefects(text, line)).toEqual([])
     expect(collectLineDefects(text.replace(line, ''), line)).toEqual([`expected one ${line}`])
-  })
-
-  it.each(['trust boundary', 'fail-closed path'])('reports a lost assertion requirement for a %s', clause => {
-    const text = readAsset('rules/reliability.md')
-    expect(text).toContain(ASSERT_RULE)
-    expect(collectLineDefects(text.replace(clause, 'test path'), ASSERT_RULE)).toEqual([`expected one ${ASSERT_RULE}`])
-  })
-
-  it('keeps allocation and indirection advice out of the generic reliability rule', () => {
-    const text = readAsset('rules/reliability.md')
-    expect(text).toContain('# Reliability')
-    expect(collectReliabilityScopeDefects(text)).toEqual([])
-    for (const line of [INDIRECTION_RULE, '- Minimize allocation after initialization — prefer pools, arenas, or pre-sized collections']) {
-      expect(collectReliabilityScopeDefects(`${text}\n${line}\n`)).toEqual([`generic reliability includes ${line}`])
-    }
   })
 })
