@@ -315,13 +315,30 @@ const FETCH_CASES = [
   { name: 'success with no output', body: '', bodyStatus: '0', head: '', headStatus: '0' },
 ]
 
+const PR_NUMBER_GATE = 'only when `pr_number` is digits only:'
+
+/** A worktree without a PR skips only the calls that the command explicitly gates. */
+function collectWorktreeFetches(text: string, prNumber: string): string[] {
+  return parseFences(text)
+    .filter(fence => fence.startsWith('```bash\n') && fence.includes('gh pr view {pr_number}'))
+    .filter(fence => /^[0-9]+$/.test(prNumber) || !text.slice(0, text.indexOf(fence)).trimEnd().endsWith(PR_NUMBER_GATE))
+    .map(fence => fence.split('\n').slice(1, -1).join('\n'))
+}
+
 describe('/resolve runs the two fetch blocks in the PR worktree', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   const builds = resolveBuilds()
+  it.each(builds)('$label detects either fetch without its gate in the second worktree', ({ text }) => {
+    expect(collectWorktreeFetches(text, '42')).toEqual([BODY_CALL, HEAD_CALL])
+    for (const call of [BODY_CALL, HEAD_CALL]) {
+      const block = `\n\`\`\`bash\n${call}`
+      const bad = seedOnce(text, `${PR_NUMBER_GATE}${block}`, `always:${block}`)
+      expect(collectWorktreeFetches(bad, '')).toEqual([call])
+    }
+  })
+
   it.each(builds.flatMap(build => FETCH_CASES.map(scenario => ({ build, scenario }))))(
     '$build.label: $scenario.name, then a worktree without a PR', ({ build, scenario }) => {
-      const fences = parseFences(build.text).map(fence => fence.split('\n'))
-      const scripts = [BODY_CALL, HEAD_CALL].map(call => fences.find(lines => lines[0] === '```bash' && lines[1] === call && lines.length === 3)?.[1])
-      expect(scripts, 'each call has its own Bash block').toEqual([BODY_CALL, HEAD_CALL])
+      expect(collectWorktreeFetches(build.text, '42'), 'each call has its own Bash block').toEqual([BODY_CALL, HEAD_CALL])
       const root = mkdtempSync(join(tmpdir(), 'resolve-pr-'))
       try {
         const withPr = join(root, 'worktree with PR')
@@ -345,16 +362,16 @@ describe('/resolve runs the two fetch blocks in the PR worktree', { timeout: SUB
           STUB_BODY: scenario.body, STUB_BODY_STATUS: scenario.bodyStatus,
           STUB_HEAD: scenario.head, STUB_HEAD_STATUS: scenario.headStatus,
         })
-        const calls = (worktree: string, prNumber: string) => /^[0-9]+$/.test(prNumber) ? scripts.map(script => {
+        const calls = (worktree: string, prNumber: string) => collectWorktreeFetches(build.text, prNumber).map(script => {
           const run = spawnSync('/bin/bash', ['-s'], {
-            input: script?.replace('{worktree}', worktree).replace('{pr_number}', prNumber),
+            input: script.replace('{worktree}', worktree).replace('{pr_number}', prNumber),
             env, encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
           })
           expect(run.error).toBeUndefined()
           expect(run.status).toBe(0)
           expect(run.stderr).toBe('')
           return run.stdout
-        }) : []
+        })
         const [bodyResult, headResult] = calls(withPr, '42')
         const file = bodyResult.match(/^PR_FILE=(.+)\nexit=0\n$/)?.[1]
         expect(bodyResult).toBe(`${file === undefined ? '' : `PR_FILE=${file}\n`}exit=${scenario.bodyStatus}\n`)

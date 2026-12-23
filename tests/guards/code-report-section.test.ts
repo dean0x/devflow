@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { collectOrderViolations, compiledBuilds, isAgentBlock, parseFences, sectionBetween } from '../helpers.js'
+import { variantArm } from '../../src/core/curation-variants.js'
+import { collectOrderViolations, compiledBuilds, isAgentBlock, parseFences, sectionBetween, type Build } from '../helpers.js'
 
 const REPORT_HEADING = '### Not tested or assumed'
 const CODE_ORDER = 'always add `### Not tested or assumed` to the Implementation Report, inline, before Blockers. List each check that did not run or did not start, and each assumption, or write `none`. Never put these items in the handoff section.'
@@ -11,7 +12,9 @@ const HANDOFF_ORDER = '\n6. **Write your handoff**'
 const HANDOFF_END = '\n7. **Report what you did not prove**'
 const HANDOFF_TEMPLATE = '\n## Handoff\n'
 const PR_OPERATION = 'OPERATION: ensure-pr-ready'
-const PR_REPORT_SELECTION = 'CODE_AGENT_OUTPUT in spawn order — Implementation, Commits and Key Decisions, and a sequential agent\'s ## Phase {N} Implementation Summary, then Validate\'s `Lint pack:` line if UNVERIFIED, for Testing}'
+const PR_GUIDANCE = 'PR_DESCRIPTION_GUIDANCE: '
+const PR_REPORT_SELECTION = `${PR_GUIDANCE}{pr_description_guidance from Phase 1 unless it is (none), then the Code agents' reports from CODE_AGENT_OUTPUT in spawn order — Implementation, Commits and Key Decisions, and a sequential agent's ## Phase {N} Implementation Summary, then Validate's \`Lint pack:\` line if UNVERIFIED, for Testing}`
+const PR_PLAN_ONLY = `${PR_GUIDANCE}{pr_description_guidance from Phase 1, or (none)}`
 
 function collectCodeOrderDefects(label: string, text: string): string[] {
   const implement = sectionBetween(text, '\n## Responsibilities\n', '\n## Mode: issue-fix\n') ?? ''
@@ -43,16 +46,18 @@ function collectReportPhaseDefects(label: string, text: string): string[] {
   ]
 }
 
-function collectPrSpawnDefects(text: string): string[] {
+function collectPrSpawnDefects(text: string, key: Build['key']): string[] {
   const spawns = parseFences(text).filter(fence => isAgentBlock(fence, 'Git') && fence.includes(PR_OPERATION))
+  if (spawns.length !== 1) return ['expected one pull request spawn']
+  const [spawn] = spawns
+  const expected = variantArm(key, 'compliance') === 'on' ? PR_REPORT_SELECTION : PR_PLAN_ONLY
+  const lines = spawn.split('\n')
+  const guidance = lines.filter(line => line.startsWith(PR_GUIDANCE))
   return [
-    ...(spawns.length === 1 ? [] : ['expected one pull request spawn']),
-    ...spawns.flatMap(spawn => [
-      ...collectAbsentHeadingDefects(spawn, 'pull request spawn'),
-      ...spawn.split('\n').filter(line => line.includes('CODE_AGENT_OUTPUT') &&
-        !(line.startsWith('PR_DESCRIPTION_GUIDANCE: ') && line.endsWith(PR_REPORT_SELECTION)))
-        .map(() => 'pull request spawn uses unfiltered Code output'),
-    ]),
+    ...collectAbsentHeadingDefects(spawn, 'pull request spawn'),
+    ...(guidance.length === 1 && guidance[0] === expected ? [] : ['expected one scoped PR guidance field']),
+    ...lines.filter(line => line.includes('CODE_AGENT_OUTPUT') && line !== expected)
+      .map(() => 'pull request spawn uses unfiltered Code output'),
   ]
 }
 
@@ -95,13 +100,15 @@ describe('/implement completion report', () => {
       .toEqual([expect.stringContaining('[Phase 12 report]')])
   })
 
-  it.each(builds)('$label keeps the items out of the pull request spawn', ({ text }) => {
+  it.each(builds)('$label keeps the items out of the pull request spawn', ({ key, text }) => {
     expect(text).toContain(PR_OPERATION)
-    expect(collectPrSpawnDefects(text)).toEqual([])
+    expect(collectPrSpawnDefects(text, key)).toEqual([])
+    const unscoped = text.replace(/^PR_DESCRIPTION_GUIDANCE: .*$/m, `${PR_GUIDANCE}{all Phase 2 reports}`)
+    expect(collectPrSpawnDefects(unscoped, key)).toEqual(['expected one scoped PR guidance field'])
     const bad = (line: string) => text.replace(PR_OPERATION, `${PR_OPERATION}\n${line}`)
-    expect(collectPrSpawnDefects(bad(`Include \`${REPORT_HEADING}\`.`)))
+    expect(collectPrSpawnDefects(bad(`Include \`${REPORT_HEADING}\`.`), key))
       .toEqual(['pull request spawn names the report section'])
-    expect(collectPrSpawnDefects(bad('CODE_AGENT_OUTPUT: {all Phase 2 reports}')))
+    expect(collectPrSpawnDefects(bad('CODE_AGENT_OUTPUT: {all Phase 2 reports}'), key))
       .toEqual(['pull request spawn uses unfiltered Code output'])
   })
 })
