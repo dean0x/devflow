@@ -854,11 +854,11 @@
     },
     {
       "id": "skill-complexity-max",
-      "ceiling": 2088,
-      "pattern": "['complexity', 2_088],",
+      "ceiling": 2107,
+      "pattern": "['complexity', 2_107],",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "src/assets/skills/complexity/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 2,487, after the cut from 4,390. Lowered by #706 (lean always-loaded descriptions) to 2465. #919: 2465 to 2088 bytes. Reason: Remove text that repeats another review text or disagrees with it."
+      "description": "src/assets/skills/complexity/SKILL.md, in bytes. A Review spawn with this focus loads it with the Skill tool and reads it in every later turn. Added by #720 (lean Review group) at 2,487, after the cut from 4,390. Lowered by #706 (lean always-loaded descriptions) to 2465. #919: 2465 to 2088 bytes. Reason: Remove text that repeats another review text or disagrees with it. #922: 2088 to 2107 bytes. Reason: The MEDIUM row names files over 500 lines."
     },
     {
       "id": "skill-consistency-max",

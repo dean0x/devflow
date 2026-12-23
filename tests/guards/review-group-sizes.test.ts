@@ -20,7 +20,7 @@ const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_269
 const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
   ['review-methodology', 2_449],
   ['architecture', 3_403],
-  ['complexity', 2_088],
+  ['complexity', 2_107],
   ['consistency', 2_034],
   ['database', 3_028],
   ['dependencies', 2_051],
