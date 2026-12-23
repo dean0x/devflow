@@ -97,10 +97,12 @@ Make a run directory, or the `design/` folder, only with `node "$HOME/.devflow/s
 
 ### Who Writes What
 
-- **Reviews**: Review and Synthesize write to `reviews/{branch-slug}/{timestamp}/`. `/resolve` adds `resolution-summary.md` in Phase 5. Only after the summary check passes does `/code-review` write HEAD to `.last-review-head` under the git directory.
-- **Bug analysis**: the Debug agents and the Synthesize agent (bug-analysis mode) write into `bug-analysis/{branch-slug}/{timestamp}/`; the scanner calls write the SARIF files, the changed-name list for the Snyk filter and the CodeQL log, and the counts step writes the findings tables, all into that run folder; `/bug-analysis` overwrites its `.last-analysis-head` marker, under the git directory, with the HEAD SHA only when every tool that was to run completed, or `--no-static` is set.
-- **Research**: the Research agents write `{type}.md`, and the Synthesize agent (research mode) writes `research-summary.md` through `RESEARCH_BASE_DIR`, both into `research/{topic-slug}/{timestamp}/`.
-- **Design**: `/plan` writes the design document, and its Skim, Design and Synthesize agents write `plan/{timestamp}/{agent}-{k}.md`.
+After the folder check, `/code-review`, `/bug-analysis` and `/research` save each report and the summary from the agent replies.
+
+- **Reviews**: `/code-review` saves them in `reviews/{branch-slug}/{timestamp}/`. It writes HEAD to `.last-review-head` under the git directory only when all are saved. `/resolve` adds `resolution-summary.md` in Phase 5.
+- **Bug analysis**: `/bug-analysis` saves them in `bug-analysis/{branch-slug}/{timestamp}/`. Scanner calls write the SARIF files, Snyk changed-name list and CodeQL log there. The counts step writes the findings tables there. The command writes HEAD to `.last-analysis-head` under the git directory only when all reports and the summary are saved. Every tool due to run must also complete, unless `--no-static` is set.
+- **Research**: `/research` saves `{type}.md` and `research-summary.md` in `research/{topic-slug}/{timestamp}/`.
+- **Design**: `/plan` writes the design document. Its Skim and Design agents write `plan/{timestamp}/{agent}-{k}.md`. `/plan` uses the Synthesize replies as text and saves no separate Synthesize report.
 - **Handoff and evidence**: `/implement` writes `evidence-{branch-slug}.md`, which stays after the PR, and the handoff file, to which each Code agent appends one phase section and which is deleted once the PR exists.
 - **Memory and curation**: The worker updates `WORKING-MEMORY.md` when working memory is on (`devflow memory --enable`). `decisions.md` and `pitfalls.md` come from `decisions-ledger.jsonl` (full active entries; Inactive table).
 

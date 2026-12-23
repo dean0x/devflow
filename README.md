@@ -39,7 +39,8 @@ you: /implement (hand it the plan)
 you: /code-review
 
   Review ×12             security, architecture, performance, complexity, … (up to 20, in parallel)
-  Synthesize             18 findings ranked by severity + confidence → review-summary.md
+  Synthesize             18 findings ranked by severity + confidence
+  /code-review           saves the focus reports and review-summary.md
 
 you: /resolve
 

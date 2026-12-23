@@ -1,6 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { collectOrderViolations, compiledBuilds, countOf, escapeRe, isAgentBlock, parseFences, seedOnce } from '../helpers.js'
+import { collectOrderViolations, compiledBuilds, countOf, escapeRe, isAgentBlock, loadFile, parseFences, seedOnce } from '../helpers.js'
 
 interface Format {
   readonly start: readonly (string | RegExp)[]
@@ -161,6 +163,10 @@ function protocolDefects(command: Command, text: string): string[] {
   return defects
 }
 
+function hasShellHeredoc(text: string): boolean {
+  return parseFences(text).some(fence => /^```(?:bash|sh|shell)\b/.test(fence) && /(?<!<)<<(?!<)-?\s*['"]?[\w-]/.test(fence))
+}
+
 function flowDefects(command: Command, text: string): string[] {
   const defects: string[] = []
   for (const agent of [command.agent, 'Synthesize']) {
@@ -182,9 +188,7 @@ function flowDefects(command: Command, text: string): string[] {
     label: 'save in order', before: ordered[index], after,
   }))))
   if (/Summary write:|Check summary absence|fallback Write/i.test(text)) defects.push('do not use a summary fallback')
-  if (parseFences(text).some(fence => /^```(?:bash|sh|shell)\b/.test(fence) && /(?<!<)<<(?!<)-?\s*['"]?[\w-]/.test(fence))) {
-    defects.push('do not save reports with a shell heredoc')
-  }
+  if (hasShellHeredoc(text)) defects.push('do not save reports with a shell heredoc')
   if (command.runState.some(rule => !text.includes(rule))) defects.push('keep run names and save state local to the claimed run')
   const report = text.split(command.reportStep)[1]?.split('\n## ')[0] ?? ''
   if (command.unsavedSummary.some(rule => !report.includes(rule))) defects.push('report only saved paths and independent status without a saved summary')
@@ -409,5 +413,37 @@ describe('/code-review boundaries and closed names', () => {
     const bounded = (body: string): boolean => body.includes(HEAD_READ)
     expect(bounded(on)).toBe(true)
     expect(bounded(seedOnce(on, HEAD_READ, 'Read the full summary'))).toBe(false)
+  })
+})
+
+describe('report-save documentation', () => {
+  const platform = loadFile('docs/reference/platform-assumptions.md')
+  const verifiedCell = (text: string): string => {
+    const rows = text.split('\n').filter(line => line.startsWith('| ')).map(cells)
+    const row = rows.find(([topic]) => /\bsubagents?\b/i.test(topic) && /\breport files\b/i.test(topic))
+    return row?.[1] ?? ''
+  }
+
+  it.each([
+    ['version', '2.1.353', '2.1.352', /\b2\.1\.353\b/],
+    ['date', '2026-12-21', '2026-12-18', /^2026-12-21\b/],
+  ])('records the verified %s on the subagent report row', (_field, good, bad, pattern) => {
+    const cell = verifiedCell(platform)
+    expect(cell).toMatch(pattern)
+    expect(seedOnce(cell, good, bad)).not.toMatch(pattern)
+  })
+
+  it('keeps shell heredoc saves out of the review-methodology references', () => {
+    const directory = new URL('../../src/assets/skills/review-methodology/references/', import.meta.url)
+    const references = readdirSync(directory, { recursive: true, withFileTypes: true })
+      .filter(file => file.isFile() && file.name.endsWith('.md'))
+    expect(references.length).toBeGreaterThan(0)
+    for (const file of references) {
+      const text = readFileSync(join(file.parentPath, file.name), 'utf8')
+      expect(text.trim(), file.name).not.toBe('')
+      expect(hasShellHeredoc(text), file.name).toBe(false)
+    }
+    const retiredSave = '```bash\ncat > "$REPORT_FILE" <<\'REPORT\'\n{Generated report content}\nREPORT\n```'
+    expect(hasShellHeredoc(retiredSave)).toBe(true)
   })
 })

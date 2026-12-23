@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Review, bug analysis and research reports are saved by the command** ([#917](https://github.com/dean0x/devflow/issues/917)).
+  Each command saves the agent reports and summary, even when there are no findings.
+  A typical review costs about 20K more output tokens. A large review costs about 35K more. These are estimates.
+  If a review report cannot be saved, the command shows `Report not saved: {path} ({reason}). Run /code-review again.`
+  Bug analysis and research name their own command in the same line.
+
 ---
 
 ## [3.31.2] - 2026-12-23
