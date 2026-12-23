@@ -157,14 +157,6 @@ MAX_REVIEW_CYCLES = 10
    Warn in output: "⚠️ Convergence: {ratio}% false positives in cycle {N-1}. Consider merging or manual inspection."
    Continue with review.
 
-**Decision table — Step 0e-ii paths:**
-
-| Condition | Outcome |
-|-----------|---------|
-| CYCLE_NUMBER > MAX_REVIEW_CYCLES | Warn in output, continue |
-| denominator = 0 OR parsing failed | fp_ratio = 0, skip warning (degraded note on parse failure) |
-| fp_ratio > 0.7 AND CYCLE_NUMBER >= 3 | Warn in output, continue |
-
 <!-- compliance:on -->
 #### Step 0f: Resolve Publication Mode (Per Worktree)
 
@@ -315,31 +307,28 @@ Pass `DECISIONS_CONTEXT` to all Review agents as one shared slice for the diff.
 
 Spawn Review agents **in a single message**, one per focus in REVIEW_FOCUS_LIST (max 20 per worktree):
 
-- `code`: the 8 core reviews on the full `diff.patch` (lean keeps 3), plus the language and conditional focuses Phase 1 added.
-- `docs-only`, `tests-only`, `lockfile-only`: only the reduced set Phase 1 names, each reading `diff.patch`; a mixed non-code diff runs the union. No language or conditional focus is spawned, whatever its trigger.
-
-| Focus | Runs | Pattern Skill | DIFF_FILE |
-|-------|------|---------------|-----------|
-| security | ✓ | devflow:security | diff.patch |
-| architecture | ✓ | devflow:architecture | diff.patch |
-| performance | ✓ | devflow:performance | diff.patch |
-| complexity | ✓ | devflow:complexity | diff.patch |
-| consistency | ✓ | devflow:consistency | diff.patch |
-| regression | ✓ | devflow:regression | diff.patch |
-| testing | ✓ | devflow:testing | diff.patch |
-| reliability | ✓ | devflow:reliability | diff.patch |
-| typescript | stamp-gated | devflow:typescript | diff-typescript.patch |
-| react | stamp-gated | devflow:react | diff-react.patch |
-| accessibility | stamp-gated | devflow:accessibility | diff-accessibility.patch |
-| ui-design | stamp-gated | devflow:ui-design | diff-ui-design.patch |
-| go | stamp-gated | devflow:go | diff-go.patch |
-| java | stamp-gated | devflow:java | diff-java.patch |
-| python | stamp-gated | devflow:python | diff-python.patch |
-| rust | stamp-gated | devflow:rust | diff-rust.patch |
-| database | conditional | devflow:database | diff.patch |
-| dependencies | conditional | devflow:dependencies | diff.patch |
-| documentation | conditional | devflow:documentation | diff.patch |
-| compliance | diff-driven | devflow:compliance | diff.patch |
+| Focus | Runs | DIFF_FILE |
+|-------|------|-----------|
+| security | ✓ | diff.patch |
+| architecture | ✓ | diff.patch |
+| performance | ✓ | diff.patch |
+| complexity | ✓ | diff.patch |
+| consistency | ✓ | diff.patch |
+| regression | ✓ | diff.patch |
+| testing | ✓ | diff.patch |
+| reliability | ✓ | diff.patch |
+| typescript | stamp-gated | diff-typescript.patch |
+| react | stamp-gated | diff-react.patch |
+| accessibility | stamp-gated | diff-accessibility.patch |
+| ui-design | stamp-gated | diff-ui-design.patch |
+| go | stamp-gated | diff-go.patch |
+| java | stamp-gated | diff-java.patch |
+| python | stamp-gated | diff-python.patch |
+| rust | stamp-gated | diff-rust.patch |
+| database | conditional | diff.patch |
+| dependencies | conditional | diff.patch |
+| documentation | conditional | diff.patch |
+| compliance | diff-driven | diff.patch |
 
 {{compliance_focus_inject()}}
 
@@ -445,26 +434,6 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned, and the compliance-off line of Step 0b-ii
 <!-- compliance:end -->
 
-## Architecture
-
-```
-/code-review
-<!-- compliance:on -->
-├─ Phase 0: Worktree Discovery & Pre-flight, Steps 0a-0f (parallel Git agents)
-<!-- compliance:off -->
-├─ Phase 0: Worktree Discovery & Pre-flight, Steps 0a-0e (parallel Git agents)
-<!-- compliance:end -->
-└─ Per worktree:
-   ├─ Phase 1: Classify the diff, choose focuses, write diff.patch and diff-{focus}.patch
-   ├─ Phase 2: Run parallel reviews and save focus reports
-<!-- compliance:on -->
-   ├─ Phase 3: Synthesize, save summary, post only if Passed
-<!-- compliance:off -->
-   ├─ Phase 3: Synthesize and save summary
-<!-- compliance:end -->
-   └─ Phase 4: Mark HEAD only if Passed; report
-```
-
 ## Edge Cases
 
 | Case | Handling |
@@ -473,16 +442,7 @@ Posts the consolidated review-summary comment (marker-deduped on the cycle+times
 <!-- compliance:on -->
 | Review comment already posted | Git agent skips it (D7) |
 <!-- compliance:end -->
-| Docs-only diff | Its Step 1.1 set, narrowed by level |
-| Tests-only diff | Its Step 1.1 set, narrowed by level |
-| Lockfile-only diff | Its Step 1.1 set, narrowed by level |
-| Mixed non-code diff | The union of the matching sets |
-| A path matching no class pattern, or an empty path list | `code` (fail-safe) |
 | A file moved across classes | `--no-renames` lists both paths, so a code path makes the diff `code` |
-| Path listing above about 40 lines | Read in ranges (Step 1.1) |
-| Language files changed, plugin not installed | The focus is absent from the stamped line: not spawned |
-| A focus report is not saved | Save the summary from the available reports. Do not update the head marker |
-| The summary is not saved | List saved paths and failures. Give no recommendation or counts |
 <!-- compliance:on -->
 | `reviewPublication: off` | Git agent skips posting the review comment (OFF) — except that, only when `EVIDENCE_POLICY` is `required`, Step 0f passes `stub` and a counts-only STUB comment posts unless no public text remains |
 <!-- compliance:end -->

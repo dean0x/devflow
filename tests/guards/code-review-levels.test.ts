@@ -541,13 +541,19 @@ const RESOLVE_START = /(^|[\s(`])\/(devflow:)?resolve\b(?![-.])/m
 /** AC-10: Step 0e-ii only warns and continues, and nothing in the command or the reference starts another cycle. */
 export function collectSecondCycleDefects(body: string, ref: string): string[] {
   const out: string[] = []
-  if (!/^MAX_REVIEW_CYCLES = 10$/m.test(body)) out.push('MAX_REVIEW_CYCLES = 10 is missing')
-  const rows = tableRows(sectionBetween(body, '**Decision table — Step 0e-ii paths:**', '#### Step 0f:') ?? '')
-  const outcome = (condition: string): string | undefined => rows.find(r => r[0] === condition)?.[1]
-  for (const condition of ['CYCLE_NUMBER > MAX_REVIEW_CYCLES', 'fp_ratio > 0.7 AND CYCLE_NUMBER >= 3']) {
-    if (outcome(condition) !== 'Warn in output, continue') out.push(`the outcome of "${condition}" is "${outcome(condition) ?? '(no row)'}", expected "Warn in output, continue"`)
+  const step = sectionBetween(body, '#### Step 0e-ii: Convergence Assessment', '### Phase 1:') ?? ''
+  if (!/^MAX_REVIEW_CYCLES = 10$/m.test(step)) out.push('MAX_REVIEW_CYCLES = 10 is missing')
+  const lines = step.split('\n')
+  for (const [number, condition] of [[1, 'CYCLE_NUMBER > MAX_REVIEW_CYCLES'], [3, 'fp_ratio > 0.7 AND CYCLE_NUMBER >= 3']] as const) {
+    const at = lines.indexOf(`${number}. If ${condition}:`)
+    if (at < 0 || !/^   Warn in output: .+/.test(lines[at + 1] ?? '') || lines[at + 2] !== '   Continue with review.') {
+      out.push(`the outcome of "${condition}" is not warn and continue`)
+    }
   }
-  if (!(rows.find(r => r[0].startsWith('denominator = 0'))?.[1] ?? '').startsWith('fp_ratio = 0, skip warning')) out.push('the parse-failure row does not skip the warning')
+  if (!step.includes('If denominator = 0: fp_ratio = 0, skip warning')) out.push('a zero denominator does not skip the warning')
+  if (!step.includes('If parsing fails: fp_ratio = 0, skip warning; note in output: "Warning: Could not parse Statistics table. Convergence tracking degraded."')) {
+    out.push('a parse failure does not skip the warning and report degraded tracking')
+  }
   const continues = body.match(/^\s*Continue with review\.$/gm) ?? []
   if (continues.length !== 2) out.push(`${continues.length} "Continue with review." lines, expected 2`)
   for (const [name, text] of [['the command', body], ['the reference', ref]] as const) {
@@ -917,8 +923,6 @@ describe('the command carries the gate-level block, outside the curation arms (A
     }
     expect(defects(seed(ON, '#### Step 0b: Resolve the compliance lens and gate level', '#### Step 0b: Resolve the compliance lens')))
       .toContain('a Step 0b title names the compliance lens alone, but the step also yields GATE_LEVEL')
-    expect(defects(seed(ON, '└─ Per worktree:', '├─ Step 0b: Resolve the compliance lens\n└─ Per worktree:')))
-      .toContain('a Step 0b title names the compliance lens alone, but the step also yields GATE_LEVEL')
     const unconditional = seed(ON, 'REVIEW_FOCUS_LIST starts with the eight core focuses', 'the eight core focuses are unconditional; REVIEW_FOCUS_LIST holds the language focuses')
     expect(defects(unconditional)).toContain('Step 1.2 calls the core focuses unconditional, but Step 1.2b narrows them')
     expect(defects(unconditional)).toContain('Step 1.2 does not say the code list starts with the eight core focuses')
@@ -971,9 +975,15 @@ describe('no second cycle (AC-10)', () => {
   })
 
   it('known-bad probes: a stop, a second-cycle sentence, a resolve start, a restart and a late Review spawn are each reported', () => {
-    expect(collectSecondCycleDefects(seed(ON, '| CYCLE_NUMBER > MAX_REVIEW_CYCLES | Warn in output, continue |', '| CYCLE_NUMBER > MAX_REVIEW_CYCLES | Stop |'), REF).join('\n'))
-      .toMatch(/the outcome of "CYCLE_NUMBER > MAX_REVIEW_CYCLES" is "Stop"/)
-    expect(collectSecondCycleDefects(seed(ON, /^ {3}Continue with review\.$/m, '   Stop the review.'), REF)).toContain('1 "Continue with review." lines, expected 2')
+    const stopped = collectSecondCycleDefects(seed(ON, /^ {3}Continue with review\.$/m, '   Stop the review.'), REF)
+    expect(stopped).toContain('the outcome of "CYCLE_NUMBER > MAX_REVIEW_CYCLES" is not warn and continue')
+    expect(stopped).toContain('1 "Continue with review." lines, expected 2')
+    expect(collectSecondCycleDefects(seed(ON, 'fp_ratio > 0.7 AND CYCLE_NUMBER >= 3', 'fp_ratio > 0.7 AND CYCLE_NUMBER >= 4'), REF))
+      .toContain('the outcome of "fp_ratio > 0.7 AND CYCLE_NUMBER >= 3" is not warn and continue')
+    expect(collectSecondCycleDefects(seed(ON, 'If denominator = 0: fp_ratio = 0, skip warning', 'If denominator = 0: warn'), REF))
+      .toContain('a zero denominator does not skip the warning')
+    expect(collectSecondCycleDefects(seed(ON, 'note in output: "Warning: Could not parse Statistics table. Convergence tracking degraded."', 'continue in silence'), REF))
+      .toContain('a parse failure does not skip the warning and report degraded tracking')
     expect(collectSecondCycleDefects(ON, `${REF}\nStart a second review cycle.\n`)).toContain('the reference starts a second cycle')
     expect(collectSecondCycleDefects(`${ON}\nThen run \`/resolve\`.\n`, REF)).toContain('the command starts /resolve')
     expect(collectSecondCycleDefects(`${ON}\nThen run \`/devflow:resolve\`.\n`, REF)).toContain('the command starts /resolve')

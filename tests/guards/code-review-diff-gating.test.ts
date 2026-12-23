@@ -229,23 +229,23 @@ export function collectPhase2Defects(body: string): string[] {
   const s = phase2(body)
   if (s === null) return ['no Phase 2 section']
   const out: string[] = []
-  const rows = new Map(tableRows(s).filter(r => r.length === 4).map(r => [r[0], r]))
+  const rows = new Map(tableRows(s).filter(r => r.length === 3).map(r => [r[0], r]))
   for (const focus of CORE) {
     const r = rows.get(focus)
     if (r === undefined) { out.push(`no ${focus} row`); continue }
-    if (r[3] !== 'diff.patch') out.push(`mandatory focus ${focus} is given ${r[3]}, not diff.patch`)
+    if (r[2] !== 'diff.patch') out.push(`mandatory focus ${focus} is given ${r[2]}, not diff.patch`)
     if (r[1] !== '✓') out.push(`mandatory focus ${focus} is marked ${r[1]}, not ✓`)
   }
   for (const focus of LANGUAGE) {
     const r = rows.get(focus)
     if (r === undefined) { out.push(`no ${focus} row`); continue }
-    if (r[3] !== `diff-${focus}.patch`) out.push(`language focus ${focus} is given ${r[3]}`)
+    if (r[2] !== `diff-${focus}.patch`) out.push(`language focus ${focus} is given ${r[2]}`)
     if (r[1] !== 'stamp-gated') out.push(`language focus ${focus} is marked ${r[1]}, not stamp-gated`)
   }
   for (const focus of FULL_DIFF_CONDITIONAL) {
     const r = rows.get(focus)
     if (r === undefined) { out.push(`no ${focus} row`); continue }
-    if (r[3] !== 'diff.patch') out.push(`conditional focus ${focus} is given ${r[3]}, not the full diff.patch`)
+    if (r[2] !== 'diff.patch') out.push(`conditional focus ${focus} is given ${r[2]}, not the full diff.patch`)
   }
   const fences = [...s.matchAll(/```\n([\s\S]*?)```/g)].map(m => m[1])
   const spawn = fences.find(f => f.includes('Agent(subagent_type="Review"'))
@@ -255,13 +255,9 @@ export function collectPhase2Defects(body: string): string[] {
   if (/DIFF_COMMAND/.test(s)) out.push('Phase 2 still names DIFF_COMMAND')
   if (/diff-\{focus\}\.patch/.test(spawn) === false) out.push('the spawn block does not show the per-focus path form')
   if (!/absolute/.test(spawn)) out.push('the spawn block does not say DIFF_FILE is an absolute path')
-  // The class text at the step that spawns.
-  for (const [cls, focuses] of Object.entries(REDUCED_SETS)) {
-    if (!s.includes(`\`${cls}\``)) out.push(`Phase 2 does not name ${cls}`)
-    void focuses
+  if (!s.includes('Spawn Review agents **in a single message**, one per focus in REVIEW_FOCUS_LIST (max 20 per worktree):')) {
+    out.push('Phase 2 does not batch one spawn per selected focus with a limit of 20 per worktree')
   }
-  if (!/union/.test(s)) out.push('Phase 2 does not state the union for a mixed diff')
-  if (!/No language or conditional focus is spawned/.test(s)) out.push('Phase 2 does not state the suppression in a reduced class')
   if (/Always run 8 core reviews/.test(s)) out.push('Phase 2 still says "Always run 8 core reviews"')
   if (!/Requires:\*\* [^\n]*DIFF_CLASS, DIFF_FILES/.test(s)) out.push('Phase 2 Requires does not list DIFF_CLASS and DIFF_FILES')
   return out
@@ -335,29 +331,12 @@ export function collectStampLineDefects(body: string): string[] {
   return out
 }
 
-/** Edge Cases rows and the Architecture tree. */
-export function collectDocsOfBehaviourDefects(body: string): string[] {
-  const out: string[] = []
+function collectMovedFileDefects(body: string): string[] {
   const edge = sectionBetween(body, '## Edge Cases', '## Principles')
   if (edge === null) return ['no Edge Cases section']
-  const rows = tableRows(edge).map(r => r.join(' | '))
-  const need: ReadonlyArray<readonly [string, RegExp]> = [
-    ['a docs-only row', /^Docs-only diff/],
-    ['a tests-only row', /^Tests-only diff/],
-    ['a lockfile-only row', /^Lockfile-only diff/],
-    ['a mixed non-code row', /^Mixed non-code diff/],
-    ['a fail-safe row', /^A path matching no class pattern, or an empty path list/],
-    ['a moved-file row', /^A file moved across classes/],
-    ['a long path listing row', /^Path listing above about 40 lines/],
-    ['a language file with no installed plugin row', /^Language files changed, plugin not installed/],
-  ]
-  for (const [label, re] of need) if (!rows.some(r => re.test(r))) out.push(`Edge Cases has no ${label}`)
-  const tree = sectionBetween(body, '## Architecture', '## Edge Cases')
-  if (tree === null) return [...out, 'no Architecture section']
-  if (!/Classify the diff/.test(tree)) out.push('the Architecture tree does not show the classification')
-  if (!/diff\.patch/.test(tree)) out.push('the Architecture tree does not show the diff files')
-  if (!/Phase 0:[^\n]*Steps 0a-0f/.test(tree)) out.push('the Architecture tree does not show the Phase 0 step range')
-  return out
+  const rule = tableRows(edge).find(r => r[0] === 'A file moved across classes')?.[1]
+  return rule === '`--no-renames` lists both paths, so a code path makes the diff `code`'
+    ? [] : ['Edge Cases does not classify a move by both paths']
 }
 
 /** With a DIFF_FILE the patch file is the review, so the range is for information. */
@@ -445,7 +424,7 @@ function collectReviewFreshBaseDefects(body: string): string[] {
   const out = collectFreshBaseDefects(body, REVIEW_RANGE, {
     extractExtras: [[/this blocks only that worktree/, 'the Extract line does not end the stop at one worktree']],
     freshness: line => {
-      if (!(sectionBetween(body, '### Phase 4:', '## Architecture') ?? '').includes(line)) return 'the freshness line is not a Phase 4 item'
+      if (!(sectionBetween(body, '### Phase 4:', '## Edge Cases') ?? '').includes(line)) return 'the freshness line is not a Phase 4 item'
       return /from Step 0c, as returned/.test(line) ? null : 'the freshness line is not the Step 0c line as returned'
     },
   })
@@ -640,27 +619,27 @@ describe('Phase 2 spawns the focus set DIFF_CLASS selects, each with its DIFF_FI
   })
 
   it('known-bad probes: a mandatory focus on a filtered patch, a trigger-only language row and a DIFF_COMMAND spawn are each reported', () => {
-    expect(collectPhase2Defects(seed(ON, '| security | ✓ | devflow:security | diff.patch |', '| security | ✓ | devflow:security | diff-security.patch |')))
+    expect(collectPhase2Defects(seed(ON, '| security | ✓ | diff.patch |', '| security | ✓ | diff-security.patch |')))
       .toContain('mandatory focus security is given diff-security.patch, not diff.patch')
-    expect(collectPhase2Defects(seed(ON, '| reliability | ✓ | devflow:reliability | diff.patch |', '| reliability | ✓ | devflow:reliability | diff-reliability.patch |')))
+    expect(collectPhase2Defects(seed(ON, '| reliability | ✓ | diff.patch |', '| reliability | ✓ | diff-reliability.patch |')))
       .toContain('mandatory focus reliability is given diff-reliability.patch, not diff.patch')
-    expect(collectPhase2Defects(seed(ON, '| go | stamp-gated | devflow:go | diff-go.patch |', '| go | conditional | devflow:go | diff-go.patch |')))
+    expect(collectPhase2Defects(seed(ON, '| go | stamp-gated | diff-go.patch |', '| go | conditional | diff-go.patch |')))
       .toContain('language focus go is marked conditional, not stamp-gated')
-    expect(collectPhase2Defects(seed(ON, '| database | conditional | devflow:database | diff.patch |', '| database | conditional | devflow:database | diff-database.patch |')))
+    expect(collectPhase2Defects(seed(ON, '| database | conditional | diff.patch |', '| database | conditional | diff-database.patch |')))
       .toContain('conditional focus database is given diff-database.patch, not the full diff.patch')
     expect(collectPhase2Defects(seed(ON, /^DIFF_FILE: .*$/m, 'DIFF_COMMAND: git -C {WORKTREE_PATH} diff {DIFF_RANGE}')))
       .toContain('the Review spawn does not declare DIFF_FILE')
     expect(collectPhase2Defects(seed(ON, /^DIFF_RANGE: .*$/m, '')))
       .toContain('the Review spawn does not declare DIFF_RANGE')
-    expect(collectPhase2Defects(seed(ON, 'No language or conditional focus is spawned', 'Language and conditional focuses are spawned')))
-      .toContain('Phase 2 does not state the suppression in a reduced class')
+    expect(collectPhase2Defects(seed(ON, 'max 20 per worktree', 'max 21 per worktree')))
+      .toContain('Phase 2 does not batch one spawn per selected focus with a limit of 20 per worktree')
   })
 
   it('on a code diff the eight mandatory focuses are exactly the table rows marked ✓, all on diff.patch', () => {
-    const rows = tableRows(phase2(ON) as string).filter(r => r.length === 4)
+    const rows = tableRows(phase2(ON) as string).filter(r => r.length === 3)
     const core = rows.filter(r => r[1] === '✓')
     expect(core.map(r => r[0])).toEqual([...CORE])
-    expect(core.every(r => r[3] === 'diff.patch')).toBe(true)
+    expect(core.every(r => r[2] === 'diff.patch')).toBe(true)
     expect(rows.filter(r => r[1] === 'stamp-gated').map(r => r[0])).toEqual([...LANGUAGE])
   })
 
@@ -994,16 +973,13 @@ describe('the main thread never prints or reads diff contents (AC-320, AC-326)',
   })
 })
 
-describe('the command text and the Architecture tree describe the new behaviour', () => {
-  it.each(VARIANTS)('$label: Edge Cases rows and the tree', ({ body }) => {
-    expect(collectDocsOfBehaviourDefects(body)).toEqual([])
+describe('moves across classes use both paths', () => {
+  it.each(VARIANTS)('$label: a code path makes a move a code diff', ({ body }) => {
+    expect(collectMovedFileDefects(body)).toEqual([])
   })
 
-  it('known-bad probes: a missing row and a stale tree are each reported', () => {
-    expect(collectDocsOfBehaviourDefects(seed(ON, /^\| Docs-only diff \|.*$/m, ''))).toContain('Edge Cases has no a docs-only row')
-    expect(collectDocsOfBehaviourDefects(seed(ON, /^\| A path matching no class pattern, or an empty path list \|.*$/m, '')))
-      .toContain('Edge Cases has no a fail-safe row')
-    expect(collectDocsOfBehaviourDefects(seed(ON, /Classify the diff/g, 'Detect file types'))).toContain('the Architecture tree does not show the classification')
-    expect(collectDocsOfBehaviourDefects(seed(ON, ', Steps 0a-0f', ''))).toContain('the Architecture tree does not show the Phase 0 step range')
+  it('reports a move rule that uses only the new path', () => {
+    expect(collectMovedFileDefects(seed(ON, '`--no-renames` lists both paths, so a code path makes the diff `code`', 'Classify the new path only.')))
+      .toEqual(['Edge Cases does not classify a move by both paths'])
   })
 })

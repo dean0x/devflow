@@ -15,7 +15,7 @@ import { tmpdir } from 'os';
 import * as path from 'path';
 import { getAllSkillNames, getAllCommandNames, getAllAgentNames, installedLanguageFocuses, DEVFLOW_PLUGINS } from '../src/core/plugins.js';
 import { renderLanguageStamp } from '../src/targets/claude-code/language-stamp.js';
-import { requireDistFiles, requireDistFile, resolveAllAgents, resolveAgentSource, walkFiles, parseFrontmatterSkills } from './helpers.js';
+import { requireDistFiles, requireDistFile, resolveAllAgents, resolveAgentSource, walkFiles, parseFrontmatterSkills, seedOnce, sectionBetween } from './helpers.js';
 import { AGENT_CONFIG } from './fixtures/agent-config.js';
 import { FIXTURE_FOLDER } from './fixtures/workflow-folder.js';
 
@@ -843,16 +843,22 @@ function parseReviewFocusAreas(content: string): Map<string, string> {
   return map;
 }
 
-/**
- * Parse the code-review command focus table into a map of focus → skill.
- * Expects rows like: | focus | ✓ | devflow:skill |
- */
-function parseCodeReviewFocusTable(content: string): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const match of content.matchAll(/^\|\s*([\w-]+)\s*\|\s*(?:✓|conditional)\s*\|\s*devflow:([\w-]+)\s*\|/gm)) {
-    map.set(match[1], match[2]);
+const REVIEW_SKILL_CALL = 'Load Skill(skill="devflow:{focus}")';
+
+function codeReviewFocuses(phase: string): string[] {
+  return [...phase.matchAll(/^\| ([\w-]+) \| (?:✓|stamp-gated|conditional) \| diff(?:-[\w-]+)?\.patch \|$/gm)]
+    .map(match => match[1]);
+}
+
+function collectReviewSkillDefects(phase: string, reviewFocusAreas: ReadonlyMap<string, string>): string[] {
+  const spawn = sectionBetween(phase, 'Agent(subagent_type="Review",', '\n```') ?? '';
+  const defects = spawn.includes(REVIEW_SKILL_CALL) ? [] : ['the Review spawn does not load the skill named by its focus'];
+  const canonicalSkills = new Set(getAllSkillNames());
+  for (const focus of codeReviewFocuses(phase)) {
+    if (!canonicalSkills.has(focus)) defects.push(`focus '${focus}' does not name a canonical skill`);
+    if (reviewFocusAreas.get(focus) !== focus) defects.push(`focus '${focus}' does not match the Review agent's skill`);
   }
-  return map;
+  return defects;
 }
 
 describe('Cross-component runtime alignment', () => {
@@ -863,43 +869,21 @@ describe('Cross-component runtime alignment', () => {
     expect(reviewFocusAreas.size).toBeGreaterThan(10);
   });
 
-  it('code-review command focus names exist in review.md Focus Areas', () => {
-    // Fail-loud: requireDistFile() throws when dist is absent — not a skip.
-    const commandContent = requireDistFile('code-review.md');
-    const commandFocuses = parseCodeReviewFocusTable(commandContent);
+  const phase = sectionBetween(requireDistFile('code-review.md'), '### Phase 2: Run Reviews', '### Phase 3:') ?? '';
 
-    expect(commandFocuses.size, 'code-review command should have focus entries').toBeGreaterThan(10);
-
-    for (const [focus] of commandFocuses) {
-      expect(
-        reviewFocusAreas.has(focus),
-        `code-review command sends focus '${focus}' but review.md Focus Areas table has no entry for it`,
-      ).toBe(true);
-    }
+  it('the code-review spawn loads the canonical skill for each focus in the Review agent table', () => {
+    expect(new Set(codeReviewFocuses(phase)).size, 'code-review command should have focus entries').toBeGreaterThan(10);
+    expect(collectReviewSkillDefects(phase, reviewFocusAreas)).toEqual([]);
   });
 
-  it('code-review command skill mappings match review.md Focus Areas skill paths', () => {
-    const canonicalSkills = new Set(getAllSkillNames());
-    // Fail-loud: requireDistFile() throws when dist is absent — not a skip.
-    const commandContent = requireDistFile('code-review.md');
-    const commandFocuses = parseCodeReviewFocusTable(commandContent);
-
-    for (const [focus, commandSkill] of commandFocuses) {
-      // The command's pattern skill must be canonical
-      expect(
-        canonicalSkills.has(commandSkill),
-        `code-review command maps focus '${focus}' to 'devflow:${commandSkill}' which is not canonical`,
-      ).toBe(true);
-
-      // The review.md Focus Areas skill must match the command's skill
-      const reviewSkill = reviewFocusAreas.get(focus);
-      if (reviewSkill) {
-        expect(
-          reviewSkill,
-          `focus '${focus}': code-review says 'devflow:${commandSkill}' but review.md says 'devflow:${reviewSkill}'`,
-        ).toBe(commandSkill);
-      }
-    }
+  it('reports a fixed spawn skill and a focus with no canonical skill', () => {
+    const fixed = seedOnce(phase, REVIEW_SKILL_CALL, 'Load Skill(skill="devflow:security")');
+    expect(collectReviewSkillDefects(fixed, reviewFocusAreas)).toEqual(['the Review spawn does not load the skill named by its focus']);
+    const unknown = seedOnce(phase, '| testing | ✓ | diff.patch |', '| not-a-focus | ✓ | diff.patch |');
+    expect(collectReviewSkillDefects(unknown, reviewFocusAreas)).toEqual([
+      "focus 'not-a-focus' does not name a canonical skill",
+      "focus 'not-a-focus' does not match the Review agent's skill",
+    ]);
   });
 
   it('code-review command has no stale devflow:{focus}-patterns template', () => {

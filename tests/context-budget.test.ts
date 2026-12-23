@@ -10,6 +10,8 @@ const commands = ['implement', 'code-review', 'resolve', 'plan']
 function runBudget(args: string[] = []) {
   return spawnSync(process.execPath, ['--import', 'tsx', script.pathname, ...args], {
     encoding: 'utf-8',
+    timeout: 60_000,
+    killSignal: 'SIGKILL',
   })
 }
 
@@ -28,7 +30,7 @@ const floors = [
   ['implement', 'large, with Overview', 30],
   ['plan', 'small', 11],
   ['plan', 'large', 30],
-  ['code-review', '8 focuses', 9],
+  ['code-review', '8 focuses', 10],
   ['resolve', 'lean, 3 focuses', 10],
 ] as const
 

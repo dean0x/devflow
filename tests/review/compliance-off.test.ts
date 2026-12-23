@@ -103,7 +103,7 @@ const REVIEW_ORDER: readonly OrderRule[] = [
 function collectReviewLocalDefects(md: string, onMd: string): string[] {
   const out: string[] = []
   const phase3 = sectionOf(md, REVIEW_PHASE3, REVIEW_PHASE4)
-  const phase4 = sectionOf(md, REVIEW_PHASE4, '\n## Architecture')
+  const phase4 = sectionOf(md, REVIEW_PHASE4, '\n## Edge Cases')
   if (phase3 === null || phase4 === null) return ['Phase 3 or Phase 4 is not found']
   const spawns = parseFences(phase3).filter(f => f.includes('Agent('))
   if (spawns.length !== 1) out.push(`Phase 3 holds ${spawns.length} spawns, expected the one Synthesize spawn`)

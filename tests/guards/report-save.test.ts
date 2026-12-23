@@ -405,7 +405,7 @@ describe('/code-review boundaries and closed names', () => {
   })
 
   it('rejects a missing focus, a foreign focus and a foreign preparatory path', () => {
-    const row = '| architecture | ✓ | devflow:architecture | diff.patch |'
+    const row = '| architecture | ✓ | diff.patch |'
     const defect = 'the focus or type names and the closed set must agree in both directions'
     expect(nameDefects(command, seedOnce(on, row, ''))).toContain(defect)
     expect(nameDefects(command, seedOnce(on, row, row.replace('architecture', 'unknown')))).toContain(defect)
