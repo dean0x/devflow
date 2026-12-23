@@ -6,7 +6,7 @@ Grep patterns and code analysis techniques for detecting pattern violations.
 
 ## Result Type Violations
 
-### Detecting Throws in Business Logic
+### Detecting Throws in Business Logic where the project uses Result types or is new
 
 ```bash
 # Find throw statements (potential violations)
@@ -238,7 +238,7 @@ grep -rn "^export class" --include="*.ts" -B 1 | grep -v "/\*\*\|//"
 echo "=== Pattern Violation Detection ==="
 echo ""
 
-echo "1. Checking for throws in business logic..."
+echo "1. Checking for throws in business logic where the project uses Result types or is new..."
 THROWS=$(grep -rn "throw new\|throw Error" --include="*.ts" src/services/ src/domain/ 2>/dev/null | wc -l)
 echo "   Found: $THROWS potential violations"
 
