@@ -401,6 +401,7 @@ x .devflow/scripts/knowledge-okf.cjs
 d .devflow/scripts/lib/
 x .devflow/scripts/lib/archive-consent.cjs
 x .devflow/scripts/lib/archive-runtime.cjs
+x .devflow/scripts/lib/archive-setup.cjs
 x .devflow/scripts/lib/knowledge-format.cjs
 x .devflow/scripts/lib/project-config.cjs
 - .devflow/scripts/package.json
