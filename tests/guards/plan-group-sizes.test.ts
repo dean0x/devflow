@@ -21,9 +21,9 @@ const DESIGN_BODY_MAX_BYTES = 3_618
 /** The Design agent body of the curation-off build, dist/curation-off/agents/design.md, in bytes. */
 const DESIGN_BODY_CURATION_OFF_MAX_BYTES = 3_052
 /** The Architect agent body of the curation-on build, dist/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_MAX_BYTES = 3_849
+const ARCHITECT_BODY_MAX_BYTES = 3_847
 /** The Architect agent body of the curation-off build, dist/curation-off/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_283
+const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_281
 /** The Explore agent body (hand-authored, one build), in bytes. */
 const EXPLORE_BODY_MAX_BYTES = 2_768
 /** The Plan agent body (hand-authored, one build), in bytes. */

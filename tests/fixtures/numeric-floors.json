@@ -1278,19 +1278,19 @@
     },
     {
       "id": "architect-body-max",
-      "ceiling": 3849,
-      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_849",
+      "ceiling": 3847,
+      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_847",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "The Architect agent body of the curation-on build, dist/agents/architect.md, in bytes. Every turn of the /plan Phase 12 spawn reads it (opus, high effort). Added by #733 (Design split into Design and Architect, D-DESIGN-VARIANTS) at 3,387. Raised by #752 from 3,386 to 3,782 (396 bytes): the Plan writing section lets the plan writer read gap-analysis by install path, as the Design agent that wrote plans at 3.11.0 preloaded it. The section adds 447 bytes; wording cuts in the same host took 51 first. Lowered by #756 (lean plans) to 3,775: the minimum-lens item was added, and wording cuts in the host and in the partial it shares with Design paid for it. Raised to 3,782, equal to main, when the minimum lens gained its never-flag clause for a trust-boundary, security, data-loss or fail-closed guard; two restated lines of the host paid for most of it. Lowered from 3782 to 3709 by #774 (pass file paths), the measured size with no headroom. The cuts of restated text in the Design partial, which Architect shares with Design, took 73 bytes out of this body. The report-path text sits in the Design host only. #922: Old value: 3709. New value: 3849. Reason: Report open questions as findings with severity and confidence."
+      "description": "The Architect agent body of the curation-on build, dist/agents/architect.md, in bytes. Every turn of the /plan Phase 12 spawn reads it (opus, high effort). Added by #733 (Design split into Design and Architect, D-DESIGN-VARIANTS) at 3,387. Raised by #752 from 3,386 to 3,782 (396 bytes): the Plan writing section lets the plan writer read gap-analysis by install path, as the Design agent that wrote plans at 3.11.0 preloaded it. The section adds 447 bytes; wording cuts in the same host took 51 first. Lowered by #756 (lean plans) to 3,775: the minimum-lens item was added, and wording cuts in the host and in the partial it shares with Design paid for it. Raised to 3,782, equal to main, when the minimum lens gained its never-flag clause for a trust-boundary, security, data-loss or fail-closed guard; two restated lines of the host paid for most of it. Lowered from 3782 to 3709 by #774 (pass file paths), the measured size with no headroom. The cuts of restated text in the Design partial, which Architect shares with Design, took 73 bytes out of this body. The report-path text sits in the Design host only. Old value: 3,709. New value: 3,847. Reason: Report open questions as findings in review mode and list them in the plan in plan-writing mode."
     },
     {
       "id": "architect-body-curation-off-max",
-      "ceiling": 3283,
-      "pattern": "const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_283",
+      "ceiling": 3281,
+      "pattern": "const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_281",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "The Architect agent body of the curation-off build, dist/curation-off/agents/architect.md, in bytes. Added by #733 (Design split into Design and Architect, D-DESIGN-VARIANTS) at 2,821. Raised by #752 from 2,820 to 3,216 (396 bytes), for the same Plan writing section as the curation-on build. Lowered by #756 (lean plans) to 3,209, with the curation-on build. Raised to 3,216, equal to main, with the curation-on build. Lowered from 3216 to 3143 by #774 (pass file paths), the measured size with no headroom, with the curation-on build. #922: Old value: 3143. New value: 3283. Reason: Report open questions as findings with severity and confidence."
+      "description": "The Architect agent body of the curation-off build, dist/curation-off/agents/architect.md, in bytes. Added by #733 (Design split into Design and Architect, D-DESIGN-VARIANTS) at 2,821. Raised by #752 from 2,820 to 3,216 (396 bytes), for the same Plan writing section as the curation-on build. Lowered by #756 (lean plans) to 3,209, with the curation-on build. Raised to 3,216, equal to main, with the curation-on build. Lowered from 3216 to 3143 by #774 (pass file paths), the measured size with no headroom, with the curation-on build. Old value: 3,143. New value: 3,281. Reason: Report open questions as findings in review mode and list them in the plan in plan-writing mode."
     },
     {
       "id": "explore-body-max",
