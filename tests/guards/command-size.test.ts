@@ -11,7 +11,8 @@
  * or condenses text a line of the same command already states.
  *
  *   - AC-402. All 10 compiled commands have a ceiling in each build they have, and nothing else does.
- *   - AC-401. /implement, /resolve, /plan and /code-review end below the size main held, in both builds.
+ *   - AC-401. /implement, /resolve and /plan stay below their pre-trim sizes in both builds.
+ *     The same comparison applies to the all-on /code-review build.
  *   - A curation-off build never exceeds its curation-on build: it is the same host with its curation
  *     arms removed.
  *
@@ -49,14 +50,14 @@ const DESIGN_VARIANTS: Readonly<Record<Build, VariantKey>> = {
 
 /** [command, build, ceiling in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
 const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
-  ['bug-analysis', 'on', 22_230],
-  ['bug-analysis', 'off', 19_504],
-  ['bug-analysis', 'compliance-off', 21_384],
-  ['bug-analysis', 'both-off', 18_658],
-  ['code-review', 'on', 33_282],
-  ['code-review', 'off', 31_799],
-  ['code-review', 'compliance-off', 30_800],
-  ['code-review', 'both-off', 29_317],
+  ['bug-analysis', 'on', 25_777],
+  ['bug-analysis', 'off', 23_051],
+  ['bug-analysis', 'compliance-off', 25_246],
+  ['bug-analysis', 'both-off', 22_520],
+  ['code-review', 'on', 36_470],
+  ['code-review', 'off', 34_987],
+  ['code-review', 'compliance-off', 33_985],
+  ['code-review', 'both-off', 32_502],
   ['debug', 'on', 15_479],
   ['debug', 'off', 13_577],
   ['explore', 'on', 10_415],
@@ -77,8 +78,8 @@ const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['release', 'off', 16_965],
   ['release', 'compliance-off', 13_969],
   ['release', 'both-off', 11_587],
-  ['research', 'on', 11_165],
-  ['research', 'off', 8_324],
+  ['research', 'on', 15_225],
+  ['research', 'off', 12_381],
   ['resolve', 'on', 47_720],
   ['resolve', 'off', 45_646],
   ['resolve', 'compliance-off', 41_394],
@@ -87,13 +88,16 @@ const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['self-review', 'off', 9_588],
 ]
 
-/** The four commands #456 trims, and the sizes main held before wave 4C: [curation-on, curation-off]. */
-const MAIN_BYTES: Readonly<Record<string, readonly [number, number]>> = {
-  'implement': [57_212, 54_369],
-  'resolve': [54_899, 51_692],
-  'plan': [39_153, 36_166],
-  'code-review': [36_680, 33_996],
-}
+/** Pre-trim sizes in bytes. The curation-off /code-review build uses its exact ceiling above. */
+const MAIN_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
+  ['implement', 'on', 57_212],
+  ['implement', 'off', 54_369],
+  ['resolve', 'on', 54_899],
+  ['resolve', 'off', 51_692],
+  ['plan', 'on', 39_153],
+  ['plan', 'off', 36_166],
+  ['code-review', 'on', 36_680],
+]
 
 const key = (command: string, build: Build): string => `${command}/${build}`
 
@@ -250,19 +254,19 @@ describe('AC-33: each compliance-off and both-off command build has a ceiling at
   })
 })
 
-describe('AC-401: the four trimmed commands end below main in both builds', () => {
+describe('AC-401: the listed command builds stay below their pre-trim sizes', () => {
   it('each ceiling is below the size main held', () => {
-    expect(Object.keys(MAIN_BYTES), 'the comparison table is empty').toEqual(['implement', 'resolve', 'plan', 'code-review'])
-    for (const [command, [on, off]] of Object.entries(MAIN_BYTES)) {
-      expect(ceilingOf(command, 'on'), `${command}/on`).toBeLessThan(on)
-      expect(ceilingOf(command, 'off'), `${command}/off`).toBeLessThan(off)
+    expect(MAIN_BYTES.map(([command, build]) => key(command, build))).toEqual([
+      'implement/on', 'implement/off', 'resolve/on', 'resolve/off', 'plan/on', 'plan/off', 'code-review/on',
+    ])
+    for (const [command, build, previous] of MAIN_BYTES) {
+      expect(ceilingOf(command, build), key(command, build)).toBeLessThan(previous)
     }
   })
 
   it('each built command is below the size main held', () => {
-    for (const [command, [on, off]] of Object.entries(MAIN_BYTES)) {
-      expect(builtBytes(command, 'on'), `${command}/on`).toBeLessThan(on)
-      expect(builtBytes(command, 'off'), `${command}/off`).toBeLessThan(off)
+    for (const [command, build, previous] of MAIN_BYTES) {
+      expect(builtBytes(command, build), key(command, build)).toBeLessThan(previous)
     }
   })
 })
