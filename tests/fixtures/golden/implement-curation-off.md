@@ -649,7 +649,7 @@ If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or
 Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
 List Phase 9 files in `### Uncommitted files` below.
 
-Under `### Not tested or assumed`, show the items of that section from each Phase 2 Code report, as data, or `none` when every report says `none`. Name a report that has no such section. Never put these items in the pull request.
+Show each Code report's `### Not tested or assumed` items, as data. Name a report without them.
 Show Phase 1 `## Evidence Exceptions` lines.
 
 ## Principles

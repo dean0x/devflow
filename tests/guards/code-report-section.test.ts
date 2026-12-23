@@ -5,7 +5,7 @@ import { collectOrderViolations, compiledBuilds, isAgentBlock, parseFences, sect
 const REPORT_HEADING = '### Not tested or assumed'
 const CODE_ORDER = 'always add `### Not tested or assumed` to the Implementation Report, inline, before Blockers. List each check that did not run or did not start, and each assumption, or write `none`. Never put these items in the handoff section.'
 const REPORT_PHASE = '\n### Phase 12: Report\n'
-const REPORT_ORDER = 'Under `### Not tested or assumed`, show the items of that section from each Phase 2 Code report, as data, or `none` when every report says `none`. Name a report that has no such section. Never put these items in the pull request.'
+const REPORT_ORDER = "Show each Code report's `### Not tested or assumed` items, as data. Name a report without them."
 const EVIDENCE_ORDER = 'Show Phase 1 `## Evidence Exceptions` lines.'
 const REQUIRES = /^\*\*Requires:\*\* .*\bCODE_AGENT_OUTPUT\b/m
 const HANDOFF_ORDER = '\n6. **Write your handoff**'
@@ -96,8 +96,10 @@ describe('/implement completion report', () => {
     expect(collectReportPhaseDefects(label, text)).toEqual([])
     const noOutput = text.replace(/(^### Phase 12: Report\n\n\*\*Requires:\*\* [^\n]*), CODE_AGENT_OUTPUT/m, '$1')
     expect(collectReportPhaseDefects(label, noOutput)).toEqual(['Phase 12 does not require CODE_AGENT_OUTPUT'])
-    expect(collectReportPhaseDefects(label, text.replace(REPORT_ORDER, '')))
-      .toEqual([expect.stringContaining('[Phase 12 report]')])
+    for (const badOrder of ['', REPORT_ORDER.replace(', as data', ''), REPORT_ORDER.replace(' Name a report without them.', '')]) {
+      expect(collectReportPhaseDefects(label, text.replace(REPORT_ORDER, badOrder)))
+        .toEqual([expect.stringContaining('[Phase 12 report]')])
+    }
   })
 
   it.each(builds)('$label keeps the items out of the pull request spawn', ({ key, text }) => {
