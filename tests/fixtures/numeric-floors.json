@@ -966,19 +966,19 @@
     },
     {
       "id": "command-debug-max",
-      "ceiling": 15768,
-      "pattern": "['debug', 'on', 15_768],",
+      "ceiling": 15710,
+      "pattern": "['debug', 'on', 15_710],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/debug.md, the curation-on build, in bytes. Measured 15,238 after the host text was cut for #718, 16,841 after the shared command partials were cut for #715, 17,566 after the shared root step was cut again for #683, 17,701 after the roots were resolved by one script call for #683, and 18,340 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (18,394 after the knowledge write-back filter and the index file name were restored for #675,18,322 after the decisions partial was condensed for #675, 18,492 after the knowledge partial was condensed for #675, 18,875 after the tracker note kept its github condition for #675, 18,881 after the tracker partial was condensed, 19,885 after #472, 19,967 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 15221. #885: Old value: 15221. New value: 15479. Reason: The shared write-back step states the OKF index rule and reports the result of the check. #922: Old value: 15479. New value: 15768. Reason: Bound the return, give the main session steps to judge the cause, and skip the fix offer without a cause."
+      "description": "Old value: 15479. New value: 15710. Reason: Put the report data rule before use, reject a contradicted cause, and gate follow-up on Code Status."
     },
     {
       "id": "command-debug-curation-off-max",
-      "ceiling": 13866,
-      "pattern": "['debug', 'off', 13_866],",
+      "ceiling": 13808,
+      "pattern": "['debug', 'off', 13_808],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/debug.md, the curation-off build, in bytes. Measured 13,336 after the host text was cut for #718, 14,914 after the shared command partials were cut for #715, 15,521 after the shared root step was cut again for #683, 15,577 after the roots were resolved by one script call for #683, and 15,591 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (15,645 after the knowledge write-back filter and the index file name were restored for #675,15,573 after the knowledge partial was condensed for #675, 15,956 after the tracker note kept its github condition for #675, 15,962 after the tracker partial was condensed, 16,966 after #472, 17,046 when #456 closed), with no headroom. The command is the main session's standing context, read on the first turn and re-read from cache on every later one. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 13319. #885: Old value: 13319. New value: 13577. Reason: The shared write-back step states the OKF index rule and reports the result of the check. #922: Old value: 13577. New value: 13866. Reason: Bound the return, give the main session steps to judge the cause, and skip the fix offer without a cause."
+      "description": "Old value: 13577. New value: 13808. Reason: Put the report data rule before use, reject a contradicted cause, and gate follow-up on Code Status."
     },
     {
       "id": "command-explore-max",
