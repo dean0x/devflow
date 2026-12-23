@@ -1,0 +1,217 @@
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { scopedEnv, scriptedExec, type ExecFn } from './scripted-shim.js';
+
+const script = path.resolve(import.meta.dirname, '../../src/assets/scripts/plan-files.cjs');
+const require = createRequire(import.meta.url);
+const cjsFs = require('fs') as typeof fs;
+const { main } = require(script) as {
+  main: (argv: string[], deps: { exec: ExecFn; now: () => Date; cwd: string; machineDir?: string; sessionId?: string }) =>
+    { code: number; line: string };
+};
+const sessionId = 'test-session';
+const report = '# Security Review Report\r\n\r\nNo\tfindings.\r\n<!-- end of review report -->\r\n';
+const framedFence = '\n  ```md\n' + report.replace(/^(?=[^\n])/gm, '  ') + '  ```\n\n';
+const handback = (message: unknown = report, agent_id: unknown = 'agent-1') => ({
+  hook_event_name: 'PostToolUse', tool_name: 'SubagentHandback', tool_input: { message }, agent_id,
+});
+const stop = (permission_mode?: unknown) => ({
+  hook_event_name: 'SubagentStop', last_assistant_message: report, permission_mode, agent_id: 'agent-2',
+});
+
+describe('private report copies', () => {
+  let root: string;
+  let home: string;
+  let machineDir: string;
+  let parent: string;
+  let copies: string;
+  let target: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'report-copies-'));
+    home = path.join(root, 'home');
+    machineDir = path.join(home, '.devflow');
+    parent = path.join(machineDir, 'report-copies');
+    copies = path.join(parent, sessionId);
+    target = path.join(copies, 'agent-1.md');
+    fs.mkdirSync(machineDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const now = () => new Date('2026-12-24T12:00:00Z');
+  const call = (args: string[], dirs: { machineDir?: string; sessionId?: string } = { machineDir, sessionId }) => {
+    const { exec } = scriptedExec([{ tool: 'git', args: ['rev-parse', '--show-toplevel'], stdout: `${root}\n` },
+      { tool: 'git', args: ['--no-literal-pathspecs', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--',
+        ':(icase,literal).devflow/docs/plan', ':(icase,literal).devflow/doc' + String.fromCodePoint(0x17f) + '/plan',
+        ':(icase,literal).dev' + String.fromCodePoint(0xfb02) + 'ow/docs/plan',
+        ':(icase,literal).dev' + String.fromCodePoint(0xfb02) + 'ow/doc' + String.fromCodePoint(0x17f) + '/plan'], stdout: '' }]);
+    return main(['node', script, ...args], { exec, now, cwd: root, ...dirs });
+  };
+  const claim = (family = 'reviews') => call(['claim', family, 'topic']);
+  const store = (input: string) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, 'store'], {
+      cwd: root, env: scopedEnv(home, { CLAUDE_CODE_SESSION_ID: sessionId }),
+      input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+    });
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
+  };
+  const send = (event: unknown) => store(JSON.stringify(event));
+  const arm = () => fs.mkdirSync(copies, { recursive: true, mode: 0o700 });
+
+  it.each(['reviews', 'bug-analysis', 'research'])('claims a run and arms private copies for %s', family => {
+    expect(claim(family).line).toMatch(/^RUN_DIR=\//);
+    expect(fs.statSync(parent).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(copies).mode & 0o777).toBe(0o700);
+  });
+
+  it('does not arm a plan or design claim', () => {
+    expect(call(['claim']).line).toMatch(/^RUN_DIR=\//);
+    expect(call(['claim', 'design']).line).toMatch(/^DIR=\//);
+    expect(fs.existsSync(parent)).toBe(false);
+  });
+
+  it('clears earlier copies and removes only old session folders', () => {
+    arm();
+    fs.writeFileSync(target, report);
+    const old = path.join(parent, 'old');
+    const fresh = path.join(parent, 'new');
+    const other = path.join(parent, 'other.folder');
+    for (const dir of [old, fresh, other]) {
+      fs.mkdirSync(dir, { mode: 0o700 });
+      fs.writeFileSync(path.join(dir, 'old-agent.md'), report);
+    }
+    const past = new Date(now().getTime() - 25 * 60 * 60 * 1000);
+    for (const dir of [old, other]) fs.utimesSync(dir, past, past);
+    fs.utimesSync(fresh, now(), now());
+    fs.writeFileSync(path.join(parent, 'foreign'), 'untouched');
+    expect(claim().code).toBe(0);
+    expect(fs.readdirSync(copies)).toEqual([]);
+    expect(fs.readdirSync(parent).sort()).toEqual(['foreign', 'new', 'other.folder', sessionId].sort());
+  });
+
+  it.each(['machine', 'parent', 'session'])('never writes or removes copies through a linked %s folder', which => {
+    const link = which === 'machine' ? machineDir : which === 'parent' ? parent : copies;
+    const outside = path.join(root, 'outside');
+    const relativeCopy = path.relative(link, target);
+    fs.mkdirSync(path.dirname(path.join(outside, relativeCopy)), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(outside, relativeCopy), report);
+    if (link === machineDir) fs.rmdirSync(machineDir);
+    else fs.mkdirSync(path.dirname(link), { recursive: true, mode: 0o700 });
+    fs.symlinkSync(outside, link);
+    expect(claim().code).toBe(0);
+    send(handback('changed'));
+    expect(fs.readFileSync(path.join(outside, relativeCopy), 'utf8')).toBe(report);
+  });
+
+  it.each(['permissions', 'owner'])('does not use a copies folder with a bad %s', defect => {
+    arm();
+    fs.writeFileSync(target, report, { mode: 0o600 });
+    if (defect === 'permissions') fs.chmodSync(parent, 0o750);
+    else {
+      const lstat = cjsFs.lstatSync;
+      vi.spyOn(cjsFs, 'lstatSync').mockImplementation((file, ...options) => {
+        const stat = lstat(file, ...options);
+        if (file === parent && stat !== undefined) Object.assign(stat, { uid: Number(stat.uid) + 1 });
+        return stat;
+      });
+    }
+    const run = claim();
+    expect(run.code).toBe(0);
+    expect(call(['collect', run.line.slice('RUN_DIR='.length), '--run', 'security,review-summary', 'security=agent-1'])).toEqual(
+      { code: 0, line: 'security: no copy' },
+    );
+    if (defect === 'permissions') send(handback('changed'));
+    expect(fs.readFileSync(target, 'utf8')).toBe(report);
+  });
+
+  it('does not arm a session without both valid test inputs or create a missing machine folder', () => {
+    fs.rmdirSync(machineDir);
+    for (const dirs of [{ machineDir }, { machineDir, sessionId: '../bad' }, { sessionId }, { machineDir, sessionId }]) {
+      expect(call(['claim', 'reviews', `topic-${Object.keys(dirs).join('-')}-${dirs.sessionId === '../bad'}`], dirs).code).toBe(0);
+    }
+    expect(fs.existsSync(machineDir)).toBe(false);
+  });
+
+  it('does not arm an existing machine folder without a valid session ID', () => {
+    expect(call(['claim', 'reviews', 'missing'], { machineDir }).code).toBe(0);
+    expect(call(['claim', 'reviews', 'bad'], { machineDir, sessionId: `${sessionId}\n` }).code).toBe(0);
+    expect(fs.existsSync(parent)).toBe(false);
+  });
+
+  it('stores both accepted event shapes with their original bytes and a private single link', () => {
+    arm();
+    send(handback(framedFence));
+    send(stop('default'));
+    expect(fs.readFileSync(target, 'utf8') === framedFence).toBe(true);
+    expect(fs.readFileSync(path.join(copies, 'agent-2.md'), 'utf8') === report).toBe(true);
+    expect(fs.statSync(target).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(target).nlink).toBe(1);
+    expect(fs.readdirSync(copies).sort()).toEqual(['agent-1.md', 'agent-2.md']);
+  });
+
+  it('ignores inputs outside both event shapes', () => {
+    arm();
+    const invalid = [stop('auto'), stop(), stop(['default']), handback(report, ['agent-1']), handback(report, '../other'),
+      handback(report, 'agent-1\n'), handback(5), { ...handback(), tool_name: 'OtherTool' },
+      { ...handback(), hook_event_name: 'PreToolUse' }];
+    for (const event of invalid) send(event);
+    store('{');
+    expect(fs.readdirSync(copies)).toEqual([]);
+    expect(fs.readdirSync(parent)).toEqual([sessionId]);
+  });
+
+  it('reads an input of exactly 16 MiB and refuses even one extra byte', () => {
+    arm();
+    const json = JSON.stringify(handback());
+    const exact = json.padEnd(16 * 1024 * 1024, ' ');
+    store(exact + ' ');
+    expect(fs.readdirSync(copies)).toEqual([]);
+    store(exact);
+    expect(fs.readFileSync(target, 'utf8') === report).toBe(true);
+  });
+
+  it('stores nothing without an armed session or a recognized start line', () => {
+    send(handback());
+    expect(fs.existsSync(parent)).toBe(false);
+    arm();
+    send(handback('Not a report.'));
+    expect(fs.readdirSync(copies)).toEqual([]);
+  });
+
+  it.each([report.replace('findings', 'issues'), 'Short reply.'])('cancels a copy on a different reply: %j', text => {
+    arm();
+    send(handback());
+    send(handback());
+    expect(fs.readFileSync(target, 'utf8') === report).toBe(true);
+    send(handback(text));
+    expect(fs.statSync(target).size).toBe(0);
+    send(handback());
+    expect(fs.statSync(target).size).toBe(0);
+  });
+
+  it.each(['symlink', 'hardlink', 'file'])('replaces a planted %s with an empty private copy without following it', kind => {
+    arm();
+    const outside = path.join(root, 'outside');
+    fs.writeFileSync(outside, report);
+    if (kind === 'symlink') fs.symlinkSync(outside, target);
+    else if (kind === 'hardlink') fs.linkSync(outside, target);
+    else fs.writeFileSync(target, report, { mode: 0o644 });
+    send(handback());
+    const stat = fs.lstatSync(target);
+    expect(stat.isFile()).toBe(true);
+    expect(stat.nlink).toBe(1);
+    expect(stat.mode & 0o777).toBe(0o600);
+    expect(stat.size).toBe(0);
+    expect(fs.readFileSync(outside, 'utf8')).toBe(report);
+    expect(fs.readdirSync(copies)).toEqual(['agent-1.md']);
+  });
+});
