@@ -1266,6 +1266,14 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expectClosed(checkStage(stageAt(dir)), 2);
     });
 
+    it('refuses a preparatory file with a second name outside the run', () => {
+      const dir = claimRun();
+      const other = path.join(emptyFolder(), 'other');
+      fs.writeFileSync(other, 'diff');
+      fs.linkSync(other, path.join(dir, 'diff.patch'));
+      expectClosed(checkStage(stageAt(dir), reviewNames, ['--first']), 2);
+    });
+
     it('requires the root of the current checkout, not a different or nested root', () => {
       const repo = freshRepo();
       const file = stageAt(claimRun('reviews', repo));
@@ -1421,6 +1429,16 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         fs.writeFileSync(file, `${heading}\nBody\n<!-- end of research report -->\n`);
         expectClosed(promote(file, 'external,research-summary'), 2);
       }
+    });
+
+    it('leaves a complete staging copy in place if it gains a second name before promotion', () => {
+      const file = stageAt(claimRun());
+      expectPath(checkStage(file), file);
+      fs.writeFileSync(file, cleanReview);
+      fs.linkSync(file, path.join(emptyFolder(), 'other'));
+      expectClosed(promote(file), 2);
+      expect(fs.readFileSync(file, 'utf8')).toBe(cleanReview);
+      expect(fs.existsSync(file.slice(0, -5))).toBe(false);
     });
 
     it.each(['link', 'FIFO', 'oversize'])('refuses a %s staging copy and leaves it in place', (kind) => {

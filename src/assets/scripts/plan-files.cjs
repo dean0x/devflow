@@ -75,8 +75,8 @@
 //     <name>.<stamp>.md, <name> being a letter or digit, then letters, digits, `.`, `_`, `-`.
 //
 // `check --run` admits only .md.part names in the run list for a review, bug analysis or
-// research run. The folder must contain only regular files from the run list or the family's
-// preparatory set. The root must be the working directory's git toplevel, or the working
+// research run. The folder must contain only single-link regular files from the run list or
+// the family's preparatory set. The root must be the working directory's git toplevel, or the working
 // directory outside a checkout. Every folder from the root to the stamp must be real.
 // Neither target name may exist. `--retry` permits a regular staging file with one link.
 // `--first` still permits only preparatory files, even with `--retry`.
@@ -646,7 +646,9 @@ function containsOnlyReportFiles(dir, allowed) {
     for (let seen = 0; seen <= allowed.size; seen++) {
       const entry = listing.readSync();
       if (entry === null) return true;
-      if (seen === allowed.size || !allowed.has(entry.name) || !entry.isFile()) return false;
+      if (seen === allowed.size || !allowed.has(entry.name)) return false;
+      const stat = fs.lstatSync(path.join(dir, entry.name));
+      if (!stat.isFile() || stat.nlink !== 1) return false;
     }
     return false;
   } finally {
@@ -685,10 +687,6 @@ function saveReport(exec, cwd, args) {
   const retryFile = retry && !first && staging === 'file';
   if (promoting ? staging !== 'file' : staging !== 'absent' && !retryFile) {
     return fail(EXIT_CODES.REFUSED, 'the staging path has the wrong state');
-  }
-  if (retryFile) {
-    const stat = fs.lstatSync(target);
-    if (!stat.isFile() || stat.nlink !== 1) return fail(EXIT_CODES.REFUSED, 'retry needs a regular staging file with one link');
   }
   const allowed = new Set(REPORT_PREPARATORY_FILES[family]);
   if (!first) {
