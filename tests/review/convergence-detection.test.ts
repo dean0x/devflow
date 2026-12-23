@@ -389,7 +389,7 @@ describe('private sections stay out of posted summaries — writer lines and the
   const CODE_REVIEW_CLAUSE = ` minus each section from a heading line (fenced or not) with ${BOUNDARY_PHRASE}, to the next unfenced heading ${RANK_PHRASE}. Close any fence it leaves open. When unsure, cut more; if the cut fails, PRIOR_RESOLUTIONS=(none). ${WRITE_NEEDLE}; ${NEVER_COPY_NEEDLE}`
   const SEEDED_REMOVALS: Readonly<Record<PrivateMarkerKind, { readonly remove: (body: string) => string; readonly defects: (label: string) => string[] }>> = {
     synthesize: {
-      remove: body => seedOnce(body, `3. ${RETURN_LINE}\n`, ''),
+      remove: body => seedOnce(body, `2. ${RETURN_LINE}\n`, ''),
       defects: label => [`${label}: the Output list lacks the writer line in its place`, `${label}: the Output list holds 0 writer lines, expected 1`],
     },
     resolve: {

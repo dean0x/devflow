@@ -25,11 +25,8 @@ function collectCheckDefects(body: string, complianceOn: boolean): string[] {
   if (complianceOn && countOf(body, `${POST} Only if ${PASSED}:`) !== 1) defects.push('post only when Passed')
   if (complianceOn) {
     const report = body.split('### Phase 4:')[1]?.split('\n## ')[0] ?? ''
-    const statuses = report.split('\n').filter(line => /Review comment status|Publication status/.test(line))
-    const [status = ''] = statuses
-    if (statuses.length !== 1 || !/^\s*- Only if Passed and Git replied,/.test(status) ||
-        !status.includes('Review comment status') || !status.includes('Publication status') ||
-        !status.includes('launch receipt sets neither')) {
+    const gated = /^ {3}- Only if Passed and Git replied, .*launch receipt sets neither\.\n {5}- Review comment status\n {5}- Publication status: /m
+    if (!gated.test(report) || countOf(report, 'Review comment status') !== 1 || countOf(report, 'Publication status') !== 1) {
       defects.push('take both publication statuses only from the Git reply')
     }
   }

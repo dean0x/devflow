@@ -410,8 +410,7 @@ REVIEW_SUMMARY_PATH: .devflow/docs/reviews/{branch-slug}/{timestamp}/review-summ
 CYCLE_NUMBER: {cycle_number}
 REVIEW_TIMESTAMP: {timestamp}
 REVIEW_PUBLICATION: {REVIEW_PUBLICATION}
-WORKTREE_PATH: {worktree_path}  (omit if cwd)
-Posts the consolidated review-summary comment (marker-deduped on the cycle+timestamp pair)."
+WORKTREE_PATH: {worktree_path}  (omit if cwd)"
 ```
 Wait for the Git reply as in **Wait**.
 
@@ -431,7 +430,9 @@ Wait for the Git reply as in **Wait**.
      - Review summary: `.devflow/docs/reviews/{branch-slug}/{timestamp}/review-summary.md` (local; not posted)
 <!-- compliance:end -->
 <!-- compliance:on -->
-   - Only if Passed and Git replied, report its Review comment status and Publication status. A launch receipt sets neither.
+   - Only if Passed and Git replied, report both. A launch receipt sets neither.
+     - Review comment status
+     - Publication status: FULL (private repo) | FULL (config override) | STUB (public repository) | OFF (publication disabled by config) | STUB (visibility undeterminable) | STUB (evidence policy)
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned
 <!-- compliance:off -->
    - Any base `TRACEABILITY: DEGRADED` line from Step 0c, as returned, and the compliance-off line of Step 0b-ii
@@ -453,7 +454,7 @@ Wait for the Git reply as in **Wait**.
 ## Principles
 
 1. **Orchestration only** - Spawn agents. Allow Phase 0 probes (`git worktree list`, `branch --show-current`, `cat-file -t`, `git -C ... rev-parse`, `plan-files.cjs list reviews resolved`), bounded Phase 1 path listing, report saves in Phases 2 and 3, the bounded summary Read, `--full` marker removal and the writes (the review-directory claim, `diff.patch`, `diff-{focus}.patch`, `pr-description.txt`, `prior-resolutions.txt`, the marker and its `mkdir -p`). The report saves print status and paths, not bodies.
-2. **Parallel spawns** - Use one message for each spawn group. Set `run_in_background=false`.
+2. **Parallel spawns** - Use one message for each spawn group.
 3. **Git agent for git work** - Use Git except for the exceptions named in Principle 1
-4. **Honest reporting** - Follow Phase 4. Never show the raw Synthesize reply.
+4. **Honest reporting** - Never show the raw Synthesize reply.
 5. **Fewest turns** - Batch 0a with 0b-ii; at `standard` or `lean`, batch 1.2b's directory print and Read with 1.1's listing and `paths.txt` Read, respectively. Batch eligible 1b Git calls with 1.3 writes.
