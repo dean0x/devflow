@@ -132,6 +132,7 @@ Use the three categories of `devflow:review-methodology`: **Blocking** (lines yo
 ## Output
 
 Number all findings and Suggestions from 1 in body order. Use one title line per finding. Put only extra locations below a group title.
+Write `Confidence: {n}%` once per finding, on its title line only, never in code blocks.
 
 ```markdown
 # {Focus} Review Report
