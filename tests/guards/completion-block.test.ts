@@ -19,7 +19,7 @@ const AGENTS = [
   {
     slug: 'code', trees: ['dist', 'dist/curation-off', 'dist/tdd-off', 'dist/curation-tdd-off'],
     status: "the caller's Return block if supplied; else the Implementation Report `### Status:` or issue-fix `- Status:`",
-    blocked: [NO_EXIT],
+    blocked: [NO_EXIT, 'a block under step 7'],
     refusals: ['unknown `OPERATION`', 'unreadable `PLAN_FILE`', 'a regression fix with no failing-then-passing test'],
     keep: [
       WAIT_REFUSAL, '`implement` (default when absent)', 'If PLAN_FILE cannot be read, return BLOCKED.',

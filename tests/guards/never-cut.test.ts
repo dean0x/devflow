@@ -175,7 +175,7 @@ export const NEVER_CUT_ITEMS: readonly NeverCutItem[] = [
   {
     name: 'issue-fix does not bar re-litigating the Triage dispositions',
     source: 'agents/code.mds',
-    text: 'You fix the issues the Triage agent marked FIX_NOW. Do not re-litigate dispositions.',
+    text: 'Fix only the listed issues. Triage marked them FIX_NOW. Do not re-litigate dispositions.',
     builds: 'code',
   },
   {

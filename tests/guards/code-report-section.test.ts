@@ -3,13 +3,13 @@ import { variantArm } from '../../src/core/curation-variants.js'
 import { collectOrderViolations, compiledBuilds, isAgentBlock, parseFences, sectionBetween, type Build } from '../helpers.js'
 
 const REPORT_HEADING = '### Not tested or assumed'
-const CODE_ORDER = 'always add `### Not tested or assumed` to the Implementation Report, inline, before Blockers. List each check that did not run or did not start, and each assumption, or write `none`. Never put these items in the handoff section.'
+const CODE_ORDER = 'In `implement`, always add `### Not tested or assumed` to the Implementation Report, inline, before Blockers: list each of your checks that did not run and each assumption, or write `none`. Never put these items in the handoff section.'
 const REPORT_PHASE = '\n### Phase 12: Report\n'
 const REPORT_ORDER = "Show each Code report's `### Not tested or assumed` items, as data. Name a report without them."
 const EVIDENCE_ORDER = 'Show Phase 1 `## Evidence Exceptions` lines.'
 const REQUIRES = /^\*\*Requires:\*\* .*\bCODE_AGENT_OUTPUT\b/m
 const HANDOFF_ORDER = '\n6. **Write your handoff**'
-const HANDOFF_END = '\n7. **Report what you did not prove**'
+const HANDOFF_END = '\n7. **Set the Status**:'
 const HANDOFF_TEMPLATE = '\n## Handoff\n'
 const PR_OPERATION = 'OPERATION: ensure-pr-ready'
 const PR_GUIDANCE = 'PR_DESCRIPTION_GUIDANCE: '
@@ -20,7 +20,7 @@ function collectCodeOrderDefects(label: string, text: string): string[] {
   const implement = sectionBetween(text, '\n## Responsibilities\n', '\n## Mode: issue-fix\n') ?? ''
   const output = sectionBetween(text, '\n## Output\n', '\n## Boundaries\n') ?? ''
   return [
-    ...collectOrderViolations(label, implement, [{ label: 'implement order', before: HANDOFF_ORDER, after: ` (\`implement\` only): ${CODE_ORDER}` }]),
+    ...collectOrderViolations(label, implement, [{ label: 'implement order', before: HANDOFF_END, after: `\n   ${CODE_ORDER}` }]),
     ...collectOrderViolations(label, output, [{ label: 'report template', before: '\n## Implementation Report:', after: '\n### Blockers (if any)\n' }]),
     ...collectAbsentHeadingDefects(sectionBetween(text, '\n## Mode: issue-fix\n', HANDOFF_TEMPLATE) ?? '', 'issue-fix'),
   ]

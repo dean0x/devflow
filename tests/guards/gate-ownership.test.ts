@@ -26,17 +26,22 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { ROOT, compiledBuilds, resolveAgentSource } from '../helpers.js'
+import { ROOT, compiledBuilds, resolveAgentSource, sectionBetween, seedOnce } from '../helpers.js'
 import { readFileSync } from 'fs'
 import * as path from 'path'
 
 const LABEL = '**Gate ownership:**'
 const ONLY_VALIDATE = 'Only Validate runs the full suite.'
+const SCAN_BEFORE_TEST = 'If step 5 orders a scan, scan and fix before that run.'
+const STATUS_STEP = '\n7. **Set the Status**:'
+const ISSUE_FIX = '\n## Mode: issue-fix\n'
+const CHECK_STATUS = 'If one did not start or did not pass, never report COMPLETE. Report BLOCKED in `issue-fix` or where a rule below orders it, else FAILED. Name the check.'
+const SUITE_EXCEPTION = 'The full suite is the only exception: Validate owns it.'
 
 /** The eight bodies that carry a gate row: the three Code variants (D-CODE-VARIANTS) and five reviewing or gating agents. */
 const GATE_ROWS: Readonly<Record<string, string>> = {
   code:
-    'Run the targeted tests for your change in its TDD cycle, plus one affected-tests run after your last edit, in `implement` and in `issue-fix`. ' +
+    `Run the targeted tests for your change in its TDD cycle, plus one affected-tests run after your last edit. ${SCAN_BEFORE_TEST} ` +
     'In `issue-fix`, also compile and run the named failing or regression tests. Never the full suite. ' +
     'Batch fixes: one build check per batch, not per edit.',
   // Each variant states the part of Code's row that its modes use.
@@ -64,6 +69,22 @@ function collectRowDefects(name: string, content: string, tddOff = false): strin
   const lines = content.split('\n').map(l => l.trim()).filter(l => l.startsWith(LABEL))
   if (lines.length !== 1) return [`${name}: expected exactly one "${LABEL}" line, found ${lines.length}`]
   return lines[0] === expectedLine(name, tddOff) ? [] : [`${name}: gate row differs from the pinned text`]
+}
+
+function collectCodeStatusDefects(content: string): string[] {
+  const step = sectionBetween(content, STATUS_STEP, ISSUE_FIX)
+  if (step === null) return ['missing Code status step']
+  const defects: string[] = []
+  if (!step.includes(CHECK_STATUS)) defects.push('step 7 lacks the required-check status rule')
+  if (!step.includes(SUITE_EXCEPTION)) defects.push('step 7 lacks the full-suite exception')
+  const outside = content.replace(step, '')
+  const missingCheck = /\b(?:checks?|tests?)\b[^.!?]*\b(?:missing|failed|did not (?:start|run|pass))\b|\bmissing (?:checks?|tests?)\b/i
+  const duplicate = outside.split('\n').some(line =>
+    /the tests you run must pass/i.test(line) ||
+    (missingCheck.test(line) && /\b(?:COMPLETE|BLOCKED|FAILED)\b/.test(line)),
+  )
+  if (duplicate) defects.push('required-check status rule outside step 7')
+  return defects
 }
 
 /**
@@ -168,19 +189,26 @@ describe('D-GATE-OWNERSHIP: who runs which check', () => {
     expect(collectFullSuiteDefects('validate', seeded), 'Validate owns the suite').toEqual([])
   })
 
-  it.each(codeBuilds)('$label reports a row without either mode, a lost row and a doubled row', ({ text, tddOff }) => {
+  it.each(codeBuilds)('$label reports a lost scan order, a lost row and a doubled row', ({ text, tddOff }) => {
     expect(collectRowDefects('code', text, tddOff)).toEqual([])
-    for (const mode of ['`implement` and ', ' and in `issue-fix`']) {
-      expect(collectRowDefects('code', text.replace(mode, ''), tddOff)).toEqual([
-        'code: gate row differs from the pinned text',
-      ])
-    }
+    expect(collectRowDefects('code', seedOnce(text, SCAN_BEFORE_TEST, ''), tddOff)).toEqual([
+      'code: gate row differs from the pinned text',
+    ])
     expect(collectRowDefects('code', text.replace(LABEL, '**Gate:**'), tddOff)).toEqual([
       'code: expected exactly one "**Gate ownership:**" line, found 0',
     ])
     expect(collectRowDefects('code', `${text}\n${expectedLine('code', tddOff)}\n`, tddOff)).toEqual([
       'code: expected exactly one "**Gate ownership:**" line, found 2',
     ])
+  })
+
+  it.each(codeBuilds)('$label assigns required-check status only to step 7', ({ text }) => {
+    expect(text).toContain('## Responsibilities')
+    expect(collectCodeStatusDefects(text)).toEqual([])
+    expect(collectCodeStatusDefects(seedOnce(text, CHECK_STATUS, ''))).toEqual(['step 7 lacks the required-check status rule'])
+    expect(collectCodeStatusDefects(seedOnce(text, SUITE_EXCEPTION, ''))).toEqual(['step 7 lacks the full-suite exception'])
+    const duplicate = seedOnce(text, '4. **Run tests**:', '4. **Run tests**: If a required check did not run, report FAILED.')
+    expect(collectCodeStatusDefects(duplicate)).toEqual(['required-check status rule outside step 7'])
   })
 
   it('known-bad probe: a build command in Polish is reported', () => {
