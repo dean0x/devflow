@@ -1,14 +1,18 @@
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadArchiveConsent } from '../../src/core/archive-consent.js';
+import type { ArchiveConsentModule } from '../../src/core/archive-consent.js';
 
 const modulePath = fileURLToPath(new URL('../../src/assets/scripts/lib/archive-consent.cjs', import.meta.url));
-const require = createRequire(import.meta.url);
-const consent = () => require(modulePath) as typeof import('../../src/core/archive-bundle.js').ArchiveConsentModule;
+function consent(): ArchiveConsentModule {
+  const loaded = loadArchiveConsent();
+  if (!loaded.ok) throw new Error(`Cannot load archive consent: ${loaded.error.kind}`);
+  return loaded.value;
+}
 const a = '/project/a/.git';
 const b = '/project/b/.git';
 const c = '/project/c/.git';
@@ -17,8 +21,8 @@ const at = '2026-12-22T01:02:03.000Z';
 const id = 'consent-id-first';
 const next = { now: () => new Date('2026-12-23T01:02:03.000Z'), randomId: () => 'consent-id-later' };
 const deps = { now: () => new Date(at), randomId: () => id };
-const entry = { state: 'on', at, id };
-const model = { v: 1, all: true, bundle: version, projects: { [a]: entry } };
+const entry = { state: 'on', at, id } as const;
+const model = { v: 1, all: true, bundle: version, projects: { [a]: entry } } as const;
 
 let root: string;
 let dir: string;
