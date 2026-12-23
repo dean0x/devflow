@@ -694,11 +694,11 @@
     },
     {
       "id": "synthesize-mode-ref-max",
-      "ceiling": 4364,
-      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_364",
+      "ceiling": 4098,
+      "pattern": "const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_098",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom. #848: 4082 to 4212 bytes to accept numbered title lines and preserve legacy fields. #919: 4212 to 4364 bytes. Reason: Give the total of the Not listed counts in the review summary."
+      "description": "D-MODE-BY-PATH: the largest Synthesize mode reference in bytes. A spawn reads only one mode reference. The ceiling moved from 3,797 to 3,780 bytes in #774 for shorter file-path inputs. It moves from 3,780 to 4,082 bytes in #894. The Review reference gives the verdict command, its inputs, and the fallback if it fails. The new ceiling has no headroom. #848: 4082 to 4212 bytes to accept numbered title lines and preserve legacy fields. #919: 4212 to 4364 bytes. Reason: Give the total of the Not listed counts in the review summary. Old value: 4364. New value: 4098. Reason: Replace repeated summary rules and report reads with one rule per action."
     },
     {
       "id": "code-review-levels-ref-max",

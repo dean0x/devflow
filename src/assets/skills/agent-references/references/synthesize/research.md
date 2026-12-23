@@ -7,10 +7,7 @@
 Synthesize outputs from multiple Research agents with trust-aware merging.
 
 **Process:**
-1. Use the `REPORTS:` list.
-   - Read `${RESEARCH_BASE_DIR}/{name}.md` for each `{name}: saved` line.
-   - Do not read the file for a `{name}: not saved` line.
-   - Do not list the folder.
+1. Read `${RESEARCH_BASE_DIR}/{name}.md` only for `{name}: saved` lines in `REPORTS:`. Do not list the folder.
 2. Extract trust tier from each output's `<!-- trust: {tier} -->` header
 3. Group findings by topic across Research agents
 4. Apply trust-aware merging:
@@ -21,8 +18,8 @@ Synthesize outputs from multiple Research agents with trust-aware merging.
 6. Identify convergent findings (multiple Research agents agree) and divergent findings (Research agents disagree)
 
 **Output:**
-1. Return the whole summary from the template's first line to its last line. Write no file.
-2. If all reports are `not saved`, show `0 (none)` for Research agents. Give no findings or recommendations. State that no reports were saved under Limitations. Use `unknown` for any missing metadata.
+1. If all reports are `not saved`, show `0 (none)` for Research agents. Give no findings or recommendations. Use `unknown` for any missing metadata.
+2. Name each `not saved` type under Limitations.
 
 Report format:
 

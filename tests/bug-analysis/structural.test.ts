@@ -2131,6 +2131,17 @@ it('bug-analysis mode requires saved reports before it can report CLEAN', () => 
   expect(collectMissingReportRiskDefects(readAgentReference('synthesize/bug-analysis.md'))).toEqual([]);
 });
 
+function marksMissingFocusCounts(reference: string): boolean {
+  const process = sectionBetween(reference, '**Process:**', '**Output:**') ?? '';
+  return /For each focus[^.\n]*`not saved`[^.\n]*write `not saved`[^.\n]*each count cell[^.\n]*all reports are missing/.test(process);
+}
+
+it('bug-analysis mode marks every missing focus count even when no focus is saved', () => {
+  const reference = readAgentReference('synthesize/bug-analysis.md');
+  expect(marksMissingFocusCounts(reference)).toBe(true);
+  expect(marksMissingFocusCounts(seedOnce(reference, 'write `not saved`', 'write zero'))).toBe(false);
+});
+
 it('bug-analysis mode rejects a CLEAN rule that ignores missing reports', () => {
   const reference = readAgentReference('synthesize/bug-analysis.md');
   expect(collectMissingReportRiskDefects(seedOnce(reference, 'every focus in `REPORTS:` to be `saved`', 'at least one saved focus')))
@@ -2242,7 +2253,7 @@ describe('bug-analysis.md — Synthesize takes the static analysis status only f
     expect(inReference('or CRITICAL or HIGH when the findings give it.', 'or CRITICAL when the findings give it.')).toEqual([lacks(10)]);
     expect(inReference('**Date**: {timestamp}\n**Static analysis**: {STATIC_STATUS, or unknown}', '**Static analysis**: {STATIC_STATUS, or unknown}\n**Date**: {timestamp}'))
       .toEqual(['the Synthesize template Static analysis line is not between Date and Risk Assessment']);
-    expect(inReference('(scanner findings and status lines)', `(${RAW_OUTPUT_TEXT})`)).toEqual([`the Synthesize reference still says static-findings.md ${RAW_OUTPUT_TEXT}`]);
+    expect(inReference('/static-findings.md` if it exists.', `/static-findings.md\` if it exists (${RAW_OUTPUT_TEXT}).`)).toEqual([`the Synthesize reference still says static-findings.md ${RAW_OUTPUT_TEXT}`]);
     expect(collectSynthesizeStatusDefects('', '')).toHaveLength(3 + SYNTHESIZE_REFERENCE_PARTS.length);
   });
 });

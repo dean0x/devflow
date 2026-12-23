@@ -57,7 +57,7 @@ for (const row of MODES) {
   })
 }
 
-const NOT_SAVED = 'Do not read the file for a `{name}: not saved` line.'
+const SAVED_ONLY = 'only for `{name}: saved` lines in `REPORTS:`'
 const NO_LIST = 'Do not list the folder.'
 const ALL_MISSING = 'If all reports are `not saved`,'
 const OLD_OUTPUT = /Summary write:|summary absence|fallback Write|\bmkdir\b|\bWrite tool\b/i
@@ -66,8 +66,8 @@ const savedPath = (field: string): string => '${' + field + '}/{name}.md'
 function collectModeDefects({ field, start, end }: ModeRow, reference: string): string[] {
   const defects: string[] = []
   if (!/^-(?=.*`REPORTS:`)(?=.*\(trusted\))(?=.*\{name\}: saved)(?=.*\{name\}: not saved).+$/m.test(reference)) defects.push('trust the REPORTS list')
-  if (!reference.includes(`Read \`${savedPath(field)}\` for each \`{name}: saved\` line.`)) defects.push('read each saved report from the base directory')
-  if (!reference.includes(NOT_SAVED)) defects.push('skip each not-saved report')
+  const read = reference.split('\n').find(line => line.includes(`Read \`${savedPath(field)}\``)) ?? ''
+  if (!read.includes(SAVED_ONLY)) defects.push('read only saved reports from the base directory')
   if (!reference.includes(NO_LIST)) defects.push('do not list the folder')
   if (!reference.includes(ALL_MISSING)) defects.push('define the summary when all reports are not saved')
   if (OLD_OUTPUT.test(reference)) defects.push('do not ask for a file or a write status')
@@ -85,8 +85,8 @@ describe('Synthesize report modes read only saved reports and define a complete 
     const reference = modeReference(row.mode)
     for (const [from, to, defect] of [
       ['`REPORTS:` (trusted)', '`REPORTS:`', 'trust the REPORTS list'],
-      [savedPath(row.field), '${OTHER_DIR}/{name}.md', 'read each saved report from the base directory'],
-      [NOT_SAVED, '', 'skip each not-saved report'],
+      [savedPath(row.field), '${OTHER_DIR}/{name}.md', 'read only saved reports from the base directory'],
+      [SAVED_ONLY, 'for every line in `REPORTS:`', 'read only saved reports from the base directory'],
       [NO_LIST, '', 'do not list the folder'],
       [ALL_MISSING, '', 'define the summary when all reports are not saved'],
       [row.start, `${row.start} `, 'use exact summary boundary lines'],
@@ -95,6 +95,13 @@ describe('Synthesize report modes read only saved reports and define a complete 
       expect(collectModeDefects(row, seedOnce(reference, from, to))).toContain(defect)
     }
     expect(collectModeDefects(row, `${reference}\nSummary write: failed`)).toEqual(['do not ask for a file or a write status'])
+  })
+
+  it('research names each missing type under Limitations', () => {
+    const reference = modeReference('research')
+    const namesEachGap = (text: string): boolean => /\bName each `not saved` type\b[^.\n]*\bLimitations\b/.test(text)
+    expect(namesEachGap(reference)).toBe(true)
+    expect(namesEachGap(seedOnce(reference, 'Name each `not saved` type', 'Mention incomplete coverage'))).toBe(false)
   })
 
   it('review keys its security flag and missing-focus labels to saved status', () => {

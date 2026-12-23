@@ -8,10 +8,7 @@
 - **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per focus.
 
 **Process:**
-1. Use the `REPORTS:` list.
-   - Read `${REVIEW_BASE_DIR}/{name}.md` for each `{name}: saved` line.
-   - Do not read the file for a `{name}: not saved` line.
-   - Do not list the folder.
+1. Read `${REVIEW_BASE_DIR}/{name}.md` only for `{name}: saved` lines in `REPORTS:`. Do not list the folder.
 2. Use the `[I{n}]` title line as the finding header: take its severity, file:line and confidence. Read reports without anchors whole and use their existing fields. For the same file:line, add 10% per additional Review agent, up to 100%. Merge a compliance and security finding at the same file:line without a boost.
 3. Use findings with confidence ≥80% in the categories, 60-79% only in Suggestions. On later cycles with PRIOR_RESOLUTIONS, distinguish recurring from new issues.
 4. Classify by position in the branch diff. Count by severity. Run
@@ -37,9 +34,8 @@
 | No blocking issues | APPROVED |
 
 **Output:**
-1. Return the whole summary from the template's first line to its last line. Write no file.
-2. If all reports are `not saved`, use zero counts and no fixes. Use `unknown` for any missing metadata.
-3. Put text not for public posting in a final `## Private notes` section before the end line.
+1. If all reports are `not saved`, use zero counts and no fixes. Use `unknown` for any missing metadata.
+2. Put text not for public posting in a final `## Private notes` section before the end line.
 
 Report format:
 
