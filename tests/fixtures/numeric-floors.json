@@ -582,11 +582,11 @@
     },
     {
       "id": "claude-md-max-chars",
-      "ceiling": 13029,
-      "pattern": "const CLAUDE_MD_MAX_CHARS = 13029;",
+      "ceiling": 13161,
+      "pattern": "const CLAUDE_MD_MAX_CHARS = 13161;",
       "occurrences": 1,
       "sourceFile": "tests/docs/claude-md-tracker-section.test.ts",
-      "description": "Max characters of CLAUDE.md. Each session in this repository loads it. The Architecture Overview holds binding rules; docs/reference/architecture.md explains them. Moves from 12,957 to 13,029: invariant 12 names the knowledge script's one OKF migration commit as its exception. The wc -m measurement leaves no headroom. Lower this ceiling after cuts."
+      "description": "Max characters of CLAUDE.md. Each session in this repository loads it. The Architecture Overview holds binding rules; docs/reference/architecture.md explains them. Moves from 13,029 to 13,161: the commands rule names its one exception, the root-cause judgment of `/debug` in the main session. The wc -m measurement leaves no headroom. Lower this ceiling after cuts."
     },
     {
       "id": "write-fence-allowlist-size",
