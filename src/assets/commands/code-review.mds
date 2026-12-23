@@ -371,7 +371,7 @@ Apply these report save steps to the Review spawns:
 
 | Report name | First line | Last line |
 |-------------|------------|-----------|
-| {focus} | `# {Focus} Review Report` ({Focus}: 1–80 characters) | `<!-- end of review report -->` |
+| {focus} | `# {Focus} Review Report` (any letter case; {Focus}: 1–80 characters) | `<!-- end of review report -->` |
 | review-summary | `# Code Review Summary` | `<!-- end of review summary -->` |
 
 Set `REPORTS` to one `saved` or `not saved` line per focus, including its name. Do not include the summary.

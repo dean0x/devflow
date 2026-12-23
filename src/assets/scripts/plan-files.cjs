@@ -194,11 +194,11 @@ const REPORT_PREPARATORY_FILES = Object.freeze({
 /** @typedef {keyof typeof REPORT_NAMES} ReportFamily */
 /** @typedef {{ start: readonly (string | RegExp)[], end: string, anchored: boolean }} ReportFormat */
 
-/** The exact start line(s) and end line for each kind. Research starts vary by type. */
+/** Start and end lines for each kind. Only the focus titles ignore letter case. */
 const REPORT_FORMATS = Object.freeze({
-  review: reportFormat([/^# .{1,80} Review Report(?![\s\S])/u], '<!-- end of review report -->', true),
+  review: reportFormat([/^# .{1,80} Review Report(?![\s\S])/iu], '<!-- end of review report -->', true),
   'review-summary': reportFormat(['# Code Review Summary'], '<!-- end of review summary -->'),
-  'bug-analysis': reportFormat([/^# .{1,80} Bug Analysis(?![\s\S])/u], '<!-- end of bug analysis report -->', true),
+  'bug-analysis': reportFormat([/^# .{1,80} Bug Analysis(?![\s\S])/iu], '<!-- end of bug analysis report -->', true),
   'bug-analysis-summary': reportFormat(['# Bug Analysis Summary'], '<!-- end of bug analysis summary -->'),
   research: Object.freeze(Object.fromEntries(Object.entries(RESEARCH_TRUST).map(([name, tier]) => [
     name, reportFormat([`<!-- trust: ${tier} -->`, /^# /], '<!-- end of research report -->'),

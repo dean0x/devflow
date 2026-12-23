@@ -1358,6 +1358,31 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       });
     });
 
+    describe.each([
+      { family: 'reviews', name: 'security', names: reviewNames, title: reviewStart, end: reviewEnd },
+      { family: 'bug-analysis', name: 'functional', names: 'functional,bug-analysis-summary', title: '# Functional Bug Analysis', end: '<!-- end of bug analysis report -->' },
+    ])('$family focus title', ({ family, name, names, title, end }) => {
+      it.each([
+        ['small first letter', (line: string) => line.replace(/^# [A-Z]/, first => first.toLowerCase())],
+        ['all small letters', (line: string) => line.toLowerCase()],
+        ['all capitals', (line: string) => line.toUpperCase()],
+      ] as const)('promotes the %s form without a byte change', (_form, changeCase) => {
+        const file = stageAt(claimRun(family), name);
+        const text = `${changeCase(title)}\n\nNo findings.\n${end}\n`;
+        fs.writeFileSync(file, text);
+        expectPromoted(file, names, text);
+      });
+
+      it('refuses a changed end line and keeps the staging bytes', () => {
+        const file = stageAt(claimRun(family), name);
+        const text = `${title}\n\nNo findings.\n${end.toUpperCase()}\n`;
+        fs.writeFileSync(file, text);
+        expectClosed(promote(file, names), 2);
+        expect(fs.readFileSync(file, 'utf8') === text).toBe(true);
+        expect(fs.existsSync(file.slice(0, -'.part'.length))).toBe(false);
+      });
+    });
+
     it('accepts a one-space blank line inside a frame', () => {
       const file = stageAt(claimRun());
       fs.writeFileSync(file, frame(cleanReview).replace('\n\n', '\n \n'));

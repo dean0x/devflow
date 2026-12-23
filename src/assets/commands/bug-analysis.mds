@@ -252,7 +252,7 @@ Apply these report save steps to the Debug spawns:
 
 | Report name | First line | Last line |
 |-------------|------------|-----------|
-| {focus} | `# {Focus} Bug Analysis` ({Focus}: 1–80 characters) | `<!-- end of bug analysis report -->` |
+| {focus} | `# {Focus} Bug Analysis` (any letter case; {Focus}: 1–80 characters) | `<!-- end of bug analysis report -->` |
 | bug-analysis-summary | `# Bug Analysis Summary` | `<!-- end of bug analysis summary -->` |
 
 Set `REPORTS` to one `saved` or `not saved` line per focus, including its name. Do not include the summary.

@@ -109,6 +109,7 @@ const COMMANDS: readonly Command[] = [{
 const CHECK = 'check \'{p}.part\' --run {names}); echo "exit=$?"'
 const PROMOTE = 'report \'{p}.part\' --run {names}); echo "exit=$?"'
 const PROTOCOL = [
+  'Do these steps yourself. Start no agent for them.',
   'Wait for every spawn in this group to return or fail.',
   'If a reply is pending, start no save.',
   'Do nothing else. End the turn. Resume here when the next reply arrives.',
@@ -205,7 +206,7 @@ function agreesWithStart(cell: string, start: Format['start']): boolean {
     const line = lines[index]
     if (typeof token === 'string') return line === token
     if (!line.includes('{Focus}')) return token.test(line)
-    return cell.includes('1–80 characters') && [0, 1, 80, 81].every(length =>
+    return cell.includes('any letter case') === token.ignoreCase && cell.includes('1–80 characters') && [0, 1, 80, 81].every(length =>
       token.test(line.replace('{Focus}', 'x'.repeat(length))) === (length > 0 && length <= 80))
   })
 }
@@ -397,6 +398,7 @@ describe('/code-review boundaries and closed names', () => {
   it.each([
     ['# {Focus} Review Report', '# {Focus} Wrong Report', '{focus}'],
     ['1–80 characters', '1–90 characters', '{focus}'],
+    ['any letter case; ', '', '{focus}'],
     ['<!-- end of review summary -->', '<!-- end -->', 'review-summary'],
   ])('rejects a boundary that replaces %s', (from, to, name) => {
     expect(formatDefects(command, seedOnce(on, from, to))).toContain(`${name}: boundaries must agree with plan-files.cjs`)
