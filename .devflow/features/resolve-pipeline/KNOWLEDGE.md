@@ -205,7 +205,8 @@ The Code family is three agents, Code, Fix and Refactor, built from the shared `
 
 - **fp_ratio** = `fp_count / (fp_count + fixed_count + deferred_count)`; the `Deferred` row is FIX_SEPARATE + TECH_DEBT combined; By Design and Escalated sit outside the denominator. `fp_ratio > 0.7` with `CYCLE_NUMBER >= 3` emits a convergence warning that never blocks; a zero denominator or parse failure gives `fp_ratio = 0`.
 - **Counting**: `Total Issues` counts every triaged issue, collapsed duplicates too, so it equals the sum of the rows under it (KB-INV-5).
-- **Safe additions**: `## Escalations`, `## Blocked`, `## By Design`, `## Third-Party Threads`, the `**Gate level**:` header line, a bracketed severity such as `[HIGH]` opening an Issue cell, the `| Duplicates Collapsed | {n} |` row, `## Duplicates`, and in the curation-on build `## Decisions Citations`.- **Section exclusivity** (KB-AP-7): a DUPLICATE appears only in `## Duplicates`, never in `## Fixed Issues`, `## False Positives`, `## By Design`, `## Fix Separately`, `## Deferred to Tech Debt`, `## Escalations` or `## Blocked`; the primary's ticket covers it, so manage-debt never tickets a duplicate.
+- **Safe additions**: `## Escalations`, `## Blocked`, `## By Design`, `## Third-Party Threads`, the `**Gate level**:` header line, a bracketed severity such as `[HIGH]` opening an Issue cell, the `| Duplicates Collapsed | {n} |` row, `## Duplicates`, and in the curation-on build `## Decisions Citations`.
+- **Section exclusivity** (KB-AP-7): a DUPLICATE appears only in `## Duplicates`, never in `## Fixed Issues`, `## False Positives`, `## By Design`, `## Fix Separately`, `## Deferred to Tech Debt`, `## Escalations` or `## Blocked`; the primary's ticket covers it, so manage-debt never tickets a duplicate.
 
 ## Code-Review Phase 3: Sequential Synthesis + Comment
 
