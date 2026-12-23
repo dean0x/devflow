@@ -1,0 +1,182 @@
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const modulePath = fileURLToPath(new URL('../../src/assets/scripts/lib/archive-consent.cjs', import.meta.url));
+const require = createRequire(import.meta.url);
+const consent = () => require(modulePath) as typeof import('../../src/core/archive-bundle.js').ArchiveConsentModule;
+const a = '/project/a/.git';
+const b = '/project/b/.git';
+const c = '/project/c/.git';
+const version = '0.2.0';
+const at = '2026-12-22T01:02:03.000Z';
+const id = 'consent-id-first';
+const next = { now: () => new Date('2026-12-23T01:02:03.000Z'), randomId: () => 'consent-id-later' };
+const deps = { now: () => new Date(at), randomId: () => id };
+const entry = { state: 'on', at, id };
+const model = { v: 1, all: true, bundle: version, projects: { [a]: entry } };
+
+let root: string;
+let dir: string;
+let file: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'archive-consent-'));
+  dir = join(root, 'archive');
+  file = join(dir, 'consent.json');
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function put(bytes: string | Buffer, mode = 0o600) {
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(file, bytes, { mode });
+}
+
+function saved() {
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+function writer(op: 'projectYes' | 'automaticYes', project: string, barrier?: string) {
+  const fixture = fileURLToPath(new URL('./consent-writer.cjs', import.meta.url));
+  const child = spawn(process.execPath, [fixture, modulePath, op, root, project, version, barrier ?? ''], {
+    timeout: 60_000, killSignal: 'SIGKILL', stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const done = new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', resolve);
+  });
+  return { child, done };
+}
+
+function ready(child: ReturnType<typeof writer>['child']) {
+  return new Promise<string>((resolve, reject) => {
+    child.stdout.once('data', (bytes: Buffer) => resolve(bytes.toString()));
+    child.once('close', code => reject(new Error(`Writer closed before it was ready: ${code}`)));
+  });
+}
+
+describe.skipIf(process.platform === 'win32')('archive consent', () => {
+  it('distinguishes absent and valid files, and accepts future times as file data', () => {
+    expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'missing' } });
+    const future = { ...model, projects: { [a]: { ...entry, at: '9999-01-01T00:00:00.000Z' } } };
+    put(JSON.stringify(future));
+    expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'valid', consent: future } });
+    expect(consent().projectHasConsent(future, a, deps.now())).toBe(false);
+  });
+
+  it.each([
+    ['bad JSON', '{'],
+    ['invalid UTF-8', Buffer.from([0xff])],
+    ['over limit', JSON.stringify(model).padEnd(256 * 1024 + 1)],
+    ['wrong schema version', JSON.stringify({ ...model, v: 2 })],
+    ['wrong all type', JSON.stringify({ ...model, all: 'true' })],
+    ['unexpected key', JSON.stringify({ ...model, extra: 1 })],
+    ['empty bundle', JSON.stringify({ ...model, bundle: '' })],
+    ['bundle control', JSON.stringify({ ...model, bundle: String.fromCharCode(133) })],
+    ['projects array', JSON.stringify({ ...model, projects: [] })],
+    ['duplicate top-level key', JSON.stringify(model).replace('{', '{"\\u0076":1,')],
+    ['duplicate project key', JSON.stringify(model).replace('"projects":{', `"projects":{${JSON.stringify(b)}:${JSON.stringify(entry)},${JSON.stringify(b)}:${JSON.stringify(entry)},`)],
+    ['duplicate entry key', JSON.stringify(model).replace('"state":"on"', '"state":"off","st\\u0061te":"on"')],
+    ['relative project', JSON.stringify({ ...model, projects: { 'project/.git': entry } })],
+    ['unnormalized project', JSON.stringify({ ...model, projects: { '/project/../a/.git': entry } })],
+    ['project control', JSON.stringify({ ...model, projects: { ['/project/' + String.fromCharCode(127)]: entry } })],
+    ['unexpected entry key', JSON.stringify({ ...model, projects: { [a]: { ...entry, extra: 1 } } })],
+    ['bad state', JSON.stringify({ ...model, projects: { [a]: entry, [b]: { ...entry, state: 'yes' } } })],
+    ['bad id', JSON.stringify({ ...model, projects: { [a]: { ...entry, id: `${id}\n` } } })],
+    ['invalid UTC time', JSON.stringify({ ...model, projects: { [a]: { ...entry, at: '2026-02-30T01:02:03.000Z' } } })],
+  ])('refuses the whole file for %s', (_label, bytes) => {
+    put(bytes);
+    expect(consent().readConsent(root)).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+  });
+
+  it('refuses non-private files, links, and a linked archive directory', () => {
+    put(JSON.stringify(model));
+    chmodSync(file, 0o640);
+    expect(consent().readConsent(root).ok).toBe(false);
+    chmodSync(file, 0o600);
+    linkSync(file, join(root, 'hard-link'));
+    expect(consent().readConsent(root).ok).toBe(false);
+    rmSync(file);
+    symlinkSync(join(root, 'hard-link'), file);
+    expect(consent().readConsent(root).ok).toBe(false);
+    rmSync(dir, { recursive: true });
+    const foreign = mkdirSync(join(root, 'foreign'), { mode: 0o700, recursive: true });
+    symlinkSync(foreign!, dir);
+    expect(consent().readConsent(root).ok).toBe(false);
+    expect(consent().machineYes(root, version, deps).ok).toBe(false);
+  });
+
+  it('writes one private project yes while the machine is off', () => {
+    expect(consent().projectYes(root, a, version, deps)).toEqual({ ok: true, value: { changed: true, resetInvalid: false } });
+    expect(saved()).toEqual({ ...model, all: false });
+    expect(lstatSync(dir).mode & 0o7777).toBe(0o700);
+    expect(lstatSync(file).mode & 0o7777).toBe(0o600);
+    expect(consent().automaticYes(root, b, next)).toEqual({ ok: true, value: { changed: false, resetInvalid: false } });
+    expect(consent().listProjects(root)).toEqual({ ok: true, value: [[a, entry]] });
+  });
+
+  it('rotates off entries after machine yes and retains no entries', () => {
+    consent().machineYes(root, version, deps);
+    consent().automaticYes(root, a, deps);
+    consent().automaticYes(root, b, deps);
+    consent().projectOff(root, b, next);
+    consent().projectForbidden(root, c, deps);
+    consent().projectYes(root, a, version, next);
+    expect(saved().projects[a]).toEqual(entry);
+    expect(consent().machineOff(root).ok).toBe(true);
+    expect(saved().projects[a]).toEqual({ ...entry, state: 'off' });
+    expect(consent().machineYes(root, version, next).ok).toBe(true);
+    expect(saved().projects).toEqual({
+      [a]: { state: 'on', at: next.now().toISOString(), id: next.randomId() },
+      [b]: { ...entry, state: 'no' }, [c]: { ...entry, state: 'no' },
+    });
+  });
+
+  it('reports a reset only for explicit yes and does not change projects on a version update', () => {
+    put('{');
+    expect(consent().automaticYes(root, b, deps).ok).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe('{');
+    expect(consent().projectYes(root, a, version, deps)).toEqual({ ok: true, value: { changed: true, resetInvalid: true } });
+    expect(consent().setBundleVersion(root, '0.3.0', version).ok).toBe(true);
+    expect(consent().setBundleVersion(root, '0.4.0', version)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual({ ...model, all: false, bundle: '0.3.0' });
+  });
+
+  it('keeps both entries when two processes contend for the same lock', async () => {
+    consent().machineYes(root, version, deps);
+    const lock = join(dir, 'consent.lock');
+    mkdirSync(lock);
+    const first = writer('projectYes', a);
+    const second = writer('projectYes', b);
+    try {
+      expect(await Promise.all([ready(first.child), ready(second.child)])).toEqual(['waiting\n', 'waiting\n']);
+    } finally {
+      rmdirSync(lock);
+    }
+    expect(await Promise.all([first.done, second.done])).toEqual([0, 0]);
+    expect(Object.keys(saved().projects).sort()).toEqual([a, b]);
+  });
+
+  it('does not add an automatic yes after a machine off wins the lock', async () => {
+    consent().machineYes(root, version, deps);
+    consent().projectOff(root, a, deps);
+    expect(consent().automaticYes(root, a, next).ok).toBe(true);
+    expect(saved().projects[a]).toEqual({ ...entry, state: 'no' });
+    const lock = join(dir, 'consent.lock');
+    const barrier = join(root, 'continue');
+    mkdirSync(lock);
+    const pending = writer('automaticYes', b, barrier);
+    try {
+      expect(await ready(pending.child)).toBe('waiting\n');
+      rmdirSync(lock);
+      expect(consent().machineOff(root).ok).toBe(true);
+    } finally {
+      writeFileSync(barrier, '');
+    }
+    expect(await pending.done).toBe(0);
+    expect(saved()).toEqual({ ...model, all: false, projects: { [a]: { ...entry, state: 'no' } } });
+  });
+});
