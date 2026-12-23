@@ -76,7 +76,7 @@ export const MDS_COMMAND_HOSTS = [
 ] as const;
 
 /**
- * The 9 partials in src/assets/commands/_partials/, by BASENAME. A partial
+ * The 10 partials in src/assets/commands/_partials/, by BASENAME. A partial
  * declares no `output-dir:`, so the build skips it — it is imported by hosts
  * instead. The `_` prefix is the partial convention (and is refused by
  * validateOutputName, so a partial can never become an output filename by
@@ -93,6 +93,7 @@ export const MDS_PARTIALS = [
   '_knowledge',
   '_plan_contract',
   '_publication',
+  '_report_save',
   '_settings',
   '_tracker',
 ] as const;
