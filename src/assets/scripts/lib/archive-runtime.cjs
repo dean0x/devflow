@@ -11,12 +11,18 @@ function isArchiveVersion(value) {
   return typeof value === 'string' && value.length <= 128 && VERSION.test(value);
 }
 
-function checkArchiveRuntime(binPath, runtime = { platform: process.platform, nodeVersion: process.versions.node }) {
+function checkArchivePlatform(runtime = { platform: process.platform, nodeVersion: process.versions.node }) {
   if (runtime.platform !== 'darwin' && runtime.platform !== 'linux') return { ok: false, error: 'UNSUPPORTED_PLATFORM' };
   const node = NODE_VERSION.exec(runtime.nodeVersion);
   if (node === null || Number(node[1]) < 22 || (Number(node[1]) === 22 && Number(node[2]) < 22)) {
     return { ok: false, error: 'UNSUPPORTED_NODE' };
   }
+  return { ok: true, value: undefined };
+}
+
+function checkArchiveRuntime(binPath, runtime) {
+  const platform = checkArchivePlatform(runtime);
+  if (!platform.ok) return platform;
   try {
     if (binPath !== undefined && lstatSync(binPath, IF_ABSENT)?.isFile()) return { ok: true, value: binPath };
   } catch {
@@ -25,18 +31,28 @@ function checkArchiveRuntime(binPath, runtime = { platform: process.platform, no
   return { ok: false, error: 'MISSING_BIN' };
 }
 
-function archiveBundleBin(devflowDir, version) {
-  if (!isArchiveVersion(version)) return undefined;
+/** Check each component below HOME before Node resolves the module path. */
+function inspectBundlePath(devflowDir, version) {
   const archiveDir = join(devflowDir, 'archive');
-  const versionDir = join(archiveDir, version);
+  const versionDir = isArchiveVersion(version) ? join(archiveDir, version) : undefined;
+  const dirs = versionDir === undefined ? [devflowDir, archiveDir] : [devflowDir, archiveDir, versionDir];
   try {
-    // Check each component below HOME before Node resolves the module path.
-    if (![devflowDir, archiveDir, versionDir].every(dir => lstatSync(dir, IF_ABSENT)?.isDirectory())) return undefined;
-    if (!lstatSync(join(versionDir, 'package.json'), IF_ABSENT)?.isFile()) return undefined;
-    return join(versionDir, 'bin.js');
+    for (const dir of dirs) {
+      const stat = lstatSync(dir, IF_ABSENT);
+      if (stat?.isSymbolicLink()) return { ok: false, error: { code: 'SYMBOLIC_LINK', path: dir } };
+      if (!stat?.isDirectory()) return { ok: true, value: undefined };
+    }
+    const bin = versionDir !== undefined && lstatSync(join(versionDir, 'package.json'), IF_ABSENT)?.isFile()
+      ? join(versionDir, 'bin.js') : undefined;
+    return { ok: true, value: bin };
   } catch {
-    return undefined;
+    return { ok: true, value: undefined };
   }
 }
 
-module.exports = { isArchiveVersion, checkArchiveRuntime, archiveBundleBin };
+function checkInstalledArchive(devflowDir, version) {
+  const found = inspectBundlePath(devflowDir, version);
+  return found.ok ? checkArchiveRuntime(found.value) : found;
+}
+
+module.exports = { isArchiveVersion, checkArchivePlatform, checkArchiveRuntime, inspectBundlePath, checkInstalledArchive };

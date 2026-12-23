@@ -13,15 +13,20 @@ const MAX_FILES = 1024;
 const MAX_BYTES = 64 * 1024 * 1024;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
 
-type RuntimeError = 'UNSUPPORTED_PLATFORM' | 'UNSUPPORTED_NODE' | 'MISSING_BIN';
+type PlatformError = 'UNSUPPORTED_PLATFORM' | 'UNSUPPORTED_NODE';
+type RuntimeError = PlatformError | 'MISSING_BIN';
+export interface ArchiveLinkError { readonly code: 'SYMBOLIC_LINK'; readonly path: string }
 export interface ArchiveRuntimeModule {
   isArchiveVersion(value: unknown): value is string;
-  archiveBundleBin(devflowDir: string, version: string): string | undefined;
+  checkArchivePlatform(): Result<undefined, PlatformError>;
   checkArchiveRuntime(binPath: string | undefined, runtime?: { platform: string; nodeVersion: string }): Result<string, RuntimeError>;
+  inspectBundlePath(devflowDir: string, version?: string): Result<string | undefined, ArchiveLinkError>;
+  checkInstalledArchive(devflowDir: string, version: string): Result<string, RuntimeError | ArchiveLinkError>;
 }
 
 const RUNTIME_SURFACE = {
-  isArchiveVersion: 'function', archiveBundleBin: 'function', checkArchiveRuntime: 'function',
+  isArchiveVersion: 'function', checkArchivePlatform: 'function', checkArchiveRuntime: 'function',
+  inspectBundlePath: 'function', checkInstalledArchive: 'function',
 } as const satisfies Record<keyof ArchiveRuntimeModule, SurfaceKind>;
 
 export function loadArchiveRuntime(dir = scriptsDir()): Result<ArchiveRuntimeModule, EvidencePolicyLoadError> {
@@ -33,7 +38,7 @@ export interface ArchivePackage {
   readonly binPath: string;
 }
 
-export type ArchiveBundleError = RuntimeError | 'ARCHIVE_PACKAGE_UNAVAILABLE' | 'ARCHIVE_RUNTIME_UNAVAILABLE' | 'ARCHIVE_COPY_FAILED';
+export type ArchiveBundleError = RuntimeError | ArchiveLinkError | 'ARCHIVE_PACKAGE_UNAVAILABLE' | 'ARCHIVE_RUNTIME_UNAVAILABLE' | 'ARCHIVE_COPY_FAILED';
 export type ArchiveBundleUpdateError = ArchiveBundleError | 'ARCHIVE_CONSENT_UNAVAILABLE' | 'ARCHIVE_CONSENT_UPDATE_FAILED';
 
 /** Locate the self-contained ESM build. An explicit package folder supports local builds and tests. */
@@ -41,6 +46,8 @@ export async function resolveArchivePackage(packageDir?: string): Promise<Result
   const unavailable = { ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' } as const;
   const runtime = loadArchiveRuntime();
   if (!runtime.ok) return { ok: false, error: 'ARCHIVE_RUNTIME_UNAVAILABLE' };
+  const platform = runtime.value.checkArchivePlatform();
+  if (!platform.ok) return platform;
   try {
     const bin = packageDir === undefined
       ? await resolvePackageBin(PACKAGE_NAME, BIN_NAME)
@@ -110,22 +117,27 @@ export function installArchiveBundle(
   if (!supported.ok) return supported;
   let stage: string | undefined;
   try {
+    const location = runtime.value.inspectBundlePath(devflowDir, version);
+    if (!location.ok) return location;
     const dir = privateArchiveDirectory(resolve(devflowDir));
     if (dir === undefined) return failure;
     const target = join(dir, version);
-    const installed = () => runtime.value.checkArchiveRuntime(runtime.value.archiveBundleBin(devflowDir, version)).ok;
     const success = { ok: true, value: version } as const;
-    if (lstatSync(target, IF_ABSENT) !== undefined) return installed() ? success : failure;
+    const installed = () => {
+      const check = runtime.value.checkInstalledArchive(devflowDir, version);
+      return check.ok ? success : typeof check.error === 'object' ? check : failure;
+    };
+    if (lstatSync(target, IF_ABSENT) !== undefined) return installed();
 
     stage = mkdtempSync(join(dir, '.stage-'));
     if (!stageArchiveFiles(dirname(binPath), stage, copyFile) || !lstatSync(join(stage, 'bin.js'), IF_ABSENT)?.isFile()) return failure;
     writeFileSync(join(stage, 'package.json'), '{"type":"module"}\n', { flag: 'wx', mode: 0o600 });
-    if (lstatSync(target, IF_ABSENT) !== undefined) return installed() ? success : failure;
+    if (lstatSync(target, IF_ABSENT) !== undefined) return installed();
     try {
       renameSync(stage, target);
     } catch {
       // Two installs can stage the same version. A published version is nonempty.
-      return installed() ? success : failure;
+      return installed();
     }
     stage = undefined;
     return success;

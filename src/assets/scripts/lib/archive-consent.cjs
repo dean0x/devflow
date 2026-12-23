@@ -209,8 +209,9 @@ function projectOff(devflowDir, key, deps = defaults) {
   return projectChange(devflowDir, key, 'no', undefined, deps);
 }
 
-function projectForbidden(devflowDir, key, deps = defaults) {
-  return projectOff(devflowDir, key, deps);
+function projectForbidden(devflowDir, key, deps = defaults, version) {
+  if (version !== undefined && !bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
+  return projectChange(devflowDir, key, 'no', version, deps);
 }
 
 function automaticYes(devflowDir, key, deps = defaults) {
