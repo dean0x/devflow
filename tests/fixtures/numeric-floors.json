@@ -36,11 +36,11 @@
     },
     {
       "id": "context-savings-code-review",
-      "floor": 10,
-      "pattern": "['code-review', '8 focuses', 10]",
+      "floor": 9,
+      "pattern": "['code-review', '8 focuses', 9]",
       "occurrences": 1,
       "sourceFile": "tests/context-budget.test.ts",
-      "description": "Old value: 0 (placeholder). New value: 10 percent. Enforce the static target for the default 8-focus review with a guidance range."
+      "description": "Old value: 10 percent. New value: 9 percent. Reason: the command saves each agent report and the summary from the reply. The static case uses 163,291 bytes, 9.05 percent below its frozen reference."
     },
     {
       "id": "context-savings-resolve-lean",

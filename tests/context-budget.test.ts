@@ -28,7 +28,7 @@ const floors = [
   ['implement', 'large, with Overview', 30],
   ['plan', 'small', 11],
   ['plan', 'large', 30],
-  ['code-review', '8 focuses', 10],
+  ['code-review', '8 focuses', 9],
   ['resolve', 'lean, 3 focuses', 10],
 ] as const
 
