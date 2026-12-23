@@ -353,22 +353,17 @@ Return the whole report as your final message."
 #### Save focus reports
 
 Run Phases 1–4 for each worktree in sequence.
+Start with a new folder, run names, IDs and status lines for each worktree.
 Use these steps for the Review spawns:
 
 {{save.report_wait()}}
 
 Set `{names}` to the distinct names in `REVIEW_FOCUS_LIST` plus `review-summary`, comma-separated with no spaces.
-Check the run folder once: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" check '{REVIEW_DIR}/review-summary.md.part' --run {names} --first); echo "exit=$?"`.
-Without `OK={REVIEW_DIR}/review-summary.md.part` and `exit=0`, record `check failed` and `{name}: not saved` for every run name. Save nothing. Prepare the Save step 13 lines. Go to Phase 4.
+If the first call of Save step 2 does not pass, set {name}: not saved with the reason check failed for every run name. Print the Save step 5 lines. Go to Phase 4.
 
 {{save.report_save("code-review", "{REVIEW_DIR}")}}
 
-| Report name | Start line | End line |
-|-------------|------------|----------|
-| {focus} | `# {Focus} Review Report` (any letter case; {Focus}: 1–80 characters) | `<!-- end of review report -->` |
-| review-summary | `# Code Review Summary` | `<!-- end of review summary -->` |
-
-Set `REPORTS` to the Save step 12 line of each focus.
+Set `REPORTS` to the status lines from Save step 5, one per focus.
 
 <!-- compliance:on -->
 ### Phase 3: Synthesis → Review Comment (Sequential)

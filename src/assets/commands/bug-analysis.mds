@@ -252,17 +252,11 @@ Use these steps for the Debug spawns:
 {{save.report_wait()}}
 
 Set `{names}` to the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary`, comma-separated with no spaces.
-Check the run folder once: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" check '{ANALYSIS_DIR}/bug-analysis-summary.md.part' --run {names} --first); echo "exit=$?"`.
-Without `OK={ANALYSIS_DIR}/bug-analysis-summary.md.part` and `exit=0`, record `check failed` and `{name}: not saved` for every run name. Save nothing. Prepare the Save step 13 lines. Go to Phase 7.
+If the first call of Save step 2 does not pass, set {name}: not saved with the reason check failed for every run name. Print the Save step 5 lines. Go to Phase 7.
 
 {{save.report_save("bug-analysis", "{ANALYSIS_DIR}")}}
 
-| Report name | Start line | End line |
-|-------------|------------|----------|
-| {focus} | `# {Focus} Bug Analysis` (any letter case; {Focus}: 1–80 characters) | `<!-- end of bug analysis report -->` |
-| bug-analysis-summary | `# Bug Analysis Summary` | `<!-- end of bug analysis summary -->` |
-
-Set `REPORTS` to the Save step 12 line of each focus.
+Set `REPORTS` to the status lines from Save step 5, one per focus.
 
 ### Phase 6: Synthesis
 

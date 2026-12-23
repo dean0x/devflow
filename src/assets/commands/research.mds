@@ -112,21 +112,11 @@ Use these steps for the Research spawns:
 {{save.report_wait()}}
 
 Set `{names}` to the distinct types in `RESEARCH_PLAN` plus `research-summary`, comma-separated with no spaces.
-Check the run folder once: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" check '{RESEARCH_DIR}/research-summary.md.part' --run {names} --first); echo "exit=$?"`.
-Without `OK={RESEARCH_DIR}/research-summary.md.part` and `exit=0`, record `check failed` and `{name}: not saved` for every run name. Save nothing. Prepare the Save step 13 lines. Go to Phase 6.
+If the first call of Save step 2 does not pass, set {name}: not saved with the reason check failed for every run name. Print the Save step 5 lines. Go to Phase 6.
 
 {{save.report_save("research", "{RESEARCH_DIR}")}}
 
-| Report name | Start line | End line |
-|-------------|------------|----------|
-| codebase | `<!-- trust: trusted -->`; line 2 starts with `# ` | `<!-- end of research report -->` |
-| external | `<!-- trust: untrusted -->`; line 2 starts with `# ` | `<!-- end of research report -->` |
-| market | `<!-- trust: untrusted -->`; line 2 starts with `# ` | `<!-- end of research report -->` |
-| competitor | `<!-- trust: untrusted -->`; line 2 starts with `# ` | `<!-- end of research report -->` |
-| technology | `<!-- trust: mixed -->`; line 2 starts with `# ` | `<!-- end of research report -->` |
-| research-summary | `# Research Summary` | `<!-- end of research summary -->` |
-
-Set `REPORTS` to the Save step 12 line of each type.
+Set `REPORTS` to the status lines from Save step 5, one per type.
 
 ### Phase 5: Synthesize
 
