@@ -406,9 +406,9 @@ describe('requires structure', () => {
     for (const focus of PRESENCE_GATED_SKILLS) {
       expect(gate, `the gate must name the ${focus} focus`).toContain(`\`${focus}\``);
       expect(
-        body,
+        body.includes(`| ${focus} | stamp-gated | diff-${focus}.patch |`),
         `the Phase 2 spawn table must mark ${focus} stamp-gated, not merely conditional`,
-      ).toContain(`| ${focus} | stamp-gated | devflow:${focus} |`);
+      ).toBe(true);
     }
   });
 

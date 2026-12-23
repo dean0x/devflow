@@ -142,7 +142,7 @@ function codeReview(fixed: Row[]): Budget {
     { ...row('0c', 'PR guidance', 'file read', design.sections['PR Description Guidance']),
       bound: { anchor: 'Read only its range' } },
   ], design.total)
-  return { fixed, cases: [{ name: `${f.focuses} focuses`, rows: [
+  return { fixed, cases: [{ name: `${f.focuses} focuses, prompt text only`, rows: [
     ...locate,
     ...reads,
     row('0d', 'Design issue locate', 'locator output', f.designIssueLocate),

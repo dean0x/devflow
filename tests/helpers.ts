@@ -2073,7 +2073,7 @@ function collectFullRangeDefects(body: string, shape: DiffRangeShape): string[] 
   const out: string[] = []
   if (/\bfall(?:-?back| back| through) to full\b|\btakes? the full range\b/i.test(s)) out.push(`${shape.step} names the full-range path a second way`)
   if (!/unless `base_ref` is 40 or 64 hex/.test(lines[named[0] + 1] ?? '')) out.push('the full-range path does not stop unless base_ref is 40 or 64 hex')
-  if (!(lines[named[0] + 2] ?? '').includes('Set `DIFF_RANGE` to `{base_ref}...HEAD`')) out.push('the full-range path does not build DIFF_RANGE from base_ref right after the hex test')
+  if (!(lines[named[0] + 2] ?? '').includes('Set `DIFF_RANGE` to `{base_ref}...{head_sha}`')) out.push('the full-range path does not build DIFF_RANGE from base_ref right after the hex test')
   const checksEnd = Math.max(s.indexOf('unless `base_ref` is 40 or 64 hex'), s.indexOf('No new commits since last'))
   if (checksEnd === -1 || s.indexOf('plan-files.cjs" claim') < checksEnd) out.push(`${shape.step} does not create the directory after the head and base checks`)
   return out
@@ -2215,7 +2215,7 @@ export function collectFreshBaseDefects(body: string, shape: DiffRangeShape, par
   }
   out.push(...collectFullRangeDefects(body, shape))
   const ranges = [...body.matchAll(/Set `DIFF_RANGE` to `([^`]+)`/g)].map(m => m[1])
-  if (!ranges.includes('{base_ref}...HEAD')) out.push('DIFF_RANGE is not built from base_ref')
+  if (!ranges.includes('{base_ref}...{head_sha}')) out.push('DIFF_RANGE is not built from base_ref')
   if (!ranges.includes(shape.incrementalRange)) out.push('the incremental DIFF_RANGE changed')
   if (ranges.some(r => r.includes('{base_branch}'))) out.push('DIFF_RANGE is built from a base name')
   const fresh = body.split('\n').filter(l => /DEGRADED/.test(l) && /\bbase\b/.test(l))
@@ -2254,12 +2254,12 @@ export function collectStoredHeadDefects(body: string, shape: DiffRangeShape): s
   if (s.split(/^\d+\. /m).some(item => item.includes(readPath) && /\bls-files\b/.test(item))) {
     out.push(`${shape.step} checks the ${shape.head} head with the tracked-file probe ls-files`)
   }
-  const writes = body.split('\n').filter(l => l.includes(shape.marker) && l.includes('rev-parse HEAD'))
+  const writes = body.split('\n').filter(l => l.includes(shape.marker) && /(?:rev-parse HEAD|printf).* > /.test(l))
   if (writes.length !== 1) out.push(`the ${shape.head} head is written ${writes.length} times, expected once`)
   else {
     const tree = /git -C "([^"]+)" rev-parse --absolute-git-dir/.exec(writes[0])?.[1]
-    const call = `In one Bash call run \`M="$(git -C "${tree}" rev-parse --absolute-git-dir)/devflow/${shape.dir}/{branch-slug}" && mkdir -p "$M" && git -C "${tree}" rev-parse HEAD > "$M/${shape.marker}"\`.`
-    if (tree === undefined || !writes[0].includes(call)) out.push(`the ${shape.head} head is not written in one Bash call that makes the directory and then lets git write the SHA`)
+    const call = `In one Bash call run \`M="$(git -C "${tree}" rev-parse --absolute-git-dir)/devflow/${shape.dir}/{branch-slug}" && mkdir -p "$M" && printf '%s\\n' '{head_sha}' > "$M/${shape.marker}"\`.`
+    if (tree === undefined || !writes[0].includes(call)) out.push(`the ${shape.head} head is not written in one Bash call that makes the directory and then writes the reviewed SHA`)
     if (!writes[0].endsWith(' A failed or refused write never stops the run and is not retried another way.')) out.push(`the ${shape.head} head writer does not say a failed write never stops the run`)
   }
   return out

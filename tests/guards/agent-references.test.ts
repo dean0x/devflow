@@ -25,16 +25,16 @@ import {
 import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-variants.js'
 
 /** The Synthesize agent body, in bytes. Registered as `synthesize-body-max`. */
-const SYNTHESIZE_BODY_MAX_BYTES = 3_450
+const SYNTHESIZE_BODY_MAX_BYTES = 3_190
 
 /** The largest single Synthesize mode reference, in bytes. Registered as `synthesize-mode-ref-max`. */
-const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_364
+const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_098
 
 /** The `/code-review` gate-level reference, in bytes. Registered as `code-review-levels-ref-max`; lowered, never raised. */
 const CODE_REVIEW_LEVELS_REF_MAX_BYTES = 1_349
 
 /** The `/plan` gate-level reference, in bytes. Registered as `plan-levels-ref-max`; raised from 3,994 for the small depth, the entry's description gives the reason. */
-const PLAN_LEVELS_REF_MAX_BYTES = 4_459
+const PLAN_LEVELS_REF_MAX_BYTES = 4_383
 
 /** The `/resolve` gate-level reference, in bytes. Registered as `resolve-levels-ref-max`; lowered, never raised. */
 const RESOLVE_LEVELS_REF_MAX_BYTES = 2_690

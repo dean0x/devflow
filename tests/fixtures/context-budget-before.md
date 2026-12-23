@@ -58,7 +58,7 @@
 | 2 | Focus replies (8) | agent reply | 16000 | whole | — |
 | 2 | Focus spawn payloads (8) | prompt | 24000 | whole | — |
 | 2 | Decisions slices | prompt | 12000 | whole | — |
-| Total | 8 focuses | — | 179533 | — | — |
+| Total | 8 focuses, prompt text only | — | 179533 | — | — |
 
 ### /resolve
 
