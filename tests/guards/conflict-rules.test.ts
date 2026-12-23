@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { variantArm } from '../../src/core/curation-variants.js'
-import { compiledBuilds, readAgentReference, resolveAgentSource } from '../helpers.js'
+import { collectCodeSpawnSites, compiledBuilds, readAgentReference, resolveAgentSource, sectionBetween } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
 const DESIGN_ESCALATION = '**Escalate to orchestrator:**\n- Context documents are missing or unreadable'
@@ -57,6 +57,16 @@ function collectConflictRuleDefects(text: string, rules: readonly string[]): str
   }).map(rule => `expected one exact rule: ${rule}`)
 }
 
+const CONTRADICTION_ORDER = 'Resolve any contradictions between explorer findings'
+
+function collectSynthesizeSpawnDefects({ label, text }: Build): string[] {
+  const sites = collectCodeSpawnSites(label, text, 'Synthesize')
+  if (sites.length === 0) return ['expected at least one Synthesize spawn']
+  const explorePrompt = sectionBetween(text, '\n### Phase 4: Synthesize\n', '\n### Phase 5: Present\n') ?? ''
+  return [...sites.map(site => site.payload), explorePrompt].some(prompt => /\bresolve (?:(?:any|all|every|the) )?contradictions?\b/i.test(prompt))
+    ? ['Synthesize spawn orders contradiction resolution'] : []
+}
+
 const ruleSets = [
   ...['design', 'architect'].flatMap(name => agentRules(name, '## Boundaries', DESIGN_ESCALATION, `${DESIGN_ESCALATION}\n\n${OPEN_QUESTIONS}`)),
   ...['code', 'fix', 'refactor'].flatMap(name => agentRules(name, '## Boundaries', CODE_ESCALATION)),
@@ -77,7 +87,19 @@ const ruleSets = [
     '**Escalate to orchestrator:**\n- Required tool unavailable (e.g., WebSearch not accessible for external research)\n- Research question is ambiguous in a way that would produce useless findings'),
 ]
 
+const synthesizeBuilds = ['bug-analysis', 'code-review', 'explore', 'plan', 'research']
+  .flatMap(name => compiledBuilds('commands', name))
+
 describe('conflict reports and escalation routes', () => {
+  it.each(synthesizeBuilds)('$label leaves contradiction resolution to Synthesize', build => {
+    expect(collectSynthesizeSpawnDefects(build)).toEqual([])
+    const explore = '\n- Merge overlapping discoveries from parallel explorers\n'
+    const fenced = `\n\`\`\`\nAgent(subagent_type="Synthesize"):\n"${CONTRADICTION_ORDER}"\n\`\`\`\n`
+    const text = build.text.includes(explore)
+      ? build.text.replace(explore, `${explore}- ${CONTRADICTION_ORDER}\n`) : build.text + fenced
+    expect(collectSynthesizeSpawnDefects({ ...build, text })).toEqual(['Synthesize spawn orders contradiction resolution'])
+  })
+
   it.each(ruleSets)('$label reports conflicts and keeps its escalation rules', ({ text, anchor, rules }) => {
     expect(text).toContain(anchor)
     expect(rules.length).toBeGreaterThan(0)

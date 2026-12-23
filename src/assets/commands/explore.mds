@@ -83,7 +83,6 @@ Ask each explorer for a final report of at most about 1,500 tokens: findings wit
 Spawn `Agent(subagent_type="Synthesize")` with the prompt line `Mode: exploration` first, then the combined findings:
 
 - Merge overlapping discoveries from parallel explorers
-- Resolve any contradictions between explorer findings
 - Organize into the Output format below
 
 ### Phase 5: Present

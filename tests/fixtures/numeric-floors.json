@@ -982,19 +982,19 @@
     },
     {
       "id": "command-explore-max",
-      "ceiling": 10461,
-      "pattern": "['explore', 'on', 10_461],",
+      "ceiling": 10406,
+      "pattern": "['explore', 'on', 10_406],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/commands/explore.md, the curation-on build, in bytes. Old value: 10415. New value: 10461. Reason: Explore distinguishes an unavailable Skim file list from no matches."
+      "description": "Old value: 10415. New value: 10406. Reason: Remove the spawn order that overrides the conflict rule in Synthesize."
     },
     {
       "id": "command-explore-curation-off-max",
-      "ceiling": 8696,
-      "pattern": "['explore', 'off', 8_696],",
+      "ceiling": 8641,
+      "pattern": "['explore', 'off', 8_641],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE: dist/curation-off/commands/explore.md, the curation-off build, in bytes. Old value: 8650. New value: 8696. Reason: Explore distinguishes an unavailable Skim file list from no matches."
+      "description": "Old value: 8650. New value: 8641. Reason: Remove the spawn order that overrides the conflict rule in Synthesize."
     },
     {
       "id": "command-implement-on-design-on-max",
