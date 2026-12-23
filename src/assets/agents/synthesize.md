@@ -49,10 +49,8 @@ d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; pr
 1. If the mode is review, bug-analysis or research, start with the template's first line.
 2. In those modes, end with the template's last line. Prefix any quoted copy of that line with `> `.
 3. Put nothing before or after the synthesis. One complete outer fence is optional.
-4. Write no file.
-5. Return the whole synthesis, even with zero findings.
 
-Report cap: final message at most about 1,500 tokens. No report file. Exempt, inline in full: the synthesis in every mode.
+Report cap: none. No report file. Return the whole report, even with zero findings.
 
 ## Principles
 

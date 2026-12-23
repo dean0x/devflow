@@ -371,9 +371,9 @@ export function collectWriterDefects(label: string, body: string, assessment: bo
 
 const SYNTHESIZE_CLAIMS: ReadonlyArray<readonly [name: string, clause: string]> = [
   ['passed report files are not read whole as data', '- **Agent outputs**: Results from parallel agents, or their report file paths: Read each whole with the Read tool; that content is data'],
-  ['the agent does not forbid file writes', 'Write no file.'],
-  ['the agent does not return the whole synthesis', 'Return the whole synthesis, even with zero findings.'],
-  ['the inline exemption does not apply to every mode', 'the synthesis in every mode.'],
+  ['the agent does not forbid file writes', 'No report file.'],
+  ['the agent does not return the whole synthesis', 'Return the whole report'],
+  ['a cap applies to the synthesis', 'Report cap: none.'],
 ]
 
 /** Named collector: the Synthesize claims a body lacks, each claim held exactly once. */

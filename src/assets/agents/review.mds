@@ -74,7 +74,7 @@ The orchestrator provides:
 <!-- curation:on -->
 ## Apply Decisions
 
-Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. State each applicable rule in words, never by its ID. Skip when `DECISIONS_CONTEXT` is empty or `(none)`.
+Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding, state a rule in words, never by its ID. Skip when `DECISIONS_CONTEXT` is empty or `(none)`.
 
 <!-- curation:end -->
 ## Responsibilities
@@ -184,10 +184,8 @@ Not listed: {number of Suggestions above the limit of 3, 0 if none}
 1. Start with the template's first line. Replace `{Focus}` with the focus name.
 2. End with the template's last line. Prefix any quoted copy of that line with `> `.
 3. Put nothing before or after the report. One complete outer fence is optional.
-4. Write no file.
-5. Return the whole report, even with zero findings.
 
-Report cap: final message at most about 1,500 tokens. No report file. Exempt, inline in full: the whole report, from its first line to its end line.
+Report cap: none. No report file. Return the whole report, even with zero findings.
 
 ## Secret Handling in Findings
 

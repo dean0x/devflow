@@ -181,10 +181,8 @@ Write `Confidence: {n}%` once per finding, on its title line only, never in code
 1. Start with the template's first line. Replace `{Focus}` with the focus name.
 2. End with the template's last line. Prefix any quoted copy of that line with `> `.
 3. Put nothing before or after the report. One complete outer fence is optional.
-4. Write no file.
-5. Return the whole report, even with zero findings.
 
-Report cap: final message at most about 1,500 tokens. No report file. Exempt, inline in full: the whole report, from its first line to its end line.
+Report cap: none. No report file. Return the whole report, even with zero findings.
 
 ## Principles
 

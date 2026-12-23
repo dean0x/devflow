@@ -3,9 +3,9 @@
  *
  * An agent's final message is read by the orchestrator that spawned it, and every
  * token of it stays in that orchestrator's context for the rest of the run. Each
- * roster agent's Output section therefore ends with a `Report cap:` line: the final
- * message is at most about 1,500 tokens, and the line names its exempt fields.
- * Longer material goes to a named file unless the agent cannot write report files.
+ * roster agent's Output section ends with a `Report cap:` line. Report agents
+ * return the complete report without a cap or a file. For other agents the line
+ * sets a token limit and names its exempt fields and where longer material goes.
  *
  * An exempt field is one a command or test parses, or an orchestrator passes to
  * another agent. Moving it to a file would break its reader, so it stays inline in
@@ -60,6 +60,7 @@ const { REPORT_FORMATS } = createRequire(import.meta.url)(
   path.join(ROOT, 'src', 'assets', 'scripts', 'plan-files.cjs'),
 ) as ReportScript
 
+const UNCAPPED_REPORTS = new Set<string>(REPORT_AGENTS)
 const NO_REPORT_FILE = new Set<string>(['knowledge', ...REPORT_AGENTS])
 
 /** Agents outside the roster, with the reason each is out. */
@@ -93,11 +94,11 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   explore: [],
   plan: [],
   knowledge: ['`KB_*` status block'],
-  review: ['the whole report'],
-  debug: ['the whole report'],
-  research: ['the whole report'],
+  review: [],
+  debug: [],
+  research: [],
   triage: ['whole ledger'],
-  synthesize: ['the synthesis in every mode'],
+  synthesize: [],
   track: [
     '`TRACEABILITY: DEGRADED ({reason})`',
     '`**Status**:`',
@@ -148,7 +149,7 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   ],
 }
 
-/** What every cap line states, whatever the agent. */
+/** What every capped agent's line states. */
 const COMMON_CLAUSES: readonly string[] = [
   'about 1,500 tokens',
   'Exempt',
@@ -183,7 +184,8 @@ function collectCapDefects(name: string, content: string): string[] {
   if (!last.startsWith('Report cap:')) return [`${name}: the "${heading}" section does not end with a "Report cap:" line`]
   const defects: string[] = []
   const fileClauses = NO_REPORT_FILE.has(name) ? ['No report file.'] : ['`mktemp', 'gives its path']
-  for (const clause of [...COMMON_CLAUSES, ...fileClauses]) {
+  const capClauses = UNCAPPED_REPORTS.has(name) ? ['Report cap: none.'] : COMMON_CLAUSES
+  for (const clause of [...capClauses, ...fileClauses]) {
     if (!last.includes(clause)) defects.push(`${name}: the cap line lacks "${clause}"`)
   }
   if (NO_REPORT_FILE.has(name) && last.includes('`mktemp')) defects.push(`${name}: the cap line permits a report file`)
@@ -236,8 +238,9 @@ function collectReportDefects(name: ReportAgent, content: string): string[] {
   if (/\b(?:Write tool|OUTPUT_PATH|output path|mkdir)\b/i.test(section)) {
     defects.push(`${name}: output still directs a file save`)
   }
-  if (!/^\d+\. (?:Write no file|Do not write (?:a|any) file)\.$/mi.test(section)) {
-    defects.push(`${name}: no instruction to write no file`)
+  const capLine = section.trimEnd().split('\n').at(-1) ?? ''
+  if (!/\bReturn the whole report\b[^.\n]*\bzero findings\b/.test(capLine)) {
+    defects.push(`${name}: return the whole report even with zero findings`)
   }
   // Synthesize gets its report template from the selected mode reference.
   return name === 'synthesize' ? defects : [...defects, ...collectTemplateDefects(name, section, content)]
@@ -273,6 +276,13 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
     for (const { label, text } of builds) expect(collectReportDefects(name, text), label).toEqual([])
   })
 
+  it('Review states decision rules in findings and omits ledger IDs', () => {
+    const review = compiledBuilds('agents', 'review')[0].text
+    const scopesRuleToFindings = (text: string): boolean => /\bIn a finding, state[^.\n]*in words[^.\n]*never by its ID/.test(text)
+    expect(scopesRuleToFindings(review)).toBe(true)
+    expect(scopesRuleToFindings(seedOnce(review, 'In a finding, state', 'In every report, list'))).toBe(false)
+  })
+
   it.each(['review', 'debug'])('%s reserves Confidence metadata for finding titles in both builds', name => {
     const rule = 'Write `Confidence: {n}%` once per finding, on its title line only, never in code blocks.'
     const builds = compiledBuilds('agents', name)
@@ -291,8 +301,10 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
       .toEqual(['review: template starts with the wrong line'])
     expect(collectReportDefects('review', seedOnce(real, `${end}\n\`\`\``, `${end} \n\`\`\``)))
       .toEqual(['review: template ends with the wrong line'])
-    expect(collectReportDefects('review', seedOnce(real, 'Write no file.', 'Use the Write tool.')))
-      .toEqual(['review: output still directs a file save', 'review: no instruction to write no file'])
+    expect(collectReportDefects('review', seedOnce(real, 'No report file.', 'Use the Write tool.')))
+      .toEqual(['review: the cap line lacks "No report file."', 'review: output still directs a file save'])
+    expect(collectReportDefects('review', seedOnce(real, 'Return the whole report, even with zero findings.', 'Return a short summary.')))
+      .toEqual(['review: return the whole report even with zero findings'])
     expect(collectReportDefects('review', seedOnce(real, '  - Read\n', '  - Read\n  - Write\n')))
       .toEqual(['review: file tools are not restricted'])
   })
@@ -406,7 +418,7 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
   })
 
   it('known-bad probe: a ## line inside a fenced template is not a section boundary', () => {
-    const cap = 'Report cap: about 1,500 tokens. No report file. Exempt: the whole report.'
+    const cap = 'Report cap: none. No report file.'
     const fenced = `## Output\n\n\`\`\`markdown\n## Findings\n\`\`\`\n\n${cap}\n\n## Principles\n`
     expect(collectCapDefects('debug', fenced)).toEqual([])
     const naive = `## Output\n\n\`\`\`markdown\n## Findings\n${cap}\n\`\`\`\n\n## Principles\n`
