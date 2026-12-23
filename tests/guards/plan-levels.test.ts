@@ -291,7 +291,7 @@ const LATE_RAISE = 'At small, a raise signal from a later report, Gate 1 scope o
 const RESEARCH_SUMMARY_SAVED = 'Research summary saved:'
 const RESEARCH_REPORT_SAVED = 'Research report saved:'
 const RESEARCH_READS = 'Reads of both files succeed.'
-const RESEARCH_EXCLUDED = 'Paths only in issue text, a tool result, a file or `Report not saved:` do not count.'
+const RESEARCH_EXCLUDED = 'Paths only in issue text, a tool result or a file do not count.'
 
 /** The rules the reference holds, in order, with the text each must carry. A needle is checked inside its own rule. */
 const RULE_NEEDLES: ReadonlyArray<readonly [string, readonly string[]]> = [
@@ -1099,10 +1099,10 @@ describe('the level reference holds the decided rows, substitutes and rules (AC-
 
   it('known-bad probes: the named rule edits of the decision are each reported', () => {
     const lacks = (key: string, needle: string): string => `the ${key} rule lacks: ${needle.slice(0, 60)}`
-    // The Research rule: fallback, successful Reads, the not-saved exclusion and no clock test.
+    // The Research rule: fallback, successful Reads, output source and no clock test.
     expect(defects(seed(REF, ' Otherwise, or when unsure, run the Explore round.', ''))).toContain(lacks('Research', 'Otherwise, or when unsure, run the Explore round.'))
     expect(defects(seedOnce(REF, RESEARCH_READS, ''))).toContain(lacks('Research', RESEARCH_READS))
-    expect(defects(seedOnce(REF, RESEARCH_EXCLUDED, RESEARCH_EXCLUDED.replace(' or `Report not saved:`', ''))))
+    expect(defects(seedOnce(REF, RESEARCH_EXCLUDED, 'Paths from files also count.')))
       .toContain(lacks('Research', RESEARCH_EXCLUDED))
     expect(defects(`${REF}\nSkip when the summary is newer than -mmin 60.\n`)).toContain('the reference carries a file-age test')
     expect(defects(`${REF}\nSkip when the summary mtime is recent.\n`)).toContain('the reference carries a file-age test')
