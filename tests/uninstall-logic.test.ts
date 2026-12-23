@@ -2291,6 +2291,25 @@ describe('enumerateDryRunExtras (A5 regression)', () => {
     expect(await enumerateDryRunExtras(claudeDir, devflowDir)).toContain(state);
   });
 
+  it('previews and removes report copies without removing user content', async () => {
+    const copiesDir = path.join(devflowDir, 'report-copies');
+    const sessionDir = path.join(copiesDir, 'session-1');
+    const trackerDir = path.join(devflowDir, 'tracker');
+    const conventions = path.join(trackerDir, 'github.md');
+    await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(path.join(sessionDir, 'agent-1.md'), '# Report\n', { mode: 0o600 });
+    await fs.mkdir(trackerDir);
+    await fs.writeFile(conventions, '# My conventions\n');
+
+    const preview = await enumerateDryRunExtras(claudeDir, devflowDir);
+    await removeDevFlowInstallArtifacts(devflowDir, false);
+
+    expect(preview).toContain(copiesDir);
+    expect(preview).not.toContain(trackerDir);
+    await expect(fs.lstat(copiesDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(conventions, 'utf8')).resolves.toBe('# My conventions\n');
+  });
+
   it('(A5) names a bare legacy skill dir that devflow made and exists on disk', async () => {
     // Seed a bare legacy skill dir that a release installed — removeAllDevFlow removes it too.
     // 'python' is a LEGACY_SKILL_NAME (bare, pre-v2 era) with a released SKILL.md.
