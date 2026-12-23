@@ -18,7 +18,7 @@ interface SpawnSpec {
   readonly agent: string
   readonly handAuthored?: true
   readonly kept: readonly SpawnLine[]
-  readonly closesWith: string
+  readonly closesWith?: string
   readonly duplicates: readonly DuplicateOrder[]
 }
 
@@ -85,6 +85,29 @@ const SPAWNS: readonly SpawnSpec[] = [
       ],
     }],
   },
+  {
+    command: 'resolve', agent: 'Triage',
+    kept: [
+      { text: '"ISSUES: {all_issues}' },
+      { text: 'DIFF_FILES: {diff_files}' },
+      { text: 'WORKTREE_PATH: {worktree_path}  (omit if cwd)' },
+      { text: 'DECISIONS_CONTEXT: {decisions_context}', curationOnly: true },
+      { text: 'FEATURE_KNOWLEDGE: {feature_knowledge}' },
+    ],
+    duplicates: [
+      {
+        removed: 'Follow devflow:apply-decisions to Read full ADR/PF bodies on demand.',
+        body: [{ text: 'Use `devflow:apply-decisions` to Read full bodies on demand.', curationOnly: true }],
+      },
+      {
+        removed: 'Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.',
+        body: [
+          { text: '  - devflow:apply-feature-knowledge' },
+          { text: '- **FEATURE_KNOWLEDGE** (optional): Per KB, the Rules bullets most relevant to the issues, the KB path and a heading index; read a section on demand. Follow `devflow:apply-feature-knowledge`.' },
+        ],
+      },
+    ],
+  },
 ]
 
 function applies(line: SpawnLine, key: Build['key']): boolean {
@@ -108,7 +131,7 @@ function collectSpawnDefects(spawn: string, spec: SpawnSpec, key: Build['key']):
     if (applies(line, key) === lines.includes(line.text)) return []
     return [`${applies(line, key) ? 'missing' : 'unexpected'} kept line: ${line.text}`]
   })
-  if (!spawn.endsWith(`\n${spec.closesWith}"`)) defects.push(`expected the closing quote after: ${spec.closesWith}`)
+  if (spec.closesWith && !spawn.endsWith(`\n${spec.closesWith}"`)) defects.push(`expected the closing quote after: ${spec.closesWith}`)
   for (const { removed } of spec.duplicates) {
     if (lines.some(line => line === removed || line === `${removed}"`)) defects.push(`duplicate spawn order: ${removed}`)
   }
@@ -137,8 +160,10 @@ describe.each(SPAWNS)('/$command → $agent', spec => {
       const bad = expected ? spawn.replace(line.text, '') : insertLine(line.text)
       expect(collectSpawnDefects(bad, spec, key)).toContain(`${expected ? 'missing' : 'unexpected'} kept line: ${line.text}`)
     }
-    expect(collectSpawnDefects(spawn.replace(`${spec.closesWith}"`, spec.closesWith), spec, key))
-      .toContain(`expected the closing quote after: ${spec.closesWith}`)
+    if (spec.closesWith) {
+      expect(collectSpawnDefects(spawn.replace(`${spec.closesWith}"`, spec.closesWith), spec, key))
+        .toContain(`expected the closing quote after: ${spec.closesWith}`)
+    }
   })
 
   const name = spec.agent.toLowerCase()

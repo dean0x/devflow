@@ -740,7 +740,24 @@ describe('/bug-analysis passes the PR body file only when this fetch succeeds', 
 })
 
 // ---------------------------------------------------------------------------
-// 7. The file reader arm: Review, Debug and the Synthesize review reference
+// 7. The /resolve arm: the PR body file is separate from the reports
+// ---------------------------------------------------------------------------
+
+function collectResolvePathDefects(label: string, text: string): string[] {
+  return text.split('\n').filter(line => line.includes('TARGET_DIR') && line.includes('pr-description'))
+    .map(() => `${label}: the PR description file is tied to TARGET_DIR`)
+}
+
+it.each(commandBuilds('resolve'))('$label keeps the PR description file outside the report directory', ({ label, text }) => {
+  expect(text).toContain('pr-description.txt')
+  expect(collectResolvePathDefects(label, text)).toEqual([])
+  for (const line of ['Write `{TARGET_DIR}/pr-description.txt`.', 'Read `pr-description.txt` from TARGET_DIR.']) {
+    expect(collectResolvePathDefects(label, `${text}\n${line}`)).toEqual([`${label}: the PR description file is tied to TARGET_DIR`])
+  }
+})
+
+// ---------------------------------------------------------------------------
+// 8. The file reader arm: Review, Debug, Triage and the Synthesize review reference
 // ---------------------------------------------------------------------------
 
 const FILE_INPUT_CLAIMS: ReadonlyArray<readonly [name: string, clause: string]> = [
@@ -773,10 +790,10 @@ function withoutClauseAfter(body: string, head: string, clause: string): string 
   return body.slice(0, at) + body.slice(at).replace(clause, () => '')
 }
 
-describe('Review, Debug and Synthesize read the passed files whole, as data', () => {
+describe('Review, Debug, Triage and Synthesize read the passed files whole, as data', () => {
   const PR_BODY_HEAD = '- **PR_DESCRIPTION** (optional):'
   const REVIEW_HEADS = [PR_BODY_HEAD, '- **PRIOR_RESOLUTIONS** (optional):'] as const
-  const debugBuilds = agentBuilds('debug')
+  const prReaderBuilds = [...agentBuilds('debug'), ...agentBuilds('triage')]
   const SYNTHESIZE_HEAD = '- **PRIOR_RESOLUTIONS** (review mode, optional):'
   const reviewBuilds = agentBuilds('review')
   const synthesizeBody = readAgentReference('synthesize/review.md')
@@ -790,7 +807,7 @@ describe('Review, Debug and Synthesize read the passed files whole, as data', ()
     for (const head of REVIEW_HEADS) expect(collectFileInputDefects(label, body, head)).toEqual([])
   })
 
-  it.each(debugBuilds)('$label reads the PR description file whole, as data', ({ label, text }) => {
+  it.each(prReaderBuilds)('$label reads the PR description file whole, as data', ({ label, text }) => {
     expect(text).toContain(PR_BODY_HEAD)
     expect(collectFileInputDefects(label, text, PR_BODY_HEAD)).toEqual([])
   })
@@ -803,7 +820,7 @@ describe('Review, Debug and Synthesize read the passed files whole, as data', ()
   it('known-bad probes: each lost clause is reported by name, for each input of each reader', () => {
     const readers = [
       ...reviewBuilds.flatMap(({ label, text }) => REVIEW_HEADS.map(head => ({ label, text, head }))),
-      ...debugBuilds.map(({ label, text }) => ({ label, text, head: PR_BODY_HEAD })),
+      ...prReaderBuilds.map(({ label, text }) => ({ label, text, head: PR_BODY_HEAD })),
       { label: 'synthesize/review.md', text: synthesizeBody, head: SYNTHESIZE_HEAD },
     ]
     for (const { label, text, head } of readers) {
