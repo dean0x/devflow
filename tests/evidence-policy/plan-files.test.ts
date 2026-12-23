@@ -1963,6 +1963,14 @@ describe('plan-files.cjs collect', () => {
     expect(stderr).toEqual(['plan-files: NOTE security: the title does not name security\n']);
   });
 
+  it('saves a free research question as the heading, without a title test or a note', () => {
+    const research = dir.replace('/reviews/', '/research/');
+    fs.mkdirSync(research, { recursive: true });
+    copy('e', '<!-- trust: untrusted -->\n# Using {children} in React\nFindings.\n<!-- end of research report -->\n');
+    expect(collect(['external=e'], 'external,research-summary', research)).toEqual(saveLines('external: saved'));
+    expect(stderr).toEqual([]);
+  });
+
   it('refuses focus copies in a nonempty run but admits written files and the summary beside saved reports', () => {
     const focuses = ['security', 'performance', 'architecture', 'complexity', 'consistency', 'regression', 'testing', 'reliability'];
     const list = [...focuses, 'review-summary'].join(',');

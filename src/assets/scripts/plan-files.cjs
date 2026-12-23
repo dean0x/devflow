@@ -1303,8 +1303,6 @@ function reportOpening(bytes, format, framed = false) {
   let valid = true;
   /** @type {string | undefined} */
   let title;
-  /** @type {string | undefined} */
-  let heading;
   for (const expected of format.start) {
     const row = reportRow(bytes, pos, framed);
     pos = row.next;
@@ -1312,16 +1310,11 @@ function reportOpening(bytes, format, framed = false) {
       if (row.line !== expected) valid = false;
     } else {
       const match = expected.exec(row.line);
-      if (match === null) {
-        valid = false;
-        if (/^# (?: Review Report| Bug Analysis)$/iu.test(row.line)) heading = '';
-      } else {
-        title = match[1] ?? /^# (.*?) Research\b/iu.exec(row.line)?.[1];
-        heading = title ?? row.line.slice(2);
-      }
+      if (match === null) valid = false;
+      else title = match[1] ?? /^# (.*?) Research\b/iu.exec(row.line)?.[1];
     }
   }
-  return { pos, valid, title, heading };
+  return { pos, valid, title };
 }
 
 /** @param {Buffer} bytes */
@@ -1475,7 +1468,7 @@ function promoteReport(target, final, family, name) {
 function collectPublish(bytes, family, name, stage, final, mode) {
   const format = reportFormatFor(family, name);
   const opening = reportOpening(bytes, format, bytes[0] === 32 && bytes[1] === 32);
-  const title = opening.heading === undefined ? {} : reportTitleState(family, name, opening.heading);
+  const title = opening.title === undefined ? {} : reportTitleState(family, name, opening.title);
   if (title.other !== undefined && stage === null) return 'no copy';
   if (title.defect !== undefined) return collectRefusal(name, 'check failed', title.defect);
   if (!opening.valid) return collectRefusal(name, 'no start line', 'the report start line or trust tier is invalid');
