@@ -255,7 +255,7 @@ function reportsDefect(command: Command, text: string): string | undefined {
 const SAVE_GATES = [
   [/run_in_background: true.*`sleep 3600`/, 'start one bounded wait timer'],
   [/`Waiting for \{pending names\}`/, 'identify pending replies'],
-  [/timer ends first.*`no reply`/, 'expire pending replies'],
+  [/^2\. If this group's timer ended,.*`no reply`.*Ignore[^\n]*earlier group's timer/m, 'only the current wait timer can expire pending replies'],
   [/exact reply text.*`no reply`/, 'require the exact reply'],
   [/after the end line.*stays in the body/, 'pass trailer text to promotion'],
   [/first line must match.*One line must equal the end line/, 'test both boundaries'],
@@ -295,7 +295,7 @@ describe('report save gates', () => {
   it.each([
     ['`sleep 3600`', '`sleep 0`', 'start one bounded wait timer'],
     ['`Waiting for {pending names}`', '`Waiting`', 'identify pending replies'],
-    ['If the timer ends first, record `no reply`', 'If the timer ends first, wait again', 'expire pending replies'],
+    ['this group\'s timer ended', 'any timer ended', 'only the current wait timer can expire pending replies'],
     ['its exact reply text', 'a summary of its reply', 'require the exact reply'],
     ['after the end line stays in the body', 'after the end line is removed', 'pass trailer text to promotion'],
     ['One line must equal the end line', 'The last line must equal the end line', 'test both boundaries'],

@@ -1,7 +1,7 @@
 @define report_wait():
 **Wait.** Do every step here yourself. Start no agent for them.
 1. A launch receipt is not a reply. A reply is the report text or a failure notice.
-2. If the timer ends first, record `no reply` for each pending name and go on. Ignore a later reply.
+2. If this group's timer ended, record `no reply` for each pending name. Go on. Ignore a later reply and any earlier group's timer.
 3. If a reply is pending and no wait timer of this group runs, start one: Bash with `run_in_background: true` and `sleep 3600`.
 4. If a reply is pending, print `Waiting for {pending names}` and end the turn. Repeat the wait at each new message.
 @end
