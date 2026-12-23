@@ -48,6 +48,7 @@ const FILES: ReadonlyArray<{ readonly label: string; readonly text: string }> = 
  * Knowledge moves to Implement Phase 11 and Resolve Phase 9b so evidence follows write-back.
  * At those phase keys the OKF index line changes the on digest from bed1e6fb to 53e748a4,
  * and the curation-off digest from 0796535f to 884b91b7, in both commands.
+ * Triage takes the PR body path and keeps its input rules in the agent body.
  */
 const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/implement.md': [
@@ -76,7 +77,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
     ['Phase 1b: Fetch External Review Threads', 'Git', 1, 'b3a3328a3ae352dc08637c75088dfe6fff4d2f94d1bdd29cda71eba29cb12f71'],
-    ['Phase 2: Global Triage', 'Triage', 1, 'fa62d360c11c70d35b824e6aa645496ce03e3a006977d229ba25316883303ac7'],
+    ['Phase 2: Global Triage', 'Triage', 1, '965f501cc66fd897cc60263ad7971f32afbf4d04910a126192ff86aac8d8a1a7'],
     ['Phase 4: Fix (Code agent × N)', 'Code', 1, '1ee89eb5a5d12f3ee617af3d9e4488366ce5fd095038682390d4823a6751ad49'],
     ['Phase 6: Polish', 'Polish', 1, '91b9fa0a27affb8358861e0571be27ff2ee4e59b4ba8379814d860ed95329da3'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
@@ -113,7 +114,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/curation-off/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
     ['Phase 1b: Fetch External Review Threads', 'Git', 1, 'b3a3328a3ae352dc08637c75088dfe6fff4d2f94d1bdd29cda71eba29cb12f71'],
-    ['Phase 2: Global Triage', 'Triage', 1, '6ecc3501baeefa65f19a513d77897681cb45adc0acbdc61543141f6f73b0778b'],
+    ['Phase 2: Global Triage', 'Triage', 1, 'bde10d4f68764fc0b94daaab5bd890b513c755cc15c09eeebf988462c722a329'],
     ['Phase 4: Fix (Code agent × N)', 'Code', 1, '36cbbba8ff34bc250f00290d20ab2c830bf7f8e072fc54697f789e5b8fbcb7eb'],
     ['Phase 6: Polish', 'Polish', 1, '91b9fa0a27affb8358861e0571be27ff2ee4e59b4ba8379814d860ed95329da3'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],

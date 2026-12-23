@@ -163,9 +163,12 @@ function resolve(fixed: Row[]): Budget {
   const f = scenario.resolve
   return { fixed: [
     ...fixed,
+    // The head-facts call is separate from the body fetch. Count the new call and path reply.
+    row('0', 'PR head facts call', 'prompt', f.prHeadFactsCall),
+    row('0', 'PR body path reply', 'locator output', f.prBodyPathReply),
     row('0', 'PR body', 'file read', f.prBody),
     row('1a', 'Lean level reference', 'reference', f.levels),
-    row('2', 'PR body paste', 'prompt', f.prBody),
+    row('2', 'PR body path', 'prompt', f.prBodyPath),
     row('2–3', 'Known limits paste', 'prompt', f.knownLimitsSection.bytes > 0 ? f.knownLimitsSection : f.absentKnownLimits, 2),
     row('1–10', 'Main tool results', 'locator output', f.plumbing),
     row('1–10', 'Replies', 'agent reply', f.replies),
