@@ -83,8 +83,8 @@ const COMMAND_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
   ['resolve', 'off', 45_646],
   ['resolve', 'compliance-off', 41_394],
   ['resolve', 'both-off', 39_304],
-  ['self-review', 'on', 11_250],
-  ['self-review', 'off', 9_588],
+  ['self-review', 'on', 10_892],
+  ['self-review', 'off', 9_342],
 ]
 
 /** The four commands #456 trims, and the sizes main held before wave 4C: [curation-on, curation-off]. */
