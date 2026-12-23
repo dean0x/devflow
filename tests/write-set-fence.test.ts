@@ -64,6 +64,8 @@ import { behaviorCommand } from '../src/cli/commands/behavior.js'
 import { tddCommand } from '../src/cli/commands/tdd.js'
 import { createDesignCommand } from '../src/cli/commands/design.js'
 import { gatesCommand } from '../src/cli/commands/gates.js'
+import { archiveCommand } from '../src/cli/commands/archive.js'
+import { loadArchiveConsent } from '../src/core/archive-consent.js'
 
 const CLI = requireBuiltCli()
 
@@ -100,6 +102,7 @@ const AGENT_MODELS = '<HOME>/.devflow/agent-models.json'
 const PROVIDER_OVERRIDES = '<HOME>/.devflow/proxy-providers.json'
 const REPO_MEMORY = '<REPO>/.devflow/memory/**'
 const REPO_CURATION = '<REPO>/.devflow/curation/**'
+const ARCHIVE_CONSENT = '<HOME>/.devflow/archive/consent.json'
 
 const NONE: readonly string[] = []
 
@@ -403,6 +406,17 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['gates', '--status', '--set', 'full'], allow: NONE, mustWrite: false, label: 'status wins' },
   { args: ['gates', '--status'], allow: NONE, mustWrite: false },
   { args: ['gates'], allow: NONE, mustWrite: false, label: 'usage' },
+  { args: ['archive', '--status'], allow: NONE, mustWrite: false },
+  {
+    args: ['archive', '--disable'], allow: [ARCHIVE_CONSENT], mustWrite: true,
+    seed: (sb) => {
+      const loaded = loadArchiveConsent()
+      if (!loaded.ok) throw new Error('Could not load the archive consent writer.')
+      const dir = path.join(sb.home, '.devflow')
+      mkdirSync(dir, { recursive: true })
+      expect(loaded.value.machineYes(dir, '1.2.3').ok).toBe(true)
+    },
+  },
 ]
 
 /** Top-level commands with no row, and where their writes are held instead. */
@@ -418,6 +432,7 @@ export const UNFENCED_ACTIONS: Readonly<Record<string, string>> = {
     '(getManagedSettingsPath: /Library/Application Support/ClaudeCode or /etc/claude-code), an absolute system path ' +
     'with no seam the sandbox can redirect; on a machine whose managed file carries the deny list, a run would strip ' +
     'that machine\'s protection (or prompt for sudo), and the walk could not see the write anyway',
+  'archive --enable': 'the optional archive package performs setup; the archive CLI suite runs its lifecycle with an isolated package',
   'proxy --enable': 'on success it starts the relay process, whose writes outlive the command; the Code Mode refusal has a row',
   'proxy --disable': 'stops the relay process started by --enable',
   'safe-delete --enable': 'writes the shell profile only when the platform trash tool is on PATH, a machine fact the table cannot pin',
@@ -428,7 +443,7 @@ export const UNFENCED_ACTIONS: Readonly<Record<string, string>> = {
 const COMMANDS: readonly Command[] = [
   initCommand, uninstallCommand, ambientCommand, memoryCommand, skillsCommand, hudCommand, flagsCommand,
   knowledgeCommand, curationCommand, rulesCommand, debugCommand, securityCommand, safeDeleteCommand,
-  proxyCommand, agentsCommand, complianceCommand, trackerCommand, behaviorCommand, gatesCommand, tddCommand,
+  proxyCommand, agentsCommand, complianceCommand, trackerCommand, behaviorCommand, gatesCommand, tddCommand, archiveCommand,
   createDesignCommand(ROOT),
 ]
 
@@ -637,7 +652,7 @@ describe('write-set fence coverage', () => {
   it('the table and its footprint stay registered in numeric-floors.json', () => {
     expect(FENCE_ROWS.length).toBeGreaterThanOrEqual(65)
     expect(new Set(FENCE_ROWS.map(row => row.args[0])).size).toBeGreaterThanOrEqual(16)
-    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(13)
+    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(14)
   })
 
   it('counts the shared prompt-variant surface once, and every hand-written entry once each', () => {
@@ -666,11 +681,11 @@ describe('write-set fence coverage', () => {
     for (const row of complianceRows) {
       expect(row.allow.filter(entry => /\/(?:commands|agents)\//.test(entry)), rowName(row)).toEqual([])
     }
-    // Red probe: one more hand-written entry takes the footprint to 14, over the ceiling.
+    // One more entry takes the footprint to 15, above the ceiling.
     const extra: FenceRow = { args: ['hud', '--status'], allow: ['<HOME>/.claude/hand-written.json'], mustWrite: false }
     expect(allowlistSize([...FENCE_ROWS, extra])).toBe(allowlistSize(FENCE_ROWS) + 1)
-    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(14)
-    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(13)).toThrow()
+    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(15)
+    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(14)).toThrow()
   })
 })
 

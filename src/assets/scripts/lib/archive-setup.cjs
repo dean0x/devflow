@@ -1,0 +1,126 @@
+'use strict';
+
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const consent = require('./archive-consent.cjs');
+const runtime = require('./archive-runtime.cjs');
+const settings = require('./project-config.cjs');
+
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/u;
+const PROJECT_BLOB = 'HEAD:.devflow/project.json';
+const NO_REPO = 'fatal: not a git repository (or any of the parent directories): .git';
+const IF_ABSENT = { throwIfNoEntry: false };
+const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
+const ok = value => ({ ok: true, value });
+const fail = error => ({ ok: false, error });
+
+function git(project, argv, maxBuffer, input) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  return spawnSync('git', argv, {
+    cwd: project, env: { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], maxBuffer, input,
+  });
+}
+
+function plainAbsolutePath(value) {
+  return path.isAbsolute(value) && path.normalize(value) === value && !CONTROL.test(value);
+}
+
+/** The archive identity is the real common .git folder, even without a devflow ledger. */
+function resolveArchiveProject(cwd) {
+  if (!plainAbsolutePath(cwd)) return fail('NO_PROJECT');
+  try {
+    const result = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--absolute-git-dir', '--show-toplevel', '--is-inside-work-tree'], 32768);
+    if (result.error || result.status === null) return fail('GIT_FAILED');
+    if (result.status !== 0) return fail(result.stderr.toString('utf8').trimEnd() === NO_REPO ? 'NO_PROJECT' : 'GIT_FAILED');
+    const [common, admin, top, inside, ...extra] = result.stdout.toString('utf8').replace(/\n$/u, '').split('\n');
+    if (extra.length !== 0 || inside !== 'true' || ![common, admin, top].every(plainAbsolutePath)) return fail('NO_PROJECT');
+    if (path.basename(common) !== '.git' || !fs.lstatSync(common, IF_ABSENT)?.isDirectory()) return fail('NO_PROJECT');
+    const key = fs.realpathSync.native(common);
+    const root = path.dirname(key);
+    if (path.basename(key) !== '.git' || !plainAbsolutePath(key)) return fail('NO_PROJECT');
+    if (admin === common ? path.join(top, '.git') !== common
+      : path.dirname(admin) !== path.join(common, 'worktrees') || !fs.lstatSync(path.join(top, '.git'), IF_ABSENT)?.isFile()) return fail('NO_PROJECT');
+    return ok({ key, root });
+  } catch {
+    return fail('GIT_FAILED');
+  }
+}
+
+/** Read the main checkout's committed blob. A work file cannot affect this decision. */
+function readArchiveProjectPolicy(project) {
+  try {
+    // As with other committed settings, cat-file reads a revision, not the index.
+    // The batch header distinguishes a missing blob from a Git failure.
+    const answer = git(project.root, ['cat-file', '--batch'], settings.MAX_CONFIG_BYTES + 128, `${PROJECT_BLOB}\n`);
+    if (answer.error?.code === 'ENOBUFS') return fail('PROJECT_CONFIG_INVALID');
+    if (answer.error || answer.status !== 0) return fail('GIT_FAILED');
+    const end = answer.stdout.indexOf(0x0a);
+    if (end === -1) return fail('GIT_FAILED');
+    const header = answer.stdout.toString('utf8', 0, end);
+    if (header === `${PROJECT_BLOB} missing`) return ok('allowed');
+    const blob = /^[0-9a-f]+ blob (\d+)$/u.exec(header);
+    if (blob === null) return fail('PROJECT_CONFIG_INVALID');
+    const size = Number(blob[1]);
+    if (size > settings.MAX_CONFIG_BYTES) return fail('PROJECT_CONFIG_INVALID');
+    if (answer.stdout.length !== end + size + 2) return fail('GIT_FAILED');
+    const parsed = settings.parseProjectBytes(answer.stdout.subarray(end + 1, end + 1 + size));
+    if (parsed.kind === 'invalid') return fail('PROJECT_CONFIG_INVALID');
+    if (parsed.kind !== 'parsed' || parsed.features.kind !== 'valid') return ok('allowed');
+    const { curation, learning } = parsed.features.value;
+    return ok([curation, learning].some(field => field.kind === 'valid' && field.value === false) ? 'forbidden' : 'allowed');
+  } catch {
+    return fail('GIT_FAILED');
+  }
+}
+
+/** Run the installed entry so the archive records the hook path it will actually use. */
+function runArchiveEntry(devflowDir, cwd, argv) {
+  try {
+    const entry = path.join(devflowDir, 'scripts', 'archive.mjs');
+    const result = spawnSync(process.execPath, [entry, ...argv], {
+      cwd, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1024 * 1024,
+    });
+    const stdout = result.stdout ?? '';
+    const stderr = result.stderr ?? '';
+    const code = /^(?:(?:archive|curation): )?([A-Z_]{1,40}):/mu.exec(stderr)?.[1];
+    return { status: result.status ?? 1, stdout, stderr, code: code ?? (result.error || result.signal ? CALL_FAILED : undefined) };
+  } catch {
+    return { status: 1, stdout: '', stderr: '', code: CALL_FAILED };
+  }
+}
+
+function lifecycle(devflowDir, project, argv, answers) {
+  const run = runArchiveEntry(devflowDir, project.root, argv);
+  if (run.status !== 0) return { ...run, code: run.code ?? CALL_FAILED };
+  if (run.code === 'GIT_FAILED') return { ...run, status: 1 };
+  if (!answers.some(answer => run.stdout.split('\n').includes(answer))) return { ...run, status: 1, code: 'NO_ANSWER' };
+  return run;
+}
+
+/** A setup never grants consent. The caller records an explicit or automatic yes first. */
+function setupArchiveProject(devflowDir, project) {
+  const policy = readArchiveProjectPolicy(project);
+  if (!policy.ok) return { kind: 'failed', code: policy.error };
+  if (policy.value === 'forbidden') {
+    const change = consent.projectForbidden(devflowDir, project.key);
+    if (!change.ok) return change.error === 'LOCK_BUSY' ? { kind: 'busy' } : { kind: 'failed', code: change.error };
+    return { kind: 'forbidden' };
+  }
+  const selected = consent.readConsent(devflowDir);
+  if (!selected.ok) return { kind: 'failed', code: selected.error };
+  if (selected.value.kind !== 'valid' || !consent.projectHasConsent(selected.value.consent, project.key)) return { kind: 'no-consent' };
+  const bin = runtime.checkInstalledArchive(devflowDir, selected.value.consent.bundle);
+  if (!bin.ok) return { kind: 'failed', code: typeof bin.error === 'string' ? bin.error : bin.error.code };
+  const run = lifecycle(devflowDir, project, ['init', '--curator-model', 'claude-haiku-5-5'], ['initialized', 'already initialized']);
+  if (run.code === 'LOCK_BUSY') return { kind: 'busy' };
+  return run.status === 0 ? { kind: 'ready', run } : { kind: 'failed', code: run.code ?? CALL_FAILED, run };
+}
+
+/** The caller records off or no first. The entry can run with either state. */
+function uninstallArchiveProject(devflowDir, project, purge = false) {
+  return lifecycle(devflowDir, project, purge ? ['uninstall', '--purge'] : ['uninstall'], [purge ? 'uninstalled and purged' : 'uninstalled']);
+}
+
+module.exports = { resolveArchiveProject, readArchiveProjectPolicy, runArchiveEntry, setupArchiveProject, uninstallArchiveProject };

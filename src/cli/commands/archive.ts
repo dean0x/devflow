@@ -1,0 +1,263 @@
+import { lstatSync, opendirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { Command } from 'commander';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModule } from '../../core/archive-consent.js';
+import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
+import { loadArchiveSetup, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
+import { describeEchoedValue } from '../../core/echo-value.js';
+
+interface ArchiveOutput {
+  out(text: string): void;
+  error(text: string): void;
+}
+
+export interface ArchiveContext extends ArchiveOutput {
+  readonly dir: string;
+  readonly cwd: string;
+  readonly consent: ArchiveConsentModule;
+  readonly runtime: ArchiveRuntimeModule;
+  readonly setup: ArchiveSetupModule;
+}
+
+const MAX_PATH_TEXT = 4096;
+const MAX_MODULE_TEXT = 1024 * 1024;
+const MAX_STORE_ENTRIES = 100_000;
+const MAX_STORE_DEPTH = 64;
+const IF_ABSENT = { throwIfNoEntry: false } as const;
+const echo = (raw: string) => describeEchoedValue(raw, MAX_PATH_TEXT);
+
+function moduleText(text: string): string {
+  // Preserve line breaks and indentation in the archive's report, but not terminal controls.
+  return text.split('\n').map(line => describeEchoedValue(line, MAX_MODULE_TEXT)).join('\n');
+}
+
+function showRun(io: ArchiveOutput, run: ArchiveRun): number {
+  io.out(moduleText(run.stdout));
+  io.error(moduleText(run.stderr));
+  return run.status;
+}
+
+function problem(io: ArchiveOutput, message: string): 1 {
+  io.error(`${message}\n`);
+  return 1;
+}
+
+function archiveError(io: ArchiveOutput, issue: ArchiveBundleError): 1 {
+  if (typeof issue === 'object') return problem(io, `Replace the symbolic link at ${echo(issue.path)} with a regular directory to use the archive.`);
+  if (issue === 'ARCHIVE_PACKAGE_UNAVAILABLE') return problem(io, 'The archive package is not available.');
+  if (issue === 'UNSUPPORTED_PLATFORM') return problem(io, 'The archive needs macOS or Linux.');
+  if (issue === 'UNSUPPORTED_NODE') return problem(io, 'The archive needs Node 22.22 or later.');
+  return problem(io, `The archive is not available (${issue}). Run devflow init.`);
+}
+
+function showChange(io: ArchiveOutput, change: ArchiveConsentChange): boolean {
+  if (!change.ok) {
+    problem(io, `Could not save archive consent (${change.error}).`);
+    return false;
+  }
+  if (change.value.resetInvalid) io.error('Warning: The archive consent file was invalid. Earlier project choices are lost.\n');
+  return true;
+}
+
+function checkLinks(ctx: ArchiveContext): boolean {
+  const initial = ctx.runtime.inspectBundlePath(ctx.dir);
+  if (!initial.ok) { archiveError(ctx, initial.error); return false; }
+  const selected = ctx.consent.readConsent(ctx.dir);
+  if (!selected.ok || selected.value.kind !== 'valid') return true;
+  const bundle = ctx.runtime.inspectBundlePath(ctx.dir, selected.value.consent.bundle);
+  if (!bundle.ok) { archiveError(ctx, bundle.error); return false; }
+  return true;
+}
+
+function checkSelectedBundle(ctx: ArchiveContext): boolean {
+  const selected = ctx.consent.readConsent(ctx.dir);
+  if (!selected.ok) { problem(ctx, 'The archive consent file is invalid.'); return false; }
+  if (selected.value.kind !== 'valid') { problem(ctx, 'No archive bundle is selected. Run devflow archive --enable.'); return false; }
+  const bundle = ctx.runtime.checkInstalledArchive(ctx.dir, selected.value.consent.bundle);
+  if (!bundle.ok) { archiveError(ctx, bundle.error); return false; }
+  return true;
+}
+
+async function enable(ctx: ArchiveContext, projectOnly: boolean): Promise<number> {
+  if (!checkLinks(ctx)) return 1;
+  const source = await resolveArchivePackage();
+  if (!source.ok) return archiveError(ctx, source.error);
+  const project = ctx.setup.resolveArchiveProject(ctx.cwd);
+  if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return problem(ctx, `Could not select an archive project (${project.error}).`);
+  const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
+  if (!policy.ok) return problem(ctx, `Could not read archive settings (${policy.error}).`);
+  const version = installArchiveBundle(ctx.dir, source.value);
+  if (!version.ok) return archiveError(ctx, version.error);
+  if (project.ok && policy.value === 'forbidden') {
+    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, undefined, version.value))) return 1;
+    if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return 1;
+    ctx.out('Committed project settings do not permit the archive.\n');
+    return 0;
+  }
+  const change = projectOnly && project.ok
+    ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
+    : ctx.consent.machineYes(ctx.dir, version.value);
+  if (!showChange(ctx, change)) return 1;
+  if (!project.ok) { ctx.out('The archive is on for this machine.\n'); return 0; }
+  if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return 1;
+  const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);
+  switch (result.kind) {
+    case 'ready': return showRun(ctx, result.run);
+    case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return 0;
+    case 'forbidden': ctx.out('Committed project settings do not permit the archive.\n'); return 0;
+    case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return 0;
+    case 'failed':
+      if (result.run) showRun(ctx, result.run);
+      return problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${result.code}).`);
+  }
+}
+
+function measureStore(store: string): string {
+  let entries = 0;
+  let bytes = 0;
+  function count(dir: string, depth: number): boolean {
+    if (depth === MAX_STORE_DEPTH) return false;
+    const list = opendirSync(dir);
+    try {
+      for (; entries < MAX_STORE_ENTRIES;) {
+        const entry = list.readSync();
+        if (entry === null) return true;
+        entries++;
+        const file = join(dir, entry.name);
+        const stat = lstatSync(file);
+        if (stat.isDirectory() && !count(file, depth + 1)) return false;
+        if (stat.isFile()) bytes += stat.size;
+      }
+      return false;
+    } finally {
+      list.closeSync();
+    }
+  }
+  try { return count(store, 0) ? `${bytes} bytes` : `at least ${bytes} bytes`; }
+  catch { return 'size unavailable'; }
+}
+
+/** Include both supported locations. Do not follow a link or delete anything. */
+export function retainedArchiveStores(project: ArchiveProject): readonly { readonly path: string; readonly size: string }[] {
+  return [join(project.key, 'archive-store'), join(project.root, '.archive')].flatMap(path => {
+    try {
+      const stat = lstatSync(path, IF_ABSENT);
+      return stat?.isDirectory() ? [{ path, size: measureStore(path) }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function cleanup(ctx: ArchiveContext, key: string, purge: boolean): number {
+  const root = dirname(key);
+  try {
+    if (!lstatSync(root, IF_ABSENT)?.isDirectory() || !lstatSync(key, IF_ABSENT)?.isDirectory()) {
+      return problem(ctx, `Archive cleanup could not find the project at ${echo(root)}.`);
+    }
+  } catch {
+    return problem(ctx, `Archive cleanup could not check the project at ${echo(root)}.`);
+  }
+  const project = ctx.setup.resolveArchiveProject(root);
+  if (!project.ok) return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${project.error}).`);
+  if (project.value.key !== key) return problem(ctx, `Archive cleanup refused a different project at ${echo(root)}.`);
+  const run = ctx.setup.uninstallArchiveProject(ctx.dir, project.value, purge);
+  const stores = retainedArchiveStores(project.value);
+  // A project can have a consent entry without a store, for example after purge.
+  if (!purge && run.code === 'NOT_ACTIVE' && stores.length === 0) return 0;
+  showRun(ctx, run);
+  for (const store of stores) {
+    ctx.out(`The store stays: ${echo(store.path)}, ${store.size}. Deletion of the clone deletes it too. To delete it, run in that project: devflow archive --purge --project\n`);
+  }
+  return run.status === 0 ? 0 : problem(ctx, `Archive cleanup stopped for ${echo(root)} (${run.code ?? 'ARCHIVE_CALL_FAILED'}).`);
+}
+
+/** Record off first. Keep consent and scripts available for every cleanup call. */
+export function disableArchive(ctx: ArchiveContext, project?: ArchiveProject, purge = false): number {
+  const location = ctx.runtime.inspectBundlePath(ctx.dir);
+  if (!location.ok) return archiveError(ctx, location.error);
+  const change = project ? ctx.consent.projectOff(ctx.dir, project.key) : ctx.consent.machineOff(ctx.dir);
+  if (!showChange(ctx, change)) return 1;
+  const projects = ctx.consent.listProjects(ctx.dir);
+  if (!projects.ok) return problem(ctx, `Could not list archive projects (${projects.error}).`);
+  if (project && (purge || projects.value.some(([key]) => key === project.key))) return cleanup(ctx, project.key, purge);
+  if (project) return 0;
+  let status = 0;
+  // The consent file bounds the number of projects. A failure does not stop the loop.
+  for (const [key] of projects.value) if (cleanup(ctx, key, false) !== 0) status = 1;
+  return status;
+}
+
+function status(ctx: ArchiveContext, projectOnly: boolean): number {
+  if (!checkLinks(ctx)) return 1;
+  const selected = ctx.consent.readConsent(ctx.dir);
+  if (!selected.ok) return problem(ctx, 'The archive consent file is invalid.');
+  const project = ctx.setup.resolveArchiveProject(ctx.cwd);
+  if (!projectOnly) ctx.out(`Archive machine switch: ${selected.value.kind === 'valid' && selected.value.consent.all ? 'on' : 'off'}\n`);
+  if (selected.value.kind === 'valid') {
+    for (const [key, entry] of Object.entries(selected.value.consent.projects)) {
+      if (!projectOnly || (project.ok && key === project.value.key)) ctx.out(`${echo(key)}: ${entry.state}\n`);
+    }
+  }
+  if (!project.ok) return projectOnly || project.error !== 'NO_PROJECT' ? problem(ctx, `Could not select an archive project (${project.error}).`) : 0;
+  if (selected.value.kind !== 'valid') { ctx.out('No archive bundle is selected.\n'); return 0; }
+  if (!checkSelectedBundle(ctx)) return 1;
+  const doctor = ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['doctor']);
+  const doctorStatus = showRun(ctx, doctor);
+  if (doctorStatus !== 0) return doctorStatus;
+  if (doctor.stdout === '') return problem(ctx, 'The archive doctor did not answer (NO_ANSWER).');
+  return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['curation', 'status']));
+}
+
+async function confirmPurge(): Promise<boolean> {
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return false;
+  const input = createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  try { return await input.question('To delete the archive store, type yes: ') === 'yes'; }
+  catch { return false; }
+  finally { input.close(); }
+}
+
+const SWITCHES = ['--enable', '--disable', '--status', '--purge'] as const;
+
+/** Use raw argv so Commander does not consume any option of a passed command. */
+export async function runArchiveCommand(args: readonly string[], cwd = process.cwd()): Promise<number> {
+  const io: ArchiveOutput = { out: text => process.stdout.write(text), error: text => process.stderr.write(text) };
+  const operand = args.find(arg => !arg.startsWith('-'));
+  const lifecycle = args[0]?.startsWith('-') ? args.find(arg => arg === 'init' || arg === 'uninstall') : operand;
+  if (lifecycle === 'init' || lifecycle === 'uninstall') {
+    return problem(io, `Use devflow archive --${lifecycle === 'init' ? 'enable' : 'disable'} instead.`);
+  }
+  const action = args.find(arg => SWITCHES.some(flag => flag === arg));
+  const projectOnly = args.includes('--project');
+  if (operand === undefined && (action === undefined || args.length !== (projectOnly ? 2 : 1) || (action === '--purge' && !projectOnly))) {
+    return problem(io, 'Use devflow archive --help to see the available operations.');
+  }
+  const consent = loadArchiveConsent();
+  const runtime = loadArchiveRuntime();
+  const setup = loadArchiveSetup();
+  if (!consent.ok || !runtime.ok || !setup.ok) return problem(io, 'Archive scripts are not available. Run devflow init.');
+  const ctx: ArchiveContext = { ...io, dir: getDevFlowDirectory(), cwd, consent: consent.value, runtime: runtime.value, setup: setup.value };
+  if (operand !== undefined) {
+    if (!checkLinks(ctx)) return 1;
+    return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, cwd, args));
+  }
+  if (action === '--status') return status(ctx, projectOnly);
+  if (action === '--enable') return enable(ctx, projectOnly);
+  if (!checkLinks(ctx)) return 1;
+  if (!projectOnly) return disableArchive(ctx);
+  const project = ctx.setup.resolveArchiveProject(cwd);
+  if (!project.ok) return problem(ctx, `Could not select an archive project (${project.error}).`);
+  if (action === '--purge' && !(await confirmPurge())) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
+  return disableArchive(ctx, project.value, action === '--purge');
+}
+
+export const archiveCommand = new Command('archive')
+  .description('Set consent for the session archive or run an archive command')
+  .argument('[command...]', 'Archive command and its arguments')
+  .option('--enable', 'Enable the archive')
+  .option('--disable', 'Disable the archive without deleting stores')
+  .option('--status', 'Show consent and the current project status')
+  .option('--project', 'Apply the operation to the current project only')
+  .option('--purge', 'Delete the current project store after confirmation');

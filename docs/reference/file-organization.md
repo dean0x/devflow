@@ -113,6 +113,7 @@ devflow/
 │           ├── knowledge-okf.cjs    # Checks the .devflow/features/ bundle before a write. It removes a stale migration lock only on proof that its owner ended. Migration uses a journal for recovery and commits only its exact path list.
 │           ├── lib/archive-consent.cjs # Reads and writes the private archive consent file
 │           ├── lib/archive-runtime.cjs # Checks the archive platform, Node version and installed entry
+│           ├── lib/archive-setup.cjs # Checks committed project settings and runs archive setup or cleanup
 │           ├── lib/knowledge-format.cjs # Shared format module. The index cache uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}`. KB frontmatter is authoritative.
 │           ├── lib/project-config.cjs # The one parser of .devflow/project.json and .devflow/config.json (installed beside its two callers)
 │           └── hooks/                # Capture + memory + curation + ambient hooks
