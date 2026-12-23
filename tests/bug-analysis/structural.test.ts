@@ -18,10 +18,87 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { describe, it, expect } from 'vitest';
-import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, resolveCurationOffSource, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
+import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, resolveCurationOffSource, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, compiledBuilds, sandboxEnv, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
 
 const content = loadFile('dist/commands/bug-analysis.md');
 const agentContent = resolveAgentSource('debug').content;
+
+const SUBPROCESS_TIMEOUT_MS = 10_000;
+const STEP_2A = '#### Step 2a: Incremental Detection & Timestamp Setup';
+const STEP_2B = '#### Step 2b: Check Changed Files';
+const PR_BODY_FILE = 'pr-description.txt';
+
+function collectPrDescriptionProductionDefects(text: string): string[] {
+  const phase1 = sectionBetween(text, '### Phase 1:', '### Phase 2:') ?? '';
+  const step2a = sectionBetween(text, STEP_2A, STEP_2B) ?? '';
+  const producesPrDescription = (section: string) => /^\*\*Produces:\*\* .*\bPR_DESCRIPTION\b/m.test(section);
+  return phase1 && !producesPrDescription(phase1) && producesPrDescription(step2a)
+    ? [] : ['only Step 2a produces PR_DESCRIPTION'];
+}
+
+function collectPrDescriptionDocsDefects(text: string): string[] {
+  const tree = sectionBetween(text, '├── bug-analysis/{branch-slug}/', '├── research/') ?? '';
+  return tree.split('\n').filter(line => line.startsWith(`│       ├── ${PR_BODY_FILE} `)).length === 1
+    ? [] : ['the bug-analysis tree lists pr-description.txt'];
+}
+
+function prBodyFetchFences(step: string): string[] {
+  return parseFences(step).filter(fence => fence.startsWith('```bash\n') && fence.includes('gh pr view {pr_number} --json body'));
+}
+
+const prDescriptionBuilds = compiledBuilds('commands', 'bug-analysis');
+
+describe('bug-analysis.md — PR description fetch', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it.each(prDescriptionBuilds)('$label declares the PR description at its producer step', ({ text }) => {
+    expect(text).toContain(STEP_2A);
+    expect(collectPrDescriptionProductionDefects(text)).toEqual([]);
+    const bad = seedOnce(text, '**Produces:** DIFF_RANGE, ANALYSIS_DIR, PR_DESCRIPTION', '**Produces:** DIFF_RANGE, ANALYSIS_DIR');
+    expect(collectPrDescriptionProductionDefects(bad)).toEqual(['only Step 2a produces PR_DESCRIPTION']);
+  });
+
+  it('lists the PR description file in the bug-analysis folder', () => {
+    const text = loadFile('src/assets/skills/docs-framework/SKILL.md');
+    expect(text).toContain('├── bug-analysis/{branch-slug}/');
+    expect(collectPrDescriptionDocsDefects(text)).toEqual([]);
+    expect(collectPrDescriptionDocsDefects(seedOnce(text, `│       ├── ${PR_BODY_FILE} `, '│       ├── other.txt ')))
+      .toEqual(['the bug-analysis tree lists pr-description.txt']);
+  });
+
+  const body = '## PR description\nLiteral $BODY and `backticks`.\nexit=99\n';
+  const cases = [
+    { scenario: 'success', status: '0', body, files: [PR_BODY_FILE] },
+    { scenario: 'failure with partial output', status: '17', body, files: [] },
+    { scenario: 'success with no output', status: '0', body: '', files: [PR_BODY_FILE] },
+  ];
+  it.each(prDescriptionBuilds.flatMap(build => cases.map(scenario => ({ ...build, ...scenario }))))(
+    '$label preserves the fetch status and file state: $scenario', ({ text, status, body, files }) => {
+      const fences = prBodyFetchFences(extractSection(text, STEP_2A, STEP_2B));
+      expect(fences).toHaveLength(1);
+      const script = fences[0]?.slice('```bash\n'.length, -3) ?? '';
+      const root = mkdtempSync(join(tmpdir(), 'bug-pr-'));
+      try {
+        const dir = join(root, 'analysis folder');
+        mkdirSync(dir);
+        writeFileSync(join(root, 'gh'), '#!/bin/sh\n[ "$*" = "pr view 42 --json body --jq .body" ] || exit 64\nprintf %s "$STUB_BODY"\nexit "$STUB_STATUS"\n', { mode: 0o700 });
+        const run = spawnSync('/bin/bash', ['-s'], {
+          input: script.replace('{ANALYSIS_DIR}', dir).replace('{pr_number}', '42'),
+          env: sandboxEnv(root, { PATH: `${root}:/usr/bin:/bin`, STUB_BODY: body, STUB_STATUS: status }),
+          encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+        });
+        expect(run.error).toBeUndefined();
+        expect(run.status).toBe(0);
+        expect(run.stdout).toBe(`exit=${status}\n`);
+        expect(run.stderr).toBe('');
+        expect(readdirSync(dir)).toEqual(files);
+        const finalPath = join(dir, PR_BODY_FILE);
+        const saved = existsSync(finalPath) ? readFileSync(finalPath, 'utf8') : null;
+        expect(saved).toBe(status === '0' ? body : null);
+      } finally {
+        rmSync(root, { recursive: true });
+      }
+    },
+  );
+});
 
 // ---------------------------------------------------------------------------
 // Group 1: Phase ordering — Produces/Requires annotations
@@ -2032,6 +2109,15 @@ function collectSecurityOnlyFindingsDefects(phase5: string): string[] {
   return passed[0] === SECURITY_ONLY_FINDINGS ? [] : [`the Debug spawn passes STATIC_FINDINGS in a line other than: ${SECURITY_ONLY_FINDINGS}`];
 }
 
+const PR_DESCRIPTION_FIELD = 'PR_DESCRIPTION: {PR_DESCRIPTION}';
+
+function collectPrDescriptionSpawnDefects(phase5: string): string[] {
+  const spawns = parseFences(phase5).filter(block => isAgentBlock(block, 'Debug'));
+  const fields = spawns.flatMap(spawn => spawn.split('\n').filter(line => line.startsWith('PR_DESCRIPTION:')));
+  return spawns.length === 1 && fields.length === 1 && fields[0] === PR_DESCRIPTION_FIELD &&
+    !spawns[0]?.includes('<pr-description>') ? [] : ['expected one PR_DESCRIPTION path in the Debug spawn'];
+}
+
 describe('bug-analysis.md — Debug agent spawning', () => {
   const off = resolveCurationOffSource('commands', 'bug-analysis');
   const builds: Array<[string, string | null]> = [['curation-on', content], ['curation-off', off]];
@@ -2074,10 +2160,13 @@ describe('bug-analysis.md — Debug agent spawning', () => {
     expect(phase5).toContain('FEATURE_KNOWLEDGE: {FEATURE_KNOWLEDGE}');
   });
 
-  it('Phase 5 passes PR_DESCRIPTION with containment markers', () => {
-    const phase5 = extractSection(content, '### Phase 5:', '### Phase 6:');
-    expect(phase5).toContain('PR_DESCRIPTION');
-    expect(phase5).toContain('<pr-description>');
+  it.each(compiledBuilds('commands', 'bug-analysis'))('$label passes only the PR description path or (none) to Debug', ({ text }) => {
+    const phase5 = phase5Of(text);
+    expect(phase5).toContain('Agent(subagent_type="Debug"');
+    expect(collectPrDescriptionSpawnDefects(phase5)).toEqual([]);
+    const wrapped = 'PR_DESCRIPTION: <pr-description>{PR_DESCRIPTION}</pr-description>';
+    expect(collectPrDescriptionSpawnDefects(seedOnce(phase5, PR_DESCRIPTION_FIELD, wrapped)))
+      .toEqual(['expected one PR_DESCRIPTION path in the Debug spawn']);
   });
 
   it('security and functional focuses always active', () => {

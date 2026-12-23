@@ -59,7 +59,7 @@ const SEVERITY_ROWS = [
   ['testing/references/report-template.md', '| **LOW** |', '| **LOW** | Minor improvements | Organization |'],
 ] as const
 
-const RECOMMENDATION_AGENTS = ['review'] as const
+const RECOMMENDATION_AGENTS = ['review', 'debug'] as const
 const RECOMMENDATION_HEAD = '**Recommendation**:'
 const RECOMMENDATION_LINE = '**Recommendation**: {BLOCK | CHANGES_REQUESTED | APPROVED_WITH_COMMENTS | APPROVED}'
 

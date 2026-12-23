@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { variantArm } from '../../src/core/curation-variants.js'
-import { collectUnfencedLines, compiledBuilds, resolveAgentSource } from '../helpers.js'
+import { collectUnfencedLines, compiledBuilds, parseFences, resolveAgentSource } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
 interface SpawnLine {
@@ -68,6 +68,23 @@ const SPAWNS: readonly SpawnSpec[] = [
       },
     ],
   },
+  {
+    command: 'bug-analysis', agent: 'Debug',
+    kept: [
+      { text: 'FEATURE_KNOWLEDGE: {FEATURE_KNOWLEDGE}' },
+      { text: 'PR_DESCRIPTION: {PR_DESCRIPTION}' },
+      { text: 'OUTPUT_PATH: {ANALYSIS_DIR}/{focus}.md' },
+      { text: 'Follow devflow:apply-decisions to Read full ADR/PF bodies on demand.', curationOnly: true },
+    ],
+    closesWith: 'IMPORTANT: Write the report to OUTPUT_PATH using the Write tool',
+    duplicates: [{
+      removed: 'Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.',
+      body: [
+        { text: '  - devflow:apply-feature-knowledge' },
+        { text: '- **FEATURE_KNOWLEDGE** (optional): Per KB, the Rules bullets most relevant to the diff, the KB path and a heading index; read a section on demand. Follow `devflow:apply-feature-knowledge`.' },
+      ],
+    }],
+  },
 ]
 
 function applies(line: SpawnLine, key: Build['key']): boolean {
@@ -76,8 +93,13 @@ function applies(line: SpawnLine, key: Build['key']): boolean {
 
 function spawnBodies(text: string, spec: SpawnSpec): string[] {
   const isCall = (line: string) => line.startsWith(`Agent(subagent_type="${spec.agent}"`) && line.endsWith('):')
-  return collectUnfencedLines(text, isCall)
+  const unfenced = collectUnfencedLines(text, isCall)
     .map(call => text.slice(call.index + call.text.length + 1).split('\n\n', 1)[0] ?? '')
+  const fenced = parseFences(text).flatMap(fence => {
+    const [, call, ...lines] = fence.split('\n')
+    return call !== undefined && isCall(call) ? [lines.slice(0, -1).join('\n')] : []
+  })
+  return [...unfenced, ...fenced]
 }
 
 function collectSpawnDefects(spawn: string, spec: SpawnSpec, key: Build['key']): string[] {

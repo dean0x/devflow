@@ -934,19 +934,19 @@
     },
     {
       "id": "command-bug-analysis-max",
-      "ceiling": 22230,
-      "pattern": "['bug-analysis', 'on', 22_230],",
+      "ceiling": 21947,
+      "pattern": "['bug-analysis', 'on', 21_947],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-bug-analysis. Old value: 22187. New value: 22230. Reason: Bug-analysis skips DRAFT artifacts."
+      "description": "Exact byte ceiling for command-bug-analysis. Old value: 22230. New value: 21947. Reason: The shared loader is shorter. Bug-analysis passes the PR body by path and removes a duplicate order."
     },
     {
       "id": "command-bug-analysis-curation-off-max",
-      "ceiling": 19504,
-      "pattern": "['bug-analysis', 'off', 19_504],",
+      "ceiling": 19221,
+      "pattern": "['bug-analysis', 'off', 19_221],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-bug-analysis-curation-off. Old value: 19461. New value: 19504. Reason: Bug-analysis skips DRAFT artifacts."
+      "description": "Exact byte ceiling for command-bug-analysis-curation-off. Old value: 19504. New value: 19221. Reason: The shared loader is shorter. Bug-analysis passes the PR body by path and removes a duplicate order."
     },
     {
       "id": "command-code-review-max",
@@ -1110,19 +1110,19 @@
     },
     {
       "id": "command-bug-analysis-compliance-off-max",
-      "ceiling": 21384,
-      "pattern": "['bug-analysis', 'compliance-off', 21_384],",
+      "ceiling": 21416,
+      "pattern": "['bug-analysis', 'compliance-off', 21_416],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE (#648, AC-33): dist/compliance-off/commands/bug-analysis.md, the compliance-off build, in bytes. Measured 21,873 after the host text was cut for #718, 22,060 after the shared command partials were cut for #715, 22,296 after the shared root step was cut again for #683, 22,487 after the roots were resolved by one script call for #683, and 23,193 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (23,301 after the knowledge write-back filter and the index file name were restored for #675,23,293 after the decisions partial was condensed for #675, 23,463 after the knowledge partial was condensed for #675, 23,882 after the docs root was condensed for #675, 23,890 at #677, 24,107 at its first build), with no headroom. The rule sets no comparison with the all-on build. It rose by 68 bytes to 23,958 at #677, because the scanner wait now names the file that sets the status: a run could read the wrong file and report a scan as completed. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 21854. Lowered by #756 to 21532, the measured size with no headroom: the per-ticket design-document glob and its note left the command (322 bytes in every build). Raised by #781 from 21,532 to 21,656, the measured size with no headroom (+124 bytes): the analysis folder is claimed with plan-files.cjs in place of mkdir -p, and the PR body is fetched only for a pr_number of digits only, and the report date takes the stamp of the folder. #848 (base to final): Old value: 21656. New value: 21699. Reason: Skip DRAFT plans. The shared knowledge step bounds frontmatter reads and uses shorter locator text. #885: Old value: 21699. New value: 21384. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes."
+      "description": "D-CMD-SIZE (#648, AC-33): dist/compliance-off/commands/bug-analysis.md, the compliance-off build, in bytes. Measured 21,873 after the host text was cut for #718, 22,060 after the shared command partials were cut for #715, 22,296 after the shared root step was cut again for #683, 22,487 after the roots were resolved by one script call for #683, and 23,193 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (23,301 after the knowledge write-back filter and the index file name were restored for #675,23,293 after the decisions partial was condensed for #675, 23,463 after the knowledge partial was condensed for #675, 23,882 after the docs root was condensed for #675, 23,890 at #677, 24,107 at its first build), with no headroom. The rule sets no comparison with the all-on build. It rose by 68 bytes to 23,958 at #677, because the scanner wait now names the file that sets the status: a run could read the wrong file and report a scan as completed. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 21854. Lowered by #756 to 21532, the measured size with no headroom: the per-ticket design-document glob and its note left the command (322 bytes in every build). Raised by #781 from 21,532 to 21,656, the measured size with no headroom (+124 bytes): the analysis folder is claimed with plan-files.cjs in place of mkdir -p, and the PR body is fetched only for a pr_number of digits only, and the report date takes the stamp of the folder. #848 (base to final): Old value: 21656. New value: 21699. Reason: Skip DRAFT plans. The shared knowledge step bounds frontmatter reads and uses shorter locator text. #885: Old value: 21699. New value: 21384. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. Old value: 21384. New value: 21416. Reason: Bug-analysis passes the PR body by path and removes a duplicate order."
     },
     {
       "id": "command-bug-analysis-both-off-max",
-      "ceiling": 18658,
-      "pattern": "['bug-analysis', 'both-off', 18_658],",
+      "ceiling": 18690,
+      "pattern": "['bug-analysis', 'both-off', 18_690],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE (#648, AC-33): dist/curation-compliance-off/commands/bug-analysis.md, the build with curation and compliance both off, in bytes. Measured 19,147 after the host text was cut for #718, 19,334 after the shared command partials were cut for #715, 19,406 after the shared root step was cut again for #683, 19,518 after the roots were resolved by one script call for #683, and 19,599 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (19,653 after the knowledge write-back filter and the index file name were restored for #675,19,645 after the knowledge partial was condensed for #675, 20,064 after the docs root was condensed for #675, 20,072 at #677, 20,203 at its first build), with no headroom. The rule sets no comparison with the other builds. It rose by 68 bytes to 20,140 at #677, because the scanner wait now names the file that sets the status: a run could read the wrong file and report a scan as completed. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 19128. Lowered by #756 to 18806, the measured size with no headroom: the per-ticket design-document glob and its note left the command (322 bytes in every build). Raised by #781 from 18,806 to 18,930, the measured size with no headroom (+124 bytes): the analysis folder is claimed with plan-files.cjs in place of mkdir -p, and the PR body is fetched only for a pr_number of digits only, and the report date takes the stamp of the folder. #848 (base to final): Old value: 18930. New value: 18973. Reason: Skip DRAFT plans. The shared knowledge step bounds frontmatter reads and uses shorter locator text. #885: Old value: 18973. New value: 18658. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes."
+      "description": "D-CMD-SIZE (#648, AC-33): dist/curation-compliance-off/commands/bug-analysis.md, the build with curation and compliance both off, in bytes. Measured 19,147 after the host text was cut for #718, 19,334 after the shared command partials were cut for #715, 19,406 after the shared root step was cut again for #683, 19,518 after the roots were resolved by one script call for #683, and 19,599 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (19,653 after the knowledge write-back filter and the index file name were restored for #675,19,645 after the knowledge partial was condensed for #675, 20,064 after the docs root was condensed for #675, 20,072 at #677, 20,203 at its first build), with no headroom. The rule sets no comparison with the other builds. It rose by 68 bytes to 20,140 at #677, because the scanner wait now names the file that sets the status: a run could read the wrong file and report a scan as completed. May be LOWERED, never raised: a command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean descriptions, the rest) to 19128. Lowered by #756 to 18806, the measured size with no headroom: the per-ticket design-document glob and its note left the command (322 bytes in every build). Raised by #781 from 18,806 to 18,930, the measured size with no headroom (+124 bytes): the analysis folder is claimed with plan-files.cjs in place of mkdir -p, and the PR body is fetched only for a pr_number of digits only, and the report date takes the stamp of the folder. #848 (base to final): Old value: 18930. New value: 18973. Reason: Skip DRAFT plans. The shared knowledge step bounds frontmatter reads and uses shorter locator text. #885: Old value: 18973. New value: 18658. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. Old value: 18658. New value: 18690. Reason: Bug-analysis passes the PR body by path and removes a duplicate order."
     },
     {
       "id": "command-code-review-compliance-off-max",
@@ -1326,11 +1326,11 @@
     },
     {
       "id": "skill-docs-framework-max",
-      "ceiling": 8491,
-      "pattern": "['docs-framework', 8_491],",
+      "ceiling": 8489,
+      "pattern": "['docs-framework', 8_489],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "src/assets/skills/docs-framework/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 10,431, after the cut from 12,642. Lowered to 8,777 by #756, the measured size with no headroom: the workflow-run rows of the artifact tree (tickets, per-ticket design folders, wave reports and wave evidence), the Exceptions section and the workflow naming rules left the skill. Raised by #774 from 8,777 to 8,782, the measured size with no headroom (+5 bytes, under the approved maximum of +85): the artifact tree gained the /plan run folder and the two /code-review text files, the Who Writes What line names the agents that write the run folder (Skim, Design and Synthesize), and /plan joined the commands that create their own run directory (+284 bytes). The skill held 8,464 after the byte cuts of #774, and the design-document example that a guard pins came back (+43 bytes). No safe cut paid for the rest: the other sections are tree rows, naming rules and helper functions that guards pin. Lowered by #781 from 8,782 to 8,491, the measured size with no headroom (-291 bytes): the shell forms of the topic slug and the folder helpers with mkdir -p left the skill, and one line names the claim script."
+      "description": "src/assets/skills/docs-framework/SKILL.md, in bytes. No agent preloads it: a run loads it with the Skill tool when it invokes the skill, and reads it again in every later turn. Added by #718 (lean on-demand skills) at 10,431, after the cut from 12,642. Lowered to 8,777 by #756, the measured size with no headroom: the workflow-run rows of the artifact tree (tickets, per-ticket design folders, wave reports and wave evidence), the Exceptions section and the workflow naming rules left the skill. Raised by #774 from 8,777 to 8,782, the measured size with no headroom (+5 bytes, under the approved maximum of +85): the artifact tree gained the /plan run folder and the two /code-review text files, the Who Writes What line names the agents that write the run folder (Skim, Design and Synthesize), and /plan joined the commands that create their own run directory (+284 bytes). The skill held 8,464 after the byte cuts of #774, and the design-document example that a guard pins came back (+43 bytes). No safe cut paid for the rest: the other sections are tree rows, naming rules and helper functions that guards pin. Lowered by #781 from 8,782 to 8,491, the measured size with no headroom (-291 bytes): the shell forms of the topic slug and the folder helpers with mkdir -p left the skill, and one line names the claim script. Old value: 8491. New value: 8489. Reason: The current skill has room to list the bug-analysis PR body file."
     },
     {
       "id": "skill-agent-references-max",
@@ -1510,19 +1510,19 @@
     },
     {
       "id": "debug-agent-body-max",
-      "ceiling": 9323,
-      "pattern": "['debug', 'on', 9_323],",
+      "ceiling": 9348,
+      "pattern": "['debug', 'on', 9_348],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Debug agent body of the curation-on build, dist/agents/debug.md, in bytes. Every turn of every Debug spawn reads it (opus, four spawns per /bug-analysis run, one per focus). Added by #718 (lean other targets) at 9,411, after the cut from 11,206. Lowered by #706 (lean descriptions, the rest) to 9386. #848: 9386 to 9323 bytes to put severity and confidence on the title line and shorten the examples."
+      "description": "The Debug agent body of the curation-on build, dist/agents/debug.md, in bytes. Every turn of every Debug spawn reads it (opus, four spawns per /bug-analysis run, one per focus). Added by #718 (lean other targets) at 9,411, after the cut from 11,206. Lowered by #706 (lean descriptions, the rest) to 9386. #848: 9386 to 9323 bytes to put severity and confidence on the title line and shorten the examples. Old value: 9323. New value: 9348. Reason: Debug reads the PR body file as data and uses the same recommendation as Review."
     },
     {
       "id": "debug-agent-body-curation-off-max",
-      "ceiling": 8963,
-      "pattern": "['debug', 'off', 8_963],",
+      "ceiling": 8988,
+      "pattern": "['debug', 'off', 8_988],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "The Debug agent body of the curation-off build, dist/curation-off/agents/debug.md, in bytes. Added by #718 (lean other targets) at 9,051, after the cut from 10,686. Lowered by #706 (lean descriptions, the rest) to 9026. #848: 9026 to 8963 bytes to put severity and confidence on the title line and shorten the examples."
+      "description": "The Debug agent body of the curation-off build, dist/curation-off/agents/debug.md, in bytes. Added by #718 (lean other targets) at 9,051, after the cut from 10,686. Lowered by #706 (lean descriptions, the rest) to 9026. #848: 9026 to 8963 bytes to put severity and confidence on the title line and shorten the examples. Old value: 8963. New value: 8988. Reason: Debug reads the PR body file as data and uses the same recommendation as Review."
     },
     {
       "id": "skim-body-max",
