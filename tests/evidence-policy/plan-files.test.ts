@@ -1339,9 +1339,9 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         expectPromoted(file, reviewNames, text);
       });
 
-      it.each(['agentId: sample\n', '<usage>\nsubagent_tokens: 12\n</usage>\n',
+      it.each(['\n \t\r\n', 'agentId: sample\n', '<usage>\nsubagent_tokens: 12\n</usage>\n',
         '\nagentId: sample\n<usage>subagent_tokens: 12</usage>\n\n',
-      ])('keeps only the report before the platform trailer %j', (trailer) => {
+      ])('keeps only the report before a blank or platform trailer %j', (trailer) => {
         const file = stageAt(claimRun());
         fs.writeFileSync(file, encode(cleanReview) + trailer);
         expectPromoted(file, reviewNames, cleanReview);
@@ -1392,7 +1392,14 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expect(fs.readFileSync(file, 'utf8')).toBe(text);
     });
 
-    it.each(['Focused assessment', 'JavaScript'])('keeps the unusual title %s with one note', (title) => {
+    it.each(['Using {children} in React', '如何缓存'])('keeps the free research question %s without a note', (title) => {
+      const file = stageAt(claimRun('research'), 'external');
+      const text = external.replace('External Research: Topic', title);
+      fs.writeFileSync(file, text);
+      expectPromoted(file, externalNames, text);
+    });
+
+    it.each(['Focused assessment', 'JavaScript', '性能'])('keeps the unusual title %s with one note', (title) => {
       const file = stageAt(claimRun());
       const text = cleanReview.replace('Security', title);
       fs.writeFileSync(file, text);
@@ -1433,7 +1440,6 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['wrong first line', cleanReview.replace(reviewStart, 'Review Report')],
       ['end line in capitals', cleanReview.replace(reviewEnd, reviewEnd.toUpperCase())],
       ['end line twice', cleanReview.replace(reviewEnd, `${reviewEnd}\n${reviewEnd}`)],
-      ['extra final newline', `${cleanReview}\n`],
       ['empty body', `${reviewStart}\n \n${reviewEnd}\n`],
       ['end line quoted inside a code fence', cleanReview.replace('No findings.', `~~~\n${reviewEnd}\n~~~`)],
       ['one-space body indent', frame(cleanReview).replace('  No findings.', ' No findings.')],

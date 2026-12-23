@@ -87,7 +87,7 @@
 // It requires the kind's start and end lines, a nonblank body, balanced fences, and for
 // review and bug analysis reports, ordered anchors that match the whole-file Confidence count.
 // Remove the two-space frame, if present. Check the title against the report name.
-// Save through the last end line outside a fence. Drop a platform trailer without a note.
+// Save through the last end line outside a fence. Drop blank lines and platform trailers without a note.
 // For other text, refuse report structure or print a short note. A refusal keeps the staging bytes.
 //
 // Only the plan folder has the tracking rule: a team may commit reviews, bug analyses,
@@ -1019,7 +1019,8 @@ function completeReport(bytes, format) {
   let body = false;
   let anchors = 0;
   let confidence = 0;
-  let title = '';
+  /** @type {string | undefined} */
+  let title;
   for (let pos = 0, index = 0; pos < text.length; index++) {
     const nl = text.indexOf('\n', pos);
     const end = nl === -1 ? text.length : nl;
@@ -1034,7 +1035,7 @@ function completeReport(bytes, format) {
       } else {
         const match = expected.exec(line);
         if (match === null) return null;
-        title = match[1] ?? (/^# (.*?) Research\b/iu.exec(line)?.[1] ?? line.slice(2));
+        title = match[1] ?? /^# (.*?) Research\b/iu.exec(line)?.[1];
       }
       continue;
     }
@@ -1048,7 +1049,7 @@ function completeReport(bytes, format) {
 
 /** @param {string} text */
 function reportTitleKey(text) {
-  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 /** @param {ReportFamily} family @param {string} name @param {string} title */
@@ -1074,9 +1075,6 @@ function knownReportTrailer(text) {
 
 /** @param {string} text @param {boolean} framed */
 function reportTrailerState(text, framed) {
-  if (text === '') return {};
-  // Keep the refusal of extra blank lines after a report with no trailer.
-  if (text.trim() === '') return { defect: 'the report format is invalid' };
   if (knownReportTrailer(text)) return {};
   let first = '';
   let previousFilled = false;
@@ -1119,7 +1117,7 @@ function promoteReport(target, final, family, name) {
   if (split === null || report === null) return fail(EXIT_CODES.REFUSED, 'the report format is invalid');
   const trailer = reportTrailerState(read.bytes.toString('utf8', split.end), split.framed);
   if (trailer.defect !== undefined) return fail(EXIT_CODES.REFUSED, trailer.defect);
-  const title = name === REPORT_SUMMARIES[family] ? {} : reportTitleState(family, name, report.title);
+  const title = report.title === undefined ? {} : reportTitleState(family, name, report.title);
   if (title.defect !== undefined) return fail(EXIT_CODES.REFUSED, title.defect);
   if (split.framed || split.end < read.bytes.length) publishCleanReport(target, final, split.body, mode);
   else fs.renameSync(target, final);
