@@ -284,8 +284,8 @@ const SAVE_GATES = [
   [/`The report follows:`.*\bexactly (?:two|2) leading spaces\b/, 'remove the two-space hand-back frame'],
   [/\bafter the end line\b.*\bstays in the body\b/, 'pass trailer text to promotion'],
   [/\bfirst line\b.*\bmatch\b.*\bOne line\b.*\bend line\b/, 'test both boundaries'],
-  [/\bgroups\b[^.\n]*\bat most 4\b/, 'save in groups of at most four'],
-  [/\bthis group\b.*`\{name\}: saved`.*\bonly when\b.*\bcheck, Write and promotion\b.*\ball passed\b.*\bone attempt\b.*`\{name\}: not saved`/, 'require three successes in one attempt to mark saved'],
+  [/\bbatches\b[^.\n]*\bat most 4\b/, 'save in batches of at most four'],
+  [/\bthis group\b.*\bno batch\b.*`\{name\}: saved`.*\bonly when\b.*\bcheck, Write and promotion\b.*\ball passed\b.*\bone attempt\b.*`\{name\}: not saved`/, 'give each spawn a status and require three successes in one attempt to mark saved'],
   [/`Report not saved: \{p\} \(\{reason\}\)\. Run \{rerun\} again\.`/, 'use the not-saved status line'],
 ] as const
 
@@ -294,7 +294,8 @@ describe('report save protocol', () => {
     ['run_in_background: true` and `sleep 3600', 'run_in_background: true` and `sleep 7200', 'start one bounded timer for this group'],
     ['this group\'s timer ended', 'any timer ended', 'only the current wait timer can expire pending replies'],
     ['The report follows:', 'The answer follows:', 'remove the two-space hand-back frame'],
-    ['groups of at most 4', 'groups of at most 5', 'save in groups of at most four'],
+    ['batches of at most 4', 'batches of at most 5', 'save in batches of at most four'],
+    [', also one in no batch', '', 'give each spawn a status and require three successes in one attempt to mark saved'],
     [CHECK, CHECK.replace('check ', 'claim '), 'check requires its own OK and zero exit'],
     ['`OK={p}.part` line and `exit=0`', '`OK={p}.part` line or `exit=0`', 'check requires its own OK and zero exit'],
     [PROMOTE, PROMOTE.replace('report ', 'check '), 'promote only checked and written reports; require OK and zero exit and show notes'],
@@ -307,7 +308,7 @@ describe('report save protocol', () => {
     ['only if the first attempt wrote the staging file', 'in every case', 'retry only after a Write to staging'],
     ['Use no other write method.', 'Use no other write method. Use Edit if Write fails.', 'use one Write only for a checked path'],
     ['Use no other write method.', 'Use no other write method. When a check fails, write the file anyway.', 'use one Write only for a checked path'],
-    ['check, Write and promotion all passed', 'check and Write both passed', 'require three successes in one attempt to mark saved'],
+    ['check, Write and promotion all passed', 'check and Write both passed', 'give each spawn a status and require three successes in one attempt to mark saved'],
     ['with every argument', 'without arguments', 'use the command-specific rerun with its arguments'],
     ['record `write failed`', 'record `write denied`', 'use only the five save failure reasons'],
   ])('rejects a fault at %s', (from, to, defect) => {
