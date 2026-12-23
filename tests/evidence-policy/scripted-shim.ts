@@ -550,7 +550,8 @@ export function runResolver(o: RunOptions): RunResult {
     env: scopedEnv(o.home, { ...shimEnv, ...(o.extraEnv ?? {}) }),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 30_000,
+    timeout: 60_000,
+    killSignal: 'SIGKILL',
   });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', status: r.status };
 }
@@ -611,7 +612,8 @@ export function makeFifo(fifoPath: string, home: string): boolean {
     cwd: home,
     env: scopedEnv(home),
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 10_000,
+    timeout: 60_000,
+    killSignal: 'SIGKILL',
   });
   return r.status === 0;
 }

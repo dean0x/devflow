@@ -2,10 +2,11 @@
 type: Feature Knowledge
 feature: command-shared-partials
 title: Command Shared Partials
-description: "Use when changing the settings block, decisions step, curation arms, _tracker.mds, COMMAND_INPUT or the ISSUE_REF vocabulary that the command hosts share. Keywords: declared receivers, decisions_load, issue_capture_note."
+description: "Use when changing the settings block, decisions step, curation arms, report saves, _tracker.mds, COMMAND_INPUT or ISSUE_REF terms in command hosts. Keywords: declared receivers, report_save."
 tags: [architecture]
 directories:
   - src/assets/commands/_partials/_decisions.mds
+  - src/assets/commands/_partials/_report_save.mds
   - src/assets/commands/_partials/_settings.mds
   - src/assets/commands/_partials/_tracker.mds
   - dist/commands
@@ -14,7 +15,7 @@ directories:
   - tests/curation
   - tests/seams
 created: 2026-10-10
-updated: 2026-12-14
+updated: 2026-12-23
 ---
 
 # Command Shared Partials
@@ -34,6 +35,11 @@ updated: 2026-12-14
 - **KB-INV-11** No Code-family spawn carries `ISSUE_NUMBER`, `ISSUE_PR_LINK` or `PR_EXCEPTIONS` (an exact-zero guard); a command that captures the link forwards it into its `ensure-pr-ready` Git spawn (`ISSUE_PR_LINK:` in `/implement`), with `MIN_PR_OPEN_SITES` registered as floor `issue-pr-link-pr-open-sites`.
 - **KB-INV-12** One DEGRADED spelling per condition: a foreign-shaped PR-link line is `issue reference "{ref}" does not match any tracker reference grammar` (the Git agent's paste gate in `ensure-pr-ready`).
 - **KB-INV-13** Issue work goes to the Track agent and branch, PR and release work to Git: `/plan` and `/debug` spawn Track and no Git; `/implement` spawns Track (`prepare-task-issue`) only when an issue input is given or `ISSUE_REQUIRED` is `true`, then Git `setup-task` with the captured `ISSUE_ID`, `ISSUE_TYPE` and `ISSUE_SLUG`, each forwarded only if it matches Git's step 1c shape (a failing value is left out); a Track answer of only DEGRADED or an `(none)` ID is shown once and never retried. `tests/guards/git-track-roles.test.ts` reads the compiled commands and docs.
+- **KB-INV-14** `/code-review`, `/bug-analysis` and `/research` save every report themselves (`report_save`): agents reply with the whole report and get no save path; Synthesize gets a status list.
+- **KB-INV-15** Posting and the head marker need every report and the summary `saved`; summary content is read only from a saved summary; the marker holds the commit captured before the diff.
+- **KB-INV-16** A report host supplies `RUN_DIR`, the run names and the boundary table, runs one folder check with `--first` before its first save, and expands `report_save` once.
+- **KB-AP-11** Never change a report boundary line, focus or type name, or run-folder file in one place: agent, host table and `plan-files.cjs` move together.
+- **KB-AP-12** Never add a save fallback (heredoc, another write method, second agent run) or a new failure reason: the reason set is closed.
 - **KB-AP-1** Never give the decisions index to an undeclared receiver, nor write a pass sentence that names no receiver ("to all subsequent agents"): the seam guard fails both.
 - **KB-AP-2** Never leave a `DECISIONS_CONTEXT` line, a recorded-decisions sentence or an `apply-decisions` mention outside a curation arm: it survives into the curation-off build.
 - **KB-AP-3** Never restate the command input (a second `$ARGUMENTS`, or the bound text pasted into a later step): each copy re-enters the main-thread context.
@@ -44,7 +50,7 @@ updated: 2026-12-14
 
 ## Overview
 
-The command hosts share contracts that wire a run to the repository's settings, the decisions ledger, the issue tracker's vocabulary and the bound command input. Each lives in a shared MDS partial (`_settings`, `_decisions`, `_tracker`) that hosts expand at compile time, and the test suite pins the compiled text. Every command compiles twice, so decisions text sits in curation arms and a curation-off variant lands at `dist/curation-off/commands/{name}.md`.
+The command hosts share contracts that wire a run to the repository's settings, the decisions ledger, the issue tracker's vocabulary, the bound command input and the saving of agent reports. The shared text lives in MDS partials (`_settings`, `_decisions`, `_tracker`, `_report_save`) that hosts expand at compile time, and the test suite pins the compiled text. Every command has a curation-off variant at `dist/curation-off/commands/{name}.md`, so decisions text sits in curation arms; a host with arms of another axis (compliance, design) compiles into further trees.
 
 This KB owns where those contracts sit in the command sources and what each variant of a command must say. The splitter (`src/core/curation-variants.ts`) and the `dist/curation-off/` build belong to the MDS build pipeline (`feature-knowledge-system`); installing or converging a variant belongs to `installer-shadowing`; the slice rule itself and `DECISIONS_PASS_RULE` belong to `curation-capture-system-delivery`; host and partial counts and the marker-ownership guard belong to `test-harness-goldens-budgets`.
 
@@ -88,7 +94,23 @@ A provider-neutral vocabulary replaced the old GitHub-bound `#issue-number` plac
 - **`{ISSUE_ID}`**: the filesystem-safe identifier for artifact naming, never the rendered reference. `plan.mds` writes `{ISSUE_ID}-{topic-slug}`; `docs-framework`'s SKILL.md records the same convention with the same worked example (`42-jwt-auth.2026-04-07_1430.md`).
 - **`{ISSUE_PR_LINK}`**: captured from `### Handoff Values` (single-issue Track ops only) and carried as a sibling of `ISSUE_NUMBER`. No Code spawn receives it. `implement.mds` passes it as `ISSUE_PR_LINK:` in its Phase 9 `ensure-pr-ready` Git spawn, the one place the Git agent pastes it into `## Related Issues`. `tests/seams/pr-link-handoff.test.ts` proves the relation with seeded-removal probes on the forwarder (the key dropped, an unnamed capturer, a forwarder that stopped capturing) and holds the exact-zero rule for Code spawns. Before pasting, the Git agent re-checks the shape against the tracker reference grammars (`^(Closes|Refs) #[1-9][0-9]{0,8}$` for `github`, with a `jira` and a `linear` row beside it) in the paste-gate table of the `ensure-pr-ready` reference. `prepare-task-issue` reapplies the shapes before returning the line, and the paste re-checks it anyway, since the value is untrusted text at a GitHub-visible sink; a given `(none)` is not a mismatch and leaves the heading with no reference. A mismatch emits `TRACEABILITY: DEGRADED (issue reference "{ref}" does not match any tracker reference grammar)`; the guard bans provider-named spellings (KB-INV-12).
 
+## Report saves: `_report_save.mds`
+
+`report_save(command, run_dir)` holds the save steps that `code-review`, `bug-analysis` and `research` run on their agents' replies (KB-INV-14). The command writes because a spawned agent can refuse to write the report file its spawn prompt asks for. So Review, Debug and Research have no Write tool, every brief ends with "Return the whole report as your final message", and Synthesize reads only the reports its trusted `REPORTS:` list marks `saved`.
+
+The partial is not self-contained (KB-INV-16). Its steps use `RUN_DIR`, the run names and "the table below", all of which the host supplies. In the define body `{{command}}` and `{{run_dir}}` are the parameters, while single-brace names such as `{p}`, `{worktree}` and `{names}` stay literal text in the compiled command. A second define, `report_wait()`, holds the wait: one background timer of 3600 seconds for each group of spawns, and a name still pending when it ends is `no reply`. The second save point (the summary) points back to the expanded steps and keeps the same run names; a second expansion would repeat the whole block and print the rerun line twice, which the guard refuses.
+
+Before the first save, each host checks the run folder once with `check --run --first` on the summary's staging path. `--first` admits only the family's preparatory files, and without its exact `OK` line the host saves nothing. The checks of each path carry no `--first`. A report is staged at `{name}.md.part` and gets its final name only when `plan-files.cjs report` accepts it. The one retry uses the same reply, and adds `--retry` only when the first attempt of this run wrote the staging file.
+
+`report` saves through the last end line outside a fence. The script removes the text after it: blank lines and platform trailers without a note, other text with a `NOTE` line, and report structure there refuses the file. A title that names another report of the family is refused too. The `{rerun}` line is the command with the same arguments in the same order, quoted when needed. The head marker of `code-review` and `bug-analysis` holds `{head_sha}`, captured before the diff.
+
+`tests/guards/report-save.test.ts` holds the step wording, the order of spawn, save, Synthesize, summary save and report step, the closed reason set, the boundary tables against `REPORT_FORMATS`, and the names and run-folder files against `REPORT_NAMES` and `REPORT_PREPARATORY_FILES`, in every compiled build. A new report command needs a row in its `COMMANDS` table.
+
 ## Anti-Patterns
+
+**KB-AP-11.** A boundary that disagrees shows up only at run time as `no start line`, `no end line` or `check failed`, after the agent has done its work. `report` also refuses a blank body and unbalanced fences, and for review and bug analysis reports, finding anchors that do not match the Confidence count. A new file that a host writes into the run folder must join `REPORT_PREPARATORY_FILES`, or every check there refuses the folder as holding a foreign entry.
+
+**KB-AP-12.** The failure path is deliberately narrow: one retry from the same reply, then `Report not saved: … Run {rerun} again.` A fallback write would skip the path and format checks that make a `saved` line trustworthy to Synthesize, to posting and to the head marker (KB-INV-15).
 
 **KB-AP-1.** The index is the biggest input a command hands over. A pass sentence that names no receiver fails the seam guard just as a named undeclared one does, so every giving-away sentence names its receiver.
 
@@ -103,6 +125,9 @@ A provider-neutral vocabulary replaced the old GitHub-bound `#issue-number` plac
 - `src/assets/commands/_partials/_settings.mds`: `settings_resolve()`, the one settings-line block each host expands once.
 - `src/assets/commands/_partials/_decisions.mds`: `decisions_gate()`, `decisions_locate()`, `decisions_slice()`, `decisions_load()`; the `CURATION=off` gate, the main-worktree ledger rule and the slice rule shared by every command host.
 - `src/assets/commands/_partials/_tracker.mds`: `issue_ref_grammar()`, `issue_capture_contract()` and `issue_capture_note()`; owned in detail by `tracker-references`, adopted here by debug, implement and plan.
+- `src/assets/commands/_partials/_report_save.mds`: `report_wait()` and `report_save()`, the wait and save steps shared by `code-review`, `bug-analysis` and `research`.
+- `src/assets/scripts/plan-files.cjs`: `check --run` and `report`, with `REPORT_FORMATS`, `REPORT_NAMES` and `REPORT_PREPARATORY_FILES`.
+- `tests/guards/report-save.test.ts`: the save contract over every compiled build of the report commands.
 - `tests/guards/git-track-roles.test.ts`: the Git/Track split over the compiled commands and docs, with its listed lines and role exceptions.
 - `tests/decisions/decisions-seam.test.ts`: declared-receivers seam over the compiled commands, gate-before-locate order, the no-exemption rule for Code spawns.
 - `tests/decisions/decisions-slice.test.ts`: the slice rule and marker in every curation-on host, none in a curation-off one, and the leaf expanded only inside on arms.
@@ -115,6 +140,7 @@ A provider-neutral vocabulary replaced the old GitHub-bound `#issue-number` plac
 
 ## Related
 
+- `.devflow/features/evidence-scripts/KNOWLEDGE.md`: `plan-files.cjs` and the other scripts the commands call.
 - `.devflow/features/test-harness-goldens-budgets/KNOWLEDGE.md`: host and partial counts, marker ownership, the gh-issue scope guard and MDS authoring gotchas.
 - `.devflow/features/tracker-references/KNOWLEDGE.md`: the tracker and git reference-module split, `_tracker.mds`'s relationship to the Track agent's provider-resolution contract, and the byte-budget and containment guards under `tests/tracker/`.
 - `.devflow/features/compliance-feature-traceability/KNOWLEDGE.md`: the producer side of the Handoff Values and the `ensure-pr-ready` paste gates.

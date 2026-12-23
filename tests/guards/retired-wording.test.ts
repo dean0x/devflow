@@ -543,10 +543,12 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     ['sleep 25', 'the Monitor heartbeat loop'],
     ['25s heartbeat', 'the Monitor heartbeat that kept an agent alive past a watchdog that does not fire during a tool run'],
     ['select:Monitor', 'the ToolSearch call that pre-loaded Monitor for the poll'],
-    ['run_in_background: true', 'the Bash parameter that launched the background run'],
+    // Report waits use this parameter only for the reply timer.
+    ['run_in_background: true', 'the Bash parameter that launched the background run', /run_in_background: true(?!` and `sleep 3600`\.$)/m],
     ['<BASE>.done', 'the sentinel file the poll waited on'],
-  ] as const).map(([literal, what]): RetiredEntry => ({
+  ] as const).map(([literal, what, pattern]): RetiredEntry => ({
     literal,
+    ...(pattern === undefined ? {} : { pattern }),
     removedFrom: 'src/assets/agents/{code,validate,test}.md and src/assets/commands/_partials/_engine.mds (the background-and-poll procedure)',
     scope: ['src/assets/agents/', 'src/assets/commands/', 'dist/commands/'],
     justification:
@@ -900,6 +902,14 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
       violations,
       `Retired literals found in corpus:\n${violations.join('\n')}`,
     ).toHaveLength(0);
+  });
+
+  it('flags background work but permits the report reply timer', () => {
+    const relPath = 'src/assets/commands/_partials/_report_save.mds';
+    const timer = 'Bash with `run_in_background: true` and `sleep 3600`.';
+    expect(collectRetiredLiteralViolations([{ relPath, content: timer }])).toEqual([]);
+    expect(collectRetiredLiteralViolations([{ relPath, content: timer.replace('sleep 3600', 'npm run build') }]))
+      .toEqual([expect.stringContaining('contains retired literal "run_in_background: true"')]);
   });
 
   it('non-vacuity: a seeded retired literal in a synthetic corpus entry fails the guard (mechanic 2, M12a)', () => {

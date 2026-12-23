@@ -8,8 +8,8 @@
  *     `apply-feature-knowledge` and its own body says to check a kept assertion against the code;
  *   - Setup holds its input rules in its Core rules, so it drops `boundary-validation`;
  *   - Synthesize reads no skill: the three review categories sit in its review mode as a table
- *     (`review-methodology` is gone), and its callers pass every output path (`docs-framework` is gone,
- *     with `/plan` and `/research` loading the skill on the main thread where they name a document);
+ *     (`review-methodology` is gone), and its report commands save its reply (`docs-framework` is gone).
+ *     `/plan` and `/research` load the skill in the main session where they name a document;
  *   - Triage drops `security` for D-TRIAGE-SECURITY-INLINE: the security-finding definition and the
  *     never-quote-a-live-secret rule, inline in about 400 bytes.
  *
@@ -185,17 +185,17 @@ describe('/plan and /research load docs-framework where they name a document (D-
     expect(path, 'the path is built after the load').toBeGreaterThan(load)
   })
 
-  it('/research loads it once, in Phase 2 and before the first output path is named', () => {
+  it('/research loads it once, in Phase 2 and before the report directory claim', () => {
     const text = requireDistFile('research.md')
     const hits = loadLines(text)
     expect(hits).toHaveLength(1)
     expect(hits[0]).toContain('Load via Skill tool: `devflow:docs-framework`')
     const phase = text.indexOf('### Phase 2: Requirements')
     const load = text.indexOf(hits[0])
-    const output = text.indexOf('- `OUTPUT_PATH`:')
+    const claim = text.indexOf("claim research '{topic-slug}'")
     expect(phase, 'Phase 2 was not found').toBeGreaterThan(-1)
     expect(load, 'the load comes after the Phase 2 heading').toBeGreaterThan(phase)
-    expect(output, 'the first output path comes after the load').toBeGreaterThan(load)
+    expect(claim, 'the directory claim comes after the load').toBeGreaterThan(load)
   })
 
   it('no other command and no agent names the skill: every other writer is handed its paths', () => {

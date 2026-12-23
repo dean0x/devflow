@@ -74,6 +74,7 @@ import {
   DENY_AGENT_KEEP,
   KEEP_AGENTS,
   MCP_DENY_AGENTS,
+  RESEARCH_FILE_TOOLS,
   SHARED_DENYLIST,
   type AgentConfigRow,
 } from '../fixtures/agent-config.js';
@@ -89,6 +90,10 @@ const COMMANDS_DIR = path.join(ROOT, 'src', 'assets', 'commands');
 const DENY_AGENTS: readonly string[] = Object.entries(AGENT_CONFIG)
   .filter(([, row]) => row.policy.kind === 'deny')
   .map(([slug]) => slug);
+
+function keptTools(name: string): readonly string[] {
+  return name === 'research' ? DENY_AGENT_KEEP.filter(tool => !RESEARCH_FILE_TOOLS.includes(tool)) : DENY_AGENT_KEEP;
+}
 
 /** The frontmatter keys an agent file may carry; a misspelt key would silently ship nothing. */
 const KNOWN_KEYS: readonly string[] = [
@@ -253,7 +258,7 @@ function collectDenylistViolations(name: string, fm: AgentFrontmatter): string[]
     if (isAllowedWildcard(tool)) continue;
     if (tool === 'WebFetch' || tool === 'WebSearch' || tool.startsWith('mcp__')) {
       out.push(`${name}.md: denies "${tool}"; a denylist agent keeps its MCP and web access`);
-    } else if (KEEP_AGENTS.includes(name) && DENY_AGENT_KEEP.includes(tool)) {
+    } else if (KEEP_AGENTS.includes(name) && keptTools(name).includes(tool)) {
       out.push(`${name}.md: denies "${tool}"; ${name} keeps it`);
     }
   }
@@ -671,14 +676,14 @@ describe('one shared denylist (D-SHARED-DENYLIST)', () => {
     }
   });
 
-  it('Code, Fix, Refactor and Research deny exactly the list, Code, Fix and Refactor declare no tools, and Harden and Polish deny it plus Skill and mcp__*', () => {
+  it('denylist agents deny the shared list plus only their own extra tools', () => {
     expect(CODE_AGENT_TYPES.length, 'the loop covers the whole family').toBeGreaterThan(0);
     for (const slug of CODE_AGENT_TYPES.map(codeSlugOf)) {
       expect(sameSet(agent(slug).fm.disallowedTools ?? [], SHARED_DENYLIST), slug).toBe(true);
       expect(agent(slug).fm.tools, slug).toBeNull();
       expect(agent(slug).fm.keys, slug).not.toContain('tools');
     }
-    expect(sameSet(agent('research').fm.disallowedTools ?? [], SHARED_DENYLIST), 'research').toBe(true);
+    expect(sameSet(agent('research').fm.disallowedTools ?? [], [...SHARED_DENYLIST, ...RESEARCH_FILE_TOOLS]), 'research').toBe(true);
     for (const name of ['harden', 'polish']) {
       expect(sameSet(agent(name).fm.disallowedTools ?? [], [...SHARED_DENYLIST, 'Skill', 'mcp__*']), name).toBe(true);
     }
@@ -742,20 +747,16 @@ describe('one shared denylist (D-SHARED-DENYLIST)', () => {
     for (const slug of CODE_AGENT_TYPES.map(codeSlugOf)) expect(KEEP_AGENTS, slug).toContain(slug);
     expect(KEEP_AGENTS).toContain('research');
     for (const slug of MCP_DENY_AGENTS) expect(KEEP_AGENTS, slug).not.toContain(slug);
-    const denied = [
-      ...SHARED_DENYLIST,
-      ...KEEP_AGENTS.flatMap(slug => {
-        const policy = AGENT_CONFIG[slug].policy;
-        return policy.kind === 'deny' ? policy.extra : [];
-      }),
-    ];
-    expect(DENY_AGENT_KEEP.filter(tool => denied.includes(tool))).toEqual([]);
+    for (const slug of KEEP_AGENTS) {
+      const denied = expectedDenylist(AGENT_CONFIG[slug]) ?? [];
+      expect(keptTools(slug).filter(tool => denied.includes(tool)), slug).toEqual([]);
+    }
     expect(DENY_AGENT_KEEP.filter(tool => tool.startsWith('mcp__'))).toEqual([]);
   });
 
   it('known-bad probe: a kept tool added to any keep-set agent\'s row is reported, once, by name', () => {
     for (const slug of KEEP_AGENTS) {
-      for (const kept of DENY_AGENT_KEEP) {
+      for (const kept of keptTools(slug)) {
         const fm = renderRow(slug, AGENT_CONFIG[slug], f => { f.disallowedTools = [...(f.disallowedTools ?? []), kept]; });
         const violations = collectDenylistViolations(slug, fm);
         expect(violations, `${slug} denying ${kept}`).toHaveLength(1);
@@ -869,8 +870,8 @@ describe('tool/body agreement (D-TOOL-BODY-MATCH)', () => {
   it('sees both a call and a "the X tool" phrase on the live corpus', () => {
     const reviewBody = collectToolInvocations(agent('review').body);
     expect(reviewBody.some(inv => inv.tool === 'Skill' && !inv.negated)).toBe(true);
-    const debugBody = collectToolInvocations(agent('debug').body);
-    expect(debugBody.some(inv => inv.tool === 'Write' && !inv.negated)).toBe(true);
+    const synthesizeBody = collectToolInvocations(agent('synthesize').body);
+    expect(synthesizeBody.some(inv => inv.tool === 'Read' && !inv.negated)).toBe(true);
   });
 
   const allFindings = (): ToolBodyViolation[] =>

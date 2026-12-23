@@ -32,6 +32,14 @@ Report cap: [the final message is at most about 1,500 tokens; longer material go
 [What to escalate vs handle autonomously]
 ```
 
+If the agent returns a report as text and writes no file, use this cap line instead:
+
+```markdown
+Report cap: none. No report file. Return the whole report, even with zero findings.
+```
+
+For such agents, `/code-review`, `/bug-analysis` and `/research` save each report and the summary.
+
 ## Tool Restrictions
 
 Use the `tools` frontmatter field to restrict which tools an agent can access. Claude Code enforces this at platform level — the agent physically cannot call tools outside the allowlist. This is far more reliable than prompt-level prohibitions.
@@ -46,7 +54,7 @@ tools: ["Bash", "Read"]
 When an agent only needs a subset of tools, prefer platform-enforced restriction over prompt instructions. An agent holds one tool policy, never both:
 
 - **Allowlist (`tools:`)** — the agent holds exactly the tools named. This is the default for an agent that needs no user-environment MCP or web access. A whole-server entry `mcp__<server>` grants every tool that server exposes, deferred behind `ToolSearch`; an entry for a server that is not connected grants nothing and does not block launch. Git and Tracker list only built-in tools in source, and the installer appends one `mcp__<name>` per configured tracker server.
-- **Denylist (`disallowedTools:`)** — the agent keeps every tool except the ones named, MCP and web tools included. Use it where the agent must keep that access (Code, Fix, Refactor, Research). Code, Fix, Refactor, Research, Harden and Polish also deny `Monitor`, `TaskStop`, `Workflow`, `Artifact`, `ListAgents` and `ReportFindings`, because no path of these agents uses them, and each start pays tokens for every tool it lists. They start, stop and message no agent and publish no page. None of them starts a background run: Harden runs only the test files it changed, and Polish runs no build, test or lint command. The end notice re-invokes a spawned subagent whose foreground call passes its timeout, so none needs `Monitor`. None of them reports findings with `ReportFindings`: Harden reports in its final message and Research writes its findings to `OUTPUT_PATH`. Harden and Polish also deny `mcp__*`, which drops every MCP tool and keeps web access, so code scanning runs in Code alone. Spell every other name out: a wildcard removes every name it matches.
+- **Denylist (`disallowedTools:`)** — the agent keeps every tool except the ones named, MCP and web tools included. Use it where the agent must keep that access (Code, Fix, Refactor, Research). Code, Fix, Refactor, Research, Harden and Polish also deny `Monitor`, `TaskStop`, `Workflow`, `Artifact`, `ListAgents` and `ReportFindings`, because no path of these agents uses them, and each start pays tokens for every tool it lists. They start, stop and message no agent and publish no page. None of them starts a background run: Harden runs only the test files it changed, and Polish runs no build, test or lint command. The end notice re-invokes a spawned subagent whose foreground call passes its timeout, so none needs `Monitor`. None of them uses `ReportFindings`. Harden and Research return their findings in their final messages. Research also denies `Write` and `Edit`. `/research` saves the reports from the replies. Harden and Polish also deny `mcp__*`, which drops every MCP tool and keeps web access, so code scanning runs in Code alone. Spell every other name out: a wildcard removes every name it matches.
 
 Add a new key as a YAML block list, with one name per line. Agent overrides change only `model:`, `provider:`, and `effort:`. The tracker-server stamp is the only installer edit to a `tools:` line.
 

@@ -36,6 +36,8 @@ disallowedTools:
   - Artifact
   - ListAgents
   - ReportFindings
+  - Write
+  - Edit
 omitClaudeMd: true
 ---
 
@@ -45,7 +47,6 @@ omitClaudeMd: true
 
 - **RESEARCH_TYPE**: `codebase` | `external` | `market` | `competitor` | `technology`
 - **RESEARCH_QUESTION**: The specific question to investigate
-- **OUTPUT_PATH**: Where to write findings (e.g., `.devflow/docs/research/{topic}/{timestamp}/{type}.md`)
 <!-- curation:on -->
 - **DECISIONS_CONTEXT** (optional): Compact index of active ADR/PF entries. `(none)` when absent.
 <!-- curation:end -->
@@ -84,7 +85,7 @@ Load the skill of its row: `Skill(skill="devflow:research-{RESEARCH_TYPE}")`. If
 <!-- curation:on -->
 ### 3. Apply Decisions
 
-Follow `devflow:apply-decisions` for the DECISIONS_CONTEXT index. Where an entry is relevant, state its rule in words in findings — they are written to a file — and name the ID only in your final message.
+Follow `devflow:apply-decisions` for the DECISIONS_CONTEXT index. For each relevant entry, state its rule in words, never by its ID.
 
 <!-- curation:end -->
 <!-- curation:on -->
@@ -101,20 +102,12 @@ Follow `devflow:apply-feature-knowledge` for the FEATURE_KNOWLEDGE Rules and the
 ### 4. Execute Research Methodology
 <!-- curation:end -->
 
-Follow the method, trust tier, security protocol and output format of the loaded skill. For the codebase type, use ORIENT_OUTPUT (if provided) as codebase context.
-
-<!-- curation:on -->
-### 6. Write Structured Output
-<!-- curation:off -->
-### 5. Write Structured Output
-<!-- curation:end -->
-
-Write the full findings to OUTPUT_PATH with the Write tool (create the parent directory if needed), and confirm the write in your final message.
+Follow the loaded skill's method, safety rules and body format. For codebase, use `ORIENT_OUTPUT` when present.
 
 ## Output Format
 
 ```markdown
-<!-- trust: {trusted|untrusted|mixed} -->
+<!-- trust: {tier} -->
 # {RESEARCH_TYPE} Research: {RESEARCH_QUESTION}
 
 **Date**: {ISO timestamp}
@@ -137,13 +130,14 @@ Write the full findings to OUTPUT_PATH with the Write tool (create the parent di
 ## Limitations
 
 {What was not investigated, scope boundaries, data freshness concerns}
+<!-- end of research report -->
 ```
 
-Report cap: final message at most about 1,500 tokens; the findings document is the file at the output path, other longer material goes to a new file in a `mktemp -d` folder, and the message gives its path. Exempt: none.
+1. Start with the template's first line. Replace `{tier}` with the trust level for `RESEARCH_TYPE`. Put the title on line 2.
+2. End with the template's last line. Prefix any quoted copy of that line with `> `.
+3. Put nothing before or after the report. One complete outer fence is optional.
 
-## Token Budget
-
-Target output: ~4K–8K tokens. Prioritize structured tables and key findings over exhaustive lists.
+Report cap: none. No report file. Return the whole report, even with zero findings.
 
 ## Principles
 

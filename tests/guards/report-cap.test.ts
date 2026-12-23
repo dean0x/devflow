@@ -3,9 +3,9 @@
  *
  * An agent's final message is read by the orchestrator that spawned it, and every
  * token of it stays in that orchestrator's context for the rest of the run. Each
- * roster agent's Output section therefore ends with a `Report cap:` line: the final
- * message is at most about 1,500 tokens, and the line names its exempt fields.
- * Longer material goes to a named file unless the agent cannot write report files.
+ * roster agent's Output section ends with a `Report cap:` line. Report agents
+ * return the complete report without a cap or a file. For other agents the line
+ * sets a token limit and names its exempt fields and where longer material goes.
  *
  * An exempt field is one a command or test parses, or an orchestrator passes to
  * another agent. Moving it to a file would break its reader, so it stays inline in
@@ -32,9 +32,36 @@
 
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
+import { createRequire } from 'module'
 import * as path from 'path'
-import { ROOT, collectUnfencedH2, compiledBuilds, readAgentReference, resolveAgentSource, walkFiles } from '../helpers.js'
+import { isScalar, isSeq, parseDocument } from 'yaml'
+import {
+  ROOT, collectUnfencedH2, compiledBuilds, parseFences, readAgentReference,
+  resolveAgentSource, seedOnce, splitFrontmatter, walkFiles,
+} from '../helpers.js'
 import { DEVFLOW_PLUGINS } from '../../src/core/plugins.js'
+
+interface ReportFormat {
+  readonly start: readonly (string | RegExp)[]
+  readonly end: string
+}
+
+const REPORT_AGENTS = ['review', 'debug', 'research', 'synthesize'] as const
+type ReportAgent = typeof REPORT_AGENTS[number]
+
+interface ReportScript {
+  readonly REPORT_FORMATS: Readonly<
+    Record<'review' | 'bug-analysis', ReportFormat>
+    & { research: Readonly<Record<string, ReportFormat>> }
+  >
+}
+
+const { REPORT_FORMATS } = createRequire(import.meta.url)(
+  path.join(ROOT, 'src', 'assets', 'scripts', 'plan-files.cjs'),
+) as ReportScript
+
+const UNCAPPED_REPORTS = new Set<string>(REPORT_AGENTS)
+const NO_REPORT_FILE = new Set<string>(['knowledge', ...REPORT_AGENTS])
 
 /** Agents outside the roster, with the reason each is out. */
 const EXCLUDED: Readonly<Record<string, string>> = {
@@ -67,11 +94,11 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   explore: [],
   plan: [],
   knowledge: ['`KB_*` status block'],
-  review: ['report path', 'counts and recommendation'],
-  debug: ['Exempt: none'],
-  research: ['Exempt: none'],
+  review: [],
+  debug: [],
+  research: [],
   triage: ['whole ledger'],
-  synthesize: ['exploration, planning and design'],
+  synthesize: [],
   track: [
     '`TRACEABILITY: DEGRADED ({reason})`',
     '`**Status**:`',
@@ -122,7 +149,7 @@ const EXEMPT_MARKERS: Readonly<Record<string, readonly string[]>> = {
   ],
 }
 
-/** What every cap line states, whatever the agent. */
+/** What every capped agent's line states. */
 const COMMON_CLAUSES: readonly string[] = [
   'about 1,500 tokens',
   'Exempt',
@@ -156,15 +183,67 @@ function collectCapDefects(name: string, content: string): string[] {
   const last = lines[lines.length - 1] ?? ''
   if (!last.startsWith('Report cap:')) return [`${name}: the "${heading}" section does not end with a "Report cap:" line`]
   const defects: string[] = []
-  const fileClauses = name === 'knowledge' ? ['No report file.'] : ['`mktemp', 'gives its path']
-  for (const clause of [...COMMON_CLAUSES, ...fileClauses]) {
+  const fileClauses = NO_REPORT_FILE.has(name) ? ['No report file.'] : ['`mktemp', 'gives its path']
+  const capClauses = UNCAPPED_REPORTS.has(name) ? ['Report cap: none.'] : COMMON_CLAUSES
+  for (const clause of [...capClauses, ...fileClauses]) {
     if (!last.includes(clause)) defects.push(`${name}: the cap line lacks "${clause}"`)
   }
-  if (name === 'knowledge' && last.includes('`mktemp')) defects.push('knowledge: the cap line permits a report file')
+  if (NO_REPORT_FILE.has(name) && last.includes('`mktemp')) defects.push(`${name}: the cap line permits a report file`)
   for (const marker of EXEMPT_MARKERS[name] ?? []) {
     if (!last.includes(marker)) defects.push(`${name}: the cap line does not name its exempt field "${marker}"`)
   }
   return defects
+}
+
+function restrictsFileTools(name: ReportAgent, content: string): boolean {
+  const split = splitFrontmatter(content)
+  if (!split) return false
+  const doc = parseDocument(split.inner)
+  if (doc.errors.length > 0) return false
+  const deny = name === 'research'
+  const list = doc.get(deny ? 'disallowedTools' : 'tools')
+  if (!isSeq(list) || list.items.length === 0 || doc.has(deny ? 'tools' : 'disallowedTools')) return false
+  const tools = list.items.flatMap(item => isScalar(item) && typeof item.value === 'string' ? [item.value] : [])
+  return tools.length === list.items.length && ['Write', 'Edit'].every(tool =>
+    deny ? tools.includes(tool) : !tools.some(entry => entry === tool || entry.startsWith(`${tool}(`)),
+  )
+}
+
+function collectTemplateDefects(name: Exclude<ReportAgent, 'synthesize'>, section: string, body: string): string[] {
+  const templates = parseFences(section)
+  if (templates.length !== 1) return [`${name}: expected one report template`]
+  const lines = templates[0].split('\n').slice(1, -1)
+  const variants = name === 'research'
+    ? Object.entries(REPORT_FORMATS.research)
+    : [[name, REPORT_FORMATS[name === 'review' ? 'review' : 'bug-analysis']]] as const
+  const defects: string[] = []
+  for (const [kind, format] of variants) {
+    const tier = body.split('\n').find(line => line.startsWith(`| \`${kind}\` |`))?.split('|')[3]?.trim()
+    if ((name === 'research' && !tier) || !format.start.every((token, index) => {
+      const line = (lines[index] ?? '').replace('{tier}', tier ?? '')
+      return typeof token === 'string' ? line === token : token.test(line)
+    })) defects.push(`${kind}: template starts with the wrong line`)
+    if (lines.at(-1) !== format.end) defects.push(`${kind}: template ends with the wrong line`)
+  }
+  return defects
+}
+
+/** Check the report contract on the agent as installed, not on the MDS steering block. */
+function collectReportDefects(name: ReportAgent, content: string): string[] {
+  const defects = collectCapDefects(name, content)
+  if (!restrictsFileTools(name, content)) defects.push(`${name}: file tools are not restricted`)
+  const heading = OUTPUT_HEADING[name] ?? '## Output'
+  const section = outputSection(content, heading)
+  if (section === null) return defects
+  if (/\b(?:Write tool|OUTPUT_PATH|output path|mkdir)\b/i.test(section)) {
+    defects.push(`${name}: output still directs a file save`)
+  }
+  const capLine = section.trimEnd().split('\n').at(-1) ?? ''
+  if (!/\bReturn the whole report\b[^.\n]*\bzero findings\b/.test(capLine)) {
+    defects.push(`${name}: return the whole report even with zero findings`)
+  }
+  // Synthesize gets its report template from the selected mode reference.
+  return name === 'synthesize' ? defects : [...defects, ...collectTemplateDefects(name, section, content)]
 }
 
 const roster = rosterOf(DEVFLOW_PLUGINS)
@@ -186,6 +265,54 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
 
   it('every roster agent\'s output section ends with a conforming Report cap line', () => {
     for (const name of roster) expect(collectCapDefects(name, resolveAgentSource(name).content)).toEqual([])
+  })
+
+  it.each(REPORT_AGENTS)('%s returns the full report without a file in every build', name => {
+    const builds = name === 'synthesize'
+      ? [{ key: 'on', label: name, text: resolveAgentSource(name).content }]
+      : compiledBuilds('agents', name)
+    expect(builds.map(b => b.key)).toEqual(name === 'synthesize' ? ['on'] : ['on', 'curation-off'])
+    expect(Object.keys(REPORT_FORMATS.research)).toHaveLength(5)
+    for (const { label, text } of builds) expect(collectReportDefects(name, text), label).toEqual([])
+  })
+
+  it('Review states decision rules in findings and omits ledger IDs', () => {
+    const review = compiledBuilds('agents', 'review')[0].text
+    const scopesRuleToFindings = (text: string): boolean => /\bIn a finding, state[^.\n]*in words[^.\n]*never by its ID/.test(text)
+    expect(scopesRuleToFindings(review)).toBe(true)
+    expect(scopesRuleToFindings(seedOnce(review, 'In a finding, state', 'In every report, list'))).toBe(false)
+  })
+
+  it.each(['review', 'debug'])('%s reserves Confidence metadata for finding titles in both builds', name => {
+    const rule = 'Write `Confidence: {n}%` once per finding, on its title line only, never in code blocks.'
+    const builds = compiledBuilds('agents', name)
+    expect(builds.map(build => build.key)).toEqual(['on', 'curation-off'])
+    for (const { label, text } of builds) expect(outputSection(text, '## Output'), label).toContain(rule)
+  })
+
+  it('known-bad probes: a report loses its boundaries, gains a save instruction or gets a file tool', () => {
+    const real = compiledBuilds('agents', 'review')[0].text
+    const { end } = REPORT_FORMATS.review
+    expect(collectReportDefects('review', seedOnce(real, '# {Focus} Review Report\n', '# Review\n')))
+      .toEqual(['review: template starts with the wrong line'])
+    expect(collectReportDefects('review', seedOnce(real, `${end}\n\`\`\``, `${end} \n\`\`\``)))
+      .toEqual(['review: template ends with the wrong line'])
+    expect(collectReportDefects('review', seedOnce(real, 'No report file.', 'Use the Write tool.')))
+      .toEqual(['review: the cap line lacks "No report file."', 'review: output still directs a file save'])
+    expect(collectReportDefects('review', seedOnce(real, 'Return the whole report, even with zero findings.', 'Return a short summary.')))
+      .toEqual(['review: return the whole report even with zero findings'])
+    expect(collectReportDefects('review', seedOnce(real, '  - Read\n', '  - Read\n  - Write\n')))
+      .toEqual(['review: file tools are not restricted'])
+  })
+
+  it('known-bad probes: Research loses a deny entry or uses the wrong trust tier', () => {
+    const real = compiledBuilds('agents', 'research')[0].text
+    expect(collectReportDefects('research', seedOnce(real, '  - Edit\n', '')))
+      .toEqual(['research: file tools are not restricted'])
+    expect(collectReportDefects('research', seedOnce(real,
+      '| `codebase` | `devflow:research-codebase` | trusted |',
+      '| `codebase` | `devflow:research-codebase` | mixed |',
+    ))).toEqual(['codebase: template starts with the wrong line'])
   })
 
   it('Evaluate keeps both design summary lines inline under the cap in the design-on build', () => {
@@ -287,7 +414,7 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
   })
 
   it('known-bad probe: a ## line inside a fenced template is not a section boundary', () => {
-    const cap = 'Report cap: about 1,500 tokens; `mktemp`; the message gives its path. Exempt: none.'
+    const cap = 'Report cap: none. No report file.'
     const fenced = `## Output\n\n\`\`\`markdown\n## Findings\n\`\`\`\n\n${cap}\n\n## Principles\n`
     expect(collectCapDefects('debug', fenced)).toEqual([])
     const naive = `## Output\n\n\`\`\`markdown\n## Findings\n${cap}\n\`\`\`\n\n## Principles\n`
