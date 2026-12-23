@@ -7,12 +7,14 @@
 // Size forecast line of design file text (/plan), hash a plan file (/implement), and
 // list reviews for the current branch. The name comes from its first user, /plan. Installed as a top-level
 // sibling of resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file,
-// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim and check use gitToplevel
+// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim, check and report use gitToplevel
 // from resolve-settings.cjs, which also supplies defaultExec. The bounded plan file
 // read is lib/project-config.cjs's (readBoundedRegularFile), and the `.devflow` folder
 // spellings and the git environment without redirects are tracked-areas.cjs's
 // (DEVFLOW_SPELLINGS, gitEnvWithoutRedirects). The script holds no other judgment
-// and writes only the folders `claim` makes and the reports `report` promotes. No network.
+// and writes only claim folders, promoted reports and temporary `.report-*` folders beside runs.
+// The command must reuse the exact claimed run path. The script does not know which run it claimed.
+// No network.
 //
 // Usage: node plan-files.cjs claim
 //        node plan-files.cjs claim reviews|bug-analysis <branch-slug>
@@ -84,8 +86,9 @@
 // `report` repeats the path checks, requires a staging file, and reads it as `hash` does.
 // It requires the kind's start and end lines, a nonblank body, balanced fences, and for
 // review and bug analysis reports, ordered anchors that match the whole-file Confidence count.
-// An exact two-space frame may wrap the whole report. Remove two spaces per framed line.
-// Rename the checked text into place. A refusal leaves the original staging bytes in place.
+// Remove the two-space frame, if present. Check the title against the report name.
+// Save through the last end line outside a fence. Drop a platform trailer without a note.
+// For other text, refuse report structure or print a short note. A refusal keeps the staging bytes.
 //
 // Only the plan folder has the tracking rule: a team may commit reviews, bug analyses,
 // research and design files. Its question is asked without regard to letter case: a
@@ -141,7 +144,7 @@ const EXIT_CODES = Object.freeze({
   INTERNAL_ERROR: 4,
 });
 
-const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> [--run <names> [--first] [--retry]] | report <path> --run <names> (plain text or exact two-space frame) | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
+const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> [--run <names> [--first] [--retry]] | report <path> --run <names> | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
 
 /** The plan folder, relative to the root. */
 const PLAN_PATHSPEC = '.devflow/docs/plan';
@@ -196,9 +199,9 @@ const REPORT_PREPARATORY_FILES = Object.freeze({
 
 /** Start and end lines for each kind. Only the focus titles ignore letter case. */
 const REPORT_FORMATS = Object.freeze({
-  review: reportFormat([/^# .{1,80} Review Report(?![\s\S])/iu], '<!-- end of review report -->', true),
+  review: reportFormat([/^# (.{1,80}) Review Report(?![\s\S])/iu], '<!-- end of review report -->', true),
   'review-summary': reportFormat(['# Code Review Summary'], '<!-- end of review summary -->'),
-  'bug-analysis': reportFormat([/^# .{1,80} Bug Analysis(?![\s\S])/iu], '<!-- end of bug analysis report -->', true),
+  'bug-analysis': reportFormat([/^# (.{1,80}) Bug Analysis(?![\s\S])/iu], '<!-- end of bug analysis report -->', true),
   'bug-analysis-summary': reportFormat(['# Bug Analysis Summary'], '<!-- end of bug analysis summary -->'),
   research: Object.freeze(Object.fromEntries(Object.entries(RESEARCH_TRUST).map(([name, tier]) => [
     name, reportFormat([`<!-- trust: ${tier} -->`, /^# /], '<!-- end of research report -->'),
@@ -307,13 +310,12 @@ function parseArgs(argv) {
   if (rest.length === 2 && (rest[0] === 'check' || rest[0] === 'forecast' || rest[0] === 'hash')) {
     return { kind: rest[0], target: rest[1] };
   }
-  if (rest.length >= 4 && rest.length <= 6 && rest[2] === '--run') {
-    if (rest[0] === 'report' && rest.length === 4) {
-      return { kind: 'report', target: rest[1], names: rest[3], first: false, retry: false };
-    }
-    const flags = new Set(rest.slice(4));
-    if (rest[0] === 'check' && flags.size === rest.length - 4 && [...flags].every(flag => flag === '--first' || flag === '--retry')) {
-      return { kind: 'check-report', target: rest[1], names: rest[3], first: flags.has('--first'), retry: flags.has('--retry') };
+  const [verb, target, option, names, ...flags] = rest;
+  if (rest.length >= 4 && option === '--run') {
+    const unique = new Set(flags);
+    if ((verb === 'report' && flags.length === 0) || (verb === 'check' && unique.size === flags.length
+      && flags.every(flag => flag === '--first' || flag === '--retry'))) {
+      return { kind: verb === 'report' ? 'report' : 'check-report', target, names, first: unique.has('--first'), retry: unique.has('--retry') };
     }
   }
   if (rest[0] === 'list' && rest[1] === 'reviews') {
@@ -697,7 +699,7 @@ function saveReport(exec, cwd, args) {
   }
   if (!containsOnlyReportFiles(walked.dir, allowed)) return fail(EXIT_CODES.REFUSED, 'the run folder contains a foreign entry');
   if (!promoting) return { code: EXIT_CODES.OK, line: 'OK=' + target };
-  return promoteReport(target, final, walked.dir, reportFormatFor(family, name));
+  return promoteReport(target, final, family, name);
 }
 
 /**
@@ -858,9 +860,10 @@ function listReviews(exec, now, cwd, mode, stamp) {
  * or the failure outcome.
  *
  * @param {string} file
+ * @param {(stat: fs.Stats) => boolean} [verify]
  * @returns {{ ok: true, bytes: Buffer } | { ok: false, outcome: { code: number, line: string } }}
  */
-function readPlainFile(file) {
+function readPlainFile(file, verify) {
   const refuse = reason => ({ ok: /** @type {false} */ (false), outcome: fail(EXIT_CODES.REFUSED, reason) });
   if (plainParts(file) === null) return refuse('the path is not an absolute path of plain names');
   let stat;
@@ -874,7 +877,7 @@ function readPlainFile(file) {
   // The lstat above only names the reason. The read opens the file once, never through a link
   // and never waiting on a FIFO, and checks the opened file again, so a file changed after the
   // lstat is refused, not read.
-  const read = projectConfig.readBoundedRegularFile(file, MAX_HASH_BYTES, false);
+  const read = projectConfig.readBoundedRegularFile(file, MAX_HASH_BYTES, false, verify);
   if (read.kind !== 'ok') return refuse('the file cannot be read');
   return { ok: true, bytes: read.bytes };
 }
@@ -964,86 +967,181 @@ function reportFormatFor(family, name) {
   return name === REPORT_SUMMARIES.research ? REPORT_FORMATS['research-summary'] : REPORT_FORMATS.research[name];
 }
 
+/** @param {string} open @param {string} line */
+function reportFenceAfter(open, line) {
+  const marker = FENCE_RE.exec(line);
+  if (marker === null) return open;
+  const info = line.slice(marker[0].length);
+  if (open === '') return marker[1][0] === '`' && info.includes('`') ? '' : marker[1];
+  return marker[1].startsWith(open) && /^[ \t]*$/.test(info) ? '' : open;
+}
+
 /**
- * Check the same format for plain and framed replies. Read one line at a time so a file
- * with many short lines cannot allocate an array entry per line. An exact frame removes
- * two spaces from each line that has them, not any indent inside the report.
- * @param {string} text
- * @param {ReportFormat} format
- * @returns {'plain' | 'framed' | null}
+ * Find the last end line outside a fence. Copy framed bytes once without their two spaces.
+ * Retain the original line ends and leave the trailer outside the frame rule.
+ * @param {Buffer} bytes
+ * @param {string} endLine
  */
-function reportTextState(text, format) {
-  const framed = text.startsWith('  ');
+function splitReport(bytes, endLine) {
+  const framed = bytes[0] === 32 && bytes[1] === 32;
+  const clean = framed ? Buffer.alloc(bytes.length) : bytes;
+  let fence = '';
+  let frameValid = true;
+  let written = 0;
+  let end = 0;
+  let cleanEnd = 0;
+  for (let pos = 0; pos < bytes.length;) {
+    const nl = bytes.indexOf(10, pos);
+    const next = nl < 0 ? bytes.length : nl + 1;
+    const stop = nl < 0 ? next : nl - Number(bytes[nl - 1] === 13);
+    const indented = framed && bytes[pos] === 32 && bytes[pos + 1] === 32;
+    const start = indented ? pos + 2 : pos;
+    const line = bytes.toString('utf8', start, stop);
+    if (framed) {
+      if (!indented && line !== '' && line !== ' ') frameValid = false;
+      bytes.copy(clean, written, start, next);
+    }
+    written += next - start;
+    if (fence === '' && line === endLine) {
+      end = next;
+      cleanEnd = frameValid ? written : 0;
+    }
+    fence = reportFenceAfter(fence, line);
+    pos = next;
+  }
+  return cleanEnd === 0 ? null : { body: clean.subarray(0, cleanEnd), end, framed };
+}
+
+/** @param {Buffer} bytes @param {ReportFormat} format */
+function completeReport(bytes, format) {
+  const text = bytes.toString('utf8');
   let fence = '';
   let body = false;
   let anchors = 0;
   let confidence = 0;
-  let index = 0;
-  for (let pos = 0; pos < text.length; index++) {
+  let title = '';
+  for (let pos = 0, index = 0; pos < text.length; index++) {
     const nl = text.indexOf('\n', pos);
     const end = nl === -1 ? text.length : nl;
-    let line = text.slice(pos, nl !== -1 && text[end - 1] === '\r' ? end - 1 : end);
+    const line = text.slice(pos, nl !== -1 && text[end - 1] === '\r' ? end - 1 : end);
     pos = nl === -1 ? text.length : nl + 1;
-    if (framed) {
-      if (line.startsWith('  ')) line = line.slice(2);
-      else if (line !== '' && line !== ' ') return null;
-    }
     if (format.anchored && REPORT_CONFIDENCE_RE.test(line)) confidence++;
-    if (line === format.end) {
-      if (pos !== text.length || !body || fence !== '' || anchors !== confidence) return null;
-      return framed ? 'framed' : 'plain';
-    }
+    if (line === format.end) return pos === text.length && body && fence === '' && anchors === confidence ? { title } : null;
     if (index < format.start.length) {
       const expected = format.start[index];
-      if (typeof expected === 'string' ? line !== expected : !expected.test(line)) return null;
+      if (typeof expected === 'string') {
+        if (line !== expected) return null;
+      } else {
+        const match = expected.exec(line);
+        if (match === null) return null;
+        title = match[1] ?? (/^# (.*?) Research\b/iu.exec(line)?.[1] ?? line.slice(2));
+      }
       continue;
     }
     if (line.trim() !== '') body = true;
-    const marker = FENCE_RE.exec(line);
-    if (marker !== null) {
-      if (fence === '') fence = marker[1];
-      else if (marker[1].startsWith(fence) && /^[ \t]*$/.test(line.slice(marker[0].length))) fence = '';
-    } else if (format.anchored && fence === '') {
-      const anchor = REPORT_ANCHOR_RE.exec(line);
-      if (anchor !== null && anchor[1] !== String(++anchors)) return null;
-    }
+    const anchor = format.anchored && fence === '' ? REPORT_ANCHOR_RE.exec(line) : null;
+    if (anchor !== null && anchor[1] !== String(++anchors)) return null;
+    fence = reportFenceAfter(fence, line);
   }
   return null;
 }
 
+/** @param {string} text */
+function reportTitleKey(text) {
+  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** @param {ReportFamily} family @param {string} name @param {string} title */
+function reportTitleState(family, name, title) {
+  const key = reportTitleKey(title);
+  if (/[{}]/.test(title) || key === '') return { defect: 'the report title is a placeholder or empty' };
+  if (key.includes(reportTitleKey(name))) return {};
+  const other = REPORT_NAMES[family].find(candidate => reportTitleKey(candidate) === key);
+  return other === undefined ? { note: 'the title does not name ' + name } : { defect: 'the title names another report: ' + other };
+}
+
+/** @param {string} text */
+function knownReportTrailer(text) {
+  let rest = text.trimStart();
+  if (rest.startsWith('agentId: ')) {
+    const nl = rest.indexOf('\n');
+    rest = nl < 0 ? '' : rest.slice(nl + 1).trimStart();
+  }
+  if (rest === '') return true;
+  const close = rest.indexOf('</usage>');
+  return rest.startsWith('<usage>') && close >= 0 && rest.slice(close + '</usage>'.length).trim() === '';
+}
+
+/** @param {string} text @param {boolean} framed */
+function reportTrailerState(text, framed) {
+  if (text === '') return {};
+  // Keep the refusal of extra blank lines after a report with no trailer.
+  if (text.trim() === '') return { defect: 'the report format is invalid' };
+  if (knownReportTrailer(text)) return {};
+  let first = '';
+  let previousFilled = false;
+  for (let pos = 0; pos < text.length;) {
+    const nl = text.indexOf('\n', pos);
+    const end = nl < 0 ? text.length : nl - Number(text[nl - 1] === '\r');
+    const line = text.slice(framed && text.startsWith('  ', pos) ? pos + 2 : pos, end);
+    const filled = line.trim() !== '';
+    if (first === '' && filled) first = line;
+    if (/^ {0,3}#{1,6}(?:[ \t]|$)/.test(line) || (previousFilled && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))
+      || reportFenceAfter('', line) !== '' || /^[ \t]*(?:- )?(?:\*\*)?\[I[0-9]+\]/.test(line) || REPORT_CONFIDENCE_RE.test(line)) {
+      return { defect: 'report structure follows the end line' };
+    }
+    previousFilled = filled;
+    pos = nl < 0 ? text.length : nl + 1;
+  }
+  const preview = Array.from(first.slice(0, 160)).slice(0, 80).join('').replace(/[^ -~]/gu, '?');
+  let length = text.length;
+  for (const ch of text) length -= ch.length - 1;
+  return { note: `${length} characters after the end line were left out: ${preview}` };
+}
+
 /**
  * @param {string} target
  * @param {string} final
- * @param {string} runDir
- * @param {ReportFormat} format
+ * @param {ReportFamily} family
+ * @param {string} name
  * @returns {Outcome}
  */
-function promoteReport(target, final, runDir, format) {
-  const read = readPlainFile(target);
+function promoteReport(target, final, family, name) {
+  let mode = 0;
+  const read = readPlainFile(target, stat => {
+    mode = stat.mode & 0o777;
+    return stat.nlink === 1;
+  });
   if (!read.ok) return read.outcome;
-  const state = reportTextState(read.bytes.toString('utf8'), format);
-  if (state === null) return fail(EXIT_CODES.REFUSED, 'the report format is invalid');
-  if (state === 'framed') publishFramedReport(target, final, runDir, read.bytes);
+  const format = reportFormatFor(family, name);
+  const split = splitReport(read.bytes, format.end);
+  const report = split === null ? null : completeReport(split.body, format);
+  if (split === null || report === null) return fail(EXIT_CODES.REFUSED, 'the report format is invalid');
+  const trailer = reportTrailerState(read.bytes.toString('utf8', split.end), split.framed);
+  if (trailer.defect !== undefined) return fail(EXIT_CODES.REFUSED, trailer.defect);
+  const title = name === REPORT_SUMMARIES[family] ? {} : reportTitleState(family, name, report.title);
+  if (title.defect !== undefined) return fail(EXIT_CODES.REFUSED, title.defect);
+  if (split.framed || split.end < read.bytes.length) publishCleanReport(target, final, split.body, mode);
   else fs.renameSync(target, final);
+  if (title.note !== undefined) process.stderr.write('plan-files: NOTE ' + title.note + '\n');
+  if (trailer.note !== undefined) process.stderr.write('plan-files: NOTE ' + trailer.note + '\n');
   return { code: EXIT_CODES.OK, line: 'OK=' + final };
 }
 
 /**
- * Use a private, exclusive sibling directory of the stamp. Its temporary file never enters
- * the stamp's closed set. Rename only after all bytes are written. Until then, leave the
- * original staging copy alone. Once the rename succeeds, cleanup cannot undo publication.
+ * Keep the staging bytes until a complete file has its final name. Place the temporary
+ * file outside the run folder so it never enters the run's closed set.
  * @param {string} target
  * @param {string} final
- * @param {string} runDir
  * @param {Buffer} bytes
+ * @param {number} mode
  */
-function publishFramedReport(target, final, runDir, bytes) {
-  // Latin-1 maps bytes one to one. Change only the frame spaces, not other bytes or line ends.
-  const clean = Buffer.from(bytes.toString('latin1').replace(/(^|\n) {2}/g, '$1'), 'latin1');
-  const tempDir = fs.mkdtempSync(runDir.slice(0, runDir.lastIndexOf('/')) + '/.report-');
-  const temp = tempDir + '/body';
+function publishCleanReport(target, final, bytes, mode) {
+  const tempDir = fs.mkdtempSync(path.join(path.dirname(path.dirname(final)), '.report-'));
+  const temp = path.join(tempDir, 'body');
   try {
-    fs.writeFileSync(temp, clean, { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
+    fs.chmodSync(temp, mode);
     fs.renameSync(temp, final);
     try { fs.unlinkSync(target); } catch (_) { /* the final file is complete */ }
   } finally {

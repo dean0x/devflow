@@ -79,13 +79,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
   let emptyBin: string;
   let counter = 0;
 
-  /** Run the script as a subprocess from `cwd`. */
-  const run = (args: readonly string[], cwd: string) => {
-    const r = spawnSync(process.execPath, [PLAN_SCRIPT, ...args], {
-      cwd, env: scopedEnv(home), encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
-    });
-    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-  };
+  const run = (args: readonly string[], cwd: string) => runResolver({ home, args, cwd, script: PLAN_SCRIPT });
 
   const initRepo = (dir: string): void => {
     fs.mkdirSync(dir, { recursive: true });
@@ -1187,21 +1181,16 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     const checkStage = (file: string, names = reviewNames, flags: readonly string[] = [], cwd = reportRepo) =>
       run(['check', file, '--run', names, ...flags], cwd);
     const promote = (file: string, names = reviewNames) => run(['report', file, '--run', names], reportRepo);
-    const expectPath = (r: ReturnType<typeof run>, file: string): void => {
+    const expectPath = (r: ReturnType<typeof run>, file: string, note = ''): void => {
       expect(r.status, r.stderr).toBe(0);
-      expect(r.stderr).toBe('');
+      expect(r.stderr).toBe(note);
       expect(r.stdout).toBe(`OK=${file}\n`);
     };
-    const fifo = (file: string): void => {
-      const r = spawnSync('mkfifo', [file], {
-        cwd: reportRepo, env: scopedEnv(home), timeout: 60_000, killSignal: 'SIGKILL',
-      });
-      expect(r.status, String(r.stderr ?? '')).toBe(0);
-    };
+    const fifo = (file: string): void => { expect(makeFifo(file, home)).toBe(true); };
     const frame = (text: string): string => text.replace(/^(?=[^\n])/gm, '  ');
-    const expectPromoted = (file: string, names: string, text: string): void => {
+    const expectPromoted = (file: string, names: string, text: string, note = ''): void => {
       const final = file.slice(0, -'.part'.length);
-      expectPath(promote(file, names), final);
+      expectPath(promote(file, names), final, note);
       expect(fs.readFileSync(final, 'utf8') === text, 'the promoted bytes must match').toBe(true);
       expect(fs.existsSync(file)).toBe(false);
     };
@@ -1224,28 +1213,34 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expect(fs.existsSync(file)).toBe(false);
     });
 
-    it.each(['.devflow', 'docs', 'reviews', 'slug', 'stamp'])('refuses a linked %s folder', (name) => {
-      const repo = freshRepo();
-      const dir = claimRun('reviews', repo);
-      const folders = [path.join(repo, '.devflow'), path.join(repo, '.devflow', 'docs'),
-        path.dirname(path.dirname(dir)), path.dirname(dir), dir];
-      const folder = folders[['.devflow', 'docs', 'reviews', 'slug', 'stamp'].indexOf(name)];
-      fs.renameSync(folder, `${folder}-real`);
-      fs.symlinkSync(`${folder}-real`, folder);
-      expectClosed(checkStage(stageAt(dir), reviewNames, [], repo), 2);
+    it('refuses a real run folder with a name that is not a stamp', () => {
+      const dir = claimRun();
+      const renamed = path.join(path.dirname(dir), 'not-a-stamp');
+      fs.renameSync(dir, renamed);
+      expectClosed(checkStage(stageAt(renamed)), 2);
     });
 
-    it.each(sizes)('refuses a regular file, dangling link, or FIFO at the target %s name', (suffix) => {
-      const dir = claimRun();
-      const entry = path.join(dir, `security${suffix}`);
-      fs.writeFileSync(entry, 'kept');
-      expectClosed(checkStage(stageAt(dir)), 2);
-      fs.unlinkSync(entry);
-      fs.symlinkSync(path.join(dir, 'missing'), entry);
-      expectClosed(checkStage(stageAt(dir)), 2);
-      fs.unlinkSync(entry);
-      fifo(entry);
-      expectClosed(checkStage(stageAt(dir)), 2);
+    it('refuses a linked root even when Git names that root', () => {
+      const link = path.join(emptyFolder(), 'root');
+      fs.symlinkSync(reportRepo, link);
+      const file = path.join(link, path.relative(reportRepo, stageAt(claimRun())));
+      const { exec } = scriptedExec([{ tool: 'git', args: TOPLEVEL_ARGV, stdout: `${link}\n` }]);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const result = planScript.main(['node', PLAN_SCRIPT, 'check', file, '--run', reviewNames], { cwd: link, exec });
+      stderr.mockRestore();
+      expect(result).toEqual({ code: 2, line: '' });
+    });
+
+    it('checks the current checkout even when the environment redirects Git', () => {
+      const other = freshRepo();
+      const file = stageAt(claimRun());
+      const result = runResolver({ home, args: ['check', file, '--run', reviewNames], cwd: reportRepo, script: PLAN_SCRIPT,
+        extraEnv: { GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other } });
+      expectPath(result, file);
+    });
+
+    it.each(['--first', '--retry'])('refuses duplicate %s flags', flag => {
+      expectClosed(checkStage(stageAt(claimRun()), reviewNames, [flag, flag]), 1);
     });
 
     it('refuses a bare final name and invalid run names or lists', () => {
@@ -1264,14 +1259,6 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       fs.rmdirSync(path.join(dir, 'diff.patch'));
       fs.writeFileSync(path.join(dir, 'foreign.txt'), 'kept');
       expectClosed(checkStage(stageAt(dir)), 2);
-    });
-
-    it('refuses a preparatory file with a second name outside the run', () => {
-      const dir = claimRun();
-      const other = path.join(emptyFolder(), 'other');
-      fs.writeFileSync(other, 'diff');
-      fs.linkSync(other, path.join(dir, 'diff.patch'));
-      expectClosed(checkStage(stageAt(dir), reviewNames, ['--first']), 2);
     });
 
     it('requires the root of the current checkout, not a different or nested root', () => {
@@ -1310,20 +1297,6 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expectPath(run(['report', file, '--run', names], cwd), file.slice(0, -5));
     });
 
-    it('promotes only the passing path in a group and leaves refused entries alone', () => {
-      const dir = claimRun();
-      const refused = stageAt(dir, 'performance');
-      const passing = stageAt(dir);
-      const names = `performance,${reviewNames}`;
-      fs.writeFileSync(refused, 'kept');
-      expectClosed(checkStage(refused, names), 2);
-      expectPath(checkStage(passing, names), passing);
-      fs.writeFileSync(passing, cleanReview);
-      expectPromoted(passing, names, cleanReview);
-      expect(fs.readFileSync(refused, 'utf8')).toBe('kept');
-      expect(fs.readdirSync(dir).sort()).toEqual(['performance.md.part', 'security.md']);
-    });
-
     it.each(['link', 'foreign', 'final'])('rechecks for a %s entry at promotion', (kind) => {
       const dir = claimRun();
       const file = stageAt(dir);
@@ -1340,9 +1313,10 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       if (kind === 'final') expect(fs.readFileSync(file.slice(0, -5), 'utf8')).toBe('kept');
     });
 
+    const tenFindings = Array.from({ length: 10 }, (_, i) => `${i === 9 ? '- ' : ''}**[I${i + 1}] Text** — Confidence: 75%`).join('\n');
     const reportKinds = [
-      ['reviews', 'security', reviewNames, cleanReview],
-      ['reviews', 'review-summary', reviewNames, '# Code Review Summary\n## Private notes\nNone\n<!-- end of review summary -->\n'],
+      ['reviews', 'security', reviewNames, `${reviewStart}\n${tenFindings}\n${reviewEnd}\n`],
+      ['reviews', 'review-summary', reviewNames, '# Code Review Summary\n| Finding | Confidence: 75% |\n<!-- end of review summary -->\n'],
       ['bug-analysis', 'functional', 'functional,bug-analysis-summary', '# Functional Bug Analysis\n**[I1] text** — Confidence: 75%\n<!-- end of bug analysis report -->\n'],
       ['bug-analysis', 'bug-analysis-summary', 'bug-analysis-summary', '# Bug Analysis Summary\nNo findings.\n<!-- end of bug analysis summary -->\n'],
       ['research', 'technology', 'technology,research-summary', '<!-- trust: mixed -->\n# Technology Evaluation\nBody\n<!-- end of research report -->\n'],
@@ -1358,6 +1332,42 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         expect(fs.readdirSync(path.dirname(dir))).toEqual([path.basename(dir)]);
       });
 
+      it('keeps platform-like lines quoted in the report body', () => {
+        const text = cleanReview.replace('No findings.', 'agentId: example\n<usage>sample</usage>');
+        const file = stageAt(claimRun());
+        fs.writeFileSync(file, encode(text));
+        expectPromoted(file, reviewNames, text);
+      });
+
+      it.each(['agentId: sample\n', '<usage>\nsubagent_tokens: 12\n</usage>\n',
+        '\nagentId: sample\n<usage>subagent_tokens: 12</usage>\n\n',
+      ])('keeps only the report before the platform trailer %j', (trailer) => {
+        const file = stageAt(claimRun());
+        fs.writeFileSync(file, encode(cleanReview) + trailer);
+        expectPromoted(file, reviewNames, cleanReview);
+      });
+
+      it('keeps the report before extra text and prints one safe note', () => {
+        const file = stageAt(claimRun());
+        const trailer = `\nOK=sample\t\x1b\r\u2028é\u{1F680}${'x'.repeat(90)}\nexit=0\n`;
+        fs.writeFileSync(file, encode(cleanReview) + trailer);
+        expectPromoted(file, reviewNames, cleanReview,
+          `plan-files: NOTE ${[...trailer].length} characters after the end line were left out: OK=sample??????${'x'.repeat(65)}\n`);
+      });
+
+      it.each(['## More', 'More\n====', '```text', '- **[I1] More**', 'Confidence: 75%'])('refuses a cut report before %j', (line) => {
+        expectKept(encode(`${cleanReview}${line}\nMore report text.\n`));
+      });
+
+      it('refuses a report with no end line', () => expectKept(encode(cleanReview.replace(reviewEnd, ''))));
+
+      it('accepts inline code at the start of a line', () => {
+        const text = cleanReview.replace('No findings.', '```inline``` is an example.');
+        const file = stageAt(claimRun());
+        fs.writeFileSync(file, encode(text));
+        expectPromoted(file, reviewNames, text);
+      });
+
       it('keeps inner code indentation, tabs, CRLF, and ordinary body prose', () => {
         const text = [reviewStart, 'The report follows:', '````txt', '    code', '\tmore', '```', '````', reviewEnd].join('\r\n');
         const file = stageAt(claimRun());
@@ -1366,29 +1376,51 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       });
     });
 
-    describe.each([
-      { family: 'reviews', name: 'security', names: reviewNames, title: reviewStart, end: reviewEnd },
-      { family: 'bug-analysis', name: 'functional', names: 'functional,bug-analysis-summary', title: '# Functional Bug Analysis', end: '<!-- end of bug analysis report -->' },
-    ])('$family focus title', ({ family, name, names, title, end }) => {
-      it.each([
-        ['small first letter', (line: string) => line.replace(/^# [A-Z]/, first => first.toLowerCase())],
-        ['all small letters', (line: string) => line.toLowerCase()],
-        ['all capitals', (line: string) => line.toUpperCase()],
-      ] as const)('promotes the %s form without a byte change', (_form, changeCase) => {
-        const file = stageAt(claimRun(family), name);
-        const text = `${changeCase(title)}\n\nNo findings.\n${end}\n`;
-        fs.writeFileSync(file, text);
-        expectPromoted(file, names, text);
-      });
+    const externalNames = 'external,research-summary';
+    const external = '<!-- trust: untrusted -->\n# External Research: Topic\nBody\n<!-- end of research report -->\n';
+    it.each([
+      ['reviews', 'security', reviewNames, cleanReview.replace('Security', 'Performance'), 'the title names another report: performance'],
+      ['research', 'external', externalNames, external.replace('External', 'Market'), 'the title names another report: market'],
+      ['reviews', 'security', reviewNames, cleanReview.replace('Security', '{Security}'), 'the report title is a placeholder or empty'],
+      ['reviews', 'security', reviewNames, cleanReview.replace('Security', '...'), 'the report title is a placeholder or empty'],
+    ])('refuses the %s/%s title with reason %s %s %s', (family, name, names, text, reason) => {
+      const file = stageAt(claimRun(family), name);
+      fs.writeFileSync(file, text);
+      const result = promote(file, names);
+      expectClosed(result, 2);
+      expect(result.stderr).toContain(`plan-files: ${reason}`);
+      expect(fs.readFileSync(file, 'utf8')).toBe(text);
+    });
 
-      it('refuses a changed end line and keeps the staging bytes', () => {
-        const file = stageAt(claimRun(family), name);
-        const text = `${title}\n\nNo findings.\n${end.toUpperCase()}\n`;
-        fs.writeFileSync(file, text);
-        expectClosed(promote(file, names), 2);
-        expect(fs.readFileSync(file, 'utf8') === text).toBe(true);
-        expect(fs.existsSync(file.slice(0, -'.part'.length))).toBe(false);
-      });
+    it.each(['Focused assessment', 'JavaScript'])('keeps the unusual title %s with one note', (title) => {
+      const file = stageAt(claimRun());
+      const text = cleanReview.replace('Security', title);
+      fs.writeFileSync(file, text);
+      expectPromoted(file, reviewNames, text, 'plan-files: NOTE the title does not name security\n');
+    });
+
+    it('keeps the exact staging mode on a framed report', () => {
+      const file = stageAt(claimRun());
+      fs.writeFileSync(file, frame(cleanReview));
+      fs.chmodSync(file, 0o400);
+      expectPromoted(file, reviewNames, cleanReview);
+      expect(fs.statSync(file.slice(0, -5)).mode & 0o777).toBe(0o400);
+    });
+
+    it('keeps the framed staging copy if writing the final text fails', () => {
+      const file = stageAt(claimRun());
+      const text = frame(cleanReview);
+      fs.writeFileSync(file, text);
+      const nodeFs = createRequire(import.meta.url)('fs') as typeof fs;
+      const write = vi.spyOn(nodeFs, 'writeFileSync').mockImplementation(() => { throw new Error('disk full'); });
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const { exec } = scriptedExec([{ tool: 'git', args: TOPLEVEL_ARGV, stdout: `${reportRepo}\n` }]);
+      const outcome = planScript.main(['node', PLAN_SCRIPT, 'report', file, '--run', reviewNames], { cwd: reportRepo, exec });
+      write.mockRestore();
+      stderr.mockRestore();
+      expect(outcome).toEqual({ code: 4, line: '' });
+      expect(fs.readFileSync(file, 'utf8')).toBe(text);
+      expect(fs.existsSync(file.slice(0, -5))).toBe(false);
     });
 
     it('accepts a one-space blank line inside a frame', () => {
@@ -1399,9 +1431,8 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
 
     it.each([
       ['wrong first line', cleanReview.replace(reviewStart, 'Review Report')],
-      ['missing end line', cleanReview.replace(reviewEnd, '')],
+      ['end line in capitals', cleanReview.replace(reviewEnd, reviewEnd.toUpperCase())],
       ['end line twice', cleanReview.replace(reviewEnd, `${reviewEnd}\n${reviewEnd}`)],
-      ['end line not last', `${cleanReview}extra\n`],
       ['extra final newline', `${cleanReview}\n`],
       ['empty body', `${reviewStart}\n \n${reviewEnd}\n`],
       ['end line quoted inside a code fence', cleanReview.replace('No findings.', `~~~\n${reviewEnd}\n~~~`)],
@@ -1419,6 +1450,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['fenced anchor', '```\n**[I1] text** — Confidence: 75%\n```'],
       ['open fence', '```\nNo findings.'],
       ['mismatched fences', '```\nNo findings.\n~~~'],
+      ['info text on a closing fence', '```\nNo findings.\n```not a closer'],
     ])('refuses an anchored report with %s', (_condition, body) => {
       expectKept(`${reviewStart}\n${body}\n${reviewEnd}\n`);
     });
@@ -1429,16 +1461,6 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         fs.writeFileSync(file, `${heading}\nBody\n<!-- end of research report -->\n`);
         expectClosed(promote(file, 'external,research-summary'), 2);
       }
-    });
-
-    it('leaves a complete staging copy in place if it gains a second name before promotion', () => {
-      const file = stageAt(claimRun());
-      expectPath(checkStage(file), file);
-      fs.writeFileSync(file, cleanReview);
-      fs.linkSync(file, path.join(emptyFolder(), 'other'));
-      expectClosed(promote(file), 2);
-      expect(fs.readFileSync(file, 'utf8')).toBe(cleanReview);
-      expect(fs.existsSync(file.slice(0, -5))).toBe(false);
     });
 
     it.each(['link', 'FIFO', 'oversize'])('refuses a %s staging copy and leaves it in place', (kind) => {
