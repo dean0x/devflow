@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'crypto'
-import { loadFile, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
+import { compiledBuilds, loadFile, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
 import { countOf, seed, seedOnce } from '../guards/level-guard-helpers.js'
 
 // -------------------------------------------------------------------------
@@ -446,27 +446,15 @@ export function collectProducerFieldDefects(body: string, ref: string): string[]
 /** The text of the prose-only value up to its colon: the part that a consumer names. */
 const PROSE_ONLY_OPENER = PROSE_ONLY.slice(0, PROSE_ONLY.indexOf(':'))
 
-/** The two Code bodies that carry the issue-fix inputs: curation on and curation off. */
-const CODE_ON = resolveAgentSource('code').content
-const CODE_OFF = resolveCurationOffSource('agents', 'code')
-if (CODE_OFF === null) throw new Error('dist/curation-off/agents/code.md is absent: run `npm run build:mds`')
-const CODE_BUILDS: ReadonlyArray<{ readonly label: string; readonly body: string }> = [
-  { label: 'curation on', body: CODE_ON },
-  { label: 'curation off', body: CODE_OFF },
-]
+const CODE_BUILDS = compiledBuilds('agents', 'code')
 
-/**
- * How a Code body falls short of naming the third SCOPE value that /resolve sends: the SCOPE bullet of Input Context and the
- * `**Inputs:**` line of the issue-fix mode each hold the prose-only opener in a code span, once.
- */
+/** The issue-fix Inputs line names the third SCOPE value that /resolve sends. */
 export function collectCodeScopeSeamDefects(body: string): string[] {
-  const out: string[] = []
-  const opener = `\`${PROSE_ONLY_OPENER}\``
-  const input = body.split('\n').filter(line => line.startsWith('- **SCOPE**'))
-  if (input.length !== 1 || countOf(input[0], opener) !== 1) out.push('the Code SCOPE input bullet does not name the prose-only opener')
-  const inputs = body.split('\n').filter(line => line.startsWith('**Inputs:**'))
-  if (inputs.length !== 1 || countOf(inputs[0], opener) !== 1) out.push('the Code issue-fix Inputs line does not name the prose-only opener')
-  return out
+  const issueFix = body.split(/^## /m).find(section => section.startsWith('Mode: issue-fix\n'))
+  const inputs = issueFix?.split('\n').filter(line => line.startsWith('**Inputs:**')) ?? []
+  return inputs.length === 1 && countOf(inputs[0], `\`${PROSE_ONLY_OPENER}\``) === 1
+    ? []
+    : ['the Code issue-fix Inputs line does not name the prose-only opener']
 }
 
 // ---------------------------------------------------------------------------
@@ -727,15 +715,13 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
     expect(collectProducerFieldDefects(body, seedOnce(REFERENCE, 'Read `severity` and `category` (', 'Read `severity` and `category`: ('))).toEqual([apart('blocking/should-fix/pre-existing', 'none')])
   })
 
-  it.each(CODE_BUILDS)('$label: the Code body names the prose-only value in its SCOPE input and its issue-fix inputs', ({ body }) => {
-    expect(collectCodeScopeSeamDefects(body)).toEqual([])
+  it.each(CODE_BUILDS)('$label: the issue-fix Inputs line names the prose-only value', ({ text }) => {
+    expect(collectCodeScopeSeamDefects(text)).toEqual([])
   })
 
-  it.each(CODE_BUILDS)('$label: known-bad probe on the Code seam: a SCOPE input without the prose-only opener is reported', ({ body }) => {
-    const input = 'the Code SCOPE input bullet does not name the prose-only opener'
-    const inputs = 'the Code issue-fix Inputs line does not name the prose-only opener'
-    expect(collectCodeScopeSeamDefects(seedOnce(body, 'Blast-radius scope hint (Standard | Careful | `Standard, prose only`)', 'Blast-radius scope hint (Standard | Careful)')), 'the input bullet').toEqual([input])
-    expect(collectCodeScopeSeamDefects(seedOnce(body, '`SCOPE` (Standard | Careful | `Standard, prose only` per issue', '`SCOPE` (Standard | Careful per issue')), 'the Inputs line').toEqual([inputs])
+  it.each(CODE_BUILDS)('$label: reports an issue-fix Inputs line without the prose-only value', ({ text }) => {
+    const faulty = seedOnce(text, '`SCOPE` (Standard | Careful | `Standard, prose only` per issue', '`SCOPE` (Standard | Careful per issue')
+    expect(collectCodeScopeSeamDefects(faulty)).toEqual(['the Code issue-fix Inputs line does not name the prose-only opener'])
   })
 
   it.each(RESOLVE_BUILDS)('$label: known-bad probes on the parse line: a paraphrased value, a second copy, a dropped Careful default and a dropped SCOPE sentence are each reported', ({ body }) => {

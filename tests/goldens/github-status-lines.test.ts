@@ -188,9 +188,9 @@ export const GIT_MD_LINES = 127
 // GIT_MD_CHARS/GIT_MD_LINES, this is an equality baseline: it moves only in
 // the same commit that edits SKILL.md's bytes — never afterwards, and never
 // to make a red test green on its own.
-// Git drops the lock check: 6,074 to 5,989 characters and 193 to 189 lines.
-export const SKILL_GIT_CHARS = 5_989
-export const SKILL_GIT_LINES = 189
+// The shorter lock rule reduces the skill from 5,989 to 5,982 characters and from 189 to 187 lines.
+export const SKILL_GIT_CHARS = 5_982
+export const SKILL_GIT_LINES = 187
 // Worktree support drops the HUD note: 1,135 to 1,010 characters and 34 to 33 lines.
 export const SKILL_WORKTREE_CHARS = 1_010
 export const SKILL_WORKTREE_LINES = 33
@@ -206,9 +206,9 @@ export const SKILL_WORKTREE_LINES = 33
  * golden-regeneration commit that moves the parts, never on their own to clear a
  * red assertion.
  */
-// The two skill cuts reduce the total from 15,968 to 15,758 characters and from 354 to 349 lines.
-export const TOTAL_CHARS = 15_758
-export const TOTAL_LINES = 349
+// The shorter lock rule reduces the total from 15,758 to 15,751 characters and from 349 to 347 lines.
+export const TOTAL_CHARS = 15_751
+export const TOTAL_LINES = 347
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
 export const FIXTURE_BYTES = 17_152
