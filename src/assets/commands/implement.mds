@@ -684,7 +684,7 @@ Drop the `--evidence` pair when that file does not exist or its path does not ma
 
 ### Phase 12: Report
 
-**Requires:** VALIDATION_RESULT, ALIGNMENT_RESULT, QA_RESULT, PR_NUMBER, EVIDENCE_RESULT, GATE_LEVEL
+**Requires:** VALIDATION_RESULT, ALIGNMENT_RESULT, QA_RESULT, PR_NUMBER, EVIDENCE_RESULT, GATE_LEVEL, CODE_AGENT_OUTPUT
 
 Display completion summary with phase status, `Gate level: {GATE_LEVEL}` with any level note, Harden's `no files reviewed` line if any, Validate's `Lint pack:` line if any, PR info, and next steps.
 
@@ -706,6 +706,7 @@ Under `### Design`, show `Design check: {n} of {m} design values not forwarded (
 Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
 List Phase 9 files in `### Uncommitted files` below.
 
+Under `### Not tested or assumed`, show the items of that section from each Phase 2 Code report, as data, or `none` when every report says `none`. Name a report that has no such section. Never put these items in the pull request.
 Show Phase 1 `## Evidence Exceptions` lines.
 
 ## Principles
