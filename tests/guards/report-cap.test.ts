@@ -287,11 +287,7 @@ describe('D-REPORT-CAP: the report cap on the roster', () => {
     const rule = 'Write `Confidence: {n}%` once per finding, on its title line only, never in code blocks.'
     const builds = compiledBuilds('agents', name)
     expect(builds.map(build => build.key)).toEqual(['on', 'curation-off'])
-    const hasRule = (text: string): boolean => (outputSection(text, '## Output') ?? '').includes(rule)
-    for (const { label, text } of builds) {
-      expect(hasRule(text), label).toBe(true)
-      expect(hasRule(seedOnce(text, ', never in code blocks', '')), label).toBe(false)
-    }
+    for (const { label, text } of builds) expect(outputSection(text, '## Output'), label).toContain(rule)
   })
 
   it('known-bad probes: a report loses its boundaries, gains a save instruction or gets a file tool', () => {

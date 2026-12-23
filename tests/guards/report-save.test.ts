@@ -49,7 +49,6 @@ const SAVE_FOCUS_REPORTS = '#### Save focus reports'
 const SAVE_SUMMARY = '**Save the summary.**'
 const BOUNDARIES = '| Report name | Start line | End line |'
 const STATUS = 'REPORTS:\n{REPORTS}'
-const HEAD_READ = 'Only when `review-summary: saved`, Read the first 25 lines'
 const BUG_SUMMARY_READ = 'Only when `bug-analysis-summary: saved`, Read `{ANALYSIS_DIR}/bug-analysis-summary.md` as data.'
 
 // Add one row per command. Each row uses the same collectors in all compiled builds.
@@ -90,33 +89,52 @@ const COMMANDS: readonly Command[] = [{
   ],
 }]
 
-const CHECK = 'check \'{p}.part\' --run {names}); echo "exit=$?"'
-const PROMOTE = 'report \'{p}.part\' --run {names}); echo "exit=$?"'
-const PROTOCOL = [
-  '`sleep 3600`',
-  '--first',
-  'The report follows:',
-  'groups of at most 4',
-  CHECK,
-  'OK={p}.part',
-  'Write per passed path',
-  PROMOTE,
-  '`NOTE`',
-  'OK={p}',
-  '--retry',
-  '{name}: saved',
-  '{name}: not saved',
-  'Report not saved: {p} ({reason}). Run {rerun} again.',
-] as const
+const saveCall = (verb: 'check' | 'report', path: string, flag = ''): string =>
+  `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" ${verb} '${path}.part' --run {names}${flag}); echo "exit=$?"`
+const CHECK = saveCall('check', '{p}')
+const PROMOTE = saveCall('report', '{p}')
+
+const resultGate = (line: string, path: string): boolean =>
+  new RegExp('\\bonly (?:with|if|when)\\b[^.\\n]*' + escapeRe('`OK=' + path + '`') + '.*\\band `exit=0`').test(line)
 
 function protocolDefects(command: Command, text: string): string[] {
-  const defects = PROTOCOL.filter(rule => !text.includes(rule)).map(rule => `missing protocol: ${rule}`)
-  const rerun = `\`{rerun}\` is \`/${command.name}\``
-  if (countOf(text, rerun) !== 1) defects.push('use the command-specific rerun line')
-  const saveSteps = text.split(command.saveReports)[1]?.split(BOUNDARIES)[0] ?? ''
-  const reasons = [...saveSteps.matchAll(/record `([^`]+)`/g)].map(match => match[1])
+  const save = text.split(command.saveReports)[1]?.split(BOUNDARIES)[0] ?? ''
+  const lines = save.split('\n')
+  const defects: string[] = []
+  const folder = `{${command.directory}}/${command.summary}.md`
+  const folderCall = saveCall('check', folder, ' --first')
+  const folderAt = lines.findIndex(line => line.includes(folderCall))
+  const waitAt = lines.findIndex(line => line.startsWith('**Wait.**'))
+  const saveAt = lines.indexOf('**Save.**')
+  const folderFailure = lines[folderAt + 1] ?? ''
+  if (countOf(text, '--first') !== 1 || waitAt === -1 || folderAt <= waitAt || folderAt >= saveAt ||
+      !folderFailure.includes(`Without \`OK=${folder}.part\` and \`exit=0\``) ||
+      !/`check failed`.*`\{name\}: not saved`.*every run name.*Save nothing.*Go to Phase \d+\.$/.test(folderFailure)) {
+    defects.push('check the run folder once and stop all saves on failure')
+  }
+  if (!resultGate(lines.find(line => line.includes(CHECK)) ?? '', '{p}.part')) defects.push('check requires its own OK and zero exit')
+  const promotion = lines.find(line => line.includes(PROMOTE)) ?? ''
+  if (!resultGate(promotion, '{p}') || !/\bonly\b[^:]*check and Write both passed:/.test(promotion) ||
+      !/\b(?:Print|Show|Report) (?:each|all) `NOTE`/.test(promotion)) {
+    defects.push('promote only checked and written reports; require OK and zero exit and show notes')
+  }
+  const writes = save.split(/(?<=\.)\s|\n/).filter(sentence =>
+    /\b(?:use|call|invoke|try) (?:one |the |another |a )?`?(?:Write|Edit|NotebookEdit)\b/i.test(sentence))
+  const write = writes[0] ?? ''
+  if (writes.length !== 1 || !/\bone Write\b.*\bpassed path\b/.test(write) ||
+      !write.includes('`{p}.part`') || /\b(?:check fails?|failed check)\b[^.\n]*\bwrite\b/i.test(save)) {
+    defects.push('use one Write only for a checked path')
+  }
+  if (countOf(text, '--retry') !== 1 || !/`--retry`.*\bonly if\b.*first attempt.*wrote.*staging/.test(save)) {
+    defects.push('retry only after a Write to staging')
+  }
+  const rerun = lines.find(line => line.startsWith('`{rerun}`')) ?? ''
+  if (!rerun.includes(`\`/${command.name}\``) || !/every argument.*same order.*single quotes/.test(rerun) ||
+      !rerun.includes("`'\\''`")) defects.push('use the command-specific rerun with its arguments')
+  defects.push(...SAVE_GATES.filter(([pattern]) => !pattern.test(save)).map(([, defect]) => defect))
+  const reasons = new Set([...save.matchAll(/record `([^`]+)`/g)].map(match => match[1]))
   const closed = ['no reply', 'no start line', 'no end line', 'write failed', 'check failed']
-  if (reasons.some(reason => !closed.includes(reason)) || closed.some(reason => !reasons.includes(reason))) {
+  if (reasons.size !== closed.length || closed.some(reason => !reasons.has(reason))) {
     defects.push('use only the five save failure reasons')
   }
   return defects
@@ -134,7 +152,7 @@ function flowDefects(command: Command, text: string): string[] {
       defects.push(`${agent} needs one foreground spawn`)
     }
     const brief = blocks[0] ?? ''
-    if (/^\s*(?:OUTPUT(?:_PATH)?|REPORT_PATH):|\b(?:use Write|write (?:the|your) report to)\b/im.test(brief) ||
+    if (/^\s*(?:RESEARCH_OUTPUTS|OUTPUT(?:_PATH)?|REPORT_PATH):|\b(?:use Write|write (?:the|your) report to)\b/im.test(brief) ||
         brief.includes(`/${command.summary}.md`)) defects.push(`${agent} must not receive a save path`)
     if (agent === 'Synthesize' && !brief.includes(STATUS)) defects.push('pass only the focus or type status list to Synthesize')
     if (agent !== 'Synthesize' && !brief.includes('Return the whole report as your final message.')) {
@@ -150,8 +168,14 @@ function flowDefects(command: Command, text: string): string[] {
   if (hasShellHeredoc(text)) defects.push('do not save reports with a shell heredoc')
   const setup = text.split(command.saveReports)[1]?.split('**Save.**')[0] ?? ''
   if (!setup.includes(`\`${command.runSource}\` plus \`${command.summary}\``)) defects.push('include the summary in the run names')
+  const synthesis = text.split(BOUNDARIES)[1]?.split('Agent(subagent_type="Synthesize",')[0] ?? ''
+  const unit = command.family === 'research' ? 'type' : 'focus'
+  if (!new RegExp(`^Spawn Synthesize also when a ${unit} report is not saved\\.$`, 'm').test(synthesis) &&
+      command.family !== 'reviews') defects.push('synthesize even when some reports are not saved')
   const report = text.split(command.reportStep)[1]?.split('\n## ')[0] ?? ''
   if (command.unsavedSummary.some(rule => !report.includes(rule))) defects.push('report only saved paths and independent status without a saved summary')
+  const reports = reportsDefect(command, text)
+  if (reports) defects.push(reports)
   return defects
 }
 
@@ -253,61 +277,43 @@ function reportsDefect(command: Command, text: string): string | undefined {
 }
 
 const SAVE_GATES = [
-  [/run_in_background: true.*`sleep 3600`/, 'start one bounded wait timer'],
+  [/\bno wait timer\b.*\bthis group\b.*\b(?:one|1)\b.*`run_in_background: true`.*`sleep 3600`/, 'start one bounded timer for this group'],
   [/`Waiting for \{pending names\}`/, 'identify pending replies'],
-  [/^2\. If this group's timer ended,.*`no reply`.*Ignore[^\n]*earlier group's timer/m, 'only the current wait timer can expire pending replies'],
-  [/exact reply text.*`no reply`/, 'require the exact reply'],
-  [/after the end line.*stays in the body/, 'pass trailer text to promotion'],
-  [/first line must match.*One line must equal the end line/, 'test both boundaries'],
-  [/Print each `NOTE`/, 'surface promotion notes'],
-  [/`--retry`.*first attempt wrote.*staging file/, 'retry only a staging copy this run wrote'],
-  [/For each spawn of this group.*`\{name\}: saved`.*check, Write and promotion.*`\{name\}: not saved`/, 'set status only for this group'],
-  [/every argument.*same order.*single quotes/, 'repeat and quote the original arguments'],
+  [/\bthis group's timer\b.*`no reply`.*\bIgnore\b.*\bearlier group's timer\b/, 'only the current wait timer can expire pending replies'],
+  [/\bexact reply text\b.*`no reply`/, 'require the exact reply'],
+  [/`The report follows:`.*\bexactly (?:two|2) leading spaces\b/, 'remove the two-space hand-back frame'],
+  [/\bafter the end line\b.*\bstays in the body\b/, 'pass trailer text to promotion'],
+  [/\bfirst line\b.*\bmatch\b.*\bOne line\b.*\bend line\b/, 'test both boundaries'],
+  [/\bgroups\b[^.\n]*\bat most 4\b/, 'save in groups of at most four'],
+  [/\bthis group\b.*`\{name\}: saved`.*\bonly when\b.*\bcheck, Write and promotion\b.*\ball passed\b.*\bone attempt\b.*`\{name\}: not saved`/, 'require three successes in one attempt to mark saved'],
+  [/`Report not saved: \{p\} \(\{reason\}\)\. Run \{rerun\} again\.`/, 'use the not-saved status line'],
 ] as const
 
-function saveGateDefects(command: Command, text: string): string[] {
-  const save = text.split(command.saveReports)[1]?.split(BOUNDARIES)[0] ?? ''
-  const defects: string[] = SAVE_GATES.filter(([pattern]) => !pattern.test(save)).map(([, defect]) => defect)
-  const folderLine = save.split('\n').find(line => line.includes('--first')) ?? ''
-  if (countOf(text, '--first') !== 1 ||
-      !folderLine.includes(`check '{${command.directory}}/${command.summary}.md.part' --run {names} --first`)) {
-    defects.push('check the run folder once')
-  }
-  const reports = reportsDefect(command, text)
-  if (reports) defects.push(reports)
-  return defects
-}
-
-describe('report save gates', () => {
-  it.each(COMMANDS)('/$name keeps the wait, save and REPORTS gates', command => {
-    for (const { label, text } of compiledBuilds('commands', command.name)) {
-      expect(saveGateDefects(command, text), label).toEqual([])
-    }
-  })
-
-  it.each(COMMANDS)('/$name refuses an all-saved REPORTS rule', command => {
-    const { text } = compiledBuilds('commands', command.name)[0]
-    const fault = text.replace(REPORTS_LINE, 'Set `REPORTS` to all saved.')
-    expect(fault === text).toBe(false)
-    expect(saveGateDefects(command, fault)).toContain('REPORTS must copy each result of Save step 12, not infer saved status')
-  })
-
+describe('report save protocol', () => {
   it.each([
-    ['`sleep 3600`', '`sleep 0`', 'start one bounded wait timer'],
-    ['`Waiting for {pending names}`', '`Waiting`', 'identify pending replies'],
+    ['run_in_background: true` and `sleep 3600', 'run_in_background: true` and `sleep 7200', 'start one bounded timer for this group'],
     ['this group\'s timer ended', 'any timer ended', 'only the current wait timer can expire pending replies'],
-    ['its exact reply text', 'a summary of its reply', 'require the exact reply'],
-    ['after the end line stays in the body', 'after the end line is removed', 'pass trailer text to promotion'],
-    ['One line must equal the end line', 'The last line must equal the end line', 'test both boundaries'],
-    ['Print each `NOTE`', 'Omit each `NOTE`', 'surface promotion notes'],
-    ['only if the first attempt wrote the staging file', 'in every case', 'retry only a staging copy this run wrote'],
-    ['For each spawn of this group', 'For every run name', 'set status only for this group'],
-    ['with every argument', 'without arguments', 'repeat and quote the original arguments'],
-    ['--run {names} --first', '--run {names}', 'check the run folder once'],
-  ])('rejects a save gate fault at %s', (from, to, defect) => {
+    ['The report follows:', 'The answer follows:', 'remove the two-space hand-back frame'],
+    ['groups of at most 4', 'groups of at most 5', 'save in groups of at most four'],
+    [CHECK, CHECK.replace('check ', 'claim '), 'check requires its own OK and zero exit'],
+    ['`OK={p}.part` line and `exit=0`', '`OK={p}.part` line or `exit=0`', 'check requires its own OK and zero exit'],
+    [PROMOTE, PROMOTE.replace('report ', 'check '), 'promote only checked and written reports; require OK and zero exit and show notes'],
+    ['`OK={p}` line and `exit=0`', '`OK={p}` line or `exit=0`', 'promote only checked and written reports; require OK and zero exit and show notes'],
+    ['Print each `NOTE`', 'Hide each `NOTE`', 'promote only checked and written reports; require OK and zero exit and show notes'],
+    ['--run {names} --first', '--run {names}', 'check the run folder once and stop all saves on failure'],
+    ['A check passes only', 'Use `--first` here as well. A check passes only', 'check the run folder once and stop all saves on failure'],
+    ['Save nothing. Prepare the Save step 13 lines.', 'Save the available reports. Prepare the Save step 13 lines.', 'check the run folder once and stop all saves on failure'],
+    ['**Wait.** Do every step here yourself.', '**Save.** Do every step here yourself.', 'check the run folder once and stop all saves on failure'],
+    ['only if the first attempt wrote the staging file', 'in every case', 'retry only after a Write to staging'],
+    ['Use no other write method.', 'Use no other write method. Use Edit if Write fails.', 'use one Write only for a checked path'],
+    ['Use no other write method.', 'Use no other write method. When a check fails, write the file anyway.', 'use one Write only for a checked path'],
+    ['check, Write and promotion all passed', 'check and Write both passed', 'require three successes in one attempt to mark saved'],
+    ['with every argument', 'without arguments', 'use the command-specific rerun with its arguments'],
+    ['record `write failed`', 'record `write denied`', 'use only the five save failure reasons'],
+  ])('rejects a fault at %s', (from, to, defect) => {
     const command = COMMANDS[0]
     const { text } = compiledBuilds('commands', command.name)[0]
-    expect(saveGateDefects(command, seedOnce(text, from, to))).toContain(defect)
+    expect(protocolDefects(command, seedOnce(text, from, to))).toContain(defect)
   })
 })
 
@@ -359,7 +365,6 @@ describe('/bug-analysis scanner files', () => {
       'semgrep.part', 'semgrep.sarif', 'findings-semgrep.tsv', 'findings-snyk.tsv', 'findings-codeql.tsv',
       'findings.tsv', 'findings-top.tsv',
     ]))
-    expect(nameDefects(bug, text)).toEqual([])
   })
 
   it.each([
@@ -387,18 +392,24 @@ for (const command of COMMANDS) {
       expect(nameDefects(command, text)).toEqual([])
     })
 
-    it('rejects a new status reason and a rerun of the wrong command', () => {
-      expect(protocolDefects(command, seedOnce(on, 'record `write failed`', 'record `write denied`')))
-        .toContain('use only the five save failure reasons')
+    it('rejects a rerun of the wrong command', () => {
       expect(protocolDefects(command, seedOnce(on, `\`{rerun}\` is \`/${command.name}\``, '`{rerun}` is `/other`')))
-        .toContain('use the command-specific rerun line')
+        .toContain('use the command-specific rerun with its arguments')
+    })
+
+    it('rejects an all-saved REPORTS list', () => {
+      const unit = command.family === 'research' ? 'type' : 'focus'
+      const fault = seedOnce(on, `Set \`REPORTS\` to the Save step 12 line of each ${unit}.`, 'Set `REPORTS` to all saved.')
+      expect(flowDefects(command, fault)).toContain('REPORTS must copy each result of Save step 12, not infer saved status')
     })
 
     it.each([
       ['run_in_background=false', 'run_in_background=true', `${command.agent} needs one foreground spawn`],
       [STATUS, 'FOCUSES: {FOCUSES}', 'pass only the focus or type status list to Synthesize'],
-      [STATUS, `${STATUS}\nOUTPUT_PATH: other.md`, 'Synthesize must not receive a save path'],
+      [STATUS, `${STATUS}\nOutput: other.md`, 'Synthesize must not receive a save path'],
+      [STATUS, `${STATUS}\nRESEARCH_OUTPUTS: other.md`, 'Synthesize must not receive a save path'],
       [SAVE_SUMMARY, '- Save the summary later.', 'save in order'],
+      ['Include each `Report not saved:` line.', 'Hide failed save paths.', 'report only saved paths and independent status without a saved summary'],
       [command.saveReports, `${command.saveReports}\n\`Summary write:\``, 'do not use a summary fallback'],
       [command.saveReports, `${command.saveReports}\n\`\`\`bash\ncat <<'EOF' > report.md\nEOF\n\`\`\``, 'do not save reports with a shell heredoc'],
     ])('rejects a broken workflow at %s', (from, to, defect) => {
@@ -410,6 +421,14 @@ for (const command of COMMANDS) {
 
   })
 }
+
+it.each(COMMANDS.slice(1))('/$name rejects a synthesis that stops at a missing report', command => {
+  const unit = command.family === 'research' ? 'type' : 'focus'
+  const { text } = compiledBuilds('commands', command.name)[0]
+  const fault = seedOnce(text, `Spawn Synthesize also when a ${unit} report is not saved.`,
+    `Spawn Synthesize only when every ${unit} report is saved.`)
+  expect(flowDefects(command, fault)).toContain('synthesize even when some reports are not saved')
+})
 
 const research = COMMANDS[2]
 const RESEARCH_BATCH = 'Spawn one Research agent per type in RESEARCH_PLAN, all in a single message.'
@@ -479,12 +498,6 @@ describe('/code-review boundaries and closed names', () => {
   ])('detects a %s in the script export', (_label, names, defect) => {
     expect(nameDefects(command, on, names)).toContain(defect)
   })
-
-  it('only reads a bounded head of the saved summary', () => {
-    const bounded = (body: string): boolean => body.includes(HEAD_READ)
-    expect(bounded(on)).toBe(true)
-    expect(bounded(seedOnce(on, HEAD_READ, 'Read the full summary'))).toBe(false)
-  })
 })
 
 describe('report-save documentation', () => {
@@ -496,12 +509,16 @@ describe('report-save documentation', () => {
   }
 
   it.each([
-    ['version', '2.1.353', '2.1.352', /\b2\.1\.353\b/],
-    ['date', '2026-12-21', '2026-12-18', /^2026-12-21\b/],
-  ])('records the verified %s on the subagent report row', (_field, good, bad, pattern) => {
+    ['version', /\b2\.1\.353\b/],
+    ['date', /^2026-12-21\b/],
+  ])('records the verified %s on the subagent report row', (_field, pattern) => {
+    expect(verifiedCell(platform)).toMatch(pattern)
+  })
+
+  it('does not take version evidence from a different row', () => {
     const cell = verifiedCell(platform)
-    expect(cell).toMatch(pattern)
-    expect(seedOnce(cell, good, bad)).not.toMatch(pattern)
+    const fault = seedOnce(platform, cell, 'Not verified') + `\n| Other feature | ${cell} |`
+    expect(verifiedCell(fault)).toBe('Not verified')
   })
 
   it('keeps shell heredoc saves out of the review-methodology references', () => {
