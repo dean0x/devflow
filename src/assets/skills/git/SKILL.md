@@ -21,18 +21,14 @@ Safe git operations, atomic commits, honest PR descriptions, and GitHub API call
 
 ### Lock File Handling
 
-Check for lock before git operations. If `.git/index.lock` exists, wait or abort.
-
-```bash
-[ -f .git/index.lock ] && echo "Lock exists - wait" && exit 1
-```
+If Git reports `index.lock`, wait or stop; never delete it.
 
 ### Sequential Operations
 
 ```bash
-# WRONG: git add . & git status &
+# WRONG: git add <files> & git status &
 # CORRECT:
-git add . && git status && echo "Done"
+git add <files> && git status && echo "Done"
 ```
 
 ### Forbidden Operations

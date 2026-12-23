@@ -17,28 +17,7 @@ git add file.ts && git commit -m "message" && git push
 
 ### Lock Handling
 
-```bash
-# Full implementation: wait for lock file release
-wait_for_lock_release() {
-    local max_wait=10
-    local waited=0
-    while [ -f .git/index.lock ]; do
-        if [ $waited -ge $max_wait ]; then
-            echo "ERROR: .git/index.lock still exists after ${max_wait}s"
-            echo "Another git process may be running, or a process crashed."
-            echo "Check: ps aux | grep git"
-            return 1
-        fi
-        echo "Waiting for git lock to be released... (${waited}s)"
-        sleep 1
-        waited=$((waited + 1))
-    done
-    return 0
-}
-
-# Always call before git operations
-wait_for_lock_release || exit 1
-```
+If Git reports `index.lock`, wait or stop; never delete it.
 
 ### Safe Amend
 
@@ -74,19 +53,16 @@ check_protected_branch() {
 ## Complete Commit Flow
 
 ```bash
-# 1. Wait for lock
-wait_for_lock_release || exit 1
-
-# 2. Check what's changing
+# 1. Check what's changing
 git status --porcelain
 
-# 3. Review changes
+# 2. Review changes
 git diff HEAD --stat
 
-# 4. Stage specific files (not blind 'git add .')
+# 3. Stage specific files (not blind 'git add .')
 git add src/specific-file.ts
 
-# 5. Create commit with proper message
+# 4. Create commit with proper message
 git commit -m "$(cat <<'EOF'
 type(scope): summary
 
@@ -95,7 +71,7 @@ Description
 EOF
 )"
 
-# 6. Verify
+# 5. Verify
 git log -1 --stat
 git status
 ```
@@ -129,7 +105,7 @@ git push -u origin $(git branch --show-current)
 git commit -m "message"
 
 # If hook modified files, amend to include them
-git add .
+git add <files>
 git commit --amend --no-edit
 ```
 
@@ -138,7 +114,7 @@ git commit --amend --no-edit
 ```bash
 # DO NOT amend - fix the issue and create new commit
 eslint --fix src/
-git add .
+git add <files>
 git commit -m "fix: resolve linting issues"
 ```
 
