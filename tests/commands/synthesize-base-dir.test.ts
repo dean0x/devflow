@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { isAgentBlock, parseFences, readAgentReference, requireDistFile, seedOnce } from '../helpers.js'
+import { compiledBuilds, isAgentBlock, parseFences, readAgentReference, seedOnce } from '../helpers.js'
 
 interface ModeRow {
   readonly mode: string
@@ -13,9 +13,9 @@ interface ModeRow {
 }
 
 const MODES: readonly ModeRow[] = [
-  { mode: 'review', command: 'code-review.md', field: 'REVIEW_BASE_DIR', start: '# Code Review Summary', end: '<!-- end of review summary -->' },
-  { mode: 'bug-analysis', command: 'bug-analysis.md', field: 'ANALYSIS_BASE_DIR', start: '# Bug Analysis Summary', end: '<!-- end of bug analysis summary -->' },
-  { mode: 'research', command: 'research.md', field: 'RESEARCH_BASE_DIR', start: '# Research Summary', end: '<!-- end of research summary -->' },
+  { mode: 'review', command: 'code-review', field: 'REVIEW_BASE_DIR', start: '# Code Review Summary', end: '<!-- end of review summary -->' },
+  { mode: 'bug-analysis', command: 'bug-analysis', field: 'ANALYSIS_BASE_DIR', start: '# Bug Analysis Summary', end: '<!-- end of bug analysis summary -->' },
+  { mode: 'research', command: 'research', field: 'RESEARCH_BASE_DIR', start: '# Research Summary', end: '<!-- end of research summary -->' },
 ]
 
 /** The Synthesize spawn fence of a mode in a command's text, or undefined. */
@@ -23,29 +23,42 @@ function synthesizeSpawn(command: string, mode: string): string | undefined {
   return parseFences(command).find(f => isAgentBlock(f, 'Synthesize') && new RegExp(`^"?Mode: ${mode}\\b`, 'm').test(f))
 }
 
-/** Named collector: a mode whose spawn does not pass its base directory. */
-export function collectBaseDirDefects(rows: readonly ModeRow[], readCommand: (file: string) => string): string[] {
-  return rows.flatMap(({ mode, command, field }) => {
-    const spawn = synthesizeSpawn(readCommand(command), mode)
-    if (spawn === undefined) return [`${command}: no Synthesize spawn in ${mode} mode`]
-    return new RegExp(`^${field}: \\S`, 'm').test(spawn) ? [] : [`${command}: the ${mode} spawn does not pass ${field}`]
-  })
+const REPORTS_INPUT = 'REPORTS:\n{REPORTS}'
+
+/** Check the inputs of one report mode at its call site. */
+function collectSpawnDefects({ mode, field }: ModeRow, text: string): string[] {
+  const spawn = synthesizeSpawn(text, mode)
+  if (spawn === undefined) return [`no Synthesize spawn in ${mode} mode`]
+  const defects: string[] = []
+  const base = new RegExp(`^${field}: (\\S+)$`, 'm').exec(spawn)?.[1]
+  if (!base) defects.push(`pass ${field}`)
+  if (!spawn.includes(REPORTS_INPUT)) defects.push('pass the saved-report list')
+  if (/^\s*(?:RESEARCH_OUTPUTS|OUTPUT(?:_PATH)?|REPORT_PATH):/im.test(spawn)) defects.push('pass no report or save path')
+  if (mode === 'research' && !text.includes(`- \`OUTPUT_PATH\`: \`${base}/{type}.md\``)) {
+    defects.push('use the claimed report directory as RESEARCH_BASE_DIR')
+  }
+  return defects
 }
 
 const modeReference = (mode: string): string => readAgentReference(`synthesize/${mode}.md`)
 
-describe('each Synthesize spawn passes the directory its mode reads from', () => {
-  it('review, bug-analysis and research all pass their base directory', () => {
-    expect(collectBaseDirDefects(MODES, requireDistFile)).toEqual([])
-  })
+for (const row of MODES) {
+  describe(`Synthesize ${row.mode} inputs`, () => {
+    const builds = compiledBuilds('commands', row.command)
+    const on = builds[0].text
 
-  it('known-bad probe: /research without RESEARCH_BASE_DIR is reported', () => {
-    const probe = (file: string): string => file === 'research.md'
-      ? requireDistFile(file).replace(/^RESEARCH_BASE_DIR: .*\n/m, '')
-      : requireDistFile(file)
-    expect(collectBaseDirDefects(MODES, probe)).toEqual(['research.md: the research spawn does not pass RESEARCH_BASE_DIR'])
+    it.each(builds)('$label passes the base directory and saved-report list', ({ text }) => {
+      expect(collectSpawnDefects(row, text)).toEqual([])
+    })
+
+    it('rejects a missing base directory, a missing list and an output path', () => {
+      expect(collectSpawnDefects(row, seedOnce(on, `${row.field}:`, 'OTHER_DIR:'))).toContain(`pass ${row.field}`)
+      expect(collectSpawnDefects(row, seedOnce(on, REPORTS_INPUT, 'NO_REPORTS:'))).toContain('pass the saved-report list')
+      expect(collectSpawnDefects(row, seedOnce(on, REPORTS_INPUT, `Output: report.md\n${REPORTS_INPUT}`)))
+        .toContain('pass no report or save path')
+    })
   })
-})
+}
 
 const NOT_SAVED = 'Do not read the file for a `{name}: not saved` line.'
 const NO_LIST = 'Do not list the folder.'
@@ -91,22 +104,5 @@ describe('Synthesize report modes read only saved reports and define a complete 
     const reference = modeReference('review')
     expect(reference).toMatch(/Set `R` to `yes` only (?:for|with) `security: saved`/)
     expect(reference).toMatch(/`not saved`[^\n]*`\(no report\)`/)
-  })
-})
-
-describe('/research: RESEARCH_BASE_DIR is the directory the Research agents write into', () => {
-  const research = requireDistFile('research.md')
-
-  it('the spawn\'s directory is the parent of every OUTPUT_PATH, and the summary sits in it', () => {
-    const output = /- `OUTPUT_PATH`: `([^`]+)\/\{type\}\.md`/.exec(research)?.[1]
-    const spawn = synthesizeSpawn(research, 'research') ?? ''
-    const base = /^RESEARCH_BASE_DIR: (\S+)$/m.exec(spawn)?.[1]
-    expect(output, 'OUTPUT_PATH is found').toBeDefined()
-    expect(base, 'RESEARCH_BASE_DIR is found').toBe(output)
-    expect(spawn).toContain(`Output: ${output}/research-summary.md`)
-  })
-
-  it('the spawn passes the Research agents\' output paths', () => {
-    expect(synthesizeSpawn(research, 'research')).toMatch(/^RESEARCH_OUTPUTS: \S/m)
   })
 })

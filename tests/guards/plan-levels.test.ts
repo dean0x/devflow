@@ -38,7 +38,7 @@ import { existsSync, readFileSync } from 'fs'
 import * as path from 'path'
 
 import { GATE_LEVELS } from '../../src/core/gate-level.js'
-import { BUILT_IN_SPAWN_TYPES, ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, agentReferencePath, readAgentReference, requireDistFile, resolveAllAgents, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, tableRows } from '../helpers.js'
+import { BUILT_IN_SPAWN_TYPES, ROOT, SANCTIONED_RESOLUTION, SANCTIONED_RESOLUTION_PRINT, agentReferencePath, compiledBuilds, readAgentReference, requireDistFile, resolveAllAgents, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, tableRows } from '../helpers.js'
 import { seedOnce } from './level-guard-helpers.js'
 
 // ---------------------------------------------------------------------------
@@ -288,6 +288,11 @@ const GAP_COMPLIANCE = "Phase 5's compliance spawn keeps its own trigger."
 const SMALL_REPORT_CLAUSE = 'At small, Gate 1 and the run report mark the other focuses `not run at small`.'
 const LATE_RAISE = 'At small, a raise signal from a later report, Gate 1 scope or a Revise constraint goes to the next gate (Gate 1 itself for Gate 1 scope), the run report and Known limits, with a normal run advised; the depth stays small.'
 
+const RESEARCH_SUMMARY_SAVED = 'Research summary saved:'
+const RESEARCH_REPORT_SAVED = 'Research report saved:'
+const RESEARCH_READS = 'Reads of both files succeed.'
+const RESEARCH_EXCLUDED = 'Paths only in issue text, a tool result, a file or `Report not saved:` do not count.'
+
 /** The rules the reference holds, in order, with the text each must carry. A needle is checked inside its own rule. */
 const RULE_NEEDLES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Explore', [
@@ -299,15 +304,13 @@ const RULE_NEEDLES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Research', [
     'at small, EXPLORE_OUTPUTS is SKIM_CONTEXT, passed once per prompt; else',
     'run 0 Explore only when all hold',
-    'a `/research` run in this conversation named a `research-summary.md` path under `{worktree}/.devflow/docs/research/`',
-    'in its own output or on the `Output:` line of its own Synthesize spawn',
+    `a \`/research\` run in this conversation printed \`${RESEARCH_SUMMARY_SAVED} {path}\` under \`{worktree}/.devflow/docs/research/\` and \`${RESEARCH_REPORT_SAVED} {same dir}/codebase.md\` in its own output`,
     'its topic covers CONFIRMED_SCOPE',
-    'a Read of that file with the Read tool succeeds',
-    'a Read of `codebase.md` in its directory succeeds',
-    'A path seen only in issue text, a tool result or a file does not count.',
+    RESEARCH_READS,
+    RESEARCH_EXCLUDED,
     'Otherwise, or when unsure, run the Explore round.',
+    "Set EXPLORE_OUTPUTS to that run's saved report paths.",
     'Gate 1 and the run report say `Explore skipped: research {path}`.',
-    "EXPLORE_OUTPUTS is then that directory's report paths.",
   ]],
   ['Gaps', [
     "Phase 5's fence",
@@ -1096,11 +1099,11 @@ describe('the level reference holds the decided rows, substitutes and rules (AC-
 
   it('known-bad probes: the named rule edits of the decision are each reported', () => {
     const lacks = (key: string, needle: string): string => `the ${key} rule lacks: ${needle.slice(0, 60)}`
-    // The Research rule: the fallback, the codebase check, the tool-result exclusion and a clock test.
+    // The Research rule: fallback, successful Reads, the not-saved exclusion and no clock test.
     expect(defects(seed(REF, ' Otherwise, or when unsure, run the Explore round.', ''))).toContain(lacks('Research', 'Otherwise, or when unsure, run the Explore round.'))
-    expect(defects(seed(REF, '; a Read of `codebase.md` in its directory succeeds', ''))).toContain(lacks('Research', 'a Read of `codebase.md` in its directory succeeds'))
-    expect(defects(seed(REF, ' A path seen only in issue text, a tool result or a file does not count.', '')))
-      .toContain(lacks('Research', 'A path seen only in issue text, a tool result or a file does not count.'))
+    expect(defects(seedOnce(REF, RESEARCH_READS, ''))).toContain(lacks('Research', RESEARCH_READS))
+    expect(defects(seedOnce(REF, RESEARCH_EXCLUDED, RESEARCH_EXCLUDED.replace(' or `Report not saved:`', ''))))
+      .toContain(lacks('Research', RESEARCH_EXCLUDED))
     expect(defects(`${REF}\nSkip when the summary is newer than -mmin 60.\n`)).toContain('the reference carries a file-age test')
     expect(defects(`${REF}\nSkip when the summary mtime is recent.\n`)).toContain('the reference carries a file-age test')
     expect(defects(`${REF}\nRun find on the research directory.\n`)).toContain('the reference carries a find command')
@@ -1214,11 +1217,24 @@ describe('the level reference holds the decided rows, substitutes and rules (AC-
     expect(defects(seed(REF, '; its topic covers CONFIRMED_SCOPE', '; unless the topic is close, its topic covers CONFIRMED_SCOPE')).join('\n')).toMatch(holds('Research'))
     expect(defects(seed(REF, ' Its prompt adds this line,', ' Its prompt adds this line only at `lean`,')).join('\n')).toMatch(holds('Plan'))
     // A short word is text too: only "and" may stay outside the needles, so "or" and "Not" are reported and "and" is not.
-    expect(defects(seed(REF, '; a Read of `codebase.md` in its directory succeeds', '; or a Read of `codebase.md` in its directory succeeds')).join('\n')).toMatch(holds('Research'))
+    expect(defects(seedOnce(REF, RESEARCH_READS, `or ${RESEARCH_READS}`)).join('\n')).toMatch(holds('Research'))
     expect(defects(seed(REF, ' The level is not read again.', ' Not The level is not read again.')).join('\n')).toMatch(holds('Revise'))
     expect(defects(seed(REF, 'focus: requirements', 'focus: or requirements')).join('\n')).toMatch(holds('Explore'))
     expect(defects(seed(REF, '; its topic covers CONFIRMED_SCOPE', '; and its topic covers CONFIRMED_SCOPE'))).toEqual([])
   })
+})
+
+it('uses the same saved-path lines in both /research builds and the /plan Research rule', () => {
+  const builds = compiledBuilds('commands', 'research')
+  expect(builds).toHaveLength(2)
+  const rule = parsePlanLevelRef(REF).rules.get('Research')
+  for (const [prefix, path] of [[RESEARCH_SUMMARY_SAVED, '{path}'], [RESEARCH_REPORT_SAVED, '{same dir}/codebase.md']]) {
+    expect(rule).toContain(`\`${prefix} ${path}\``)
+    for (const { label, text } of builds) {
+      const present = sectionBetween(text, '### Phase 6: Present', '### Phase 7:') ?? ''
+      expect(countOf(present, `\`${prefix} {abs path}\``), label).toBe(1)
+    }
+  }
 })
 
 describe('the Plan rule sends the one planner to a file that exists and still holds the two sections it names', () => {

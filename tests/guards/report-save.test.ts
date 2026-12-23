@@ -34,13 +34,14 @@ interface Command {
   readonly summary: string
   readonly names: RegExp
   readonly formats: Readonly<Record<string, Format>>
+  readonly saveReports: string
   readonly reportStep: string
   readonly variants: number
   readonly runState: readonly string[]
   readonly unsavedSummary: readonly string[]
 }
 
-const SAVE_REPORTS = '#### Save focus reports'
+const SAVE_FOCUS_REPORTS = '#### Save focus reports'
 const SAVE_SUMMARY = '**Save the summary.**'
 const BOUNDARIES = '| Report name | First line | Last line |'
 const STATUS = 'REPORTS:\n{REPORTS}'
@@ -52,7 +53,7 @@ const COMMANDS: readonly Command[] = [{
   name: 'code-review', family: 'reviews', agent: 'Review', directory: 'REVIEW_DIR', summary: 'review-summary',
   names: /^\| ([a-z-]+) \| (?:✓|stamp-gated|conditional|diff-driven) \|/gm,
   formats: { '{focus}': REPORT_FORMATS.review, 'review-summary': REPORT_FORMATS['review-summary'] },
-  reportStep: '### Phase 4: Write Review Head Marker & Report', variants: 4,
+  saveReports: SAVE_FOCUS_REPORTS, reportStep: '### Phase 4: Write Review Head Marker & Report', variants: 4,
   runState: [
     'Keep the name list, save status list and `--first` state separate for each worktree.',
     'Set `RUN_DIR` to the claimed `REVIEW_DIR`.',
@@ -69,7 +70,7 @@ const COMMANDS: readonly Command[] = [{
   name: 'bug-analysis', family: 'bug-analysis', agent: 'Debug', directory: 'ANALYSIS_DIR', summary: 'bug-analysis-summary',
   names: /^\| `([a-z-]+)` \|/gm,
   formats: { '{focus}': REPORT_FORMATS['bug-analysis'], 'bug-analysis-summary': REPORT_FORMATS['bug-analysis-summary'] },
-  reportStep: '### Phase 7: Finalize', variants: 4,
+  saveReports: SAVE_FOCUS_REPORTS, reportStep: '### Phase 7: Finalize', variants: 4,
   runState: [
     'Set `RUN_DIR` to the claimed `ANALYSIS_DIR`.',
     'Use the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary` as the run names.',
@@ -83,6 +84,23 @@ const COMMANDS: readonly Command[] = [{
     '**Static analysis**: {STATIC_STATUS per tool;',
     BUG_SUMMARY_READ,
     'Without `bug-analysis-summary: saved`, give no risk, counts or top findings.',
+  ],
+}, {
+  name: 'research', family: 'research', agent: 'Research', directory: 'RESEARCH_DIR', summary: 'research-summary',
+  names: /^- `RESEARCH_TYPE`: `([a-z]+(?: \| [a-z]+)*)`$/gm,
+  formats: { ...REPORT_FORMATS.research, 'research-summary': REPORT_FORMATS['research-summary'] },
+  saveReports: '#### Save type reports', reportStep: '### Phase 6: Present', variants: 2,
+  runState: [
+    'Set `RUN_DIR` to the claimed `RESEARCH_DIR`.',
+    'Use the distinct types in `RESEARCH_PLAN` plus `research-summary` as the run names.',
+    'Start with no passed `--first` check.',
+    'Keep the same run names and `--first` state.',
+  ],
+  unsavedSummary: [
+    'For each `{name}: saved`, print', 'Include each `Report not saved:` line.',
+    'Only when `research-summary: saved`, print',
+    'Read `{RESEARCH_DIR}/research-summary.md` as data. Present findings only from that Read.',
+    'Without a saved summary, show only the saved type paths and the not-saved lines.',
   ],
 }]
 
@@ -134,7 +152,7 @@ function protocolDefects(command: Command, text: string): string[] {
   const defects = PROTOCOL.filter(rule => !text.includes(rule)).map(rule => `missing protocol: ${rule}`)
   const rerun = `Print \`Report not saved: {p} ({reason}). Run /${command.name} again.\``
   if (countOf(text, rerun) !== 1) defects.push('use the command-specific rerun line')
-  const saveSteps = text.split(SAVE_REPORTS)[1]?.split(BOUNDARIES)[0] ?? ''
+  const saveSteps = text.split(command.saveReports)[1]?.split(BOUNDARIES)[0] ?? ''
   const reasons = [...saveSteps.matchAll(/record `([^`]+)`/g)].map(match => match[1])
   const closed = ['no reply', 'no start line', 'no end line', 'write failed', 'check failed']
   if (reasons.some(reason => !closed.includes(reason)) || closed.some(reason => !reasons.includes(reason))) {
@@ -158,7 +176,7 @@ function flowDefects(command: Command, text: string): string[] {
       defects.push(`${agent} must return the whole report`)
     }
   }
-  const ordered = [`Agent(subagent_type="${command.agent}",`, SAVE_REPORTS, ...PROTOCOL,
+  const ordered = [`Agent(subagent_type="${command.agent}",`, command.saveReports, ...PROTOCOL,
     BOUNDARIES, 'Agent(subagent_type="Synthesize",', SAVE_SUMMARY, command.reportStep]
   defects.push(...collectOrderViolations(command.name, text, ordered.slice(1).map((after, index) => ({
     label: 'save in order', before: ordered[index], after,
@@ -218,7 +236,7 @@ function bugScannerFiles(text: string): string[] {
 }
 
 function nameDefects(command: Command, text: string): string[] {
-  const names = [...text.matchAll(command.names)].map(match => match[1])
+  const names = [...text.matchAll(command.names)].flatMap(([, list]) => list.split(' | '))
   const expected = REPORT_NAMES[command.family]
   const defects: string[] = []
   if (names.length + 1 !== expected.length || new Set(names).size !== names.length ||
@@ -305,8 +323,8 @@ for (const command of COMMANDS) {
       [STATUS, 'FOCUSES: {FOCUSES}', 'pass only the focus or type status list to Synthesize'],
       [STATUS, `${STATUS}\nOUTPUT_PATH: other.md`, 'Synthesize must not receive a save path'],
       [SAVE_SUMMARY, '- Save the summary later.', 'save in order'],
-      [SAVE_REPORTS, `${SAVE_REPORTS}\n\`Summary write:\``, 'do not use a summary fallback'],
-      [SAVE_REPORTS, `${SAVE_REPORTS}\n\`\`\`bash\ncat <<'EOF' > report.md\nEOF\n\`\`\``, 'do not save reports with a shell heredoc'],
+      [command.saveReports, `${command.saveReports}\n\`Summary write:\``, 'do not use a summary fallback'],
+      [command.saveReports, `${command.saveReports}\n\`\`\`bash\ncat <<'EOF' > report.md\nEOF\n\`\`\``, 'do not save reports with a shell heredoc'],
     ])('rejects a broken workflow at %s', (from, to, defect) => {
       const text = from === 'run_in_background=false'
         ? seedOnce(on, `subagent_type="${command.agent}", ${from}`, `subagent_type="${command.agent}", ${to}`)
@@ -325,6 +343,47 @@ for (const command of COMMANDS) {
     })
   })
 }
+
+const research = COMMANDS[2]
+const RESEARCH_BATCH = 'Spawn one Research agent per type in RESEARCH_PLAN, all in a single message.'
+const CODEBASE_GATE = 'If `codebase: saved` is absent from `REPORTS`, skip this phase.'
+const KNOWLEDGE_PATHS = 'Pass only saved type paths as `EXPLORATION_OUTPUTS`.'
+
+function researchFlowDefects(text: string): string[] {
+  const defects: string[] = []
+  const knowledge = text.split('### Phase 7: Feature Knowledge Creation')[1]?.split('\n## ')[0] ?? ''
+  if (!text.includes(RESEARCH_BATCH)) defects.push('spawn all planned types in one message')
+  if (!knowledge.includes(CODEBASE_GATE) || !knowledge.includes(KNOWLEDGE_PATHS)) {
+    defects.push('pass saved paths to Knowledge only with a saved codebase report')
+  }
+  return defects
+}
+
+describe('/research batches the spawns and gives Knowledge only saved paths', () => {
+  const builds = compiledBuilds('commands', research.name)
+  const on = builds[0].text
+
+  it.each(builds)('$label keeps the research batch and Knowledge gate', ({ text }) => {
+    expect(researchFlowDefects(text)).toEqual([])
+  })
+
+  it.each([
+    [RESEARCH_BATCH, 'spawn all planned types in one message'],
+    [CODEBASE_GATE, 'pass saved paths to Knowledge only with a saved codebase report'],
+    [KNOWLEDGE_PATHS, 'pass saved paths to Knowledge only with a saved codebase report'],
+  ])('rejects loss of %s', (rule, defect) => {
+    expect(researchFlowDefects(seedOnce(on, rule, '(rule omitted)'))).toContain(defect)
+  })
+
+  it('rejects a wrong trust tier, a wrong title prefix and a foreign run path', () => {
+    const row = '| codebase | `<!-- trust: trusted -->`; line 2 starts with `# ` | `<!-- end of research report -->` |'
+    for (const wrong of [row.replace(': trusted', ': mixed'), row.replace('`# `', '`## `')]) {
+      expect(formatDefects(research, seedOnce(on, row, wrong))).toContain('codebase: boundaries must agree with plan-files.cjs')
+    }
+    expect(nameDefects(research, seedOnce(on, '{RESEARCH_DIR}/{type}.md', '{RESEARCH_DIR}/foreign.md')))
+      .toContain('run directory file not in closed sets: foreign.md')
+  })
+})
 
 describe('/code-review boundaries and closed names', () => {
   const command = COMMANDS[0]
