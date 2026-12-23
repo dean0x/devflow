@@ -52,7 +52,7 @@ Dependency Rule (Clean Architecture): source dependencies point inward only.
 | **CRITICAL** | Circular dependencies, domain depends on infrastructure, god class 1000+ lines |
 | **HIGH** | SOLID violations in core logic, tight coupling between services, leaky abstractions |
 | **MEDIUM** | Dependencies not injected, minor layering violations, missing interfaces |
-| **LOW** | Naming issues, minor organization, missing architecture docs |
+| **LOW** | Minor organization, missing architecture docs |
 
 ## Extended References
 
