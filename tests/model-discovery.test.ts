@@ -631,33 +631,48 @@ describe('getExternalModelsCached', () => {
 // ---------------------------------------------------------------------------
 
 describe('Claude model discovery', () => {
-  const rows = [
-    { id: 'claude-opus-4-7', provider: 'claude', registered: true, aliases: ['opus', 'custom'] },
-    { id: 'claude-fable-5', provider: 'claude', registered: true, aliases: ['fable'] },
-    { id: 'claude-sonnet-4-6', provider: 'claude', registered: true, aliases: ['sonnet'] },
-    { id: 'claude-haiku-4-5', provider: 'claude', registered: true, aliases: ['haiku'] },
-  ];
-  const envelope = { schemaVersion: 2, kind: 'models', client: 'codex', models: rows };
+  const ids = ['claude-opus-4-7', 'claude-fable-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'];
+  const envelope = { kind: 'models', schemaVersion: 3, client: 'claude-code', models: { codex: ['gpt-test'], claude: ids } };
   const payload = JSON.stringify(envelope);
   const version = '0.14.0';
   const resolveProxyBin: ModelDiscoveryDeps['resolveProxyBin'] = async () => ({
     ok: true, value: { binPath: '/fake/bin', npxWarning: false, version },
   });
 
-  it('reads registered Claude ids and shipped family aliases only', () => {
-    const parsed = discovery.parseClaudeModelsJson(JSON.stringify({ ...envelope, models: [
-      null, { ...rows[0], id: 'not-claude' }, { ...rows[0], id: 'claude-external', provider: 'codex' },
-      { ...rows[0], id: 'claude-user', registered: false }, { ...rows[0], id: 'claude-\ninvalid' }, ...rows,
-    ] }));
-    expect(parsed).toEqual({ ok: true, value: {
-      ids: new Set(rows.map(row => row.id)),
-      aliasToId: new Map(rows.map(row => [row.aliases[0], row.id])),
+  const parseIds = (claude: readonly unknown[]) =>
+    discovery.parseClaudeModelsJson(JSON.stringify({ ...envelope, models: { ...envelope.models, claude } }));
+
+  it('reads valid Claude ids and gives each shipped family its model', () => {
+    expect(parseIds([null, { id: 'claude-row' }, 'not-claude', 'claude-\ninvalid', ...ids])).toEqual({ ok: true, value: {
+      ids: new Set(ids),
+      aliasToId: new Map([
+        ['opus', 'claude-opus-4-7'], ['fable', 'claude-fable-5'], ['sonnet', 'claude-sonnet-4-6'], ['haiku', 'claude-haiku-4-5'],
+      ]),
     } });
   });
 
-  it.each(['{', JSON.stringify({ ...envelope, schemaVersion: 1 }), JSON.stringify({ ...envelope, kind: 'doctor' }),
-    JSON.stringify({ ...envelope, client: 'claude' }), JSON.stringify({ ...envelope, models: [null] }),
-  ])('returns an error for an invalid catalog: %s', raw => {
+  it.each([
+    ['a missing part is lower', ['claude-opus-5', 'claude-opus-5-5'], 'claude-opus-5-5'],
+    ['a zero part is higher than a missing part', ['claude-opus-5', 'claude-opus-5-0'], 'claude-opus-5-0'],
+    ['parts compare as numbers', ['claude-opus-5-9', 'claude-opus-5-10'], 'claude-opus-5-10'],
+    ['the first part decides', ['claude-opus-4-9', 'claude-opus-5'], 'claude-opus-5'],
+    ['a date is not a version part', ['claude-opus-4-20250514', 'claude-opus-4-6'], 'claude-opus-4-6'],
+    ['a dated id keeps its version', ['claude-opus-5', 'claude-opus-5-5-20261101'], 'claude-opus-5-5-20261101'],
+    ['an id with other text is not a version', ['claude-opus-5-preview', 'claude-opus-4-6'], 'claude-opus-4-6'],
+  ])('selects the highest family version in each list order: %s', (_name, claude, highest) => {
+    for (const list of [claude, [...claude].reverse()]) {
+      expect(parseIds(list)).toEqual({ ok: true, value: { ids: new Set(claude), aliasToId: new Map([['opus', highest]]) } });
+    }
+  });
+
+  it('keeps an id of an unknown family without an alias', () => {
+    expect(parseIds(['claude-other-9'])).toEqual({ ok: true, value: { ids: new Set(['claude-other-9']), aliasToId: new Map() } });
+  });
+
+  it.each(['{', 'null', ...[
+    { schemaVersion: 2 }, { schemaVersion: '3' }, { kind: 'doctor' }, { client: 'codex' }, { models: null }, { models: ids },
+    { models: { codex: ids } }, { models: { claude: 'claude-opus-4-7' } }, { models: { claude: [null] } },
+  ].map(change => JSON.stringify({ ...envelope, ...change }))])('returns an error for an invalid catalog: %s', raw => {
     expect(discovery.parseClaudeModelsJson(raw)).toMatchObject({ ok: false });
   });
 
@@ -673,7 +688,7 @@ describe('Claude model discovery', () => {
 
   const catalogs = [
     { name: 'Claude', discover: discovery.discoverClaudeModels, cached: discovery.getClaudeModelsCached,
-      prefix: 'claude-models-v1-', raw: payload },
+      prefix: 'claude-models-v2-', raw: payload },
     { name: 'external', discover: discoverExternalModels, cached: getExternalModelsCached,
       prefix: CACHE_KEY_PREFIX, raw: VALID_PAYLOAD },
   ];
@@ -834,7 +849,7 @@ describe('Claude model discovery', () => {
     });
   });
 
-  it('uses isolated Codex catalog discovery and caches by relay version', async () => {
+  it('uses isolated Claude catalog discovery and caches by relay version', async () => {
     const calls: Parameters<NonNullable<ModelDiscoveryDeps['spawnAndCollect']>>[0][] = [];
     const deps: ModelDiscoveryDeps = {
       resolveProxyBin,
@@ -846,17 +861,32 @@ describe('Claude model discovery', () => {
     expect(discovery.getClaudeModelsCached(cacheDir)).toEqual({ known: false });
     expect(await discovery.discoverClaudeModels(cacheDir, logPath, deps)).toMatchObject({ known: true });
     expect(await discovery.discoverClaudeModels(cacheDir, logPath, deps)).toMatchObject({ known: true });
-    expect(calls).toEqual([expect.objectContaining({ argv: ['models', '--json', '--client', 'codex'], cwd: cacheDir })]);
+    expect(calls).toEqual([expect.objectContaining({ argv: ['models', '--json', '--schema-version', '3', '--client', 'claude-code'], cwd: cacheDir })]);
     expect(calls[0]?.env).toMatchObject({ XDG_CONFIG_HOME: cacheDir });
     expect(calls[0]?.env).not.toHaveProperty('SUBSWITCH_CONFIG');
-    expect(await fsAsync.readdir(cacheDir)).toEqual([`claude-models-v1-${version}.json`]);
+    expect(await fsAsync.readdir(cacheDir)).toEqual([`claude-models-v2-${version}.json`]);
     expect(discovery.getClaudeModelsCached(cacheDir, version)).toMatchObject({ known: true });
     expect(discovery.getClaudeModelsCached(cacheDir, '0.12.0')).toEqual({ known: false });
     expect(getExternalModelsCached(cacheDir)).toEqual({ known: false });
   });
 
+  it('ignores entries of the older form and prunes only those after a live write', async () => {
+    const linked = 'claude-models-v1-linked.json';
+    const unrelated = path.join(cacheDir, 'unrelated.json');
+    await writeCache(cacheDir, `claude-models-v1-${version}`, payload, CACHE_TTL_MS);
+    await fsAsync.writeFile(unrelated, 'keep');
+    await fsAsync.symlink(unrelated, path.join(cacheDir, linked));
+    expect(discovery.getClaudeModelsCached(cacheDir, version)).toEqual({ known: false });
+
+    expect(await discovery.discoverClaudeModels(cacheDir, logPath, {
+      resolveProxyBin, spawnAndCollect: async () => ({ exitCode: 0, stdout: payload, timedOut: false }),
+    })).toMatchObject({ known: true, source: 'live' });
+    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([linked, `claude-models-v2-${version}.json`, 'unrelated.json'].sort());
+    await expect(fsAsync.readFile(unrelated, 'utf8')).resolves.toBe('keep');
+  });
+
   it('degrades to unknown after a failed live discovery for a different version', async () => {
-    await writeCache(cacheDir, 'claude-models-v1-0.12.0', payload, CACHE_TTL_MS);
+    await writeCache(cacheDir, 'claude-models-v2-0.12.0', payload, CACHE_TTL_MS);
     const result = await discovery.discoverClaudeModels(cacheDir, logPath, {
       resolveProxyBin, spawnAndCollect: async () => ({ exitCode: 2, stdout: payload, timedOut: false }),
     });
@@ -866,11 +896,11 @@ describe('Claude model discovery', () => {
   it.each([
     {
       catalog: 'Claude', discover: discovery.discoverClaudeModels, live: payload,
-      prefix: 'claude-models-v1-', otherPrefix: CACHE_KEY_PREFIX, other: VALID_PAYLOAD,
+      prefix: 'claude-models-v2-', otherPrefix: CACHE_KEY_PREFIX, other: VALID_PAYLOAD,
     },
     {
       catalog: 'external', discover: discoverExternalModels, live: VALID_PAYLOAD,
-      prefix: CACHE_KEY_PREFIX, otherPrefix: 'claude-models-v1-', other: payload,
+      prefix: CACHE_KEY_PREFIX, otherPrefix: 'claude-models-v2-', other: payload,
     },
   ])('prunes only the $catalog catalog after a live write', async ({ discover, live, prefix, otherPrefix, other }) => {
     const timestamp = Date.now() - 10;

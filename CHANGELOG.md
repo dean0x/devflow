@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Init shows what it changed.** It lists safe-delete and new `.claudeignore` files with steps to undo each change.
 - **`/resolve` reports No Effect findings.** At standard and lean, these findings get no fix or ticket. A small finding with confidence below 80% and a real effect is fixed.
 - **`/code-review` uses prior No Effect verdicts.** It raises them again only if the code changed or a case gives a wrong result.
+- **Agent fallbacks can read the model list of the next proxy version.** An agent on `opus`, `sonnet`, `haiku` or `fable` still starts with the newest model of that family. Its fallback models do not change.
 
 ### Fixed
 
