@@ -440,7 +440,7 @@ const PLAN_CLAIMS: ReadonlyArray<readonly [name: string, anchor: string]> = [
   ['the claim does not run in the message of the settings call', `${CLAIM_LEAD} \`${CLAIM_COMMAND}\`.`],
   ['{run} is set by something other than a RUN_DIR= line with exit=0, or a failed claim does not pass the reports as text', 'Only a `RUN_DIR=<path>` line with `exit=0` sets `{run}`; without it every report passes as text.'],
   ['Skim and Design prompts do not get the REPORT_PATH line', 'a Skim or Design prompt adds `REPORT_PATH: {run}/{agent}-{k}.md`'],
-  ['Synthesize prompts do not get the same path as Output:', 'a Synthesize prompt adds that path as `Output:`'],
+  ['Synthesize replies do not stay text', 'Synthesize replies stay text.'],
   ['the agent part of a report name is not lower case, which the path check requires', '`{agent}` is lower case.'],
   ['{k} does not count the run files from 1 or does not give each agent and each Revise pass a new name', "`{k}` counts the run's files from 1, so each agent and each Revise pass has a new name."],
   [PASS_PATH_CLAIM_NAME, PASS_PATH_ANCHOR],

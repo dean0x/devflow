@@ -55,7 +55,7 @@ const ruleSets = [
   sourceRules('Polish', resolveAgentSource('polish').content, '## Boundaries', POLISH_ESCALATION),
   sourceRules('Synthesize', resolveAgentSource('synthesize').content, '## Principles',
     "3. **Resolve conflicts** - If agents disagree, apply the mode's rule first. If it does not decide, use the stronger evidence, and say why. If neither decides, report both sides with their sources, mark the conflict unresolved, and finish the rest. A conflict never lowers a severity or drops a finding.",
-    '**Escalate to orchestrator:**\n- Missing critical agent outputs'),
+    '**Escalate to orchestrator:**\n- Missing critical agent outputs, except a report that `REPORTS:` marks `not saved`'),
   sourceRules('Synthesize exploration reference', readAgentReference('synthesize/exploration.md'), '## Mode: Exploration',
     '3. If explorers found contradictory patterns, follow Principle 3 of the agent. Put an undecided conflict under Key Insights, with both sources'),
   sourceRules('Synthesize research reference', readAgentReference('synthesize/research.md'), '## Mode: Research',

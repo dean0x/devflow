@@ -57,6 +57,16 @@ The hook uses an absolute `$CLAUDE_CONFIG_DIR` if set, or `~/.claude` otherwise.
 If another project or user agent has the name `Setup`, the hook does not start Setup or spend an attempt.
 The directive names no model. Setup uses the model and effort in its installed frontmatter.
 
+## Temporary report copies
+
+`/code-review`, `/bug-analysis` and `/research` prepare a private session folder when they create a run folder. Review, Debug, Research and Synthesize have agent hooks that can copy the original report text. An agent that you start directly can also leave a copy if the session folder exists.
+
+The hook reads `SubagentHandback` text from `PostToolUse`, or the last message from `SubagentStop` outside auto mode. It accepts at most 16 MiB of hook JSON. The first copy needs a report start line. A later different reply from the same agent cancels the copy.
+
+Copies are at `~/.devflow/report-copies/<session ID>/<agent ID>.md`. Each ID has 1 to 64 ASCII letters, digits, underscores or hyphens. The script creates the two copy folders with mode `0700` and the files with mode `0600`. Only your user account has access under these modes. The command uses `plan-files.cjs collect` to read copies for the agents it names.
+
+`collect` tries to delete the named copy after `saved` or `not saved`, but not after `no copy`. A new run in the same session clears its copies and refreshes its folder age. Cleanup checks other private session folders more than 24 hours old. It removes only copy entries of that age and removes the folder only if empty. Cleanup checks at most 1,000 entries per run folder claim and can leave files behind. Uninstall removes the copy folder, even if you keep your documents.
+
 ## Working Memory
 
 Working memory is off on a new install. `devflow init --reset` restores this default.

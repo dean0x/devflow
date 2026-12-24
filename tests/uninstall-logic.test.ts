@@ -2291,6 +2291,25 @@ describe('enumerateDryRunExtras (A5 regression)', () => {
     expect(await enumerateDryRunExtras(claudeDir, devflowDir)).toContain(state);
   });
 
+  it('previews and removes report copies without removing user content', async () => {
+    const copiesDir = path.join(devflowDir, 'report-copies');
+    const sessionDir = path.join(copiesDir, 'session-1');
+    const trackerDir = path.join(devflowDir, 'tracker');
+    const conventions = path.join(trackerDir, 'github.md');
+    await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(path.join(sessionDir, 'agent-1.md'), '# Report\n', { mode: 0o600 });
+    await fs.mkdir(trackerDir);
+    await fs.writeFile(conventions, '# My conventions\n');
+
+    const preview = await enumerateDryRunExtras(claudeDir, devflowDir);
+    await removeDevFlowInstallArtifacts(devflowDir, false);
+
+    expect(preview).toContain(copiesDir);
+    expect(preview).not.toContain(trackerDir);
+    await expect(fs.lstat(copiesDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(conventions, 'utf8')).resolves.toBe('# My conventions\n');
+  });
+
   it('(A5) names a bare legacy skill dir that devflow made and exists on disk', async () => {
     // Seed a bare legacy skill dir that a release installed — removeAllDevFlow removes it too.
     // 'python' is a LEGACY_SKILL_NAME (bare, pre-v2 era) with a released SKILL.md.
@@ -3857,14 +3876,15 @@ describe('isSameLocation compares physical paths (TP-50, D-HOOKS-GIT-ONLY)', () 
     expect(await isSameLocation(path.join(linkHome, '.devflow'), path.join(realHome, '.devflow'))).toBe(true);
   });
 
-  it('a tmp path spelled under /var matches its /private/var realpath (macOS)', async () => {
+  it('a tmp path under /var or /tmp matches its physical path (macOS)', async () => {
     const dir = path.join(base, 'repo');
     await fs.mkdir(dir);
     const physical = await fs.realpath(dir);
+    const linked = process.platform === 'darwin' ? physical.replace(/^\/private(?=\/(?:var|tmp)\/)/, '') : dir;
     if (process.platform === 'darwin') {
-      expect(physical, 'the fixture must exercise the /var link').not.toBe(dir);
+      expect(linked, 'the fixture must exercise the /var or /tmp link').not.toBe(physical);
     }
-    expect(await isSameLocation(dir, physical)).toBe(true);
+    expect(await isSameLocation(linked, physical)).toBe(true);
   });
 
   it('two different directories are not the same location', async () => {

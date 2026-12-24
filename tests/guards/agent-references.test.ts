@@ -25,7 +25,7 @@ import {
 import { variantOffRelPath, type OffVariantKey } from '../../src/core/curation-variants.js'
 
 /** The Synthesize agent body, in bytes. Registered as `synthesize-body-max`. */
-const SYNTHESIZE_BODY_MAX_BYTES = 3_190
+const SYNTHESIZE_BODY_MAX_BYTES = 3_695
 
 /** The largest single Synthesize mode reference, in bytes. Registered as `synthesize-mode-ref-max`. */
 const SYNTHESIZE_MODE_REF_MAX_BYTES = 4_098

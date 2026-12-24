@@ -30,10 +30,8 @@ const floors = [
   ['implement', 'large, with Overview', 30],
   ['plan', 'small', 11],
   ['plan', 'large', 30],
-  // This case does not count the saved reports. It counts 2,000 bytes per focus reply.
-  // The command gets each full reply and writes it once. The mean report size in the median fixture set is 8,284 bytes after rounding.
-  // Count eight such reports twice instead of the reply estimates: 278,109 bytes against the frozen 179,533 bytes.
-  // The plan accepts this cost.
+  // This case counts 2,000 bytes per focus reply. The command gets each full reply once.
+  // A fallback Write adds another copy only when collect finds no stored copy.
   ['code-review', '8 focuses, prompt text only', 10],
   ['resolve', 'lean, 3 focuses', 10],
 ] as const

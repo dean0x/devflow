@@ -1040,6 +1040,7 @@ export function installArtifactPaths(devflowDir: string): ReadonlyArray<InstallA
     // drift from their write sites in src/hud/cost-history.ts.
     { relPath: 'costs', isDir: true },
     { relPath: 'tokenmeter.json' },
+    { relPath: 'report-copies', isDir: true },
     // proxy artifacts
     { relPath: 'proxy.json' },
     { relPath: 'proxy-routing.json' },

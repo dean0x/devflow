@@ -12,6 +12,18 @@ tools:
   - Glob
   - StructuredOutput
 omitClaudeMd: true
+hooks:
+  PostToolUse:
+    - matcher: SubagentHandback
+      hooks:
+        - type: command
+          command: '[ -d "$HOME/.devflow/report-copies" ] && node "$HOME/.devflow/scripts/plan-files.cjs" store >/dev/null 2>&1; exit 0'
+          timeout: 10
+  Stop:
+    - hooks:
+        - type: command
+          command: '[ -d "$HOME/.devflow/report-copies" ] && node "$HOME/.devflow/scripts/plan-files.cjs" store >/dev/null 2>&1; exit 0'
+          timeout: 10
 ---
 
 # Synthesize Agent
@@ -70,4 +82,4 @@ Report cap: none. No report file. Return the whole report, even with zero findin
 ## Boundaries
 
 **Escalate to orchestrator:**
-- Missing critical agent outputs
+- Missing critical agent outputs, except a report that `REPORTS:` marks `not saved`

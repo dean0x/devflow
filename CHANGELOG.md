@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Skim can still find relevant files.** If neither `skim` nor `rskim` runs, Skim checks a limited set of tracked files.
 - **Review, bug analysis and research commands save their reports** ([#917](https://github.com/dean0x/devflow/issues/917)).
   Each command saves the agent reports and summary, even when there are no findings.
-  Review, Debug, Research and Synthesize return their reports as text and write no file, even when you start them directly.
+  Review, Debug, Research and Synthesize return the full report as text, even when you start them directly.
+  Agent hooks keep temporary copies for the commands to save.
   Each wait for pending replies has a limit of 60 minutes.
   If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.`
   The rerun uses the same arguments in the same order.
@@ -30,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Neither `/code-review` nor `/bug-analysis` updates its head marker if a report or summary is missing.
   When a command updates its marker, it records the commit that the run checked.
   `/plan` can reuse research only if `/research` printed saved paths for both its summary and its codebase report.
-  A typical review costs about 20K more output tokens. A large review costs about 35K more. These are estimates.
+  Extra output tokens apply only to reports that need a fallback Write.
+  If every report needs the fallback, the estimate is about 20K extra tokens for a typical review and 35K for a large review.
 
 ### Upgrade notes
 

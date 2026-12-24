@@ -3,16 +3,16 @@
 //
 // The checks a command makes before it writes under <root>/.devflow/docs: claim a run folder
 // (/plan, /code-review, /bug-analysis, /research) or the design folder (/plan), check one
-// report or design path before it is written, promote a complete report, check the Overview and
+// plan or design path before it is written, save complete reports, check the Overview and
 // Size forecast line of design file text (/plan), hash a plan file (/implement), and
 // list reviews for the current branch. The name comes from its first user, /plan. Installed as a top-level
 // sibling of resolve-settings.cjs under ~/.devflow/scripts/, and it requires that file,
-// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim, check and report use gitToplevel
+// lib/project-config.cjs and hooks/lib/tracked-areas.cjs: claim, check and collect use gitToplevel
 // from resolve-settings.cjs, which also supplies defaultExec. The bounded plan file
 // read is lib/project-config.cjs's (readBoundedRegularFile), and the `.devflow` folder
 // spellings and the git environment without redirects are tracked-areas.cjs's
 // (DEVFLOW_SPELLINGS, gitEnvWithoutRedirects). The script holds no other judgment
-// and writes only claim folders, promoted reports and temporary `.report-*` folders beside runs.
+// and writes only claim folders, private report copies, final reports and temporary folders beside runs.
 // The command must reuse the exact claimed run path. The script does not know which run it claimed.
 // No network.
 //
@@ -21,14 +21,14 @@
 //        node plan-files.cjs claim research <topic-slug>
 //        node plan-files.cjs claim design
 //        node plan-files.cjs check <path>
-//        node plan-files.cjs check <path> --run <names> [--first] [--retry]
-//        node plan-files.cjs report <path> --run <names>
+//        node plan-files.cjs collect <run-dir> --run <names> <name>=<value> ...
+//        node plan-files.cjs store   (hook JSON on stdin)
 //        node plan-files.cjs forecast <file>
 //        node plan-files.cjs hash <file>
 //        node plan-files.cjs list reviews open|resolved
 //        node plan-files.cjs list reviews open --stamp <stamp>
 //
-// stdout on success is exactly one line, ended by "\n":
+// Except for collect and store, stdout on success is exactly one line, ended by "\n":
 //   claim  RUN_DIR=<absolute path>   a new stamp folder (YYYY-MM-DD_HHMM) under
 //                                    <root>/.devflow/docs/plan, or under
 //                                    <root>/.devflow/docs/<family>/<slug>; the root is the git
@@ -39,8 +39,6 @@
 //   check  OK=<path>                 <path> may be written: a new <word>-<n>.md file in a
 //                                    stamp folder under the root's own plan folder, or a new
 //                                    design file in the root's own design folder
-//   check --run  OK=<path>           the report staging name <name>.md.part may be written
-//   report  OK=<final path>          the complete report now has its final <name>.md name
 //   forecast  OK=<file>              the design file opens with its Overview section, and
 //                                    its Implementation Plan section ends with the Size
 //                                    forecast total line
@@ -76,19 +74,18 @@
 //   - a design file: its folder is <root>/.devflow/docs/design and its name is
 //     <name>.<stamp>.md, <name> being a letter or digit, then letters, digits, `.`, `_`, `-`.
 //
-// `check --run` admits only .md.part names in the run list for a review, bug analysis or
-// research run. The folder must contain only single-link regular files from the run list or
-// the family's preparatory set. The root must be the working directory's git toplevel, or the working
-// directory outside a checkout. Every folder from the root to the stamp must be real.
-// Neither target name may exist. `--retry` permits a regular staging file with one link.
-// `--first` still permits only preparatory files, even with `--retry`.
-//
-// `report` repeats the path checks, requires a staging file, and reads it as `hash` does.
-// It requires the kind's start and end lines, a nonblank body, balanced fences, and for
-// review and bug analysis reports, ordered anchors that match the whole-file Confidence count.
-// Remove the two-space frame, if present. Check the title against the report name.
-// Save through the last end line outside a fence. Drop blank lines and platform trailers without a note.
-// For other text, refuse report structure or print a short note. A refusal keeps the staging bytes.
+// A report claim arms private copies for its session. `store` silently accepts hook JSON on stdin
+// and keeps the first report text for each agent. A different reply cancels the copy.
+// `collect` requires a real run folder under the git toplevel, or under the cwd outside git.
+// It permits only single-link regular files in the closed run set. The first focus call permits
+// only preparatory files. A summary or an @written call also permits report and staging names.
+// Each final name must be absent. A source copy requires an absent staging name. An @written
+// pair requires a regular, single-link staging file. A refusal keeps those staging bytes.
+// Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
+// It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
+// It saves through the end line. It drops blank lines and platform trailers with no note.
+// If other text follows the end line, it either refuses the candidate or prints a short note.
+// Stdout gives one closed answer per pair. Refusal details and notes go to stderr.
 //
 // Only the plan folder has the tracking rule: a team may commit reviews, bug analyses,
 // research and design files. Its question is asked without regard to letter case: a
@@ -108,8 +105,8 @@
 // commits a-b`, with whole numbers, a <= b. Per-PR lines in the same shape may come before it.
 // When the Overview rule and a Size forecast rule both fail, the one reason line names both.
 //
-// Fail closed: on any failure stdout stays empty, stderr holds one reason line and the exit
-// code is not 0.
+// On a whole-call failure stdout stays empty, stderr holds one reason line, and the exit
+// code is not 0. A collect refusal for one name does not change the exit code.
 //
 // Exit codes:
 //   0  done — the line above
@@ -144,7 +141,7 @@ const EXIT_CODES = Object.freeze({
   INTERNAL_ERROR: 4,
 });
 
-const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> [--run <names> [--first] [--retry]] | report <path> --run <names> | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
+const USAGE = 'usage: node plan-files.cjs claim [reviews|bug-analysis|research <slug> | design] | check <path> | collect <run-dir> --run <names> <name>=<value> ... | store | forecast <file> | hash <file> | list reviews open|resolved | list reviews open --stamp <stamp>';
 
 /** The plan folder, relative to the root. */
 const PLAN_PATHSPEC = '.devflow/docs/plan';
@@ -260,6 +257,23 @@ const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const REPORT_ANCHOR_RE = /^(?:- )?\*\*\[I([0-9]{1,3})\] /;
 const REPORT_CONFIDENCE_RE = /Confidence(?:\*\*)?: ?[0-9]{1,3}%/;
 const STAGING_EXT = '.md.part';
+const REPORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const COPY_ENTRY_RE = /^(?:[A-Za-z0-9_-]{1,64}\.md|\.(?:copy|claim-(-?[0-9]{1,16}))-[0-9a-f]{24}\.tmp)$/;
+const MAX_COLLECT_NAMES = 21;
+const COLLECT_NAMES = new Set(Object.values(REPORT_NAMES).flat());
+const COLLECT_ANSWER_RE = /^(?:saved|no copy|not saved \((?:no start line|no end line|check failed|write failed)\))$/;
+const MAX_COPY_ENTRIES = 1000;
+const COPY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_STORE_BYTES = 16 * 1024 * 1024;
+const STORE_MAX_WAITS = 1000;
+const STORE_WAIT_MS = 10;
+const STORE_WAIT_CELL = new Int32Array(new SharedArrayBuffer(4));
+const SILENT_OK = Object.freeze({ code: EXIT_CODES.OK, line: '' });
+
+/** @param {unknown} value @returns {value is string} */
+function isReportId(value) {
+  return typeof value === 'string' && REPORT_ID_RE.test(value);
+}
 
 /** What a fenced line counts as: content that is neither blank, a heading nor a forecast line. */
 const FENCED_LINE = '(fenced)';
@@ -294,10 +308,13 @@ const MAX_ZONE_OFFSET_MS = 14 * 60 * 60 * 1000;
 /** @typedef {Parameters<typeof settings.gitToplevel>[0]} Exec */
 /** @typedef {{ code: number, line: string }} Outcome */
 /** @typedef {'open' | 'resolved'} ReviewMode */
+/** @typedef {{ machineDir?: string | null, sessionId?: string }} CopyContext */
+/** @typedef {{ kind: 'collect', target: string, names: string, pairs: string[] }} CollectArgs */
+/** @typedef {'no start line' | 'no end line' | 'check failed' | 'write failed'} CollectReason */
 
 /**
  * @param {unknown} argv  process.argv
- * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | { kind: 'check-report' | 'report', target: string, names: string, first: boolean, retry: boolean } | { kind: 'list', mode: ReviewMode, stamp?: string } | { kind: 'usage' }}
+ * @returns {{ kind: 'claim', family: string, slug: string } | { kind: 'check' | 'forecast' | 'hash', target: string } | CollectArgs | { kind: 'list', mode: ReviewMode, stamp?: string } | { kind: 'store' | 'usage' }}
  */
 function parseArgs(argv) {
   const rest = Array.isArray(argv) ? argv.slice(2) : [];
@@ -310,13 +327,10 @@ function parseArgs(argv) {
   if (rest.length === 2 && (rest[0] === 'check' || rest[0] === 'forecast' || rest[0] === 'hash')) {
     return { kind: rest[0], target: rest[1] };
   }
-  const [verb, target, option, names, ...flags] = rest;
-  if (rest.length >= 4 && option === '--run') {
-    const unique = new Set(flags);
-    if ((verb === 'report' && flags.length === 0) || (verb === 'check' && unique.size === flags.length
-      && flags.every(flag => flag === '--first' || flag === '--retry'))) {
-      return { kind: verb === 'report' ? 'report' : 'check-report', target, names, first: unique.has('--first'), retry: unique.has('--retry') };
-    }
+  if (rest.length === 1 && rest[0] === 'store') return { kind: 'store' };
+  const [verb, target, option, names, ...pairs] = rest;
+  if (verb === 'collect' && option === '--run' && pairs.length >= 1 && pairs.length <= MAX_COLLECT_NAMES) {
+    return { kind: 'collect', target, names, pairs };
   }
   if (rest[0] === 'list' && rest[1] === 'reviews') {
     const mode = rest[2];
@@ -482,9 +496,10 @@ function claimParts(family, slug) {
  * @param {string} cwd
  * @param {string} family  'plan', 'design' or a SLUG_FAMILIES key
  * @param {string} slug
+ * @param {CopyContext} copies
  * @returns {{ code: number, line: string }}
  */
-function claim(exec, now, cwd, family, slug) {
+function claim(exec, now, cwd, family, slug, copies) {
   const parts = claimParts(family, slug);
   if (parts === null) return fail(EXIT_CODES.REFUSED, 'the ' + family + ' slug breaks its rule');
   const top = settings.gitToplevel(exec, cwd);
@@ -493,7 +508,8 @@ function claim(exec, now, cwd, family, slug) {
   if (top.kind === 'none' && !slugFamily) return fail(EXIT_CODES.REFUSED, 'not inside a git repository');
   const root = top.kind === 'none' ? cwd : top.root;
   if (plainParts(root) === null) return fail(EXIT_CODES.REFUSED, 'the root path holds a character that plan paths refuse');
-  const stamps = family === 'design' ? [] : stampsOf(now());
+  const date = family === 'design' ? null : now();
+  const stamps = date === null ? [] : stampsOf(date);
   if (stamps === null) return fail(EXIT_CODES.INTERNAL_ERROR, 'the clock gave no usable date');
   if (family === 'plan') {
     const tracking = planTracking(exec, root);
@@ -509,14 +525,193 @@ function claim(exec, now, cwd, family, slug) {
   }
   if (family === 'design') return { code: EXIT_CODES.OK, line: 'DIR=' + dir };
   for (const stamp of stamps) {
+    const runDir = dir + '/' + stamp;
     try {
-      fs.mkdirSync(dir + '/' + stamp);
-      return { code: EXIT_CODES.OK, line: 'RUN_DIR=' + dir + '/' + stamp };
+      fs.mkdirSync(runDir);
     } catch (_) {
       // a clash: the next stamp has seconds
+      continue;
     }
+    if (slugFamily && date !== null) armReportCopies(copies, date);
+    return { code: EXIT_CODES.OK, line: 'RUN_DIR=' + runDir };
   }
   return fail(EXIT_CODES.INTERNAL_ERROR, 'the run folder could not be made');
+}
+
+/** @param {string} dir @param {number} uid @param {boolean} privateMode @param {boolean} [create] */
+function ownedFolder(dir, uid, privateMode, create = false) {
+  if (create && standingAt(dir) === 'absent') {
+    try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (_) { /* lstat decides */ }
+  }
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  return stat?.isDirectory() && stat.uid === uid && (!privateMode || (stat.mode & 0o077) === 0) ? stat : null;
+}
+
+/** @param {CopyContext} context @param {boolean} [create] */
+function reportCopyFolder({ machineDir, sessionId }, create = false) {
+  const uid = process.getuid?.();
+  if (uid === undefined || !machineDir || !path.isAbsolute(machineDir) || !isReportId(sessionId)) return null;
+  if (ownedFolder(machineDir, uid, false) === null) return null;
+  const parent = path.join(machineDir, 'report-copies');
+  if (ownedFolder(parent, uid, true, create) === null) return null;
+  const dir = path.join(parent, sessionId);
+  return ownedFolder(dir, uid, true, create) === null ? null : { parent, dir, uid, sessionId };
+}
+
+/** @param {string} dir @param {number} remaining @param {number} [oldBefore] */
+function cleanCopies(dir, remaining, oldBefore) {
+  if (remaining === 0) return 0;
+  const listing = fs.opendirSync(dir);
+  try {
+    for (; remaining > 0; remaining--) {
+      const entry = listing.readSync();
+      if (entry === null) break;
+      const match = COPY_ENTRY_RE.exec(entry.name);
+      if (match === null) continue;
+      const file = path.join(dir, entry.name);
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile()) continue;
+      const time = match[1] === undefined ? stat.mtimeMs : Number(match[1]);
+      if (oldBefore === undefined || time < oldBefore) fs.unlinkSync(file);
+    }
+    return remaining;
+  } finally {
+    listing.closeSync();
+  }
+}
+
+/** @param {NonNullable<ReturnType<typeof reportCopyFolder>>} copies @param {number} remaining @param {number} oldBefore */
+function cleanOtherCopySessions(copies, remaining, oldBefore) {
+  if (remaining === 0) return;
+  const listing = fs.opendirSync(copies.parent);
+  try {
+    for (; remaining > 0; remaining--) {
+      const entry = listing.readSync();
+      if (entry === null) break;
+      if (!isReportId(entry.name) || entry.name === copies.sessionId) continue;
+      const dir = path.join(copies.parent, entry.name);
+      const stat = ownedFolder(dir, copies.uid, true);
+      if (stat === null || stat.mtimeMs >= oldBefore) continue;
+      remaining = cleanCopies(dir, remaining - 1, oldBefore) + 1;
+      try { fs.rmdirSync(dir); } catch (_) { /* a fresh marker or a foreign entry keeps the folder */ }
+    }
+  } finally {
+    listing.closeSync();
+  }
+}
+
+/** @param {CopyContext} context @param {Date} now */
+function armReportCopies(context, now) {
+  try {
+    let remaining;
+    // The name supplies the claim time as soon as the marker exists.
+    const marker = `.claim-${now.getTime()}-${crypto.randomBytes(12).toString('hex')}.tmp`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const copies = reportCopyFolder(context, true);
+      if (copies === null) continue;
+      try {
+        if (remaining === undefined) {
+          remaining = 0; // Do not scan again if the folder disappears mid-scan.
+          remaining = cleanCopies(copies.dir, MAX_COPY_ENTRIES);
+        }
+        fs.writeFileSync(path.join(copies.dir, marker), '', { flag: 'wx', mode: 0o600 });
+        fs.utimesSync(copies.dir, now, now);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') return;
+        continue;
+      }
+      cleanOtherCopySessions(copies, remaining, now.getTime() - COPY_MAX_AGE_MS);
+      return;
+    }
+  } catch (_) { /* a copy is optional; the claim does not depend on it */ }
+}
+
+/** Read descriptor 0 directly. Each pass reads a byte, spends a wait, or stops. */
+function readStoreInput() {
+  const bytes = Buffer.alloc(MAX_STORE_BYTES + 1);
+  let total = 0;
+  let waits = 0;
+  for (let i = 0; i < bytes.length + STORE_MAX_WAITS; i++) {
+    try {
+      const read = fs.readSync(0, bytes, total, bytes.length - total, null);
+      if (read === 0) return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, total));
+      total += read;
+      if (total === bytes.length) return null;
+    } catch (error) {
+      if (error?.code !== 'EAGAIN' || waits++ >= STORE_MAX_WAITS) return null;
+      Atomics.wait(STORE_WAIT_CELL, 0, 0, STORE_WAIT_MS);
+    }
+  }
+  return null;
+}
+
+/** @param {string} input */
+function parseCopyEvent(input) {
+  const event = JSON.parse(input);
+  if (!isReportId(event?.agent_id)) return null;
+  let text;
+  if (event.hook_event_name === 'PostToolUse' && event.tool_name === 'SubagentHandback') {
+    text = event.tool_input?.message;
+  } else if (event.hook_event_name === 'SubagentStop' && typeof event.permission_mode === 'string' && event.permission_mode !== 'auto') {
+    text = event.last_assistant_message;
+  }
+  if (typeof text !== 'string') return null;
+  // A reply with no exact UTF-8 form cancels a copy but cannot create one.
+  return { id: event.agent_id, bytes: text.isWellFormed() ? Buffer.from(text, 'utf8') : Buffer.alloc(0) };
+}
+
+/** @param {fs.Stats} stat @param {number} uid */
+function isPrivateCopy(stat, uid) {
+  return stat.uid === uid && stat.nlink === 1 && (stat.mode & 0o777) === 0o600;
+}
+
+/** @param {string} file @param {Buffer} bytes @param {number} uid */
+function cancelChangedCopy(file, bytes, uid) {
+  const old = projectConfig.readBoundedRegularFile(file, MAX_STORE_BYTES, false, stat => isPrivateCopy(stat, uid));
+  if (old.kind === 'ok' && (old.bytes.length === 0 || old.bytes.equals(bytes))) return;
+  try {
+    withCopyTemp(file, Buffer.alloc(0), temp => fs.renameSync(temp, file));
+  } catch (_) {
+    if (standingAt(file) === 'file') fs.unlinkSync(file);
+  }
+}
+
+/** @param {string} file @param {Buffer} bytes @param {(temp: string) => void} publish */
+function withCopyTemp(file, bytes, publish) {
+  const temp = path.join(path.dirname(file), '.copy-' + crypto.randomBytes(12).toString('hex') + '.tmp');
+  const fd = fs.openSync(temp, 'wx', 0o600);
+  try {
+    try {
+      fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, bytes);
+    } finally {
+      fs.closeSync(fd);
+    }
+    publish(temp);
+  } finally {
+    try { fs.unlinkSync(temp); } catch (_) { /* rename can consume the temp name */ }
+  }
+}
+
+/** @param {CopyContext} context */
+function storeReportCopy(context) {
+  try {
+    const folder = reportCopyFolder(context);
+    if (folder === null) return SILENT_OK;
+    const input = readStoreInput();
+    const copy = input === null ? null : parseCopyEvent(input);
+    if (copy === null) return SILENT_OK;
+    const file = path.join(folder.dir, copy.id + '.md');
+    if (standingAt(file) !== 'absent') cancelChangedCopy(file, copy.bytes, folder.uid);
+    else if (startsAnyReport(reportText(copy.bytes))) {
+      try {
+        withCopyTemp(file, copy.bytes, temp => fs.linkSync(temp, file));
+      } catch (error) {
+        if (error?.code === 'EEXIST') cancelChangedCopy(file, copy.bytes, folder.uid);
+      }
+    }
+  } catch (_) { /* a hook never stops the agent or prints text */ }
+  return SILENT_OK;
 }
 
 /**
@@ -611,29 +806,28 @@ function checkBelowRoot(exec, target, root, folders, planRule) {
 }
 
 /**
- * The syntax and closed name list of a report save, or null when either is invalid.
+ * Parse the run folder and its closed name list.
  * @param {string} target
  * @param {string} runNames
  */
 function parseReportPath(target, runNames) {
   const parts = plainParts(target);
-  if (parts === null || parts.length < 7) return null;
-  const [devflow, docs, familyName, slug, stamp, file] = parts.slice(-6);
+  if (parts === null || parts.length < 6) return null;
+  const [devflow, docs, familyName, slug, stamp] = parts.slice(-5);
   if (devflow !== '.devflow' || docs !== 'docs' || !Object.hasOwn(REPORT_NAMES, familyName)) return null;
   const family = /** @type {ReportFamily} */ (familyName);
   const familyParts = claimParts(family, slug);
-  if (familyParts === null || !STAMP_RE.test(stamp) || !file.endsWith(STAGING_EXT)) return null;
+  if (familyParts === null || !STAMP_RE.test(stamp)) return null;
 
   const familyNames = REPORT_NAMES[family];
   if (runNames.length > MAX_PATH_CHARS) return null;
   const names = runNames.split(',', familyNames.length + 1);
   const run = new Set(names);
-  const name = familyNames.find(name => file === name + STAGING_EXT);
-  if (name === undefined || run.size !== names.length || names.some(name => !familyNames.includes(name))
-    || !run.has(name) || !run.has(REPORT_SUMMARIES[family])) return null;
+  if (run.size !== names.length
+    || names.some(name => !familyNames.includes(name)) || !run.has(REPORT_SUMMARIES[family])) return null;
 
-  const root = '/' + parts.slice(0, -6).join('/');
-  return { root, folders: [...familyParts, stamp], family, name, names };
+  const root = '/' + parts.slice(0, -5).join('/');
+  return { root, folders: [...familyParts, stamp], family, names };
 }
 
 /**
@@ -658,48 +852,111 @@ function containsOnlyReportFiles(dir, allowed) {
   }
 }
 
-/**
- * Reapply the path rules at promotion. Do not trust an earlier check or a Write result.
- * @param {Exec} exec
- * @param {string} cwd
- * @param {{ kind: 'check-report' | 'report', target: string, names: string, first: boolean, retry: boolean }} args
- * @returns {Outcome}
- */
-function saveReport(exec, cwd, args) {
-  const { kind, first, retry } = args;
-  const parsed = parseReportPath(args.target, args.names);
-  if (parsed === null) return fail(EXIT_CODES.REFUSED, 'invalid report path or run names');
-  const { folders, family, name, names } = parsed;
+/** @param {ReportFamily} family @param {string[]} names */
+function reportFileSet(family, names) {
+  const allowed = new Set(REPORT_PREPARATORY_FILES[family]);
+  for (const name of names) {
+    allowed.add(name + '.md');
+    allowed.add(name + STAGING_EXT);
+  }
+  return allowed;
+}
+
+/** @param {Exec} exec @param {string} cwd @param {{ root: string, folders: string[] }} parsed */
+function reportRunFolder(exec, cwd, parsed) {
   const top = settings.gitToplevel((file, argv, opts) => exec(file, argv, {
     ...opts, env: trackedAreas.gitEnvWithoutRedirects(process.env),
   }), cwd);
-  if (top.kind === 'unknown') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer');
+  if (top.kind === 'unknown') return /** @type {const} */ ({ ok: false, code: EXIT_CODES.INTERNAL_ERROR, reason: 'git did not answer' });
   const root = top.kind === 'none' ? cwd : top.root;
   if (parsed.root !== root || standingAt(root) !== 'folder') {
-    return fail(EXIT_CODES.REFUSED, 'the path is not under the current real root');
+    return /** @type {const} */ ({ ok: false, code: EXIT_CODES.REFUSED, reason: 'the path is not under the current real root' });
   }
-  // Build both names from the checked root and filename set, not the CLI path.
-  const walked = walkRealFolders(root, folders.map(part => path.basename(part)));
-  if (!walked.ok) return fail(EXIT_CODES.REFUSED, walked.reason);
-  const target = path.join(walked.dir, name + STAGING_EXT);
-  const final = path.join(walked.dir, name + '.md');
-  if (standingAt(final) !== 'absent') return fail(EXIT_CODES.REFUSED, 'something stands at the final path');
-  const staging = standingAt(target);
-  const promoting = kind === 'report';
-  const retryFile = retry && !first && staging === 'file';
-  if (promoting ? staging !== 'file' : staging !== 'absent' && !retryFile) {
-    return fail(EXIT_CODES.REFUSED, 'the staging path has the wrong state');
+  const walked = walkRealFolders(root, parsed.folders);
+  return walked.ok ? walked : { ...walked, code: EXIT_CODES.REFUSED };
+}
+
+/** @param {string[]} args @param {string[]} names @param {string} summary */
+function collectPairs(args, names, summary) {
+  const pairs = new Map();
+  const ids = new Map();
+  let writtenCount = 0;
+  for (const arg of args) {
+    const eq = arg.indexOf('=');
+    if (eq < 1) return null;
+    const name = arg.slice(0, eq);
+    if (!names.includes(name) || pairs.has(name)) return null;
+    const value = arg.slice(eq + 1);
+    pairs.set(name, value);
+    if (value === '@written') writtenCount++;
+    else if (value !== 'none' && isReportId(value)) ids.set(value, (ids.get(value) ?? 0) + 1);
   }
-  const allowed = new Set(REPORT_PREPARATORY_FILES[family]);
-  if (!first) {
-    for (const runName of names) {
-      allowed.add(runName + '.md');
-      allowed.add(runName + STAGING_EXT);
+  if ((writtenCount !== 0 && writtenCount !== pairs.size) || (pairs.has(summary) && pairs.size !== 1)) return null;
+  return { pairs, ids, first: writtenCount === 0 && !pairs.has(summary) };
+}
+
+/** @param {Exec} exec @param {string} cwd @param {CollectArgs} args @param {CopyContext} context */
+function collectReports(exec, cwd, args, context) {
+  const parsed = parseReportPath(args.target, args.names);
+  if (parsed === null) return fail(EXIT_CODES.REFUSED, 'invalid report path or run names');
+  const { family, names } = parsed;
+  const entries = collectPairs(args.pairs, names, REPORT_SUMMARIES[family]);
+  if (entries === null) return fail(EXIT_CODES.REFUSED, 'invalid report pairs');
+  const walked = reportRunFolder(exec, cwd, parsed);
+  if (!walked.ok) return fail(walked.code, walked.reason);
+  const { dir } = walked;
+  if (!containsOnlyReportFiles(dir, reportFileSet(family, entries.first ? [] : names))) {
+    return fail(EXIT_CODES.REFUSED, 'the run folder contains a foreign entry');
+  }
+
+  let folder = null;
+  try { folder = reportCopyFolder(context); } catch (_) { /* an unreadable folder has no usable copy */ }
+  const uid = process.getuid?.();
+  const lines = [];
+  for (const [name, value] of entries.pairs) {
+    const copy = folder !== null && entries.ids.get(value) === 1 ? path.join(folder.dir, value + '.md') : null;
+    let answer;
+    try {
+      answer = collectOne(dir, family, name, value === '@written', copy, uid);
+    } catch (_) {
+      answer = collectRefusal(name, 'check failed', 'the report could not be checked');
     }
+    if (copy !== null && answer !== 'no copy') {
+      try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
+    }
+    lines.push(name + ': ' + answer);
   }
-  if (!containsOnlyReportFiles(walked.dir, allowed)) return fail(EXIT_CODES.REFUSED, 'the run folder contains a foreign entry');
-  if (!promoting) return { code: EXIT_CODES.OK, line: 'OK=' + target };
-  return promoteReport(target, final, family, name);
+  return { code: EXIT_CODES.OK, line: lines.join('\n') };
+}
+
+/** @param {string} name @param {CollectReason} reason @param {string} detail */
+function collectRefusal(name, reason, detail) {
+  process.stderr.write(`plan-files: ${name}: ${detail}\n`);
+  return `not saved (${reason})`;
+}
+
+/**
+ * @param {string} dir @param {ReportFamily} family @param {string} name
+ * @param {boolean} written @param {string | null} copy @param {number | undefined} uid
+ */
+function collectOne(dir, family, name, written, copy, uid) {
+  const stage = path.join(dir, name + STAGING_EXT);
+  const final = path.join(dir, name + '.md');
+  if (standingAt(final) !== 'absent' || standingAt(stage) !== (written ? 'file' : 'absent')) {
+    return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
+  }
+  const source = written ? stage : copy;
+  if (source === null) return 'no copy';
+  let mode = 0o666 & ~process.umask();
+  let linked = false;
+  const read = projectConfig.readBoundedRegularFile(source, MAX_STORE_BYTES, false, stat => {
+    linked = stat.nlink > 1;
+    if (written) mode = stat.mode & 0o777;
+    return written ? stat.nlink === 1 && (uid === undefined || stat.uid === uid) : isPrivateCopy(stat, uid);
+  });
+  if (!written && (read.kind === 'absent' || linked || (read.kind === 'ok' && read.bytes.length === 0))) return 'no copy';
+  if (read.kind !== 'ok') return collectRefusal(name, 'check failed', 'the source is not a readable, owned report file');
+  return collectPublish(reportText(read.bytes), family, name, written ? stage : null, final, mode);
 }
 
 /**
@@ -860,10 +1117,9 @@ function listReviews(exec, now, cwd, mode, stamp) {
  * or the failure outcome.
  *
  * @param {string} file
- * @param {(stat: fs.Stats) => boolean} [verify]
  * @returns {{ ok: true, bytes: Buffer } | { ok: false, outcome: { code: number, line: string } }}
  */
-function readPlainFile(file, verify) {
+function readPlainFile(file) {
   const refuse = reason => ({ ok: /** @type {false} */ (false), outcome: fail(EXIT_CODES.REFUSED, reason) });
   if (plainParts(file) === null) return refuse('the path is not an absolute path of plain names');
   let stat;
@@ -877,7 +1133,7 @@ function readPlainFile(file, verify) {
   // The lstat above only names the reason. The read opens the file once, never through a link
   // and never waiting on a FIFO, and checks the opened file again, so a file changed after the
   // lstat is refused, not read.
-  const read = projectConfig.readBoundedRegularFile(file, MAX_HASH_BYTES, false, verify);
+  const read = projectConfig.readBoundedRegularFile(file, MAX_HASH_BYTES, false);
   if (read.kind !== 'ok') return refuse('the file cannot be read');
   return { ok: true, bytes: read.bytes };
 }
@@ -977,6 +1233,88 @@ function reportFenceAfter(open, line) {
 }
 
 /**
+ * Read one row without its line end. Remove at most one two-space frame.
+ * @param {Buffer} bytes @param {number} pos @param {boolean} [framed]
+ */
+function reportRow(bytes, pos, framed = false) {
+  const nl = bytes.indexOf(10, pos);
+  const next = nl < 0 ? bytes.length : nl + 1;
+  const stop = nl < 0 ? next : nl - Number(bytes[nl - 1] === 13);
+  const indented = framed && bytes[pos] === 32 && bytes[pos + 1] === 32;
+  const start = indented ? pos + 2 : pos;
+  return { line: bytes.toString('utf8', start, stop), start, next, indented };
+}
+
+/** @param {Buffer} bytes */
+function trimReportBlankLines(bytes) {
+  let first = bytes.length;
+  let last = 0;
+  for (let pos = 0; pos < bytes.length;) {
+    const row = reportRow(bytes, pos);
+    if (!/^[ \t]*$/.test(row.line)) {
+      first = Math.min(first, pos);
+      last = row.next;
+    }
+    pos = row.next;
+  }
+  return bytes.subarray(first, last);
+}
+
+/** Remove only outer blank lines and one matching outer fence pair. @param {Buffer} bytes */
+function reportText(bytes) {
+  const text = trimReportBlankLines(bytes);
+  const first = reportRow(text, 0);
+  const indent = first.line.startsWith('  ') ? '  ' : '';
+  const marker = reportFenceAfter('', first.line.slice(indent.length));
+  if (marker === '') return text;
+  // The platform can append its metadata after the agent's closing fence.
+  let closing = -1;
+  let trailer = 0;
+  const prefix = indent + marker;
+  for (let pos = first.next; pos < text.length;) {
+    const row = reportRow(text, pos);
+    if (row.line.startsWith(prefix) && reportFenceAfter(marker, row.line.slice(indent.length)) === '') {
+      closing = pos;
+      trailer = row.next;
+    }
+    pos = row.next;
+  }
+  if (closing < 0 || !knownReportTrailer(text.toString('utf8', trailer))) return text;
+  return trimReportBlankLines(text.subarray(first.next, closing));
+}
+
+/** @param {Buffer} bytes @param {ReportFormat} format @param {boolean} [framed] */
+function reportOpening(bytes, format, framed = false) {
+  let pos = 0;
+  let valid = true;
+  /** @type {string | undefined} */
+  let title;
+  for (const expected of format.start) {
+    const row = reportRow(bytes, pos, framed);
+    pos = row.next;
+    if (typeof expected === 'string') {
+      if (row.line !== expected) valid = false;
+    } else {
+      const match = expected.exec(row.line);
+      if (match === null) valid = false;
+      else if (row.line.trimEnd() === '#') title = '';
+      else title = match[1] ?? /^# (.*?) Research\b/iu.exec(row.line)?.[1];
+    }
+  }
+  return { pos, valid, title };
+}
+
+/** @param {Buffer} bytes */
+function startsAnyReport(bytes) {
+  const framed = bytes[0] === 32 && bytes[1] === 32;
+  const line = reportRow(bytes, 0, framed).line;
+  return Object.values(REPORT_FORMATS).some(format => {
+    const formats = 'start' in format ? [format] : Object.values(format);
+    return formats.some(({ start: [expected] }) => typeof expected === 'string' ? line === expected : expected.test(line));
+  });
+}
+
+/**
  * Find the last end line outside a fence. Copy framed bytes once without their two spaces.
  * Retain the original line ends and leave the trailer outside the frame rule.
  * @param {Buffer} bytes
@@ -991,12 +1329,7 @@ function splitReport(bytes, endLine) {
   let end = 0;
   let cleanEnd = 0;
   for (let pos = 0; pos < bytes.length;) {
-    const nl = bytes.indexOf(10, pos);
-    const next = nl < 0 ? bytes.length : nl + 1;
-    const stop = nl < 0 ? next : nl - Number(bytes[nl - 1] === 13);
-    const indented = framed && bytes[pos] === 32 && bytes[pos + 1] === 32;
-    const start = indented ? pos + 2 : pos;
-    const line = bytes.toString('utf8', start, stop);
+    const { line, start, next, indented } = reportRow(bytes, pos, framed);
     if (framed) {
       if (!indented && line !== '' && line !== ' ') frameValid = false;
       bytes.copy(clean, written, start, next);
@@ -1009,42 +1342,29 @@ function splitReport(bytes, endLine) {
     fence = reportFenceAfter(fence, line);
     pos = next;
   }
-  return cleanEnd === 0 ? null : { body: clean.subarray(0, cleanEnd), end, framed };
+  if (cleanEnd === 0) return /** @type {const} */ ({ ok: false, missingEnd: end === 0 });
+  return /** @type {const} */ ({ ok: true, body: clean.subarray(0, cleanEnd), end, framed });
 }
 
 /** @param {Buffer} bytes @param {ReportFormat} format */
-function completeReport(bytes, format) {
-  const text = bytes.toString('utf8');
+function isCompleteReport(bytes, format) {
+  const opening = reportOpening(bytes, format);
+  if (!opening.valid) return false;
   let fence = '';
   let body = false;
   let anchors = 0;
-  let confidence = 0;
-  /** @type {string | undefined} */
-  let title;
-  for (let pos = 0, index = 0; pos < text.length; index++) {
-    const nl = text.indexOf('\n', pos);
-    const end = nl === -1 ? text.length : nl;
-    const line = text.slice(pos, nl !== -1 && text[end - 1] === '\r' ? end - 1 : end);
-    pos = nl === -1 ? text.length : nl + 1;
+  let confidence = Number(format.anchored && REPORT_CONFIDENCE_RE.test(reportRow(bytes, 0).line));
+  for (let pos = opening.pos; pos < bytes.length;) {
+    const { line, next } = reportRow(bytes, pos);
+    pos = next;
     if (format.anchored && REPORT_CONFIDENCE_RE.test(line)) confidence++;
-    if (line === format.end) return pos === text.length && body && fence === '' && anchors === confidence ? { title } : null;
-    if (index < format.start.length) {
-      const expected = format.start[index];
-      if (typeof expected === 'string') {
-        if (line !== expected) return null;
-      } else {
-        const match = expected.exec(line);
-        if (match === null) return null;
-        title = match[1] ?? /^# (.*?) Research\b/iu.exec(line)?.[1];
-      }
-      continue;
-    }
+    if (line === format.end) return pos === bytes.length && body && fence === '' && anchors === confidence;
     if (line.trim() !== '') body = true;
     const anchor = format.anchored && fence === '' ? REPORT_ANCHOR_RE.exec(line) : null;
-    if (anchor !== null && anchor[1] !== String(++anchors)) return null;
+    if (anchor !== null && anchor[1] !== String(++anchors)) return false;
     fence = reportFenceAfter(fence, line);
   }
-  return null;
+  return false;
 }
 
 /** @param {string} text */
@@ -1058,7 +1378,7 @@ function reportTitleState(family, name, title) {
   if (/[{}]/.test(title) || key === '') return { defect: 'the report title is a placeholder or empty' };
   if (key.includes(reportTitleKey(name))) return {};
   const other = REPORT_NAMES[family].find(candidate => reportTitleKey(candidate) === key);
-  return other === undefined ? { note: 'the title does not name ' + name } : { defect: 'the title names another report: ' + other };
+  return other === undefined ? { note: 'the title does not name ' + name } : { other, defect: 'the title names another report: ' + other };
 }
 
 /** @param {string} text */
@@ -1098,38 +1418,42 @@ function reportTrailerState(text, framed) {
 }
 
 /**
- * @param {string} target
- * @param {string} final
- * @param {ReportFamily} family
- * @param {string} name
- * @returns {Outcome}
+ * Judge a source title before its format can hide a swap.
+ * @param {Buffer} bytes @param {ReportFamily} family @param {string} name
+ * @param {string | null} stage @param {string} final @param {number} mode
  */
-function promoteReport(target, final, family, name) {
-  let mode = 0;
-  const read = readPlainFile(target, stat => {
-    mode = stat.mode & 0o777;
-    return stat.nlink === 1;
-  });
-  if (!read.ok) return read.outcome;
+function collectPublish(bytes, family, name, stage, final, mode) {
   const format = reportFormatFor(family, name);
-  const split = splitReport(read.bytes, format.end);
-  const report = split === null ? null : completeReport(split.body, format);
-  if (split === null || report === null) return fail(EXIT_CODES.REFUSED, 'the report format is invalid');
-  const trailer = reportTrailerState(read.bytes.toString('utf8', split.end), split.framed);
-  if (trailer.defect !== undefined) return fail(EXIT_CODES.REFUSED, trailer.defect);
-  const title = report.title === undefined ? {} : reportTitleState(family, name, report.title);
-  if (title.defect !== undefined) return fail(EXIT_CODES.REFUSED, title.defect);
-  if (split.framed || split.end < read.bytes.length) publishCleanReport(target, final, split.body, mode);
-  else fs.renameSync(target, final);
-  if (title.note !== undefined) process.stderr.write('plan-files: NOTE ' + title.note + '\n');
-  if (trailer.note !== undefined) process.stderr.write('plan-files: NOTE ' + trailer.note + '\n');
-  return { code: EXIT_CODES.OK, line: 'OK=' + final };
+  const opening = reportOpening(bytes, format, bytes[0] === 32 && bytes[1] === 32);
+  const title = opening.title === undefined ? {} : reportTitleState(family, name, opening.title);
+  if (title.other !== undefined && stage === null) return 'no copy';
+  if (title.defect !== undefined) return collectRefusal(name, 'check failed', title.defect);
+  if (!opening.valid) return collectRefusal(name, 'no start line', 'the report start line or trust tier is invalid');
+  const split = splitReport(bytes, format.end);
+  if (!split.ok && split.missingEnd) return collectRefusal(name, 'no end line', 'the report end line is absent or inside a fence');
+  if (!split.ok || !isCompleteReport(split.body, format)) {
+    return collectRefusal(name, 'check failed', 'the report format is invalid');
+  }
+  const trailer = reportTrailerState(bytes.toString('utf8', split.end), split.framed);
+  if (trailer.defect !== undefined) return collectRefusal(name, 'check failed', trailer.defect);
+  if (standingAt(final) !== 'absent' || (stage === null && standingAt(final + '.part') !== 'absent')) {
+    return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
+  }
+  try {
+    publishCleanReport(stage, final, split.body, mode);
+  } catch (_) {
+    return collectRefusal(name, 'write failed', 'the report could not get its final name');
+  }
+  for (const note of [title.note, trailer.note]) {
+    if (note !== undefined) process.stderr.write(`plan-files: NOTE ${name}: ${note}\n`);
+  }
+  return 'saved';
 }
 
 /**
  * Keep the staging bytes until a complete file has its final name. Place the temporary
  * file outside the run folder so it never enters the run's closed set.
- * @param {string} target
+ * @param {string | null} target
  * @param {string} final
  * @param {Buffer} bytes
  * @param {number} mode
@@ -1141,7 +1465,9 @@ function publishCleanReport(target, final, bytes, mode) {
     fs.writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
     fs.chmodSync(temp, mode);
     fs.renameSync(temp, final);
-    try { fs.unlinkSync(target); } catch (_) { /* the final file is complete */ }
+    if (target !== null) {
+      try { fs.unlinkSync(target); } catch (_) { /* the final file is complete */ }
+    }
   } finally {
     try { fs.unlinkSync(temp); } catch (_) { /* a rename can consume the temp name */ }
     try { fs.rmdirSync(tempDir); } catch (_) { /* cleanup does not decide publication */ }
@@ -1150,23 +1476,24 @@ function publishCleanReport(target, final, bytes, mode) {
 
 /**
  * @param {readonly string[]} argv  process.argv
- * @param {{ exec?: (file: string, args: string[], opts: object) => unknown, now?: () => Date, cwd?: string }} [deps]  tests only
+ * @param {CopyContext & { exec?: (file: string, args: string[], opts: object) => unknown, now?: () => Date, cwd?: string }} [deps]  tests only
  * @returns {{ code: number, line: string }}
  */
 function main(argv, deps) {
   try {
+    const args = parseArgs(argv);
+    const copies = () => deps ?? { machineDir: projectConfig.machineDevflowDir(), sessionId: process.env.CLAUDE_CODE_SESSION_ID };
+    if (args.kind === 'store') return storeReportCopy(copies());
     const base = deps && typeof deps.exec === 'function' ? deps.exec : settings.defaultExec;
     // git runs with no devflow time limit, as resolve-root.cjs runs it; the Bash tool's own
     // timeout bounds the call. runGit's limit is removed here.
     const exec = (file, gitArgs, opts) => base(file, gitArgs, { ...opts, timeout: undefined });
     const now = deps && typeof deps.now === 'function' ? deps.now : () => new Date();
     const cwd = deps && typeof deps.cwd === 'string' ? deps.cwd : process.cwd();
-    const args = parseArgs(argv);
     switch (args.kind) {
-      case 'claim': return claim(exec, now, cwd, args.family, args.slug);
+      case 'claim': return claim(exec, now, cwd, args.family, args.slug, Object.hasOwn(SLUG_FAMILIES, args.family) ? copies() : {});
+      case 'collect': return collectReports(exec, cwd, args, copies());
       case 'check': return check(exec, args.target);
-      case 'check-report':
-      case 'report': return saveReport(exec, cwd, args);
       case 'forecast': return forecast(args.target);
       case 'hash': return hash(args.target);
       case 'list': return listReviews(exec, now, cwd, args.mode, args.stamp);
@@ -1182,17 +1509,38 @@ function main(argv, deps) {
  * a line that passes the grammar, and every other outcome prints nothing.
  *
  * @param {unknown} outcome
- * @returns {{ code: number, line: string }}
+ * @param {string} [operation]
+ * @returns {Outcome}
  */
-function settleOutcome(outcome) {
-  const o = /** @type {any} */ (outcome);
-  if (o === null || typeof o !== 'object' || typeof o.line !== 'string' || typeof o.code !== 'number') {
+function settleOutcome(outcome, operation) {
+  if (outcome === null || typeof outcome !== 'object' || !('code' in outcome) || !('line' in outcome)
+    || typeof outcome.line !== 'string' || typeof outcome.code !== 'number') {
     return { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
   }
-  if (o.code === EXIT_CODES.OK) {
-    return OUTPUT_RE.test(o.line) ? { code: o.code, line: o.line } : { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
+  const { code, line } = outcome;
+  if (code === EXIT_CODES.OK) {
+    let valid;
+    if (operation === 'store') valid = line === '';
+    else if (operation === 'collect') valid = isCollectAnswer(line);
+    else valid = OUTPUT_RE.test(line);
+    return valid ? { code, line } : { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
   }
-  return { code: o.code === EXIT_CODES.USAGE || o.code === EXIT_CODES.REFUSED ? o.code : EXIT_CODES.INTERNAL_ERROR, line: '' };
+  return { code: code === EXIT_CODES.USAGE || code === EXIT_CODES.REFUSED ? code : EXIT_CODES.INTERNAL_ERROR, line: '' };
+}
+
+/** @param {string} line */
+function isCollectAnswer(line) {
+  const names = new Set();
+  const answers = line.split('\n', MAX_COLLECT_NAMES + 1);
+  if (answers.length > MAX_COLLECT_NAMES) return false;
+  for (const answer of answers) {
+    const separator = answer.indexOf(': ');
+    if (separator < 0) return false;
+    const name = answer.slice(0, separator);
+    if (!COLLECT_NAMES.has(name) || names.has(name) || !COLLECT_ANSWER_RE.test(answer.slice(separator + 2))) return false;
+    names.add(name);
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1207,7 +1555,7 @@ if (require.main === module) {
     process.stderr.write('plan-files: internal error — failing closed\n');
     outcome = { code: EXIT_CODES.INTERNAL_ERROR, line: '' };
   }
-  const settled = settleOutcome(outcome);
+  const settled = settleOutcome(outcome, process.argv[2]);
   if (settled.line !== '') process.stdout.write(settled.line + '\n');
   process.exitCode = settled.code;
 }
