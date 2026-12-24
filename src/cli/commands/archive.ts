@@ -82,7 +82,7 @@ function archiveError(io: ArchiveOutput, issue: ArchiveBundleError): 1 {
   return problem(io, formatArchiveError(issue));
 }
 
-function showChange(io: ArchiveOutput, change: ArchiveConsentChange): boolean {
+function showChange(io: ArchiveOutput, change: ArchiveConsentChange): change is Extract<ArchiveConsentChange, { ok: true }> {
   if (!change.ok) {
     problem(io, `Could not save archive consent (${change.error}).`);
     return false;
@@ -271,6 +271,7 @@ function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
 
 export interface ArchiveDisableOptions {
   readonly purgeProjects?: ReadonlySet<string>;
+  readonly offNotice?: { readonly reason?: string };
   /** Full uninstall sets this. It replaces the line for a store that stays. */
   readonly retainedStoreMessage?: (store: RetainedArchiveStore) => string;
   /** With this message, a project folder that does not exist is no failure. */
@@ -353,6 +354,11 @@ export function disableArchive(
   if (!checkArchiveLocation(ctx)) return 1;
   const change = project ? ctx.consent.projectOff(ctx.dir, project.key) : ctx.consent.machineOff(ctx.dir);
   if (!showChange(ctx, change)) return 1;
+  if (options.offNotice !== undefined) {
+    const { reason } = options.offNotice;
+    if (change.value.changed) ctx.out(`${reason === undefined ? '' : `${reason} `}The archive is off. The stores stay.\n`);
+    else if (reason !== undefined) ctx.error(`${reason}\n`);
+  }
   return cleanDisabledArchiveProjects(ctx, options, project, purge);
 }
 

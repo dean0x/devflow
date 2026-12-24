@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
 const TIMEOUT = 60_000;
 const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
@@ -25,7 +26,11 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     mkdirSync(join(home, '.claude'));
     mkdirSync(join(pkg, 'dist'), { recursive: true });
     writeFileSync(manifest, JSON.stringify({ name: '@dean0x/archive', version: '0.2.0', type: 'module', bin: { archive: './dist/bin.js' } }));
-    writeFileSync(join(pkg, 'dist', 'bin.js'), 'throw new Error("This test has no Git project");');
+    writeFileSync(join(pkg, 'dist', 'bin.js'), `
+      import { existsSync } from 'node:fs';
+      if (process.argv[2] !== 'uninstall') throw new Error('Unexpected archive call');
+      console.log(existsSync('.git/archive-store') ? 'uninstalled' : 'No store was found. No owned hook entries were found.');
+    `);
   });
 
   afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -117,12 +122,69 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     }
   });
 
+  function storedProject(): readonly string[] {
+    const repo = join(home, 'project');
+    mkdirSync(repo);
+    const git = spawnSync('git', ['init', '-q'], {
+      cwd: repo, env: sandboxEnv(home), encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL',
+    });
+    expect(git.status, git.stderr).toBe(0);
+    const api = loadArchiveConsent();
+    if (!api.ok) throw new Error('Cannot load the consent writer.');
+    expect(api.value.projectYes(join(home, '.devflow'), join(repo, '.git'), '0.2.0').ok).toBe(true);
+    const active = join(repo, '.git', 'archive-store');
+    const legacy = join(repo, '.archive');
+    mkdirSync(active);
+    mkdirSync(legacy);
+    writeFileSync(join(legacy, 'project.json'), JSON.stringify({ schema: 1, project_id: 'test-project' }));
+    return [active, legacy];
+  }
+
+  it('turns the archive off and names each store once on a reset without the package', () => {
+    init({ flags: ['--archive'] });
+    const stores = storedProject();
+    const out = init({ mode: 'recommended', runtime: 'missing', flags: ['--reset'] });
+    expect(out).not.toContain(QUESTION);
+    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({
+      all: false, projects: { [join(home, 'project', '.git')]: { state: 'off' } },
+    });
+    const notices = out.split('\n').filter(line => /archive is off.*stores stay/i.test(line));
+    expect(notices.length, 'one off notice').toBe(1);
+    for (const store of stores) {
+      expect(out.split(store).length, 'one line per store').toBe(2);
+      expect(existsSync(store)).toBe(true);
+    }
+  });
+
+  it.each(['machine', 'project'])('keeps %s consent and names the off command when the package is missing', scope => {
+    init(scope === 'machine' ? { flags: ['--archive'] } : {});
+    if (scope === 'project') storedProject();
+    const before = readFileSync(consent, 'utf8');
+    const out = init({ mode: 'advanced', runtime: 'missing' });
+    expect(readFileSync(consent, 'utf8')).toBe(before);
+    expect(out).not.toContain(QUESTION);
+    expect(/archive stays on[^\n]*devflow init --no-archive/i.test(out), 'one warning with the off command').toBe(true);
+  });
+
+  it('does not report a change on a reset when the package is missing and the archive is off', () => {
+    const out = init({ mode: 'recommended', runtime: 'missing', flags: ['--reset'] });
+    expect(out).toMatch(/archive package is not available/i);
+    expect(out).not.toMatch(/archive (is|was|turned) off/i);
+    expect(existsSync(consent)).toBe(false);
+  });
+
+  it('turns the archive off without a question for a recommended reset in a terminal', () => {
+    init({ flags: ['--archive'] });
+    expect(init({ mode: 'recommended', flags: ['--recommended', '--reset'] })).not.toContain(QUESTION);
+    expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
+  });
+
   it('changes no consent without a terminal or archive flag', () => {
     expect(init()).not.toContain(QUESTION);
     expect(existsSync(consent)).toBe(false);
     init({ flags: ['--archive'] });
     const before = readFileSync(consent, 'utf8');
-    expect(init({ runtime: 'missing', flags: ['--reset'] })).not.toContain(QUESTION);
+    expect(init({ flags: ['--reset'] })).not.toContain(QUESTION);
     expect(readFileSync(consent, 'utf8')).toBe(before);
   });
 

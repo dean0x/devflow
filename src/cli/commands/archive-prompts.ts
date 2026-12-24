@@ -1,5 +1,5 @@
 import { resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
-import { formatArchiveError, OLD_ENTRIES_STAY } from './archive.js';
+import { formatArchiveError, OLD_ENTRIES_STAY, type ArchiveDisableOptions } from './archive.js';
 import { shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js';
 
 const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
@@ -11,7 +11,8 @@ const COST = 'Cost: one MCP server process per session. Archive hooks add time w
 const RETENTION = `${OLD_ENTRIES_STAY}\nThe archive keeps its store in the clone. Deletion of the clone deletes it too.`;
 
 export type ArchiveInitChoice =
-  | { readonly kind: 'keep' | 'cancel' | 'disable' | 'unavailable' }
+  | { readonly kind: 'keep' | 'cancel' | 'unavailable' }
+  | { readonly kind: 'disable'; readonly offNotice?: ArchiveDisableOptions['offNotice'] }
   | { readonly kind: 'enable'; readonly source: ArchivePackage };
 
 export function archiveSessionMessage(outcome: 'ready' | 'not-ready' | 'no-project'): string {
@@ -25,6 +26,7 @@ export async function runArchiveStep(input: {
   readonly modePromptShown: boolean;
   readonly isTTY: boolean;
   readonly current: boolean;
+  readonly hasEnabledProject: boolean;
   readonly reset: boolean;
   readonly override?: boolean;
 }, prompts: WizardPromptIO & {
@@ -33,15 +35,19 @@ export async function runArchiveStep(input: {
 }): Promise<ArchiveInitChoice> {
   const ask = shouldRunPromptedWizardStep({ ...input, hasCliOverride: input.override !== undefined });
   // A non-interactive reset cannot change archive consent without an archive flag.
-  if (input.override === false || (!ask && input.isTTY && input.reset && input.override === undefined)) {
-    return { kind: 'disable' };
+  if (input.override === false) return { kind: 'disable' };
+  if (!ask && input.isTTY && input.reset && input.override === undefined) {
+    return { kind: 'disable', offNotice: {} };
   }
   if (!ask && input.override !== true) return { kind: 'keep' };
 
   // Adopt the optional archive package for its managed lifecycle and bundled workers.
   const source = await resolveArchivePackage();
   if (!source.ok) {
-    prompts.warn(formatArchiveError(source.error));
+    const reason = formatArchiveError(source.error);
+    if (ask && input.reset) return { kind: 'disable', offNotice: { reason } };
+    const staysOn = input.current || input.hasEnabledProject;
+    prompts.warn(staysOn ? `${reason} The archive stays on. To turn it off, run devflow init --no-archive.` : reason);
     return { kind: 'unavailable' };
   }
 

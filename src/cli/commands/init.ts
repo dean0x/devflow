@@ -1578,11 +1578,13 @@ export const initCommand = new Command('init')
 
     const archiveConsent = loadArchiveConsent();
     const savedArchive = archiveConsent.ok ? archiveConsent.value.readConsent(devflowDir) : undefined;
+    const priorArchive = savedArchive?.ok === true && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
     const archiveChoice = await runArchiveStep({
       mode: useRecommended ? 'recommended' : 'advanced',
       modePromptShown,
       isTTY: process.stdin.isTTY === true,
-      current: savedArchive?.ok === true && savedArchive.value.kind === 'valid' && savedArchive.value.consent.all,
+      current: priorArchive?.all === true,
+      hasEnabledProject: Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on'),
       reset: options.reset === true,
       override: options.archive,
     }, { note: clackNote, select: clackSelect, info: p.log.info, warn: p.log.warn });
@@ -3057,7 +3059,7 @@ export const initCommand = new Command('init')
           p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
         }
       } else {
-        disableArchive(archive);
+        disableArchive(archive, undefined, false, { offNotice: archiveChoice.offNotice });
       }
     }
 
