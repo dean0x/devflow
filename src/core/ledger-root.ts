@@ -36,8 +36,7 @@ import * as path from 'path';
 import { parseGitToplevel } from './git.js';
 
 /**
- * The budget of one ledger-root lookup, in ms: the HUD's per-git-command budget
- * (src/hud/git.ts GIT_TIMEOUT). The HUD and the init move pass it as `timeoutMs`, so a
+ * The budget of one ledger-root lookup, in ms. The HUD and the init move pass it as `timeoutMs`, so a
  * project on a hung mount costs a bounded wait (one budget for each of the lookup's two
  * git calls at most) and never stalls the rest.
  */

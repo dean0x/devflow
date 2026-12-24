@@ -57,14 +57,13 @@ function makeGit(overrides: Partial<GitStatus> = {}): GitStatus {
     lastTag: null,
     commitsSinceTag: 0,
     worktreeCount: 1,
+    timedOut: false,
     ...overrides,
   };
 }
 
 function makeTranscript(overrides: Partial<TranscriptData> = {}): TranscriptData {
   return {
-    tools: [],
-    agents: [],
     todos: { completed: 0, total: 0 },
     skills: [],
     ...overrides,
@@ -124,6 +123,25 @@ describe('gitBranch component', () => {
     const ctx = makeCtx();
     const result = await gitBranch(ctx);
     expect(result).toBeNull();
+  });
+});
+
+describe('values that git did not give (D-HUD-GIT-UNKNOWN)', () => {
+  it('marks the branch when the tree state is not known, and never draws it as clean', async () => {
+    const git = makeGit({ branch: 'main', dirty: null, staged: null });
+    expect((await gitBranch(makeCtx({ git })))!.raw).toBe('main?');
+  });
+
+  it('marks the commits after a tag when their count is not known', async () => {
+    const git = makeGit({ lastTag: 'v1.7.0', commitsSinceTag: null });
+    expect((await releaseInfo(makeCtx({ git })))!.raw).toBe('v1.7.0 +?');
+  });
+
+  it('omits the branch, the counters, the diff and the worktrees', async () => {
+    const ctx = makeCtx({
+      git: makeGit({ branch: null, ahead: null, behind: null, filesChanged: null, additions: null, deletions: null, worktreeCount: null }),
+    });
+    for (const component of [gitBranch, gitAheadBehind, diffStats, worktreeCount]) expect(await component(ctx)).toBeNull();
   });
 });
 
@@ -1192,12 +1210,13 @@ describe('versionBadge component', () => {
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  // A seeded version-check cache keeps the component off the npm registry.
+  // The seeded cache entries keep the component off the npm registry.
   async function installedWithLatest(installed: string, latest: string): Promise<string> {
     const devflowDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-badge-'));
     dirs.push(devflowDir);
     fs.writeFileSync(path.join(devflowDir, 'manifest.json'), JSON.stringify({ version: installed }));
     await writeCache(hudCacheDir(devflowDir), 'version-check', { latest }, 60_000);
+    await writeCache(hudCacheDir(devflowDir), 'version-checked', true, 60_000);
     return devflowDir;
   }
 

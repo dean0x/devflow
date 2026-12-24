@@ -147,6 +147,14 @@ describe.skipIf(process.getuid === undefined)('tokenmeter HUD client', { timeout
     expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
   });
 
+  it('says that the tool was late, also on the draws that use the cache', async () => {
+    await fs.writeFile(bin, 'setTimeout(() => undefined, 3000);', { mode: 0o600 });
+    const late = { codex: null, limits: [], timedOut: true };
+    expect(await gatherTokenmeterReading(root, NOW, { deadlineMs: 50 })).toEqual(late);
+    expect(await gatherTokenmeterReading(root, NOW, { deadlineMs: 50 })).toEqual(late);
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['non-JSON', 'not JSON'],
     ['empty stdout', ''],

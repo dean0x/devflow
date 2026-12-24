@@ -1,13 +1,21 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import type { ComponentResult, GatherContext } from '../types.js';
 import { yellow } from '../colors.js';
-import { readCache, writeCache, hudCacheDir } from '../../core/cache.js';
+import { MAX_TTL_MS, readCache, writeCache, hudCacheDir } from '../../core/cache.js';
 import { getPackageRoot } from '../../core/paths.js';
 
 const VERSION_CACHE_KEY = 'version-check';
-const VERSION_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
+/** While this entry lives, no draw starts another check. */
+const VERSION_CHECKED_KEY = 'version-checked';
+const RECHECK_AFTER_SUCCESS_MS = 24 * 60 * 60 * 1000; // 24 hours
+const RECHECK_AFTER_FAILURE_MS = 60 * 60 * 1000; // 1 hour
+
+/** The argument that makes the HUD entry point run `refreshLatestVersion` and draw nothing. */
+export const REFRESH_VERSION_ARG = '--refresh-version';
 
 interface VersionInfo {
   latest: string;
@@ -47,7 +55,7 @@ function fetchLatestVersion(): Promise<string | null> {
     execFile(
       'npm',
       ['view', 'devflow-kit', 'version', '--json'],
-      { timeout: 5000 },
+      { cwd: homedir(), timeout: 5000 },
       (err, stdout) => {
         if (err) {
           resolve(null);
@@ -63,6 +71,34 @@ function fetchLatestVersion(): Promise<string | null> {
       },
     );
   });
+}
+
+function checkedLately(cacheDir: string): boolean {
+  return readCache(cacheDir, VERSION_CHECKED_KEY, (data) => (data === true ? data : null)) !== null;
+}
+
+/** Ask npm for the newest version and save it. A failure keeps the last known version. */
+export async function refreshLatestVersion(devflowDir: string): Promise<void> {
+  const latest = await fetchLatestVersion();
+  if (!latest) return;
+  const cacheDir = hudCacheDir(devflowDir);
+  await writeCache(cacheDir, VERSION_CACHE_KEY, { latest }, MAX_TTL_MS);
+  await writeCache(cacheDir, VERSION_CHECKED_KEY, true, RECHECK_AFTER_SUCCESS_MS);
+}
+
+/**
+ * D-HUD-NPM-DETACHED: no draw waits for npm. When a check is due, the draw starts it as a
+ * process of its own and shows the last known version. The entry it writes first holds back
+ * the next draws, so a registry that does not answer is asked once an hour.
+ */
+async function startVersionCheck(cacheDir: string): Promise<void> {
+  await writeCache(cacheDir, VERSION_CHECKED_KEY, true, RECHECK_AFTER_FAILURE_MS);
+  // In a folder that cannot be written, nothing would hold back the next draws.
+  if (!checkedLately(cacheDir)) return;
+  const entry = fileURLToPath(new URL('../index.js', import.meta.url));
+  const child = spawn(process.execPath, [entry, REFRESH_VERSION_ARG], { cwd: homedir(), detached: true, stdio: 'ignore' });
+  child.on('error', () => undefined);
+  child.unref();
 }
 
 function compareVersions(current: string, latest: string): number {
@@ -84,14 +120,8 @@ export default async function versionBadge(
   const cacheDir = hudCacheDir(ctx.devflowDir); // authoritative path from cache.ts
 
   // Cache only the npm registry result (expensive); current is always live
-  let info = readCache<VersionInfo>(cacheDir, VERSION_CACHE_KEY, validateVersionInfo);
-  if (!info) {
-    const latest = await fetchLatestVersion();
-    if (latest) {
-      info = { latest };
-      await writeCache(cacheDir, VERSION_CACHE_KEY, info, VERSION_CACHE_TTL);
-    }
-  }
+  const info = readCache<VersionInfo>(cacheDir, VERSION_CACHE_KEY, validateVersionInfo);
+  if (!checkedLately(cacheDir)) await startVersionCheck(cacheDir);
 
   if (info && compareVersions(current, info.latest) < 0) {
     const badge = `\u2726 Devflow v${info.latest} \u00B7 update: npx devflow-kit@latest init`;
