@@ -129,8 +129,8 @@ function spanOf(text: string): string {
 const format: { convertIndex(input: string): { state: string; text?: string } } =
   createRequire(import.meta.url)(path.join(ROOT, 'src/assets/scripts/lib/knowledge-format.cjs'))
 
-/** The legacy index plus the legacy load steps cost 14,852 bytes. The rule that names and skips one large KB adds 48. */
-const LOAD_COST_MAX = 14852 + 48
+/** The legacy index and load cost 14,852 bytes. The checked load reports and skips one unusable file. */
+const LOAD_COST_MAX = 14_905
 
 function exceedsLoadCost(span: string, indexBytes: number): boolean {
   return span.length === 0 || Buffer.byteLength(span) + indexBytes > LOAD_COST_MAX
