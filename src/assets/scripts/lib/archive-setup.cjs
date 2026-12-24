@@ -16,11 +16,12 @@ const ok = value => ({ ok: true, value });
 const fail = error => ({ ok: false, error });
 
 function git(project, argv, maxBuffer, input) {
-  const { HOME, PATH } = process.env;
+  const { HOME, PATH, XDG_CONFIG_HOME } = process.env;
   return spawnSync('git', argv, {
     cwd: project,
     env: {
-      HOME, PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1',
+      HOME, PATH, ...(XDG_CONFIG_HOME ? { XDG_CONFIG_HOME } : {}),
+      LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1',
       GIT_CONFIG_NOSYSTEM: '1', GIT_DISCOVERY_ACROSS_FILESYSTEM: '1',
     },
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], maxBuffer, input,

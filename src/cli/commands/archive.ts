@@ -71,9 +71,14 @@ function showChange(io: ArchiveOutput, change: ArchiveConsentChange): boolean {
   return true;
 }
 
+function checkArchiveLocation(ctx: ArchiveContext): boolean {
+  const location = ctx.runtime.inspectBundlePath(ctx.dir);
+  if (!location.ok) { archiveError(ctx, location.error); return false; }
+  return true;
+}
+
 function checkLinks(ctx: ArchiveContext): boolean {
-  const initial = ctx.runtime.inspectBundlePath(ctx.dir);
-  if (!initial.ok) { archiveError(ctx, initial.error); return false; }
+  if (!checkArchiveLocation(ctx)) return false;
   const selected = ctx.consent.readConsent(ctx.dir);
   if (!selected.ok || selected.value.kind !== 'valid') return true;
   const bundle = ctx.runtime.inspectBundlePath(ctx.dir, selected.value.consent.bundle);
@@ -270,13 +275,18 @@ export function disableArchive(
   ctx: ArchiveContext, project?: ArchiveProject, purge = false, options: ArchiveDisableOptions = {},
 ): number {
   if (purge && project && selectedBundleProblem(ctx) !== undefined) return purgeByHand(ctx, project);
-  const location = ctx.runtime.inspectBundlePath(ctx.dir);
-  if (!location.ok) return archiveError(ctx, location.error);
+  if (!checkArchiveLocation(ctx)) return 1;
   const change = project ? ctx.consent.projectOff(ctx.dir, project.key) : ctx.consent.machineOff(ctx.dir);
-  if (!showChange(ctx, change)) return 1;
+  if (!showChange(ctx, change) || !checkLinks(ctx)) return 1;
   const projects = ctx.consent.listProjects(ctx.dir);
   if (!projects.ok) return problem(ctx, `Could not list archive projects (${projects.error}).`);
-  if (project && !purge && !projects.value.some(([key]) => key === project.key)) return 0;
+  if (project && !purge && !projects.value.some(([key]) => key === project.key)) {
+    const selected = ctx.consent.readConsent(ctx.dir);
+    if (selected.ok && selected.value.kind === 'missing') {
+      ctx.out('Nothing changed: the archive is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n');
+    }
+    return 0;
+  }
   let status = 0;
   // The consent file bounds the number of projects. A failure does not stop the loop.
   for (const key of project ? [project.key] : projects.value.map(([listed]) => listed)) {
@@ -338,7 +348,7 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
   }
   if (action === '--status') return status(ctx, projectOnly);
   if (action === '--enable') return enable(ctx, projectOnly);
-  if (action !== '--purge' && !checkLinks(ctx)) return 1;
+  if (action === '--disable' && projectOnly && !checkArchiveLocation(ctx)) return 1;
   if (!projectOnly) return disableArchive(ctx);
   const project = ctx.setup.resolveArchiveProject(cwd);
   if (!project.ok) return noProject(ctx, project.error);

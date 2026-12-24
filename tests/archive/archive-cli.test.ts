@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -113,11 +113,23 @@ function makeRepo(name: string) {
   return folder;
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string } = {}) {
+function writePackage(version: string): void {
+  const pkg = join(modules, '@dean0x', 'archive');
+  mkdirSync(join(pkg, 'dist'), { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@dean0x/archive', type: 'module', version, bin: { archive: './dist/bin.js' } }));
+  writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
+}
+
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const result = spawnSync(process.execPath, [...terminal, requireBuiltCli(), ...args], {
     cwd: opts.cwd ?? repo,
-    env: sandboxEnv(home, { NODE_PATH: modules, FAKE_ARCHIVE_MODE: opts.mode ?? '', ...(opts.path === undefined ? {} : { PATH: opts.path }) }),
+    env: sandboxEnv(home, {
+      NODE_PATH: modules,
+      FAKE_ARCHIVE_MODE: opts.mode ?? '',
+      ...(opts.path === undefined ? {} : { PATH: opts.path }),
+      ...(opts.xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: opts.xdgConfigHome }),
+    }),
     encoding: 'utf8', input: opts.input, timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 18 * 1024 * 1024,
   });
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
@@ -144,10 +156,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     consentFile = join(devflow, 'archive', 'consent.json');
     cpSync(scriptsDir(), join(devflow, 'scripts'), { recursive: true });
     modules = join(root, 'modules');
-    const pkg = join(modules, '@dean0x', 'archive');
-    mkdirSync(join(pkg, 'dist'), { recursive: true });
-    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@dean0x/archive', type: 'module', version: VERSION, bin: { archive: './dist/bin.js' } }));
-    writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
+    writePackage(VERSION);
     writeFileSync(join(root, 'terminal.mjs'), `
       Object.defineProperty(process.stdin, 'isTTY', { value: true });
       Object.defineProperty(process.stdout, 'isTTY', { value: true });
@@ -171,12 +180,33 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(archive(...args).status).toBe(7);
     expect(calls().slice(-3).map(call => call.args)).toEqual([['doctor'], ['curation', 'status'], args]);
     expect(calls().at(-1)?.file).toBe(consentFile);
-    for (const command of ['init', 'uninstall']) {
-      const refused = archive('--other', 'value', command);
-      expect(refused.status).toBe(1);
-      expect(out(refused)).toContain(`devflow archive --${command === 'init' ? 'enable' : 'disable'}`);
+    for (const [command, flag] of [['init', '--enable'], ['uninstall', '--disable']]) {
+      for (const args of [[command], ['--other', 'value', command]]) {
+        const refused = archive(...args);
+        expect(refused.status).toBe(1);
+        expect(out(refused)).toContain(`devflow archive ${flag}`);
+      }
     }
     expect(calls().at(-1)?.args).toEqual(args);
+  });
+
+  it('warns that earlier project choices are lost when enable replaces invalid consent', () => {
+    mkdirSync(join(devflow, 'archive'), { mode: 0o700 });
+    writeFileSync(consentFile, '{}', { mode: 0o600 });
+    const enabled = archive('--enable');
+    ok(enabled);
+    expect(enabled.stderr).toContain('Warning: The archive consent file was invalid. Earlier project choices are lost.\n');
+    expect(stored().all).toBe(true);
+  });
+
+  it('reports that a project off changes nothing before any consent', () => {
+    expect(archive(...no)).toEqual({
+      status: 0,
+      stdout: 'Nothing changed: the archive is not set up on this computer. If you turn it on later, run this command again to keep this project off.\n',
+      stderr: '',
+    });
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
   });
 
   it('leaves the archive off when the package is absent', () => {
@@ -204,6 +234,16 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     mkdirSync(bin);
     writeFake(join(bin, 'git'), '#!/bin/bash\n[ -z "$FAKE_ARCHIVE_MODE" ] || exit 2\nexit 128\n');
     const result = archiveWith(['--status', '--project'], { path: bin, mode: 'unrelated' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('NO_PROJECT');
+  });
+
+  it('passes the user config directory to Git', () => {
+    const xdgConfigHome = join(root, 'xdg');
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFake(join(bin, 'git'), `#!/bin/bash\n[ "$XDG_CONFIG_HOME" = ${JSON.stringify(xdgConfigHome)} ] || exit 2\nexit 128\n`);
+    const result = archiveWith(['--status', '--project'], { path: bin, xdgConfigHome });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('NO_PROJECT');
   });
@@ -280,6 +320,32 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls()).toEqual([]);
   });
 
+  it('enables the machine but not a project whose committed settings forbid curation', () => {
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+    ok(archive('--enable'));
+    expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'no' } } });
+    expect(calls()).toEqual([]);
+  });
+
+  it.each([
+    { args: ['--disable'], all: false, state: 'off' },
+    { args: no, all: true, state: 'no' },
+  ])('records $state before it reports a linked bundle', ({ args, all, state }) => {
+    ok(archive('--enable'));
+    const linked = join(devflow, 'archive', VERSION);
+    const target = join(root, 'elsewhere');
+    renameSync(linked, target);
+    symlinkSync(target, linked, 'dir');
+    const off = archive(...args);
+    expect(off.status).toBe(1);
+    expect(off.stderr).toBe(`Replace the symbolic link at ${linked} with a regular directory to use the archive.\n`);
+    expect(stored()).toMatchObject({ all, projects: { [join(repo, '.git')]: { state } } });
+    expect(calls()).toHaveLength(1);
+  });
+
   it('records off before cleanup and names failed and missing projects without stopping', () => {
     const gone = makeRepo('gone');
     const other = makeRepo('other');
@@ -346,6 +412,19 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
       const stores = args.includes('--project') ? 1 : 2;
       expect(out(result).split(loss), args.join(' ')).toHaveLength(stores + 1);
     }
+  });
+
+  it('selects the newer bundle at init without changing consent choices', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive('--enable'));
+    const other = makeRepo('other');
+    ok(archiveWith(no, { cwd: other }));
+    const before: unknown = JSON.parse(readFileSync(consentFile, 'utf8'));
+    const newer = '1.3.0';
+    writePackage(newer);
+    ok(run(init));
+    expect(JSON.parse(readFileSync(consentFile, 'utf8'))).toEqual(Object.assign({}, before, { bundle: newer }));
+    expect(existsSync(join(devflow, 'archive', newer, 'bin.js'))).toBe(true);
   });
 
   it('restores curation after a second init in the project', () => {
