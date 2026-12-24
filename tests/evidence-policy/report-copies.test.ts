@@ -171,6 +171,18 @@ describe('private report copies', () => {
       { code: 0, line: 'security: no copy' },
     );
     if (defect === 'permissions') send(handback('changed'));
+    else {
+      // The owner fault exists only in this process, so `store` reads its input here.
+      let input = Buffer.from(JSON.stringify(handback('changed')));
+      const readSync = cjsFs.readSync;
+      vi.spyOn(cjsFs, 'readSync').mockImplementation(((fd: number, buffer: Buffer, ...rest: [number, number, null]) => {
+        if (fd !== 0) return readSync(fd, buffer, ...rest);
+        const size = input.copy(buffer, rest[0]);
+        input = input.subarray(size);
+        return size;
+      }) as typeof cjsFs.readSync);
+      expect(call(['store']).code).toBe(0);
+    }
     expect(fs.readFileSync(target, 'utf8')).toBe(report);
   });
 
@@ -306,6 +318,14 @@ describe('private report copies', () => {
       const before = entries();
       // Node creates a coverage file if the hook starts it.
       runHook('PostToolUse', JSON.stringify(handback()), { NODE_V8_COVERAGE: path.join(root, 'coverage') });
+      expect(entries()).toEqual(before);
+    }, 65_000);
+
+    it('writes nothing if Node is absent', () => {
+      arm();
+      installScript();
+      const before = entries();
+      runHook('PostToolUse', JSON.stringify(handback()), { PATH: scriptsDir() });
       expect(entries()).toEqual(before);
     }, 65_000);
 

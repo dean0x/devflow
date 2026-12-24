@@ -1820,6 +1820,10 @@ describe('plan-files.cjs collect', () => {
     expect(collect(pair, names, 'relative')).toEqual({ code: 2, line: '' });
     expect(collect(pair, names, dir, path.dirname(root))).toEqual({ code: 2, line: '' });
     expect(collect(pair, names, dir, 'not-absolute')).toEqual({ code: 4, line: '' });
+    const { exec } = scriptedExec([{ tool: 'git', args: TOPLEVEL_ARGV, spawnError: 'ENOENT' }]);
+    expect(planScript.main(['node', PLAN_SCRIPT, 'collect', dir, '--run', names, ...pair], {
+      exec, cwd: root, machineDir, sessionId: 'test-session',
+    })).toEqual({ code: 4, line: '' });
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
