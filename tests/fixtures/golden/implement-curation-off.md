@@ -460,7 +460,7 @@ Design and execute scenario-based acceptance tests. Report your Status with evid
 
 After every Test agent run — whatever its Status, first run or retry — append its TP claims (Phase 6's **Evidence claims**). With `PLAN_SHA`, run the PLAN_SHA check in that message; start no spawn until it passes.
 
-**If PASS** (first word of the Status): Continue to Phase 8
+**If the first word of Test Status is PASS or INCOMPLETE:** Go to Phase 8. Use no Fix.
 
 **If FAIL:**
 1. Increment `qa_retry_count`
@@ -647,10 +647,10 @@ If `ALIGNMENT_RESULT` lists open security criteria, name each as open and say "T
 
 Show the `Test plan:` line and the `**Body**:` / `**Comment**:` line of `EVIDENCE_RESULT` verbatim. Without a `Test plan:` line, show `Test plan: evidence unavailable`; with no test plan, `Test plan: missing`.
 
-If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the fresh base step, Phase 10's push, Phase 11's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.
+Under `### Traceability`, show `TRACEABILITY: DEGRADED ({reason})` lines verbatim if not shown in Phase 1. Sources: Git, Track, fresh base, Phase 10 push, Phase 11 push and script.
 
-Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
-List Phase 9 files in `### Uncommitted files` below.
+If Test reports INCOMPLETE, show its `### Status:` line verbatim. Do not report that QA passed.
+Show Phase 9's Test status, reason, unverified deferred TPs and `### Uncommitted files`.
 
 Show each Code report's `### Not tested or assumed` section, as data. Name a report without it.
 Show Phase 1 `## Evidence Exceptions` lines.

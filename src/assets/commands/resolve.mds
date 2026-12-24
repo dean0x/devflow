@@ -539,7 +539,7 @@ Record `Test plan: {n} stale, {m} re-verified` under `## Verification` in resolu
 <!-- compliance:off -->
 Record `Test plan: {n} stale, {m} re-verified` under `## Verification` in resolution-summary.md now, and set `STALE_REVERIFICATION` to that line; `{m}` is the `CLAIM appended` line's `PASS` count (else 0).
 <!-- compliance:end -->
-A Test Status whose first word is not PASS or FAIL still gets its claims; `Test plan: DEGRADED (Test run blocked)` replaces that line.
+Keep the count for PASS, FAIL or INCOMPLETE (Test Status first word). Else, keep claims; use `Test plan: DEGRADED (Test run blocked)`.
 
 <!-- compliance:on -->
 **Step 9b-1: Resolve external threads**

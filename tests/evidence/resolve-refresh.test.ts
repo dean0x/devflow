@@ -13,10 +13,10 @@
  *           Test agent re-verifies the stale TPs, which travel wrapped in
  *           `<untrusted-test-plan>` (they came from the PR body), and is never
  *           re-spawned on its result. Its rows become claims whose shape the claim
- *           grammar (CLAIM_LINE_RE) admits. The Test Status is read by its first word
- *           (`PASS (…)` is PASS); a Status whose first word is not PASS or FAIL
- *           (BLOCKED) still gets its claims, records `Test plan: DEGRADED (Test run blocked)`
- *           and takes m from the PASS count of the script's `CLAIM appended` line (#679).
+ *           grammar (CLAIM_LINE_RE) admits. The Test Status is read by its first word.
+ *           PASS, FAIL and INCOMPLETE keep the count line; m is the PASS count of
+ *           `CLAIM appended`. Other statuses keep the claims but replace the count
+ *           with `Test plan: DEGRADED (Test run blocked)`.
  *   9b-3    D2-A: a separate, conditional refresh — never folded into 9b-2 — gated on
  *           the head having moved, passing the publication mode 9b-2 resolved. Since
  *           #455 it is one inline `verify-evidence.cjs publish` call, not a Git spawn.
@@ -70,7 +70,8 @@ const KNOWLEDGE_LEAD = '**Feature Knowledge Write-Back (Conditional).**'
 const KNOWLEDGE_PUSH = '**Knowledge push.**'
 const KNOWLEDGE_SKIP = 'An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`.'
 const HEAD_MATCH = "After a knowledge push, apply the reference's head match first; a mismatch ends this step."
-const BLOCKED_TEST = 'A Test Status whose first word is not PASS or FAIL still gets its claims; `Test plan: DEGRADED (Test run blocked)` replaces that line.'
+const KEEP_TEST_COUNT = 'Keep the count for PASS, FAIL or INCOMPLETE (Test Status first word).'
+const BLOCKED_TEST = 'Else, keep claims; use `Test plan: DEGRADED (Test run blocked)`.'
 
 const KNOWLEDGE_ORDER: readonly OrderRule[] = [
   { label: 'the CI gate precedes Phase 9b', before: PHASE8, after: PHASE9B },
@@ -97,7 +98,8 @@ const REVERIFY_ORDER: readonly OrderRule[] = [
   { label: 'the script detects STALE before any Test spawn', before: STALE_VERIFY, after: TEST_SPAWN },
   { label: 'the Test spawn precedes the head match', before: TEST_SPAWN, after: HEAD_MATCH },
   { label: 'the head match precedes the claim', before: HEAD_MATCH, after: CLAIM_RUN },
-  { label: 'the claim precedes the blocked-Test rule', before: CLAIM_RUN, after: BLOCKED_TEST },
+  { label: 'the claim precedes the count for INCOMPLETE', before: CLAIM_RUN, after: KEEP_TEST_COUNT },
+  { label: 'the count rule precedes the blocked-Test rule', before: KEEP_TEST_COUNT, after: BLOCKED_TEST },
 ]
 
 function collectKnowledgePlacementDefects(md: string): string[] {
@@ -250,6 +252,14 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
     expect(collectStaleReverifyDefects(text, staleVerify), label).toEqual([])
   })
 
+  it('known-bad probe: treating INCOMPLETE as blocked loses the count line', () => {
+    const bad = seedOnce(resolveMd(), KEEP_TEST_COUNT, KEEP_TEST_COUNT.replace(', FAIL or INCOMPLETE', ' or FAIL'))
+    expect(collectStaleReverifyDefects(bad)).toEqual([
+      expect.stringContaining('[the claim precedes the count for INCOMPLETE] after anchor absent'),
+      expect.stringContaining('[the count rule precedes the blocked-Test rule] before anchor absent'),
+    ])
+  })
+
   it('9b-3 is one conditional inline refresh call with 9b-2\'s publication mode (D2-A)', () => {
     expect(collectRefreshDefects(resolveMd())).toEqual([])
   })
@@ -301,10 +311,9 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
     expect(collectStaleReverifyDefects(md.replace(spawn, `${spawn}\n\n${spawn}`))).toContain('expected one Test spawn in 9b-0, found 2')
     expect(collectStaleReverifyDefects(md.replace('TEST_PLAN: <untrusted-test-plan>', 'TEST_PLAN: {stale lines}'))).toContain('the stale TPs travel unwrapped')
     expect(collectStaleReverifyDefects(md.replace('Run it only when `TARGET_DIR_REL` matches', 'Run it when `TARGET_DIR_REL` matches'))).toEqual(['the branch-derived TARGET_DIR_REL reaches the shell unchecked'])
-    const statusFault = expect.stringContaining('[the claim precedes the blocked-Test rule] after anchor absent')
-    expect(collectStaleReverifyDefects(seedOnce(md, '; `Test plan: DEGRADED (Test run blocked)` replaces that line.', '; nothing replaces that line.')), 'a blocked re-check records nothing').toEqual([statusFault])
-    expect(collectStaleReverifyDefects(seedOnce(md, '; `Test plan: DEGRADED (Test run blocked)` replaces', '; `DEGRADED (Test run blocked)` replaces')), 'the Test plan label dropped').toEqual([statusFault])
-    expect(collectStaleReverifyDefects(seedOnce(md, 'A Test Status whose first word is not PASS or FAIL', 'A Test Status other than PASS or FAIL')), 'a PASS with a skip note read as any other Status').toEqual([statusFault])
+    const statusFault = expect.stringContaining('[the count rule precedes the blocked-Test rule] after anchor absent')
+    expect(collectStaleReverifyDefects(seedOnce(md, BLOCKED_TEST, 'Else do not report a result.')), 'a blocked re-check records nothing').toEqual([statusFault])
+    expect(collectStaleReverifyDefects(seedOnce(md, 'use `Test plan: DEGRADED (Test run blocked)`', 'use `DEGRADED (Test run blocked)`')), 'the Test plan label dropped').toEqual([statusFault])
     expect(collectStaleReverifyDefects(md.replace('; `{m}` is the `CLAIM appended` line\'s `PASS` count (else 0)', '')), 'm counts every row').toEqual(['m does not count PASS rows only'])
     const gitDetect = '```\nAgent(subagent_type="Git"):\n"OPERATION: update-pr-evidence\nPR_NUMBER: {pr_number}"\n```\n'
     expect(collectStaleReverifyDefects(md.replace(STEP1, `${gitDetect}\n${STEP1}`))).toContain('9b-0 spawns a Git agent; STALE detection is the script\'s')
