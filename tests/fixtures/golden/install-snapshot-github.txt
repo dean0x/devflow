@@ -1,6 +1,6 @@
 # install-snapshot golden — config: github (#388 AC-2, AC-3, AC-4)
 # Records TODAY's behaviour, bugs included: a later PR that changes a section says why in its fixture-only test(snapshot): commit.
-# argv: devflow init --recommended --ambient --curation --security user  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall
+# argv: devflow init --recommended --curation --security user  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall
 # Regenerate: npm run test:golden:update -- install-snapshot  (fixture-only test(snapshot): commit)
 # Normalised: sandbox paths (logical + realpath), ISO timestamps, the package version. Walk lines: d dir/, x executable, - file, l link.
 
@@ -29,7 +29,6 @@ d .claude/agents/devflow/
 - .claude/agents/devflow/knowledge.md
 - .claude/agents/devflow/plan.md
 - .claude/agents/devflow/polish.md
-- .claude/agents/devflow/refactor.md
 - .claude/agents/devflow/research.md
 - .claude/agents/devflow/review.md
 - .claude/agents/devflow/setup.md
@@ -336,8 +335,6 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/tokenmeter-bin-state.js
 - .devflow/scripts/core/tracked-areas.js
 d .devflow/scripts/hooks/
-d .devflow/scripts/hooks/assets/
-x .devflow/scripts/hooks/assets/orchestrator-charter.md
 x .devflow/scripts/hooks/capture-prompt
 x .devflow/scripts/hooks/capture-question
 x .devflow/scripts/hooks/capture-turn
@@ -363,12 +360,10 @@ x .devflow/scripts/hooks/lib/render-decisions.cjs
 x .devflow/scripts/hooks/lib/safe-path.cjs
 x .devflow/scripts/hooks/lib/tracked-areas.cjs
 x .devflow/scripts/hooks/log-paths
-x .devflow/scripts/hooks/preamble
 x .devflow/scripts/hooks/queue-append
 x .devflow/scripts/hooks/resolve-project-root
 x .devflow/scripts/hooks/run-hook
 x .devflow/scripts/hooks/session-start-context
-x .devflow/scripts/hooks/session-start-orchestrator
 d .devflow/scripts/hud/
 x .devflow/scripts/hud.sh
 - .devflow/scripts/hud/colors.js
@@ -440,36 +435,7 @@ d sub/
         "hooks": [
           {
             "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook preamble",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-prompt",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-orchestrator",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-context",
             "timeout": 10
           }
         ]
@@ -496,6 +462,17 @@ d sub/
           }
         ],
         "matcher": "AskUserQuestion"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-context",
+            "timeout": 10
+          }
+        ]
       }
     ]
   },
@@ -529,8 +506,7 @@ d sub/
     "devflow-research",
     "devflow-release",
     "devflow-self-review",
-    "devflow-bug-analysis",
-    "devflow-ambient"
+    "devflow-bug-analysis"
   ],
   "scope": "user",
   "knownPlugins": [
@@ -545,7 +521,6 @@ d sub/
     "devflow-release",
     "devflow-self-review",
     "devflow-bug-analysis",
-    "devflow-ambient",
     "devflow-typescript",
     "devflow-react",
     "devflow-accessibility",
@@ -556,7 +531,7 @@ d sub/
     "devflow-rust"
   ],
   "features": {
-    "ambient": true,
+    "ambient": false,
     "hud": true,
     "knowledge": true,
     "curation": true,

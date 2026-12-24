@@ -1,13 +1,9 @@
 # hook-matrix golden — what every installed hook writes, per location (#388 AC-5, TP-7)
-# install: devflow init --recommended --ambient --curation --security user; each hook runs as sh -c <settings.json command>, JSON payload on stdin
+# install: devflow init --recommended --curation --security user; each hook runs as sh -c <settings.json command>, JSON payload on stdin
 # Locations: root = repo/, subdir = repo/sub/, worktree = wt/ (git worktree add), non-git = nongit/. Paths are relative to the sandbox root.
 # Each cell starts from the same post-install tree (restored after every cell). A = added, M = modified, D = removed; .git is not walked.
 # This records TODAY's behaviour, bugs included: a later PR that changes a cell says why in its fixture-only test(snapshot): commit.
 # Regenerate: npm run test:golden:update -- install-snapshot
-
-## root · preamble (UserPromptSubmit)
-exit 0
-(no writes)
 
 ## root · capture-prompt (UserPromptSubmit)
 exit 0
@@ -18,18 +14,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-
-## root · session-start-orchestrator (SessionStart)
-exit 0
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-repo/
-A home/.devflow/logs/<SANDBOX>-repo/.session-start-orchestrator.log
-
-## root · session-start-context (SessionStart)
-exit 0
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-repo/
-A repo/.devflow/curation/
 
 ## root · capture-turn (Stop)
 exit 0
@@ -51,9 +35,11 @@ A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
 
-## subdir · preamble (UserPromptSubmit)
+## root · session-start-context (SessionStart)
 exit 0
-(no writes)
+A home/.devflow/logs/
+A home/.devflow/logs/<SANDBOX>-repo/
+A repo/.devflow/curation/
 
 ## subdir · capture-prompt (UserPromptSubmit)
 exit 0
@@ -64,18 +50,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-
-## subdir · session-start-orchestrator (SessionStart)
-exit 0
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-repo-sub/
-A home/.devflow/logs/<SANDBOX>-repo-sub/.session-start-orchestrator.log
-
-## subdir · session-start-context (SessionStart)
-exit 0
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-repo-sub/
-A repo/.devflow/curation/
 
 ## subdir · capture-turn (Stop)
 exit 0
@@ -97,9 +71,11 @@ A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
 
-## worktree · preamble (UserPromptSubmit)
+## subdir · session-start-context (SessionStart)
 exit 0
-(no writes)
+A home/.devflow/logs/
+A home/.devflow/logs/<SANDBOX>-repo-sub/
+A repo/.devflow/curation/
 
 ## worktree · capture-prompt (UserPromptSubmit)
 exit 0
@@ -112,22 +88,6 @@ A wt/.devflow/
 A wt/.devflow/.root-gitignore-configured-v6
 A wt/.devflow/docs/
 A wt/.devflow/features/
-A wt/.gitignore
-
-## worktree · session-start-orchestrator (SessionStart)
-exit 0
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-wt/
-A home/.devflow/logs/<SANDBOX>-wt/.session-start-orchestrator.log
-
-## worktree · session-start-context (SessionStart)
-exit 0
-M home/.devflow/.claude-md-audit
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-wt/
-A repo/.devflow/curation/
-A wt/.devflow/
-A wt/.devflow/.root-gitignore-configured-v6
 A wt/.gitignore
 
 ## worktree · capture-turn (Stop)
@@ -156,23 +116,18 @@ A wt/.devflow/docs/
 A wt/.devflow/features/
 A wt/.gitignore
 
-## non-git · preamble (UserPromptSubmit)
+## worktree · session-start-context (SessionStart)
 exit 0
-(no writes)
+M home/.devflow/.claude-md-audit
+A home/.devflow/logs/
+A home/.devflow/logs/<SANDBOX>-wt/
+A repo/.devflow/curation/
+A wt/.devflow/
+A wt/.devflow/.root-gitignore-configured-v6
+A wt/.gitignore
 
 ## non-git · capture-prompt (UserPromptSubmit)
 exit 0
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-nongit/
-
-## non-git · session-start-orchestrator (SessionStart)
-exit 0
-A home/.devflow/logs/
-A home/.devflow/logs/<SANDBOX>-nongit/
-
-## non-git · session-start-context (SessionStart)
-exit 0
-M home/.devflow/.claude-md-audit
 A home/.devflow/logs/
 A home/.devflow/logs/<SANDBOX>-nongit/
 
@@ -183,5 +138,11 @@ A home/.devflow/logs/<SANDBOX>-nongit/
 
 ## non-git · capture-question (PostToolUse AskUserQuestion)
 exit 0
+A home/.devflow/logs/
+A home/.devflow/logs/<SANDBOX>-nongit/
+
+## non-git · session-start-context (SessionStart)
+exit 0
+M home/.devflow/.claude-md-audit
 A home/.devflow/logs/
 A home/.devflow/logs/<SANDBOX>-nongit/

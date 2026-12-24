@@ -350,8 +350,6 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/tokenmeter-bin-state.js
 - .devflow/scripts/core/tracked-areas.js
 d .devflow/scripts/hooks/
-d .devflow/scripts/hooks/assets/
-x .devflow/scripts/hooks/assets/orchestrator-charter.md
 x .devflow/scripts/hooks/capture-prompt
 x .devflow/scripts/hooks/capture-question
 x .devflow/scripts/hooks/capture-turn
@@ -377,12 +375,10 @@ x .devflow/scripts/hooks/lib/render-decisions.cjs
 x .devflow/scripts/hooks/lib/safe-path.cjs
 x .devflow/scripts/hooks/lib/tracked-areas.cjs
 x .devflow/scripts/hooks/log-paths
-x .devflow/scripts/hooks/preamble
 x .devflow/scripts/hooks/queue-append
 x .devflow/scripts/hooks/resolve-project-root
 x .devflow/scripts/hooks/run-hook
 x .devflow/scripts/hooks/session-start-context
-x .devflow/scripts/hooks/session-start-orchestrator
 d .devflow/scripts/hud/
 x .devflow/scripts/hud.sh
 - .devflow/scripts/hud/colors.js
@@ -540,7 +536,6 @@ d sub/
     "devflow-release",
     "devflow-self-review",
     "devflow-bug-analysis",
-    "devflow-ambient",
     "devflow-typescript",
     "devflow-react",
     "devflow-accessibility",
