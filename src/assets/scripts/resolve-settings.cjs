@@ -1231,18 +1231,18 @@ function resolveSettings(opts, deps) {
     const folded = settingsOfLayers(inputs);
     const asked = { memory: folded.switches.memory.on, curation: folded.switches.curation.on };
     let curationRoot = null;
-    let shared = { off: false, area: /** @type {AreaAnswer | null} */ (null) };
+    let ledgerConfig = { off: false, area: /** @type {AreaAnswer | null} */ (null) };
     if (asked.curation) {
       const ledger = ledgerRootOf(toplevel.root, { exec });
       curationRoot = ledger.kind === 'root' ? ledger.root : null;
-      if (curationRoot !== null && curationRoot !== toplevel.root) shared = readLedgerCuration(curationRoot, exec);
+      if (curationRoot !== null && curationRoot !== toplevel.root) ledgerConfig = readLedgerCuration(curationRoot, exec);
     }
     const areas = trackedAreaAnswers(exec, toplevel.root, curationRoot,
-      { ...asked, curation: asked.curation && shared.area === null });
-    if (!shared.off) return narrowByAreas(folded, { ...areas, curation: shared.area ?? areas.curation });
-    return narrowByAreas(Object.freeze({ ...folded, switches: Object.freeze({
+      { ...asked, curation: asked.curation && ledgerConfig.area === null });
+    const layered = !ledgerConfig.off ? folded : Object.freeze({ ...folded, switches: Object.freeze({
       ...folded.switches, curation: Object.freeze({ on: false, source: 'personal' }),
-    }) }), areas);
+    }) });
+    return narrowByAreas(layered, { ...areas, curation: ledgerConfig.area ?? areas.curation });
   } catch (_) {
     return FAIL_CLOSED_SETTINGS;
   }
