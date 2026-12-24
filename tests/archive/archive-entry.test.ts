@@ -44,7 +44,11 @@ function putBin(target: string) {
 }
 
 function run(...args: string[]) {
-  const result = spawnSync(process.execPath, [entry, ...args], {
+  return runWith([], ...args);
+}
+
+function runWith(nodeArgs: readonly string[], ...args: string[]) {
+  const result = spawnSync(process.execPath, [...nodeArgs, entry, ...args], {
     cwd: home, env: sandboxEnv(home, { ARCHIVE_CONSENT_FILE: '/unused' }), encoding: 'utf8',
     timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
   });
@@ -67,6 +71,16 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
     putBin(join(archive, VERSION));
     writeFileSync(file, '{}');
     expectDormant();
+  });
+
+  it('does not start the bundle for a consent file of another owner', () => {
+    enable(VERSION);
+    putBin(join(archive, VERSION));
+    const preload = join(home, 'other-user.cjs');
+    writeFileSync(preload, 'const uid = process.getuid(); process.getuid = () => uid + 1;');
+    expect(run('doctor').status).toBe(7);
+    expect(runWith(['--require', preload], 'doctor')).toEqual({ status: 0, stdout: '', stderr: '' });
+    expect(runWith(['--require', preload], 'hook', 'SessionStart')).toEqual({ status: 0, stdout: '', stderr: '' });
   });
 
   it.each(['..', '../outside', 'nested/version', 'nested\\version', '1.2.3\n'])('refuses unsafe version %j', (version) => {

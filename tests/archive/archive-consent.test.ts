@@ -114,6 +114,31 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().machineYes(root, version, deps).ok).toBe(false);
   });
 
+  it.each(['folder', 'file'])('refuses an archive %s of another owner', part => {
+    put(JSON.stringify(model));
+    const foreign = part === 'folder' ? dir : file;
+    const lstat = fs.lstatSync;
+    const spy = vi.spyOn(fs, 'lstatSync').mockImplementation(((path: fs.PathLike, options?: fs.StatSyncOptions) => {
+      const stat = lstat(path, options);
+      return path === foreign && stat ? Object.assign(stat, { uid: Number(stat.uid) + 1 }) : stat;
+    }) as typeof fs.lstatSync);
+    try {
+      expect(consent().readConsent(root)).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+      expect(consent().automaticYes(root, b, deps)).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(saved()).toEqual(model);
+    expect(consent().readConsent(root)).toMatchObject({ ok: true });
+  });
+
+  it.each(['on', 'off', 'no'] as const)('keeps a stored %s when an automatic yes comes', state => {
+    const prior = { ...model, projects: { [a]: { ...entry, state } } };
+    put(JSON.stringify(prior));
+    expect(consent().automaticYes(root, a, next)).toEqual({ ok: true, value: { changed: false, resetInvalid: false } });
+    expect(saved()).toEqual(prior);
+  });
+
   it('writes one private project yes while the machine is off', () => {
     expect(consent().projectYes(root, a, version, deps)).toEqual({ ok: true, value: { changed: true, resetInvalid: false } });
     expect(saved()).toEqual({ ...model, all: false });
