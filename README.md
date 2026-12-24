@@ -6,9 +6,9 @@
 
 **Claude Code gives you one brilliant engineer. Devflow gives you the whole engineering organization.**
 
-23 agents plan, code, test, attack, judge and fix, until your pull request meets enterprise standards. You approve the plan. Devflow runs your dark software factory: the agents do the work, and the lights stay off.
+23 agents plan, code, test, attack, judge and fix, to bring your pull request to enterprise standards. You approve the plan. Devflow runs your dark software factory: the agents do the work, and the lights stay off.
 
-**610 pull requests merged in three months**, across [six public projects](https://github.com/dean0x?tab=repositories). I build all six with Devflow.
+**More than 600 pull requests merged in three months**, across [six public projects](https://github.com/dean0x?tab=repositories). I build all six with Devflow.
 
 ```bash
 npx devflow-kit init --recommended
@@ -30,7 +30,7 @@ One unreadable file stopped every session task. The same review found 11 more pr
 
 Across the six projects, Devflow has judged **9,721 review findings and fixed 6,733**.
 
-- **Up to 20 reviewers, one job each.** Security, architecture, performance, regressions, tests and more. Each finding comes with a severity, a confidence score and a concrete fix.
+- **Up to 20 reviewers, one job each.** Security, architecture, performance, regressions, tests and more. Each blocking finding comes with a severity, a confidence score and a concrete fix.
 - **Agents that fight your code, not rubber-stamp it.** The agent that writes the code never gets the last word. Others harden it, run it, review it and compare it with your request.
 - **A judge for the reviewers.** Triage puts every finding on trial, so your time goes to real problems.
 
@@ -54,7 +54,7 @@ you: /devflow:implement <the plan>
   Harden                fixes weak design, security holes and swallowed errors
   Evaluate              compares the result with what you asked for
   Validate, Test        build, types, lint, tests, then real scenarios
-  Git                   opens the pull request and sees it through CI
+  Git, Fix              opens the pull request, then repairs what CI finds
 
 you: /devflow:code-review
 
@@ -64,7 +64,7 @@ you: /devflow:code-review
 you: /devflow:resolve
 
   Triage                judges every finding: real, false alarm, or by design
-  Code x4               fixes the real ones in parallel
+  Code x4               fixes the ones that matter, in parallel
   Validate              runs build, types, lint and tests again, then the fixes are pushed
 ```
 
@@ -79,15 +79,15 @@ A harness runs one agent. A meta harness runs the whole organization. Devflow co
 | `/devflow:plan` | A plan that has survived a gap analysis and a design review |
 | `/devflow:implement` | From a plan, an issue or one sentence to an open pull request |
 | `/devflow:self-review` | Your latest changes, cleaned up and hardened |
-| `/devflow:bug-analysis` | Bugs hunted down in your diff before a reviewer sees them |
+| `/devflow:bug-analysis` | A dedicated bug hunt through every change on your branch |
 | `/devflow:code-review` | Your whole review board, in one command |
-| `/devflow:resolve` | Findings judged, fixed, verified and pushed |
+| `/devflow:resolve` | Every finding judged, the ones that matter fixed, verified and pushed |
 | `/devflow:debug` | The root cause, found by three to five competing theories |
 | `/devflow:release` | Version, changelog, tag and release, the way your project does it |
 
 See every step in the [command guide](https://github.com/dean0x/devflow/blob/main/docs/commands.md).
 
-## Any model, on any job
+## The best model for every job
 
 Let Claude plan, Codex review and Kimi test. Choose the provider, the model and the effort for each agent, with Cursor models too. Claude hits its limit? Your agents move to the fallback you picked and keep working.
 
@@ -103,19 +103,19 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 - **Six frameworks.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. A compliance reviewer steps in when a change touches regulated code.
 - **Evidence on the pull request.** Test results, findings and fixes, tied to the exact commit. Your auditor reads what your team reads.
 - **A real definition of ready.** A linked issue, a checked test plan and an approval from someone other than the author.
-- **No branch can lower your quality bar.** Your default branch sets the evidence policy, and every branch obeys it.
+- **No branch can lower your evidence bar.** Commit your policy, and the one on your default branch decides.
 - **It fits your team.** Work from GitHub, [Jira or Linear](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#issue-tracker) issues, with [team settings](https://github.com/dean0x/devflow/blob/main/docs/team-settings.md) in git.
 
 ## A factory that learns your code
 
 - **Feature knowledge.** Devflow writes down how the parts of your code work and shares it with your team through git. The next plan starts from it.
-- **Session archive.** Your past sessions become lessons, and ten commands search them before the agents start: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
-- **42 expert skills**, grounded in OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
+- **Session archive.** Your sessions become lessons, and ten commands search them before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
+- **42 expert skills** that draw on OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
 
 ## Start the factory
 
 ```bash
-npx devflow-kit init --recommended   # no questions
+npx devflow-kit init --recommended   # the recommended setup
 npx devflow-kit init                 # or choose each part yourself
 ```
 
