@@ -8,7 +8,7 @@ import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths
 import { getGitRoot } from '../../core/git.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
-import { disableArchive, enableArchive, loadArchiveContext } from './archive.js';
+import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
 import { archiveSessionMessage, runArchiveStep } from './archive-prompts.js';
 import { clackNote, clackSelect } from './prompt-io.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
@@ -1062,7 +1062,9 @@ export function formatHudOnlySkew(recordedVersion: string | null, runningVersion
 
 async function refreshArchiveBundle(devflowDir: string, warn: (message: string) => void): Promise<void> {
   const updated = await updateArchiveBundle(devflowDir);
-  if (!updated.ok) warn(`Could not update the optional session archive (${updated.error}).`);
+  if (!updated.ok) warn(typeof updated.error === 'object'
+    ? formatArchiveError(updated.error)
+    : `Could not update the optional session archive (${updated.error}).`);
 }
 
 /** What `init` does with the retired `--scope` value it was given. */

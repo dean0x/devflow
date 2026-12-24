@@ -250,8 +250,12 @@ export function retainedArchiveStores(project: ArchiveProject): readonly Retaine
   return retainedArchiveStorePaths(project).map(path => ({ path, size: measureStore(path) }));
 }
 
+export function formatArchiveStore(store: RetainedArchiveStore): string {
+  return `${echo(store.path)}, ${store.size}`;
+}
+
 function storeStaysAfterDisable(store: RetainedArchiveStore): string {
-  return `The store stays: ${echo(store.path)}, ${store.size}. Deletion of the clone deletes it too. To delete it, run in that project: devflow archive --purge --project`;
+  return `The store stays: ${formatArchiveStore(store)}. Deletion of the clone deletes it too. To delete it, run in that project: devflow archive --purge --project`;
 }
 
 /** The off holds without a usable bundle too, so a later repair does not start the storage again. */
@@ -336,7 +340,9 @@ function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: Arch
   showRun(ctx, run);
   const storeStays = options.retainedStoreMessage ?? storeStaysAfterDisable;
   for (const store of stores) ctx.out(`${storeStays(store)}\n`);
-  return run.status === 0 ? 0 : problem(ctx, `Archive cleanup stopped for ${echo(root)} (${run.code ?? 'ARCHIVE_CALL_FAILED'}).`);
+  if (run.status === 0) return 0;
+  if (run.code === 'NO_ANSWER') checkSelectedBundle(ctx);
+  return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${run.code ?? 'ARCHIVE_CALL_FAILED'}).`);
 }
 
 /** Record off first. Keep consent and scripts available for every cleanup call. */
@@ -388,10 +394,17 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
   return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['curation', 'status']));
 }
 
-async function confirmPurge(): Promise<boolean> {
+async function confirmPurge(ctx: ArchiveContext, project: ArchiveProject): Promise<boolean> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return false;
+  const [path, older] = retainedArchiveStorePaths(project);
+  if (path === undefined) ctx.out('No archive store was found.\n');
+  else {
+    ctx.out(`Store for this purge: ${formatArchiveStore({ path, size: measureStore(path) })}. All worktrees of this clone share it.\n`);
+    if (older !== undefined) ctx.out('The older store in .archive/ stays.\n');
+  }
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-  try { return await input.question('To delete the archive store, type yes: ') === 'yes'; }
+  const action = path === undefined ? 'continue archive cleanup' : 'delete the archive store';
+  try { return await input.question(`To ${action}, type yes: `) === 'yes'; }
   catch { return false; }
   finally { input.close(); }
 }
@@ -423,7 +436,7 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
   const project = ctx.setup.resolveArchiveProject(cwd);
   if (!project.ok) return noProject(ctx, project.error);
   if (action !== '--purge') return disableArchive(ctx, project.value);
-  if (!(await confirmPurge())) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
+  if (!(await confirmPurge(ctx, project.value))) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
   return disableArchive(ctx, project.value, true);
 }
 

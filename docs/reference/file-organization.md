@@ -213,7 +213,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
 
-An archive update keeps each earlier version because a worker can still use it. To repair a damaged bundle, first stop the archive workers that use that version. Delete only `~/.devflow/archive/<version>/`. Then run `devflow init` with the optional archive package available.
+An archive update keeps each earlier version because a worker can still use it. To repair a bundle with a missing entry file, run `devflow init` with the optional archive package available. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
 
 ## Asset Distribution
 

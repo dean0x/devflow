@@ -98,6 +98,24 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V3, projects: { '/example/.git': { state: 'on' } } } } });
   });
 
+  it('keeps a repair that another install publishes while this copy is in its stage', async () => {
+    await seed(V1);
+    rmSync(join(archive, V1, 'bin.js'));
+    const first = await resolveArchivePackage(fixture(V1));
+    const secondPackage = fixture(V1);
+    writeFileSync(join(secondPackage, 'dist', 'chunk.js'), 'export const value = "first repair";');
+    const second = await resolveArchivePackage(secondPackage);
+    if (!first.ok || !second.ok) throw new Error('Cannot resolve archive fixtures');
+    let repairs = 0;
+    const copyFile: typeof copyFileSync = (from, to, flags) => {
+      if (repairs++ === 0) expect(installArchiveBundle(devflow, second.value).ok).toBe(true);
+      copyFileSync(from, to, flags);
+    };
+    expect(installArchiveBundle(devflow, first.value, copyFile).ok).toBe(true);
+    expect(snapshot(V1)['chunk.js']).toContain('first repair');
+    expect(readdirSync(archive).sort()).toEqual([V1, 'consent.json']);
+  });
+
   it('does not copy a bundle without valid consent or replace the invalid file', async () => {
     const packageDir = fixture(V1);
     expect(await updateArchiveBundle(devflow, { packageDir })).toEqual({ ok: true, value: { updated: false } });

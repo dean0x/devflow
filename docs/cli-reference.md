@@ -177,6 +177,8 @@ Devflow passes each other command to the archive, for example `devflow archive r
 
 **Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. Devflow lists an older `.archive/` store only if it has an archive project record. The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
 
+Before `--purge --project` asks for a typed yes, it shows the path and size of the shared store. If an active store and an older `.archive/` store both exist, the purge keeps the older store.
+
 To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
 
 **Limits.**

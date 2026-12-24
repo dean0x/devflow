@@ -57,7 +57,7 @@ const hooks = join(cwd, '.git', 'archive-test-hooks');
 const legacy = join(cwd, '.archive');
 const mode = process.env.FAKE_ARCHIVE_MODE;
 if (mode === 'git-failed') {
-  console.error('GIT_FAILED: Try again later.');
+  console.error((args[0] === 'doctor' ? 'curation: ' : '') + 'GIT_FAILED: Try again later.');
   process.exitCode = 1;
 } else if (mode === 'silent') {
   process.exitCode = 0;
@@ -335,8 +335,21 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
     const noBin = archive('redact', '--rerun');
     expect(noBin.status).toBe(1);
-    expect(noBin.stderr.trim()).toBe('The archive is not available (MISSING_BIN). Run devflow init.');
+    expect(noBin.stderr).toContain('MISSING_BIN');
+    expect(noBin.stderr).toContain('devflow init');
     expect(archive('notes')).toEqual({ status: 0, stdout: '(none)\n', stderr: '' });
+  });
+
+  it.each(['missing version', 'missing bin'])('names the bundle cause and the project when cleanup gets no answer with a %s', damage => {
+    ok(archive(...yes));
+    const version = join(devflow, 'archive', VERSION);
+    if (damage === 'missing version') rmSync(version, { recursive: true });
+    else rmSync(join(version, 'bin.js'));
+    const result = archive(...no);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${repo} (NO_ANSWER)`);
+    expect(result.stderr).toContain('MISSING_BIN');
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
   });
 
   it.each([
@@ -466,17 +479,27 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     writeFileSync(anchor, 'test archive identity');
     const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
     ok(result);
+    expect(result.stdout.split('type yes: ')[0]).toMatch(/no archive store/i);
     expect(result.stdout).toContain('purge finished');
     expect(existsSync(anchor)).toBe(false);
   });
 
-  it('purges the active store and reports that the older store stays', () => {
+  it('names the shared active store and the older store before the purge question in a worktree', () => {
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'config.json'), '{"features":{"curation":false}}');
     ok(archive(...yes));
     const legacy = join(repo, '.archive');
     mkdirSync(legacy);
     writeFileSync(join(legacy, 'project.json'), '{"schema":1,"project_id":"test"}');
-    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    const linked = join(root, 'linked');
+    git(repo, 'worktree', 'add', '-qb', 'linked', linked);
+    const result = archiveWith(purge, { cwd: linked, terminal: true, input: 'yes\n' });
     ok(result);
+    const [before, after] = result.stdout.split('type yes: ');
+    expect(after).toBeDefined();
+    expect(before).toContain(`${join(repo, '.git', 'archive-store')}, 7 bytes`);
+    expect(before).toContain('All worktrees of this clone share it.');
+    expect(before).toMatch(/older .*\.archive.* stays/);
     expect(result.stdout).toContain('Uninstalled and removed the active store. The older store in .archive/ stays on disk.');
     expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
     expect(existsSync(join(legacy, 'project.json'))).toBe(true);
@@ -698,6 +721,34 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     }
   });
 
+  it('repairs a damaged bundle at init and runs doctor from the repaired copy', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive(...yes));
+    const bundle = join(devflow, 'archive', VERSION);
+    rmSync(join(bundle, 'bin.js'));
+    writeFileSync(join(bundle, 'damage'), 'old bundle');
+    ok(run(init));
+    const doctor = archive('doctor');
+    ok(doctor);
+    expect(doctor.stdout).toContain(DOCTOR);
+    expect(existsSync(join(bundle, 'damage'))).toBe(false);
+  });
+
+  it('names the linked version folder when init tries to update the archive', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(archive(...yes));
+    const newer = '1.3.0';
+    writePackage(newer);
+    const target = join(root, 'elsewhere');
+    mkdirSync(target);
+    const linked = join(devflow, 'archive', newer);
+    symlinkSync(target, linked, 'dir');
+    const result = run(init);
+    ok(result);
+    expect(out(result)).toContain(`symbolic link at ${linked}`);
+    expect(out(result)).not.toContain('[object Object]');
+  });
+
   it('selects the newer bundle at init without changing consent choices', () => {
     mkdirSync(join(home, '.claude'));
     ok(archive('--enable'));
@@ -756,7 +807,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const saved = readFileSync(consentFile, 'utf8');
     const report = archiveWith(['--status'], { mode: 'git-failed' });
     expect(out(report)).toContain(`${join(repo, '.git')}: on`);
-    expect(out(report)).toContain('GIT_FAILED');
+    expect(report.stderr).toMatch(/^curation: GIT_FAILED: .+$/m);
     expect(readFileSync(consentFile, 'utf8')).toBe(saved);
   });
 

@@ -115,6 +115,8 @@ export function installArchiveBundle(
   const supported = runtime.value.checkArchiveRuntime(binPath);
   if (!supported.ok) return supported;
   let stage: string | undefined;
+  let displaced: string | undefined;
+  let keepDisplaced = false;
   try {
     const location = runtime.value.inspectBundlePath(devflowDir, version);
     if (!location.ok) return location;
@@ -122,29 +124,48 @@ export function installArchiveBundle(
     if (dir === undefined) return failure;
     const target = join(dir, version);
     const success = { ok: true, value: version } as const;
-    const installed = () => {
-      const check = runtime.value.checkInstalledArchive(devflowDir, version);
-      return check.ok ? success : typeof check.error === 'object' ? check : failure;
+    const installed = () => runtime.value.checkInstalledArchive(devflowDir, version);
+    const targetState = (): Result<'absent' | 'ready' | 'damaged', ArchiveBundleError> => {
+      const stat = lstatSync(target, IF_ABSENT);
+      if (stat === undefined) return { ok: true, value: 'absent' };
+      const check = installed();
+      if (check.ok) return { ok: true, value: 'ready' };
+      if (check.error === 'MISSING_BIN' && stat.isDirectory()) return { ok: true, value: 'damaged' };
+      return typeof check.error === 'object' ? check : failure;
     };
-    if (lstatSync(target, IF_ABSENT) !== undefined) return installed();
+    const before = targetState();
+    if (!before.ok) return before;
+    if (before.value === 'ready') return success;
 
     stage = mkdtempSync(join(dir, '.stage-'));
     if (!stageArchiveFiles(dirname(binPath), stage, copyFile) || !lstatSync(join(stage, 'bin.js'), IF_ABSENT)?.isFile()) return failure;
     writeFileSync(join(stage, 'package.json'), '{"type":"module"}\n', { flag: 'wx', mode: 0o600 });
-    if (lstatSync(target, IF_ABSENT) !== undefined) return installed();
+    if (lstatSync(target, IF_ABSENT) !== undefined) {
+      displaced = mkdtempSync(join(dir, '.stage-'));
+      const latest = targetState();
+      if (!latest.ok) return latest;
+      if (latest.value === 'ready') return success;
+      if (latest.value === 'damaged') {
+        renameSync(target, displaced);
+        keepDisplaced = true;
+      }
+    }
     try {
       renameSync(stage, target);
+      stage = undefined;
     } catch {
-      // Two installs can stage the same version. A published version is nonempty.
-      return installed();
+      // A simultaneous install can publish this version first.
+      const check = installed();
+      if (!check.ok) return typeof check.error === 'object' ? check : failure;
     }
-    stage = undefined;
+    keepDisplaced = false;
     return success;
   } catch {
     return failure;
   } finally {
-    if (stage !== undefined) {
-      try { rmSync(stage, { recursive: true, force: true }); } catch { /* A failed cleanup leaves no selected bundle. */ }
+    for (const path of [stage, keepDisplaced ? undefined : displaced]) {
+      if (path === undefined) continue;
+      try { rmSync(path, { recursive: true, force: true }); } catch { /* Uninstall also removes stages. */ }
     }
   }
 }
