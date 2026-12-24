@@ -342,6 +342,6 @@ describe('the docs agree with the compliance-off build and the status line', () 
   it('the cli reference names every command that has a compliance-off build', () => {
     const paragraph = CLI_REFERENCE.split('\n').find(l => l.startsWith('**Posting steps.**')) ?? ''
     expect(paragraph, 'the CLI reference has no **Posting steps.** paragraph').not.toBe('')
-    for (const command of OFF_COMMANDS) expect(paragraph, `the paragraph does not name /${command}`).toContain(`\`/${command}\``)
+    for (const command of OFF_COMMANDS) expect(paragraph, `the paragraph does not name /devflow:${command}`).toContain(`\`/devflow:${command}\``)
   })
 })

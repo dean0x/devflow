@@ -720,17 +720,17 @@ describe('devflow gates (help and usage)', () => {
     expect(await snapshot(tmpHome)).toEqual(before);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('lists the three levels with a meaning each, and says /code-review, /plan, /implement and /resolve read the level', () => {
+  it('lists the three levels with a meaning each, and says /devflow:code-review, /devflow:plan, /devflow:implement and /devflow:resolve read the level', () => {
     const run = runCli(['gates', '--help']);
     expect(run.status, run.out).toBe(0);
     expect(run.out).toMatch(/full\s+the most checking/);
     expect(run.out).toMatch(/standard\s+the default/);
     expect(run.out).toMatch(/lean\s+the least checking/);
-    expect(run.out).toContain('/code-review and /plan read the level');
-    expect(run.out).toContain("At lean, /implement has Validate run the project's lint pack.");
-    expect(run.out).toContain('/implement and /resolve also read the level and name it in their report');
+    expect(run.out).toContain('/devflow:code-review and /devflow:plan read the level');
+    expect(run.out).toContain("At lean, /devflow:implement has Validate run the project's lint pack.");
+    expect(run.out).toContain('/devflow:implement and /devflow:resolve also read the level and name it in their report');
     expect(run.out).toContain('at standard and lean they skip Polish, and full keeps it');
-    expect(run.out).toContain('At lean, /implement skips Harden on a docs-only diff.');
+    expect(run.out).toContain('At lean, /devflow:implement skips Harden on a docs-only diff.');
     expect(run.out).not.toContain('hold no phase rules yet');
     expect(run.out).not.toContain('#480');
     expect(run.out).not.toContain('#473');

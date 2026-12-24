@@ -1181,7 +1181,7 @@ function collectTestPlanRenderDefects(file: string, source: string): string[] {
   if (text === null) return [`${file}: no test-plan render before the ensure-pr-ready spawn`]
   const out: string[] = []
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(`${file}: ${what}`) }
-  need('the block comes from /implement\'s evidence file alone', text.includes("from `/implement`'s evidence file, and from nothing else"))
+  need('the block comes from /implement\'s evidence file alone', text.includes("from `/devflow:implement`'s evidence file, and from nothing else"))
   need('the slug is shape-gated', text.includes('Only when `branch_slug` matches `^[A-Za-z0-9._-]{1,200}$`'))
   need('the evidence path is double-quoted', QUOTED_RENDER_RE.test(text))
   need('only `exit=0` yields the block, else `(none)`',

@@ -348,7 +348,7 @@ const MANAGE_DEBT_GATE = 'If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track
 const BACKFILL = 'backfill `Tracked = {ISSUE_REF}` in resolution-summary.md for each FIX_SEPARATE and TECH_DEBT item'
 const SUMMARY_HEADINGS = ['Fixed Issues', 'False Positives', 'By Design', 'Fix Separately', 'Escalations', 'Blocked', 'Duplicates'] as const
 const FIX_SEPARATELY_HEADER = '| Issue | File:Line | Reason | Tracked |'
-const SUMMARY_HEADER = '**Command**: /resolve\n**Gate level**: {GATE_LEVEL, with any level note}\n\n'
+const SUMMARY_HEADER = '**Command**: /devflow:resolve\n**Gate level**: {GATE_LEVEL, with any level note}\n\n'
 
 /** The prose-only value of the BATCH bullet of the reference: the last code span of that line. */
 const verdictLiteral = (ref: string): string | null => {
@@ -785,8 +785,8 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
     expect(collectResolveSideDefects(seedOnce(body, '\n## Fix Separately\n', '\n## Fix Separate\n'), REFERENCE)).toEqual(['the summary template holds 0 "## Fix Separately" headings, expected 1'])
     expect(collectResolveSideDefects(seedOnce(body, `\n${FIX_SEPARATELY_HEADER}\n`, '\n| Issue | File:Line | Reason |\n'), REFERENCE)).toEqual(['the Fix Separately table lost its Reason and Tracked columns'])
     const headerFault = 'the summary header is not the Command line followed by "**Gate level**: {GATE_LEVEL, with any level note}"'
-    expect(collectResolveSideDefects(seedOnce(body, SUMMARY_HEADER, '**Command**: /resolve\n**Gate level**: {GATE_LEVEL}\n\n'), REFERENCE), 'the note dropped').toEqual([headerFault])
-    expect(collectResolveSideDefects(seedOnce(body, SUMMARY_HEADER, '**Command**: /resolve\n\n'), REFERENCE), 'the line removed').toEqual([headerFault])
+    expect(collectResolveSideDefects(seedOnce(body, SUMMARY_HEADER, '**Command**: /devflow:resolve\n**Gate level**: {GATE_LEVEL}\n\n'), REFERENCE), 'the note dropped').toEqual([headerFault])
+    expect(collectResolveSideDefects(seedOnce(body, SUMMARY_HEADER, '**Command**: /devflow:resolve\n\n'), REFERENCE), 'the line removed').toEqual([headerFault])
   })
 })
 

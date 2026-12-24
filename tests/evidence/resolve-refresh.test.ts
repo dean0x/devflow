@@ -143,7 +143,7 @@ function collectStaleReverifyDefects(md: string, staleVerify = STALE_VERIFY): st
     if (!t.includes('TEST_PLAN: <untrusted-test-plan>') || !t.includes('</untrusted-test-plan>')) out.push('the stale TPs travel unwrapped')
   }
   if (!step.includes('any `</untrusted-test-plan>` inside them neutralised')) out.push('the closing tag is not neutralised')
-  if (!step.includes('at most one per /resolve cycle, never re-spawned on its result, and no fix loop follows it')) out.push('the Test spawn is not bounded to one per cycle')
+  if (!step.includes('at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it')) out.push('the Test spawn is not bounded to one per cycle')
   if (!step.includes('Use its `EVIDENCE` line only on `exit=0`')) out.push('a failed script run may still drive a spawn')
   if (!step.includes('Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`')) out.push('the branch-derived TARGET_DIR_REL reaches the shell unchecked')
   if (!step.includes(VERIFICATION_RECORD)) out.push('the re-verification is not recorded under ## Verification')

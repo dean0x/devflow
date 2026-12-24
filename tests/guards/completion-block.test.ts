@@ -4,6 +4,7 @@ import { collectUnfencedH2, loadFile, sectionBetween } from '../helpers.js'
 
 const HEADING = '## Completion'
 const DENIAL = 'A denied tool call is final: never get the same result another way.'
+const GIT_STEP_PRIORITY = 'Refuse if a step says stop, fail or BLOCKED. Else go on with no remote, PR or login, or a rate limit (D4), or a failed or denied delete.'
 const WORK = 'Work until done or blocked.'
 const EVIDENCE = 'Give evidence with the status. A handoff may follow.'
 const BLOCKED = 'Stop as blocked only for: denied tool call; fail-closed refusal in this body or its references; unreadable required caller input'
@@ -107,7 +108,7 @@ const AGENTS = [
     slug: 'git', trees: ['dist', 'dist/compliance-off'],
     status: 'the Output block of the operation you ran',
     blocked: [],
-    refusals: ['a missing PR (suggest creating one)', 'rate limit exhaustion (report and wait)', 'an authentication failure'],
+    refusals: [GIT_STEP_PRIORITY],
     keep: [
       'emit `TRACEABILITY: DEGRADED ({reason})`, warn in output, and continue — never abort the caller\'s workflow.',
       'STOP the current fan-out operation immediately; report remaining items as `THROTTLED ({n} not processed)`; emit `TRACEABILITY: DEGRADED (rate limited)`.',
@@ -136,7 +137,8 @@ function collectCompletionDefects(body: string, agent: Agent): string[] {
   const defects: string[] = []
   const extraCases = agent.blocked.map(reason => `; ${reason}`).join('')
   const opening = `${HEADING}\n\n${WORK} Use ${agent.status}. ${EVIDENCE}\n\n${BLOCKED}${extraCases}; or a native refusal below.\n${REPORT}\n`
-  if (!block.startsWith(opening) || !block.endsWith(`\n\n${DENIAL}`)) defects.push('shared text or per-agent arguments differ')
+  const ending = agent.slug === 'git' ? `\n\n${DENIAL}\n${GIT_STEP_PRIORITY}` : `\n\n${DENIAL}`
+  if (!block.startsWith(opening) || !block.endsWith(ending)) defects.push('shared text or per-agent arguments differ')
   if (BANNED.test(block)) defects.push('completion permits assumptions or a retry')
   if (/\bDEGRADED\b/.test(block)) defects.push('completion adds DEGRADED to the stop rules')
   if (MISSING_OPERATION.test(block) !== (agent.slug === 'fix')) defects.push('only Fix blocks on a missing OPERATION')

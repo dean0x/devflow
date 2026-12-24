@@ -47,9 +47,9 @@ describe('resolve.md — bug-analysis fallback (Step 0c-5b)', () => {
     expect(step0c).toMatch(/10\s+(most recent|directories)|scan.*10|10.*scan/i);
   });
 
-  it('fallback not-found error mentions both /code-review and /bug-analysis', () => {
-    expect(step0c).toContain('/code-review');
-    expect(step0c).toContain('/bug-analysis');
+  it('fallback not-found error names both Devflow commands', () => {
+    expect(step0c).toContain('`/devflow:code-review`');
+    expect(step0c).toContain('`/devflow:bug-analysis`');
   });
 });
 

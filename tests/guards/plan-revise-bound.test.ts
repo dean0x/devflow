@@ -59,7 +59,7 @@ export function collectReviseBoundDefects(content: string): string[] {
   if (menu === '') return ['no Gate 2 menu']
   if (!menu.includes('- **Revise** — when fewer than 2 revisions have run, re-run phases 10-12 with new constraints.')) out.push('Revise is not conditioned on fewer than 2 revisions')
   if (!menu.includes('Budget: at most 2 revisions')) out.push('Revise states no budget of 2')
-  if (!menu.includes('- **Restart /plan with these constraints**')) out.push('Gate 2 offers no Restart')
+  if (!menu.includes('- **Restart /devflow:plan with these constraints**')) out.push('Gate 2 offers no Restart')
   if (!menu.includes('offered in place of Revise once 2 revisions have run')) out.push('Restart is not what replaces Revise')
   if (!menu.includes('- **Accept**') || !menu.includes('- **Cancel**')) out.push('Accept or Cancel is missing')
   if (!menu.includes('write no artifact')) out.push('Restart may write an artifact')
@@ -67,7 +67,7 @@ export function collectReviseBoundDefects(content: string): string[] {
   if (rule === '') out.push('no Error Handling rule for Revise')
   else {
     if (!rule.includes('fewer than 2 revisions have run')) out.push('the Error Handling rule is unbounded')
-    if (!rule.includes('Restart /plan with these constraints')) out.push('the Error Handling rule names no Restart')
+    if (!rule.includes('Restart /devflow:plan with these constraints')) out.push('the Error Handling rule names no Restart')
   }
   if (/no limit on revisions|unlimited revisions|as many (?:times|revisions)/i.test(content)) out.push('a line still promises an unbounded Revise')
   return out
@@ -98,7 +98,7 @@ for (const kind of ['curation-on', 'curation-off'] as const) {
         'Revise states no budget of 2',
         'a line still promises an unbounded Revise',
       ])
-      const noRestart = c.replace('- **Restart /plan with these constraints**', '- **Start over**')
+      const noRestart = c.replace('- **Restart /devflow:plan with these constraints**', '- **Start over**')
       expect(collectReviseBoundDefects(noRestart)).toEqual(['Gate 2 offers no Restart'])
       const rule = errorHandlingRule(c)
       expect(collectReviseBoundDefects(c.replace(rule, '- If user selects "Revise" at Gate 2, loop back to Phase 10 with user\'s constraints'))).toEqual(['the Error Handling rule is unbounded', 'the Error Handling rule names no Restart'])
