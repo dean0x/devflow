@@ -42,7 +42,7 @@
 # D-SYSTEMMESSAGE-ENVELOPE).
 # Section 7: Optional session archive — without a consent file, no process or notice.
 #
-# Sections 5–7 add no exit path: a failure in one
+# Sections 5–7 add NO new exit path: none calls `exit`, a failure in one
 # leaves the other sections and the directive intact, and the hook still exits as it
 # did before (the existing exits are the bad-CWD and re-entrancy returns, the
 # no-JSON-tool return at the top, and the two sourcing failures). With neither jq nor
