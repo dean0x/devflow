@@ -419,7 +419,7 @@ After a Phase 5 report for decision, if the user decides to continue, set `ALIGN
 **Produces:** VALIDATION_RESULT, VALIDATED_HEAD
 **Requires:** BASE_REF, GATE_LEVEL
 
-Alignment-fix commits get no self-review: Phase 6 Validate and `/code-review` check them.
+Alignment-fix commits get no self-review: Phase 6 Validate and `/devflow:code-review` check them.
 
 After ALIGNED, a single-pass Fix that reports COMPLETE, or a user who continues after a Phase 5 report, spawn Validate agent:
 
