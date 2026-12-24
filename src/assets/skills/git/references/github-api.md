@@ -26,9 +26,8 @@ Three things about that one line, each of which has been got wrong before:
   guarantees something about the SINK, and the staging area is a second sink. The
   scrubbed pair goes with them because a temp file nobody removes is litter that
   accumulates across every spawn.
-- **Plain `rm`, never `rm -f`.** A permission layer refuses the flagged form, and a
-  cleanup that cannot run is not one. `2>/dev/null` is what makes an unset or
-  already-removed path silent, which is the job `-f` would otherwise be doing.
+- **Use the exact `rm --` command from the step.** Do not add flags.
+  `2>/dev/null` hides errors for unset paths or files that are already absent.
 - **`GATE=$?` first, `exit "$GATE"` last.** Removals placed after the gate overwrite
   `$?`, so the scrubber's refusal is reported as success — the same swallowing the
   `&&` discipline above exists to prevent, arriving by a different route.

@@ -69,7 +69,7 @@ Pre-flight: make the branch ready for review and open its PR.
 - **Base**: {base_branch}
 - **Base ref**: {base_ref}
 - **Branch Slug**: {branch-slug}
-- **PR**: #{number}
+- **PR**: #{number} or `none`
 
 ### Actions Taken
 - Committed: {yes/no} ({message} if yes)
@@ -81,7 +81,7 @@ Pre-flight: make the branch ready for review and open its PR.
 
 ### Status: READY | BLOCKED
 {BLOCKED reason if applicable}
-{With no GitHub remote, no GitHub login or no PR, the Status is READY: write `none` as the PR and one `TRACEABILITY: DEGRADED ({reason})` line}
+{If no remote, login or PR is the only issue: READY, PR `none`, one `TRACEABILITY: DEGRADED ({reason})` line.}
 {Any `TRACEABILITY: DEGRADED ({reason})` lines from steps 4b/4c — these never change the READY/BLOCKED verdict}
 {`TRACEABILITY: DEGRADED (base {REASON}; fix: {fix})` or `(base name unreadable; fix: re-run)` from step 5; only an invalid base name, or a step-4a base that cannot be written, makes the Status BLOCKED}
 

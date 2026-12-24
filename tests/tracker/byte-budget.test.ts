@@ -538,7 +538,8 @@ const PREAMBLE_MAX_LINES = 34;
  * Measured, never hand-typed:
  *   node -e "console.log(require('fs').readFileSync('src/assets/skills/git/references/github-api.md','utf-8').length)"
  */
-const GITHUB_API_MD_CHARS = 17_518;
+// Old value: 17,518. New value: 17,425. State the exact delete form without extra flags.
+const GITHUB_API_MD_CHARS = 17_425;
 
 /**
  * EQUALITY BASELINE, not a budget — `src/assets/skills/git/references/github-posting.md`,

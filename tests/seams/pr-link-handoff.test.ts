@@ -1040,8 +1040,8 @@ describe('ensure-pr-ready opens the PR (D-LINK-VERBATIM, D-COMMIT-EXPLICIT, D-PR
     need('a given none is final too, and only an absent link reaches step 4b',
       ref.includes('When it is given, `(none)` included,') && ref.includes('Only an absent `ISSUE_PR_LINK` goes to step 4b'))
     need('step 4b skips its resolution for a given link', step4bOf(ref).includes('When `ISSUE_PR_LINK` is absent,'))
-    need('COMMIT_UNCOMMITTED defaults to true', ref.includes('`COMMIT_UNCOMMITTED` is `true` when absent'))
-    need('false commits nothing and lists the stray files', ref.includes('When it is `false`, commit nothing') && ref.includes('list each uncommitted path under `### Uncommitted files`'))
+    need('COMMIT_UNCOMMITTED defaults to true', ref.includes('`COMMIT_UNCOMMITTED` defaults to `true`'))
+    need('false commits nothing and lists the stray files', ref.includes('If false, commit nothing') && ref.includes('List paths under `### Uncommitted files`'))
     need('false opens the PR from HEAD', ref.includes('step 4a opens the PR from HEAD'))
     need('the Output template carries the uncommitted-files section', ref.includes('### Uncommitted files\n{only when `COMMIT_UNCOMMITTED` is `false`'))
     need('a failed scrub still creates the PR with a minimal body', ref.includes('**On scrubber failure** (non-zero exit or script missing): still create the PR — PR existence is the deliverable'))
@@ -1070,8 +1070,8 @@ describe('ensure-pr-ready opens the PR (D-LINK-VERBATIM, D-COMMIT-EXPLICIT, D-PR
     const seeds: ReadonlyArray<{ from: string; to: string; expected: string }> = [
       { from: 'When `ISSUE_PR_LINK` is absent,', to: 'When `ISSUE_PR_LINK` is given,', expected: 'step 4b skips its resolution for a given link' },
       { from: 'Only an absent `ISSUE_PR_LINK` goes to step 4b', to: 'An absent or `(none)` `ISSUE_PR_LINK` goes to step 4b', expected: 'a given none is final too, and only an absent link reaches step 4b' },
-      { from: '`COMMIT_UNCOMMITTED` is `true` when absent', to: '`COMMIT_UNCOMMITTED` is `false` when absent', expected: 'COMMIT_UNCOMMITTED defaults to true' },
-      { from: 'When it is `false`, commit nothing', to: 'When it is `false`, commit anyway', expected: 'false commits nothing and lists the stray files' },
+      { from: '`COMMIT_UNCOMMITTED` defaults to `true`', to: '`COMMIT_UNCOMMITTED` defaults to `false`', expected: 'COMMIT_UNCOMMITTED defaults to true' },
+      { from: 'If false, commit nothing', to: 'If false, commit anyway', expected: 'false commits nothing and lists the stray files' },
       { from: '**On scrubber failure** (non-zero exit or script missing): still create the PR — PR existence is the deliverable', to: '**On scrubber failure** (non-zero exit or script missing): create no PR', expected: 'a failed scrub still creates the PR with a minimal body' },
       { from: 'plus the literal line `TRACEABILITY: DEGRADED (redaction unavailable)`', to: 'plus a warning', expected: 'the degraded line is the redaction one' },
       { from: '--base="$(cat -- "$F")"', to: '--base "$BASE_BRANCH"', expected: 'the base reaches gh pr create only from the name file' },
@@ -1181,7 +1181,7 @@ function collectTestPlanRenderDefects(file: string, source: string): string[] {
   if (text === null) return [`${file}: no test-plan render before the ensure-pr-ready spawn`]
   const out: string[] = []
   const need = (what: string, ok: boolean): void => { if (!ok) out.push(`${file}: ${what}`) }
-  need('the block comes from /implement\'s evidence file alone', text.includes("from `/implement`'s evidence file, and from nothing else"))
+  need('the block comes from /implement\'s evidence file alone', text.includes("from `/devflow:implement`'s evidence file, and from nothing else"))
   need('the slug is shape-gated', text.includes('Only when `branch_slug` matches `^[A-Za-z0-9._-]{1,200}$`'))
   need('the evidence path is double-quoted', QUOTED_RENDER_RE.test(text))
   need('only `exit=0` yields the block, else `(none)`',
