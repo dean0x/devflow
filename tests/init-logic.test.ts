@@ -25,6 +25,7 @@ import {
 import { formatTrackerSummary } from '../src/cli/commands/tracker-prompts.js';
 import type { SummaryLine } from '../src/cli/commands/install-report.js';
 import { stripAnsi } from '../src/core/ansi.js';
+import * as archiveBundle from '../src/core/archive-bundle.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, TRACKER_PROVIDER_IDS } from '../src/core/tracker.js';
 import { readManifest, writeManifest, type ManifestData } from '../src/core/manifest.js';
 import {
@@ -218,6 +219,9 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       const value: unknown = initCommand.getOptionValue(key);
       return { key, value, source: initCommand.getOptionValueSource(key) };
     });
+    const archivePackage = vi.spyOn(archiveBundle, 'resolveArchivePackage').mockResolvedValue({
+      ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE',
+    });
     const select = vi.mocked(p.select).mockImplementation(async ({ message }) => {
       if (message === 'Issue tracker for this machine') return 'linear';
       if (message === 'How should Devflow install the deny list?') return 'user';
@@ -248,6 +252,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       spinner.mockReset();
       confirm.mockReset();
       select.mockReset();
+      archivePackage.mockRestore();
     }
 
     expect((await readManifest(devflowDir, { heal: false }))?.features.tracker.provider).toBe('linear');

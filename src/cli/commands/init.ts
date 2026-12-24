@@ -7,6 +7,10 @@ import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
+import { loadArchiveConsent } from '../../core/archive-consent.js';
+import { disableArchive, enableArchive, loadArchiveContext } from './archive.js';
+import { runArchiveStep } from './archive-prompts.js';
+import { clackNote, clackSelect } from './prompt-io.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
 import { LEDGER_ROOT_TIMEOUT_MS, lookupLedgerRoot } from '../../core/ledger-root.js';
@@ -707,6 +711,8 @@ interface InitOptions {
    * true → --behavior, false → --no-behavior, undefined → not passed; the seed value is used.
    */
   behavior?: boolean;
+  /** Machine archive consent. Without this flag, the wizard can ask. */
+  archive?: boolean;
   /**
    * Compliance framework list (comma-separated IDs from parseFrameworkList).
    * string → --compliance <list> (enable with these frameworks)
@@ -1150,6 +1156,8 @@ export const initCommand = new Command('init')
   .option('--no-behavior', 'Disable the behavior rule')
   .option('--compliance <list>', 'Enable compliance with comma-separated framework IDs (e.g., gdpr,hipaa); installs the steps that post evidence and summaries to GitHub or a tracker')
   .option('--no-compliance', 'Disable compliance (removes the rule and every step that posts evidence or summaries to GitHub or a tracker; the skill and framework references stay installed; frameworks remembered for re-enable)')
+  .option('--archive', 'Turn on the optional session archive for this computer')
+  .option('--no-archive', 'Turn off the session archive and keep the stores')
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
   .option('--gate-level <full|standard|lean>', 'The machine\'s default gate level: full, standard, or lean (skips the gate level prompt)')
   .option('--security <mode>', 'Security deny list location: user, managed, or none', /^(user|managed|none)$/i)
@@ -1542,6 +1550,26 @@ export const initCommand = new Command('init')
       useRecommended = modeChoice === 'recommended';
     }
 
+    if (!useRecommended && !process.stdin.isTTY) {
+      p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-ambient).');
+      process.exit(1);
+    }
+
+    const archiveConsent = loadArchiveConsent();
+    const savedArchive = archiveConsent.ok ? archiveConsent.value.readConsent(devflowDir) : undefined;
+    const archiveChoice = await runArchiveStep({
+      mode: useRecommended ? 'recommended' : 'advanced',
+      modePromptShown,
+      isTTY: process.stdin.isTTY === true,
+      current: savedArchive?.ok === true && savedArchive.value.kind === 'valid' && savedArchive.value.consent.all,
+      reset: options.reset === true,
+      override: options.archive,
+    }, { note: clackNote, select: clackSelect, info: p.log.info, warn: p.log.warn });
+    if (archiveChoice.kind === 'cancel') {
+      p.cancel('Installation cancelled.');
+      process.exit(0);
+    }
+
     // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
     let ambientEnabled = seed.features.ambient;
     let memoryEnabled = seed.features.memory;
@@ -1817,13 +1845,6 @@ export const initCommand = new Command('init')
 
     } else {
       // ── Advanced path: full interactive flow ──
-
-      // Advanced mode requires a TTY for interactive prompts. In non-TTY
-      // environments, fall back to --recommended or pass explicit flags.
-      if (!process.stdin.isTTY) {
-        p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-ambient).');
-        process.exit(1);
-      }
 
       if (options.ambient !== undefined) {
         ambientEnabled = options.ambient;
@@ -2423,7 +2444,9 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
 
-    await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg));
+    if (archiveChoice.kind === 'keep') {
+      await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg));
+    }
 
     // The one converge for every switch (D-LEARNING-VARIANT-INSTALL, AC-27): the file copy
     // above installed the variant of everything IT installed; on a `--plugin` install the
@@ -2997,6 +3020,17 @@ export const initCommand = new Command('init')
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
+
+    // The managed config is in place. The archive can record and later restore its own edit.
+    if (archiveChoice.kind === 'enable' || archiveChoice.kind === 'disable') {
+      const archive = loadArchiveContext(devflowDir, process.cwd());
+      if (archive === undefined) p.log.warn('Archive scripts are not available.');
+      else if (archiveChoice.kind === 'enable') {
+        await enableArchive(archive, { source: archiveChoice.source, machineOnly: homeRootedRepo });
+      } else {
+        disableArchive(archive);
+      }
+    }
 
     // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap.
     await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir);

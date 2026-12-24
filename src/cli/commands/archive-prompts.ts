@@ -1,0 +1,63 @@
+import { resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
+import { formatArchiveError, OLD_ENTRIES_STAY } from './archive.js';
+import { shouldRunPromptedWizardStep, type WizardPromptIO } from './prompt-io.js';
+
+const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
+const FIRST_SESSION = 'The first session in a project sets it up. The next one is stored.';
+// The archive 0.2.0 lesson context allows 4,000 characters of index and 400 of frame.
+const COST = 'Cost: one MCP server process per session. Archive hooks add time when they run.\n' +
+  'At session start, the archive can load up to 4,400 characters of lesson context and a short recall guide.\n' +
+  "Claude Code's own memory does not change.";
+const RETENTION = `${OLD_ENTRIES_STAY}\nThe archive keeps its store in the clone. Deletion of the clone deletes it too.`;
+
+export type ArchiveInitChoice =
+  | { readonly kind: 'keep' | 'cancel' | 'disable' | 'unavailable' }
+  | { readonly kind: 'enable'; readonly source: ArchivePackage };
+
+export async function runArchiveStep(input: {
+  readonly mode: 'recommended' | 'advanced';
+  readonly modePromptShown: boolean;
+  readonly isTTY: boolean;
+  readonly current: boolean;
+  readonly reset: boolean;
+  readonly override?: boolean;
+}, prompts: WizardPromptIO & {
+  info(text: string): void;
+  warn(text: string): void;
+}): Promise<ArchiveInitChoice> {
+  const ask = shouldRunPromptedWizardStep({ ...input, hasCliOverride: input.override !== undefined });
+  // A non-interactive reset cannot change archive consent without an archive flag.
+  if (input.override === false || (!ask && input.isTTY && input.reset && input.override === undefined)) {
+    return { kind: 'disable' };
+  }
+  if (!ask && input.override !== true) return { kind: 'keep' };
+
+  // Adopt the optional archive package for its managed lifecycle and bundled workers.
+  const source = await resolveArchivePackage();
+  if (!source.ok) {
+    prompts.warn(formatArchiveError(source.error));
+    return { kind: 'unavailable' };
+  }
+
+  prompts.note(`Current setting: ${input.current ? 'on' : 'off'}\n\n${COST}\n\n${RETENTION}`, 'Session archive');
+  if (ask) {
+    const answer = await prompts.select({
+      message: QUESTION,
+      options: [
+        { value: true, label: 'Yes', hint: 'turn on the archive for this computer' },
+        { value: false, label: 'No', hint: 'keep the archive off for new projects' },
+      ],
+      initialValue: input.current && !input.reset,
+    });
+    if (answer.kind === 'cancel') return { kind: 'cancel' };
+    if (!answer.value) {
+      if (input.current || input.reset) return { kind: 'disable' };
+      prompts.info('The archive stays off for new projects.');
+      return { kind: 'keep' };
+    }
+  } else {
+    prompts.info(QUESTION);
+  }
+  prompts.info(FIRST_SESSION);
+  return { kind: 'enable', source: source.value };
+}

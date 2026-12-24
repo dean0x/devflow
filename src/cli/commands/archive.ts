@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModule } from '../../core/archive-consent.js';
-import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
+import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchivePackage, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
 import { loadArchiveSetup, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
 import { describeEchoedValue, neutralizeTerminalControls } from '../../core/echo-value.js';
 
@@ -22,7 +22,7 @@ export interface ArchiveContext extends ArchiveOutput {
 }
 
 const MAX_PATH_TEXT = 4096;
-const OLD_ENTRIES_STAY = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
+export const OLD_ENTRIES_STAY = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
 const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
@@ -54,12 +54,16 @@ function noProject(io: ArchiveOutput, error: 'NO_PROJECT' | 'GIT_FAILED'): 1 {
   return problem(io, `Could not select an archive project (${error}).`);
 }
 
+export function formatArchiveError(issue: ArchiveBundleError): string {
+  if (typeof issue === 'object') return `Replace the symbolic link at ${echo(issue.path)} with a regular directory to use the archive.`;
+  if (issue === 'ARCHIVE_PACKAGE_UNAVAILABLE') return 'The archive package is not available.';
+  if (issue === 'UNSUPPORTED_PLATFORM') return 'The archive needs macOS or Linux.';
+  if (issue === 'UNSUPPORTED_NODE') return 'The archive needs Node 22.22 or later.';
+  return `The archive is not available (${issue}). Run devflow init.`;
+}
+
 function archiveError(io: ArchiveOutput, issue: ArchiveBundleError): 1 {
-  if (typeof issue === 'object') return problem(io, `Replace the symbolic link at ${echo(issue.path)} with a regular directory to use the archive.`);
-  if (issue === 'ARCHIVE_PACKAGE_UNAVAILABLE') return problem(io, 'The archive package is not available.');
-  if (issue === 'UNSUPPORTED_PLATFORM') return problem(io, 'The archive needs macOS or Linux.');
-  if (issue === 'UNSUPPORTED_NODE') return problem(io, 'The archive needs Node 22.22 or later.');
-  return problem(io, `The archive is not available (${issue}). Run devflow init.`);
+  return problem(io, formatArchiveError(issue));
 }
 
 function showChange(io: ArchiveOutput, change: ArchiveConsentChange): boolean {
@@ -105,11 +109,20 @@ function checkSelectedBundle(ctx: ArchiveContext): boolean {
   return false;
 }
 
-async function enable(ctx: ArchiveContext, projectOnly: boolean): Promise<number> {
+export async function enableArchive(ctx: ArchiveContext, options: {
+  readonly projectOnly?: boolean;
+  readonly machineOnly?: boolean;
+  readonly source?: ArchivePackage;
+} = {}): Promise<number> {
   if (!checkLinks(ctx)) return 1;
-  const source = await resolveArchivePackage();
+  const source = options.source === undefined
+    ? await resolveArchivePackage()
+    : { ok: true, value: options.source } as const;
   if (!source.ok) return archiveError(ctx, source.error);
-  const project = ctx.setup.resolveArchiveProject(ctx.cwd);
+  const { projectOnly } = options;
+  const project = options.machineOnly
+    ? { ok: false, error: 'NO_PROJECT' } as const
+    : ctx.setup.resolveArchiveProject(ctx.cwd);
   if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return noProject(ctx, project.error);
   const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
   if (!policy.ok) return problem(ctx, `Could not read archive settings (${policy.error}).`);
@@ -347,7 +360,7 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
     return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, cwd, args));
   }
   if (action === '--status') return status(ctx, projectOnly);
-  if (action === '--enable') return enable(ctx, projectOnly);
+  if (action === '--enable') return enableArchive(ctx, { projectOnly });
   if (action === '--disable' && projectOnly && !checkArchiveLocation(ctx)) return 1;
   if (!projectOnly) return disableArchive(ctx);
   const project = ctx.setup.resolveArchiveProject(cwd);

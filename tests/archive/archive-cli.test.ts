@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { scriptsDir } from '../../src/core/assets.js';
 import { requireBuiltCli, sandboxEnv } from '../helpers.js';
@@ -120,14 +121,16 @@ function writePackage(version: string): void {
   writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string } = {}) {
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
-  const result = spawnSync(process.execPath, [...terminal, requireBuiltCli(), ...args], {
+  const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, ['--import', preload, ...terminal, requireBuiltCli(), ...args], {
     cwd: opts.cwd ?? repo,
     env: sandboxEnv(home, {
-      NODE_PATH: modules,
+      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
+      TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
-      ...(opts.path === undefined ? {} : { PATH: opts.path }),
+      PATH: opts.path ?? '/usr/bin:/bin',
       ...(opts.xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: opts.xdgConfigHome }),
     }),
     encoding: 'utf8', input: opts.input, timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 18 * 1024 * 1024,
@@ -209,12 +212,16 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls()).toEqual([]);
   });
 
-  it('leaves the archive off when the package is absent', () => {
-    rmSync(modules, { recursive: true });
-    const enabled = archive(...yes);
-    expect(enabled.status).toBe(1);
-    expect(out(enabled).trim().split('\n')).toHaveLength(1);
-    expect(existsSync(consentFile)).toBe(false);
+  it.each([
+    ['windows', 'The archive needs macOS or Linux.'],
+    ['old-node', 'The archive needs Node 22.22 or later.'],
+    ['missing', 'The archive package is not available.'],
+  ])('leaves the archive off on %s', (runtime, reason) => {
+    for (const flags of [['--enable'], yes]) {
+      expect(archiveWith(flags, { runtime })).toEqual({ status: 1, stdout: '', stderr: `${reason}\n` });
+      expect(existsSync(consentFile)).toBe(false);
+    }
+    expect(calls()).toEqual([]);
   });
 
   it('enables the machine in a bare repository without a project', () => {
@@ -396,6 +403,49 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   });
 
   const init = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
+
+  it('sets up after the managed config write and keeps consent on re-init', () => {
+    const config = join(repo, '.devflow', 'config.json');
+    mkdirSync(join(home, '.claude'));
+    const enabled = run([...init, '--archive']);
+    ok(enabled);
+    expect(out(enabled)).toContain('The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.');
+    expect(out(enabled)).toContain('Deletion of the clone deletes it too.');
+    expect(calls()).toEqual([{ args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile }]);
+    const before = readFileSync(consentFile, 'utf8');
+    ok(run([...init, '--archive']));
+    expect(readFileSync(consentFile, 'utf8')).toBe(before);
+    const off = run([...init, '--no-archive']);
+    ok(off);
+    expect(stored()).toMatchObject({ all: false, projects: { [join(repo, '.git')]: { state: 'off' } } });
+    expect(calls().at(-1)?.args).toEqual(['uninstall']);
+    expect(out(off)).toContain('The store stays:');
+    expect(out(off)).not.toContain('Restore features.curation manually');
+    expect(JSON.parse(readFileSync(config, 'utf8')).features?.curation).toBeUndefined();
+    expect(existsSync(join(repo, '.git', 'archive-store', 'data'))).toBe(true);
+  });
+
+  it('installs devflow when archive setup fails', () => {
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive'], { mode: 'git-failed' });
+    ok(result);
+    expect(out(result)).toContain('Archive setup stopped');
+    expect(out(result)).toContain('GIT_FAILED');
+    expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
+  });
+
+  it('keeps the current project off when its committed settings forbid the archive', () => {
+    mkdirSync(join(home, '.claude'));
+    mkdirSync(join(repo, '.devflow'));
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(out(result)).toContain('Committed project settings do not permit the archive.');
+    expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'no' } } });
+    expect(calls()).toEqual([]);
+  });
 
   it('names the old folders and the loss with a deleted clone in the output of disable and uninstall', () => {
     const oldEntries = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
