@@ -352,7 +352,15 @@ export function disableArchive(
   if (purge && project && selectedBundleProblem(ctx) !== undefined) return purgeByHand(ctx, project);
   if (!checkArchiveLocation(ctx)) return 1;
   const change = project ? ctx.consent.projectOff(ctx.dir, project.key) : ctx.consent.machineOff(ctx.dir);
-  if (!showChange(ctx, change) || !checkLinks(ctx)) return 1;
+  if (!showChange(ctx, change)) return 1;
+  return cleanDisabledArchiveProjects(ctx, options, project, purge);
+}
+
+/** Clean project hooks and stores after the caller records off. */
+export function cleanDisabledArchiveProjects(
+  ctx: ArchiveContext, options: ArchiveDisableOptions, project?: ArchiveProject, purge = false,
+): number {
+  if (!checkLinks(ctx)) return 1;
   const projects = ctx.consent.listProjects(ctx.dir);
   if (!projects.ok) return problem(ctx, `Could not list archive projects (${projects.error}).`);
   if (project && !purge && !projects.value.some(([key]) => key === project.key)) {

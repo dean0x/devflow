@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { enumerateDryRunExtras, runFullPhaseForScope, type ConfirmPrompt } from '../../src/cli/commands/uninstall.js';
+import { enumerateDryRunExtras, runDryRunPhase, runFullPhaseForScope, type ConfirmPrompt } from '../../src/cli/commands/uninstall.js';
+import * as bundleSource from '../../src/core/archive-bundle.js';
+import { loadArchiveSetup } from '../../src/core/archive-setup.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import { scriptsDir } from '../../src/core/assets.js';
 import { sandboxEnv } from '../helpers.js';
@@ -24,6 +27,13 @@ if (existsSync(join(key, 'fail-cleanup'))) {
 } else {
   if (existsSync(join(key, 'switch-bundle'))) {
     writeFileSync(process.env.ARCHIVE_CONSENT_FILE, JSON.stringify({ ...consent, bundle: '1.0.0' }));
+  }
+  if (existsSync(join(key, 'machine-yes'))) {
+    writeFileSync(process.env.ARCHIVE_CONSENT_FILE, JSON.stringify({ ...consent, all: true }));
+  }
+  if (existsSync(join(key, 'project-yes'))) {
+    consent.projects[key].state = 'on';
+    writeFileSync(process.env.ARCHIVE_CONSENT_FILE, JSON.stringify(consent));
   }
   const store = join(key, 'archive-store');
   if (!existsSync(store)) console.log('No store was found. No owned hook entries were found.');
@@ -109,14 +119,242 @@ function expectInstallKept(): void {
   expect(existsSync(consentPath())).toBe(true);
 }
 
+const bundleDir = () => join(archiveDir, VERSION);
+const selectedBin = () => join(bundleDir(), 'bin.js');
+const neverRun = () => expect(existsSync(join(home, 'archive-calls'))).toBe(false);
+
+function availableBundle(version: string): void {
+  const dist = join(home, 'package', 'dist');
+  mkdirSync(dist, { recursive: true });
+  const binPath = join(dist, 'bin.js');
+  writeFileSync(binPath, FAKE_BIN);
+  vi.spyOn(bundleSource, 'resolveArchivePackage').mockResolvedValue({ ok: true, value: { binPath, version } });
+}
+
+function replaceArchiveWithLink(): string {
+  const target = join(home, 'moved-archive');
+  renameSync(archiveDir, target);
+  symlinkSync(target, archiveDir);
+  return target;
+}
+
 describe('full archive uninstall', () => {
+  it('keeps the bundle on a settings error and completes after settings are repaired', async () => {
+    installBundle();
+    const key = makeProject('one');
+    const settings = join(claudeDir, 'settings.json');
+    mkdirSync(claudeDir);
+    writeFileSync(settings, '{');
+    expect(await run()).toBe('failed');
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expectInstallKept();
+    expect(existsSync(join(archiveDir, '1.0.0'))).toBe(true);
+    writeFileSync(settings, '{}');
+    expect(await run()).toBe('complete');
+    expect(existsSync(join(key, 'archive-store'))).toBe(true);
+  });
+
+  it.each(['1.0.0', VERSION, 'after the selected bundle'])('completes after an interruption at %s', async point => {
+    installBundle();
+    makeProject('one');
+    availableBundle(VERSION);
+    const rm = fs.rm.bind(fs);
+    const readdir = fs.readdir.bind(fs);
+    const interrupted = vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (target === join(archiveDir, point)) throw new Error('Stopped during archive removal');
+      return rm(target, options);
+    });
+    const listing = vi.spyOn(fs, 'readdir').mockImplementation(async (target, options) => {
+      if (point === 'after the selected bundle' && target === archiveDir && !existsSync(bundleDir())) {
+        throw new Error('Stopped after archive removal');
+      }
+      return readdir(target, options);
+    });
+    expect(await run()).toBe('failed');
+    expect(existsSync(devflowScriptsDir)).toBe(true);
+    expect(existsSync(bundleDir())).toBe(point !== 'after the selected bundle');
+    if (point === VERSION) expect(existsSync(join(archiveDir, '1.0.0'))).toBe(false);
+    interrupted.mockRestore();
+    listing.mockRestore();
+    expect(await run()).toBe('complete');
+    expect(existsSync(devflowScriptsDir)).toBe(false);
+  });
+
+  it.each(['missing', 'damaged'])('repairs a %s selected bundle from the same package version', async condition => {
+    installBundle();
+    makeProject('one');
+    availableBundle(VERSION);
+    if (condition === 'missing') rmSync(bundleDir(), { recursive: true });
+    else rmSync(selectedBin());
+    expect(await run()).toBe('complete');
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expect(existsSync(bundleDir())).toBe(false);
+  });
+
+  it.each(['before consent removal', 'before selected bundle removal', 'during other file removal'])('completes after a stop %s', async point => {
+    installBundle();
+    const key = makeProject('one');
+    rmSync(join(key, 'archive-store'), { recursive: true });
+    const unlink = fs.unlink.bind(fs);
+    const rm = fs.rm.bind(fs);
+    const stop = new Error('Uninstall stopped at a file boundary');
+    const unlinkFault = vi.spyOn(fs, 'unlink').mockImplementation(async target => {
+      if (target === consentPath() && point === 'before consent removal') throw stop;
+      await unlink(target);
+    });
+    const rmFault = vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (target === bundleDir() && point === 'before selected bundle removal') throw stop;
+      if (target === devflowScriptsDir && point === 'during other file removal') throw stop;
+      await rm(target, options);
+    });
+    expect(await run()).toBe(point === 'during other file removal' ? 'complete' : 'failed');
+    expect(existsSync(consentPath())).toBe(point === 'before consent removal');
+    expect(existsSync(bundleDir())).toBe(point !== 'during other file removal');
+    expect(existsSync(devflowScriptsDir)).toBe(true);
+    unlinkFault.mockRestore();
+    rmFault.mockRestore();
+    expect(await run()).toBe('complete');
+    expect(existsSync(devflowScriptsDir)).toBe(false);
+  });
+
+  it('gives a complete manual recovery when the installed package has a different version', async () => {
+    installBundle();
+    const key = makeProject('one');
+    availableBundle('1.0.0');
+    rmSync(selectedBin());
+    expect(await run()).toBe('failed');
+    neverRun();
+    expect(readEntry(key).state).toBe('off');
+    const steps = output.join('');
+    expect(steps).toMatch(/MISSING_BIN/);
+    expect(steps).toContain(join(home, 'one'));
+    expect(steps).toContain(`npx @dean0x/archive@${VERSION} uninstall`);
+    expect(steps).toMatch(/1\.0\.0/);
+    expect(steps).toContain(consentPath());
+    expect(steps).toMatch(/run (?:devflow )?uninstall again/i);
+    expectInstallKept();
+    // After manual project cleanup, the consent file is the only input that needs removal.
+    rmSync(consentPath());
+    expect(await run()).toBe('complete');
+    expect(existsSync(join(key, 'archive-store'))).toBe(true);
+  });
+
+  it('previews and removes only regular files that match the consent writer name', async () => {
+    installBundle();
+    const temp = () => `consent.json.${randomUUID()}.tmp`;
+    const regular = temp(), linked = temp(), folder = temp();
+    const others = ['consent.json.not-an-id.tmp', `${temp()}\n`];
+    const at = (name: string) => join(archiveDir, name);
+    for (const name of [regular, ...others]) writeFileSync(at(name), 'keep private');
+    symlinkSync(at(others[0]!), at(linked));
+    mkdirSync(at(folder));
+    await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [], installedPlugins: [] });
+    const preview = output.join('');
+    expect(preview).toContain(at(regular));
+    for (const name of [...others, linked, folder]) expect(preview).not.toContain(at(name).trimEnd());
+    const unlink = fs.unlink.bind(fs);
+    vi.spyOn(fs, 'unlink').mockImplementation(async path => {
+      if (path === at(regular)) expect(existsSync(join(archiveDir, 'consent.lock'))).toBe(true);
+      await unlink(path);
+    });
+    expect(await run()).toBe('complete');
+    expect(existsSync(at(regular))).toBe(false);
+    for (const name of [...others, linked, folder]) expect(existsSync(at(name))).toBe(true);
+  });
+
+  it('records off, defers a live setup, and removes its stale marker on retry', async () => {
+    installBundle();
+    const key = makeProject('one');
+    const marker = join(archiveDir, `setup.${process.pid}.${randomUUID()}`);
+    writeFileSync(marker, '', { mode: 0o600 });
+    expect(await run()).toBe('failed');
+    expect(readEntry(key).state).toBe('off');
+    neverRun();
+    expectInstallKept();
+    expect(existsSync(join(key, 'devflow-archive-code'))).toBe(true);
+    expect(output.join('')).toMatch(/archive setup is running.*uninstall again/i);
+    utimesSync(marker, new Date(0), new Date(0));
+    expect(await run()).toBe('complete');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('records off but removes no files when the setup marker scan fails', async () => {
+    installBundle();
+    const key = makeProject('one');
+    const setup = loadArchiveSetup();
+    if (!setup.ok) throw new Error('Could not load archive setup');
+    vi.spyOn(setup.value, 'listArchiveSetupMarkers').mockReturnValue({ ok: false, error: 'SETUP_MARKERS_UNAVAILABLE' });
+    expect(await run()).toBe('failed');
+    expect(readEntry(key).state).toBe('off');
+    neverRun();
+    expectInstallKept();
+    expect(existsSync(join(key, 'devflow-archive-code'))).toBe(true);
+    expect(output.join('')).toContain('SETUP_MARKERS_UNAVAILABLE');
+  });
+
+  it.each(['machine-yes', 'project-yes'] as const)('keeps new consent after %s during cleanup', async grant => {
+    installBundle();
+    const key = makeProject('one');
+    rmSync(join(key, 'archive-store'), { recursive: true });
+    writeFileSync(join(key, grant), '');
+    expect(await run()).toBe('failed');
+    expect(output.join('')).toMatch(/Archive consent changed/);
+    expectInstallKept();
+    const saved = JSON.parse(readFileSync(consentPath(), 'utf8'));
+    expect(grant === 'machine-yes' ? saved.all : saved.projects[key].state === 'on').toBe(true);
+  });
+
+  it.each(['devflow', 'scripts'] as const)('refuses a linked %s folder before project cleanup', async folder => {
+    installBundle();
+    makeProject('one');
+    const linked = folder === 'devflow' ? devflowDir : devflowScriptsDir;
+    const target = join(home, 'moved');
+    renameSync(linked, target);
+    symlinkSync(target, linked);
+    expect(await run()).toBe('failed');
+    expect(output.join('')).toMatch(/symbolic link/);
+    expect(output.join('')).toContain(linked);
+    expect(output.join('')).not.toMatch(/delete .*consent\.json/i);
+    expectInstallKept();
+    neverRun();
+  });
+
+  it.each(['artifacts', 'consent'] as const)('refuses a new link before removing %s', async stage => {
+    installBundle();
+    const key = makeProject('one');
+    rmSync(join(key, 'archive-store'), { recursive: true });
+    rmSync(join(archiveDir, '.stage-leftover'), { recursive: true });
+    if (stage === 'consent') rmSync(join(archiveDir, '1.0.0'), { recursive: true });
+    const rm = fs.rm.bind(fs);
+    let moved: string | undefined;
+    let first: string | undefined;
+    vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      await rm(target, options);
+      if (moved === undefined && typeof target === 'string' && [join(archiveDir, '1.0.0'), join(archiveDir, 'compile-cache')].includes(target)) {
+        first = target;
+        moved = replaceArchiveWithLink();
+      }
+    });
+    expect(await run()).toBe('failed');
+    expect(moved).toBeDefined();
+    const survivor = first === join(archiveDir, '1.0.0') ? 'compile-cache' : '1.0.0';
+    if (stage === 'artifacts') expect(existsSync(join(archiveDir, survivor))).toBe(true);
+    expectInstallKept();
+  });
+
   it('records off first, lists stores that stay and prints the manual MCP command', async () => {
     installBundle();
     const first = makeProject('one');
     const second = makeProject('two', 'no');
     mkdirSync(join(archiveDir, 'consent.lock'));
     utimesSync(join(archiveDir, 'consent.lock'), new Date(0), new Date(0));
-    const confirm = vi.fn<ConfirmPrompt>().mockResolvedValue(false);
+    const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async () => {
+      const before = output.join('');
+      expect(before).toContain(`${join(first, 'archive-store')}, 4 bytes`);
+      expect(before).toContain(`${join(second, 'archive-store')}, 4 bytes`);
+      expect(before).toMatch(/all worktrees of each clone share/i);
+      return false;
+    });
     expect(await run({ isTTY: true, confirm })).toBe('complete');
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ initialValue: false, message: expect.stringMatching(/archive store/i) }));
     expect(calls()).toEqual([['one', 'uninstall'], ['two', 'uninstall']]);
@@ -210,8 +448,12 @@ describe('full archive uninstall', () => {
     expect(existsSync(join(archiveDir, VERSION))).toBe(true);
   });
 
-  const goneLine = () => `The project folder at ${join(home, 'one')} does not exist. If it comes back, its archive hooks can remain. ` +
-    `To remove them, run in that folder: npx @dean0x/archive@${VERSION} uninstall`;
+  function expectRecoveryForGoneProject(text: string): void {
+    expect(text).toContain(join(home, 'one'));
+    expect(text).toContain(`npx @dean0x/archive@${VERSION} uninstall`);
+    expect(text).toContain('claude mcp get archive');
+    expect(text).toContain('claude mcp remove archive -s local');
+  }
 
   it.each(['on', 'no'] as const)('completes when the only project folder is gone and keeps its entry (%s)', async state => {
     installBundle();
@@ -219,11 +461,11 @@ describe('full archive uninstall', () => {
     const before = readEntry(key);
     rmSync(join(home, 'one'), { recursive: true });
     const preview = (await enumerateDryRunExtras(claudeDir, devflowDir)).join('\n');
-    expect(preview).toContain(goneLine());
+    expectRecoveryForGoneProject(preview);
     expect(preview).not.toContain('cleanup cannot complete');
     expect(await run()).toBe('complete');
     expect(existsSync(join(home, 'archive-calls'))).toBe(false);
-    expect(output.join('')).toContain(goneLine());
+    expectRecoveryForGoneProject(output.join(''));
     expect(readEntry(key)).toEqual({ ...before, state: state === 'on' ? 'off' : 'no' });
     expect(existsSync(join(archiveDir, VERSION))).toBe(false);
     expect(existsSync(devflowScriptsDir)).toBe(false);
@@ -237,7 +479,7 @@ describe('full archive uninstall', () => {
     rmSync(join(other, 'archive-store'), { recursive: true });
     expect(await run()).toBe('complete');
     expect(calls()).toEqual([['two', 'uninstall']]);
-    expect(output.join('')).toContain(goneLine());
+    expectRecoveryForGoneProject(output.join(''));
     expect(existsSync(join(other, 'devflow-archive-code'))).toBe(false);
     expect(readEntry(gone)).toMatchObject({ state: 'off' });
   });

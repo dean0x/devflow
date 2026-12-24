@@ -442,7 +442,7 @@ rm -rf ~/.devflow/scripts/
 
 This removal takes each of these folders whole, with any file in it that devflow did not ship. `~/.devflow/install-backups/` is user content: a keep-data uninstall keeps it, and the full-wipe prompt of an interactive uninstall lists it before the wipe.
 
-If `~/.devflow/archive/` exists, uninstall first turns the archive off in each project. If that cleanup fails, `~/.devflow/scripts/` and the archive folder stay, and uninstall exits 1. After a successful cleanup, uninstall removes the bundles. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`.
+If `~/.devflow/archive/` exists, uninstall first turns the archive off. It stops if an archive setup is in progress. It removes the project hooks before it removes the Devflow settings. If either step fails, the scripts and bundles stay, and uninstall exits 1. Uninstall then removes unused bundles, stale setup markers and temporary consent files. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the selected bundle last, then removes the other Devflow files.
 
 Skills are removed individually rather than by namespace directory, because `~/.claude/skills/` is shared with other tools. Two separate passes run to avoid deleting foreign dirs:
 - **Prefixed** (`devflow:name`): removed for every skill in the live registry ∪ `LEGACY_SKILL_NAMES`.
