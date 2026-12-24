@@ -528,6 +528,35 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(existsSync(legacy)).toBe(true);
   });
 
+  it('names each store with its size and the delete command at a machine disable', () => {
+    const other = makeRepo('other');
+    ok(archive(...yes));
+    ok(archiveWith(yes, { cwd: other }));
+    writeFileSync(join(other, '.git', 'archive-store', 'data'), '123');
+    const off = archive('--disable');
+    ok(off);
+    const lines = off.stdout.split('\n').filter(line => line.includes('The store stays:'));
+    expect(lines).toHaveLength(2);
+    for (const [folder, size] of [[repo, 7], [other, 3]] as const) {
+      const line = lines.find(text => text.includes(`${join(folder, '.git', 'archive-store')}, ${size} bytes`));
+      expect(line, folder).toContain('devflow archive --purge --project');
+    }
+  });
+
+  it('gives exit code 1 when uninstall can not clean up a project, and 0 on a good retry', () => {
+    mkdirSync(join(home, '.claude'));
+    ok(run([...init, '--archive']));
+    const failure = join(repo, '.git', 'fail-cleanup');
+    writeFileSync(failure, '');
+    expect(run(['uninstall', '--keep-docs']).status).toBe(1);
+    for (const kept of [consentFile, join(devflow, 'scripts', 'archive.mjs'), join(devflow, 'archive', VERSION, 'bin.js')]) {
+      expect(existsSync(kept), kept).toBe(true);
+    }
+    rmSync(failure);
+    ok(run(['uninstall', '--keep-docs']));
+    expect(existsSync(join(devflow, 'scripts', 'archive.mjs'))).toBe(false);
+  });
+
   it('reports retained data and only purges after a terminal yes', () => {
     ok(archive(...yes));
     const off = archive(...no);

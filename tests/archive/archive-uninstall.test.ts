@@ -531,6 +531,18 @@ describe('full archive uninstall', () => {
     expect(existsSync(archiveDir)).toBe(false);
   });
 
+  it.each(['an empty answer', 'a cancel'])('deletes no store after %s', async answer => {
+    installBundle();
+    const key = makeProject('one');
+    // The prompt gives its initial value when the user only presses Enter.
+    const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async question =>
+      answer === 'a cancel' ? Symbol('cancel') : question.initialValue ?? true);
+    expect(await run({ isTTY: true, confirm })).toBe('complete');
+    expect(confirm).toHaveBeenCalled();
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expect(existsSync(join(key, 'archive-store', 'data'))).toBe(true);
+  });
+
   it.each([{ isTTY: false }, { isTTY: true, keepDocs: true }])('does not purge when questions are skipped (%o)', async opts => {
     installBundle();
     const key = makeProject('one');

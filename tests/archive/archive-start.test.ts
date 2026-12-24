@@ -228,11 +228,17 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(get(CODE)).toBe('IO_ERROR');
   });
 
-  it('does not give consent for committed or personal true', async () => {
-    commitPolicy(true);
-    writeFileSync(join(repo, '.devflow/config.json'), '{"features":{"curation":true}}');
+  it.each([
+    { committed: true, personal: false },
+    { committed: false, personal: true },
+    { committed: true, personal: true },
+  ])('does not give consent for a true in the settings (%o)', async ({ committed, personal }) => {
+    if (committed) commitPolicy(true);
+    mkdirSync(join(repo, '.devflow'), { recursive: true });
+    if (personal) writeFileSync(join(repo, '.devflow/config.json'), '{"features":{"curation":true}}');
     expect(await start()).toEqual(SILENT);
     expect(ready('calls')).toBe(false);
+    expect(consent.readConsent(devflow)).toEqual({ ok: true, value: { kind: 'missing' } });
   });
 
   it('records a project no for committed false and removes existing hooks', async () => {
