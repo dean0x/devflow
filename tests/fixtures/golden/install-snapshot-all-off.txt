@@ -289,6 +289,7 @@ d .devflow/
 - .devflow/manifest.json
 - .devflow/migrations.json
 d .devflow/scripts/
+x .devflow/scripts/archive-start.cjs
 x .devflow/scripts/archive.mjs
 x .devflow/scripts/ci-wait.cjs
 x .devflow/scripts/claude-md-audit.cjs
