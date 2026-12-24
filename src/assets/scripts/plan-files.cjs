@@ -608,7 +608,7 @@ function readStoreInput() {
   for (let i = 0; i < bytes.length + STORE_MAX_WAITS; i++) {
     try {
       const read = fs.readSync(0, bytes, total, bytes.length - total, null);
-      if (read === 0) return bytes.toString('utf8', 0, total);
+      if (read === 0) return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, total));
       total += read;
       if (total === bytes.length) return null;
     } catch (error) {
@@ -629,7 +629,8 @@ function parseCopyEvent(input) {
   } else if (event.hook_event_name === 'SubagentStop' && typeof event.permission_mode === 'string' && event.permission_mode !== 'auto') {
     text = event.last_assistant_message;
   }
-  return typeof text === 'string' ? { id: event.agent_id, bytes: Buffer.from(text, 'utf8') } : null;
+  // A JSON escape can supply a lone surrogate. UTF-8 would replace it and change the reply.
+  return typeof text === 'string' && text.isWellFormed() ? { id: event.agent_id, bytes: Buffer.from(text, 'utf8') } : null;
 }
 
 /** @param {fs.Stats} stat @param {number} uid */
@@ -1239,11 +1240,20 @@ function reportText(bytes) {
   const indent = first.line.startsWith('  ') ? '  ' : '';
   const marker = reportFenceAfter('', first.line.slice(indent.length));
   if (marker === '') return text;
-  const lastStart = text.lastIndexOf(10, text.length - 1 - Number(text[text.length - 1] === 10)) + 1;
-  if (lastStart < first.next) return text;
-  const last = reportRow(text, lastStart).line;
-  if (!last.startsWith(indent + marker) || reportFenceAfter(marker, last.slice(indent.length)) !== '') return text;
-  return trimReportBlankLines(text.subarray(first.next, lastStart));
+  // The platform can append its metadata after the agent's closing fence.
+  let closing = -1;
+  let trailer = 0;
+  const prefix = indent + marker;
+  for (let pos = first.next; pos < text.length;) {
+    const row = reportRow(text, pos);
+    if (row.line.startsWith(prefix) && reportFenceAfter(marker, row.line.slice(indent.length)) === '') {
+      closing = pos;
+      trailer = row.next;
+    }
+    pos = row.next;
+  }
+  if (closing < 0 || !knownReportTrailer(text.toString('utf8', trailer))) return text;
+  return trimReportBlankLines(text.subarray(first.next, closing));
 }
 
 /** @param {Buffer} bytes @param {ReportFormat} format @param {boolean} [framed] */
@@ -1260,6 +1270,7 @@ function reportOpening(bytes, format, framed = false) {
     } else {
       const match = expected.exec(row.line);
       if (match === null) valid = false;
+      else if (row.line.trimEnd() === '#') title = '';
       else title = match[1] ?? /^# (.*?) Research\b/iu.exec(row.line)?.[1];
     }
   }

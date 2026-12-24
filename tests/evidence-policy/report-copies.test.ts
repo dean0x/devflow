@@ -60,7 +60,7 @@ describe('private report copies', () => {
     return main(['node', script, ...args], { exec, now, cwd: root, ...dirs });
   };
   const claim = (family = 'reviews') => call(['claim', family, 'topic']);
-  const store = (input: string) => {
+  const store = (input: string | Buffer) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [script, 'store'], {
       cwd: root, env: scopedEnv(home, { CLAUDE_CODE_SESSION_ID: sessionId }),
       input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
@@ -99,6 +99,44 @@ describe('private report copies', () => {
     expect(claim().code).toBe(0);
     expect(fs.readdirSync(copies)).toEqual([]);
     expect(fs.readdirSync(parent).sort()).toEqual(['foreign', 'new', 'other.folder', sessionId].sort());
+  });
+
+  it('stops cleanup after 1,000 entries across the claim', () => {
+    arm();
+    for (let i = 0; i < 1_001; i++) fs.writeFileSync(path.join(copies, `${i}.md`), '');
+    const old = path.join(parent, 'old');
+    fs.mkdirSync(old, { mode: 0o700 });
+    fs.utimesSync(old, 1, 1);
+    expect(claim().code).toBe(0);
+    expect(fs.readdirSync(copies)).toHaveLength(1);
+    expect(fs.statSync(old).isDirectory()).toBe(true);
+  });
+
+  it('keeps the claim result and prints nothing when cleanup fails', () => {
+    arm();
+    fs.writeFileSync(target, report);
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    vi.spyOn(cjsFs, 'unlinkSync').mockImplementationOnce(() => { throw new Error('copy cleanup failed'); });
+    const run = claim();
+    expect(run).toEqual({ code: 0, line: expect.stringMatching(/^RUN_DIR=\//) });
+    expect(fs.statSync(run.line.slice('RUN_DIR='.length)).isDirectory()).toBe(true);
+    expect(fs.readFileSync(target, 'utf8')).toBe(report);
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it('leaves links and foreign entries in old sessions and removes only copy and temporary files', () => {
+    arm();
+    const old = path.join(parent, 'old');
+    fs.mkdirSync(old, { mode: 0o700 });
+    const keep = path.join(old, 'notes.txt');
+    fs.writeFileSync(keep, 'keep');
+    fs.symlinkSync(keep, path.join(old, 'link.md'));
+    fs.writeFileSync(path.join(old, 'plain.md'), report);
+    fs.writeFileSync(path.join(old, '.copy-0123456789abcdef01234567.tmp'), report);
+    fs.utimesSync(old, 1, 1);
+    expect(claim().code).toBe(0);
+    expect(fs.readdirSync(old).sort()).toEqual(['link.md', 'notes.txt']);
+    expect(fs.readFileSync(keep, 'utf8')).toBe('keep');
   });
 
   it.each(['machine', 'parent', 'session'])('never writes or removes copies through a linked %s folder', which => {
@@ -170,6 +208,18 @@ describe('private report copies', () => {
     store('{');
     expect(fs.readdirSync(copies)).toEqual([]);
     expect(fs.readdirSync(parent)).toEqual([sessionId]);
+  });
+
+  it('refuses hook bytes and escaped text that cannot give an exact UTF-8 copy', () => {
+    arm();
+    const malformed = Buffer.from(JSON.stringify(handback()));
+    malformed[malformed.indexOf('findings')] = 0xff;
+    store(malformed);
+    send(handback(report.replace('findings', '\ud800')));
+    expect(fs.readdirSync(copies)).toEqual([]);
+    const valid = report.replace('findings', '\u{1f680}');
+    send(handback(valid));
+    expect(fs.readFileSync(target, 'utf8')).toBe(valid);
   });
 
   it('reads an input of exactly 16 MiB and refuses even one extra byte', () => {

@@ -1313,6 +1313,13 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         expectPromoted(file, reviewNames, cleanReview);
       });
 
+      it('unwraps a fenced reply before the platform trailer', () => {
+        const file = stageAt(claimRun());
+        const text = cleanReview.replace('No findings.', '```txt\nAn example.\n```');
+        fs.writeFileSync(file, encode('````md\n' + text + '````\n') + 'agentId: sample\n<usage>details</usage>\n');
+        expectPromoted(file, reviewNames, text);
+      });
+
       it('keeps the report before extra text and prints one safe note', () => {
         const file = stageAt(claimRun());
         const trailer = `\nOK=sample\t\x1b\r\u2028é\u{1F680}${'x'.repeat(90)}\nexit=0\n`;
@@ -1338,6 +1345,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     it.each([
       ['reviews', 'security', reviewNames, cleanReview.replace('Security', 'Performance'), 'the title names another report: performance'],
       ['research', 'external', externalNames, external.replace('External', 'Market'), 'the title names another report: market'],
+      ['research', 'external', externalNames, external.replace('External Research: Topic', ' '), 'the report title is a placeholder or empty'],
       ['reviews', 'security', reviewNames, cleanReview.replace('Security', '{Security}'), 'the report title is a placeholder or empty'],
       ['reviews', 'security', reviewNames, cleanReview.replace('Security', '...'), 'the report title is a placeholder or empty'],
     ])('refuses the %s/%s title with reason %s %s %s', (family, name, names, text, reason) => {
@@ -1395,6 +1403,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
 
     it.each([
       ['wrong first line', cleanReview.replace(reviewStart, 'Review Report'), 'no start line'],
+      ['an outer fence before extra report structure', '```md\n' + cleanReview + '```\n## More\n', 'no start line'],
       ['end line in capitals', cleanReview.replace(reviewEnd, reviewEnd.toUpperCase()), 'no end line'],
       ['end line twice', cleanReview.replace(reviewEnd, `${reviewEnd}\n${reviewEnd}`)],
       ['empty body', `${reviewStart}\n \n${reviewEnd}\n`],
@@ -1818,6 +1827,25 @@ describe('plan-files.cjs collect', () => {
     expect(collect(['security=@written'])).toEqual({ code: 2, line: '' });
     expect(fs.readdirSync(dir)).toEqual(before);
     expect(fs.readFileSync(source, 'utf8')).toBe('untouched');
+  });
+
+  it.each(['mode', 'owner', 'link'])('refuses a copy with a bad %s without a fallback or a save', defect => {
+    const source = path.join(copies, 's.md');
+    const other = path.join(root, 'other');
+    fs.writeFileSync(other, report('Security'), { mode: 0o600 });
+    if (defect === 'link') fs.symlinkSync(other, source);
+    else copy('s', report('Security'));
+    if (defect === 'mode') fs.chmodSync(source, 0o640);
+    if (defect === 'owner') {
+      const stat = cjsFs.fstatSync;
+      vi.spyOn(cjsFs, 'fstatSync').mockImplementation((fd, ...options) => {
+        const entry = stat(fd, ...options);
+        return Object.assign(entry, { uid: Number(entry.uid) + 1 });
+      });
+    }
+    expect(collect(['security=s'])).toEqual(saveLines('security: not saved (check failed)'));
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(fs.readFileSync(other, 'utf8')).toBe(report('Security'));
   });
 
   it('keeps a prior save and handles a read failure and an absent copy by name', () => {
