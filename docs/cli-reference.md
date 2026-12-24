@@ -165,24 +165,26 @@ npx devflow-kit archive notes <words>        # Search the lessons and the old de
 
 Devflow passes each other command to the archive, for example `devflow archive recall search <word>` or `devflow archive forget <session id>`. Run `devflow archive curation status` to see the state of the lessons.
 
-**Requirements.** The archive needs macOS or Linux, Node.js 22.22 or later, and a Git project. It does not support Windows or folders without Git. Submodules, separate Git folders and bare repositories are not supported. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons.
+**Requirements.** The archive needs macOS or Linux, Node.js 22.22 or later, and a Git project. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows, folders without Git, submodules, separate Git folders or bare repositories. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons.
 
 **Consent.** The file `~/.devflow/archive/consent.json` holds your choice for the machine and for each project. If the consent file exists, `--disable --project` sets a project to `no`. A later `--enable` for the machine does not change that. To turn the project on again, run `--enable --project`. If there is no consent file, `--disable --project` saves no choice. If you turn the archive on later, run `--disable --project` again to keep this project off. A repository can keep the archive off with `"curation": false` under `features` in its committed `.devflow/project.json`. No repository file can turn the archive on.
 
 **What it stores.** The store is `.git/archive-store/` in the main checkout, and all linked worktrees share it. Git does not add or share it. The archive removes known secrets before it writes a file. Redaction cannot find each secret. Parts of the copies go to Claude to write the lessons. The copies stay with no time limit until you delete them. Deletion of a clone deletes its store. A second clone is a new project with its own store. Claude Code's own memory stays as you set it, so a session can load notes from both.
 
-**Old decisions and pitfalls.** The archive never deletes the old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, `notes` finds the entries in force, with their old numbers. The setup turns off [curation](#curation) in that project, except if its personal config sets curation to `true`. Then both run. If you delete the old folder, its entries are gone.
+**Old decisions and pitfalls.** The archive never deletes the old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, `notes` finds the entries in force, with their old numbers. Setup turns off [curation](#curation) if the project has a `.devflow` folder. If the folder does not exist, `devflow archive --enable` leaves curation on. After Devflow creates the folder, run `devflow archive --enable` again. If the personal config sets curation to `true`, both run. If you delete the old folder, its entries are gone.
 
 **Version 4.0.0.** Version 4.0.0 removes working memory, curation and ambient mode. To keep the lessons, run `devflow archive --enable` and keep the old folder.
 
-**Way back.** `devflow archive --disable` stops the storage, removes the project hooks and restores the old curation setting. It keeps each store and prints its path and size. If the config file changed after the setup, the output names the file and the key that you must restore. To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
+**Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
+
+To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
 
 **Limits.**
 
-- The first session after the yes is not stored, because its hooks do not exist yet. Forked sessions are not stored.
+- If setup succeeds where you say Yes, the archive stores the next session in that project. In each other project, the first session sets it up. The archive stores the next session, not the first. It does not store forked sessions.
 - After a team commits `"curation": false`, an open session goes on until the next session start.
 - A symbolic link at `~/.devflow` or in the archive folder keeps the archive off. The command names the link.
-- If a setup fails, each session start shows one line with a code. Run `devflow archive --status` to see the cause.
+- If setup fails and no notice exists, the next session start can record a code but shows no archive notice. While the code stays, later starts show one line with the code. Run `devflow archive --status` to see the cause.
 - To repair damaged archive files, see [Installation Paths](reference/file-organization.md#installation-paths).
 
 A full uninstall turns the archive off and keeps each store. See [Uninstall](#uninstall).

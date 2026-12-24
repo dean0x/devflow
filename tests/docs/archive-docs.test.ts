@@ -69,6 +69,11 @@ const OLD_FOLDERS_CHANGELOG: Fact = {
   pattern: /old decisions and pitfalls[^\n]*`\.devflow\/curation\/` or its older folder/,
 };
 
+const CLAUDE_REQUIREMENT: Fact = {
+  name: 'the minimum Claude Code version and PATH requirement',
+  pattern: /Claude Code 2\.1\.286 or later, with `claude` on PATH/,
+};
+
 const WAY_BACK: Fact = {
   name: 'the way back to an older version',
   pattern: /To go back to an older version[^\n]*devflow archive --disable[^\n]*install that version and run `devflow init`/,
@@ -77,12 +82,16 @@ const WAY_BACK: Fact = {
 const REFERENCE_FACTS: readonly Fact[] = [
   ...DECISION_FACTS,
   OLD_FOLDERS,
+  CLAUDE_REQUIREMENT,
   { name: 'the store path', pattern: /`\.git\/archive-store\/`/ },
   { name: 'secrets can stay', pattern: /Redaction cannot find each secret/ },
   { name: 'no time limit', pattern: /no time limit/ },
-  { name: 'the first session', pattern: /first session[^\n]*is not stored/ },
-  { name: 'unsupported Git layouts', pattern: /Submodules, separate Git folders and bare repositories/ },
+  { name: 'the next session in this project', pattern: /If setup succeeds where you say Yes, the archive stores the next session in that project/ },
+  { name: 'the first session in other projects', pattern: /In each other project, the first session sets it up\. The archive stores the next session, not the first/ },
+  { name: 'the first start after failed setup', pattern: /the next session start can record a code but shows no archive notice/ },
+  { name: 'unsupported Git layouts', pattern: /submodules, separate Git folders or bare repositories/i },
   { name: 'the manual restore', pattern: /names the file and the key/ },
+  { name: 'the manual restore after store deletion', pattern: /deleted the store by hand, remove `features\.curation` from `\.devflow\/config\.json`/ },
   WAY_BACK,
   { name: 'the emergency stop', pattern: /delete `~\/\.devflow\/archive\/consent\.json`/ },
   { name: 'uninstall keeps the stores', pattern: /uninstall[^\n]*keeps each store/i },
@@ -100,7 +109,8 @@ describe('session archive docs', () => {
 
   it.each([
     ['CLI reference', ARCHIVE_SECTION, REFERENCE_FACTS],
-    ['README', README, [...DECISION_FACTS, OLD_FOLDERS]],
+    ['README', README, [...DECISION_FACTS, OLD_FOLDERS, CLAUDE_REQUIREMENT]],
+    ['init reference', sectionOf(read('docs/reference/init.md'), '**Session archive wizard step.**', /^\*\*/u), [CLAUDE_REQUIREMENT]],
     ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, OLD_FOLDERS_CHANGELOG, WAY_BACK]],
   ])('the %s states each fact', (_name, text, facts) => {
     expect(missing(text, facts)).toEqual([]);
