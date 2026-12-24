@@ -222,7 +222,8 @@ import type {
  * 10,102 -> 8,530: tracker routes, load rules and report fields move to Track.
  * 8,530 -> 8,759 (merge of #859 with #856): Git keeps the reference-root line and the shared completion block.
  */
-const BUDGET_GIT_MD = 8_759;
+// 8,759 -> 8,747: Git gives the step rule priority and shortens the temp file rule.
+const BUDGET_GIT_MD = 8_747;
 
 /**
  * Design-time derivation: the PRE-SPLIT capture of skills/git/SKILL.md, less the
@@ -435,12 +436,15 @@ const BUDGET_LOADED_SET_LINEAR = 39_606;
  * MAY BE LOWERED, NEVER RAISED. Registered as `budget-loaded-set-pr-host` in
  * tests/fixtures/numeric-floors.json.
  */
-const BUDGET_LOADED_SET_PR_HOST = 23_245;
+// 23,245 -> 23,233: the Git agent costs 12 fewer characters.
+const BUDGET_LOADED_SET_PR_HOST = 23_233;
 // The built preload is 17,157 characters. Neither op reads a tracker contract.
 // Add 15,427 for pr/ensure-pr-ready.md and its loads. Add 3,674 for pr/create-release.md.
-const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_584;
-const BUDGET_LOADED_SET_CREATE_RELEASE = 20_831;
-const BUDGET_LOADED_SET_GATHER_COMMIT_LIST = 17_217;
+// The shorter Git agent cuts 12 characters from each ceiling.
+// 32,584 -> 32,572; 20,831 -> 20,819; 17,217 -> 17,205.
+const BUDGET_LOADED_SET_ENSURE_PR_READY = 32_572;
+const BUDGET_LOADED_SET_CREATE_RELEASE = 20_819;
+const BUDGET_LOADED_SET_GATHER_COMMIT_LIST = 17_205;
 const CODE_HOST_CEILINGS = {
   'ensure-pr-ready': BUDGET_LOADED_SET_ENSURE_PR_READY,
   'create-release': BUDGET_LOADED_SET_CREATE_RELEASE,

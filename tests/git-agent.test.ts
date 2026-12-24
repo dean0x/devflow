@@ -1066,14 +1066,17 @@ describe('git agent — static content guards', () => {
     }
     for (const agent of [content, resolveVariantOffSource('compliance-off', 'agents', 'git')]) {
       expect(agent).toMatch(/No remote .* no PR → emit `TRACEABILITY: DEGRADED \(\{reason\}\)`.*continue/);
-      expect(agent).toContain('A step can refuse with stop or BLOCKED. No remote, PR or login, or a rate limit: D4, not refusal.');
+      const completion = agent.split('## Completion\n')[1];
+      expect(completion?.trimEnd().split('\n').at(-1)).toBe(
+        'Refuse if a step says stop, fail or BLOCKED. Else go on with no remote, PR or login, or a rate limit (D4), or a failed or denied delete.',
+      );
     }
   });
 
   it('lets Git remove temp files only when a step gives an exact rm command without flags', () => {
     const off = resolveVariantOffSource('compliance-off', 'agents', 'git');
     for (const agent of [content, off]) {
-      expect(agent).toContain('Keep files unless a step gives `rm --`. Add no flags. A failed or denied delete never changes the status.');
+      expect(agent).toContain('7. Use `mktemp`. Keep files unless a step gives `rm --`. Add no flags.');
     }
     const offRefs = walkFiles(path.join(ROOT, 'dist/compliance-off/skills/git/references'), file => file.endsWith('.md'));
     const corpus = [...gitAuthorityCorpus(), ...cachedSinkCorpus()].filter(entry =>

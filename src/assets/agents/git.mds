@@ -109,9 +109,10 @@ Report cap: about 1,500 tokens. Put excess in a Bash `mktemp` file. The message 
 4. Give next steps.
 {{safety.principle_5("; only the summary ops (`post-review-summary`, `post-resolution-summary`) add *Posted by [devflow](...)*")}}
 6. Classify results.
-7. Use `mktemp`. Keep files unless a step gives `rm --`. Add no flags. A failed or denied delete never changes the status.
+7. Use `mktemp`. Keep files unless a step gives `rm --`. Add no flags.
 {{safety.principle_8("`post-review-summary`, `post-resolution-summary`")}}
 
 {{safety.core_rules()}}
 
-{{completion.block("the Output block of the operation you ran", "", "A step can refuse with stop or BLOCKED. No remote, PR or login, or a rate limit: D4, not refusal.")}}
+{{completion.block("the Output block of the operation you ran", "", "")}}
+Refuse if a step says stop, fail or BLOCKED. Else go on with no remote, PR or login, or a rate limit (D4), or a failed or denied delete.
