@@ -476,6 +476,8 @@
       ".claude/rules/devflow/security.md"
     ],
     "scripts": [
+      ".devflow/scripts/archive-start.cjs",
+      ".devflow/scripts/archive.mjs",
       ".devflow/scripts/ci-wait.cjs",
       ".devflow/scripts/claude-md-audit.cjs",
       ".devflow/scripts/core/agent-frontmatter.js",
@@ -578,6 +580,9 @@
       ".devflow/scripts/hud/tokenmeter.js",
       ".devflow/scripts/hud/transcript.js",
       ".devflow/scripts/knowledge-okf.cjs",
+      ".devflow/scripts/lib/archive-consent.cjs",
+      ".devflow/scripts/lib/archive-runtime.cjs",
+      ".devflow/scripts/lib/archive-setup.cjs",
       ".devflow/scripts/lib/knowledge-format.cjs",
       ".devflow/scripts/lib/project-config.cjs",
       ".devflow/scripts/package.json",
