@@ -1,7 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle } from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
@@ -108,6 +108,24 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(await updateArchiveBundle(devflow, { packageDir })).toEqual({ ok: true, value: { updated: false } });
     expect(readdirSync(archive)).toEqual(['consent.json']);
     expect(readFileSync(file, 'utf8')).toBe('{}');
+  });
+
+  it('does not select a new bundle if the open consent file has a different owner', async () => {
+    await seed(V1);
+    const packageDir = fixture(V2);
+    const file = consent().consentPath(devflow);
+    const before = readFileSync(file);
+    const foreign = fs.statSync(file);
+    foreign.uid += 1;
+    const stat = vi.spyOn(fs, 'fstatSync').mockReturnValueOnce(foreign);
+    try {
+      expect(await updateArchiveBundle(devflow, { packageDir })).toEqual({ ok: true, value: { updated: false } });
+    } finally {
+      stat.mockRestore();
+    }
+    expect(readFileSync(file).equals(before)).toBe(true);
+    expect(existsSync(join(archive, V2))).toBe(false);
+    expect(await updateArchiveBundle(devflow, { packageDir })).toEqual({ ok: true, value: { updated: true } });
   });
 
   it('keeps the previous consent when the optional package is absent', async () => {
