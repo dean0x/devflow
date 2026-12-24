@@ -629,8 +629,9 @@ function parseCopyEvent(input) {
   } else if (event.hook_event_name === 'SubagentStop' && typeof event.permission_mode === 'string' && event.permission_mode !== 'auto') {
     text = event.last_assistant_message;
   }
-  // A JSON escape can supply a lone surrogate. UTF-8 would replace it and change the reply.
-  return typeof text === 'string' && text.isWellFormed() ? { id: event.agent_id, bytes: Buffer.from(text, 'utf8') } : null;
+  if (typeof text !== 'string') return null;
+  // A reply with no exact UTF-8 form cancels a copy but cannot create one.
+  return { id: event.agent_id, bytes: text.isWellFormed() ? Buffer.from(text, 'utf8') : Buffer.alloc(0) };
 }
 
 /** @param {fs.Stats} stat @param {number} uid */

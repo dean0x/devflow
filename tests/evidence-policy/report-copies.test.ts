@@ -240,7 +240,11 @@ describe('private report copies', () => {
     expect(fs.readdirSync(copies)).toEqual([]);
   });
 
-  it.each([report.replace('findings', 'issues'), 'Short reply.'])('cancels a copy on a different reply: %j', text => {
+  it.each([
+    report.replace('findings', 'issues'),
+    'Short reply.',
+    report.replace('findings', '\ud800'),
+  ])('cancels a copy on a different reply: %j', text => {
     arm();
     send(handback());
     send(handback());
