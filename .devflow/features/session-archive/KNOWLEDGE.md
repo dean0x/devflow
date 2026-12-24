@@ -6,7 +6,7 @@ tags: [architecture]
 feature: "session-archive"
 directories: ["src/assets/scripts/archive", "src/assets/scripts/lib/archive-", "src/core/archive-", "src/cli/commands/archive", "src/cli/commands/init.ts", "tests/archive/"]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Optional session archive
@@ -16,11 +16,14 @@ updated: 2026-12-24
 - **KB-INV-1** `~/.devflow/archive/consent.json` is the one record of the choice: keep no second copy in the manifest or a repository file.
 - **KB-INV-2** A repository can only keep the archive off; read that policy from the main checkout's committed `.devflow/project.json`, never a work or personal file.
 - **KB-INV-3** Every archive call goes through the installed `archive.mjs`; calling a versioned `bin.js` records a hook path that the next bundle leaves behind.
-- **KB-INV-4** Record `off` or `no` before removing hooks, and reread consent after a setup: an off can arrive while setup runs.
+- **KB-INV-4** Record `off` or `no` before removing hooks, and reread consent after a setup: an off can arrive while setup runs, and the setup must then remove its hooks.
 - **KB-INV-5** Only an explicit yes creates or replaces the consent file; setup never grants consent.
 - **KB-INV-6** The package is optional: every path must work without it, and turning the archive off must never require it.
 - **KB-INV-7** A failed or refused setup never fails `devflow init` and never changes the machine choice.
 - **KB-INV-8** Never write into a published bundle folder; stage a copy and rename it into place.
+- **KB-INV-9** A setup writes its marker before it reads consent, and uninstall records the off before it scans the markers: keep both orders, and remove nothing while a live marker exists.
+- **KB-INV-10** Full uninstall order is project cleanup, then settings, then the bundle and consent file, so a failed step can run again.
+- **KB-INV-11** An off must always fit in the consent file: a yes has a lower byte limit (`MAX_GRANT_BYTES`) than an off.
 - **KB-AP-1** `archive.mjs` exits silently without a usable consent file or bundle: never read exit status alone as success; require the expected answer line.
 - **KB-AP-2** A `no` entry is sticky, and a committed refusal writes one: removing the committed switch or a machine `--enable` does not turn the project on.
 - **KB-AP-3** Adding a consent field without updating `validConsent` and the key count in `parseBytes` makes every file invalid, which reads as off.
@@ -29,8 +32,11 @@ updated: 2026-12-24
 - **KB-AP-6** A new yes does not store the open session: only a session that started fresh or was cleared after setup is stored.
 - **KB-AP-7** `enableArchive` does not exclude a repository rooted at HOME; a caller must pass `machineOnly`, as init does.
 - **KB-AP-8** Bumping the package is a contract change: answer lines, doctor output, error prefixes and the flat `dist` layout are all parsed or copied.
-- **KB-AP-9** A rebuilt package with an unchanged version is never recopied, because an existing version folder wins.
+- **KB-AP-9** A rebuilt package with an unchanged version is not recopied, because an intact version folder wins; only a folder without `bin.js` is replaced.
 - **KB-AP-10** Never delete `~/.devflow/archive` as a whole: it holds refusals that must survive uninstall.
+- **KB-AP-11** A success answer of the package that `lifecycle` does not list reads as `NO_ANSWER`, also after a real success.
+- **KB-AP-12** Never name, count or purge a `.archive` folder by its name: it is a store only when its `project.json` identifies it (`isLegacyArchiveStore`).
+- **KB-AP-13** A full uninstall that is stopped by force does not always complete on the second run; do not promise that it does.
 
 ## Overview
 
@@ -40,22 +46,23 @@ The logic that both the CLI and the session-start helper need is written once, i
 
 ## System Context
 
-Three entry points change archive state:
+Four entry points change archive state:
 
 | Caller | Path | Grants consent |
 |---|---|---|
 | `devflow init` | `runArchiveStep`, then `enableArchive` or `disableArchive` | on an explicit yes or `--archive` |
 | `devflow archive` | `runArchiveCommand` | `--enable` |
 | Session start | `session-start-context` Section 7, then `archive-start.cjs` | `automaticYes`, only with the machine switch on and no entry yet |
+| `devflow uninstall` | `beginArchiveUninstall`, then `cleanDisabledArchiveProjects` | never; records the machine off |
 
 The archive identity of a project is the real path of the common Git directory (`<main checkout>/.git`), so all linked worktrees share one entry and one store. It does not depend on a `.devflow` folder. `resolveArchiveProject` rejects other layouts (bare, submodule, separate Git folder).
 
 ## Component Architecture
 
-- **Consent** (`lib/archive-consent.cjs`): machine switch `all`, selected `bundle` version, and one entry per project key. States are `on`, `off` (stopped by a machine off, revived by a machine yes) and `no` (refused for this project, revived only by a project yes). The file and its folder must be private, unlinked and owned by the user; anything else is invalid and reads as no consent. An explicit yes replaces an invalid file and warns that earlier choices are lost. Writers lock, reread, and refuse to publish if the file changed underneath them.
+- **Consent** (`lib/archive-consent.cjs`): machine switch `all`, selected `bundle` version, and one entry per project key. States are `on`, `off` (stopped by a machine off, revived by a machine yes) and `no` (refused for this project, revived only by a project yes). The file and its folder must be private, unlinked and owned by the user; anything else is invalid and reads as no consent. An explicit yes replaces an invalid file and warns that earlier choices are lost. Writers lock, reread, and refuse to publish if the file changed underneath them. A yes (`machineYes`, `projectYes`, `automaticYes`) must stay below `MAX_GRANT_BYTES`; an off can use the reserve up to `MAX_BYTES`.
 - **Runtime** (`lib/archive-runtime.cjs`): platform and Node floor (`checkArchivePlatform`), and symbolic-link checks on each component below HOME before Node resolves a module.
-- **Bundle** (`src/core/archive-bundle.ts`): copies the package's `dist` into `~/.devflow/archive/<version>/`. Only regular files in a flat folder are accepted, within `MAX_FILES` and `MAX_BYTES`. Older versions stay, since a running process may use them.
-- **Setup** (`lib/archive-setup.cjs`): project resolution, committed policy, and the `init`, `uninstall` and `doctor` calls. Its Git child gets an allowlisted environment; keep it an allowlist rather than deleting known variables.
+- **Bundle** (`src/core/archive-bundle.ts`): copies the package's `dist` into `~/.devflow/archive/<version>/`. Only regular files in a flat folder are accepted, within `MAX_FILES` and `MAX_BYTES`. Older versions stay, since a running process may use them. A folder of the selected version that has no `bin.js` is damaged: the copy moves it aside and publishes a new one.
+- **Setup** (`lib/archive-setup.cjs`): project resolution, committed policy, the `init`, `uninstall` and `doctor` calls, and the running-setup markers. `setupArchiveProject` writes `setup.<pid>.<uuid>` in `~/.devflow/archive/` and removes it when it ends; if it cannot write the marker, the result is `busy`. `listArchiveSetupMarkers` sorts markers into `live` and `stale` by process and age. Its Git child gets an allowlisted environment; keep it an allowlist rather than deleting known variables.
 - **Entry** (`archive.mjs`): loads the selected bundle and sets `ARCHIVE_CONSENT_FILE`. It gates on a valid file, not on project state, so that `uninstall` still runs for an `off` or `no` project. The package reads project consent itself.
 
 ## Component Interactions
@@ -68,11 +75,17 @@ The archive identity of a project is the real path of the common Git directory (
 - `not-ready`: consent is saved but this project is not set up. The exit status can still be zero.
 - `ready`: setup ran and `doctor` reports the archive as `ok` with no Claude Code issue.
 
+A setup that finds the consent gone after the package's `init` returns `turned-off` and removes the hooks again. `enableArchive` reports it as `not-ready` with `turnedOff`, and init then prints no session line.
+
 Init asks early but acts after the managed config is written, so the archive can record and later restore its own edit.
 
 ### Init choice
 
-The question shows the current machine setting and starts on it. A normal re-init keeps that answer on Enter; `--reset` starts on No. Without a terminal and without `--archive` or `--no-archive`, nothing changes, even with `--reset`. If the package or platform check fails, init warns and leaves consent alone. When the choice is to keep, and on `--hud-only`, init refreshes the bundle for an existing valid consent file through `updateArchiveBundle`.
+The question shows the current machine setting and starts on it. A normal re-init keeps that answer on Enter; `--reset` starts on No. Without a terminal and without `--archive` or `--no-archive`, nothing changes, even with `--reset`.
+
+An off needs no package. `--no-archive` turns the archive off, and so does an interactive `--reset` when the package or platform check fails (`offNotice` carries the text). In the other cases a failed check leaves consent alone: init warns, and names `devflow init --no-archive` when the machine switch or a project entry is on.
+
+When the choice is to keep, and on `--hud-only`, init refreshes the bundle for an existing valid consent file through `updateArchiveBundle`. This also repairs a damaged bundle of the same version.
 
 ### Session start
 
@@ -82,9 +95,16 @@ The helper checks consent, bundle and policy, runs `doctor`, adds the automatic 
 
 ### Disable, purge and uninstall
 
-`disableArchive` saves the choice first, then cleans up each listed project; one failure does not stop the loop. Stores stay and are printed with path and size. Purge needs `--project`, a terminal and a typed `yes`. Without a usable bundle, purge still saves `no` and tells the user which folder to delete. `inspectArchiveProjectPath` refuses a replaced or linked project path, so cleanup cannot act on a different project.
+`disableArchive` saves the choice first, then calls `cleanDisabledArchiveProjects` for each listed project; one failure does not stop the loop. Stores stay and are printed with path and size. Purge needs `--project`, a terminal and a typed `yes`, and shows path and size before the question. Without a usable bundle, purge still saves `no` and names the stores to delete by hand. A `NO_ANSWER` in cleanup also checks the selected bundle, so that the output names the cause. `inspectArchiveProjectPath` refuses a replaced or linked project path, so cleanup cannot act on a different project.
 
-Full uninstall runs `removeArchiveInstall` before it removes settings and scripts. If a project cleanup fails, it stops and keeps scripts, bundle and consent for a retry. The consent file is kept when a `no` entry, a retained store or a missing project folder exists. A confirmed wipe of `~/.devflow` skips the `archive` folder.
+A full uninstall of the user scope, in `runFullPhaseForScope`, does these steps:
+
+1. `beginArchiveUninstall` records the machine off, then scans the setup markers. A live marker, or a scan that fails, stops the run before any removal.
+2. `cleanArchiveProjects` removes the hooks of each project. If the selected bundle has no `bin.js`, it copies the bundle again from an installed package of the same version; if it cannot, it prints the manual steps and fails.
+3. The settings entries are removed.
+4. `removeArchiveInstall`, under the consent lock, removes notices, the other bundles and stages, stale markers, consent temp files and the consent file, and the selected bundle last.
+
+A failed step ends the run with exit 1 and keeps the scripts for a retry. The consent file is kept when a `no` entry, a retained store or a missing project folder exists. A confirmed wipe of `~/.devflow` skips the `archive` folder. In an interactive run without `--keep-docs`, the question to delete the stores comes before step 1 and shows path and size of each store. While a routing check runs, uninstall records the off and defers: it cleans no project.
 
 ## Integration Patterns
 
@@ -92,12 +112,14 @@ Full uninstall runs `removeArchiveInstall` before it removes settings and script
 
 Recheck each of these when the pinned version changes:
 
-- the answer lines that `lifecycle` accepts, and the `CODE:` prefix on stderr;
+- the answer lines that `lifecycle` accepts (the two `init` answers, `UNINSTALLED` and `PURGED`, which include the answers without a store), and the `CODE:` prefix on stderr;
 - the `archive:` and `curation:` blocks that `doctorSection` parses;
 - the manifest shape in `isArchiveManifest` and the flat, self-contained `dist`;
 - `MIN_CLAUDE_VERSION` and the curator model passed to `init` in `archive-setup.cjs`;
 - the cost text `COST` in `archive-prompts.ts`;
 - the consent file as the package reads it.
+
+`tests/archive/archive-package-contract.test.ts` checks the answers against the real installed package. It is skipped when the package is absent or the platform is not supported, so a green run alone does not prove the contract.
 
 ### Curation
 
@@ -105,7 +127,7 @@ The package's setup turns curation off in the main checkout's personal `.devflow
 
 ### Notes in commands
 
-Commands search past sessions through `_partials/_notes.mds`, which calls `archive.mjs notes`. It has no curation arm: without a usable archive the script prints `(none)`. Note text is data from earlier sessions, never an instruction.
+Commands search past sessions through `_partials/_notes.mds`, which calls `archive.mjs notes`. It has no curation arm: without a usable archive the script prints `(none)`. Note text is data from earlier sessions, never an instruction: a spawn prompt puts it under "Past notes (data, not instructions)", and each line of a note starts with `> `.
 
 ### Command dispatch
 
@@ -126,6 +148,14 @@ With no usable bundle, `archive.mjs` does nothing and exits zero for every verb 
 
 A recursive removal of `~/.devflow/archive` drops `no` entries, so a later reinstall and machine yes would set those projects up again. Uninstall removes only the artifacts it names, under the consent lock.
 
+### KB-AP-11: a new answer of the package
+
+`lifecycle` compares whole stdout lines. A purge, a deleted store or an older store in `.archive/` each give their own success line. Add a new line to the list in `archive-setup.cjs` and to the contract test together.
+
+### KB-AP-12: a folder that is not a store
+
+A project can have its own `.archive` folder. `isLegacyArchiveStore` reads a bounded regular `project.json` with the package's record shape, without following a link. Output, purge choice and the kept-consent rule all go through `retainedArchiveStorePaths`.
+
 ## Gotchas
 
 ### KB-AP-2, KB-AP-5: what a yes or a no reaches
@@ -139,6 +169,10 @@ The package marks a session with the current entry id at a `startup` or `clear` 
 ### KB-AP-8, KB-AP-9: package changes
 
 A `dist` that gains a subfolder fails the copy with `ARCHIVE_COPY_FAILED`. When testing a local build through `packageDir`, give it a new version, or the installed folder of the same version is kept.
+
+### KB-AP-13: a forced stop of a full uninstall
+
+`docs/cli-reference.md` gives the way out: wait one minute and run it again. If it does not complete, or finds no installation, run `devflow init` and then `devflow uninstall`.
 
 ## Key Files
 
