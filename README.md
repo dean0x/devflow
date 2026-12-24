@@ -91,9 +91,11 @@ See every step in the [command guide](https://github.com/dean0x/devflow/blob/mai
 
 Let Claude plan, Codex review and Kimi test. Choose the provider, the model and the effort for each agent, with Cursor models too. Claude hits its limit? Your agents move to the fallback you picked and keep working.
 
+Connect your other providers, then pick a model for each agent:
+
 ```bash
-npx devflow-kit proxy --enable   # connect your other providers
-npx devflow-kit agents           # pick a model for each agent
+npx devflow-kit proxy --enable
+npx devflow-kit agents
 ```
 
 ## Built for enterprise requirements
@@ -115,9 +117,10 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 ## Start the factory
 
 ```bash
-npx devflow-kit init --recommended   # the recommended setup
-npx devflow-kit init                 # or choose each part yourself
+npx devflow-kit init --recommended
 ```
+
+That's the recommended setup. Run `npx devflow-kit init` to choose each part yourself.
 
 Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
 
