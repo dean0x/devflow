@@ -1,27 +1,27 @@
 /**
  * The doc sites of the /implement and /resolve level references (TP-6, an item of the test plan of PR #574, which
- * implements #481). The sites are the `devflow gates` text, README.md, docs/cli-reference.md and
+ * implements #481). The sites are the `devflow gates` text, docs/team-settings.md, docs/cli-reference.md and
  * docs/commands.md. Each site that covers a command states the effect of each shipped row of that command exactly once,
  * and no site keeps a retired "no rows" claim. The check runs through the named collector `collectDocSiteDefects`, and
  * known-bad probes run over the same collector.
  *
  * The check proves that a site carries the effect phrase once. It does not prove which command the phrase names: a site
  * that covers both commands and names one satisfies the check for both. It does not prove which level the phrase names
- * at a site that covers every level, so a README line that names only `lean` passes. The init hints are no site: each hint
+ * at a site that covers every level, so a docs/team-settings.md line that names only `lean` passes. The init hints are no site: each hint
  * is a short label that fits an 80-column terminal and states only some effects of a level, never the effect of every row.
  * The full effects live in `GATE_LEVEL_EFFECT`, in `devflow gates` and in the docs. The facet rows of
  * `tests/gate-level-prompts.test.ts` tie the levels whose hint says "no Polish" to the `devflow gates` clause that names them.
  *
  * Two more checks sit beside it. A `ROW_EFFECTS` entry that names no shipped row is reported, so a retired row sends
- * someone back to the docs. The three sites that state the lean Harden skip in detail (the README, docs/cli-reference.md
+ * someone back to the docs. The three sites that state the lean Harden skip in detail (docs/team-settings.md, docs/cli-reference.md
  * and the /implement section of docs/commands.md) each state the two report notes of the `harden-scope` bullet once, and
  * state the skip in a sentence that names `lean` and neither `standard` nor `full`. The two docs hold the same block.
  * Two level effects of `/implement` have no row, because the command text sets them itself (X1): at `standard` and `lean` it
  * skips the Polish spawn, and Phase 5 runs "one Evaluate pass". Each site that covers `/implement` says each once, as it did
  * when a row set them (`COMMAND_EFFECTS`), and the compiled command holds the text that sets each one. Two more phrases of the route
- * after that pass are checked on their own: the README, docs/cli-reference.md and the /implement section of docs/commands.md
+ * after that pass are checked on their own: docs/team-settings.md, docs/cli-reference.md and the /implement section of docs/commands.md
  * each state "one Fix round" once, and the two docs state the route of a Fix round that does not complete ("anything other
- * than COMPLETE") once. The README leaves that sentence out. This is a known limit, so the check does not hold it to one.
+ * than COMPLETE") once. docs/team-settings.md leaves that sentence out. This is a known limit, so the check does not hold it to one.
  * The `2 Global Triage` row of the /resolve reference (`pass level`) has the effect "applies severity tiers": each site that
  * covers `/resolve` says it once.
  * Three claims of the self-review and re-validation fixes are checked once per site: each Harden block of the two docs says Harden
@@ -135,7 +135,7 @@ function collectEffectCountDefects(site: DocSite, shipped: readonly ShippedRows[
  * effect of that row exactly once. Once any table has a row, no site keeps a retired claim. While no table has a row, no
  * site owes an effect and none is barred a retired claim. The match is on a phrase: it does not tell which command the
  * phrase names, so a site that covers both commands and names one satisfies the check for both. It does not tell which
- * level the phrase names either, so a README line that names only `lean` passes.
+ * level the phrase names either, so a docs/team-settings.md line that names only `lean` passes.
  * The defects come in this order: the unregistered rows, then for each site its retired claims and its effect counts.
  */
 export function collectDocSiteDefects(sites: readonly DocSite[], refs: Readonly<Record<string, string>>, effects: ReadonlyMap<string, RegExp> = ROW_EFFECTS): string[] {
@@ -255,7 +255,7 @@ function sectionOfDoc(file: string, text: string, heading: string): string {
 
 /** A doc site as the product carries it, with the length below which the read has surely failed. */
 interface ReadSite extends DocSite { readonly min: number }
-const README_TEXT = readFileSync(path.join(ROOT, 'README.md'), 'utf-8')
+const TEAM_SETTINGS_TEXT = readFileSync(path.join(ROOT, 'docs', 'team-settings.md'), 'utf-8')
 const CLI_REFERENCE_TEXT = readFileSync(path.join(ROOT, 'docs', 'cli-reference.md'), 'utf-8')
 const COMMANDS_DOC_TEXT = readFileSync(path.join(ROOT, 'docs', 'commands.md'), 'utf-8')
 const CHANGELOG_TEXT = readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf-8')
@@ -267,26 +267,26 @@ function changelogSectionOf(heading: string): string {
   return found[0]
 }
 const BOTH_COMMANDS: DocSite['cmds'] = ['implement', 'resolve']
-/** The texts that say what a level does to /implement and /resolve. Only the README, cli-reference and commands doc paragraphs and sections that name the level are read, so a "no Polish" elsewhere in a file cannot satisfy the check. */
-const README_SITE: ReadSite = { label: 'the README.md Gate level paragraph', text: paragraphOf('README.md', README_TEXT, OPEN), cmds: BOTH_COMMANDS, min: 500 }
+/** The texts that say what a level does to /implement and /resolve. Only the team-settings, cli-reference and commands doc paragraphs and sections that name the level are read, so a "no Polish" elsewhere in a file cannot satisfy the check. */
+const TEAM_SETTINGS_SITE: ReadSite = { label: 'the docs/team-settings.md Gate level paragraph', text: paragraphOf('docs/team-settings.md', TEAM_SETTINGS_TEXT, OPEN), cmds: BOTH_COMMANDS, min: 500 }
 const CLI_REFERENCE_SITE: ReadSite = { label: 'the docs/cli-reference.md What reads it paragraph', text: paragraphOf('docs/cli-reference.md', CLI_REFERENCE_TEXT, '**What reads it.**'), cmds: BOTH_COMMANDS, min: 500 }
 const CHANGELOG_TIERS_SITE: ReadSite = { label: 'the CHANGELOG.md severity tiers upgrade note', text: changelogSectionOf('Upgrade notes — Severity tiers by level'), cmds: ['resolve'], min: 500 }
 const COMMANDS_IMPLEMENT_SITE: ReadSite = { label: 'the docs/commands.md /implement section', text: sectionOfDoc('docs/commands.md', COMMANDS_DOC_TEXT, '## /implement'), cmds: ['implement'], min: 500 }
 const DOC_SITES: readonly ReadSite[] = [
   { label: 'the devflow gates text', text: GATE_LEVEL_EFFECT, cmds: BOTH_COMMANDS, min: 150 },
-  README_SITE,
+  TEAM_SETTINGS_SITE,
   CLI_REFERENCE_SITE,
   COMMANDS_IMPLEMENT_SITE,
   { label: 'the docs/commands.md /resolve section', text: sectionOfDoc('docs/commands.md', COMMANDS_DOC_TEXT, '## /resolve'), cmds: ['resolve'], min: 500 },
 ]
 /** The sites that state the lean Harden skip in detail: the report notes and the level are checked at each. */
-const HARDEN_DETAIL_SITES: readonly ReadSite[] = [README_SITE, CLI_REFERENCE_SITE, COMMANDS_IMPLEMENT_SITE]
+const HARDEN_DETAIL_SITES: readonly ReadSite[] = [TEAM_SETTINGS_SITE, CLI_REFERENCE_SITE, COMMANDS_IMPLEMENT_SITE]
 /** The two docs of the commands that carry one block for the Harden skip: the block is the same text at both. */
 const HARDEN_SHARED_SITES: readonly ReadSite[] = [CLI_REFERENCE_SITE, COMMANDS_IMPLEMENT_SITE]
 const HARDEN_NOTES: readonly string[] = hardenNotesOf(REFS.implement)
-/** The sites that state the Fix round after the single Evaluate pass: the README and the two docs. */
-const FIX_ROUND_SITES: readonly ReadSite[] = [README_SITE, CLI_REFERENCE_SITE, COMMANDS_IMPLEMENT_SITE]
-/** The sites that state the route of a Fix round that does not complete: the two docs. The README leaves the sentence out, a known limit. */
+/** The sites that state the Fix round after the single Evaluate pass: docs/team-settings.md and the two docs of the commands. */
+const FIX_ROUND_SITES: readonly ReadSite[] = [TEAM_SETTINGS_SITE, CLI_REFERENCE_SITE, COMMANDS_IMPLEMENT_SITE]
+/** The sites that state the route of a Fix round that does not complete: the two docs of the commands. docs/team-settings.md leaves the sentence out, a known limit. */
 const FIX_ROUTE_SITES: readonly ReadSite[] = [CLI_REFERENCE_SITE, COMMANDS_IMPLEMENT_SITE]
 /** The checks of the route after the single Evaluate pass, over the real sites. */
 const EVALUATE_ROUTE_CHECKS: readonly RouteCheck[] = [
@@ -340,7 +340,7 @@ describe('the doc sites state the effect of each shipped row and keep no retired
   it('the sites are the registered ones, each read from the product, and the shipped tables leave no defect', () => {
     expect(DOC_SITES.map(s => `${s.label}: ${s.cmds.join(', ')}`)).toEqual([
       'the devflow gates text: implement, resolve',
-      'the README.md Gate level paragraph: implement, resolve',
+      'the docs/team-settings.md Gate level paragraph: implement, resolve',
       'the docs/cli-reference.md What reads it paragraph: implement, resolve',
       'the docs/commands.md /implement section: implement',
       'the docs/commands.md /resolve section: resolve',
@@ -377,7 +377,7 @@ describe('the doc sites state the effect of each shipped row and keep no retired
   })
 
   it('the gate help and command docs say when a finding gets no fix or ticket', () => {
-    const sites = DOC_SITES.filter(({ label, cmds }) => cmds.includes('resolve') && label !== README_SITE.label)
+    const sites = DOC_SITES.filter(({ label, cmds }) => cmds.includes('resolve') && label !== TEAM_SETTINGS_SITE.label)
     for (const { label, text } of sites) {
       expect(text, label).toMatch(/applies severity tiers[^.]*\. [^.]*no real effect[^.]*no fix or ticket\./)
     }
@@ -580,7 +580,7 @@ describe('the doc sites state the effect of each shipped row and keep no retired
 
   it('the detailed Harden sites are the registered ones, the notes are the ones the shipped bullet sets, and the real texts leave no defect', () => {
     expect(HARDEN_DETAIL_SITES.map(s => s.label)).toEqual([
-      'the README.md Gate level paragraph',
+      'the docs/team-settings.md Gate level paragraph',
       'the docs/cli-reference.md What reads it paragraph',
       'the docs/commands.md /implement section',
     ])
@@ -644,9 +644,9 @@ describe('the doc sites state the effect of each shipped row and keep no retired
       ])
     })
 
-    it('known-bad probes (real sites): the checks cover the README and the two docs for the Fix round, the two docs for the route, and the real texts leave no defect', () => {
+    it('known-bad probes (real sites): the checks cover docs/team-settings.md and the two docs of the commands for the Fix round, the two docs for the route, and the real texts leave no defect', () => {
       expect(FIX_ROUND_SITES.map(s => s.label)).toEqual([
-        'the README.md Gate level paragraph',
+        'the docs/team-settings.md Gate level paragraph',
         'the docs/cli-reference.md What reads it paragraph',
         'the docs/commands.md /implement section',
       ])
@@ -674,7 +674,7 @@ describe('the doc sites state the effect of each shipped row and keep no retired
     it('the checks cover the sites of /implement, and the real texts and the compiled command leave no defect', () => {
       expect(IMPLEMENT_SITES.map(s => s.label)).toEqual([
         'the devflow gates text',
-        'the README.md Gate level paragraph',
+        'the docs/team-settings.md Gate level paragraph',
         'the docs/cli-reference.md What reads it paragraph',
         'the docs/commands.md /implement section',
       ])

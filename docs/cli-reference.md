@@ -454,6 +454,17 @@ npx devflow-kit rules --list         # Show all available rules with install sta
 npx devflow-kit rules list           # List all rules with install status and shadow state
 ```
 
+A rule is a short text that Claude reads with your prompts. Five core rules load in each project: `security`, `engineering`, `quality`, `reliability` and `context-economy`. The rules of the optional plugins load only for matching files:
+
+| Rule | Files |
+|---|---|
+| `typescript` | `.ts`, `.tsx` |
+| `react` | `.tsx`, `.jsx` |
+| `accessibility`, `ui-design` | `.tsx`, `.jsx`, `.css`, `.scss` |
+| `go`, `java`, `python`, `rust` | `.go`, `.java`, `.py`, `.rs` |
+
+Rules install from your selected plugins only. The `compliance` and `behavior` rules install when you turn on those features.
+
 ## HUD (Status Line)
 
 ```bash
@@ -528,6 +539,8 @@ npx devflow-kit security --enable            # Install deny list (user settings,
 npx devflow-kit security --enable --managed  # Install into system managed settings
 npx devflow-kit security --disable           # Remove the deny list from all locations
 ```
+
+The deny list holds 170 entries: 145 blocked `Bash` operations, such as `sudo`, `mkfs` or a recursive delete of your home folder, and 25 `Read` patterns for files that can hold secrets, such as `.env` and private keys. Claude Code refuses these calls. Init installs the list into your user settings by default.
 
 ## Safe-Delete
 

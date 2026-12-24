@@ -24,7 +24,7 @@ import { CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME, LEGACY_NAMES } from '../.
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const CHANGELOG = readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
-const README = readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+const TEAM_SETTINGS = readFileSync(path.join(ROOT, 'docs', 'team-settings.md'), 'utf8');
 
 const ENTRY_HEADING = '### Upgrade notes — Curation rename';
 const LINT_PACK_HEADING = '### Upgrade notes — Lint pack';
@@ -237,10 +237,10 @@ describe('CHANGELOG curation rename entry', () => {
     expect(missingItems(entryOf(holder ?? { label: '', text: '' }) ?? '')).toEqual([]);
   });
 
-  it('README carries the mixed-version advice', () => {
-    expect(README).toMatch(/features\.learning/);
-    expect(README).toMatch(/features\.curation/);
-    expect(README).toMatch(/every (team )?member runs 3\.8/);
+  it('docs/team-settings.md carries the mixed-version advice', () => {
+    expect(TEAM_SETTINGS).toMatch(/features\.learning/);
+    expect(TEAM_SETTINGS).toMatch(/features\.curation/);
+    expect(TEAM_SETTINGS).toMatch(/every (team )?member runs 3\.8/);
   });
 });
 
