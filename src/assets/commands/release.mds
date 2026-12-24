@@ -12,10 +12,10 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/release v1.2.3          (explicit version)
-/release patch           (bump type: patch | minor | major)
-/release --dry-run       (simulate release, show plan without executing)
-/release                 (interactive: ask for version)
+/devflow:release v1.2.3          (explicit version)
+/devflow:release patch           (bump type: patch | minor | major)
+/devflow:release --dry-run       (simulate release, show plan without executing)
+/devflow:release                 (interactive: ask for version)
 ```
 
 ## Input

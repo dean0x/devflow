@@ -13,10 +13,10 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/resolve                        (latest review on current branch or all worktrees)
-/resolve #42                    (specific PR)
-/resolve --review 2026-03-28_0900  (review by timestamp)
-/resolve --path /path/to/worktree  (one worktree)
+/devflow:resolve                        (latest review on current branch or all worktrees)
+/devflow:resolve #42                    (specific PR)
+/devflow:resolve --review 2026-03-28_0900  (review by timestamp)
+/devflow:resolve --path /path/to/worktree  (one worktree)
 ```
 
 ## Phases
@@ -88,7 +88,7 @@ For each worktree:
 **5b. Bug analysis fallback** — Without a TARGET_DIR after a valid list result:
 - Scan the 10 most recent directories by name under `{worktree}/.devflow/docs/bug-analysis/{branch-slug}/`, newest first.
 - Set TARGET_DIR to the first with a focus report (`security.md`, `functional.md`, `integration.md` or `usability.md`) and no `resolution-summary.md`. Reviews take priority.
-- If none match, skip this worktree: "No unresolved review or bug analysis found. Run `/code-review` or `/bug-analysis` first." If STAMPS > COUNT, say instead: "A review has no complete summary. Run `/code-review` again."
+- If none match, skip this worktree: "No unresolved review or bug analysis found. Run `/devflow:code-review` or `/devflow:bug-analysis` first." If STAMPS > COUNT, say instead: "A review has no complete summary. Run `/devflow:code-review` again."
 
 <!-- compliance:on -->
 Set `TARGET_DIR_REL` to `TARGET_DIR` relative to the worktree root. Only the relative path may reach a PR comment.
@@ -742,7 +742,7 @@ In multi-worktree mode, report results per worktree with aggregate summary.
 
 | Case | Handling |
 |------|----------|
-| No reviews exist | Check bug-analysis fallback (Step 0c-5b); if also absent, error and suggest `/code-review` or `/bug-analysis` |
+| No reviews exist | Check bug-analysis fallback (Step 0c-5b); if also absent, error and suggest `/devflow:code-review` or `/devflow:bug-analysis` |
 | Fix attempt fails | Revert changes, mark BLOCKED, continue others |
 | Issue dependencies | Sequential chain, skip dependents if predecessor blocked |
 | No issues parsed | Report "No issues to resolve" |

@@ -10,9 +10,9 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/explore "how does the auth system work"
-/explore "trace the request lifecycle from API to database"
-/explore "what patterns does the payments module use"
+/devflow:explore "how does the auth system work"
+/devflow:explore "trace the request lifecycle from API to database"
+/devflow:explore "what patterns does the payments module use"
 ```
 
 ## Input

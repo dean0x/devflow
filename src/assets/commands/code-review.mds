@@ -19,7 +19,7 @@ Run a code review of the current branch by spawning parallel review agents, then
 
 ## Usage
 
-`/code-review` (reviewable worktrees), `/code-review #42` (one PR), `--full` (ignore prior review state), `--path <worktree>` (one worktree).
+`/devflow:code-review` (reviewable worktrees), `/devflow:code-review #42` (one PR), `--full` (ignore prior review state), `--path <worktree>` (one worktree).
 
 ## Phases
 
@@ -358,8 +358,8 @@ Use these steps for the Review spawns:
 
 {{save.report_wait()}}
 
-Set `{names}` to the distinct names in `REVIEW_FOCUS_LIST` plus `review-summary`, comma-separated with no spaces.
-If the first call of Save step 2 does not pass, set `{name}: not saved` with the reason `check failed` for every run name. Print each Save step 5 line once. Go to Phase 4.
+The run names are the distinct names in `REVIEW_FOCUS_LIST` plus `review-summary`.
+If the first call of Save step 2 does not pass, record `check failed` for every run name. Do Save step 5 once for all of them. Go to Phase 4.
 
 {{save.report_save("code-review", "{REVIEW_DIR}")}}
 
@@ -392,7 +392,7 @@ REPORTS:
 {REPORTS}"
 ```
 
-**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Use `review-summary` and the same run names.
+**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Its name is `review-summary`.
 
 **Passed** means every focus report and the summary have a `saved` line.
 

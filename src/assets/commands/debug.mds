@@ -12,9 +12,9 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/debug "description of bug or issue"
-/debug "function returns undefined when called with empty array"
-/debug #42   (investigate bug from issue reference)
+/devflow:debug "description of bug or issue"
+/devflow:debug "function returns undefined when called with empty array"
+/devflow:debug #42   (investigate bug from issue reference)
 ```
 
 ## Input

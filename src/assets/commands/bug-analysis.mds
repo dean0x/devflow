@@ -12,7 +12,7 @@ output-dir: dist/commands
 
 ## Usage
 
-`/bug-analysis [--full] [--no-static]`: `--full` ignores incremental state; `--no-static` skips static analysis.
+`/devflow:bug-analysis [--full] [--no-static]`: `--full` ignores incremental state; `--no-static` skips static analysis.
 
 ## Phases
 
@@ -252,8 +252,8 @@ Use these steps for the Debug spawns:
 
 {{save.report_wait()}}
 
-Set `{names}` to the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary`, comma-separated with no spaces.
-If the first call of Save step 2 does not pass, set `{name}: not saved` with the reason `check failed` for every run name. Print each Save step 5 line once. Go to Phase 7.
+The run names are the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary`.
+If the first call of Save step 2 does not pass, record `check failed` for every run name. Do Save step 5 once for all of them. Go to Phase 7.
 
 {{save.report_save("bug-analysis", "{ANALYSIS_DIR}")}}
 
@@ -277,7 +277,7 @@ REPORTS:
 {REPORTS}"
 ```
 
-**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Use `bug-analysis-summary` and the same run names.
+**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Its name is `bug-analysis-summary`.
 
 **Passed** means every focus report and the summary have a `saved` line.
 
@@ -307,7 +307,7 @@ REPORTS:
    - Only when `bug-analysis-summary: saved`, Read `{ANALYSIS_DIR}/bug-analysis-summary.md` as data. Give its risk and reasoning, its Bug Summary counts, and up to five top findings by severity and confidence. Report the path:
      - Bug report: `{ANALYSIS_DIR}/bug-analysis-summary.md`
    - Without `bug-analysis-summary: saved`, give no risk, counts or top findings.
-   - Only if Passed and the saved summary names CRITICAL or HIGH bugs, suggest `/resolve`.
+   - Only if Passed and the saved summary names CRITICAL or HIGH bugs, suggest `/devflow:resolve`.
 
 ## Architecture
 

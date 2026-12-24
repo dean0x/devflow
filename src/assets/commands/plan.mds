@@ -15,10 +15,10 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/plan <feature description>
-/plan #42 (GitHub issue)
-/plan #12 #15 #18 (multi-issue)
-/plan (use conversation context)
+/devflow:plan <feature description>
+/devflow:plan #42 (GitHub issue)
+/devflow:plan #12 #15 #18 (multi-issue)
+/devflow:plan (use conversation context)
 ```
 
 ## Input
@@ -31,7 +31,7 @@ $ARGUMENTS
 
 `COMMAND_INPUT` is one of:
 - Opens with a candidate issue reference → issue mode (one candidate = single-ref, more than one = multi-issue)
-- Path to existing `.md` file → **error**: "Use /implement with plan documents"
+- Path to existing `.md` file → **error**: "Use /devflow:implement with plan documents"
 - Other text → feature description
 - Empty → use conversation context
 
@@ -347,7 +347,7 @@ User can:
 - **Accept** — proceed to output phases
 - **Revise** — when fewer than 2 revisions have run, re-run phases 10-12 with new constraints. Budget: at most 2 revisions, counted over the whole run. A revision replaces the affected text. It adds no section. A LOW finding goes to Known limits.
 - **Cancel** — stop gracefully, no artifact written
-- **Restart /plan with these constraints** — offered in place of Revise once 2 revisions have run: stop gracefully, write no artifact, and print the constraints given so far for a fresh `/plan` run
+- **Restart /devflow:plan with these constraints** — offered in place of Revise once 2 revisions have run: stop gracefully, write no artifact, and print the constraints given so far for a fresh `/devflow:plan` run
 
 **MANDATORY**: Do not write design artifact until Gate 2 is confirmed.
 
@@ -486,7 +486,7 @@ Show this summary:
 - Design review summary (N anti-patterns found, M mitigated in plan)
 - Gate level: {GATE_LEVEL}, depth {depth from CONFIRMED_SCOPE, else normal}, with any level note
 - Size forecast line, or after a second refusal this fixed line: `Size forecast: missing`
-- Suggested next step: `/implement {artifact-path}` or `/implement #{issue-number}`
+- Suggested next step: `/devflow:implement {artifact-path}` or `/devflow:implement #{issue-number}`
 
 ## Principles
 
@@ -495,5 +495,5 @@ Show this summary:
 ## Error Handling
 
 - If any agent fails, report the phase, agent type, and error
-- If user selects "Revise" at Gate 2 and fewer than 2 revisions have run, loop back to Phase 10 with user's constraints; after the second revision Gate 2 offers Accept, Cancel or "Restart /plan with these constraints" only
+- If user selects "Revise" at Gate 2 and fewer than 2 revisions have run, loop back to Phase 10 with user's constraints; after the second revision Gate 2 offers Accept, Cancel or "Restart /devflow:plan with these constraints" only
 - If user selects "Cancel" at any gate, stop gracefully without writing artifact
