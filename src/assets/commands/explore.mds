@@ -4,6 +4,7 @@ output-dir: dist/commands
 ---
 @import "./_partials/_knowledge.mds" as knowledge
 @import { decisions_load } from "./_partials/_decisions.mds"
+@import { notes_load } from "./_partials/_notes.mds"
 @import "./_partials/_settings.mds" as settings
 # Explore Command
 
@@ -44,6 +45,10 @@ An empty `COMMAND_INPUT` means: use the conversation context.
 Use `DECISIONS_CONTEXT` locally to frame the exploration. Follow `devflow:apply-decisions` to Read full entry bodies on demand. **Do NOT pass `DECISIONS_CONTEXT` to Explore sub-agents** — decisions context stays in the orchestrator, not in the investigation workers.
 
 <!-- curation:end -->
+{{notes_load()}}
+
+Use the notes in this session to frame the exploration. Give none to the Explore agents.
+
 **No up-front feature knowledge load** — explore investigation workers read code directly to avoid confirmation bias.
 
 ### Phase 2: Orient

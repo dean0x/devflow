@@ -4,6 +4,7 @@ output-dir: dist/commands
 ---
 @import { evidence_policy } from "./_partials/_evidence_policy.mds"
 @import { decisions_gate, decisions_locate, decisions_slice } from "./_partials/_decisions.mds"
+@import { notes_load } from "./_partials/_notes.mds"
 @import { knowledge_load } from "./_partials/_knowledge.mds"
 @import "./_partials/_settings.mds" as settings
 
@@ -65,6 +66,10 @@ Read `{ledger}/.devflow/curation/index.md`. If the file is absent or empty, set 
 {{decisions_slice()}}
 
 <!-- curation:end -->
+{{notes_load()}}
+
+Use the notes in this session only.
+
 {{knowledge_load()}}
 
 <!-- curation:on -->
