@@ -192,6 +192,14 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(ready('module-hooks')).toBe(false);
   });
 
+  it('runs the setup when doctor fails, and shows a code that stays', async () => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    put('doctor-code', 'IO_ERROR');
+    expect(await start()).toEqual(SILENT);
+    expect(ready('module-hooks')).toBe(true);
+    expect(get(CODE)).toBe('IO_ERROR');
+  });
+
   it('does not give consent for committed or personal true', async () => {
     commitPolicy(true);
     writeFileSync(join(repo, '.devflow/config.json'), '{"features":{"curation":true}}');

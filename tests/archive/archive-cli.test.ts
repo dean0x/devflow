@@ -316,7 +316,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const config = join(repo, '.devflow', 'config.json');
     mkdirSync(join(home, '.claude'));
     ok(run(init));
-    const before: unknown = JSON.parse(readFileSync(config, 'utf8'));
+    const before = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
     ok(archive(...yes));
     expect(JSON.parse(readFileSync(config, 'utf8')).features.curation).toBe(false);
     ok(run(init));

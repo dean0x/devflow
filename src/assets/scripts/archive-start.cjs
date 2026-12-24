@@ -26,8 +26,9 @@ function doctorField(stdout, section, field) {
 
 function diagnose(devflowDir, project) {
   const run = setup.runArchiveEntry(devflowDir, project.root, ['doctor']);
-  if (run.status !== 0 || run.code === 'GIT_FAILED') return { code: run.code ?? CALL_FAILED };
+  // One failed module gives exit 1, but the report of the other one still stands.
   const archive = doctorField(run.stdout, 'archive', 'setup');
+  if (run.status !== 0 || run.code === 'GIT_FAILED') return { archive, code: run.code ?? CALL_FAILED };
   const curator = doctorField(run.stdout, 'curation', 'curator');
   if (archive === undefined || curator === undefined) return { code: 'NO_ANSWER' };
   return { archive, code: archive === 'ok' ? curator : archive };
@@ -124,7 +125,7 @@ function start(devflowDir, cwd, key) {
     if (latest === undefined || !consent.projectHasConsent(latest, key)) { finish(devflowDir, project, 'ok'); return; }
   }
 
-  if (initial.archive === 'ok' || (initial.archive === undefined && initial.code !== 'NOT_ACTIVE')) {
+  if (initial.archive === 'ok') {
     finish(devflowDir, project, initial.code);
     return;
   }
