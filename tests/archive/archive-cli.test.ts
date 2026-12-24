@@ -10,7 +10,36 @@ import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
-const DOCTOR = 'archive: {\n  "setup": "IO_ERROR"\n}\ncuration: {}\n';
+const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
+const doctorWith = (setup: string, executable: unknown) =>
+  `archive: ${JSON.stringify({ setup }, null, 2)}\ncuration: ${JSON.stringify({ executable }, null, 2)}\n`;
+const CLAUDE_CASES = [
+  {
+    mode: 'claude-missing', initStatus: 1,
+    doctor: doctorWith('HOOK_MISSING', { check: 'NOT_FOUND', version: null, versionCheck: 'skipped' }),
+    message: 'The archive could not find Claude Code (NOT_FOUND). Check that `claude` is on PATH. Then run devflow archive --enable.',
+  },
+  {
+    mode: 'claude-fails', initStatus: 0,
+    doctor: doctorWith('IO_ERROR', { check: 'ok', version: null, versionCheck: 'IO_ERROR' }),
+    message: 'The archive could not check the Claude Code version (IO_ERROR). Check that `claude --version` works. Then run devflow archive --enable.',
+  },
+  {
+    mode: 'claude-old', initStatus: 0,
+    doctor: doctorWith('CURATION_VERSION', { check: 'ok', version: '2.1.285', versionCheck: 'ok' }),
+    message: 'The archive needs Claude Code 2.1.286 or later (CURATION_VERSION). Update Claude Code. Then run devflow archive --enable.',
+  },
+  {
+    mode: 'claude-good', initStatus: 0,
+    doctor: doctorWith('ok', { check: 'ok', version: '2.1.286', versionCheck: 'ok' }),
+    message: undefined,
+  },
+] as const;
+const DOCTORS = Object.fromEntries([
+  ...CLAUDE_CASES.map(({ mode, doctor }) => [mode, doctor]),
+  ['claude-invalid-code', doctorWith('IO_ERROR', { check: 'NOT_FOUND\n', version: null, versionCheck: 'skipped' })],
+  ['claude-invalid-shape', doctorWith('IO_ERROR', { check: 'NOT_FOUND', version: '2.1.286', versionCheck: 'ok' })],
+]);
 const FAKE_BIN = `
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,6 +65,9 @@ if (mode === 'git-failed') {
 } else if (args[0] === 'init') {
   if (mode === 'busy') {
     console.error('LOCK_BUSY: An install holds the lock.');
+    process.exitCode = 1;
+  } else if (mode === 'claude-missing' || mode === 'other-not-found') {
+    console.error('NOT_FOUND: The requested record does not exist.');
     process.exitCode = 1;
   } else {
     mkdirSync(store, { recursive: true });
@@ -77,7 +109,8 @@ if (mode === 'git-failed') {
     console.log(args[1] === '--purge' ? 'uninstalled and purged' : 'uninstalled');
   }
 } else if (args[0] === 'doctor') {
-  process.stdout.write(${JSON.stringify(DOCTOR)});
+  const doctors = ${JSON.stringify(DOCTORS)};
+  process.stdout.write(Object.hasOwn(doctors, mode) ? doctors[mode] : ${JSON.stringify(DOCTOR)});
 } else if (args[0] === 'curation') {
   console.log('Curation status: ready');
 } else {
@@ -350,7 +383,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(off.status).toBe(1);
     expect(off.stderr).toBe(`Replace the symbolic link at ${linked} with a regular directory to use the archive.\n`);
     expect(stored()).toMatchObject({ all, projects: { [join(repo, '.git')]: { state } } });
-    expect(calls()).toHaveLength(1);
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
   });
 
   it('records off before cleanup and names failed and missing projects without stopping', () => {
@@ -399,10 +432,36 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(result.stderr).toBe(`The archive is not installed; delete the store at ${store} by hand.\n`);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
-    expect(calls()).toHaveLength(1);
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
   });
 
   const init = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
+
+  it.each(CLAUDE_CASES)('reports the Claude Code condition for $mode in enable, init and status', ({ mode, initStatus, message, doctor }) => {
+    mkdirSync(join(home, '.claude'));
+    const invocations = [
+      { args: ['archive', '--enable'], status: initStatus },
+      { args: [...init, '--archive'], status: 0 },
+      { args: ['archive', '--status'], status: 0 },
+    ];
+    for (const { args, status } of invocations) {
+      const result = run(args, { mode });
+      expect(result.status, args.join(' ')).toBe(status);
+      expect(result.stderr.split('\n').filter(line => line.startsWith('The archive ') && line.includes('Claude Code')), args.join(' '))
+        .toEqual(message === undefined ? [] : [message]);
+      if (args.includes('--status')) expect(result.stdout).toContain(doctor);
+      expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'on' } } });
+    }
+  });
+
+  it.each(['other-not-found', 'claude-invalid-code', 'claude-invalid-shape'])('does not infer a Claude Code issue from %s', mode => {
+    const enable = archiveWith(['--enable'], { mode });
+    expect(enable.status).toBe(mode === 'other-not-found' ? 1 : 0);
+    expect(enable.stderr).not.toContain('Claude Code');
+    const report = archiveWith(['--status'], { mode });
+    ok(report);
+    expect(report.stderr).toBe('');
+  });
 
   it('sets up after the managed config write and keeps consent on re-init', () => {
     const config = join(repo, '.devflow', 'config.json');
@@ -411,7 +470,10 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(enabled);
     expect(out(enabled)).toContain('The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.');
     expect(out(enabled)).toContain('Deletion of the clone deletes it too.');
-    expect(calls()).toEqual([{ args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile }]);
+    expect(calls()).toEqual([
+      { args: ['init', '--curator-model', 'claude-haiku-5-5'], cwd: repo, state: 'on', file: consentFile },
+      { args: ['doctor'], cwd: repo, state: 'on', file: consentFile },
+    ]);
     const before = readFileSync(consentFile, 'utf8');
     ok(run([...init, '--archive']));
     expect(readFileSync(consentFile, 'utf8')).toBe(before);
@@ -539,6 +601,6 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
         `Replace the symbolic link at ${linked} with a regular directory to use the archive.`,
       ]);
     }
-    expect(calls()).toHaveLength(1);
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
   });
 });

@@ -12,24 +12,10 @@ const CODE = /^[A-Z_]{1,40}(?![\s\S])/u;
 const IF_ABSENT = { throwIfNoEntry: false };
 const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
 
-/** Use the module's named JSON fields, not its prose or other fields. */
-function doctorField(stdout, section, field) {
-  const block = new RegExp(`^${section}: (\\{(?:[^\\n]*\\}|[\\s\\S]*?^\\}))$`, 'mu').exec(stdout)?.[1];
-  if (block === undefined) return undefined;
-  try {
-    const value = JSON.parse(block)?.[field];
-    return value === 'ok' || (typeof value === 'string' && CODE.test(value)) ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function diagnose(devflowDir, project) {
-  const run = setup.runArchiveEntry(devflowDir, project.root, ['doctor']);
+  const { run, archiveSetup: archive, curator } = setup.diagnoseArchiveProject(devflowDir, project);
   // One failed module gives exit 1, but the report of the other one still stands.
-  const archive = doctorField(run.stdout, 'archive', 'setup');
   if (run.status !== 0 || run.code === 'GIT_FAILED') return { archive, code: run.code ?? CALL_FAILED };
-  const curator = doctorField(run.stdout, 'curation', 'curator');
   if (archive === undefined || curator === undefined) return { code: 'NO_ANSWER' };
   return { archive, code: archive === 'ok' ? curator : archive };
 }

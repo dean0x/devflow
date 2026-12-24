@@ -5,7 +5,7 @@ import { Command } from 'commander';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModule } from '../../core/archive-consent.js';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchivePackage, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
-import { loadArchiveSetup, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
+import { loadArchiveSetup, type ArchiveExecutableIssue, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
 import { describeEchoedValue, neutralizeTerminalControls } from '../../core/echo-value.js';
 
 interface ArchiveOutput {
@@ -43,6 +43,21 @@ function showRun(io: ArchiveOutput, run: ArchiveRun): number {
   io.out(neutralizeTerminalControls(run.stdout, true));
   io.error(neutralizeTerminalControls(run.stderr, true));
   return run.status;
+}
+
+function showExecutableIssue(io: ArchiveOutput, issue: ArchiveExecutableIssue | undefined): void {
+  if (issue === undefined) return;
+  let message: string;
+  if (issue.kind === 'old') {
+    message = `The archive needs Claude Code ${echo(issue.minimum)} or later (CURATION_VERSION). Update Claude Code.`;
+  } else if (issue.kind === 'version-check') {
+    message = `The archive could not check the Claude Code version (${echo(issue.code)}). Check that \`claude --version\` works.`;
+  } else if (issue.code === 'NOT_FOUND') {
+    message = `The archive could not find Claude Code (${echo(issue.code)}). Check that \`claude\` is on PATH.`;
+  } else {
+    message = `The archive could not use Claude Code (${echo(issue.code)}). Check that \`claude\` is on PATH and works.`;
+  }
+  io.error(`${message} Then run devflow archive --enable.\n`);
 }
 
 function problem(io: ArchiveOutput, message: string): 1 {
@@ -142,13 +157,21 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return 1;
   const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);
   switch (result.kind) {
-    case 'ready': return showRun(ctx, result.run);
+    case 'ready': {
+      const code = showRun(ctx, result.run);
+      const doctor = ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
+      showExecutableIssue(ctx, doctor.executableIssue);
+      return code;
+    }
     case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return 0;
     case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return 0;
     case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return 0;
-    case 'failed':
+    case 'failed': {
       if (result.run) showRun(ctx, result.run);
-      return problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${result.code}).`);
+      const code = problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${echo(result.code)}).`);
+      if (result.run) showExecutableIssue(ctx, ctx.setup.diagnoseArchiveProject(ctx.dir, project.value).executableIssue);
+      return code;
+    }
   }
 }
 
@@ -324,10 +347,11 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
   if (!project.ok) return projectOnly || project.error !== 'NO_PROJECT' ? noProject(ctx, project.error) : 0;
   if (selected.value.kind !== 'valid') { ctx.out('No archive bundle is selected.\n'); return 0; }
   if (!checkSelectedBundle(ctx)) return 1;
-  const doctor = ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['doctor']);
-  const doctorStatus = showRun(ctx, doctor);
+  const doctor = ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
+  const doctorStatus = showRun(ctx, doctor.run);
+  showExecutableIssue(ctx, doctor.executableIssue);
   if (doctorStatus !== 0) return doctorStatus;
-  if (doctor.stdout === '') return problem(ctx, 'The archive doctor did not answer (NO_ANSWER).');
+  if (doctor.run.stdout === '') return problem(ctx, 'The archive doctor did not answer (NO_ANSWER).');
   return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['curation', 'status']));
 }
 

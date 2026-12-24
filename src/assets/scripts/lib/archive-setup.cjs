@@ -11,6 +11,9 @@ const CONTROL = /[\x00-\x1f\x7f-\x9f]/u;
 const PROJECT_BLOB = 'HEAD:.devflow/project.json';
 const IF_ABSENT = { throwIfNoEntry: false };
 const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
+const CODE = /^[A-Z_]{1,40}(?![\s\S])/u;
+const VERSION = /^[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}(?![\s\S])/u;
+const MIN_CLAUDE_VERSION = [2, 1, 286];
 const MAX_ARCHIVE_OUTPUT_MIB = 16;
 const ok = value => ({ ok: true, value });
 const fail = error => ({ ok: false, error });
@@ -104,6 +107,53 @@ function runArchiveEntry(devflowDir, cwd, argv) {
   }
 }
 
+function doctorSection(stdout, section) {
+  const block = new RegExp(`^${section}: (\\{(?:[^\\n]*\\}|[\\s\\S]*?^\\}))$`, 'mu').exec(stdout)?.[1];
+  if (block === undefined) return undefined;
+  try {
+    const value = JSON.parse(block);
+    return isRecord(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const errorCode = value => typeof value === 'string' && CODE.test(value) ? value : undefined;
+const doctorCode = value => value === 'ok' ? value : errorCode(value);
+
+function executableIssue(value) {
+  if (!isRecord(value)) return undefined;
+  const { check, versionCheck, version } = value;
+  if (check !== 'ok') {
+    const code = errorCode(check);
+    return code !== undefined && versionCheck === 'skipped' && version === null ? { kind: 'check', code } : undefined;
+  }
+  if (versionCheck !== 'ok') {
+    const code = errorCode(versionCheck);
+    return code !== undefined && version === null ? { kind: 'version-check', code } : undefined;
+  }
+  if (typeof version !== 'string' || !VERSION.test(version)) return undefined;
+  const parts = version.split('.', 4).map(Number);
+  // The doctor can report a different setup error first. Use the executable's version here.
+  const difference = MIN_CLAUDE_VERSION.map((min, i) => (parts[i] ?? 0) - min).find(delta => delta !== 0);
+  if (difference !== undefined && difference < 0) return { kind: 'old', minimum: MIN_CLAUDE_VERSION.join('.') };
+  return undefined;
+}
+
+/** Read both named doctor reports once. Keep the original output for status. */
+function diagnoseArchiveProject(devflowDir, project) {
+  const run = runArchiveEntry(devflowDir, project.root, ['doctor']);
+  const archive = doctorSection(run.stdout, 'archive');
+  const curation = doctorSection(run.stdout, 'curation');
+  return {
+    run,
+    archiveSetup: doctorCode(archive?.setup),
+    curator: doctorCode(curation?.curator),
+    executableIssue: executableIssue(curation?.executable),
+  };
+}
+
 function lifecycle(devflowDir, project, argv, answers) {
   const run = runArchiveEntry(devflowDir, project.root, argv);
   if (run.status !== 0) return { ...run, code: run.code ?? CALL_FAILED };
@@ -142,5 +192,6 @@ function uninstallArchiveProject(devflowDir, project, purge = false) {
 }
 
 module.exports = {
-  resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, runArchiveEntry, setupArchiveProject, uninstallArchiveProject,
+  resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, runArchiveEntry, diagnoseArchiveProject,
+  setupArchiveProject, uninstallArchiveProject,
 };
