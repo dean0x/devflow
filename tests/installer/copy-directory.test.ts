@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { copyDirectory } from '../../src/targets/claude-code/installer.js';
 
-
+let root: string;
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-copy-directory-'));
 });

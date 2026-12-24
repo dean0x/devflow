@@ -6,10 +6,6 @@ import { formatDefaultSwitchLines, unsavedManifestLines } from '../src/cli/comma
 import { readManifest, type ManifestData } from '../src/core/manifest.js';
 import { makeManifest } from './helpers.js';
 
-const AMBIENT_NOTE = {
-  level: 'info',
-  message: 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable',
-};
 const CURATION_NOTE = {
   level: 'info',
   message: 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable',
@@ -35,24 +31,21 @@ async function roundTripFeatures(features: ManifestData['features']): Promise<Ma
 }
 
 describe('formatDefaultSwitchLines', () => {
-  it('reports both moved switches in order when the saved values are on', () => {
-    expect(formatDefaultSwitchLines(REINIT)).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
+  it('reports curation when its saved value is on', () => {
+    expect(formatDefaultSwitchLines(REINIT)).toEqual([CURATION_NOTE]);
   });
 
   it.each([
     { title: 'a fresh install', changes: { priorReadable: false } },
     { title: 'a reset', changes: { reset: true } },
     { title: 'a failed manifest write', changes: { manifestWritten: false } },
-  ] as const)('omits both notes after $title even if both switches were selected', ({ changes }) => {
+  ] as const)('omits the note after $title even if curation was selected', ({ changes }) => {
     expect(formatDefaultSwitchLines({ ...REINIT, ...changes })).toEqual([]);
   });
 
-  it.each([
-    { key: 'ambient', otherNote: CURATION_NOTE },
-    { key: 'curation', otherNote: AMBIENT_NOTE },
-  ] as const)('omits the note for $key when the saved value is off', ({ key, otherNote }) => {
-    const saved = { ...REINIT.saved, [key]: false };
-    expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([otherNote]);
+  it('omits the note for curation when the saved value is off', () => {
+    const saved = { ...REINIT.saved, curation: false };
+    expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([]);
   });
 
   it('does not echo a hostile framework string from the feature snapshot', async () => {
@@ -61,12 +54,12 @@ describe('formatDefaultSwitchLines', () => {
       ...REINIT.saved, compliance: { enabled: true, frameworks: [hostile] },
     });
     expect(saved.compliance.frameworks).toEqual([hostile]);
-    expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
+    expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([CURATION_NOTE]);
   });
 
   it('omits notes for other features in the saved snapshot', async () => {
     const saved = await roundTripFeatures({
-      ...REINIT.saved, ambient: false, curation: false, memory: true, hud: false,
+      ...REINIT.saved, ambient: true, curation: false, memory: true, hud: false,
       security: 'managed', compliance: { enabled: true, frameworks: ['gdpr'] },
     });
     expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([]);
@@ -126,7 +119,7 @@ describe('unsavedManifestLines', () => {
     expect(unsavedManifestLines({ ...UNSAVED, priorReadable: true, prior, intended })).toEqual([{
       level: 'warn',
       message: 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
-        'Ambient mode on, HUD on, Knowledge on, Curation off, Rules on, ' +
+        'HUD on, Knowledge on, Curation off, Rules on, ' +
         'Behavior off, TDD on, Design off, Proxy off, Compliance off.',
     }]);
   });
