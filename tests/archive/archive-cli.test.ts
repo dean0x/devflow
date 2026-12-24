@@ -299,10 +299,13 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     if (condition === 'missing consent') rmSync(consentFile);
     else if (condition === 'invalid consent') writeFileSync(consentFile, '{}');
     else rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const refused = input(purge, { terminal: true, input: 'no\n' });
+    expect(refused.status).toBe(1);
+    if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
     const result = input(purge, { terminal: true, input: 'yes\n' });
-    expect(result).toEqual({
-      status: 1, stdout: '', stderr: `The archive is not installed; delete the store at ${store} by hand.\n`,
-    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`The archive is not installed; delete the store at ${store} by hand.\n`);
+    if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
     expect(calls()).toHaveLength(1);
   });

@@ -155,13 +155,15 @@ export function retainedArchiveStores(project: ArchiveProject): readonly { reado
   return retainedArchiveStorePaths(project).map(path => ({ path, size: measureStore(path) }));
 }
 
-function purgeUnavailable(ctx: ArchiveContext, project: ArchiveProject): boolean {
-  if (selectedBundleProblem(ctx) === undefined) return false;
+/** The off holds without a usable bundle too, so a later repair does not start the storage again. */
+function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
+  const change = ctx.consent.projectOff(ctx.dir, project.key);
+  // An invalid consent file already reads as no for each project.
+  if (!change.ok && change.error !== 'INVALID_CONSENT') showChange(ctx, change);
   const paths = retainedArchiveStorePaths(project);
   const destinations = paths.length === 0 ? [join(project.key, 'archive-store')] : paths;
   const store = destinations.length === 1 ? 'the store' : 'the stores';
-  problem(ctx, `The archive is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
-  return true;
+  return problem(ctx, `The archive is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
 }
 
 function cleanup(ctx: ArchiveContext, key: string, purge: boolean): number {
@@ -189,7 +191,7 @@ function cleanup(ctx: ArchiveContext, key: string, purge: boolean): number {
 
 /** Record off first. Keep consent and scripts available for every cleanup call. */
 export function disableArchive(ctx: ArchiveContext, project?: ArchiveProject, purge = false): number {
-  if (purge && project && purgeUnavailable(ctx, project)) return 1;
+  if (purge && project && selectedBundleProblem(ctx) !== undefined) return purgeByHand(ctx, project);
   const location = ctx.runtime.inspectBundlePath(ctx.dir);
   if (!location.ok) return archiveError(ctx, location.error);
   const change = project ? ctx.consent.projectOff(ctx.dir, project.key) : ctx.consent.machineOff(ctx.dir);
@@ -264,7 +266,6 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
   const project = ctx.setup.resolveArchiveProject(cwd);
   if (!project.ok) return problem(ctx, `Could not select an archive project (${project.error}).`);
   if (action !== '--purge') return disableArchive(ctx, project.value);
-  if (purgeUnavailable(ctx, project.value)) return 1;
   if (!(await confirmPurge())) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
   return disableArchive(ctx, project.value, true);
 }

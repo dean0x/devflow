@@ -9,11 +9,11 @@
 /** Longest rejected value echoed back to the terminal, in CODE POINTS, unless the caller names another. */
 const MAX_ECHOED_VALUE = 40;
 
-/** Replace terminal controls. Multiline output can keep its line feeds. */
-export function neutralizeTerminalControls(text: string, keepLineFeeds = false): string {
+/** Replace terminal controls. The output of a program can keep its layout: tabs and line feeds. */
+export function neutralizeTerminalControls(text: string, keepLayout = false): string {
   // Match C0, DEL and C1. Use escapes, not literal control bytes in the source.
   // eslint-disable-next-line no-control-regex
-  return text.replace(keepLineFeeds ? /[\x00-\x09\x0b-\x1f\x7f-\x9f]/g : /[\x00-\x1f\x7f-\x9f]/g, '?');
+  return text.replace(keepLayout ? /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g : /[\x00-\x1f\x7f-\x9f]/g, '?');
 }
 
 /**

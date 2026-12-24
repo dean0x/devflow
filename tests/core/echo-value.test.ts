@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { describeEchoedValue } from '../../src/core/echo-value.js';
+import { describeEchoedValue, neutralizeTerminalControls } from '../../src/core/echo-value.js';
 
 /** Every character the sanitizer must replace. */
 const CONTROL_CHARACTERS: readonly string[] = [
@@ -66,5 +66,13 @@ describe('describeEchoedValue: a value that is not a string', () => {
     expect(describeEchoedValue(null)).toBe('<null>');
     expect(describeEchoedValue(7)).toBe('<number>');
     expect(describeEchoedValue({ toString: () => 'x' })).toBe('<object>');
+  });
+});
+
+describe('neutralizeTerminalControls: the output of a program', () => {
+  it('keeps tabs and line feeds, and replaces every other control character', () => {
+    const kept = CONTROL_CHARACTERS.filter(char => neutralizeTerminalControls(char, true) === char);
+    expect(kept).toEqual(['\t', '\n']);
+    expect(neutralizeTerminalControls('a\tb\n')).toBe('a?b?');
   });
 });
