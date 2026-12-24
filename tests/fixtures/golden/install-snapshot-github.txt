@@ -1,6 +1,6 @@
 # install-snapshot golden — config: github (#388 AC-2, AC-3, AC-4)
 # Records TODAY's behaviour, bugs included: a later PR that changes a section says why in its fixture-only test(snapshot): commit.
-# argv: devflow init --recommended --ambient --curation --memory --security user  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall
+# argv: devflow init --recommended --ambient --curation --security user  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall
 # Regenerate: npm run test:golden:update -- install-snapshot  (fixture-only test(snapshot): commit)
 # Normalised: sandbox paths (logical + realpath), ISO timestamps, the package version. Walk lines: d dir/, x executable, - file, l link.
 
@@ -461,26 +461,6 @@ d sub/
         ]
       }
     ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-turn",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook memory-worker",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "SessionStart": [
       {
         "hooks": [
@@ -495,16 +475,18 @@ d sub/
         "hooks": [
           {
             "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-memory",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-context",
             "timeout": 10
           }
         ]
-      },
+      }
+    ],
+    "Stop": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook session-start-context",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-turn",
             "timeout": 10
           }
         ]
@@ -520,17 +502,6 @@ d sub/
           }
         ],
         "matcher": "AskUserQuestion"
-      }
-    ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook pre-compact-memory",
-            "timeout": 10
-          }
-        ]
       }
     ]
   },
@@ -592,12 +563,12 @@ d sub/
   ],
   "features": {
     "ambient": true,
-    "memory": true,
     "hud": true,
     "knowledge": true,
     "curation": true,
     "learning": true,
     "rules": true,
+    "memory": false,
     "flags": {
       "tui": true,
       "tool-search": true,

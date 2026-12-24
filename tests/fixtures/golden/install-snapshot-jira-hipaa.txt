@@ -455,23 +455,23 @@ d sub/
     "command": "<HOME>/.devflow/scripts/hud.sh"
   },
   "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-turn",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-prompt",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<HOME>/.devflow/scripts/hooks/run-hook capture-turn",
             "timeout": 10
           }
         ]
@@ -558,12 +558,12 @@ d sub/
   ],
   "features": {
     "ambient": false,
-    "memory": false,
     "hud": true,
     "knowledge": true,
     "curation": false,
     "learning": false,
     "rules": true,
+    "memory": false,
     "flags": {
       "tui": true,
       "tool-search": true,
