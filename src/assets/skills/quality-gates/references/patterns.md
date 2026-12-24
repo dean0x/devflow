@@ -14,7 +14,7 @@ For each pillar, ask:
 | Functionality | Does it meet requirements? Handle named edge cases? |
 | Security | Is input validated? Auth checked? Data protected? |
 | Complexity | Can someone understand this in 5 minutes? |
-| Error Handling | Are errors handled with Result types? Logged? |
+| Error Handling | Are errors handled in the project's error style (Result types in a new project)? Logged? |
 | Tests | Is behavior tested? Coverage adequate? |
 | Naming | Are names clear, consistent, domain-aligned? |
 | Consistency | Does this match existing patterns? |

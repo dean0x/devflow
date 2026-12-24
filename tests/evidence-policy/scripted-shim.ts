@@ -75,7 +75,7 @@ const GIT_IDENTITY: Readonly<Record<string, string>> = {
 const INHERITED_LEAKS = [
   'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
   'GH_REPO', 'GH_HOST', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
-  'GIT_CEILING_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+  'GIT_CEILING_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'CLAUDE_CODE_SESSION_ID',
 ] as const;
 
 /**
@@ -540,6 +540,9 @@ export interface RunResult {
   readonly status: number | null;
 }
 
+export const CHILD_TIMEOUT_MS = 60_000;
+export const childTestTimeout = (childCount = 1): number => childCount * CHILD_TIMEOUT_MS + 5_000;
+
 /** Run the resolver under process.execPath (PATH may be shimmed, so never a bare `node`). */
 export function runResolver(o: RunOptions): RunResult {
   const shimEnv: Record<string, string> = o.shim === undefined
@@ -550,7 +553,7 @@ export function runResolver(o: RunOptions): RunResult {
     env: scopedEnv(o.home, { ...shimEnv, ...(o.extraEnv ?? {}) }),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 60_000,
+    timeout: CHILD_TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', status: r.status };
@@ -612,7 +615,7 @@ export function makeFifo(fifoPath: string, home: string): boolean {
     cwd: home,
     env: scopedEnv(home),
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 60_000,
+    timeout: CHILD_TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
   return r.status === 0;

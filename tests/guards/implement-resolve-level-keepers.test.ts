@@ -10,7 +10,7 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { escapeRe, requireDistFile, resolveCurationOffSource } from '../helpers.js'
+import { compiledBuilds, escapeRe } from '../helpers.js'
 import { POLISH_MARKERS, POLISH_SPAWN, countOf } from './level-guard-helpers.js'
 
 /** A command that keeps Polish at every level and reads no level: how many times it spawns Polish. */
@@ -66,14 +66,9 @@ export function collectPolishKeeperDefects(body: string, keeper: KeeperSpec): st
 
 interface KeeperBuild { readonly label: string; readonly keeper: KeeperSpec; readonly body: string }
 /** Both builds of each command in `keepers`; a missing build throws. */
-const buildsOf = (keepers: readonly KeeperSpec[]): readonly KeeperBuild[] => keepers.flatMap(keeper => {
-  const off = resolveCurationOffSource('commands', keeper.cmd)
-  if (off === null) throw new Error(`dist/curation-off/commands/${keeper.cmd}.md is absent: run \`npm run build:mds\``)
-  return [
-    { label: `${keeper.cmd}, curation on`, keeper, body: requireDistFile(`${keeper.cmd}.md`) },
-    { label: `${keeper.cmd}, curation off`, keeper, body: off },
-  ]
-})
+const buildsOf = (keepers: readonly KeeperSpec[]): readonly KeeperBuild[] => keepers.flatMap(keeper =>
+  compiledBuilds('commands', keeper.cmd).map(({ label, text }) => ({ label, keeper, body: text })),
+)
 const KEEPER_BUILDS = buildsOf(KEEPERS)
 
 describe('/self-review and /debug keep Polish and read no level (TP-5)', () => {
@@ -88,7 +83,7 @@ describe('/self-review and /debug keep Polish and read no level (TP-5)', () => {
 
   /** A level line put into each Polish spawn of the command: into the prompt of a block, onto the line of a prose spawn, or onto its own line inside a call. */
   const LEVEL_LINE_SEEDS: Readonly<Record<string, { readonly from: string; readonly to: string }>> = {
-    'self-review': { from: 'Polish and refine the code for clarity and consistency while preserving functionality.', to: 'GATE_LEVEL: {GATE_LEVEL}\nPolish and refine the code for clarity and consistency while preserving functionality.' },
+    'self-review': { from: 'Commit any improvements with a conventional-commit message.', to: 'GATE_LEVEL: {GATE_LEVEL}\nCommit any improvements with a conventional-commit message.' },
     'debug': { from: 'Agent(subagent_type="Polish")', to: 'Agent(subagent_type="Polish") with GATE_LEVEL: {GATE_LEVEL}' },
   }
 

@@ -7,8 +7,6 @@ allowed-tools: Bash, Read, Grep, Glob
 
 # Git & GitHub Patterns
 
-Safe git operations, atomic commits, honest PR descriptions, and GitHub API calls.
-
 ## Iron Law
 
 > **Every commit tells an honest, atomic story.**
@@ -21,18 +19,14 @@ Safe git operations, atomic commits, honest PR descriptions, and GitHub API call
 
 ### Lock File Handling
 
-Check for lock before git operations. If `.git/index.lock` exists, wait or abort.
-
-```bash
-[ -f .git/index.lock ] && echo "Lock exists - wait" && exit 1
-```
+If Git reports `index.lock`, wait 5 seconds and retry, at most 3 times. If the lock is still there, stop and report it. Never delete it.
 
 ### Sequential Operations
 
 ```bash
-# WRONG: git add . & git status &
+# WRONG: git add <files> & git status &
 # CORRECT:
-git add . && git status && echo "Done"
+git add <files> && git status && echo "Done"
 ```
 
 ### Forbidden Operations

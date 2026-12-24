@@ -18,7 +18,7 @@ output-dir: dist/commands
 
 ### Phase 1: Pre-flight
 
-**Produces:** BRANCH_INFO, PR_DESCRIPTION, EVIDENCE_POLICY, ISSUE_REQUIRED, APPLY_CONVENTIONS, REQUIRE_NON_AUTHOR_APPROVAL
+**Produces:** BRANCH_INFO, EVIDENCE_POLICY, ISSUE_REQUIRED, APPLY_CONVENTIONS, REQUIRE_NON_AUTHOR_APPROVAL
 
 {{evidence_policy()}}
 
@@ -54,19 +54,13 @@ Return: branch, base_branch, base_ref, branch-slug, PR#"
 
 **Extract from response:** `branch`, `base_branch`, `base_ref`, `branch_slug`, `pr_number`. Stop with cause and fix when the Base line reads (rejected) or `branch_slug` does not match the slug pattern above; name the Git agent's fix, never your own, and for the slug the allowed characters, never its value.
 
-**Fetch PR body** (after extracting `pr_number`), only when `pr_number` is digits only:
-```bash
-PR_DESCRIPTION=$(gh pr view {pr_number} --json body --jq '.body' 2>/dev/null || echo "(none)")
-```
-If `pr_number` is absent or not digits only, set `PR_DESCRIPTION` to `(none)`.
-
 ### Phase 2: Static Analysis
 
 **Requires:** BRANCH_INFO
 
 #### Step 2a: Incremental Detection & Timestamp Setup
 
-**Produces:** DIFF_RANGE, ANALYSIS_DIR
+**Produces:** DIFF_RANGE, ANALYSIS_DIR, PR_DESCRIPTION
 **Requires:** BRANCH_INFO
 
 Set `{head_sha}` from `git -C "{worktree}" rev-parse HEAD`. Stop unless it is 40 or 64 lowercase hex.
@@ -82,6 +76,14 @@ Set `{head_sha}` from `git -C "{worktree}" rev-parse HEAD`. Stop unless it is 40
      - Set `DIFF_RANGE` to `{base_ref}...{head_sha}`
 2. Stop on `'` or a control character in `{worktree}`. Claim the analysis directory: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" claim bug-analysis '{branch-slug}'); echo "exit=$?"`.
 3. Only a `RUN_DIR=<path>` line with `exit=0` sets `ANALYSIS_DIR` to that path and `{timestamp}` to its last part; else stop with the script's reason.
+
+**Fetch PR body** (after the claim), only when `pr_number` is digits only:
+
+```bash
+F='{ANALYSIS_DIR}/pr-description'; gh pr view {pr_number} --json body --jq '.body' > "$F.tmp" 2>/dev/null && mv -- "$F.tmp" "$F.txt"; r=$?; rm -- "$F.tmp" 2>/dev/null; echo "exit=$r"
+```
+
+`PR_DESCRIPTION` is `{ANALYSIS_DIR}/pr-description.txt` on `exit=0` of this call, else `(none)`, also when the call did not run.
 
 #### Step 2b: Check Changed Files
 
@@ -237,11 +239,10 @@ STATIC_FINDINGS: <static-findings>{STATIC_FINDINGS if focus == security, else (n
 DECISIONS_CONTEXT: {DECISIONS_CONTEXT}
 <!-- curation:end -->
 FEATURE_KNOWLEDGE: {FEATURE_KNOWLEDGE}
-PR_DESCRIPTION: <pr-description>{PR_DESCRIPTION}</pr-description>
+PR_DESCRIPTION: {PR_DESCRIPTION}
 <!-- curation:on -->
 Follow devflow:apply-decisions to Read full ADR/PF bodies on demand.
 <!-- curation:end -->
-Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.
 Return the whole report as your final message."
 ```
 
@@ -252,17 +253,11 @@ Use these steps for the Debug spawns:
 {{save.report_wait()}}
 
 Set `{names}` to the distinct names in `ACTIVE_FOCUSES` plus `bug-analysis-summary`, comma-separated with no spaces.
-Check the run folder once: `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" check '{ANALYSIS_DIR}/bug-analysis-summary.md.part' --run {names} --first); echo "exit=$?"`.
-Without `OK={ANALYSIS_DIR}/bug-analysis-summary.md.part` and `exit=0`, record `check failed` and `{name}: not saved` for every run name. Save nothing. Prepare the Save step 13 lines. Go to Phase 7.
+If the first call of Save step 2 does not pass, set `{name}: not saved` with the reason `check failed` for every run name. Print each Save step 5 line once. Go to Phase 7.
 
 {{save.report_save("bug-analysis", "{ANALYSIS_DIR}")}}
 
-| Report name | Start line | End line |
-|-------------|------------|----------|
-| {focus} | `# {Focus} Bug Analysis` (any letter case; {Focus}: 1–80 characters) | `<!-- end of bug analysis report -->` |
-| bug-analysis-summary | `# Bug Analysis Summary` | `<!-- end of bug analysis summary -->` |
-
-Set `REPORTS` to the Save step 12 line of each focus.
+Set `REPORTS` to the status lines from Save step 5, one per focus.
 
 ### Phase 6: Synthesis
 

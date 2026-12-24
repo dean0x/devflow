@@ -4,10 +4,10 @@
  * Measurements pinned to the current git-agent.md golden (lines are NEWLINE
  * counts, the unit every `*_LINES` baseline below is measured in):
  *
- *   tests/fixtures/golden/git-agent.md          10,144 ch / 130 L   (== dist/agents/git.md)
- *   src/assets/skills/git/SKILL.md               6,074 ch / 193 L
- *   src/assets/skills/worktree-support/SKILL.md  1,168 ch / 34 L
- *   Total (all three)                           17,386 ch / 357 L
+ *   tests/fixtures/golden/git-agent.md           8,759 ch / 127 L   (== dist/agents/git.md)
+ *   src/assets/skills/git/SKILL.md               5,989 ch / 189 L
+ *   src/assets/skills/worktree-support/SKILL.md  1,010 ch / 33 L
+ *   Total (all three)                           15,758 ch / 349 L
  *
  * The post-Phase-0 figures the budget is derived FROM — git.md 65,677 ch / 992 L,
  * SKILL.md 9,205 ch / 283 L, total 77,824 ch / 1,367 L — are the pre-split
@@ -188,10 +188,12 @@ export const GIT_MD_LINES = 127
 // GIT_MD_CHARS/GIT_MD_LINES, this is an equality baseline: it moves only in
 // the same commit that edits SKILL.md's bytes — never afterwards, and never
 // to make a red test green on its own.
-export const SKILL_GIT_CHARS = 6_074
-export const SKILL_GIT_LINES = 193
-export const SKILL_WORKTREE_CHARS = 1_135
-export const SKILL_WORKTREE_LINES = 34
+// The shorter lock rule reduces the skill from 5,989 to 5,982 characters and from 189 to 187 lines.
+export const SKILL_GIT_CHARS = 5_982
+export const SKILL_GIT_LINES = 187
+// Worktree support drops the HUD note: 1,135 to 1,010 characters and 34 to 33 lines.
+export const SKILL_WORKTREE_CHARS = 1_010
+export const SKILL_WORKTREE_LINES = 33
 /**
  * The preloaded set's total size across the three files above — pinned literals,
  * not a sum of the constants.
@@ -204,9 +206,9 @@ export const SKILL_WORKTREE_LINES = 34
  * golden-regeneration commit that moves the parts, never on their own to clear a
  * red assertion.
  */
-// Merge of #859 with #856: from 15,721 (main) and 17,138 (branch) to 15,968 characters, and from 349 and 363 to 354 lines. Only the Git agent changes.
-export const TOTAL_CHARS = 15_968
-export const TOTAL_LINES = 354
+// The shorter lock rule reduces the total from 15,758 to 15,751 characters and from 349 to 347 lines.
+export const TOTAL_CHARS = 15_751
+export const TOTAL_LINES = 347
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
 export const FIXTURE_BYTES = 17_152

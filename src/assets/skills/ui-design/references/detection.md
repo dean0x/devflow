@@ -6,7 +6,7 @@ Grep and regex patterns for detecting design issues. Use with `Grep` tool.
 
 ```bash
 # Font-family without rationale (look for undocumented choices)
-rg "font-family:" --type css --type scss
+rg "font-family:" --type css
 
 # Flat heading sizes (minimal difference between levels)
 rg "h[1-6]\s*\{" --type css -A3 | rg "font-size"
@@ -27,11 +27,11 @@ rg "#[a-fA-F0-9]{3,6}" --type css | rg -v "var\(--"
 
 # AI slop gradients (purple-pink patterns)
 rg "gradient.*#(667e|764b|8b5c|ec48|f974)" --type css -i
-rg "from-purple.*to-pink" --type tsx
+rg "from-purple.*to-pink" -g '*.tsx'
 
 # Inline style colors
-rg "style=.*color:" --type tsx
-rg "style=.*background:" --type tsx
+rg "style=.*color:" -g '*.tsx'
+rg "style=.*background:" -g '*.tsx'
 
 # filter: invert (dark mode hack)
 rg "filter:\s*invert" --type css
@@ -66,8 +66,8 @@ rg "(padding|margin):\s*\d{2,}px" --type css
 rg "(padding|margin):.*\d+px\s+\d+px\s+\d+px\s+\d+px" --type css
 
 # Hardcoded Tailwind spacing (not using scale)
-rg "class=.*p-\[.*px\]" --type tsx
-rg "class=.*m-\[.*px\]" --type tsx
+rg "class=.*p-\[.*px\]" -g '*.tsx'
+rg "class=.*m-\[.*px\]" -g '*.tsx'
 
 # Inconsistent gap usage
 rg "gap:\s*\d+px" --type css
@@ -81,7 +81,7 @@ rg "text-align:\s*center" --type css -c
 
 # Border-radius overuse (same value everywhere)
 rg "border-radius:\s*12px" --type css -c
-rg "rounded-xl" --type tsx -c
+rg "rounded-xl" -g '*.tsx' -c
 
 # Shadow on everything
 rg "box-shadow:" --type css -c
@@ -94,19 +94,19 @@ rg "grid-column:\s*span" --type css -c
 
 ```bash
 # Generic hero sections
-rg "class=.*hero.*gradient" --type tsx
-rg "<section.*hero" --type tsx
+rg "class=.*hero.*gradient" -g '*.tsx'
+rg "<section.*hero" -g '*.tsx'
 
 # Glassmorphism patterns
 rg "backdrop-filter:\s*blur" --type css
 rg "rgba.*0\.[12]" --type css  # Low opacity backgrounds
 
 # Trending patterns
-rg "animate-bounce|animate-pulse" --type tsx
-rg "hover:scale-" --type tsx
+rg "animate-bounce|animate-pulse" -g '*.tsx'
+rg "hover:scale-" -g '*.tsx'
 
 # Template-like code
-rg "Welcome to|Get Started|Learn More" --type tsx
+rg "Welcome to|Get Started|Learn More" -g '*.tsx'
 ```
 
 ## Dark Mode Issues
@@ -126,15 +126,15 @@ rg "\.dark.*box-shadow" --type css
 
 ```bash
 # Inline styles (not using design system)
-rg "style=\{\{" --type tsx -c
+rg "style=\{\{" -g '*.tsx' -c
 
 # Hardcoded colors in components
-rg "color:\s*['\"]#" --type tsx
-rg "background:\s*['\"]#" --type tsx
+rg "color:\s*['\"]#" -g '*.tsx'
+rg "background:\s*['\"]#" -g '*.tsx'
 
 # Non-token spacing
-rg "padding:\s*['\"].*px" --type tsx
-rg "margin:\s*['\"].*px" --type tsx
+rg "padding:\s*['\"].*px" -g '*.tsx'
+rg "margin:\s*['\"].*px" -g '*.tsx'
 ```
 
 ## Testing Commands
@@ -161,24 +161,24 @@ rg "var\(--" --type css -c
 
 ```bash
 # Arbitrary values (bypassing design system)
-rg "\[#[a-fA-F0-9]+\]" --type tsx
-rg "\[\d+px\]" --type tsx
-rg "\[\d+rem\]" --type tsx
+rg "\[#[a-fA-F0-9]+\]" -g '*.tsx'
+rg "\[\d+px\]" -g '*.tsx'
+rg "\[\d+rem\]" -g '*.tsx'
 
 # Inconsistent responsive prefixes
-rg "md:|lg:|xl:" --type tsx | sort | uniq -c
+rg "md:|lg:|xl:" -g '*.tsx' | sort | uniq -c
 
 # Excessive utility classes (consider extraction)
-rg "className=\"[^\"]{200,}\"" --type tsx
+rg "className=\"[^\"]{200,}\"" -g '*.tsx'
 ```
 
 ## CSS-in-JS Issues
 
 ```bash
 # Hardcoded values in styled-components
-rg "styled\." --type tsx -A10 | rg "\d+px"
-rg "styled\." --type tsx -A10 | rg "#[a-fA-F0-9]"
+rg "styled\." -g '*.tsx' -A10 | rg "\d+px"
+rg "styled\." -g '*.tsx' -A10 | rg "#[a-fA-F0-9]"
 
 # Missing theme usage
-rg "styled\." --type tsx -A10 | rg -v "theme\."
+rg "styled\." -g '*.tsx' -A10 | rg -v "theme\."
 ```

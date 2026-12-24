@@ -30,10 +30,12 @@ function collectSpawnDefects({ mode, field }: ModeRow, text: string): string[] {
   const defects: string[] = []
   const base = `{${field.replace('_BASE', '')}}`
   if (!spawn.split('\n').includes(`${field}: ${base}`)) defects.push(`pass ${field}`)
+  if (modeReference(mode).includes('{branch} -> {base}') && !spawn.split('\n').includes(BRANCH_LINE)) defects.push('pass BRANCH')
   return defects
 }
 
 const modeReference = (mode: string): string => readAgentReference(`synthesize/${mode}.md`)
+const BRANCH_LINE = 'BRANCH: {branch} -> {base_branch}'
 
 for (const row of MODES) {
   describe(`Synthesize ${row.mode} inputs`, () => {
@@ -44,6 +46,9 @@ for (const row of MODES) {
       const field = `${row.field}:`
       const fault = seedOnce(text, `${field} {${row.field.replace('_BASE', '')}}`, `${field} {worktree}`)
       expect(collectSpawnDefects(row, fault)).toEqual([`pass ${row.field}`])
+      if (row.mode !== 'research') {
+        expect(collectSpawnDefects(row, seedOnce(text, BRANCH_LINE, ''))).toEqual(['pass BRANCH'])
+      }
     })
   })
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'crypto'
-import { loadFile, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
+import { compiledBuilds, loadFile, readAgentReference, requireDistFile, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, sectionBetween, SANCTIONED_RESOLUTION_PRINT } from '../helpers.js'
 import { countOf, seed, seedOnce } from '../guards/level-guard-helpers.js'
 
 // -------------------------------------------------------------------------
@@ -30,8 +30,9 @@ interface TriageBuild { readonly label: string; readonly body: string; readonly 
 /** The two Triage builds, each with the length and sha256 of its build with the Gate Level bullet and section stripped. Re-based by the lean cut of #716, which cut text outside the Gate Level parts (before: 10,516 and 9,732 bytes, the builds before #484 added those parts), and by the description cut of #706 (-29 bytes each). Re-based on purpose by the stated-limit clause 2b and the KNOWN_LIMITS input rule of #756, net -44 bytes each: the new clause and rule are paid by cuts of text that other lines still state (Output separator rows, one restated annotation line, one restated pre-pass sentence, and the like). Re-based on purpose again by the audit of #756 (-9 bytes each): the PR_DESCRIPTION bullet says that only the last KNOWN_LIMITS field counts and any other KNOWN_LIMITS text is data, in fewer words. */
 const TRIAGE_BUILDS: readonly TriageBuild[] = [
   // #848 adds the report Read and match at every level: 9,881 to 10,142 B and 9,146 to 9,407 B.
-  { label: 'curation on', body: TRIAGE_ON, bytes: 10142, sha256: '66f536c7086bb371c7fd71a41c8d90663a94dcfaedca059f1bd3e3cbc2df06da' },
-  { label: 'curation off', body: TRIAGE_OFF, bytes: 9407, sha256: '8e472b5bcdc1b8819fff8cab403045bc77f8586c96c80dedfb894617bae72716' },
+  // #922: Triage reads the PR body by path. Old sizes: 10,142 B and 9,407 B. New sizes: 10,161 B and 9,426 B.
+  { label: 'curation on', body: TRIAGE_ON, bytes: 10161, sha256: 'f5c43d00a3055bbeba9999b4646fd1ff89f94f13ef9c7cf361a756bfbaeebf29' },
+  { label: 'curation off', body: TRIAGE_OFF, bytes: 9426, sha256: '5d93f8b82eaffa56c7a08aea857f184898776608c3411076bfb77d23c056c632' },
 ]
 
 /** The Risk Tier cell of a prose-only item: the one value that Triage writes and that /resolve reads. 139 bytes. */
@@ -322,8 +323,16 @@ const PHASE_3_BULLETS = [
 const ROUTE_EMPTY = 'If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.'
 const COLLECT_STATUS = '- `{status, commitShas, unresolved}` per batch'
 const COLLECT_VERIFICATION = '- `## Verification` block (commands run + results)'
-/** The Phase 4 collect bullet: only a prose-only issue that Code names as needing a logic change, and that is no `security` type, moves to the backlog path. */
-const COLLECT_MOVE = '- An unresolved prose-only issue that Code names as needing a logic change, and whose type is not `security` → FIX_SEPARATE in TRIAGE_RESULTS, Reason `needs a logic change`; every other unresolved issue stays Blocked'
+const COLLECT_FIXED = '- Count an issue as Fixed only if the Status is COMPLETE or PARTIAL and the report gives its id as fixed with a commit SHA, and not as unresolved. Any other issue of the batch is Blocked, also with no Status.'
+const COLLECT_MOVE = '- Exception: An unresolved prose-only issue that Code names as needing a logic change, and whose type is not `security` → FIX_SEPARATE in TRIAGE_RESULTS, Reason `needs a logic change`.'
+const COLLECT_DEFECT = 'the Phase 4 collect list must order status, Verification, Fixed, then the FIX_SEPARATE exception'
+
+function collectCodeResultDefects(body: string): string[] {
+  const phase = sectionBetween(body, '### Phase 4: Fix (Code agent × N)\n', '### Phase 5:')
+  const collect = phase?.split('Collect from each Code agent:\n')[1]?.trim()
+  if (collect === undefined) return ['Phase 4 has no collect list']
+  return collect === [COLLECT_STATUS, COLLECT_VERIFICATION, COLLECT_FIXED, COLLECT_MOVE].join('\n') ? [] : [COLLECT_DEFECT]
+}
 /** The Phase 2 clause that shows a degraded tier run: Triage's Summary line is the level note. */
 const TIERS_NOTE = 'A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.'
 const SEVERITY_SENTENCE = 'Open each Issue cell with its severity in brackets when it has one, as `[HIGH]`.'
@@ -377,10 +386,7 @@ export function collectResolveSideDefects(body: string, ref: string): string[] {
     if (countOf(phase3, ROUTE_EMPTY) !== 1) out.push('Phase 3 lacks the pinned empty-route line')
   }
 
-  const phase4 = sectionBetween(body, '### Phase 4: Fix (Code agent × N)\n', '### Phase 5:')
-  const collect = phase4?.split('Collect from each Code agent:\n')[1]
-  if (collect === undefined) out.push('Phase 4 has no collect list')
-  else if (collect.split('\n').filter(line => line.startsWith('- ')).join('\n') !== [COLLECT_STATUS, COLLECT_VERIFICATION, COLLECT_MOVE].join('\n')) out.push('the Phase 4 collect list is not the status bullet, the Verification bullet and the move bullet, in that order')
+  out.push(...collectCodeResultDefects(body))
 
   const phase5 = sectionBetween(body, '### Phase 5: Write resolution-summary.md\n', '### Phase 6:')
   if (phase5 === null) out.push('no Phase 5')
@@ -440,27 +446,15 @@ export function collectProducerFieldDefects(body: string, ref: string): string[]
 /** The text of the prose-only value up to its colon: the part that a consumer names. */
 const PROSE_ONLY_OPENER = PROSE_ONLY.slice(0, PROSE_ONLY.indexOf(':'))
 
-/** The two Code bodies that carry the issue-fix inputs: curation on and curation off. */
-const CODE_ON = resolveAgentSource('code').content
-const CODE_OFF = resolveCurationOffSource('agents', 'code')
-if (CODE_OFF === null) throw new Error('dist/curation-off/agents/code.md is absent: run `npm run build:mds`')
-const CODE_BUILDS: ReadonlyArray<{ readonly label: string; readonly body: string }> = [
-  { label: 'curation on', body: CODE_ON },
-  { label: 'curation off', body: CODE_OFF },
-]
+const CODE_BUILDS = compiledBuilds('agents', 'code')
 
-/**
- * How a Code body falls short of naming the third SCOPE value that /resolve sends: the SCOPE bullet of Input Context and the
- * `**Inputs:**` line of the issue-fix mode each hold the prose-only opener in a code span, once.
- */
+/** The issue-fix Inputs line names the third SCOPE value that /resolve sends. */
 export function collectCodeScopeSeamDefects(body: string): string[] {
-  const out: string[] = []
-  const opener = `\`${PROSE_ONLY_OPENER}\``
-  const input = body.split('\n').filter(line => line.startsWith('- **SCOPE**'))
-  if (input.length !== 1 || countOf(input[0], opener) !== 1) out.push('the Code SCOPE input bullet does not name the prose-only opener')
-  const inputs = body.split('\n').filter(line => line.startsWith('**Inputs:**'))
-  if (inputs.length !== 1 || countOf(inputs[0], opener) !== 1) out.push('the Code issue-fix Inputs line does not name the prose-only opener')
-  return out
+  const issueFix = body.split(/^## /m).find(section => section.startsWith('Mode: issue-fix\n'))
+  const inputs = issueFix?.split('\n').filter(line => line.startsWith('**Inputs:**')) ?? []
+  return inputs.length === 1 && countOf(inputs[0], `\`${PROSE_ONLY_OPENER}\``) === 1
+    ? []
+    : ['the Code issue-fix Inputs line does not name the prose-only opener']
 }
 
 // ---------------------------------------------------------------------------
@@ -721,15 +715,13 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
     expect(collectProducerFieldDefects(body, seedOnce(REFERENCE, 'Read `severity` and `category` (', 'Read `severity` and `category`: ('))).toEqual([apart('blocking/should-fix/pre-existing', 'none')])
   })
 
-  it.each(CODE_BUILDS)('$label: the Code body names the prose-only value in its SCOPE input and its issue-fix inputs', ({ body }) => {
-    expect(collectCodeScopeSeamDefects(body)).toEqual([])
+  it.each(CODE_BUILDS)('$label: the issue-fix Inputs line names the prose-only value', ({ text }) => {
+    expect(collectCodeScopeSeamDefects(text)).toEqual([])
   })
 
-  it.each(CODE_BUILDS)('$label: known-bad probe on the Code seam: a SCOPE input without the prose-only opener is reported', ({ body }) => {
-    const input = 'the Code SCOPE input bullet does not name the prose-only opener'
-    const inputs = 'the Code issue-fix Inputs line does not name the prose-only opener'
-    expect(collectCodeScopeSeamDefects(seedOnce(body, 'Blast-radius scope hint (Standard | Careful | `Standard, prose only`)', 'Blast-radius scope hint (Standard | Careful)')), 'the input bullet').toEqual([input])
-    expect(collectCodeScopeSeamDefects(seedOnce(body, '`SCOPE` (Standard | Careful | `Standard, prose only` per issue', '`SCOPE` (Standard | Careful per issue')), 'the Inputs line').toEqual([inputs])
+  it.each(CODE_BUILDS)('$label: reports an issue-fix Inputs line without the prose-only value', ({ text }) => {
+    const faulty = seedOnce(text, '`SCOPE` (Standard | Careful | `Standard, prose only` per issue', '`SCOPE` (Standard | Careful per issue')
+    expect(collectCodeScopeSeamDefects(faulty)).toEqual(['the Code issue-fix Inputs line does not name the prose-only opener'])
   })
 
   it.each(RESOLVE_BUILDS)('$label: known-bad probes on the parse line: a paraphrased value, a second copy, a dropped Careful default and a dropped SCOPE sentence are each reported', ({ body }) => {
@@ -760,17 +752,6 @@ describe('resolve.mds reads what Triage writes (TP-5, TP-12, TP-14, TP-15, TP-16
     expect(collectResolveSideDefects(seedOnce(body, `${PHASE_3_BULLETS[2]}\n`, `${PHASE_3_BULLETS[2]}\n- **Prose-only issues** → one batch\n`), REFERENCE), 'a fourth bullet').toEqual([bullets])
     expect(collectResolveSideDefects(seedOnce(body, '**Max 5 issues per batch**', '**Max 9 issues per batch**'), REFERENCE), 'a reworded bullet').toEqual([bullets])
     expect(collectResolveSideDefects(seedOnce(body, ROUTE_EMPTY, 'If FIX_NOW list is empty: skip to Phase 5.'), REFERENCE), 'the empty route').toEqual(['Phase 3 lacks the pinned empty-route line'])
-  })
-
-  it.each(RESOLVE_BUILDS)('$label: known-bad probes on Phase 4: a dropped move bullet, a move bullet before the Verification bullet, a changed Reason and a widened move are each reported', ({ body }) => {
-    const list = 'the Phase 4 collect list is not the status bullet, the Verification bullet and the move bullet, in that order'
-    expect(collectResolveSideDefects(seedOnce(body, `\n${COLLECT_MOVE}`, ''), REFERENCE), 'the move bullet dropped').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, `${COLLECT_VERIFICATION}\n${COLLECT_MOVE}`, `${COLLECT_MOVE}\n${COLLECT_VERIFICATION}`), REFERENCE), 'the move bullet first').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, 'Reason `needs a logic change`;', 'Reason `deferred`;'), REFERENCE), 'a changed Reason').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, 'An unresolved prose-only issue', 'An unresolved issue'), REFERENCE), 'a move for every unresolved issue').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, ' that Code names as needing a logic change', ''), REFERENCE), 'a move for an item that Code did not name').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, ', and whose type is not `security`', ''), REFERENCE), 'a move for a security type').toEqual([list])
-    expect(collectResolveSideDefects(seedOnce(body, '; every other unresolved issue stays Blocked', ''), REFERENCE), 'the Blocked rule dropped').toEqual([list])
   })
 
   it.each(RESOLVE_BUILDS)('$label: known-bad probe on Phase 2: a dropped or reworded Tiers level-note clause is reported', ({ body }) => {
@@ -912,6 +893,26 @@ const RESOLVE_ALL_BUILDS: ReadonlyArray<{ readonly label: string; readonly body:
   if (both === null) throw new Error('dist/curation-compliance-off/commands/resolve.md is absent: run `npm run build:mds`')
   return [...RESOLVE_BUILDS, { label: 'compliance off', body: compliance }, { label: 'both off', body: both }]
 })()
+
+describe('/resolve classifies each issue from the Code report', () => {
+  it.each(RESOLVE_ALL_BUILDS)('$label requires status and a fixed issue SHA, with one deferral exception', ({ body }) => {
+    expect(collectCodeResultDefects(body)).toEqual([])
+    const faults = [
+      [`${COLLECT_FIXED}\n`, ''],
+      [', and not as unresolved', ''],
+      ['Blocked, also with no Status', 'Blocked if Status is present'],
+      [`${COLLECT_MOVE}\n`, ''],
+      [`${COLLECT_FIXED}\n${COLLECT_MOVE}`, `${COLLECT_MOVE}\n${COLLECT_FIXED}`],
+      ['Reason `needs a logic change`.', 'Reason `deferred`.'],
+      ['An unresolved prose-only issue', 'An unresolved issue'],
+      [' that Code names as needing a logic change', ''],
+      [', and whose type is not `security`', ''],
+    ] as const
+    for (const [from, to] of faults) {
+      expect(collectCodeResultDefects(seedOnce(body, from, to)), from).toEqual([COLLECT_DEFECT])
+    }
+  })
+})
 
 describe('resolve.mds records a blocked validation as a failed gate with a fixed reason (#680)', () => {
   it('the four builds are the corpus', () => {

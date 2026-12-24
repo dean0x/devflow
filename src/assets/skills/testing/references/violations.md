@@ -52,7 +52,7 @@ describe('UserService', () => {
 ### Try/Catch Pattern Repetition [8]
 
 Khorikov: repetitive try/catch in tests signals that the API throws exceptions
-instead of returning Results — the API design is wrong [8]:
+instead of returning Results. Where the project uses Result types, the API design is wrong [8]:
 
 ```typescript
 // VIOLATION: Repetitive error handling indicates API problem [8]
@@ -80,7 +80,7 @@ describe('API endpoints', () => {
 
 **Root Cause**: API throws exceptions; tests must wrap every call in try/catch [8]
 
-**Fix**: Migrate API to Result pattern — error handling becomes one line [4]
+**Fix**: Where the project uses Result types, migrate the API to the Result pattern — error handling becomes one line [4]
 
 ---
 

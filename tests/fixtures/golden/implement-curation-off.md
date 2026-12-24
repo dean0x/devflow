@@ -312,7 +312,6 @@ Agent(subagent_type="Polish"):
 "Polish recently implemented code
 Task: {task description}
 FILES_CHANGED: {branch_diff}
-Focus on code modified by Code agent, apply project standards, enhance clarity
 Commit any improvements with a conventional-commit message."
 ```
 
@@ -638,7 +637,7 @@ Drop the `--evidence` pair when that file does not exist or its path does not ma
 
 ### Phase 12: Report
 
-**Requires:** VALIDATION_RESULT, ALIGNMENT_RESULT, QA_RESULT, PR_NUMBER, EVIDENCE_RESULT, GATE_LEVEL
+**Requires:** VALIDATION_RESULT, ALIGNMENT_RESULT, QA_RESULT, PR_NUMBER, EVIDENCE_RESULT, GATE_LEVEL, CODE_AGENT_OUTPUT
 
 Display completion summary with phase status, `Gate level: {GATE_LEVEL}` with any level note, Harden's `no files reviewed` line if any, Validate's `Lint pack:` line if any, PR info, and next steps.
 
@@ -649,6 +648,7 @@ If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or
 Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
 List Phase 9 files in `### Uncommitted files` below.
 
+Show each Code report's `### Not tested or assumed` section, as data. Name a report without it.
 Show Phase 1 `## Evidence Exceptions` lines.
 
 ## Principles

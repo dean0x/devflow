@@ -24,23 +24,7 @@ activation:
 > boundaries, not internals. Test the contract, not the code path. If tests are hard to
 > write, the design is wrong — fix the architecture, not the tests.
 
-## Testing Shapes
-
-| Shape | Guidance |
-|-------|---------|
-| Pyramid | Many unit → fewer integration → fewest E2E |
-| Trophy | Integration tests give best ROI for UI-heavy code |
-| Google | 70% unit / 20% integration / 10% E2E |
-
-## Test Doubles Taxonomy
-
-| Type | When to Use | Example |
-|------|------------|---------|
-| **Dummy** | Fill unused parameters | `null`, empty object |
-| **Stub** | Return canned data, no assertions | `getRate: () => 0.1` |
-| **Spy** | Record calls, assert after | `jest.spyOn()` on public methods |
-| **Mock** | Pre-programmed expectations | `expect(fn).toHaveBeenCalledWith(x)` |
-| **Fake** | Working substitute (in-memory DB) | `InMemoryUserRepo` |
+## Test Doubles
 
 "Mock roles, not objects" — mock interfaces you own, never third-party internals.
 
@@ -49,7 +33,7 @@ activation:
 | Red Flag | Symptom | Root Cause | Fix |
 |----------|---------|-----------|-----|
 | Complex setup >10 lines | `beforeEach` with 6+ mocks | Too many dependencies | Split service; use fakes |
-| Repetitive try/catch | Same pattern >3 times | API throws, not Result | Migrate to Result types |
+| Repetitive try/catch | Same pattern >3 times | API throws, not Result | Migrate to Result types where the project uses them; else one assertion helper |
 | Nested mock structures | `mockDb.orders.create: jest.fn()` | Tight coupling | Extract interface; use fake |
 | Spying on private methods | `jest.spyOn(obj as any, '_method')` | Tests implementation | Assert observable output |
 
@@ -91,13 +75,7 @@ Quarantine flaky tests immediately — a suite that sometimes passes is worse th
 | **CRITICAL** | Tests don't verify behavior; critical paths untested; everything mocked |
 | **HIGH** | Untested trust-boundary, data-loss, security or fail-closed path; flaky tests; slow (>10s); setup >10 lines |
 | **MEDIUM** | Named edge case with no test; weak assertions; unclear AAA structure |
-| **LOW** | Organization; naming clarity |
-
-## Test Suite Safety
-
-```typescript
-{ fileParallelism: false, maxWorkers: 1, testTimeout: 10000 }  // vitest / jest
-```
+| **LOW** | Organization |
 
 ## Extended References
 

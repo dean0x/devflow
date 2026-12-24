@@ -10,8 +10,8 @@
  * session loads, in both curation variants (`dist/tdd-off/` and `dist/curation-tdd-off/` against
  * `dist/agents/` and `dist/curation-off/agents/`):
  *
- *   off   no preload of the skill, no "failing test first", no "TDD", and the kept test rules present,
- *         including the bug-fix test sentence that stands in for the skill's debug rule;
+ *   off   no preload of the skill, no general test-first order, no "TDD", and the kept test rules present,
+ *         including the test-first rule for a bug fix or regression;
  *   on    the preload and the test-first wording present, so the switch removes something;
  *   pair  the off file is the on file with exactly the preload line, the test-first sentence of step 3
  *         and the words " in its TDD cycle" of step 4 replaced, so the two never drift apart;
@@ -31,7 +31,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { describe, it, expect } from 'vitest'
 
-import { ROOT, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource } from '../helpers.js'
+import { ROOT, compiledBuilds, resolveAgentSource, resolveCurationOffSource, resolveVariantOffSource, seedOnce } from '../helpers.js'
 import { TDD_GATED_SKILLS } from '../../src/core/plugins.js'
 import type { OffVariantKey } from '../../src/core/curation-variants.js'
 
@@ -60,6 +60,7 @@ const STEP3_ON =
 const STEP3_OFF =
   '3. **Write tests**: Write one test for each acceptance-criterion behaviour (else each behaviour your steps\' Must lines name), with the code. Add an edge-case test only for a named, concrete case. Always test trust boundaries, data loss, security and fail-closed paths. For a bug fix, first add a test that fails without the fix.'
 const BUG_FIX_RULE = 'For a bug fix, first add a test that fails without the fix.'
+const CAREFUL_REGRESSION_RULE = 'For a regression, write the failing test first.'
 const GATE_ON_PHRASE = 'for your change in its TDD cycle, plus'
 const GATE_OFF_PHRASE = 'for your change, plus'
 
@@ -67,6 +68,7 @@ const GATE_OFF_PHRASE = 'for your change, plus'
 const KEPT_TEXT: ReadonlyArray<readonly [label: string, text: string]> = [
   ['the trust-boundary, data-loss, security and fail-closed test line', 'Always test trust boundaries, data loss, security and fail-closed paths.'],
   ['the regression test rule', '**Regression test rule**'],
+  ['the regression-first order for Careful scope', CAREFUL_REGRESSION_RULE],
   ['the typing rule', 'Type everything.'],
   ['the edge-case rule', 'Add an edge-case test only for a named, concrete case.'],
 ]
@@ -97,7 +99,8 @@ function pairs(): Pair[] {
 export function collectTddOffDefects(text: string): string[] {
   const out: string[] = []
   if (text.includes(`devflow:${TDD_GATED_SKILLS[0]}`)) out.push(`preloads or names the ${TDD_GATED_SKILLS[0]} skill`)
-  if (/failing test first/i.test(text)) out.push('says "failing test first"')
+  if (/failing test first/i.test(text.replace(CAREFUL_REGRESSION_RULE, ''))) out.push('says "failing test first"')
+  if (/test first, fix/i.test(text)) out.push('says "test first, fix"')
   if (/\bTDD\b/.test(text)) out.push('names TDD')
   if (/test-driven/i.test(text)) out.push('names test-driven development')
   for (const [label, kept] of KEPT_TEXT) {
@@ -126,9 +129,19 @@ export function deriveTddOff(on: string): string {
 }
 
 describe('the tdd-off Code file (#758)', () => {
-  it.each(pairs())('with $label: no skill preload, no test-first wording, and the test rules kept', ({ off }) => {
-    expect(off.length, 'the file was read (non-vacuity)').toBeGreaterThan(1000)
-    expect(collectTddOffDefects(off)).toEqual([])
+  const offBuilds = compiledBuilds('agents', 'code').filter(({ key }) => key.endsWith('tdd-off'))
+
+  it.each(offBuilds)('$label: no skill preload, no test-first wording, and the test rules kept', ({ text }) => {
+    expect(text.length, 'the file was read (non-vacuity)').toBeGreaterThan(1000)
+    expect(collectTddOffDefects(text)).toEqual([])
+  })
+
+  it.each(offBuilds)('$label reports the old careful-scope test-first order', ({ text }) => {
+    expect(collectTddOffDefects(text)).toEqual([])
+    expect(collectTddOffDefects(seedOnce(text, CAREFUL_REGRESSION_RULE, 'Test first, fix, verify.'))).toEqual([
+      'says "test first, fix"',
+      'lost the regression-first order for Careful scope',
+    ])
   })
 
   it('both trees are the tdd-on file with exactly the preload, the step 3 sentence and the gate words replaced', () => {

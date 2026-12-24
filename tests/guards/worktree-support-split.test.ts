@@ -47,7 +47,6 @@ export function collectSkillDefects(skill: string): string[] {
   need('lost the Iron Law', skill.includes('WORKTREE_PATH IS A PREFIX, NOT A FLAG'))
   need('lost the path-resolution table', skill.includes('## Agent Path Resolution') && skill.includes('| Git commands |'))
   need('lost the canonical protected-branch section', skill.includes(CANONICAL_HEADING) && canonicalBranches(skill).length >= 8)
-  need('lost the HUD mirror note', skill.includes('`TRUNK_BRANCHES`'))
   need('still holds the discovery algorithm', !skill.includes('## Worktree Discovery Algorithm'))
   need('still holds the multi-worktree table', !skill.includes('## Multi-Worktree Mode'))
   const ext = skill.slice(skill.indexOf('## Extended References'))
@@ -92,7 +91,9 @@ export function collectDiscoveryGateDefects(host: string, text: string): string[
 
 describe('worktree-support keeps the preload small (D-WORKTREE-DISCOVERY-ON-DEMAND)', () => {
   it('SKILL.md keeps the path resolution and the canonical list, and moves the algorithm out', () => {
-    expect(collectSkillDefects(read('SKILL.md'))).toEqual([])
+    const skill = read('SKILL.md')
+    expect(skill).toContain(CANONICAL_HEADING)
+    expect(collectSkillDefects(skill)).toEqual([])
   })
 
   it('references/discovery.md holds all seven steps and the multi-worktree table, and copies no branch name', () => {

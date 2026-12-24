@@ -7,11 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Debug judges the cause in the main session** ([#922](https://github.com/dean0x/devflow/issues/922)). `/debug` tries at most one extra round of hypotheses. If the reports do not establish a cause, `/debug` says so and offers no fix.
+- **Implementation reports show gaps.** The final `/implement` report lists the checks that Code did not run and the assumptions it made. Code no longer reports a task as complete if a required check did not run or did not pass.
+- **Code runs the affected tests once after its last edit.** It runs only targeted tests during the test cycle. New code follows the project's error style. New projects use Result types.
+
 ### Fixed
 
+- **Prompt rules agree.** Review and bug analysis focus reports use the same recommendation names. Research and design reports show open conflicts and questions.
+- **Pull request text stays separate from agent instructions.** `/resolve` and `/bug-analysis` pass the pull request body to their agents as a file.
+- **The wait for a busy git index has a limit.** The agent waits 5 seconds and tries again, at most 3 times. Then it stops and tells you. It never deletes the lock file.
+- **The accessibility and UI design searches run.** Some searches used a file type or a pattern that `rg` does not accept, so they failed. One of them finds an `aria-label` that repeats the visible text.
+- **Skim can still find relevant files.** If neither `skim` nor `rskim` runs, Skim checks a limited set of tracked files.
 - **Review, bug analysis and research commands save their reports** ([#917](https://github.com/dean0x/devflow/issues/917)).
   Each command saves the agent reports and summary, even when there are no findings.
-  Review, Debug, Research and Synthesize return their reports as text and write no file, even when you start them directly.
+  Review, Debug, Research and Synthesize return the full report as text, even when you start them directly.
+  Agent hooks keep temporary copies for the commands to save.
   Each wait for pending replies has a limit of 60 minutes.
   If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.`
   The rerun uses the same arguments in the same order.
@@ -19,11 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Neither `/code-review` nor `/bug-analysis` updates its head marker if a report or summary is missing.
   When a command updates its marker, it records the commit that the run checked.
   `/plan` can reuse research only if `/research` printed saved paths for both its summary and its codebase report.
-  A typical review costs about 20K more output tokens. A large review costs about 35K more. These are estimates.
+  Extra output tokens apply only to reports that need a fallback Write.
+  If every report needs the fallback, the estimate is about 20K extra tokens for a typical review and 35K for a large review.
 
 ### Upgrade notes
 
-- After the upgrade, run `devflow init` to update the installed commands, agents and scripts. Then restart any open sessions.
+- Update Devflow. Run `devflow init` to update the installed commands, agents and scripts. Then restart any open sessions.
 
 ---
 

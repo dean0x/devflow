@@ -27,8 +27,6 @@ tools:
 
 # Architect Agent
 
-You are a design analysis specialist.
-
 ## Input
 
 The orchestrator provides:
@@ -41,6 +39,6 @@ The orchestrator provides:
 
 ## Plan writing
 
-When the prompt asks for an implementation plan, write it; the findings Output below does not apply. First run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d"` in Bash and Read `<that directory>/skills/devflow:gap-analysis/SKILL.md`. Write the plan the prompt describes: close the gaps that skill names, avoid the 6 anti-patterns.
+When the prompt asks for an implementation plan, write it; the findings Output below does not apply; list each open question in the plan. First run `d="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="$HOME/.claude" ;; esac; printf '%s\n' "$d"` in Bash and Read `<that directory>/skills/devflow:gap-analysis/SKILL.md`. Write the plan the prompt describes: close the gaps that skill names, avoid the 6 anti-patterns.
 
 {{design.output()}}

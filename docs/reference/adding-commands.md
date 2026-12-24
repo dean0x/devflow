@@ -39,7 +39,7 @@ When creating a new plugin:
 
 ## Command Design Principles
 
-- **Orchestration-only**: Commands spawn agents, never do agent work in main session
+- **Orchestration-only**: Commands spawn agents, never do agent work in main session. Exception: in `/debug` the main session judges the cause from the investigators' reports. It does not investigate and does not fix.
 - **Actionable output**: Specific problems with file/line references, clear severity, concrete fixes
 - **Context preservation**: Create historical records in `.devflow/docs/`
 - **Fail-safe defaults**: Err on the side of flagging issues

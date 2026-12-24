@@ -198,40 +198,59 @@ describe('no shell call takes a title to make the topic slug (#781)', () => {
 // 3. The PR arm
 // ---------------------------------------------------------------------------
 
-const PR_FETCH = 'gh pr view {pr_number} --json body'
+const PR_VIEW = 'gh pr view {pr_number}'
+const PR_BODY_ARGS = '--json body'
+const PR_FETCH = `${PR_VIEW} ${PR_BODY_ARGS}`
 
-const PR_SITES: readonly { command: string; gate: string }[] = [
-  { command: 'code-review', gate: 'Then, only when `pr_number` is digits only, fetch the PR body:' },
-  { command: 'bug-analysis', gate: '**Fetch PR body** (after extracting `pr_number`), only when `pr_number` is digits only:' },
-  { command: 'resolve', gate: '**Fetch PR body** (after extracting `pr_number`), only when `pr_number` is digits only:' },
+type PrSite = readonly [name: string, call: string, gate: string]
+
+const PR_SITES: readonly { command: string; sites: readonly PrSite[] }[] = [
+  { command: 'code-review', sites: [['PR body', PR_FETCH, 'Then, only when `pr_number` is digits only, fetch the PR body:']] },
+  { command: 'bug-analysis', sites: [['PR body', PR_FETCH, '**Fetch PR body** (after the claim), only when `pr_number` is digits only:']] },
+  { command: 'resolve', sites: [
+    ['PR body', PR_FETCH, '**Fetch PR body**, only when `pr_number` is digits only:'],
+    ['PR head facts', `${PR_VIEW} --json url,`, '**Fetch PR head facts**, only when `pr_number` is digits only:'],
+  ] },
 ]
 
-/** Named collector: a PR-body fetch with no digits-only gate on the line before its block. */
-export function collectPrFetchDefects(gate: string, build: Build): string[] {
-  const fetchAt = build.text.indexOf(PR_FETCH)
-  if (fetchAt === -1) return [`${build.label}: no PR-body fetch`]
-  if (build.text.indexOf(PR_FETCH, fetchAt + 1) !== -1) return [`${build.label}: a second PR-body fetch`]
-  const gateAt = build.text.indexOf(gate)
-  const between = gateAt === -1 ? '' : build.text.slice(gateAt + gate.length, fetchAt)
-  return gateAt !== -1 && gateAt < fetchAt && between.split('\n').length <= 4 ? [] : [`${build.label}: the PR-body fetch has no digits-only gate`]
+/** Named collector: exactly one call of each kind, each with its own gate immediately before its block. */
+function collectPrFetchDefects(sites: readonly PrSite[], build: Build): string[] {
+  const bodyCalls = build.text.split(PR_BODY_ARGS).length - 1
+  if (bodyCalls !== 1) return [`${build.label}: expected one PR body call, found ${bodyCalls}`]
+  const lines = build.text.split('\n')
+  const defects = sites.flatMap(([name, call, gate]) => {
+    const hits = lines.filter(line => line.includes(call))
+    if (hits.length !== 1) return [`${build.label}: expected one ${name} call, found ${hits.length}`]
+    const at = lines.indexOf(hits[0])
+    const before = lines.slice(Math.max(0, at - 3), at).filter(line => line !== '')
+    return before.at(-2)?.endsWith(gate) && before.at(-1) === '```bash'
+      ? [] : [`${build.label}: the ${name} call has no digits-only gate`]
+  })
+  if (build.text.split(PR_VIEW).length - 1 !== sites.length) defects.push(`${build.label}: expected ${sites.length} PR view calls`)
+  return defects
 }
 
-describe('the PR body is fetched only for a PR number of digits (#781)', () => {
-  for (const { command, gate } of PR_SITES) {
-    it(`${command}: every build gates the fetch`, () => {
+describe('each PR fetch requires a PR number of digits (#781)', () => {
+  for (const { command, sites } of PR_SITES) {
+    it(`${command}: every build gates each call`, () => {
       const builds = compiledBuilds('commands', command)
       expect(builds.length).toBeGreaterThan(0)
-      expect(builds.flatMap(b => collectPrFetchDefects(gate, b))).toEqual([])
+      expect(builds.flatMap(build => collectPrFetchDefects(sites, build))).toEqual([])
     })
   }
 
-  it('known-bad probes: a lost gate and a second fetch are each reported', () => {
-    for (const { command, gate } of PR_SITES) {
-      const build = compiledBuilds('commands', command)[0]
-      expect(collectPrFetchDefects(gate, { ...build, text: seedOnce(build.text, gate, '**Fetch PR body**:') }))
-        .toEqual([`${build.label}: the PR-body fetch has no digits-only gate`])
-      expect(collectPrFetchDefects(gate, { ...build, text: `${build.text}\n${PR_FETCH}` }))
-        .toEqual([`${build.label}: a second PR-body fetch`])
+  it('known-bad probes: a lost gate, second body fetch or unguarded PR view is reported', () => {
+    for (const { command, sites } of PR_SITES) {
+      for (const build of compiledBuilds('commands', command)) {
+        for (const [name, , gate] of sites) {
+          expect(collectPrFetchDefects(sites, { ...build, text: seedOnce(build.text, gate, 'Fetch PR:') }))
+            .toEqual([`${build.label}: the ${name} call has no digits-only gate`])
+        }
+        expect(collectPrFetchDefects(sites, { ...build, text: `${build.text}\n${PR_FETCH}` }))
+          .toEqual([`${build.label}: expected one PR body call, found 2`])
+        expect(collectPrFetchDefects(sites, { ...build, text: `${build.text}\n${PR_VIEW} --json url` }))
+          .toEqual([`${build.label}: expected ${sites.length} PR view calls`])
+      }
     }
   })
 })
