@@ -30,11 +30,11 @@ interface GitScope {
   readonly deadline: number;
 }
 
-function runGit(args: readonly string[], scope: GitScope, trim: StdoutTrim = 'both'): Promise<GitAnswer> {
+function shellExec(cmd: string, args: readonly string[], scope: GitScope, trim: StdoutTrim = 'both'): Promise<GitAnswer> {
   const timeout = scope.deadline - Date.now();
   if (timeout <= 0) return Promise.resolve({ kind: 'timed-out' });
   return new Promise((resolve) => {
-    execFile('git', [...args], { cwd: scope.cwd, timeout, maxBuffer: GIT_MAXBUFFER }, (err, stdout) => {
+    execFile(cmd, [...args], { cwd: scope.cwd, timeout, maxBuffer: GIT_MAXBUFFER }, (err, stdout) => {
       if (!err) resolve({ kind: 'ok', stdout: trim === 'trailing' ? stdout.trimEnd() : stdout.trim() });
       else resolve({ kind: err.killed === true ? 'timed-out' : 'failed' });
     });
@@ -59,7 +59,7 @@ const FSMONITOR_CONFIG_READ: readonly string[] = ['config', '--type=bool', '--ge
  * that never needs fsmonitor can run a repository's hook.
  */
 function gitExec(args: readonly string[], scope: GitScope): Promise<GitAnswer> {
-  return runGit([...FSMONITOR_OFF, ...args], scope);
+  return shellExec('git', ['-c', 'core.fsmonitor=false', ...args], scope);
 }
 
 /**
@@ -89,7 +89,7 @@ function gitIndexRead(
   fsmonitorConfig: string,
   trim: StdoutTrim = 'both',
 ): Promise<GitAnswer> {
-  return runGit([...fsmonitorOverride(fsmonitorConfig), ...args], scope, trim);
+  return shellExec('git', [...fsmonitorOverride(fsmonitorConfig), ...args], scope, trim);
 }
 
 type TreeState = Pick<GitStatus, 'dirty' | 'staged'>;
@@ -210,7 +210,7 @@ export async function gatherGitStatus(cwd: string): Promise<GitStatus | null> {
   // without the override, which would answer for it.
   const [branch, fsmonitorAnswer] = await Promise.all([
     gitExec(['rev-parse', '--abbrev-ref', 'HEAD'], scope),
-    runGit(FSMONITOR_CONFIG_READ, scope),
+    shellExec('git', FSMONITOR_CONFIG_READ, scope),
   ]);
   if (branch.kind === 'timed-out') return UNKNOWN_STATUS;
   if (branch.kind === 'failed' || branch.stdout === '') return null;
