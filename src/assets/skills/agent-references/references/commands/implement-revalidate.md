@@ -1,6 +1,6 @@
 # Implement: re-validation
 
-Read by `/implement` when the user asks to re-validate (D-CMD-REF-HAND).
+Read by `/devflow:implement` when the user asks to re-validate (D-CMD-REF-HAND).
 
 ## Continuation path
 

@@ -3066,7 +3066,7 @@ export const initCommand = new Command('init')
     const orderedCommands = WORKFLOW_ORDER.filter(cmd => installedSet.has(cmd));
     if (orderedCommands.length > 0) {
       const commandsNote = orderedCommands
-        .map(cmd => color.cyan(cmd))
+        .map(cmd => color.cyan(`/devflow:${cmd.slice(1)}`))
         .join('\n');
       p.note(commandsNote, 'Available commands');
     }

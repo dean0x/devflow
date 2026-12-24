@@ -17,7 +17,7 @@ output-dir: dist/commands
 
 ## Input
 
-What follows `/explore` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
+What follows `/devflow:explore` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
 
 <command-input>
 $ARGUMENTS

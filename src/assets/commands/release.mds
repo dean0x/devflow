@@ -20,7 +20,7 @@ output-dir: dist/commands
 
 ## Input
 
-What follows `/release` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
+What follows `/devflow:release` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
 
 <command-input>
 $ARGUMENTS

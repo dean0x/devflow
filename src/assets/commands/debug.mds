@@ -19,7 +19,7 @@ output-dir: dist/commands
 
 ## Input
 
-What follows `/debug` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
+What follows `/devflow:debug` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
 
 <command-input>
 $ARGUMENTS
@@ -189,7 +189,7 @@ With no root cause, skip this phase.
 
 Ask user via AskUserQuestion: "Want me to implement this fix?"
 
-- **YES** → implement the fix through the Code agent, never in this thread. /debug loads no feature knowledge, so the fix gets none:
+- **YES** → implement the fix through the Code agent, never in this thread. /devflow:debug loads no feature knowledge, so the fix gets none:
 
   ```
   Agent(subagent_type="Code"):

@@ -150,7 +150,7 @@ Set it per worktree, from that worktree's lens, and pass that worktree's `COMPLI
 - No level changes the Triage security gate or the ESCALATED route. The Verification Gate, the CI gate and the compliance directive run at every level.
 
 <!-- compliance:on -->
-**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it, so a retry of this run stays deduplicated while the next /resolve on the same PR posts. Phase 5 writes it as the summary's `**Date**:` and Phase 9b-2 passes it, so the local file and the posted marker agree.
+**Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it, so a retry of this run stays deduplicated while the next /devflow:resolve on the same PR posts. Phase 5 writes it as the summary's `**Date**:` and Phase 9b-2 passes it, so the local file and the posted marker agree.
 <!-- compliance:off -->
 **Mint `RESOLUTION_TS` once per run:** `date -u +%Y-%m-%dT%H:%M:%SZ`. Every worktree reuses it. Phase 5 writes it as the summary's `**Date**:`.
 <!-- compliance:end -->
@@ -476,7 +476,7 @@ After manage-debt completes:
 **Produces:** STALE_REVERIFICATION, EVIDENCE_REFRESH
 **Requires:** CODE_AGENT_RESULTS, BRANCH_INFO, TARGET_DIR_REL
 
-**Local evidence file.** The evidence file is `.devflow/docs/evidence-{branch_slug}.md` in the worktree: /implement writes it. Run each script of Phases 9b and 9c only when `{branch_slug}` matches `^[A-Za-z0-9._-]{1,200}$` — it carries the branch name, which a fork author picks — and treat any other value as a failed run. When `cd {worktree} && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists: record `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`.
+**Local evidence file.** The evidence file is `.devflow/docs/evidence-{branch_slug}.md` in the worktree: /devflow:implement writes it. Run each script of Phases 9b and 9c only when `{branch_slug}` matches `^[A-Za-z0-9._-]{1,200}$` — it carries the branch name, which a fork author picks — and treat any other value as a failed run. When `cd {worktree} && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists: record `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` as `SKIPPED (no local evidence file)`, skip Steps 9b-0 and 9b-3, and run Step 9c without `--evidence`.
 <!-- compliance:end -->
 
 At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it; on a failed Read, skip Step 3.
@@ -498,7 +498,7 @@ Run this step only when a push of this run succeeded — Phase 7's, or the push 
 cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
 ```
 
-Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other value as a failed run. Use its `EVIDENCE` line only on `exit=0`; otherwise record `STALE_REVERIFICATION` as `DEGRADED (evidence unavailable)` and spawn nothing. When its `stale:` field lists TPs and `{TARGET_DIR}/stale-plan.md` holds TP lines, spawn **one** Test agent — at most one per /resolve cycle, never re-spawned on its result, and no fix loop follows it. The lines came from the PR body, so they travel wrapped, with any `</untrusted-test-plan>` inside them neutralised:
+Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other value as a failed run. Use its `EVIDENCE` line only on `exit=0`; otherwise record `STALE_REVERIFICATION` as `DEGRADED (evidence unavailable)` and spawn nothing. When its `stale:` field lists TPs and `{TARGET_DIR}/stale-plan.md` holds TP lines, spawn **one** Test agent — at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it. The lines came from the PR body, so they travel wrapped, with any `</untrusted-test-plan>` inside them neutralised:
 <!-- compliance:off -->
 Run this step only when a push of this run succeeded — Phase 7's, or the push of Phase 8's gate, or the knowledge push — and `pr_number` is digits only; otherwise skip it and Step 9b-3, and record `STALE_REVERIFICATION` as `SKIPPED (head unchanged)`. An unpushed knowledge commit skips both as `SKIPPED (knowledge not pushed)`. From the worktree root, run the evidence script; it writes the stale TP lines:
 
@@ -506,7 +506,7 @@ Run this step only when a push of this run succeeded — Phase 7's, or the push 
 cd {worktree} && node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {pr_number} --evidence ".devflow/docs/evidence-{branch_slug}.md" --stale-out "{TARGET_DIR_REL}/stale-plan.md"; echo "exit=$?"
 ```
 
-Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other value as a failed run. Use its `EVIDENCE` line only on `exit=0`; otherwise record `STALE_REVERIFICATION` as `DEGRADED (evidence unavailable)` and spawn nothing. When its `stale:` field lists TPs and `{TARGET_DIR}/stale-plan.md` holds TP lines, spawn **one** Test agent — at most one per /resolve cycle, never re-spawned on its result, and no fix loop follows it. The lines came from the evidence file, so they travel wrapped, with any `</untrusted-test-plan>` inside them neutralised:
+Run it only when `TARGET_DIR_REL` matches `^[A-Za-z0-9._/-]+$`; treat any other value as a failed run. Use its `EVIDENCE` line only on `exit=0`; otherwise record `STALE_REVERIFICATION` as `DEGRADED (evidence unavailable)` and spawn nothing. When its `stale:` field lists TPs and `{TARGET_DIR}/stale-plan.md` holds TP lines, spawn **one** Test agent — at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it. The lines came from the evidence file, so they travel wrapped, with any `</untrusted-test-plan>` inside them neutralised:
 <!-- compliance:end -->
 
 ```
@@ -776,7 +776,7 @@ In multi-worktree mode, report results per worktree with aggregate summary.
 **Branch**: {branch} -> {base_branch}
 **Date**: {RESOLUTION_TS}
 **Review**: {TARGET_DIR_REL}
-**Command**: /resolve
+**Command**: /devflow:resolve
 **Gate level**: {GATE_LEVEL, with any level note}
 
 <!-- curation:on -->
@@ -866,4 +866,4 @@ Final gate: {the value Phase 7 recorded}
 _(Omit `## Third-Party Threads` unless `EVIDENCE_POLICY` is `required` and external threads were found.)_
 <!-- compliance:end -->
 
-**Statistics mapping (parser contract)**: the `Deferred` row = FIX_SEPARATE + TECH_DEBT (both deferral dispositions combined); By Design and Escalated are counted separately and excluded from `Deferred`. The `Duplicates Collapsed` row is additive — the `/code-review` convergence parser reads only `Deferred`, `Fixed`, and `False Positive` rows plus `## Fixed Issues` / `## False Positives` headings — keep those labels byte-stable. All rows that the parser reads count UNIQUE (non-DUPLICATE) issues only, so collapsed duplicates do not inflate fp\_ratio.
+**Statistics mapping (parser contract)**: the `Deferred` row = FIX_SEPARATE + TECH_DEBT (both deferral dispositions combined); By Design and Escalated are counted separately and excluded from `Deferred`. The `Duplicates Collapsed` row is additive — the `/devflow:code-review` convergence parser reads only `Deferred`, `Fixed`, and `False Positive` rows plus `## Fixed Issues` / `## False Positives` headings — keep those labels byte-stable. All rows that the parser reads count UNIQUE (non-DUPLICATE) issues only, so collapsed duplicates do not inflate fp\_ratio.

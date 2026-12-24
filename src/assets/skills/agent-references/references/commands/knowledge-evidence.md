@@ -1,12 +1,12 @@
 # Knowledge write-back before evidence
 
-`/implement` reads this in Phase 11 and `/resolve` in Phase 9b, at Step 3 of the write-back. `{PR}` is `{PR_NUMBER}` or `{pr_number}` and must contain only ASCII digits. In `/resolve`, use only the write-back worktree's PR, fork flag, push results, push proof, `CHECKED_HEAD`, CI line and skip values. Other worktrees keep their own routes.
+`/devflow:implement` reads this in Phase 11 and `/devflow:resolve` in Phase 9b, at Step 3 of the write-back. `{PR}` is `{PR_NUMBER}` or `{pr_number}` and must contain only ASCII digits. In `/devflow:resolve`, use only the write-back worktree's PR, fork flag, push results, push proof, `CHECKED_HEAD`, CI line and skip values. Other worktrees keep their own routes.
 
-Before the first new call, reject `{worktree}` if it contains `'`, a control character, white space or other shell syntax. In `/resolve`, require `^/[A-Za-z0-9._/-]+$` for the fixed push fence. Judge the path by reading. On rejection, make no new call, skip the spawn and all later sections here, and report `Knowledge write-back: SKIPPED (unsafe worktree path)`. Push no knowledge commit. Use one single-quoted worktree argument in each new call. The fixed `/resolve` push fence keeps its literal form after this path check.
+Before the first new call, reject `{worktree}` if it contains `'`, a control character, white space or other shell syntax. In `/devflow:resolve`, require `^/[A-Za-z0-9._/-]+$` for the fixed push fence. Judge the path by reading. On rejection, make no new call, skip the spawn and all later sections here, and report `Knowledge write-back: SKIPPED (unsafe worktree path)`. Push no knowledge commit. Use one single-quoted worktree argument in each new call. The fixed `/devflow:resolve` push fence keeps its literal form after this path check.
 
 ## Barrier
 
-In `/resolve`, when `VERIFICATION_STATUS` is FAILED, skip the spawn and all later sections here. Push no knowledge commit. Allow only PASS or SKIPPED. Spawn Knowledge only after every Code, Fix and Polish agent for `{worktree}` has returned. If this is unknown, skip the spawn and all later sections here. Report `Knowledge write-back: SKIPPED (writers unknown)` and push no knowledge commit. Resume no fix after the spawn.
+In `/devflow:resolve`, when `VERIFICATION_STATUS` is FAILED, skip the spawn and all later sections here. Push no knowledge commit. Allow only PASS or SKIPPED. Spawn Knowledge only after every Code, Fix and Polish agent for `{worktree}` has returned. If this is unknown, skip the spawn and all later sections here. Report `Knowledge write-back: SKIPPED (writers unknown)` and push no knowledge commit. Resume no fix after the spawn.
 
 ## Head reads
 
@@ -14,9 +14,9 @@ Immediately before and after the Knowledge spawn, run `git -C '{worktree}' rev-p
 
 - **Unchanged:** If both reads are valid and equal, skip all later sections here. Continue the host's original route.
 - **Changed:** If both reads are valid and differ, run the commit check before any push that could carry POST.
-- **Invalid:** If either read is invalid, push nothing that carries that head. In `/implement`, skip its Phase 11 push and record `TRACEABILITY: DEGRADED (knowledge head unreadable)`; continue to the final evidence call.
+- **Invalid:** If either read is invalid, push nothing that carries that head. In `/devflow:implement`, skip its Phase 11 push and record `TRACEABILITY: DEGRADED (knowledge head unreadable)`; continue to the final evidence call.
 
-In `/resolve`, the changed and invalid routes are an unpushed knowledge commit until the knowledge push prints `exit=0`. This holds also when an earlier push of the run succeeded.
+In `/devflow:resolve`, the changed and invalid routes are an unpushed knowledge commit until the knowledge push prints `exit=0`. This holds also when an earlier push of the run succeeded.
 
 ## Commit check
 
@@ -27,11 +27,11 @@ Use only PRE and POST from the validated head reads as Git arguments. Require `e
 3. The SHA in `KB_COMMIT: committed <sha>` is 7–40 hex characters and a prefix of POST. Judge it by reading only. Never pass agent output to Git.
 4. `git -C '{worktree}' diff --name-status --no-renames {PRE} {POST}; echo "exit=$?"` prints at least one path. Each line has status `A` or `M` and exactly `.devflow/features/index.md` or `.devflow/features/{FEATURE_SLUG}/KNOWLEDGE.md`. The slug must match `^[a-z0-9-]{1,64}$` and be the one passed to Knowledge.
 
-On a pass, set `CHECKED_HEAD` to POST. In `/implement`, repeat the HEAD read just before the existing Phase 11 push in `{worktree}`; require a valid read equal to `CHECKED_HEAD`. In `/resolve`, require the host's rooted push check and the proof below before its knowledge push.
+On a pass, set `CHECKED_HEAD` to POST. In `/devflow:implement`, repeat the HEAD read just before the existing Phase 11 push in `{worktree}`; require a valid read equal to `CHECKED_HEAD`. In `/devflow:resolve`, require the host's rooted push check and the proof below before its knowledge push.
 
-If the commit check fails, or the last `/implement` read fails or differs, record `TRACEABILITY: DEGRADED (knowledge check failed)`. Do not push anything that carries the commit. Report POST and the diff only in the local report. Do not alter or drop the commit. In `/implement`, continue to the final evidence call without the push.
+If the commit check fails, or the last `/devflow:implement` read fails or differs, record `TRACEABILITY: DEGRADED (knowledge check failed)`. Do not push anything that carries the commit. Report POST and the diff only in the local report. Do not alter or drop the commit. In `/devflow:implement`, continue to the final evidence call without the push.
 
-## Push proof (/resolve only)
+## Push proof (/devflow:resolve only)
 
 Before the host's **Knowledge push.**, prove from `{worktree}` that its exact push will make one non-forced update of one branch to the PR head. Use that worktree's Step 0b PR facts. Take the host from `url`, and the repository owner and name from `headRepositoryOwner.login` and `headRepository.name`, for both values of `isCrossRepository`. Require `headRefName` to equal the validated `{branch}`. Compare the full branch name, not a suffix. Judge these facts by reading only. Missing or ambiguous facts fail the proof. An unset `fork_no_push` alone does not identify the repository.
 
@@ -43,7 +43,7 @@ After the checks, repeat the HEAD read immediately before the push. Require a va
 
 ## CI wait
 
-Run this section only after the knowledge push prints `exit=0`. In `/implement`, that is the existing Phase 11 push after the successful commit check. In `/resolve`, any other push result records `TRACEABILITY: DEGRADED (knowledge push failed)` and leaves the commit unpushed.
+Run this section only after the knowledge push prints `exit=0`. In `/devflow:implement`, that is the existing Phase 11 push after the successful commit check. In `/devflow:resolve`, any other push result records `TRACEABILITY: DEGRADED (knowledge push failed)` and leaves the commit unpushed.
 
 Run `cd '{worktree}' && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR} --head {CHECKED_HEAD}` once with Bash `timeout: 600000`. Pass no `--waits` or `--fixes`. Ignore `NEXT`. Do not spawn Fix or wait again. Use the CI line, with its head, in place of the Phase 10 or Phase 8 CI result. If the line is missing or the exit is non-zero, replace that result with `CI status unknown — verify manually before merging`.
 
@@ -51,12 +51,12 @@ Run `cd '{worktree}' && node "$HOME/.devflow/scripts/ci-wait.cjs" --pr {PR} --he
 
 Before any claim after a knowledge push, require both the verifier's `EVIDENCE` line `head:` and Test's `HEAD:` to equal `CHECKED_HEAD`. Require one SHA in `HEAD:`, with no arrow. When either value does not match, write no claim, compute no count and do not apply the blocked-Test rule.
 
-- `/resolve`: Write `Test plan: DEGRADED (head changed)` under `## Verification` in `resolution-summary.md`. Set `STALE_REVERIFICATION` to that line and end Step 9b-0. With equal heads, continue Step 9b-0 as written, including its blocked-Test rule.
-- `/implement`: Record `TRACEABILITY: DEGRADED (knowledge head changed)` and stop the knowledge re-check. Continue to the final evidence call.
+- `/devflow:resolve`: Write `Test plan: DEGRADED (head changed)` under `## Verification` in `resolution-summary.md`. Set `STALE_REVERIFICATION` to that line and end Step 9b-0. With equal heads, continue Step 9b-0 as written, including its blocked-Test rule.
+- `/devflow:implement`: Record `TRACEABILITY: DEGRADED (knowledge head changed)` and stop the knowledge re-check. Continue to the final evidence call.
 
 The match proves the PR head at the verifier's read only. The count `{m}` describes that snapshot, not the head when the summary posts. Make no extra API call.
 
-## Re-check (/implement only)
+## Re-check (/devflow:implement only)
 
 Run only after a changed head passed the commit check, the knowledge push printed `exit=0`, and the CI wait ended. Run before the ordinary Phase 11 evidence call. Require `{branch_slug}` to match `^[A-Za-z0-9._-]{1,200}$` and require an evidence file that this run has not already marked unavailable. Check availability with `cd '{worktree}' && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"`. If a condition fails or the check does not print `exit=0`, mark the evidence file unavailable for the rest of the run. Report `Knowledge re-check: SKIPPED (no evidence file)` and end this section. Never create or overwrite the evidence file.
 
@@ -95,4 +95,4 @@ On `CLAIM refused (evidence file unusable)` or `CLAIM refused (evidence file tra
 
 Put each write-back and re-check result in the local final report. Name the pushed commit and its paths there. Keep the `KB_COMMIT` reason, slug and paths local. Use only fixed tokens in posted text.
 
-In `/resolve`, append `, knowledge pushed`, `, DEGRADED (knowledge check failed)` or `, DEGRADED (knowledge push failed)` to the local `- Push:` value, as applicable. Treat an invalid head read as a failed knowledge check and a push without proof as a failed knowledge push.
+In `/devflow:resolve`, append `, knowledge pushed`, `, DEGRADED (knowledge check failed)` or `, DEGRADED (knowledge push failed)` to the local `- Push:` value, as applicable. Treat an invalid head read as a failed knowledge check and a push without proof as a failed knowledge push.

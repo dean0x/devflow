@@ -28,7 +28,7 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 <!-- compliance:end -->
 
 <!-- compliance:on -->
-Render the test-plan block from `/implement`'s evidence file, and from nothing else:
+Render the test-plan block from `/devflow:implement`'s evidence file, and from nothing else:
 1. `branch_slug` is `git -C "{worktree}" branch --show-current` with every `/` replaced by `-`.
 2. Only when `branch_slug` matches `^[A-Za-z0-9._-]{1,200}$` and the file exists, run (the path double-quoted):
 
@@ -198,7 +198,7 @@ Set `STATIC_STATUS` to one `{tool}: {value}` per tool: `completed`, `not install
 
 #### Plan Artifact
 
-1. List the design plans: `{worktree}/.devflow/docs/design/*.md` (a `/plan` artifact). Sort by timestamp, newest first, and scan the 10 most recent. A `/plan` artifact's timestamp is the `YYYY-MM-DD_HHMM` before its `.md`. Never sort by file name
+1. List the design plans: `{worktree}/.devflow/docs/design/*.md` (a `/devflow:plan` artifact). Sort by timestamp, newest first, and scan the 10 most recent. A `/devflow:plan` artifact's timestamp is the `YYYY-MM-DD_HHMM` before its `.md`. Never sort by file name
 2. Read the most recent file that carries an `## Acceptance Criteria` section and whose frontmatter `status` is not `DRAFT`; parse it into the table `| ID | Criterion | Type | Testable Condition |`
 3. Set `PLAN_CONTEXT` to plan summary; `ACCEPTANCE_RULES` to the table
 4. If no plan files exist or section not found: `PLAN_CONTEXT=(none)`, `ACCEPTANCE_RULES=(none)`
@@ -324,7 +324,7 @@ Seven phases: Phase 1 to Phase 7.
 
 ## Resolve Compatibility
 
-`/resolve` detects and uses bug analysis reports when no code review report exists.
+`/devflow:resolve` detects and uses bug analysis reports when no code review report exists.
 
 ## Principles
 

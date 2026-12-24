@@ -284,7 +284,7 @@ const SPECS: readonly LevelSpec[] = [IMPLEMENT, RESOLVE]
 /** The pinned report lines (arm g) and cut routes (arm h). */
 const IMPLEMENT_REPORT = "Display completion summary with phase status, `Gate level: {GATE_LEVEL}` with any level note, Harden's `no files reviewed` line if any, Validate's `Lint pack:` line if any, PR info, and next steps."
 const RESOLVE_DISPLAY = '**Total Issues**: {n}\n**Gate level**: {GATE_LEVEL, with any level note}\n\n### Results'
-const RESOLVE_HEADER = '**Command**: /resolve\n**Gate level**: {GATE_LEVEL, with any level note}\n\n'
+const RESOLVE_HEADER = '**Command**: /devflow:resolve\n**Gate level**: {GATE_LEVEL, with any level note}\n\n'
 const ROUTE_EMPTY = 'If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.'
 const ROUTE_PUSH = '**Route after push:** VERIFICATION_STATUS = PASS → continue to Phase 8 (CI gate). FAILED or SKIPPED → skip Phase 8 and continue with Phase 9 and the later phases in order.'
 /** The phases that the empty route names, in the order it names them. The comparison sorts both sides. */
@@ -864,7 +864,7 @@ export function collectResolveReportDefects(body: string): string[] {
   const out: string[] = []
   if (countOf(body, RESOLVE_DISPLAY) !== 1) out.push('the display lacks the Gate level line between **Total Issues** and ### Results')
   const at = body.indexOf(RESOLVE_HEADER)
-  if (at === -1 || countOf(body, RESOLVE_HEADER) !== 1) out.push('the summary template lacks the Gate level line right after **Command**: /resolve')
+  if (at === -1 || countOf(body, RESOLVE_HEADER) !== 1) out.push('the summary template lacks the Gate level line right after **Command**: /devflow:resolve')
   else if (!/^## (?:Decisions Citations|Statistics)\n/.test(body.slice(at + RESOLVE_HEADER.length))) out.push('the Gate level header line is not followed by the curation arm or ## Statistics')
   return out
 }
@@ -2073,10 +2073,10 @@ describe('the report names the level (AC-4)', () => {
     const body = bodyOf(RESOLVE)
     expect(collectReportDefects(body, RESOLVE), 'the unmodified display and summary header have no defect').toEqual([])
     expect(collectReportDefects(seed(body, RESOLVE_DISPLAY, '**Total Issues**: {n}\n\n### Results'), RESOLVE)).toEqual(['the display lacks the Gate level line between **Total Issues** and ### Results'])
-    expect(collectReportDefects(seed(body, RESOLVE_HEADER, '**Command**: /resolve\n\n'), RESOLVE)).toEqual(['the summary template lacks the Gate level line right after **Command**: /resolve'])
+    expect(collectReportDefects(seed(body, RESOLVE_HEADER, '**Command**: /devflow:resolve\n\n'), RESOLVE)).toEqual(['the summary template lacks the Gate level line right after **Command**: /devflow:resolve'])
     expect(collectReportDefects(seed(body, RESOLVE_HEADER, `${RESOLVE_HEADER}## Extra\n\n`), RESOLVE)).toEqual(['the Gate level header line is not followed by the curation arm or ## Statistics'])
-    expect(collectReportDefects(seed(body, RESOLVE_HEADER, '**Command**: /resolve\n**Gate level**: {GATE_LEVEL}\n\n'), RESOLVE), 'the header without the level note').toEqual(['the summary template lacks the Gate level line right after **Command**: /resolve'])
-    expect(collectReportDefects(seed(body, RESOLVE_HEADER, '**Gate level**: {GATE_LEVEL, with any level note}\n**Command**: /resolve\n\n'), RESOLVE), 'the header line before the Command line').toEqual(['the summary template lacks the Gate level line right after **Command**: /resolve'])
+    expect(collectReportDefects(seed(body, RESOLVE_HEADER, '**Command**: /devflow:resolve\n**Gate level**: {GATE_LEVEL}\n\n'), RESOLVE), 'the header without the level note').toEqual(['the summary template lacks the Gate level line right after **Command**: /devflow:resolve'])
+    expect(collectReportDefects(seed(body, RESOLVE_HEADER, '**Gate level**: {GATE_LEVEL, with any level note}\n**Command**: /devflow:resolve\n\n'), RESOLVE), 'the header line before the Command line').toEqual(['the summary template lacks the Gate level line right after **Command**: /devflow:resolve'])
   })
 })
 

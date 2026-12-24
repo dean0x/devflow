@@ -694,8 +694,8 @@ describe('runGateLevelStep', () => {
 
     await runGateLevelStep({ stored: undefined, prompts });
 
-    const commands = [...new Set(GATE_LEVEL_EFFECT.match(/(?<=^|\s)\/[a-z][a-z-]*/g) ?? [])];
-    expect(commands, 'GATE_LEVEL_EFFECT names the commands that read the level').toContain('/resolve');
+    const commands = [...new Set(GATE_LEVEL_EFFECT.match(/(?<=^|\s)\/devflow:[a-z][a-z-]*/g) ?? [])];
+    expect(commands, 'GATE_LEVEL_EFFECT names the commands that read the level').toContain('/devflow:resolve');
     for (const command of commands) expect(notes[0].message, command).toContain(command);
   });
 
@@ -1162,12 +1162,12 @@ describe('the init prompt and devflow gates describe the same levels', () => {
         GATE_LEVEL_EFFECT,
         `GATE_LEVEL_EFFECT changed. ${UPDATE_BOTH}`,
       ).toBe(
-        '/code-review and /plan read the level: standard and lean run fewer review focuses and fewer planning agents. '
-        + 'At lean, /implement has Validate run the project\'s lint pack. '
-        + '/implement and /resolve also read the level and name it in their report; at standard and lean they skip Polish, and full keeps it. '
-        + 'At lean, /implement skips Harden on a docs-only diff. '
-        + 'At standard and lean, /implement runs one Evaluate pass and at most one Fix round. '
-        + 'At standard and lean, /resolve applies severity tiers: it fixes or escalates every security finding, fixes CRITICAL, HIGH and severe MEDIUM findings in the branch\'s own code, fixes prose-only MEDIUM findings with text edits alone, and sends lower findings and pre-existing non-security findings to one backlog issue.',
+        '/devflow:code-review and /devflow:plan read the level: standard and lean run fewer review focuses and fewer planning agents. '
+        + 'At lean, /devflow:implement has Validate run the project\'s lint pack. '
+        + '/devflow:implement and /devflow:resolve also read the level and name it in their report; at standard and lean they skip Polish, and full keeps it. '
+        + 'At lean, /devflow:implement skips Harden on a docs-only diff. '
+        + 'At standard and lean, /devflow:implement runs one Evaluate pass and at most one Fix round. '
+        + 'At standard and lean, /devflow:resolve applies severity tiers: it fixes or escalates every security finding, fixes CRITICAL, HIGH and severe MEDIUM findings in the branch\'s own code, fixes prose-only MEDIUM findings with text edits alone, and sends lower findings and pre-existing non-security findings to one backlog issue.',
       );
     });
 
