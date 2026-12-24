@@ -371,7 +371,7 @@ describe('write-set fence coverage', () => {
   it('the table and its footprint stay registered in numeric-floors.json', () => {
     expect(FENCE_ROWS.length).toBeGreaterThanOrEqual(65)
     expect(new Set(FENCE_ROWS.map(row => row.args[0])).size).toBeGreaterThanOrEqual(16)
-    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(13)
+    expect(allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(12)
   })
 
   it('counts the shared prompt-variant surface once, and every hand-written entry once each', () => {
@@ -400,11 +400,11 @@ describe('write-set fence coverage', () => {
     for (const row of complianceRows) {
       expect(row.allow.filter(entry => /\/(?:commands|agents)\//.test(entry)), rowName(row)).toEqual([])
     }
-    // Red probe: one more hand-written entry takes the footprint to 14, over the ceiling.
+    // Red probe: one more hand-written entry takes the footprint to 13, over the ceiling.
     const extra: FenceRow = { args: ['hud', '--status'], allow: ['<HOME>/.claude/hand-written.json'], mustWrite: false }
     expect(allowlistSize([...FENCE_ROWS, extra])).toBe(allowlistSize(FENCE_ROWS) + 1)
-    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(14)
-    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(13)).toThrow()
+    expect(allowlistSize([...FENCE_ROWS, extra])).toBe(13)
+    expect(() => expect(allowlistSize([...FENCE_ROWS, extra])).toBeLessThanOrEqual(12)).toThrow()
   })
 })
 

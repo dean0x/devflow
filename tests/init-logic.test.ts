@@ -69,6 +69,8 @@ import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { convergeAmbientHooks } from '../src/cli/commands/ambient.js';
 import { sweepLegacySkillFolders } from '../src/targets/claude-code/legacy-sweep.js';
 import * as trackerInstall from '../src/targets/claude-code/tracker-install.js';
+import { INSTALL_FORMAT } from '../src/cli/commands/retired-commands.js';
+
 
 vi.mock('@clack/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof p>();
@@ -97,7 +99,7 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
       fs.mkdir(path.join(claims, 'abc-0123456789abcdef'), { recursive: true, mode: 0o700 }),
     ]);
     const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--reset', '--recommended',
-      '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+      '--no-hud', '--no-ambient', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
     ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     for (const target of [state, override, claims]) {
@@ -120,7 +122,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
   const TWO_INIT_TIMEOUT_MS = 2 * SUBPROCESS_TIMEOUT_MS + FIXTURE_ALLOWANCE_MS;
   const PARTIAL_INSTALL = ['--plugin', 'implement'];
   const SANDBOX_INIT_FLAGS = [
-    '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
+    '--no-hud', '--no-ambient', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
     '--security', 'user',
   ];
   const attemptCounts = { '.tracker.jira.attempts': '2\n', '.tracker.linear.attempts': '3\n' };
@@ -138,7 +140,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
     oldAgent = path.join(installedAgentDir, 'tracker.md');
     mappingFile = path.join(devflowDir, 'agent-models.json');
     await fs.mkdir(installedAgentDir, { recursive: true });
-    await writeManifest(devflowDir, makeManifest({ version: '3.25.0' }));
+    await writeManifest(devflowDir, makeManifest({ version: '3.25.0', installFormat: INSTALL_FORMAT }));
   });
 
   afterEach(async () => fs.rm(home, { recursive: true, force: true }));
@@ -158,7 +160,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
   }
 
   async function seedTrackerRename(provider: TrackerProvider): Promise<void> {
-    const prior = makeManifest({ version: '3.25.0' });
+    const prior = makeManifest({ version: '3.25.0', installFormat: INSTALL_FORMAT });
     await writeManifest(devflowDir, { ...prior, features: { ...prior.features, tracker: { provider } } });
     await fs.writeFile(oldAgent, '---\nname: Tracker\nmodel: sonnet\n---\n');
     for (const [name, content] of Object.entries(attemptCounts)) {
@@ -3604,7 +3606,7 @@ describe('init --plugin refuses the removed dynamic plugin (TP-15, TP-16)', () =
     await fs.mkdir(commandsDir, { recursive: true })
     await fs.writeFile(path.join(commandsDir, 'implement.md'), '# the shipped implement command\n')
     await writeManifest(path.join(home, '.devflow'), {
-      version: '2.0.0',
+      version: '2.0.0', installFormat: INSTALL_FORMAT,
       plugins: ['devflow-implement'],
       scope: 'user',
       knownPlugins: ['devflow-implement'],
@@ -3639,7 +3641,7 @@ describe('init --plugin refuses the removed dynamic plugin (TP-15, TP-16)', () =
   async function runInit(list: string): Promise<void> {
     (initCommand as unknown as { _optionValues: Record<string, unknown> })._optionValues = {}
     await expect(
-      initCommand.parseAsync(['--plugin', list, '--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-hud'], { from: 'user' }),
+      initCommand.parseAsync(['--plugin', list, '--recommended', '--no-ambient', '--no-knowledge', '--no-hud'], { from: 'user' }),
     ).rejects.toThrow('process.exit')
   }
 

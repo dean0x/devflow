@@ -590,11 +590,11 @@
     },
     {
       "id": "write-fence-allowlist-size",
-      "ceiling": 13,
-      "pattern": "allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(13)",
+      "ceiling": 12,
+      "pattern": "allowlistSize(FENCE_ROWS)).toBeLessThanOrEqual(12)",
       "occurrences": 1,
       "sourceFile": "tests/write-set-fence.test.ts",
-      "description": "Distinct entries in the CLI write-set allowlist. Raised from 12 to 13 for #833. The provider command adds one allowed path: the machine provider override. The build-derived prompt surface counts as one entry. One more hand-written entry takes the count to 14 and fails the check."
+      "description": "Distinct CLI write-set entries: 13 to 12. The retired memory command has no queue write. The build-derived prompt surface counts as one entry."
     },
     {
       "id": "charter-char-max",
