@@ -140,6 +140,7 @@ describe.each(STORED)('a stored gate level of $label', ({ value, level }) => {
       expect(run.status, `${writer.name} failed:\n${run.out}`).toBe(0);
 
       const after = await readRaw();
+      expect(after).toHaveProperty('installFormat', 1);
       // Non-vacuity: this writer really rewrote the manifest.
       expect(after.updatedAt, `${writer.name} did not rewrite the manifest`).not.toBe(before.updatedAt);
       expect(Object.hasOwn(after.features, 'gateLevel'), `${writer.name} dropped the key`).toBe(true);

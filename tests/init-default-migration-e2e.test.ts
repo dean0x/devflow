@@ -19,7 +19,6 @@ const ALL_ON_FLAGS = [
 
 const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable';
 const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
-const UNREADABLE_NOTE = 'Could not read the saved settings, so init started from the defaults for new installs, where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable';
 
 let home: string;
 let repo: string;
@@ -186,7 +185,7 @@ describe('init defaults and saved choices', () => {
 
 function defaultNotes(out: string): string[] {
   return out.split('\n').map(line => line.replace(/^[│●▲ ]+|[│ ]+$/g, ''))
-    .filter(line => line.includes('New installs now start with') || line.startsWith('Could not read the saved settings'));
+    .filter(line => line.includes('New installs now start with'));
 }
 
 describe('init default notices', () => {
@@ -205,19 +204,13 @@ describe('init default notices', () => {
     await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: true } });
   }, SCENARIO_TIMEOUT_MS);
 
-  it.each([
-    ['a rejected manifest without ambient', (features: ReturnType<typeof makeManifest>['features']) =>
-      JSON.stringify({ ...makeManifest(), features: { ...features, ambient: undefined } })],
-    ['an invalid JSON manifest', () => '{invalid json'],
-  ] as const)('reports new defaults once for %s but not on reset', async (_name, text) => {
+  it('defaults only the missing ambient choice on re-init', async () => {
     await fs.mkdir(devflowDir());
-    const prior = text(makeManifest().features);
-    await fs.writeFile(manifestFile(), prior);
-    expect(defaultNotes(runInit(repo, '--ambient', '--curation'))).toEqual([UNREADABLE_NOTE]);
-    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: true, curation: true } });
+    const prior = makeManifest();
+    await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, ambient: undefined, curation: true } }));
 
-    await fs.writeFile(manifestFile(), prior);
-    expect(defaultNotes(runInit(repo, '--reset'))).toEqual([]);
+    expect(defaultNotes(runInit(repo))).toEqual([CURATION_NOTE]);
+    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: false, curation: true } });
   }, SCENARIO_TIMEOUT_MS);
 
   it('keeps a readable legacy manifest without memory and prints no unreadable notice', async () => {
@@ -264,7 +257,8 @@ it('keeps the user hook but captures no turns after a failed fresh write, then r
   const promptLine = `${JSON.stringify(prompt)}\n`;
   const turn = { cwd: repo, session_id: 'test', last_assistant_message: 'The fixture value is set.' };
 
-  const out = runInit(repo, '--recommended');
+  const { status, out } = runCli(repo, 'init', '--reset', '--recommended');
+  expect(status).toBe(1);
   expect(out.match(/Failed to write installation manifest/g)).toHaveLength(1);
   expect(out.match(/Tracker selection \(github\) was not persisted/g)).toHaveLength(1);
   expect(out).not.toContain('Settings were not saved');

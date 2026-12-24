@@ -29,6 +29,8 @@ export type SecurityMode = 'managed' | 'user' | 'none';
  */
 export interface ManifestData {
   version: string;
+  /** Set only when the installer completes the settings and manifest writes for this format. */
+  installFormat?: number;
   plugins: string[];
   /**
    * Always `'user'` (D-MANIFEST-SCOPE-PINNED): an older devflow's reader requires
@@ -213,7 +215,7 @@ function parseManifestFlags(
 export function hasRequiredManifestFields(data: Record<string, unknown>): boolean {
   const features = data.features as Record<string, unknown> | undefined;
   return !(
-    !data.version ||
+    typeof data.version !== 'string' || data.version.trim() === '' ||
     !Array.isArray(data.plugins) ||
     typeof features !== 'object' ||
     features === null ||
@@ -222,6 +224,11 @@ export function hasRequiredManifestFields(data: Record<string, unknown>): boolea
     typeof data.installedAt !== 'string' ||
     typeof data.updatedAt !== 'string'
   );
+}
+
+interface ManifestReadOptions {
+  readonly onWarning?: (message: string) => void;
+  readonly heal?: boolean;
 }
 
 /**
@@ -257,33 +264,47 @@ export function hasRequiredManifestFields(data: Record<string, unknown>): boolea
  * the parse is never written over with the older snapshot.
  * Pass `heal: false` to normalize in memory without a write.
  */
-export async function readManifest(
-  devflowDir: string,
-  opts?: {
-    readonly onWarning?: (message: string) => void;
-    readonly heal?: boolean;
-    /** Partial init must keep the plugin list when it cannot verify the installed version. */
-    readonly allowUnknownVersion?: boolean;
-  },
-): Promise<ManifestData | null> {
+export async function readManifest(devflowDir: string, opts?: ManifestReadOptions): Promise<ManifestData | null> {
+  const result = await readManifestSnapshot(devflowDir, opts);
+  return result.ok ? result.value : null;
+}
+
+export type InstallManifestRead =
+  | { readonly ok: true; readonly value: ManifestData | null; readonly recovered: boolean }
+  | { readonly ok: false; readonly error: string };
+
+/** Read without a heal. Recover each choice even if the install metadata is incomplete. */
+export function readInstallManifest(devflowDir: string, onWarning?: (message: string) => void): Promise<InstallManifestRead> {
+  return readManifestSnapshot(devflowDir, { heal: false, onWarning }, true);
+}
+
+async function readManifestSnapshot(
+  devflowDir: string, opts?: ManifestReadOptions, recoverChoices = false,
+): Promise<InstallManifestRead> {
   const manifestPath = path.join(devflowDir, 'manifest.json');
+  const unreadable = { ok: false, error: manifestPath } as const;
+  let content: string;
   try {
-    const content = await fs.readFile(manifestPath, 'utf-8');
-    const raw: unknown = JSON.parse(content);
-    if (typeof raw !== 'object' || raw === null || !('features' in raw)) return null;
+    content = await fs.readFile(manifestPath, 'utf-8');
+  } catch (error) {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
+      ? { ok: true, value: null, recovered: false }
+      : unreadable;
+  }
+  try {
+    const hasBom = recoverChoices && content.startsWith('\uFEFF');
+    const raw: unknown = JSON.parse(hasBom ? content.slice(1) : content);
+    if (typeof raw !== 'object' || raw === null || !('features' in raw)) return unreadable;
     const rawFeatures = raw.features;
-    if (typeof rawFeatures !== 'object' || rawFeatures === null || Array.isArray(rawFeatures)) return null;
+    if (typeof rawFeatures !== 'object' || rawFeatures === null || Array.isArray(rawFeatures)) return unreadable;
 
     // Runtime gates read an absent memory key as on. Keep that state on re-init.
-    // Only this reader supplies the absent key. A stored value must still be a boolean.
     const memoryMissing = !Object.hasOwn(rawFeatures, 'memory');
-    const record: Record<string, unknown> = memoryMissing
+    const data: Record<string, unknown> = memoryMissing
       ? { ...raw, features: { ...rawFeatures, memory: true } }
       : raw;
-    const data = opts?.allowUnknownVersion && (typeof record.version !== 'string' || record.version === '')
-      ? { ...record, version: 'unknown' }
-      : record;
-    if (!hasRequiredManifestFields(data)) return null;
+    const recovered = hasBom || !hasRequiredManifestFields(data);
+    if (recovered && !recoverChoices) return unreadable;
     const features = data.features as Record<string, unknown>;
 
     // Self-heal: rename features.kb → features.knowledge on disk.
@@ -341,15 +362,18 @@ export async function readManifest(
     const SECURITY_MODES = ['none', 'user', 'managed'] as const;
 
     const manifest: ManifestData = {
-      version: data.version as string,
-      plugins: data.plugins as string[],
+      version: typeof data.version === 'string' ? data.version.trim() : '',
+      ...(typeof data.installFormat === 'number' && Number.isSafeInteger(data.installFormat) && data.installFormat >= 0
+        ? { installFormat: data.installFormat }
+        : {}),
+      plugins: Array.isArray(data.plugins) ? data.plugins.filter((entry): entry is string => typeof entry === 'string') : [],
       // D-MANIFEST-SCOPE-PINNED: the on-disk value is not consulted.
       scope: 'user',
       knownPlugins,
       features: {
-        ambient: features.ambient as boolean,
-        memory: features.memory as boolean,
-        hud: typeof features.hud === 'boolean' ? features.hud : false,
+        ambient: features.ambient === true,
+        memory: features.memory === true,
+        hud: typeof features.hud === 'boolean' ? features.hud : recoverChoices,
         knowledge,
         curation,
         rules: typeof features.rules === 'boolean' ? features.rules : true,
@@ -382,8 +406,8 @@ export async function readManifest(
         // key is present, a stored `null` included, and left out when it is absent.
         ...(Object.hasOwn(features, 'gateLevel') ? { gateLevel: features.gateLevel } : {}),
       },
-      installedAt: data.installedAt as string,
-      updatedAt: data.updatedAt as string,
+      installedAt: typeof data.installedAt === 'string' ? data.installedAt : '',
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
       // The install record of the prompt variants, raw (see the field's doc comment). Last, where
       // the writer that records it puts it, so a read and a write never move the key.
       ...(Object.hasOwn(data, 'installedVariants') ? { installedVariants: data.installedVariants } : {}),
@@ -408,9 +432,9 @@ export async function readManifest(
       }
     }
 
-    return manifest;
+    return { ok: true, value: manifest, recovered };
   } catch {
-    return null;
+    return unreadable;
   }
 }
 

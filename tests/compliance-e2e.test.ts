@@ -611,11 +611,10 @@ describe('S11: legacy manifest with devflow-compliance → pruned on init', () =
   });
 
   it('S11: devflow-compliance in manifest.plugins is pruned by DELETED_PLUGIN_NAMES on init', async () => {
-    // Craft a legacy manifest that includes devflow-compliance as a plugin.
-    // Must include `version` — readManifest returns null without it,
-    // which collapses seed.features.compliance to FEATURE_DEFAULTS (disabled).
+    // Use a current install record with a retired plugin name.
     const legacyManifest = {
       version: '2.0.0',
+      installFormat: 1,
       scope: 'user',
       installedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -1517,9 +1516,8 @@ describe('T2: a failed manifest write converges no tracker artifact', () => {
     const manifestPath = path.join(devflowDir, 'manifest.json');
     await fs.mkdir(manifestPath, { recursive: true });
 
-    const result = run('init', '--recommended', '--tracker', 'jira');
-    // A feature-state failure must never fail the install itself.
-    expect(result.status, `init exited non-zero:\n${result.stderr}`).toBe(0);
+    const result = run('init', '--reset', '--recommended', '--tracker', 'jira');
+    expect(result.status, result.stderr).toBe(1);
 
     const output = result.stdout + result.stderr;
     expect(output).toContain('Failed to write installation manifest');

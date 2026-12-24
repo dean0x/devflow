@@ -149,6 +149,7 @@ describe('the user\'s own data through init and a selective uninstall', () => {
   });
 
   it('a partial init removes a retired dynamic command and keeps the data byte-identical', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
+    await run(initCommand, INIT_ARGS);
     await plantRetiredCommands([RETIRED_DYNAMIC_COMMANDS[1]]);
 
     await run(initCommand, ['--plugin', PARTIAL_PLUGIN, ...INIT_ARGS]);

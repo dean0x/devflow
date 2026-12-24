@@ -14,17 +14,12 @@ const CURATION_NOTE = {
   level: 'info',
   message: 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable',
 };
-const UNREADABLE_WARNING = {
-  level: 'warn',
-  message: 'Could not read the saved settings, so init started from the defaults for new installs, where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable',
-};
 
 const REINIT = {
   priorReadable: true,
   reset: false,
   manifestWritten: true,
   saved: makeManifest().features,
-  rawKind: null,
 };
 
 async function roundTripFeatures(features: ManifestData['features']): Promise<ManifestData['features']> {
@@ -45,7 +40,7 @@ describe('formatDefaultSwitchLines', () => {
   });
 
   it.each([
-    { title: 'a fresh install', changes: { priorReadable: false, rawKind: 'absent' } },
+    { title: 'a fresh install', changes: { priorReadable: false } },
     { title: 'a reset', changes: { reset: true } },
     { title: 'a failed manifest write', changes: { manifestWritten: false } },
   ] as const)('omits both notes after $title even if both switches were selected', ({ changes }) => {
@@ -77,19 +72,6 @@ describe('formatDefaultSwitchLines', () => {
     expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([]);
   });
 
-  it.each(['rejected', 'corrupt'] as const)('warns once after a %s prior manifest, even when both switches were selected', rawKind => {
-    expect(formatDefaultSwitchLines({ ...REINIT, priorReadable: false, rawKind })).toEqual([UNREADABLE_WARNING]);
-  });
-
-  it.each(['rejected', 'corrupt'] as const)('does not warn about a %s prior manifest on reset', rawKind => {
-    expect(formatDefaultSwitchLines({ ...REINIT, priorReadable: false, rawKind, reset: true })).toEqual([]);
-  });
-
-  it('does not warn about a corrupt prior manifest when the write fails', () => {
-    expect(formatDefaultSwitchLines({
-      ...REINIT, priorReadable: false, rawKind: 'corrupt', manifestWritten: false,
-    })).toEqual([]);
-  });
 });
 
 const CAPTURE_WARNING = {

@@ -112,6 +112,8 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
   }, SPAWN_TIMEOUT_MS);
 
   it('init --plugin removes all six too, because the sweep runs on every install', async () => {
+    const installed = cli('init', '--plugin=implement', ...OFF);
+    expect(installed.status, installed.out).toBe(0);
     await seedOldAgents();
 
     const run = cli('init', '--plugin=implement', ...OFF);

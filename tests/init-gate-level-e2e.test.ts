@@ -333,31 +333,26 @@ describe('init over a manifest readManifest refuses', () => {
     expect(await readFeatures()).toMatchObject({ gateLevel: 'lean' });
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('--gate-level sets the level over a manifest that is not JSON', async () => {
+  it('--reset with --gate-level sets the level over a manifest that is not JSON', async () => {
     runInit(repo, '--recommended');
     await writeManifestText('{not json');
 
-    const out = runInit(repo, '--recommended', '--gate-level', 'lean');
+    const out = runInit(repo, '--reset', '--recommended', '--gate-level', 'lean');
 
     expect(await readFeatures()).toMatchObject({ gateLevel: 'lean' });
     expect(out).toMatch(/Gate level: lean\b/);
     expect(out).not.toContain('could not be read');
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('a promptless re-init over a manifest that is not JSON writes no level, and says how to set it again', async () => {
+  it('a promptless re-init does not replace a manifest that is not JSON', async () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
     await writeManifestText('{not json');
 
-    const out = runInit(repo, '--recommended');
+    const { status, out } = runCli(repo, 'init', '--recommended');
 
-    expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
-    expect(out).not.toContain('standard (default)');
-    expect(out.replace(/\s+/g, ' ')).toContain(
-      'Gate level: the stored gate level could not be read, so init recorded none and standard applies (the machine default); set it again with devflow gates --set <level>',
-    );
-    // The hint works: the manifest init wrote takes the level.
-    expect(runCli(repo, 'gates', '--set', 'lean').status).toBe(0);
-    expect(await readFeatures()).toMatchObject({ gateLevel: 'lean' });
+    expect(status).toBe(1);
+    expect(out).toContain('devflow init --reset');
+    expect(await fs.readFile(manifestPath(), 'utf-8')).toBe('{not json');
   }, MULTI_RUN_TIMEOUT_MS);
 });
 
@@ -387,17 +382,17 @@ describe('init over a valid manifest over the size bound of devflow gates', () =
   }, MULTI_RUN_TIMEOUT_MS);
 });
 
-describe('init --hud-only over a manifest readManifest refuses', () => {
+describe('init --hud-only keeps gate levels on a current install', () => {
   const KEPT_WARNING = /kept the stored gate level/;
 
-  it('a manifest missing a required field keeps its stored level, and warns', async () => {
+  it('a manifest without install time keeps its stored level', async () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
     await writeManifestText(await editedManifestText(raw => { delete raw.installedAt; }));
 
     const out = runInit(repo, '--hud-only');
 
     expect(await readFeatures()).toMatchObject({ gateLevel: 'full', hud: true });
-    expect(out.replace(/\s+/g, ' ')).toMatch(KEPT_WARNING);
+    expect(out).not.toContain('Gate level');
     // `devflow gates` reads the same level from the file --hud-only wrote.
     expect(runCli(repo, 'gates', '--status').out).toContain('Machine:   full');
   }, MULTI_RUN_TIMEOUT_MS);
@@ -415,8 +410,7 @@ describe('init --hud-only over a manifest readManifest refuses', () => {
       const features = await readFeatures();
       expect(Object.hasOwn(features, 'gateLevel'), `--hud-only dropped a stored ${JSON.stringify(stored)}`).toBe(true);
       expect(features.gateLevel).toBe(stored);
-      expect(gateLevelLine(out)).toContain('Gate level: invalid (manifest.json; reads as full)');
-      expect(out.replace(/\s+/g, ' ')).toMatch(KEPT_WARNING);
+      expect(out).not.toContain('Gate level');
       expect(out).not.toContain('Lean');
     }
   }, MULTI_RUN_TIMEOUT_MS);
@@ -431,19 +425,15 @@ describe('init --hud-only over a manifest readManifest refuses', () => {
     expect(out.replace(/\s+/g, ' ')).not.toMatch(KEPT_WARNING);
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('a manifest that is not JSON writes no level, and says how to set it again', async () => {
+  it('does not replace a manifest that is not JSON', async () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
     await writeManifestText('{not json');
 
-    const out = runInit(repo, '--hud-only');
+    const { status, out } = runCli(repo, 'init', '--hud-only');
 
-    expect(Object.hasOwn(await readFeatures(), 'gateLevel')).toBe(false);
-    const flat = out.replace(/\s+/g, ' ');
-    expect(flat).toContain('stored gate level could not be read');
-    expect(flat).toContain('devflow gates --set <level>');
-    // The hint works: the manifest --hud-only wrote takes the level.
-    expect(runCli(repo, 'gates', '--set', 'lean').status).toBe(0);
-    expect(await readFeatures()).toMatchObject({ gateLevel: 'lean' });
+    expect(status).toBe(1);
+    expect(out).toContain('then run devflow init one time with no --plugin or --hud-only');
+    expect(await fs.readFile(manifestPath(), 'utf-8')).toBe('{not json');
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('over a manifest init can read, says nothing about the gate level', async () => {
@@ -472,14 +462,14 @@ describe('the Recommended settings note names the gate level', () => {
     expect(runInit(repo, '--recommended')).toMatch(ROW('full\\b'));
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('shows an unreadable stored level as unknown, never as the default', async () => {
+  it('does not show a Recommended level when the manifest cannot be read', async () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
     await writeManifestText('{not json');
 
-    const out = runInit(repo, '--recommended');
+    const { status, out } = runCli(repo, 'init', '--recommended');
 
-    expect(out).toMatch(ROW('unknown'));
-    expect(out).not.toMatch(ROW('standard'));
+    expect(status).toBe(1);
+    expect(out).not.toMatch(ROW(''));
   }, MULTI_RUN_TIMEOUT_MS);
 });
 

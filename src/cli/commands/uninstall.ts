@@ -5,13 +5,14 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
-import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
+import { getInstallTarget, isDevFlowInstalled, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
+import { partialInstallRefusal } from './retired-commands.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
 import { isSameLocation } from '../../core/same-location.js';
 import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, registeredPluginNames, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, prefixSkillName, unprefixSkillName, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
 import { machineSwitches } from '../../core/curation-variants.js';
-import { readManifest, readManifestPlugins, removeManifestPlugins } from '../../core/manifest.js';
+import { readInstallManifest, readManifest, readManifestPlugins, removeManifestPlugins } from '../../core/manifest.js';
 import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { removeAmbientHook } from './ambient.js';
@@ -323,7 +324,7 @@ function scopeChangeGuard(scope: UninstallScope, folders: ScopeInstallPaths, lin
  * arithmetic needs, and there is none for a deleted plugin.
  */
 export async function resolveInstalledPlugins(devflowDir: string): Promise<PluginDefinition[]> {
-  const manifest = await readManifest(devflowDir).catch(() => null);
+  const manifest = await readManifest(devflowDir, { heal: false });
   const names = new Set(manifest?.plugins ?? []);
   if (names.size === 0) return DEVFLOW_PLUGINS;
   const resolved = DEVFLOW_PLUGINS.filter(plugin => names.has(plugin.name));
@@ -1183,35 +1184,7 @@ export async function removeDevFlowInstallArtifacts(
   }
 }
 
-/**
- * Check if Devflow is installed at the given claudeDir by detecting any
- * owned namespace: commands/devflow/, agents/devflow/, or any skill dir
- * whose name starts with the devflow: namespace prefix.
- *
- * Keying off commands/devflow/ alone misses installs where the user selected
- * a commandless plugin set — agents and skills may still be present.
- */
-export async function isDevFlowInstalled(claudeDir: string): Promise<boolean> {
-  // Check commands namespace
-  try {
-    await fs.access(path.join(claudeDir, 'commands', 'devflow'));
-    return true;
-  } catch { /* not present */ }
-
-  // Check agents namespace
-  try {
-    await fs.access(path.join(claudeDir, 'agents', 'devflow'));
-    return true;
-  } catch { /* not present */ }
-
-  // Check for any installed skill under the devflow: namespace
-  try {
-    const entries = await fs.readdir(path.join(claudeDir, 'skills'));
-    if (entries.some(e => e.startsWith(SKILL_NAMESPACE))) return true;
-  } catch { /* skills dir absent or unreadable */ }
-
-  return false;
-}
+export { isDevFlowInstalled };
 
 /** Why a bare legacy skill folder stays: its `SKILL.md` is a file that no release of devflow installed. */
 const KEPT_NOT_MADE = 'devflow did not make this folder';
@@ -2197,6 +2170,21 @@ export const uninstallCommand = new Command('uninstall')
 
     const verbose = options.verbose ?? false;
 
+    const gitRoot = await getGitRoot();
+    const requestedScope = options.scope?.toLowerCase();
+    if (options.plugin) {
+      for (const scope of ['user', 'local'] as const) {
+        if (requestedScope && requestedScope !== scope) continue;
+        const paths = await scopeInstallPaths(scope, gitRoot);
+        if (paths === null) continue;
+        const refusal = await partialInstallRefusal('uninstall', ['--plugin'], paths, await readInstallManifest(paths.devflowDir));
+        if (refusal !== null) {
+          p.log.error(refusal);
+          process.exit(1);
+        }
+      }
+    }
+
     // Parse plugin selection
     let selectedPluginNames: string[] = [];
     if (options.plugin) {
@@ -2228,7 +2216,6 @@ export const uninstallCommand = new Command('uninstall')
 
     // Determine which scopes to uninstall
     let scopesToUninstall: UninstallScope[] = [];
-    const gitRoot = await getGitRoot();
 
     if (options.scope) {
       scopesToUninstall = [options.scope.toLowerCase() as UninstallScope];

@@ -60,7 +60,8 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
-import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
+import { INSTALL_FORMAT, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
@@ -102,7 +103,6 @@ import {
   carriedGateLevel,
   formatGateLevelRow,
   formatGateLevelSummary,
-  readStoredGateLevel,
   readStoredGateState,
   resolveGateLevelForInit,
   resolveGateLevelInitState,
@@ -610,16 +610,13 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
 
-  // The gate. Non-fatal for the install (which has already succeeded) but
-  // decisive for the tracker artifacts: an unpersisted selection converges none
-  // of them, so the on-disk state stays internally consistent and the next
-  // `devflow init` retries the whole transition from an unchanged starting point.
+  // Commit the manifest before any tracker artifact can use the new selection.
   try {
     await io.writeManifest(devflowDir, manifestData);
   } catch (error) {
     messages.push({
       level: 'warn',
-      text: `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
+      text: `Failed to write installation manifest: ${error instanceof Error ? error.message : error}`,
     });
     messages.push({
       level: 'warn',
@@ -678,6 +675,7 @@ export interface InitManifestState {
   intended: ManifestSwitchSnapshot;
   persisted: boolean;
   cleanup: CaptureCleanupResult | null;
+  settingsError?: string;
 }
 
 /**
@@ -931,7 +929,7 @@ export async function settleManifestStep<T>(input: {
   let captureMayBeOn = false;
   if (value === null) {
     io.stopSpinner();
-    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init');
+    const reason = state.settingsError ?? (lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init'));
     io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
 
@@ -979,19 +977,13 @@ export async function settleManifestStep<T>(input: {
  * everywhere. `version` is kept too: --hud-only reinstalls no plugin, and a
  * bumped version would make the next init skip the upgrade it still owes.
  *
- * With no prior manifest the result is the fresh HUD-only record: every other
- * feature off, which is what is installed. `readManifest()` also reads a manifest it
- * refuses as no manifest, so `refusedGateLevel` carries the machine gate level found in
- * the raw file (`readStoredGateLevel`): the fresh record keeps it exactly as stored,
- * malformed and `null` included, and holds no key when it is `undefined`. Init never
- * writes a gate level the user did not choose. It is ignored over a prior install,
- * whose own level is already kept.
+ * With no prior manifest, the fresh HUD-only record leaves the other features off
+ * and records the current install format.
  */
 export function buildHudOnlyManifest(
   existing: ManifestData | null,
   version: string,
   now: string,
-  refusedGateLevel?: unknown,
 ): ManifestData {
   if (existing !== null) {
     return {
@@ -1002,6 +994,7 @@ export function buildHudOnlyManifest(
   }
   return {
     version,
+    installFormat: INSTALL_FORMAT,
     plugins: [],
     scope: 'user',
     features: {
@@ -1014,7 +1007,6 @@ export function buildHudOnlyManifest(
       // The exported default, not a literal — the one constant every other
       // module reads, so a moved default moves here too.
       tracker: { provider: DEFAULT_TRACKER_PROVIDER },
-      ...(refusedGateLevel !== undefined ? { gateLevel: refusedGateLevel } : {}),
     },
     installedAt: now,
     updatedAt: now,
@@ -1214,6 +1206,20 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
+    const prior = await readInstallManifest(devflowDir, message => p.log.warn(message));
+    const refusal = await partialInstallRefusal('init', [
+      ...(options.plugin ? ['--plugin' as const] : []),
+      ...(options.hudOnly ? ['--hud-only' as const] : []),
+    ], resolvedPaths.value, prior);
+    if (refusal !== null) {
+      p.log.error(refusal);
+      process.exit(1);
+    }
+    if (!prior.ok && !options.reset) {
+      p.log.error(RETIRED_COMMAND_LINES.unreadableManifest(prior.error));
+      process.exit(1);
+    }
+    const existingManifest = prior.ok ? prior.value : null;
     const target = getInstallTarget(claudeDir);
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
@@ -1239,14 +1245,6 @@ export const initCommand = new Command('init')
         process.exit(1);
       }
 
-      // Read the existing manifest: over a prior install, --hud-only touches only
-      // the HUD (D-HUD-ONLY-PRESERVE in buildHudOnlyManifest). Read before the scripts are
-      // installed, so the charter render works from the record as the run found it.
-      let existingHudManifest: ManifestData | null = null;
-      try {
-        existingHudManifest = await readManifest(devflowDir);
-      } catch { /* absent on fresh install — existingHudManifest stays null */ }
-
       // Install HUD scripts to devflow dir. The orchestrator charter renders for the plugins
       // the manifest records, and for the empty set when it records none
       // (D-CHARTER-INSTALL-RENDER). A render failure is a warning.
@@ -1254,7 +1252,7 @@ export const initCommand = new Command('init')
         await installScripts({
           devflowDir,
           scriptsTarget: path.join(devflowDir, 'scripts'),
-          plugins: hudOnlyCharterPlugins(existingHudManifest),
+          plugins: hudOnlyCharterPlugins(existingManifest),
           warn: (msg) => p.log.warn(msg),
         });
       } catch (error) {
@@ -1262,27 +1260,12 @@ export const initCommand = new Command('init')
         process.exit(1);
       }
 
-      // A manifest readManifest() refuses reads as none, but its machine gate level is still
-      // stored there: --hud-only keeps it and says so, as the full init does. --reset does not
-      // apply here, so nothing asks to forget it.
-      const hudStoredGate = await readStoredGateLevel(devflowDir, existingHudManifest, false);
-
-      let hudManifestWritten = false;
       try {
-        await writeManifest(
-          devflowDir,
-          buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), hudStoredGate.value),
-        );
-        hudManifestWritten = true;
-      } catch { /* non-fatal */ }
-      if (hudStoredGate.origin !== 'manifest') {
-        logSummaryLines(formatGateLevelSummary({
-          level: hudStoredGate.value,
-          priorLevel: hudStoredGate.value,
-          priorOrigin: hudStoredGate.origin,
-          kept: true,
-          manifestWritten: hudManifestWritten,
-        }));
+        await writeManifest(devflowDir, buildHudOnlyManifest(existingManifest, version, new Date().toISOString()));
+      } catch (error) {
+        p.log.error(`Failed to write installation manifest: ${error instanceof Error ? error.message : error}. Run devflow init again.`);
+        process.exitCode = 1;
+        return;
       }
 
       if (existsSync(retiredHudReader)) {
@@ -1296,7 +1279,7 @@ export const initCommand = new Command('init')
         }
       }
 
-      const hudOnlySkew = formatHudOnlySkew(existingHudManifest?.version ?? null, runningVersion);
+      const hudOnlySkew = formatHudOnlySkew(existingManifest?.version ?? null, runningVersion);
       if (hudOnlySkew !== null) p.log.warn(hudOnlySkew);
 
       p.log.success('HUD installed');
@@ -1305,24 +1288,8 @@ export const initCommand = new Command('init')
       return;
     }
 
-    // ── Hoisted reads: the prior state that seeds the prompts (InitSeed, Phase 4) ──
-    let existingManifest: ManifestData | null = null;
-    try {
-      existingManifest = await readManifest(devflowDir, {
-        heal: false,
-        allowUnknownVersion: !!options.plugin,
-        onWarning: (message) => p.log.warn(message),
-      });
-    } catch { /* unreadable manifest — seeded as a fresh install */ }
-    // The stored machine gate level, and where it was found. readManifest() reads a manifest it
-    // refuses (a missing required field, a byte-order mark, unparseable JSON) as no manifest, so
-    // the seed holds no level for it, yet `devflow gates` and the settings resolver still read
-    // that file's level. Init never writes a level the user did not choose, so when readManifest()
-    // returned none the raw file decides: a level found in it is the level the run replaces, and
-    // is kept as stored unless --reset asks to forget it. A file that cannot be read at all is
-    // reported as "unreadable". This is an init-side override; the seed itself still comes from
-    // the manifest alone.
-    const { stored: storedGate, rawKind } = await readStoredGateState(devflowDir, existingManifest, !!options.reset);
+    const gateManifest = prior.ok && prior.recovered ? null : existingManifest;
+    const { stored: storedGate } = await readStoredGateState(devflowDir, gateManifest, !!options.reset);
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
     // would be the machine root's), no .claudeignore, no .gitignore block, no
@@ -1594,7 +1561,7 @@ export const initCommand = new Command('init')
     // makes; that is the only precedence site (--gate-level, then the wizard answer, then this
     // carried level), and `carried` says whether the level is still the carried one.
     const carriedGate = carriedGateLevel({
-      manifest: existingManifest,
+      manifest: gateManifest,
       reset: !!options.reset,
       stored: storedGate,
       seedLevel: seed.features.gateLevel,
@@ -2907,19 +2874,16 @@ export const initCommand = new Command('init')
           }
         }
       } catch (err) {
-        // settings.json write failed — warn but do not abort. The manifest records the
-        // intended state; the user can re-run devflow init to retry the settings write.
-        p.log.warn(
-          `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
-          'Manifest records intended state; run devflow init again to retry.',
-        );
+        manifestState.settingsError = `Could not configure settings.json: ${err instanceof Error ? err.message : err}`;
+        return null;
       }
       if (!handle.stillHeld()) return null;
-      // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
+      // Record the version and format together, only after the settings pass succeeds.
       const now = new Date().toISOString();
       const installRecord = installRecordFor(variantConverge.converged, switches);
       const manifestData = {
         version,
+        installFormat: options.plugin ? existingManifest?.installFormat ?? INSTALL_FORMAT : INSTALL_FORMAT,
         // Resolved above, before the install, because the skills install set is
         // derived from it — one binding, so the manifest can never record a
         // selection other than the one the assets were installed for.
@@ -2945,7 +2909,7 @@ export const initCommand = new Command('init')
           // (see where `gateDecision` is read above).
           ...(gateDecision.level !== undefined ? { gateLevel: gateDecision.level } : {}),
         },
-        installedAt: existingManifest?.installedAt ?? now,
+        installedAt: existingManifest?.installedAt || now,
         updatedAt: now,
         // The install record, written only after a converge that finished clean (AC-29): an
         // unclean one leaves the field out, which reads as unknown and names `devflow init`.
@@ -3009,6 +2973,15 @@ export const initCommand = new Command('init')
     });
     if (settlement.kind === 'stop') return;
     const { agentMappingLinks, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
+    for (const msg of trackerLifecycle.messages) {
+      if (msg.level === 'warn') p.log.warn(msg.text);
+      else p.log.info(msg.text);
+    }
+    if (!trackerLifecycle.manifestWritten) {
+      if (!waitedForProxyUpdate) s.stop('');
+      process.exitCode = 1;
+      return;
+    }
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
@@ -3113,11 +3086,6 @@ export const initCommand = new Command('init')
       p.log.info(`Deduplication: ${agentsMap.size} unique agents (from ${totalAgentDeclarations} declarations)`);
     }
 
-    for (const msg of trackerLifecycle.messages) {
-      if (msg.level === 'warn') p.log.warn(msg.text);
-      else p.log.info(msg.text);
-    }
-
     // The posting notice (AC-30): once, when the record moves from posting (compliance on, or no
     // record before this release) to non-posting. It follows the record write, so a record that
     // was withheld or never reached the disk leaves the notice due for the next init.
@@ -3169,7 +3137,6 @@ export const initCommand = new Command('init')
       reset: !!options.reset,
       manifestWritten: trackerLifecycle.manifestWritten,
       saved: savedFeatures,
-      rawKind,
     }));
 
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on

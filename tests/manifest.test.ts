@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { readManifest, readManifestPlugins, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
+import { readInstallManifest, readManifest, readManifestPlugins, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
 import { writeMachineFeature } from '../src/core/feature-switch.js';
 import { readGateManifest } from '../src/core/gate-level.js';
 import { getManifestLockPath } from '../src/core/manifest-lock.js';
@@ -37,20 +37,30 @@ describe('readManifest', () => {
   });
 
   it.each([
-    { label: 'null', versionField: { version: null }, defaultVersion: null },
-    { label: 'empty', versionField: { version: '' }, defaultVersion: null },
-    { label: 'absent', versionField: {}, defaultVersion: null },
-    { label: 'numeric', versionField: { version: 3 }, defaultVersion: 3 },
-  ])('keeps plugins with allowUnknownVersion for a $label version', async ({ versionField, defaultVersion }) => {
+    { label: 'null', versionField: { version: null } },
+    { label: 'empty', versionField: { version: '' } },
+    { label: 'absent', versionField: {} },
+    { label: 'numeric', versionField: { version: 3 } },
+  ])('recovers plugins without writing a $label version', async ({ versionField }) => {
     const plugins = ['devflow-implement', 'devflow-code-review'];
     const { version: _version, features, ...data } = makeManifest({ plugins });
     const onDisk = { ...data, features: { ...features, learning: features.curation }, ...versionField };
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(onDisk), 'utf-8');
 
-    expect(await readManifest(tmpDir, { allowUnknownVersion: true })).toMatchObject({ version: 'unknown', plugins });
-    expect(await readManifest(tmpDir)).toEqual(defaultVersion === null
-      ? null
-      : expect.objectContaining({ version: defaultVersion, plugins }));
+    expect(await readInstallManifest(tmpDir)).toMatchObject({ ok: true, recovered: true, value: { version: '', plugins } });
+    expect(await readManifest(tmpDir)).toBeNull();
+    expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')).toBe(JSON.stringify(onDisk));
+  });
+
+  it.each([undefined, 1, 2])('does not change a manifest format of %s when it heals', async installFormat => {
+    const file = path.join(tmpDir, 'manifest.json');
+    const data = makeManifest({ installFormat });
+    await fs.writeFile(file, JSON.stringify(data));
+
+    expect((await readManifest(tmpDir))?.installFormat).toBe(installFormat);
+    const healed = JSON.parse(await fs.readFile(file, 'utf-8'));
+    expect(healed.installFormat).toBe(installFormat);
+    expect(healed.features.learning).toBe(data.features.curation);
   });
 
   it('returns null when features object is missing', async () => {

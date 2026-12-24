@@ -31,7 +31,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawnSync } from 'child_process'
-import { readdirSync } from 'fs'
+import { readdirSync, readFileSync } from 'fs'
 import * as path from 'path'
 import type { Command } from 'commander'
 import { requireBuiltCli, ROOT } from './helpers.js'
@@ -439,6 +439,10 @@ describe('write-set fence: every toggle writes only inside its allowlist', () =>
       const changed = [...added, ...modified, ...removed].map(fencePath)
       expect(fenceViolations(changed, row.allow), `${rowName(row)} wrote outside its allowlist`).toEqual([])
       if (row.mustWrite) expect(changed.length, `${rowName(row)} changed nothing`).toBeGreaterThan(0)
+      if (changed.includes(MANIFEST)) {
+        const manifest: unknown = JSON.parse(readFileSync(path.join(s.home, '.devflow', 'manifest.json'), 'utf-8'))
+        expect(manifest, `${rowName(row)} changed the install format`).toHaveProperty('installFormat', 1)
+      }
     }, SUBPROCESS_TIMEOUT_MS)
   }
 })
