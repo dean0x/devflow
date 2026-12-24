@@ -1827,7 +1827,7 @@ describe('plan-files.cjs collect', () => {
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
-  it.each(['foreign', 'preparatory directory', 'linked', 'double-named', 'linked-folder'])('refuses the whole call for a %s entry', kind => {
+  it.each(['foreign', 'preparatory directory', 'linked', 'double-named', 'linked-folder', 'dangling final', 'FIFO final'])('refuses the whole call for a %s entry', kind => {
     const source = path.join(root, 'source');
     const stage = path.join(dir, 'security.md.part');
     fs.writeFileSync(source, 'untouched');
@@ -1835,6 +1835,8 @@ describe('plan-files.cjs collect', () => {
     if (kind === 'preparatory directory') fs.mkdirSync(path.join(dir, 'diff.patch'));
     if (kind === 'linked') fs.symlinkSync(source, stage);
     if (kind === 'double-named') fs.linkSync(source, stage);
+    if (kind === 'dangling final') fs.symlinkSync(path.join(root, 'gone'), path.join(dir, 'security.md'));
+    if (kind === 'FIFO final') expect(makeFifo(path.join(dir, 'security.md'), root)).toBe(true);
     if (kind === 'linked-folder') {
       fs.renameSync(dir, `${dir}-moved`);
       fs.symlinkSync(`${dir}-moved`, dir);
