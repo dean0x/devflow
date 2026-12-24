@@ -83,8 +83,8 @@ npm run build:mds
 npm run build
 
 # 3. Reinstall to global context
-node dist/cli.js init                       # All plugins
-node dist/cli.js init --plugin=code-review       # Single plugin
+node dist/cli.js init                      # All plugins
+node dist/cli.js init --plugin=code-review # Single plugin
 
 # 4. Test immediately
 /devflow:code-review
