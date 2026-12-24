@@ -1221,6 +1221,19 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expect(fs.readdirSync(dir)).toEqual([]);
     });
 
+    it('saves a bug report when the run folder contains the PR description', () => {
+      const dir = claimRun('bug-analysis');
+      const description = path.join(dir, 'pr-description.txt');
+      const names = 'functional,bug-analysis-summary';
+      const file = stageAt(dir, 'functional');
+      const text = '# Functional Bug Analysis\nNo findings.\n<!-- end of bug analysis report -->\n';
+      fs.writeFileSync(description, 'PR intent\n');
+      expectAnswer(collect(dir, 'functional', 'none', names), 'functional: no copy');
+      fs.writeFileSync(file, text);
+      expectPromoted(file, names, text);
+      expect(fs.readFileSync(description, 'utf8')).toBe('PR intent\n');
+    });
+
     it('refuses a real run folder with a name that is not a stamp', () => {
       const dir = claimRun();
       const renamed = path.join(path.dirname(dir), 'not-a-stamp');

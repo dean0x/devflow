@@ -460,18 +460,6 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   },
 
   // -----------------------------------------------------------------------
-  // Reviewer — DATA_FIELD (.devflow/features corpus)
-  // -----------------------------------------------------------------------
-  {
-    path: '.devflow/features/resolve-pipeline/KNOWLEDGE.md',
-    name: 'Reviewer',
-    reason:
-      'DATA_FIELD: reviewer_confidence — live field name in the /resolve issue ' +
-      'contract (resolve.mds); not a Form-B spawn key',
-    contexts: ['reviewer_confidence'],
-  },
-
-  // -----------------------------------------------------------------------
   // Simplify — CONCEPT (a capitalised verb opening a sentence, not the agent renamed to Polish;
   // the lowercase verb needs no row)
   // -----------------------------------------------------------------------

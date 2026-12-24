@@ -278,6 +278,6 @@ const validation = schema.safeParse(input);
 
 This skill works with:
 
-- **devflow:software-design**: Ensures validation uses Result types, catches fake/incomplete validation
+- **devflow:software-design**: Ensures validation follows the project's error style, catches fake/incomplete validation
 - **devflow:testing**: Validates boundary tests exist
 - **devflow:security**: Broader security review context

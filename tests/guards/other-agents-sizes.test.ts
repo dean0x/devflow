@@ -20,14 +20,14 @@ type Build = 'on' | 'off' | 'design-off' | 'design-on'
  * Each row's text is the pattern its numeric-floors.json entry pins.
  */
 const AGENT_MAX_BYTES: ReadonlyArray<readonly [string, Build, number]> = [
-  ['research', 'on', 5_329],
-  ['research', 'off', 5_045],
+  ['research', 'on', 5_314],
+  ['research', 'off', 5_030],
   ['evaluate', 'design-off', 4_318],
   ['evaluate', 'design-on', 6_121],
-  ['debug', 'on', 9_637],
-  ['debug', 'off', 9_277],
-  ['skim', 'on', 6_570],
-  ['skim', 'off', 5_448],
+  ['debug', 'on', 9_662],
+  ['debug', 'off', 9_302],
+  ['skim', 'on', 7_163],
+  ['skim', 'off', 6_041],
   ['setup', 'on', 17_465],
   ['harden', 'on', 5_071],
   ['harden', 'off', 4_503],

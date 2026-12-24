@@ -9,7 +9,7 @@ All violations cite `references/sources.md`.
 
 ### Try/Catch in Business Logic [1][11]
 
-Throwing in business logic is the core violation of Railway Oriented Programming [1].
+Throwing in business logic is the core violation of Railway Oriented Programming where the project uses Result types or is new [1].
 Functional Core, Imperative Shell mandates that only the shell catches exceptions [11].
 
 ```typescript

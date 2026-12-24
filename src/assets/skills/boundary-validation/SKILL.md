@@ -19,8 +19,8 @@ allowed-tools: Read, Grep, Glob, AskUserQuestion
 
 A **boundary** is any point where data crosses a trust domain. External data is hostile
 until parsed through a schema. Take `unknown`, not `any`, and parse it with a schema
-(for example Zod `UserSchema.safeParse(data)`), with bounded lengths and ranges, that yields a typed value or a
-`Result` error; do not scatter manual `typeof` checks. Design the schema type so it
+(for example Zod `UserSchema.safeParse(data)`), with bounded lengths and ranges, that yields a typed value or
+an error in the project's error style; do not scatter manual `typeof` checks. Design the schema type so it
 cannot hold invalid data ("make illegal states unrepresentable"): it is the precondition
 callers must satisfy, and internal code then trusts the type, with no redundant runtime checks.
 
@@ -64,5 +64,5 @@ callers must satisfy, and internal code then trusts the type, with no redundant 
 ## Success Criteria
 
 - [ ] All trust boundaries identified and schema-parsed
-- [ ] Validation errors return Result types, not exceptions
+- [ ] A failed parse always stops the flow: it returns a Result type where the project uses them or is new, else it follows the project's error style
 - [ ] Tests cover invalid input scenarios at each boundary

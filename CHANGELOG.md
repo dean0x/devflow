@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Debug judges the cause in the main session** ([#922](https://github.com/dean0x/devflow/issues/922)). `/debug` tries at most one extra round of hypotheses. If the reports do not establish a cause, `/debug` says so and offers no fix.
+- **Implementation reports show gaps.** The final `/implement` report lists the checks that Code did not run and the assumptions it made. Code no longer reports a task as complete if a required check did not run or did not pass.
+- **Code runs the affected tests once after its last edit.** It runs only targeted tests during the test cycle. New code follows the project's error style. New projects use Result types.
+
 ### Fixed
 
+- **Prompt rules agree.** Review and bug analysis focus reports use the same recommendation names. Research and design reports show open conflicts and questions.
+- **Pull request text stays separate from agent instructions.** `/resolve` and `/bug-analysis` pass the pull request body to their agents as a file.
+- **The wait for a busy git index has a limit.** The agent waits 5 seconds and tries again, at most 3 times. Then it stops and tells you. It never deletes the lock file.
+- **The accessibility and UI design searches run.** Some searches used a file type or a pattern that `rg` does not accept, so they failed. One of them finds an `aria-label` that repeats the visible text.
+- **Skim can still find relevant files.** If neither `skim` nor `rskim` runs, Skim checks a limited set of tracked files.
 - **Review, bug analysis and research commands save their reports** ([#917](https://github.com/dean0x/devflow/issues/917)).
   Each command saves the agent reports and summary, even when there are no findings.
   Review, Debug, Research and Synthesize return the full report as text, even when you start them directly.
@@ -25,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
-- After the upgrade, run `devflow init` to update the installed commands, agents and scripts. Then start a new session.
+- Update Devflow. Run `devflow init` to update the installed commands, agents and scripts. Then restart any open sessions.
 
 ---
 

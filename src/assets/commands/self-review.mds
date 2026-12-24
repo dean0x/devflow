@@ -51,7 +51,6 @@ Spawn Polish agent to refine code for clarity and consistency:
 Agent(subagent_type="Polish", run_in_background=false):
 "TASK_DESCRIPTION: {task_description}
 FILES_CHANGED: {files_changed}
-Polish and refine the code for clarity and consistency while preserving functionality.
 Commit any improvements with a conventional-commit message."
 
 ### Phase 2: Harden agent (9-Pillar Quality Gate)
@@ -71,12 +70,7 @@ FILES_CHANGED: {files_changed}
 <!-- curation:on -->
 DECISIONS_CONTEXT: {decisions_context}
 <!-- curation:end -->
-FEATURE_KNOWLEDGE: {feature_knowledge_rules}
-Evaluate against 9-pillar framework. Fix P0/P1 issues. Return structured report.
-<!-- curation:on -->
-Follow devflow:apply-decisions to scan DECISIONS_CONTEXT and Read full ADR/PF bodies on demand. Skip if (none).
-<!-- curation:end -->
-Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE. Skip if (none)."
+FEATURE_KNOWLEDGE: {feature_knowledge_rules}"
 
 Extract: STATUS (PASS|FIXED|BLOCKED) from the `### Status` line
 

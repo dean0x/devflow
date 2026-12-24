@@ -185,7 +185,7 @@ const REPORT_PREPARATORY_FILES = Object.freeze({
     'diff.patch', ...LANGUAGE_FOCUSES.map(name => `diff-${name}.patch`), 'paths.txt', 'pr-description.txt', 'prior-resolutions.txt',
   ]),
   'bug-analysis': Object.freeze([
-    'static-findings.md', 'semgrep.part', 'semgrep.sarif', 'snyk-all.json', 'snyk.sarif', 'changed.z',
+    'pr-description.txt', 'static-findings.md', 'semgrep.part', 'semgrep.sarif', 'snyk-all.json', 'snyk.sarif', 'changed.z',
     'findings.tsv', 'findings-semgrep.tsv', 'findings-snyk.tsv', 'findings-codeql.tsv', 'findings-top.tsv', 'codeql.sarif', 'codeql.log',
   ]),
   research: Object.freeze([]),

@@ -40,7 +40,7 @@ Report format:
 ### Divergent (sources disagree)
 | Finding | Source A | Source B | Resolution |
 |---------|---------|---------|------------|
-| {topic} | {finding A} | {finding B} | {which to trust and why} |
+| {topic} | {finding A} | {finding B} | {which to trust and why, or `unresolved`} |
 
 ## By Research Type
 ### {type}: {question}

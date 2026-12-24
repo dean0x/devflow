@@ -165,6 +165,7 @@ const CONFIG_DIR_PRINT = 'd="${CLAUDE_CONFIG_DIR:-}"; case "$d" in /*) ;; *) d="
 
 /** The installed path of the gap-analysis skill, in the form the agents use: the printed directory, then the skill file. */
 const GAP_ANALYSIS_PATH = '<that directory>/skills/devflow:gap-analysis/SKILL.md'
+const PLAN_OPEN_QUESTIONS = 'the findings Output below does not apply; list each open question in the plan.'
 
 /**
  * Named collector: how a variant body falls short of its plan-writing rule. Architect writes the plans that
@@ -180,6 +181,7 @@ export function collectPlanWritingDefects(label: string, content: string, writes
   const end = content.indexOf('\n## ', at + PLAN_WRITING_HEADING.length)
   const section = content.slice(at, end === -1 ? undefined : end)
   const out: string[] = []
+  if (!section.includes(PLAN_OPEN_QUESTIONS)) out.push(`${label}: the plan-writing section does not list open questions in the plan`)
   if (!section.includes(CONFIG_DIR_PRINT)) out.push(`${label}: the plan-writing section does not print the config directory`)
   if (!section.includes(`Read \`${GAP_ANALYSIS_PATH}\``)) out.push(`${label}: the plan-writing section does not Read gap-analysis by install path`)
   if (content.indexOf(PLAN_WRITING_HEADING, at + 1) !== -1) out.push(`${label}: two plan-writing sections`)
@@ -192,8 +194,13 @@ describe('Architect writes plans and reads gap-analysis by install path; Design 
     expect(agentBuilds('design').map(b => b.label)).toEqual(['design (curation on)', 'design (curation off)'])
   })
 
-  it('Architect, in both builds, holds the section that prints the directory and Reads gap-analysis', () => {
-    for (const b of agentBuilds('architect')) expect(collectPlanWritingDefects(b.label, b.content, true)).toEqual([])
+  it.each(agentBuilds('architect'))('$label reads gap-analysis and lists open questions in the plan', ({ label, content }) => {
+    expect(content.length).toBeGreaterThan(2_000)
+    expect(collectPlanWritingDefects(label, content, true)).toEqual([])
+    const bad = content.replace(PLAN_OPEN_QUESTIONS, 'the findings Output below does not apply.')
+    expect(collectPlanWritingDefects(label, bad, true)).toEqual([
+      `${label}: the plan-writing section does not list open questions in the plan`,
+    ])
   })
 
   it('Design, in both builds, holds neither the section nor the gap-analysis path', () => {

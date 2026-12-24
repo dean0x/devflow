@@ -506,7 +506,7 @@ describe('the /implement and /resolve spawn prompts never ask a Code-family agen
     expect(collectFullSuiteBriefDefects('resolve.md', resolve)).toEqual([])
     expect(collectFullSuiteBriefDefects('implement.md', implement)).toEqual([])
 
-    const code = resolve.replace('Include ## Verification block in report.', 'Include ## Verification block in report. Run npm test first.')
+    const code = resolve.replace('TASK_ID: resolve-{batch-id}', 'TASK_ID: resolve-{batch-id}\nRun npm test first.')
     expect(code, 'the seed must land').not.toBe(resolve)
     const codeDefects = collectFullSuiteBriefDefects('resolve.md', code)
     expect(codeDefects).toHaveLength(1)
@@ -536,15 +536,15 @@ describe('the /implement and /resolve spawn prompts never ask a Code-family agen
     expect(collectFullSuiteBriefDefects('resolve.md', resolve)).toEqual([])
 
     const seeded = resolve.replace(
-      'Include ## Verification block in report.',
-      'Include ## Verification block in report. Do not run npm test per file; run npm test once at the end.',
+      'TASK_ID: resolve-{batch-id}',
+      'TASK_ID: resolve-{batch-id}\nDo not run npm test per file; run npm test once at the end.',
     )
     expect(seeded, 'the seed must land').not.toBe(resolve)
     const defects = collectFullSuiteBriefDefects('resolve.md', seeded)
     expect(defects, 'the banned first request is cleared, the second is read').toHaveLength(1)
     expect(defects[0]).toContain('Code spawn asks for the full suite: "npm test"')
 
-    const banOnly = resolve.replace('Include ## Verification block in report.', 'Include ## Verification block in report. Do not run npm test per file; never run npm test at the end.')
+    const banOnly = resolve.replace('TASK_ID: resolve-{batch-id}', 'TASK_ID: resolve-{batch-id}\nDo not run npm test per file; never run npm test at the end.')
     expect(banOnly, 'the seed must land').not.toBe(resolve)
     expect(collectFullSuiteBriefDefects('resolve.md', banOnly), 'two bans on one line leave no defect').toEqual([])
   })
@@ -563,7 +563,7 @@ describe('the /implement and /resolve spawn prompts never ask a Code-family agen
       'Run npm test -- tests/guards/a.test.ts only.',
       'Run npm run test:unit only.',
     ]) {
-      const brief = resolve.replace('Include ## Verification block in report.', `Include ## Verification block in report. ${allowed}`)
+      const brief = resolve.replace('TASK_ID: resolve-{batch-id}', `TASK_ID: resolve-{batch-id}\n${allowed}`)
       expect(brief, 'the seed must land').not.toBe(resolve)
       expect(collectFullSuiteBriefDefects('resolve.md', brief), allowed).toEqual([])
     }
