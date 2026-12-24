@@ -18,6 +18,7 @@ import {
   trackerOverrideMessage,
   projectRoots,
   resolveClaudeignoreOutcome,
+  formatClaudeignoreStatus,
   formatSafeDeleteStatus,
   initCommand,
   type TrackerLifecycleIO,
@@ -2604,9 +2605,17 @@ describe('installClaudeignore return value', () => {
     expect(content).toBe('# existing');
   });
 
-  // The Recommended summary prints before the install runs, so it reports the
-  // install's outcome from hasClaudeignore. The two must agree on what is already
-  // there, a dangling symlink included (the exclusive create refuses those too).
+  it('reports only a zero count when the write fails', async () => {
+    const root = path.join(tmpDir, 'missing');
+    const created = await installClaudeignore(root, rootDir, false);
+
+    expect(formatClaudeignoreStatus([{ root, created }])).toEqual([
+      { level: 'info', message: 'No .claudeignore files created.' },
+    ]);
+  });
+
+  // The Recommended summary checks what is present before the install.
+  // The check and the exclusive create both treat a dangling symlink as present.
   it('hasClaudeignore agrees with installClaudeignore: absent, a file, a dangling symlink', async () => {
     const shapes: Array<[string, (root: string) => Promise<void>, boolean]> = [
       ['no file', async () => {}, false],
@@ -2637,9 +2646,9 @@ describe('projectRoots', () => {
 });
 
 describe('resolveClaudeignoreOutcome', () => {
-  it('is "created" when any targeted project lacks a .claudeignore', () => {
-    expect(resolveClaudeignoreOutcome([true, false, true])).toBe('created');
-    expect(resolveClaudeignoreOutcome([false])).toBe('created');
+  it('plans to create a file without claiming success before the write', () => {
+    expect(resolveClaudeignoreOutcome([true, false, true])).toBe('will try to create');
+    expect(resolveClaudeignoreOutcome([false])).toBe('will try to create');
   });
 
   it('is "already present" when every targeted project has one — the re-init that changes nothing', () => {
@@ -2651,10 +2660,46 @@ describe('resolveClaudeignoreOutcome', () => {
   });
 });
 
+describe('formatClaudeignoreStatus', () => {
+  it('lists the file created in the current repo and gives the undo', () => {
+    const roots = projectRoots([], 'repo');
+    expect(formatClaudeignoreStatus(roots.map(root => ({ root, created: true })))).toEqual([
+      { level: 'success', message: '.claudeignore:   created 1 file' },
+      { level: 'info', message: path.join('repo', '.claudeignore') },
+      { level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' },
+    ]);
+  });
+
+  it('lists at most ten created paths and counts only the other created files', () => {
+    const results = [
+      { root: 'unchanged', created: false },
+      ...Array.from({ length: 12 }, (_, i) => ({ root: `repo-${i}`, created: true })),
+    ];
+    const messages = formatClaudeignoreStatus(results).map(({ message }) => message);
+    expect(messages).toEqual([
+      '.claudeignore:   created 12 files',
+      ...Array.from({ length: 10 }, (_, i) => path.join(`repo-${i}`, '.claudeignore')),
+      'and 2 more',
+      'To undo this change, delete the .claudeignore files this run created.',
+    ]);
+  });
+
+  it('replaces control characters in paths before display', () => {
+    const messages = formatClaudeignoreStatus([{ root: 'repo\n\x1b\x9b', created: true }]).map(({ message }) => message);
+    expect(messages).toContain(path.join('repo???', '.claudeignore'));
+  });
+
+  it('says nothing when there are no target repos', () => {
+    expect(formatClaudeignoreStatus([])).toEqual([]);
+  });
+});
+
 describe('formatSafeDeleteStatus', () => {
   const profilePath = '/home/u/.bashrc';
   const info = { command: 'trash', installHint: 'brew install trash-cli' };
   const base = { interactive: false, action: 'skip', state: null, available: true, profilePath, info } as const;
+  const effect = { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' };
+  const undo = { level: 'info', message: 'To undo this change, run: devflow safe-delete --disable' };
   const restart = { level: 'info', message: expect.stringContaining(`source ${profilePath}`) };
   // The lines as the terminal shows them. picocolors colours the profile path
   // whenever CI or FORCE_COLOR is set, so a phrase that runs into the path
@@ -2666,7 +2711,9 @@ describe('formatSafeDeleteStatus', () => {
     for (const interactive of [false, true]) {
       expect(visible(formatSafeDeleteStatus({ ...base, interactive, action: 'install', state: 'missing' })), String(interactive)).toEqual([
         { level: 'success', message: expect.stringContaining(`Safe-delete installed to ${profilePath}`) },
+        effect,
         restart,
+        undo,
       ]);
     }
   });
@@ -2675,7 +2722,9 @@ describe('formatSafeDeleteStatus', () => {
     for (const interactive of [false, true]) {
       expect(visible(formatSafeDeleteStatus({ ...base, interactive, action: 'upgrade', state: 'outdated' })), String(interactive)).toEqual([
         { level: 'success', message: expect.stringContaining(`Safe-delete upgraded in ${profilePath}`) },
+        effect,
         restart,
+        undo,
       ]);
     }
   });

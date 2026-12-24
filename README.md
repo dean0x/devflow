@@ -288,7 +288,8 @@ npx devflow-kit gates --set lean         # Set the machine's default gate level 
 npx devflow-kit gates --status          # Show the gate level in effect here and which layer decided it
 npx devflow-kit rules --status          # Show installed rules
 npx devflow-kit security --status       # Show / manage the security deny list
-npx devflow-kit safe-delete --enable    # Install rm -> trash safe-delete
+npx devflow-kit safe-delete --enable    # Add an rm function that moves files to the trash
+npx devflow-kit safe-delete --disable   # Remove the rm function from your shell profile
 npx devflow-kit proxy --enable          # Turn on external model routing with a supported relay
 npx devflow-kit proxy --disable         # Turn off routing and restore shipped agent models
 npx devflow-kit proxy --status          # Show provider modes and cached sign-in states
@@ -298,6 +299,8 @@ npx devflow-kit agents --list           # Show each agent's provider and model
 npx devflow-kit agents --set review --provider codex --model sol # Select the Codex sol family
 npx devflow-kit uninstall               # Remove Devflow
 ```
+
+If `devflow init` creates `.claudeignore` files, it shows the first ten paths and gives a count for the rest. To undo that change, delete only the files that this run created.
 
 See [docs/cli-reference.md](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md) for all options.
 

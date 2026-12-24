@@ -296,26 +296,29 @@ export function projectRoots(discoveredProjects: readonly string[], gitRoot: str
   return gitRoot ? [gitRoot] : [];
 }
 
-/**
- * The Recommended summary's `.claudeignore` row.
- *
- * D-INIT-REAL-OUTCOME: init's summary and status lines state what this run does,
- * decided from the state it acts on rather than printed whatever happens, and
- * point only at a step the user can still take. The summary prints before the
- * install runs, so this row is decided from whether each targeted project
- * already holds a `.claudeignore` (hasClaudeignore, which matches the install's
- * exclusive create): one without it gets one, so the row says `created`; when
- * all have one, `already present`; when the run targets no project, `skipped`.
- * formatSafeDeleteStatus applies the same rule to safe-delete.
- *
- * Pure function.
- *
- * @param present - for each project the run targets, whether it already holds a
- *   `.claudeignore`; empty when the run targets none.
- */
-export function resolveClaudeignoreOutcome(present: readonly boolean[]): 'created' | 'already present' | 'skipped' {
+/** The Recommended summary checks for files before any write. It reports the plan, not the result. */
+export function resolveClaudeignoreOutcome(present: readonly boolean[]): 'will try to create' | 'already present' | 'skipped' {
   if (present.length === 0) return 'skipped';
-  return present.every(Boolean) ? 'already present' : 'created';
+  return present.every(Boolean) ? 'already present' : 'will try to create';
+}
+
+const MAX_CLAUDEIGNORE_PATHS = 10;
+
+export function formatClaudeignoreStatus(results: readonly { readonly root: string; readonly created: boolean }[]): SummaryLine[] {
+  if (results.length === 0) return [];
+  const created = results.filter(result => result.created);
+  if (created.length === 0) return [{ level: 'info', message: 'No .claudeignore files created.' }];
+
+  const files = created.length === 1 ? 'file' : 'files';
+  const lines: SummaryLine[] = [{ level: 'success', message: `.claudeignore:   created ${created.length} ${files}` }];
+  for (const { root } of created.slice(0, MAX_CLAUDEIGNORE_PATHS)) {
+    lines.push({ level: 'info', message: describeMoveText(path.join(root, '.claudeignore')) });
+  }
+  if (created.length > MAX_CLAUDEIGNORE_PATHS) {
+    lines.push({ level: 'info', message: `and ${created.length - MAX_CLAUDEIGNORE_PATHS} more` });
+  }
+  lines.push({ level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' });
+  return lines;
 }
 
 /** The Recommended summary's safe-delete row for what the run does to the block; a run that leaves it alone adds none. */
@@ -349,9 +352,15 @@ export function formatSafeDeleteStatus(input: {
 }): SummaryLine[] {
   const { profilePath, info } = input;
   if (profilePath !== null) {
-    const restart: SummaryLine = { level: 'info', message: 'Restart your shell or run: ' + color.cyan(`source ${profilePath}`) };
-    if (input.action === 'install') return [{ level: 'success', message: `Safe-delete installed to ${color.dim(profilePath)}` }, restart];
-    if (input.action === 'upgrade') return [{ level: 'success', message: `Safe-delete upgraded in ${color.dim(profilePath)}` }, restart];
+    if (input.action !== 'skip') {
+      const outcome = input.action === 'install' ? 'installed to' : 'upgraded in';
+      return [
+        { level: 'success', message: `Safe-delete ${outcome} ${color.dim(profilePath)}` },
+        { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' },
+        { level: 'info', message: 'Restart your shell or run: ' + color.cyan(`source ${profilePath}`) },
+        { level: 'info', message: 'To undo this change, run: ' + color.cyan('devflow safe-delete --disable') },
+      ];
+    }
     if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePath)}` }];
   }
   if (input.available || info.installHint === null) return [];
@@ -2582,16 +2591,12 @@ export const initCommand = new Command('init')
     // File extras — into the projects the Recommended summary's .claudeignore row checked.
     if (claudeignoreEnabled) {
       const results = await Promise.all(
-        projectRoots(discoveredProjects, gitRoot).map(root => installClaudeignore(root, rootDir, verbose)),
+        projectRoots(discoveredProjects, gitRoot).map(async root => ({
+          root,
+          created: await installClaudeignore(root, rootDir, false),
+        })),
       );
-      if (discoveredProjects.length > 0) {
-        const created = results.filter(Boolean).length;
-        if (created > 0) {
-          p.log.success(`.claudeignore created in ${created} project(s)`);
-        } else {
-          p.log.info(`.claudeignore already exists in all ${discoveredProjects.length} project(s)`);
-        }
-      }
+      logSummaryLines(formatClaudeignoreStatus(results));
     }
     // Deterministically ensure .devflow/ is gitignored at the repo root — independent
     // of every feature toggle. The always-on ensure-root-gitignore
