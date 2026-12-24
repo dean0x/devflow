@@ -32,6 +32,10 @@
  * sandboxes (run `npm run build` first). `--only` narrows it to named configs; the
  * matrix is written only when its config (github) is among them. Its goldens change
  * only in fixture-only `test(snapshot):` commits.
+ *
+ * `settings-adapter` records init settings and asset paths, plus the difference
+ * for every write-set fence row. Build the CLI first. Commit each fixture refresh
+ * on its own and state why the settings or paths must change.
  */
 
 import { writeFileSync, mkdirSync } from 'fs'
@@ -76,6 +80,7 @@ const targetArg = positional[0]
 
 // Resolved against ROOT so a relative --out-dir cannot depend on the caller's cwd.
 const destDir = outDirArg ? path.resolve(ROOT, outDirArg) : GOLDENS_DIR
+const AVAILABLE_TARGETS = 'Available targets: git-agent, git-agent-compliance-off, implement-prompt, github-status-lines, install-snapshot, settings-adapter'
 
 if (!targetArg) {
   console.error('Error: a named target is required.')
@@ -86,10 +91,9 @@ if (!targetArg) {
   console.error('       npm run test:golden:update -- implement-prompt')
   console.error('       npm run test:golden:update -- github-status-lines --unfreeze')
   console.error('       npm run test:golden:update -- install-snapshot [--only <config>[,<config>]]')
+  console.error('       npm run test:golden:update -- settings-adapter')
   console.error('')
-  console.error(
-    'Available targets: git-agent, git-agent-compliance-off, implement-prompt, github-status-lines, install-snapshot',
-  )
+  console.error(AVAILABLE_TARGETS)
   process.exit(1)
 }
 
@@ -109,7 +113,7 @@ if (targetArg === 'github-status-lines' && !hasUnfreeze) {
   process.exit(1)
 }
 
-mkdirSync(destDir, { recursive: true })
+if (targetArg !== 'settings-adapter') mkdirSync(destDir, { recursive: true })
 
 if (targetArg === 'git-agent') {
   const dst = path.join(destDir, 'git-agent.md')
@@ -164,10 +168,11 @@ if (targetArg === 'git-agent') {
 } else if (targetArg === 'install-snapshot') {
   const configs = only.value === null ? INSTALL_CONFIGS : only.value.split(',').map(findConfig)
   for (const dst of writeInstallSnapshotGoldens(destDir, configs)) console.log(`Written: ${dst}`)
+} else if (targetArg === 'settings-adapter') {
+  const { SETTINGS_FIXTURE_DIR, writeSettingsAdapterFixtures } = await import('../tests/settings-adapter-fixture-helpers.js')
+  for (const dst of writeSettingsAdapterFixtures(outDirArg ? destDir : SETTINGS_FIXTURE_DIR)) console.log(`Written: ${dst}`)
 } else {
   console.error(`Unknown target: '${targetArg}'`)
-  console.error(
-    'Available targets: git-agent, git-agent-compliance-off, implement-prompt, github-status-lines, install-snapshot',
-  )
+  console.error(AVAILABLE_TARGETS)
   process.exit(1)
 }
