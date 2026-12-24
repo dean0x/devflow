@@ -218,6 +218,20 @@ describe('writeManagedConfig: the read-modify-write through the file', () => {
     expect(readRaw()).toEqual(MANAGED);
   });
 
+  it.each([
+    JSON.stringify({ reviewPublication: 'off', features: { curation: false } }, null, 2) + '\n',
+    '\n{ "features" : {\n "curation" : false }, "reviewPublication" : "off" }\n\n',
+  ])('keeps the file identity and bytes when managed config is equal: %j', async (text) => {
+    seedConfig(text);
+    const before = lstatSync(configPath());
+
+    expect(await writeManagedConfig(tmpDir, MANAGED)).toEqual({ ok: true });
+
+    const after = lstatSync(configPath());
+    expect([after.dev, after.ino]).toEqual([before.dev, before.ino]);
+    expect(readFileSync(configPath(), 'utf8')).toBe(text);
+  });
+
   it('reports success on the happy-path merge', async () => {
     seedConfig(JSON.stringify({ reviewPublication: 'full', tracker: 'jira' }));
 
