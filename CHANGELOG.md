@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Prompt rules agree.** Review and bug analysis focus reports use the same recommendation names. Research and design reports show open conflicts and questions.
 - **Pull request text stays separate from agent instructions.** `/resolve` and `/bug-analysis` pass the pull request body to their agents as a file.
+- **The wait for a busy git index has a limit.** The agent waits 5 seconds and tries again, at most 3 times. Then it stops and tells you. It never deletes the lock file.
+- **The accessibility and UI design searches run.** Some searches used a file type or a pattern that `rg` does not accept, so they failed. One of them finds an `aria-label` that repeats the visible text.
 - **Skim can still find relevant files.** If neither `skim` nor `rskim` runs, Skim checks a limited set of tracked files.
 - **Review, bug analysis and research commands save their reports** ([#917](https://github.com/dean0x/devflow/issues/917)).
   Each command saves the agent reports and summary, even when there are no findings.

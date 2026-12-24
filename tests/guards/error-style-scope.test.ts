@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadFile } from '../helpers.js'
+import { loadFile, seedOnce } from '../helpers.js'
 
 const SCOPED_THROW_RULE = '**Never throw in business logic where the project uses Result types; else follow its error style.**'
 
@@ -35,6 +35,12 @@ describe('project error style', () => {
     const text = loadFile(`src/assets/${file}`)
     expect(text.includes(head), 'the rule is present').toBe(true)
     expect(collectScopeDefects(text, head, expected)).toEqual([])
+  })
+
+  it('reports a rule without the project scope', () => {
+    const [file, head, expected] = SCOPE_LINES[0]
+    const bad = seedOnce(loadFile(`src/assets/${file}`), ' where the project uses Result types; else follow its error style', '')
+    expect(collectScopeDefects(bad, head, expected)).toEqual([`expected one ${expected}`])
   })
 
   it('stops the flow on a failed parse regardless of error style', () => {

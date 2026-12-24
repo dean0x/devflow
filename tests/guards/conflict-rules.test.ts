@@ -4,6 +4,9 @@ import type { Build } from '../helpers.js'
 
 const DESIGN_ESCALATION = '**Escalate to orchestrator:**\n- Context documents are missing or unreadable'
 const OPEN_QUESTIONS = '**Open questions are findings.** Give a severity to an ambiguity that only the user can resolve, and to an external system that the artifacts name but the context does not show. State the open question. The confidence is that the question is open.'
+const CODE_ESCALATION = 'Escalate to the orchestrator: task dependencies, major scope growth, incompatible shared interface changes or broken or incomplete prior-phase code.'
+const POLISH_ESCALATION = '**Escalate to orchestrator:**\n- Changes that would alter observable behavior or break tests\n- Simplifications requiring new dependencies or architectural changes\n- Files outside the recently modified scope (unless instructed)'
+
 interface RuleSet {
   readonly label: string
   readonly text: string
@@ -48,6 +51,8 @@ function collectSynthesizeSpawnDefects({ label, text }: Build): string[] {
 
 const ruleSets = [
   ...['design', 'architect'].flatMap(name => agentRules(name, '## Boundaries', DESIGN_ESCALATION, `${DESIGN_ESCALATION}\n\n${OPEN_QUESTIONS}`)),
+  ...['code', 'fix', 'refactor'].flatMap(name => agentRules(name, '## Boundaries', CODE_ESCALATION)),
+  sourceRules('Polish', resolveAgentSource('polish').content, '## Boundaries', POLISH_ESCALATION),
   sourceRules('Synthesize', resolveAgentSource('synthesize').content, '## Principles',
     "3. **Resolve conflicts** - If agents disagree, apply the mode's rule first. If it does not decide, use the stronger evidence, and say why. If neither decides, report both sides with their sources, mark the conflict unresolved, and finish the rest. A conflict never lowers a severity or drops a finding.",
     '**Escalate to orchestrator:**\n- Missing critical agent outputs'),

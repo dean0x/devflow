@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { variantArm } from '../../src/core/curation-variants.js'
-import { collectUnfencedLines, compiledBuilds, resolveAgentSource } from '../helpers.js'
+import { compiledBuilds, resolveAgentSource } from '../helpers.js'
 import type { Build } from '../helpers.js'
 
 type SpawnLine = string | { readonly curationOnly: string }
@@ -61,6 +61,11 @@ const SPAWNS: readonly SpawnSpec[] = [
       },
     ],
   },
+  {
+    command: 'bug-analysis', agent: 'Debug',
+    kept: [{ curationOnly: 'Follow devflow:apply-decisions to Read full ADR/PF bodies on demand.' }],
+    duplicates: [{ removed: 'Follow devflow:apply-feature-knowledge for FEATURE_KNOWLEDGE.', body: [FEATURE_SKILL] }],
+  },
 ]
 
 function linesInVariant(lines: readonly SpawnLine[], key: Build['key']) {
@@ -72,8 +77,8 @@ function linesInVariant(lines: readonly SpawnLine[], key: Build['key']) {
 
 function spawnBodies(text: string, spec: SpawnSpec): string[] {
   const isCall = (line: string) => line.startsWith(`Agent(subagent_type="${spec.agent}"`) && line.endsWith('):')
-  return collectUnfencedLines(text, isCall)
-    .map(call => text.slice(call.index + call.text.length + 1).split('\n\n', 1)[0] ?? '')
+  return text.split('\n').flatMap((line, index, lines) => isCall(line)
+    ? [lines.slice(index + 1).join('\n').split(/\n(?:\n|```)/, 1)[0] ?? ''] : [])
 }
 
 function collectSpawnDefects(spawn: string, spec: SpawnSpec, key: Build['key']): string[] {

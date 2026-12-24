@@ -6,6 +6,7 @@ const LOCK_RULE = 'If Git reports `index.lock`, wait 5 seconds and retry, at mos
 const ASSERT_RULE = '- Assert the preconditions and invariants that types do not enforce, in production code — not just tests; always at a trust boundary or fail-closed path'
 const INDIRECTION_RULE = '- Limit indirection depth — no pointer-to-pointer, Box<Box<T>>, or triple-nested references'
 const REQUIRED_LINES = [
+  ['src/assets/skills/testing/SKILL.md', '## Test Doubles', '"Mock roles, not objects" — mock interfaces you own, never third-party internals.'],
   ['src/assets/skills/test-driven-development/SKILL.md', '## By Mode', '- **DEBUG**: write a test that reproduces the bug first, then fix.'],
   ['src/assets/rules/reliability.md', '# Reliability', ASSERT_RULE],
   ['src/assets/rules/rust.md', 'paths: ["**/*.rs"]', INDIRECTION_RULE],
@@ -47,6 +48,7 @@ describe('core text facts', () => {
     const text = loadFile(GIT_TEXTS[0])
     expect(text).toContain('## Safety')
     expect(collectLockDefects(text)).toEqual([])
+    expect(loadFile(GIT_TEXTS[1]), 'the patterns reference gives no second lock order').not.toContain('index.lock')
     const check = '[ -f .git/index.lock ] && exit 1'
     expect(collectLockDefects(`${text}\n\`\`\`bash\n${check}\n\`\`\`\n`)).toEqual([`extra index lock text: ${check}`])
     for (const [from, to] of [['Never delete it.', 'Delete it.'], [', at most 3 times', '']]) {

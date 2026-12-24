@@ -1,10 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { compiledBuilds, loadFile, ROOT } from '../helpers.js'
+import { compiledBuilds, loadFile, ROOT, seedOnce } from '../helpers.js'
 
-// These extensions are not ripgrep type names.
-const INVALID_RG_TYPES = new Set(['tsx', 'jsx', 'scss'])
+// The ripgrep types that the detection files use. Check a new name with `rg --type-list`.
+const KNOWN_RG_TYPES = new Set(['css', 'java'])
 
 function detectionFiles(): string[] {
   const dir = join(ROOT, 'src', 'assets', 'skills')
@@ -30,7 +30,21 @@ function collectTypeDefects(label: string, text: string): { types: string[]; def
       if (name !== undefined) types.push(name.replace(/^(['"])(.*)\1$/, '$2'))
     }
   }
-  return { types, defects: types.filter(type => INVALID_RG_TYPES.has(type)).map(type => `${label}: unknown rg type ${type}`) }
+  return { types, defects: types.filter(type => !KNOWN_RG_TYPES.has(type)).map(type => `${label}: unknown rg type ${type}`) }
+}
+
+const SEVERITY_FILES = [
+  'complexity/SKILL.md', 'architecture/SKILL.md', 'database/SKILL.md', 'testing/SKILL.md', 'testing/references/report-template.md',
+] as const
+
+function collectSeverityDefects(file: string, text: string): string[] {
+  const rows = (level: string) => text.split('\n').filter(line => line.startsWith(`| **${level}** |`))
+  if (rows('LOW').length !== 1) return [`${file}: expected one LOW row`]
+  return [
+    ...(rows('LOW').some(row => /\bnaming\b/i.test(row)) ? [`${file}: the LOW row names naming`] : []),
+    ...(file.startsWith('complexity/') && !rows('MEDIUM').some(row => row.includes('files > 500 lines'))
+      ? [`${file}: the MEDIUM row lacks the file limit`] : []),
+  ]
 }
 
 const RECOMMENDATION_AGENTS = ['review', 'debug'] as const
@@ -43,7 +57,7 @@ function collectLineDefects(label: string, text: string, head: string, expected:
 }
 
 describe('Review text facts', () => {
-  it('does not use file extensions as rg types in the skill detection files', () => {
+  it('uses only known rg types in the skill detection files', () => {
     const scans = detectionFiles().map(file => ({ file, ...collectTypeDefects(file, loadFile(`src/assets/skills/${file}`)) }))
     expect(scans.filter(scan => scan.types.length > 0).map(scan => scan.file)).toEqual(expect.arrayContaining([
       'accessibility/references/detection.md', 'java/references/detection.md', 'ui-design/references/detection.md',
@@ -68,6 +82,18 @@ describe('Review text facts', () => {
     expect(collectLineDefects(file, text, head, expected)).toEqual([])
     const bad = text.replace(expected, `${head} -g '*.tsx'`)
     expect(collectLineDefects(file, bad, head, expected)).toEqual([`${file}: expected one ${expected}`])
+  })
+
+  it.each(SEVERITY_FILES)('%s has the correct words in its severity rows', file => {
+    const text = loadFile(`src/assets/skills/${file}`)
+    expect(collectSeverityDefects(file, text)).toEqual([])
+    expect(collectSeverityDefects(file, text.replace('| **LOW** |', '| **LOW** | Naming issues,'))).toEqual([`${file}: the LOW row names naming`])
+  })
+
+  it('reports a complexity MEDIUM row without the file limit', () => {
+    const file = 'complexity/SKILL.md'
+    const bad = seedOnce(loadFile(`src/assets/skills/${file}`), 'files > 500 lines, ', '')
+    expect(collectSeverityDefects(file, bad)).toEqual([`${file}: the MEDIUM row lacks the file limit`])
   })
 
   const builds = RECOMMENDATION_AGENTS.flatMap(agent => compiledBuilds('agents', agent))
