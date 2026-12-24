@@ -98,12 +98,11 @@
 #               (#378: reading them let a feature run in every repo but one). An
 #               invalid file -- unparseable, over 4096 bytes, a BOM, a symlink, a
 #               duplicated key -- narrows nothing.
-#   <root> is the checkout's toplevel (DF_ROOT, which every caller holds as
-#   $PROJECT_ROOT), for curation too: project.json is committed per branch and
-#   config.json lives per worktree, so both are read where the session runs, as
-#   resolve-settings.cjs reads them -- never at DF_LEDGER_ROOT, which only says
-#   where the queue lands. Without <root> (or with an empty one) no repository
-#   file is read.
+#   Read both repository files at <root>, the checkout's toplevel. If
+#   DF_LEDGER_ROOT differs, its personal config can also turn curation off.
+#   Its project file and other keys do not apply. Reuse the curation area
+#   probe to check that the ledger config is not tracked. Without <root>,
+#   read no repository file.
 #
 #   The machine rule for curation (#529), the one isMachineFeatureOn() applies:
 #   off when `features.curation` or `features.learning` is a boolean false; else
@@ -550,7 +549,7 @@ _qg_repo_file_can_narrow() {
 
 queue_read_gates() {
   local _qg_manifest="${1:-}" _qg_root="${2:-}" _qg_text="" _qg_parse="false" _qg_repo="false" _qg_fields=""
-  local _qg_scripts="${BASH_SOURCE[0]%/*}/.."
+  local _qg_scripts="${BASH_SOURCE[0]%/*}/.." _qg_ledger="${DF_LEDGER_ROOT:-}"
   _QG_MEMORY="true"
   _QG_CURATION="true"
 
@@ -575,6 +574,14 @@ queue_read_gates() {
     fi
   fi
 
+  if [ -n "$_qg_root" ] && [ -n "$_qg_ledger" ] && [ "$_qg_ledger" != "$_qg_root" ] \
+    && df_file_below "$_qg_ledger" "$_qg_ledger/.devflow/config.json" \
+    && _qg_repo_file_can_narrow "$_qg_ledger/.devflow/config.json"; then
+    _qg_repo="true"
+  else
+    _qg_ledger=""
+  fi
+
   if [ "$_qg_repo" = "true" ]; then
     # The ONE fork when a repository file can narrow: node on the resolver's own
     # readRepoLayers + foldSettings (resolve-settings.cjs, a sibling of this
@@ -592,8 +599,16 @@ queue_read_gates() {
         try { m = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8')); } catch (_) { m = undefined; }
       }
       const w = S.foldSettings(Object.assign({ manifest: m }, S.readRepoLayers(process.argv[3]))).switches;
-      process.stdout.write(String(w.memory.on) + String.fromCharCode(10) + String(w.curation.on));
-    " -- "$_qg_scripts" "$_qg_manifest_arg" "$_qg_root" 2>/dev/null) || _qg_fields=""
+      const shared = w.curation.on && process.argv[4] !== '' ? S.readLedgerCuration(process.argv[4]) : { off: false };
+      process.stdout.write([String(w.memory.on), String(w.curation.on && !shared.off), shared.area ?? ''].join(String.fromCharCode(10)));
+    " -- "$_qg_scripts" "$_qg_manifest_arg" "$_qg_root" "$_qg_ledger" 2>/dev/null) || _qg_fields=""
+    case "${_qg_fields##*$'\n'}" in
+      tracked|untracked|unknown)
+        DF_TRACKED_AREA_CURATION="${_qg_fields##*$'\n'}"
+        _qg_fields="${_qg_fields%$'\n'*}"
+        _QTA_ASKED_CURATION="r$_qg_ledger"
+        ;;
+    esac
   fi
 
   # The manifest-only parse: when no repository file can narrow, or when the

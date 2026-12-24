@@ -1232,6 +1232,29 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('reads only the curation off switch at the ledger root', () => {
+    const ledger = path.join(tmpDir, 'main');
+    fs.mkdirSync(path.join(ledger, '.devflow'), { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-C', ledger, ...args], {
+      timeout: 60_000, killSignal: 'SIGKILL', stdio: 'pipe',
+    });
+    git('init', '-q');
+    const config = path.join(ledger, '.devflow', 'config.json');
+    fs.writeFileSync(config, '{"features":{"curation":false,"memory":false}}');
+    const read = () => spawnSync('bash', ['-c', withQueueAppend(`
+      DF_LEDGER_ROOT="${ledger}"
+      queue_read_gates "${manifestPath}" "${root}"
+      echo "$_QG_MEMORY $_QG_CURATION"
+    `)], { encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' });
+    expect(read().stdout.trim()).toBe('true false');
+    git('add', '--', '.devflow/config.json');
+    expect(read().stdout.trim()).toBe('true true');
+    git('rm', '--cached', '--', '.devflow/config.json');
+    fs.writeFileSync(manifestPath, '{"features":{"curation":false}}');
+    fs.writeFileSync(config, '{"features":{"curation":true}}');
+    expect(read().stdout.trim()).toBe('true false');
+  });
+
   function writeLayers(row: Pick<SwitchRow, 'manifest' | 'project' | 'personal'>): void {
     if (row.manifest !== undefined) fs.writeFileSync(manifestPath, JSON.stringify(row.manifest));
     if (row.project !== null) fs.writeFileSync(path.join(root, '.devflow', 'project.json'), row.project);
