@@ -40,6 +40,7 @@ updated: 2026-12-23
 - **KB-INV-16** A report host supplies its run folder and run names. It expands `report_save` once. The first `collect` call checks the folder before it saves anything.
 - **KB-AP-11** Change report boundary lines in the agent template and `plan-files.cjs` together. Keep the host names and preparatory files in step with the script.
 - **KB-AP-12** Only `no copy` permits a fallback: one Write of the exact reply, then `collect` with `@written`. Use no other write method or new spawn. The failure reasons are a closed set.
+- **KB-AP-13** Do not remove a session copy folder on its age alone: a claim can refresh it after the check. Remove only old entries, then use `rmdir`, which keeps a folder that holds a fresh claim marker.
 - **KB-AP-1** Never give the decisions index to an undeclared receiver, nor write a pass sentence that names no receiver ("to all subsequent agents"): the seam guard fails both.
 - **KB-AP-2** Never leave a `DECISIONS_CONTEXT` line, a recorded-decisions sentence or an `apply-decisions` mention outside a curation arm: it survives into the curation-off build.
 - **KB-AP-3** Never restate the command input (a second `$ARGUMENTS`, or the bound text pasted into a later step): each copy re-enters the main-thread context.
@@ -105,6 +106,8 @@ The first `collect` call allows only the family's preparatory files. Reviews and
 `collect` removes text after the end line. It can give a note or refuse extra report structure. A copy with another report's title gives `no copy`. A staged file with that title gives `check failed`. The rerun line quotes the original arguments as needed. The review and bug analysis head markers use the commit captured before the diff.
 
 `tests/guards/report-save.test.ts` checks the save order, closed answers, summary templates and run files in every compiled build. A new report command needs a row in `COMMANDS`.
+
+A `reviews`, `bug-analysis` or `research` claim refreshes the time of its session copy folder and puts a marker there; the marker has a random name that holds the claim time (`armReportCopies`). Cleanup by another session removes only entries older than `COPY_MAX_AGE_MS`, then calls `rmdir` (KB-AP-13). If the folder disappears before the marker is there, the claim tries again. In `/plan`, only Skim and Design get a `REPORT_PATH`, and Synthesize replies stay text. In the `plan-files.cjs` tests, a test that starts Node uses `childTestTimeout(childCount)` from `tests/evidence-policy/scripted-shim.ts`, so its limit covers the child limit.
 
 ## Anti-Patterns
 
