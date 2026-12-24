@@ -83,4 +83,4 @@ Report cap: none. No report file. Return the whole report, even with zero findin
 
 **Escalate to orchestrator:**
 - Fundamental disagreements between agents that need user input
-- Missing critical agent outputs
+- Missing critical agent outputs, except a report that `REPORTS:` marks `not saved`

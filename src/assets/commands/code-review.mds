@@ -383,6 +383,7 @@ Agent(subagent_type="Synthesize", run_in_background=false):
 "Mode: review
 WORKTREE_PATH: {worktree_path}  (omit if cwd)
 REVIEW_BASE_DIR: {REVIEW_DIR}
+BRANCH: {branch} -> {base_branch}
 TIMESTAMP: {timestamp}
 CYCLE_NUMBER: {cycle_number}
 GATE_LEVEL: {GATE_LEVEL}
