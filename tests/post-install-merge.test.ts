@@ -92,13 +92,13 @@ describe('mergeDevflowSettingsTemplate — FIX 1 (issue #313)', () => {
 
   it('preserves user keys: env block is never touched', () => {
     const existing: Record<string, unknown> = {
-      env: { ANTHROPIC_MODEL: 'claude-sonnet', CUSTOM_VAR: 'value' },
+      env: { ANTHROPIC_API_KEY: 'sk-test-keep-me', CUSTOM_VAR: 'value' },
     };
     const template = makeTemplate(['/devflow/scripts/hooks/run-hook preamble']);
     mergeDevflowSettingsTemplate(existing, template);
     // env block must survive unchanged
     const env = existing.env as Record<string, string>;
-    expect(env.ANTHROPIC_MODEL).toBe('claude-sonnet');
+    expect(env.ANTHROPIC_API_KEY).toBe('sk-test-keep-me');
     expect(env.CUSTOM_VAR).toBe('value');
   });
 
