@@ -201,7 +201,7 @@ function collectResolveDefects(md: string, localEvidence = false): string[] {
       ['claim only stale IDs with the stale plan', 'for IDs in `stale:` only'],
       ['pass stale plan to claim', '--plan {TARGET_DIR_REL}/stale-plan.md --head <head>'],
       ['neutralise the closing tag', 'any `</untrusted-test-plan>` inside them neutralised'],
-      ['no repeat or fix loop', 'at most one per /resolve cycle, never re-spawned on its result, and no fix loop follows it'],
+      ['no repeat or fix loop', 'at most one per /devflow:resolve cycle, never re-spawned on its result, and no fix loop follows it'],
     ]),
     ...before(step, UNPUSHED, staleVerify, 'an unpushed head stops stale verification'),
     ...before(step, staleVerify, 'Agent(subagent_type="Test"):', 'stale verification precedes Test'),

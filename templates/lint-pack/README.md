@@ -2,7 +2,7 @@
 
 A lint pack is a small script that catches the faults a linter does not: a removed flag that the docs still name, a plan ID or a tombstone phrase in a comment, and an oversized function. This folder holds a template for one.
 
-You copy the template into your repository and you own the copy. devflow never runs the template itself, and it never installs or updates your copy. During `/implement` at the `lean` gate level, Validate runs your wired copy after the build, typecheck, lint and test commands that your project has pass. At any other level, nothing runs it.
+You copy the template into your repository and you own the copy. devflow never runs the template itself, and it never installs or updates your copy. During `/devflow:implement` at the `lean` gate level, Validate runs your wired copy after the build, typecheck, lint and test commands that your project has pass. At any other level, nothing runs it.
 
 ## Where to find the template
 
@@ -177,11 +177,11 @@ The `pack-changed` and `pack-dirty` lines print even when the result is `no-conf
 
 ## False positives
 
-Fix may not edit the pack or silence the linter, so a match that you judge false halts `/implement` after two Fix attempts. To clear it:
+Fix may not edit the pack or silence the linter, so a match that you judge false halts `/devflow:implement` after two Fix attempts. To clear it:
 
 1. Add an allow glob for that path to the matching key: `stale.allow`, `ids.allow` or `size.allow`. For a code line, you can also add the disable comment of your linter.
 2. Commit the change.
-3. Ask `/implement` to re-validate the branch.
+3. Ask `/devflow:implement` to re-validate the branch.
 
 The next run prints a `pack-changed .lint-pack.conf` line, so the review sees the change. An allow list and a disable comment are the project's decision, and a person makes them.
 

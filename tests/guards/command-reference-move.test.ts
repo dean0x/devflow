@@ -52,7 +52,8 @@ const REFS_PLACEHOLDER = '{ref_dir}'
 /** A read path: the full path under the references folder, or a file under the placeholder. */
 const READ_PATH_RE = /(?:skills\/devflow:agent-references\/references\/commands|\{ref_dir\})\/([a-z0-9-]+\.md)/g
 
-/** One section a command lost and a reference now holds, exactly. */
+// The full Devflow command names add 8 bytes to Ticket link ask and 16 to Missing test plan ask.
+/** One section a command moved to a reference. */
 interface Moved {
   readonly reference: string
   readonly heading: string
@@ -64,10 +65,10 @@ interface Moved {
 }
 
 const MOVED: readonly Moved[] = [
-  { reference: 'commands/implement-evidence-asks.md', heading: 'Ticket link ask', bytes: 1028, sha256: '438a2876f9ebcfc76694d8f0e4ce9b2fd2e5698eda65e4ec2f03b0c50348ae0c', was: 'implement.mds, the ticket-link ask and its two options' },
+  { reference: 'commands/implement-evidence-asks.md', heading: 'Ticket link ask', bytes: 1036, sha256: 'bccfc00277f609738ab11ff5146c9d8390843ec6ff0b1ae78b7b01dd5b8a4412', was: 'implement.mds, the ticket-link ask and its two options' },
   { reference: 'commands/implement-evidence-asks.md', heading: 'Exception grammar', bytes: 1450, sha256: 'ef7b06a10105c86e3d2a572a6d2e2fbb95385bc6e8bf7b971a834e4386e89051', was: '_evidence_policy.mds, the body of evidence_exception()' },
   { reference: 'commands/implement-evidence-asks.md', heading: 'Record the exception', bytes: 566, sha256: '458cf3e415744aab954b2686f16d4c9fb5f1f3b9bfed1790e32a6a429d821ba8', was: 'implement.mds, the record paragraph' },
-  { reference: 'commands/implement-evidence-asks.md', heading: 'Missing test plan ask', bytes: 1358, sha256: '032972c8f3a0443a7aed0863ce248e68393f26b666a940da80c1b0284558d59d', was: 'implement.mds, the missing-test-plan ask and its two options' },
+  { reference: 'commands/implement-evidence-asks.md', heading: 'Missing test plan ask', bytes: 1374, sha256: '49d7992630edd7748eb77639cfb32a4cb80e2888596b4cdb1cac16cb45442f57', was: 'implement.mds, the missing-test-plan ask and its two options' },
   { reference: 'commands/implement-revalidate.md', heading: 'Continuation path', bytes: 5726, sha256: 'e110726f9aaf133f4fee44a2dfcc65c323a054127ba1412f3aee0d4bdad117bf', was: 'implement.mds, the re-validation continuation path' },
 ]
 
@@ -83,13 +84,13 @@ export function collectMoveDefects(
     const section = commandReferenceSections(read(m.reference)).find(s => s.heading === m.heading)
     if (section === undefined) { out.push(`${m.reference}: no \`## ${m.heading}\` section (was ${m.was})`); continue }
     const bytes = Buffer.byteLength(section.body, 'utf-8')
-    if (bytes !== m.bytes) out.push(`${m.reference} ## ${m.heading}: ${bytes} bytes, main held ${m.bytes}`)
+    if (bytes !== m.bytes) out.push(`${m.reference} ## ${m.heading}: ${bytes} bytes, expected ${m.bytes}`)
     else if (digest(section.body) !== m.sha256) out.push(`${m.reference} ## ${m.heading}: same length, different bytes`)
   }
   return out
 }
 
-describe('AC-405: the moved text is byte-identical to the text main held', () => {
+describe('AC-405: the moved text is byte-identical to its pins', () => {
   it('every moved section equals its pinned digest', () => {
     expect(MOVED.length, 'the move table is empty, so this guard proves nothing').toBeGreaterThanOrEqual(5)
     expect(collectMoveDefects(MOVED, readAgentReference)).toEqual([])

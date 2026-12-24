@@ -341,7 +341,7 @@ const PUSHES_THAT_COUNT = "Run this step only when a push of this run succeeded 
 /** Named collector: /resolve claiming one push path, or its gate, 9b-0 and Report not covering the gate's push. */
 function collectResolvePushDefects(md: string): string[] {
   const out: string[] = []
-  if (/the one way \/resolve moves the PR head/.test(md)) out.push('9b-0 still claims Phase 7\'s push is the one way /resolve moves the PR head')
+  if (/the one way \/(?:devflow:)?resolve moves the PR head/.test(md)) out.push('9b-0 still claims Phase 7\'s push is the one way /resolve moves the PR head')
   const phase8 = sectionBetween(md, PHASE8, PHASE9) ?? ''
   if (!phase8.includes(RESOLVE_PUSH)) out.push('Phase 8 names no push of its own')
   if (phase8.split(RESOLVE_PUSH).length - 1 !== 1) out.push('Phase 8 does not spell its push exactly once')
@@ -425,7 +425,7 @@ describe('D-CI-WAIT-INLINE (#421): /resolve no longer claims a single push path'
 
   it('known-bad probes: the single-push claim, a missing gate push and a narrowed Report line are each reported', () => {
     const md = requireDistFile('resolve.md')
-    const single = seedOnce(md, `${PUSHES_THAT_COUNT}, or the knowledge push`, "Run this step only when this run's Phase 7 push succeeded — the one way /resolve moves the PR head")
+    const single = seedOnce(md, `${PUSHES_THAT_COUNT}, or the knowledge push`, "Run this step only when this run's Phase 7 push succeeded — the one way /devflow:resolve moves the PR head")
     expect(collectResolvePushDefects(single)).toEqual([
       '9b-0 still claims Phase 7\'s push is the one way /resolve moves the PR head',
       '9b-0 does not cover a Phase 8 push',
