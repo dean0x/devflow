@@ -1,10 +1,10 @@
 import { strict as assert } from 'node:assert'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
-import {
-  captureSettingsAdapterFixtures, renderFixture, SETTINGS_FIXTURE_DIR, type SettingsAdapterFixtures,
-} from './settings-adapter-fixture-helpers.js'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as snapshots from './install-snapshot-helpers.js'
+import { renderFixture, SETTINGS_FIXTURE_DIR, writeSettingsAdapterFixtures } from './settings-adapter-fixture-helpers.js'
 
 function assertFixture(actual: string, expected: string, label: string): void {
   const lines = actual.split('\n')
@@ -15,31 +15,56 @@ function assertFixture(actual: string, expected: string, label: string): void {
     `${label} differs at line ${index + 1}: expected ${wanted[index]}, got ${lines[index]}`)
 }
 
-const readFixture = (name: string): string => readFileSync(join(SETTINGS_FIXTURE_DIR, name), 'utf8')
+const readFixture = (dir: string, name: string): string => readFileSync(join(dir, name), 'utf8')
 
 describe('settings adapter fixtures', () => {
-  let actual: SettingsAdapterFixtures
+  let outDir: string
 
-  beforeAll(() => {
-    actual = captureSettingsAdapterFixtures()
+  beforeAll(async () => {
+    outDir = mkdtempSync(join(tmpdir(), 'devflow-settings-fixtures-'))
+    const otherFile = join(outDir, 'other.json')
+    writeFileSync(otherFile, '{}')
+    symlinkSync(otherFile, join(outDir, 'baseline.json'))
+    await writeSettingsAdapterFixtures(outDir)
   }, 120_000)
 
+  afterAll(() => {
+    if (outDir) rmSync(outDir, { recursive: true, force: true })
+  })
+
   it('matches the init settings bytes and asset paths', () => {
-    assertFixture(renderFixture(actual.baseline), readFixture('baseline.json'), 'init baseline')
+    assertFixture(readFixture(outDir, 'baseline.json'), readFixture(SETTINGS_FIXTURE_DIR, 'baseline.json'), 'init baseline')
   })
 
   it('matches the settings and asset path difference for every fence row', () => {
-    assertFixture(renderFixture(actual.toggles), readFixture('toggle-diffs.json'), 'switch differences')
+    assertFixture(readFixture(outDir, 'toggle-diffs.json'), readFixture(SETTINGS_FIXTURE_DIR, 'toggle-diffs.json'), 'switch differences')
+  })
+
+  it('does not write through a link at the fixture path', () => {
+    expect(readFixture(outDir, 'other.json')).toBe('{}')
+  })
+
+  it('leaves the output folder absent if capture fails', async () => {
+    const missing = join(outDir, 'missing')
+    const capture = vi.spyOn(snapshots, 'createSandbox').mockImplementationOnce(() => { throw new Error('capture failed') })
+    try {
+      await expect(writeSettingsAdapterFixtures(missing)).rejects.toThrow('capture failed')
+    } finally {
+      capture.mockRestore()
+    }
+    expect(existsSync(missing)).toBe(false)
   })
 
   it('rejects a fixture with a missing fence row', () => {
-    const missingRow = Object.fromEntries(Object.entries(actual.toggles).slice(1))
-    expect(() => assertFixture(renderFixture(actual.toggles), renderFixture(missingRow), 'switch differences'))
+    const toggles = readFixture(outDir, 'toggle-diffs.json')
+    const rows: Record<string, unknown> = JSON.parse(toggles)
+    const missingRow = Object.fromEntries(Object.entries(rows).slice(1))
+    expect(() => assertFixture(toggles, renderFixture(missingRow), 'switch differences'))
       .toThrow(/switch differences differs at line/)
   })
 
   it('rejects a one-byte difference in the expected settings', () => {
-    const rendered = renderFixture(actual.baseline)
+    const rendered = readFixture(outDir, 'baseline.json')
     const bad = rendered.replace('fullscreen', 'fullscreem')
     expect(bad === rendered).toBe(false)
     expect(() => assertFixture(rendered, bad, 'init baseline')).toThrow(/init baseline differs at line/)

@@ -170,7 +170,8 @@ if (targetArg === 'git-agent') {
   for (const dst of writeInstallSnapshotGoldens(destDir, configs)) console.log(`Written: ${dst}`)
 } else if (targetArg === 'settings-adapter') {
   const { SETTINGS_FIXTURE_DIR, writeSettingsAdapterFixtures } = await import('../tests/settings-adapter-fixture-helpers.js')
-  for (const dst of writeSettingsAdapterFixtures(outDirArg ? destDir : SETTINGS_FIXTURE_DIR)) console.log(`Written: ${dst}`)
+  const files = await writeSettingsAdapterFixtures(outDirArg ? destDir : SETTINGS_FIXTURE_DIR)
+  for (const dst of files) console.log(`Written: ${dst}`)
 } else {
   console.error(`Unknown target: '${targetArg}'`)
   console.error(AVAILABLE_TARGETS)

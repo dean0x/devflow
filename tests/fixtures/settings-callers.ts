@@ -3,9 +3,9 @@
  * target: Uses the Claude Code install destination selected by the caller.
  * user only: Uses user settings or machine state regardless of the install destination.
  * read only: Reports configuration or checks for an install without a write.
- * goes: Belongs to a feature marked for removal or to its cleanup code.
+ * goes: Belongs to an ambient, memory or curation action or its cleanup code.
  * resolver: Selects, validates, or compares roots, or locates a source template.
- * changed later: Needs the install destination passed in rather than built inside core.
+ * core: Uses a Claude folder supplied by the caller, without an import from the target layer.
  */
 export type SettingsCallerKind = 'resolver call' | 'settings path' | 'agents path' | 'config directory read';
 
@@ -14,7 +14,7 @@ export interface SettingsCaller {
   readonly scope: string;
   readonly kind: SettingsCallerKind;
   readonly count: number;
-  readonly class: 'target' | 'user only' | 'read only' | 'goes' | 'resolver' | 'changed later';
+  readonly class: 'target' | 'user only' | 'read only' | 'goes' | 'resolver' | 'core';
   readonly reason: string;
 }
 
@@ -83,9 +83,9 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['readCodeModeSignals', 'settings path', 1, 'user only', 'Checks user environment values for Code Mode and the proxy.'],
   ]),
   ...reviewed('src/core/provider-refresh.ts', [
-    ['applyAgentEffects', 'agents path', 1, 'changed later', 'Updates installed models without a dependency on the CLI adapter.'],
-    ['guardRuleRemoval', 'agents path', 1, 'changed later', 'Checks which installed agents still use a routing rule.'],
-    ['refreshLocked.derive', 'agents path', 1, 'changed later', 'Reads the installed fallback sources to derive routing rules.'],
+    ['applyAgentEffects', 'agents path', 1, 'core', 'Updates installed models without a dependency on the CLI adapter.'],
+    ['guardRuleRemoval', 'agents path', 1, 'core', 'Checks which installed agents still use a routing rule.'],
+    ['refreshLocked.derive', 'agents path', 1, 'core', 'Reads the installed fallback sources to derive routing rules.'],
   ]),
   ...reviewed('src/hud/components/config-counts.ts', [
     ['gatherConfigCounts', 'settings path', 2, 'read only', 'Counts hooks and MCP servers from user and project settings.'],

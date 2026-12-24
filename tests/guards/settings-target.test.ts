@@ -91,10 +91,11 @@ function textShape(node: ts.Node): string {
   return '%';
 }
 
-function pathKind(shape: string): SettingsCallerKind | undefined {
+function pathKind(shape: string, built = false): SettingsCallerKind | undefined {
   const normalized = shape.replaceAll('\\', '/');
-  // A path may start with a literal root or an expression. Reject prose before it.
-  if (!/^(?:[/~.%]|[\w-]+\/)/.test(normalized)) return undefined;
+  if (normalized === 'settings.json') return 'settings path';
+  // Reject prose before a literal path. A join or resolve call already gives us a path.
+  if (!built && !/^(?:[/~.%]|[\w-]+\/)/.test(normalized)) return undefined;
   if (normalized.endsWith('/settings.json')) return 'settings path';
   if (/\/agents\/devflow(?:\/|$)/.test(normalized)) return 'agents path';
   return undefined;
@@ -140,10 +141,7 @@ function collectSites(source: Source): Site[] {
       ? RESOLVERS.has(node.expression.text) || resolvers.functions.has(node.expression.text)
       : callsMember(node, resolvers.namespaces, RESOLVERS))) return 'resolver call';
     if (readsConfigDir(node, isEnv)) return 'config directory read';
-    if (isPathCall(node)) {
-      const shape = node.arguments.map(textShape).join('/');
-      return shape === 'settings.json' ? 'settings path' : pathKind(shape);
-    }
+    if (isPathCall(node)) return pathKind(node.arguments.map(textShape).join('/'), true);
     if (!ts.isStringLiteralLike(node) && !ts.isTemplateExpression(node) && !isConcat(node)) return undefined;
     // The enclosing build owns its operands. Do not count a suffix twice.
     const parent = ts.findAncestor(node.parent, candidate => !ts.isParenthesizedExpression(candidate));
@@ -220,6 +218,8 @@ describe('Claude Code install target paths', () => {
     ['resolver call', 'resolveInstallationPaths();'],
     ['resolver call', 'findClaude();', "import { getClaudeDirectory as findClaude } from './targets/claude-code/claude-paths.js';"],
     ['resolver call', 'claudePaths.getClaudeDirectory();', "import * as claudePaths from './targets/claude-code/claude-paths.js';"],
+    ['settings path', "const file = 'settings.json'; return join(claudeDir, file);", "import { join } from 'node:path';"],
+    ['settings path', "return resolve('Claude Code', 'settings.json');", "import { resolve } from 'path';"],
     ['settings path', "return path.join(claudeDir, 'settings.json');", "import * as path from 'node:path';"],
     ['settings path', "return makePath(claudeDir, 'settings.json');", "import { join as makePath } from 'node:path';"],
     ['settings path', 'return `${claudeDir}/settings.json`;'],

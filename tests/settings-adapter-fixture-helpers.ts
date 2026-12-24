@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeFileAtomicExclusive } from '../src/core/fs-atomic.js'
 import { ROOT } from './helpers.js'
 import {
   createSandbox, lineDiff, readTree, removeSandbox, runCli, runCliOk, sandboxChildEnv,
@@ -20,7 +21,7 @@ const ASSET_KINDS = Object.keys(ASSET_DIRS) as (keyof typeof ASSET_DIRS)[]
 type ByKind<T> = Readonly<Partial<Record<keyof typeof ASSET_DIRS, T>>>
 type AssetChange = `added ${string}` | `removed ${string}`
 
-export interface SettingsAdapterFixtures {
+interface SettingsAdapterFixtures {
   readonly baseline: {
     readonly init: readonly string[]
     /** Join with LF to recover the normalized settings bytes, including any final LF. */
@@ -72,7 +73,8 @@ function diffAssets(before: ByKind<TreeState>, after: ByKind<TreeState>): ByKind
 }
 
 /** Use the fence order and seeds. Every result is a difference from init, not from the previous row. */
-export function captureSettingsAdapterFixtures(): SettingsAdapterFixtures {
+function captureSettingsAdapterFixtures(): SettingsAdapterFixtures {
+  assert.ok(FENCE_ROWS.length > 0, 'the write-set fence must have rows')
   const sb = createSandbox()
   try {
     assert.equal(sandboxChildEnv(sb).HOME, sb.home)
@@ -112,12 +114,14 @@ export function captureSettingsAdapterFixtures(): SettingsAdapterFixtures {
 
 export const renderFixture = (data: unknown): string => `${JSON.stringify(data, null, 2)}\n`
 
-export function writeSettingsAdapterFixtures(outDir: string): readonly string[] {
+/** Capture and render both files before any output. Replace each file without a write through a link. */
+export async function writeSettingsAdapterFixtures(outDir: string): Promise<readonly string[]> {
   const { baseline, toggles } = captureSettingsAdapterFixtures()
+  const files = [
+    [join(outDir, 'baseline.json'), renderFixture(baseline)],
+    [join(outDir, 'toggle-diffs.json'), renderFixture(toggles)],
+  ] as const
   mkdirSync(outDir, { recursive: true })
-  return Object.entries({ 'baseline.json': baseline, 'toggle-diffs.json': toggles }).map(([name, data]) => {
-    const file = join(outDir, name)
-    writeFileSync(file, renderFixture(data))
-    return file
-  })
+  for (const [file, data] of files) await writeFileAtomicExclusive(file, data)
+  return files.map(([file]) => file)
 }
