@@ -3,6 +3,8 @@ import { execFileSync } from 'child_process';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import { getManagedSettingsPath } from './claude-paths.js';
+import { getInstallTarget, writeTargetSettings } from './install-targets.js';
+import type { Result } from '../../core/evidence-policy.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
@@ -1135,6 +1137,11 @@ export function mergeDevflowSettingsTemplate(
   return { changed };
 }
 
+export type InstallSettingsResult = Result<
+  'written' | 'already-configured',
+  { readonly kind: 'unparseable' | 'failed'; readonly cause: unknown }
+>;
+
 /**
  * Install or update settings.json with Devflow configuration.
  *
@@ -1159,8 +1166,8 @@ export async function installSettings(
   rootDir: string,
   devflowDir: string,
   verbose: boolean,
-): Promise<void> {
-  const settingsPath = path.join(claudeDir, 'settings.json');
+): Promise<InstallSettingsResult> {
+  const { settingsPath } = getInstallTarget(claudeDir);
   const sourceSettingsPath = path.join(rootDir, 'src', 'targets', 'claude-code', 'templates', 'settings.json');
 
   try {
@@ -1176,26 +1183,27 @@ export async function installSettings(
     }
 
     if (!settingsExists) {
-      await writeSettingsFileAtomic(settingsPath, settingsContent);
+      await writeTargetSettings(settingsPath, settingsContent);
       if (verbose) {
         p.log.success('Settings configured');
       }
-      return;
+      return { ok: true, value: 'written' };
     }
 
     // Settings exist — parse and merge (never overwrite wholesale)
     let existingParsed: Record<string, unknown>;
     try {
       existingParsed = JSON.parse(await fs.readFile(settingsPath, 'utf-8')) as Record<string, unknown>;
-    } catch {
-      // Parse failure — warn and skip; file left byte-identical (D-SETTINGS-1)
+    } catch (cause: unknown) {
+      // Leave an unreadable or invalid file unchanged (D-SETTINGS-1).
       if (verbose) {
         p.log.warn(
           'settings.json could not be parsed — Devflow hooks not added. ' +
           'Fix the JSON manually and re-run devflow init.',
         );
       }
-      return;
+      const kind = cause instanceof SyntaxError ? 'unparseable' : 'failed';
+      return { ok: false, error: { kind, cause } };
     }
 
     const templateParsed = JSON.parse(settingsContent) as Record<string, unknown>;
@@ -1205,18 +1213,19 @@ export async function installSettings(
     const { changed } = mergeDevflowSettingsTemplate(existingParsed, templateParsed);
 
     if (!changed) {
-      // Already fully configured — nothing to do
-      return;
+      return { ok: true, value: 'already-configured' };
     }
 
-    await writeSettingsFileAtomic(settingsPath, JSON.stringify(existingParsed, null, 2) + '\n');
+    await writeTargetSettings(settingsPath, JSON.stringify(existingParsed, null, 2) + '\n');
     if (verbose) {
       p.log.success('Settings updated with Devflow hooks and HUD');
     }
-  } catch (error: unknown) {
+    return { ok: true, value: 'written' };
+  } catch (cause: unknown) {
     if (verbose) {
-      p.log.warn(`Could not configure settings: ${error}`);
+      p.log.warn(`Could not configure settings: ${cause}`);
     }
+    return { ok: false, error: { kind: 'failed', cause } };
   }
 }
 

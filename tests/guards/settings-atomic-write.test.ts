@@ -45,7 +45,7 @@ const CORPUS: Source[] = walkFiles(SRC, f => f.endsWith('.ts'))
 describe('D-SETTINGS-ATOMIC: settings.json is written only through writeSettingsFileAtomic', () => {
   it('reaches the known settings writers', () => {
     const writers = CORPUS.filter(s => s.content.includes('writeSettingsFileAtomic(')).map(s => s.rel);
-    for (const rel of ['src/cli/commands/debug.ts', 'src/cli/commands/init.ts', 'src/cli/commands/uninstall.ts', 'src/targets/claude-code/post-install.ts']) {
+    for (const rel of ['src/cli/commands/debug.ts', 'src/cli/commands/uninstall.ts', 'src/targets/claude-code/install-targets.ts', 'src/targets/claude-code/post-install.ts']) {
       expect(writers, `${rel} no longer calls writeSettingsFileAtomic`).toContain(rel);
     }
   });
