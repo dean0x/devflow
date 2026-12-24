@@ -8,7 +8,7 @@
 
 @define test_plan_line():
 {{test_plan_entry()}}
-- **States (closed):** `VERIFIED-CI | ATTESTED-LOCAL | UNVERIFIED | STALE | FAILED | INDETERMINATE`. Only the first two count as verified. Only the evidence scripts assign a state; never write one by hand. They take the first match in the order `UNVERIFIED → INDETERMINATE → STALE → FAILED → VERIFIED-CI → ATTESTED-LOCAL → UNVERIFIED`.
+- **States (closed):** `VERIFIED-CI | ATTESTED-LOCAL | UNVERIFIED | STALE | FAILED | INDETERMINATE`. Only the first two count as verified. Only the evidence scripts assign a state; never write one by hand. They take the first match in the order `UNVERIFIED → INDETERMINATE → STALE → FAILED → VERIFIED-CI → ATTESTED-LOCAL → UNVERIFIED`. `VERIFIED-CI` needs a successful run with tests, judged by job and step names. If no name matches, tell the user; do not edit CI to settle a TP.
 @end
 
 @export test_plan_entry

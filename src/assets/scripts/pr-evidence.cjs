@@ -268,9 +268,9 @@ const TRUSTED_PERMISSIONS = Object.freeze(['admin', 'write']);
  *   malformed: number, truncated: boolean }} Claims
  *
  * @typedef {{ id: number, attempt: number, status?: string, conclusion?: string | null,
- *   headSha?: string, url?: string, expired?: boolean }} Run
- *   The LATEST attempt of one run, as `gh run view <id> --attempt <n>` reported it,
- *   or `{id, attempt, expired: true}` for a 404 (runs expire after ~90 days).
+ *   headSha?: string, url?: string, tests?: boolean, expired?: boolean }} Run
+ *   The latest attempt of one run. `tests` says if a job and step meet the test rule.
+ *   A 404 gives `{id, attempt, expired: true}` (runs expire after ~90 days).
  *
  * @typedef {{ claim: Claim | null, head: string | null, inPr: boolean | null,
  *   textMatches?: boolean, diff?: readonly string[] | null, verifyingSha?: string,
@@ -808,7 +808,8 @@ function isRunShape(run) {
   return typeof r.status === 'string'
     && (r.conclusion === null || typeof r.conclusion === 'string')
     && typeof r.headSha === 'string'
-    && typeof r.url === 'string';
+    && typeof r.url === 'string'
+    && typeof r.tests === 'boolean';
 }
 
 /**
@@ -844,6 +845,9 @@ const runUnsettled = r => !isRunShape(r)
 
 /** @param {Run} r @returns {boolean} */
 const runFailed = r => typeof r.conclusion === 'string' && FAILING_CONCLUSIONS.has(r.conclusion);
+
+/** @param {Run} r @returns {boolean} */
+const runPassedTests = r => r.conclusion === 'success' && r.tests === true;
 
 /** @param {LadderInput} x @returns {boolean} */
 const isCi = x => x.tp.method === 'ci';
@@ -901,18 +905,16 @@ const ARMS = Object.freeze([
     run: x => (isCi(x) ? firstRun(x.runs, runFailed) : null),
   },
   {
-    // A positive conjunction: a ci PASS, at least one run, every latest attempt
-    // passing with at least one success, each at exactly the verifying SHA and
-    // each linked under this repository.
+    // Every latest attempt must pass at the verifying SHA and link under this
+    // repository. At least one must succeed and hold tests.
     state: 'VERIFIED-CI',
     test: x => isCi(x)
       && /** @type {Claim} */ (x.claim).outcome === 'PASS'
-      && x.runs.length >= 1
       && x.runs.every(r => typeof r.conclusion === 'string' && PASSING_CONCLUSIONS.has(r.conclusion)
         && r.headSha === x.verifyingSha
         && isRepoLink(r.url, x.facts.htmlUrl))
-      && x.runs.some(r => r.conclusion === 'success'),
-    run: x => firstRun(x.runs, r => r.conclusion === 'success'),
+      && x.runs.some(runPassedTests),
+    run: x => firstRun(x.runs, runPassedTests),
   },
   {
     // A local PASS with the expected exit, a manual PASS, or a ci PASS whose SHA

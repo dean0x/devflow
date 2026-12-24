@@ -36,6 +36,7 @@ import {
   DEVFLOW_HISTORICAL_DENY,
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
+  type ClaudeignoreResult,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
 import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
@@ -297,25 +298,36 @@ export function projectRoots(discoveredProjects: readonly string[], gitRoot: str
 }
 
 /**
- * The Recommended summary's `.claudeignore` row.
- *
- * D-INIT-REAL-OUTCOME: init's summary and status lines state what this run does,
- * decided from the state it acts on rather than printed whatever happens, and
- * point only at a step the user can still take. The summary prints before the
- * install runs, so this row is decided from whether each targeted project
- * already holds a `.claudeignore` (hasClaudeignore, which matches the install's
- * exclusive create): one without it gets one, so the row says `created`; when
- * all have one, `already present`; when the run targets no project, `skipped`.
- * formatSafeDeleteStatus applies the same rule to safe-delete.
- *
- * Pure function.
- *
- * @param present - for each project the run targets, whether it already holds a
- *   `.claudeignore`; empty when the run targets none.
+ * D-INIT-REAL-OUTCOME: Report the plan from the state init finds. Report the actual results after the writes.
+ * A hint must name only a step the user can still take.
  */
-export function resolveClaudeignoreOutcome(present: readonly boolean[]): 'created' | 'already present' | 'skipped' {
+export function resolveClaudeignoreOutcome(present: readonly boolean[]): 'will try to create' | 'already present' | 'skipped' {
   if (present.length === 0) return 'skipped';
-  return present.every(Boolean) ? 'already present' : 'created';
+  return present.every(Boolean) ? 'already present' : 'will try to create';
+}
+
+export function formatClaudeignoreStatus(results: readonly { readonly root: string; readonly outcome: ClaudeignoreResult }[]): SummaryLine[] {
+  if (results.length === 0) return [];
+  const created = results.filter(result => result.outcome === 'created');
+  const failed = results.filter(result => result.outcome === 'failed').length;
+  if (created.length === 0 && failed === 0) {
+    return [{ level: 'info', message: 'No .claudeignore files created. All files already exist.' }];
+  }
+
+  const lines: SummaryLine[] = [];
+  if (created.length > 0) {
+    const files = created.length === 1 ? 'file' : 'files';
+    lines.push({ level: 'success', message: `.claudeignore:   created ${created.length} ${files}` });
+    for (const { root } of created) {
+      lines.push({ level: 'info', message: describeMoveText(path.join(root, '.claudeignore')) });
+    }
+    lines.push({ level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' });
+  }
+  if (failed > 0) {
+    const files = failed === 1 ? 'file' : 'files';
+    lines.push({ level: 'warn', message: `Could not create ${failed} .claudeignore ${files}.` });
+  }
+  return lines;
 }
 
 /** The Recommended summary's safe-delete row for what the run does to the block; a run that leaves it alone adds none. */
@@ -349,9 +361,16 @@ export function formatSafeDeleteStatus(input: {
 }): SummaryLine[] {
   const { profilePath, info } = input;
   if (profilePath !== null) {
-    const restart: SummaryLine = { level: 'info', message: 'Restart your shell or run: ' + color.cyan(`source ${profilePath}`) };
-    if (input.action === 'install') return [{ level: 'success', message: `Safe-delete installed to ${color.dim(profilePath)}` }, restart];
-    if (input.action === 'upgrade') return [{ level: 'success', message: `Safe-delete upgraded in ${color.dim(profilePath)}` }, restart];
+    if (input.action !== 'skip') {
+      const outcome = input.action === 'install' ? 'installed to' : 'upgraded in';
+      return [
+        { level: 'success', message: `Safe-delete ${outcome} ${color.dim(profilePath)}` },
+        { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' },
+        { level: 'info', message: 'Restart your shell or run: ' + color.cyan(`source ${profilePath}`) },
+        { level: 'info', message: 'To remove the rm function, run: ' + color.cyan('npx devflow-kit safe-delete --disable') },
+        { level: 'info', message: 'Open shells keep the function until you restart them.' },
+      ];
+    }
     if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${color.dim(profilePath)}` }];
   }
   if (input.available || info.installHint === null) return [];
@@ -2582,16 +2601,12 @@ export const initCommand = new Command('init')
     // File extras — into the projects the Recommended summary's .claudeignore row checked.
     if (claudeignoreEnabled) {
       const results = await Promise.all(
-        projectRoots(discoveredProjects, gitRoot).map(root => installClaudeignore(root, rootDir, verbose)),
+        projectRoots(discoveredProjects, gitRoot).map(async root => ({
+          root,
+          outcome: await installClaudeignore(root, rootDir, verbose),
+        })),
       );
-      if (discoveredProjects.length > 0) {
-        const created = results.filter(Boolean).length;
-        if (created > 0) {
-          p.log.success(`.claudeignore created in ${created} project(s)`);
-        } else {
-          p.log.info(`.claudeignore already exists in all ${discoveredProjects.length} project(s)`);
-        }
-      }
+      logSummaryLines(formatClaudeignoreStatus(results));
     }
     // Deterministically ensure .devflow/ is gitignored at the repo root — independent
     // of every feature toggle. The always-on ensure-root-gitignore
@@ -2608,6 +2623,14 @@ export const initCommand = new Command('init')
       await removeFromProfile(profilePath);
       await installToProfile(profilePath, safeDeleteBlock);
     }
+    logSummaryLines(formatSafeDeleteStatus({
+      interactive: process.stdin.isTTY === true,
+      action: safeDeleteAction,
+      state: safeDeleteState,
+      available: safeDeleteAvailable,
+      profilePath,
+      info: safeDeleteInfo,
+    }));
 
     // ── Dedicated security step (always targets ~/.claude/settings.json for user mode) ──
     // Runs AFTER managed-install so effective mode is known.
@@ -3070,16 +3093,6 @@ export const initCommand = new Command('init')
         .join('\n');
       p.note(commandsNote, 'Available commands');
     }
-
-    // Safe-delete status messages (after spinner)
-    logSummaryLines(formatSafeDeleteStatus({
-      interactive: process.stdin.isTTY === true,
-      action: safeDeleteAction,
-      state: safeDeleteState,
-      available: safeDeleteAvailable,
-      profilePath,
-      info: safeDeleteInfo,
-    }));
 
     // Verbose mode: show details
     if (verbose) {

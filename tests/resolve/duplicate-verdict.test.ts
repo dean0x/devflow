@@ -93,6 +93,6 @@ describe('DUPLICATE seam — triage.md producer ↔ resolve.md consumer', () => 
       RESOLVE,
       'without this rule a duplicate of a FALSE_POSITIVE primary would be listed in ## False Positives ' +
         'while the Statistics row counted only the primary — section and row would disagree',
-    ).toContain('DUPLICATE issues are listed **only** in `## Duplicates`')
+    ).toContain('Put DUPLICATE items only in `## Duplicates`')
   })
 })

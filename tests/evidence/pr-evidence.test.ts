@@ -73,6 +73,7 @@ interface Run {
   conclusion?: string | null
   headSha?: string
   url?: string
+  tests?: boolean
   expired?: boolean
 }
 interface Facts {
@@ -218,6 +219,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   conclusion: 'success',
   headSha: HEAD,
   url: `${HTML}/actions/runs/${over.id ?? 101}`,
+  tests: true,
   ...over,
 })
 
@@ -777,6 +779,7 @@ const LADDER: readonly LadderRow[] = [
   { name: 'run stale', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ conclusion: 'stale' })] }, state: 'INDETERMINATE', run: { id: 101, attempt: 1 } },
   { name: 'run with an unknown conclusion', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ conclusion: 'bogus' })] }, state: 'INDETERMINATE', run: { id: 101, attempt: 1 } },
   { name: 'a malformed run record', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [{ id: 0, attempt: 1 } as Run] }, state: 'INDETERMINATE' },
+  { name: 'a run without a test flag is unresolved', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ tests: undefined })] }, state: 'INDETERMINATE' },
   { name: 'more runs than the cap', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: Array.from({ length: 21 }, (_, i) => run({ id: 200 + i })) }, state: 'INDETERMINATE' },
   { name: 'a verifying SHA that is neither the claim nor head', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, verifyingSha: SHA_B }, state: 'INDETERMINATE' },
   { name: 'INDETERMINATE beats FAILED (FAIL claim, run in progress)', tp: CI, claim: claimLine('TP-1', 'FAIL', HEAD), facts: { ...ciAtHead, runs: [run({ status: 'in_progress', conclusion: null })] }, state: 'INDETERMINATE', run: { id: 101, attempt: 1 } },
@@ -800,6 +803,7 @@ const LADDER: readonly LadderRow[] = [
   { name: 'ci FAIL claim with passing runs', tp: CI, claim: claimLine('TP-1', 'FAIL', HEAD), facts: ciAtHead, state: 'FAILED' },
   // 5 — VERIFIED-CI
   { name: 'ci PASS, every run success', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ id: 105 }), run({ id: 103, attempt: 2 })] }, state: 'VERIFIED-CI', run: { id: 103, attempt: 2 } },
+  { name: 'ci PASS, links the test run instead of a lower scan run', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ tests: false }), run({ id: 102 })] }, state: 'VERIFIED-CI', run: { id: 102, attempt: 1 } },
   { name: 'ci PASS, success + skipped + neutral', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run(), run({ id: 102, conclusion: 'skipped' }), run({ id: 103, conclusion: 'neutral' })] }, state: 'VERIFIED-CI', run: { id: 101, attempt: 1 } },
   { name: 'ci PASS at an older SHA, disjoint diff, runs at head', tp: CI_FILES, claim: claimLine('TP-1', 'PASS', SHA_A), facts: { ...ciAtHead, diff: ['docs/a.md'], verifyingSha: HEAD }, state: 'VERIFIED-CI', run: { id: 101, attempt: 1 } },
   { name: 'ci PASS at an older SHA, disjoint diff, runs at the claim', tp: CI_FILES, claim: claimLine('TP-1', 'PASS', SHA_A), facts: { ...ciAtHead, diff: ['docs/a.md'], runs: [run({ headSha: SHA_A })] }, state: 'VERIFIED-CI', run: { id: 101, attempt: 1 } },
@@ -811,6 +815,7 @@ const LADDER: readonly LadderRow[] = [
   { name: 'manual PASS', tp: MANUAL, claim: claimLine('TP-1', 'PASS', HEAD), facts: atHead, state: 'ATTESTED-LOCAL' },
   { name: 'ci PASS with no runs at all is labelled and never VERIFIED-CI', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [] }, state: 'ATTESTED-LOCAL', run: 'none' },
   // 7 — UNVERIFIED (terminal)
+  { name: 'ci PASS, only a green scan run', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ tests: false })] }, state: 'UNVERIFIED' },
   { name: 'ci PASS, only skipped runs', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ conclusion: 'skipped' })] }, state: 'UNVERIFIED' },
   { name: 'ci PASS, run headSha mismatch', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ headSha: SHA_B })] }, state: 'UNVERIFIED' },
   { name: 'ci PASS, foreign run URL', tp: CI, claim: claimLine('TP-1', 'PASS', HEAD), facts: { ...ciAtHead, runs: [run({ url: 'https://github.com/o/r-evil/actions/runs/101' })] }, state: 'UNVERIFIED' },

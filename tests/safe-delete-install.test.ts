@@ -211,25 +211,77 @@ describe('removeFromProfile', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  it('removes block and preserves surrounding content', async () => {
-    const filePath = path.join(tmpDir, '.zshrc');
-    await fs.writeFile(filePath, [
-      'before content',
-      '',
-      '# >>> Devflow safe-delete >>>',
-      'rm() { trash "$@"; }',
-      '# <<< Devflow safe-delete <<<',
-      '',
-      'after content',
-    ].join('\n'));
+  it('does not join user commands across the removed block', async () => {
+    const filePath = path.join(tmpDir, 'profile');
+    const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash');
+    await fs.writeFile(filePath, `export A=1\n${block}\nexport B=2\n`);
 
-    const removed = await removeFromProfile(filePath);
-    expect(removed).toBe(true);
+    await removeFromProfile(filePath);
+    expect(await fs.readFile(filePath, 'utf-8')).toBe('export A=1\nexport B=2\n');
+  });
 
-    const content = await fs.readFile(filePath, 'utf-8');
-    expect(content).toContain('before content');
-    expect(content).toContain('after content');
-    expect(content).not.toContain('Devflow safe-delete');
+  const profiles = [
+    ['bash', 'linux', 'trash-put'],
+    ['zsh', 'darwin', 'trash'],
+    ['fish', 'darwin', 'trash'],
+    ['powershell', 'win32', null],
+    ['powershell', 'darwin', 'trash'],
+  ] as const;
+
+  describe.each(profiles)('%s on %s', (shell, platform, command) => {
+    const block = generateSafeDeleteBlock(shell, platform, command) ?? '';
+
+    it.each([
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+    ])('preserves all user line bytes with %s', async (_label, eol) => {
+      const filePath = path.join(tmpDir, 'profile');
+      const before = ['  # User profile', '', '# First setting  ', ''].join(eol);
+      const after = ['\t# Second setting', '', '  # Last setting\t'].join(eol);
+      const installed = block.replaceAll('\n', eol) + eol;
+      const blank = ` \t${eol}`;
+      const cases = [
+        [installed + after, after],
+        [installed + blank.repeat(3) + after, after],
+        [before + installed + after, before + after],
+        [before + blank + installed + blank + after, before + after],
+        [before + blank.repeat(3) + installed + blank.repeat(2) + after, before + after],
+        [before + blank.repeat(2) + installed + blank, before],
+        [before + blank + installed.slice(0, -eol.length), before],
+      ];
+      for (const [input, expected] of cases) {
+        await fs.writeFile(filePath, input);
+        expect(await removeFromProfile(filePath)).toBe(true);
+        expect(await fs.readFile(filePath, 'utf-8')).toBe(expected);
+      }
+    });
+
+    it.each([
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+    ])('keeps the original profile after install and remove with %s', async (_label, eol) => {
+      const filePath = path.join(tmpDir, 'profile');
+      for (const original of [`  # Keep spaces\t${eol}`, '  # Keep spaces\t']) {
+        await fs.writeFile(filePath, original);
+        await installToProfile(filePath, block);
+        expect(await removeFromProfile(filePath)).toBe(true);
+        const expected = original.endsWith(eol) ? original : `${original}\n`;
+        expect(await fs.readFile(filePath, 'utf-8')).toBe(expected);
+      }
+    });
+  });
+
+  it('keeps user bytes that are not UTF-8 through an upgrade and removal', async () => {
+    const filePath = path.join(tmpDir, 'profile');
+    const before = Buffer.from([35, 32, 233, 13, 10]);
+    const after = Buffer.from([35, 32, 246, 13, 10]);
+    const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash') ?? '';
+    await fs.writeFile(filePath, Buffer.concat([before, Buffer.from(`${block}\n`), after]));
+
+    await removeFromProfile(filePath);
+    await installToProfile(filePath, block);
+    await removeFromProfile(filePath);
+    expect(await fs.readFile(filePath)).toEqual(Buffer.concat([before, after]));
   });
 
   it('returns false for missing file', async () => {

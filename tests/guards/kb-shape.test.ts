@@ -3,7 +3,7 @@
  *
  * Readers reproduce KB-specific content from anti-pattern, gotcha and invariant bullets far more
  * than from architecture prose, so every KB leads with a `## Rules` section of one-line bullets
- * under stable IDs, and the budget is a character count that is curated to, never cut to. This
+ * under stable IDs, and the budget is a byte count that is curated to, never cut to. This
  * guard holds the wording in the two files that write KBs (the `feature-knowledge` skill and the
  * Knowledge agent) and in the write-back prompt that registers the index line:
  *
@@ -109,8 +109,8 @@ describe('Rules come first and their IDs are stable (D-KB-RULES-SHAPE)', () => {
 /** The budget elements both writers state, each with the regex that finds it. */
 const BUDGET_ELEMENTS: ReadonlyArray<{ readonly label: string; readonly re: RegExp }> = [
   { label: 'no volatile numbers, naming the pinning test or constant', re: /volatile numbers?[\s\S]{0,400}(?:pinning test|test or constant that pins)/i },
-  { label: 'the 30,000-character target', re: /target 30,000 characters/ },
-  { label: 'the 40,000-character ceiling', re: /ceiling 40,000/ },
+  { label: 'the 30,000-byte target', re: /target 30,000 bytes/ },
+  { label: 'the 40,000-byte ceiling', re: /ceiling 40,000/ },
   { label: 'new or changed index lines of at most 300 characters', re: /new or changed index line[s]? (?:is|are) at most 300 characters/i },
   { label: 'the byte-identical index line exemption', re: /A byte-identical line is exempt\./ },
   { label: 'descriptions of at most 220 characters', re: /at most 220/ },
@@ -148,7 +148,7 @@ export function collectSizeRuleResidue(label: string, text: string): string[] {
   return out
 }
 
-describe('the budget is a character count that is curated to (D-KB-RULES-SHAPE)', () => {
+describe('the budget is a byte count that is curated to (D-KB-RULES-SHAPE)', () => {
   it('the skill, the Knowledge agent and the write-back prompt state their halves of the budget', () => {
     const agent = agentBody()
     expect(agent.length, 'agent: nothing read').toBeGreaterThan(5000)
@@ -169,7 +169,7 @@ describe('the budget is a character count that is curated to (D-KB-RULES-SHAPE)'
   })
 
   it('known-bad probe: a lost value, a truncation instruction and the old cap are each reported', () => {
-    expect(collectBudgetDefects('s', SKILL.replace('ceiling 40,000', 'ceiling 50,000'))).toEqual(['s does not state the 40,000-character ceiling'])
+    expect(collectBudgetDefects('s', SKILL.replace('ceiling 40,000', 'ceiling 50,000'))).toEqual(['s does not state the 40,000-byte ceiling'])
     expect(collectBudgetDefects('s', SKILL.replace(/[Cc]urate, never truncate/g, 'Keep it short'))).toEqual(['s does not state curate, never truncate'])
     expect(collectBudgetDefects('s', SKILL.replaceAll('at most 300 characters', 'short'))).toEqual(['s does not state new or changed index lines of at most 300 characters'])
     expect(collectBudgetDefects('s', SKILL.replace('A byte-identical line is exempt.', 'Reword a longer one.'))).toEqual(['s does not state the byte-identical index line exemption'])

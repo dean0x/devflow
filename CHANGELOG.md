@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI proof requires tests.** At least one passing run at the verifying commit must run tests. The step and job names decide. If your CI uses other names, start the step name with `test`, for example `Test: install and check`.
+- **Init shows what it changed.** It lists safe-delete and new `.claudeignore` files with steps to undo each change.
+- **`/resolve` reports No Effect findings.** At standard and lean, these findings get no fix or ticket. A small finding with confidence below 80% and a real effect is fixed.
+- **`/code-review` uses prior No Effect verdicts.** It raises them again only if the code changed or a case gives a wrong result.
+
+### Fixed
+
+- **Knowledge loads skip only the affected file.** Other files still load if a file is missing or over 40,000 bytes.
+- **Safe-delete preserves other profile lines.** The disable command removes only the safe-delete block.
+
 ---
 
 ## [3.32.0] - 2026-12-24
