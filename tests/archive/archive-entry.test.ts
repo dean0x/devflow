@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import { scriptsDir } from '../../src/core/assets.js';
@@ -115,6 +116,31 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
     expect(second.status, second.stderr).toBe(0);
     expect(readFileSync(join(archive, VERSION, 'chunk.js'), 'utf8')).toBe('export const value = "ESM chunk";');
     expectDormant();
+  });
+
+  it('grants only machine consent when init runs in a repository at HOME', () => {
+    const git = spawnSync('git', ['init', '-q'], {
+      cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(git.status, git.stderr).toBe(0);
+    const pkg = join(home, 'archive-package');
+    const manifest = join(pkg, 'package.json');
+    mkdirSync(join(home, '.claude'));
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(manifest, JSON.stringify({ name: '@dean0x/archive', version: VERSION, type: 'module', bin: { archive: './dist/bin.js' } }));
+    writeFileSync(join(pkg, 'dist', 'bin.js'), 'throw new Error("Unexpected archive call");');
+    const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
+
+    const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), 'init', '--archive',
+      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'], {
+      cwd: home, env: sandboxEnv(home, { TEST_ARCHIVE_MANIFEST: manifest }), encoding: 'utf8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+
+    expect(result.status, result.error?.message ?? result.stdout + result.stderr).toBe(0);
+    const saved: unknown = JSON.parse(readFileSync(join(archive, 'consent.json'), 'utf8'));
+    expect(saved).toMatchObject({ all: true });
+    expect(saved).toHaveProperty('projects', {});
   });
 
   it('loads the selected ESM bundle with the same entry and returns its exit code', () => {

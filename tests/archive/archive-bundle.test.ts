@@ -1,4 +1,5 @@
 import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -114,6 +115,28 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(installArchiveBundle(devflow, first.value, copyFile).ok).toBe(true);
     expect(snapshot(V1)['chunk.js']).toContain('first repair');
     expect(readdirSync(archive).sort()).toEqual([V1, 'consent.json']);
+  });
+
+  it('accepts a bundle that another install publishes at the same time', async () => {
+    const source = await resolveArchivePackage(fixture(V1));
+    const winnerPackage = fixture(V1);
+    writeFileSync(join(winnerPackage, 'dist', 'chunk.js'), 'export const value = "other copy";');
+    const winner = await resolveArchivePackage(winnerPackage);
+    if (!source.ok || !winner.ok) throw new Error('Cannot resolve archive fixtures');
+    const publish = fs.renameSync;
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce((from, to) => {
+      if (!installArchiveBundle(devflow, winner.value).ok) throw new Error('Cannot publish the other bundle');
+      publish(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(installArchiveBundle(devflow, source.value)).toEqual({ ok: true, value: V1 });
+    } finally {
+      rename.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(snapshot(V1)['chunk.js']).toContain('other copy');
+    expect(readdirSync(archive)).toEqual([V1]);
   });
 
   it('does not copy a bundle without valid consent or replace the invalid file', async () => {

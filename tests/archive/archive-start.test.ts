@@ -125,6 +125,25 @@ afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
+  it('does not set up a repository at HOME', async () => {
+    const homeKey = join(home, '.git');
+    git(home, 'init', '-q');
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+
+    expect(await start(home, homeKey)).toEqual(SILENT);
+    expect(latestConsent().projects).toEqual({});
+    expect(existsSync(join(homeKey, 'calls'))).toBe(false);
+  });
+
+  it('does not set up a checkout with a different Git worktree root', async () => {
+    git(repo, 'config', 'core.worktree', scratch);
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+
+    expect(await start()).toEqual(SILENT);
+    expect(latestConsent().projects).toEqual({});
+    expect(ready('calls')).toBe(false);
+  });
+
   it('sets up the main checkout from a linked checkout and keeps the first consent', async () => {
     const linked = join(scratch, 'linked');
     git(repo, 'worktree', 'add', '-qb', 'linked', linked);
