@@ -400,7 +400,7 @@ Validate alignment with request and plan. Report ALIGNED or MISALIGNED with deta
 
 With `PLAN_SHA`, run the PLAN_SHA check alone when Evaluate returns; start no spawn until it passes.
 
-**One pass, at `standard` and `lean`:** each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line. Run the initial Evaluate once; a failed initial spawn goes to Error Handling, and its retry is the same pass. On MISALIGNED, in place of steps 3 and 4, spawn the Fix once. If Fix is not COMPLETE, report the misalignments to the user for decision. On COMPLETE, select the security misalignments from the first report. If in doubt, include the item. With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6. Otherwise, spawn Evaluate once more with the current diff and `RECHECK:` with only those items. Do not retry or spawn Fix again. With a valid ALIGNED report and one RESOLVED row per item, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`. Otherwise, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item. If the report fails or is malformed, list every item. Then start Phase 6.
+**One pass, at `standard` and `lean`:** each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line. Run the initial Evaluate once; Error Handling retries a failed spawn as the same pass. On MISALIGNED, replace steps 3 and 4 with one Fix. If Fix is not COMPLETE, report the misalignments for decision. On COMPLETE, take the initial security misalignments. Include uncertain items. With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6. Otherwise, run Evaluate once on the current diff with `RECHECK:` limited to those items. Do not retry or spawn Fix again. If a valid ALIGNED report has one RESOLVED row per item, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`. Otherwise set it to `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item. If the re-check fails, reports BLOCKED, lacks Status or is malformed, list every item instead. Then start Phase 6.
 
 **If ALIGNED:** Continue to Phase 6
 
@@ -422,7 +422,7 @@ With `PLAN_SHA`, run the PLAN_SHA check alone when Evaluate returns; start no sp
    - Loop back to Phase 5 (re-check alignment). The fix is not validated here: the Phase 6 run covers it.
 4. If `alignment_fix_count > 2`: Report misalignments to user for decision
 
-Any other or missing Status: report the status or "none" and its cause, then halt; never ALIGNED.
+Any other or missing Status, except in that one-pass security re-check: report the status or "none" and its cause, then halt; never ALIGNED.
 
 After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` only if no security criterion is open or uncertain. Otherwise set it to exactly `MISALIGNED (open security criteria: {list})`. List all open or uncertain security criteria. Then start Phase 6.
 
@@ -558,7 +558,7 @@ Any other or missing Status: report and halt; never PASS.
 
 Run once, after the gates, under every strategy. This command writes no link line and creates no PR itself: it forwards Phase 1's link line verbatim.
 Git gates `ISSUE_PR_LINK`, then scrubs the body (D11) before `gh pr create`.
-If `ALIGNMENT_RESULT` lists open security criteria, add "{n} open criteria. Not ready to merge." to `PR_DESCRIPTION_GUIDANCE`. Omit their details and the raw `ALIGNMENT_RESULT` from all guidance.
+Pass only the count of open security criteria in `OPEN_CRITERIA_COUNT` (0 if none). Never pass criteria or raw `ALIGNMENT_RESULT` to Git.
 
 ```
 Agent(subagent_type="Git"):
@@ -569,6 +569,7 @@ BASE_REF: {BASE_REF}
 TASK_ID: {task-id}
 ISSUE_NUMBER: {ISSUE_ID captured in Phase 1, or (none)}
 ISSUE_PR_LINK: {ISSUE_PR_LINK captured in Phase 1, or (none)}
+OPEN_CRITERIA_COUNT: {count from Phase 5, or 0}
 PR_DESCRIPTION_GUIDANCE: {pr_description_guidance from Phase 1, or (none)}
 APPLY_CONVENTIONS: {APPLY_CONVENTIONS}
 COMMIT_UNCOMMITTED: false
