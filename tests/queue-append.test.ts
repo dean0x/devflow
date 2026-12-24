@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { SETTINGS_SWITCH_TABLE, type SwitchRow } from './fixtures/settings-switch-table.js';
+import { sandboxEnv } from './helpers.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import {
   FIFO_RUN_BOUND_MS,
@@ -1256,6 +1257,37 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     fs.writeFileSync(manifestPath, '{"features":{"curation":false}}');
     fs.writeFileSync(config, '{"features":{"curation":true}}');
     expect(read().stdout.trim()).toBe('true false');
+  });
+
+  it('does not queue from a linked worktree when curation is off in the main checkout', () => {
+    const home = path.join(tmpDir, 'home');
+    const linked = path.join(tmpDir, 'linked');
+    fs.mkdirSync(path.join(home, '.devflow'), { recursive: true });
+    const env = sandboxEnv(home);
+    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], {
+      env, timeout: 60_000, killSignal: 'SIGKILL', stdio: 'pipe',
+    });
+    git('init', '-q');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial', '--allow-empty');
+    git('worktree', 'add', '-qb', 'linked', linked);
+    fs.writeFileSync(path.join(home, '.devflow', 'manifest.json'), '{"features":{"memory":false}}');
+    const config = path.join(root, '.devflow', 'config.json');
+    fs.writeFileSync(config, '{"features":{"curation":false}}');
+    const queue = (dir: string, area: string) => path.join(dir, '.devflow', area, '.pending-turns.jsonl');
+    const capture = () => spawnSync('bash', [path.join(HOOKS_DIR, 'capture-prompt')], {
+      env, input: JSON.stringify({ cwd: linked, prompt: 'We chose a local queue.' }),
+      encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+    });
+    const off = capture();
+    expect(off.status, off.stderr).toBe(0);
+    for (const dir of [root, linked]) {
+      for (const area of ['curation', 'memory']) expect(readJsonl(queue(dir, area))).toEqual([]);
+    }
+
+    fs.unlinkSync(config);
+    const on = capture();
+    expect(on.status, on.stderr).toBe(0);
+    expect(readJsonl(queue(root, 'curation'))).toHaveLength(1);
   });
 
   function writeLayers(row: Pick<SwitchRow, 'manifest' | 'project' | 'personal'>): void {
