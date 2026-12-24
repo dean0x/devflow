@@ -10,7 +10,7 @@ const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
 const DOCTOR = 'archive: {\n  "setup": "IO_ERROR"\n}\ncuration: {}\n';
 const FAKE_BIN = `
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const args = process.argv.slice(2);
 const cwd = process.cwd();
@@ -26,6 +26,11 @@ if (mode === 'git-failed') {
   process.exitCode = 1;
 } else if (mode === 'silent') {
   process.exitCode = 0;
+} else if (mode === 'signal') {
+  console.log('Partial archive output');
+  process.kill(process.pid, 'SIGTERM');
+} else if (mode === 'overflow' || mode === 'large') {
+  process.stdout.write('a'.repeat((mode === 'overflow' ? 17 : 2) * 1024 * 1024));
 } else if (args[0] === 'init') {
   if (mode === 'busy') {
     console.error('LOCK_BUSY: An install holds the lock.');
@@ -34,7 +39,15 @@ if (mode === 'git-failed') {
     mkdirSync(store, { recursive: true });
     writeFileSync(join(store, 'data'), '1234567');
     mkdirSync(join(cwd, '.devflow'), { recursive: true });
-    if (!existsSync(config)) writeFileSync(config, '{"features":{"curation":false}}');
+    const created = !existsSync(config);
+    const body = created ? {} : JSON.parse(readFileSync(config, 'utf8'));
+    body.features ??= {};
+    if (!Object.hasOwn(body.features, 'curation')) {
+      body.features.curation = false;
+      writeFileSync(config, JSON.stringify(body));
+      const { dev, ino } = statSync(config);
+      writeFileSync(join(store, 'undo.json'), JSON.stringify({ created, dev, ino }));
+    }
     console.log('initialized');
   }
 } else if (args[0] === 'uninstall') {
@@ -43,9 +56,20 @@ if (mode === 'git-failed') {
     console.error('IO_ERROR: Cleanup failed.');
     process.exitCode = 1;
   } else {
-    if (existsSync(config)) {
-      if (readFileSync(config, 'utf8') === '{"features":{"curation":false}}') rmSync(config);
-      else console.error('Restore features.curation manually. Path: .devflow/config.json');
+    const undo = join(store, 'undo.json');
+    if (existsSync(config) && existsSync(undo)) {
+      const saved = JSON.parse(readFileSync(undo, 'utf8'));
+      const { dev, ino } = statSync(config);
+      if (dev !== saved.dev || ino !== saved.ino) {
+        console.error('Restore features.curation manually. Path: .devflow/config.json');
+      } else if (saved.created) {
+        rmSync(config);
+      } else {
+        const body = JSON.parse(readFileSync(config, 'utf8'));
+        delete body.features.curation;
+        writeFileSync(config, JSON.stringify(body));
+      }
+      rmSync(undo);
     }
     if (args[1] === '--purge') rmSync(store, { recursive: true });
     console.log(args[1] === '--purge' ? 'uninstalled and purged' : 'uninstalled');
@@ -88,11 +112,12 @@ function makeRepo(name: string) {
   return folder;
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean } = {}) {
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const result = spawnSync(process.execPath, [...terminal, requireBuiltCli(), ...args], {
-    cwd: opts.cwd ?? repo, env: sandboxEnv(home, { NODE_PATH: modules, FAKE_ARCHIVE_MODE: opts.mode ?? '' }),
-    encoding: 'utf8', input: opts.input, timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    cwd: opts.cwd ?? repo,
+    env: sandboxEnv(home, { NODE_PATH: modules, FAKE_ARCHIVE_MODE: opts.mode ?? '', ...(opts.path === undefined ? {} : { PATH: opts.path }) }),
+    encoding: 'utf8', input: opts.input, timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 18 * 1024 * 1024,
   });
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
@@ -160,6 +185,59 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(existsSync(consentFile)).toBe(false);
   });
 
+  it('enables the machine in a bare repository without a project', () => {
+    const bare = join(root, 'bare');
+    mkdirSync(bare);
+    git(bare, 'init', '--bare', '-q');
+    ok(input(['--enable'], { cwd: bare }));
+    expect(stored()).toMatchObject({ all: true, projects: {} });
+    expect(calls()).toEqual([]);
+    const project = input(yes, { cwd: bare });
+    expect(project.status).toBe(1);
+    expect(project.stderr).toContain('NO_PROJECT');
+  });
+
+  it('reports GIT_FAILED and leaves consent alone when Git does not start', () => {
+    const empty = join(root, 'empty-path');
+    mkdirSync(empty);
+    const enabled = input(['--enable'], { path: empty });
+    expect(enabled.status).toBe(1);
+    expect(enabled.stderr).toContain('GIT_FAILED');
+    expect(enabled.stderr).not.toContain('NO_PROJECT');
+    expect(existsSync(consentFile)).toBe(false);
+  });
+
+  it('reports an unavailable bundle for passed commands but lets notes stay empty', () => {
+    const noConsent = archive('doctor');
+    expect(noConsent.status).toBe(1);
+    expect(noConsent.stderr.trim()).toBe('No archive bundle is selected. Run devflow archive --enable.');
+    ok(archive(...yes));
+    rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const noBin = archive('redact', '--rerun');
+    expect(noBin.status).toBe(1);
+    expect(noBin.stderr.trim()).toBe('The archive is not available (MISSING_BIN). Run devflow init.');
+    expect(archive('notes')).toEqual({ status: 0, stdout: '(none)\n', stderr: '' });
+  });
+
+  it.each([
+    ['signal', 'The archive command stopped before it completed.'],
+    ['overflow', 'The archive command exceeded the 16 MiB output limit.'],
+  ])('gives one reason for incomplete output after %s', (mode, reason) => {
+    ok(archive(...yes));
+    const result = input(['doctor'], { mode });
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe(reason);
+    expect(result.stdout.length).toBe(0);
+  });
+
+  it('passes output above the old limit without a cut', () => {
+    ok(archive(...yes));
+    const result = input(['doctor'], { mode: 'large' });
+    expect(result.status).toBe(0);
+    expect(result.stdout.length).toBe(2 * 1024 * 1024);
+    expect(result.stderr).toBe('');
+  });
+
   it('uses the same project for a linked checkout and keeps no after a clean', () => {
     const worktree = join(root, 'worktree');
     git(repo, 'worktree', 'add', '-qb', 'linked', worktree);
@@ -215,16 +293,44 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
   });
 
-  it('restores curation after another init and shows the module warning when it cannot restore', () => {
+  it.each(['missing consent', 'invalid consent', 'missing bin'])('gives manual purge instructions with %s', condition => {
+    ok(archive(...yes));
+    const store = join(repo, '.git', 'archive-store');
+    if (condition === 'missing consent') rmSync(consentFile);
+    else if (condition === 'invalid consent') writeFileSync(consentFile, '{}');
+    else rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const result = input(purge, { terminal: true, input: 'yes\n' });
+    expect(result).toEqual({
+      status: 1, stdout: '', stderr: `The archive is not installed; delete the store at ${store} by hand.\n`,
+    });
+    expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
+    expect(calls()).toHaveLength(1);
+  });
+
+  const init = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
+
+  it('restores curation after a second init in the project', () => {
+    const config = join(repo, '.devflow', 'config.json');
+    mkdirSync(join(home, '.claude'));
+    ok(run(init));
+    const before: unknown = JSON.parse(readFileSync(config, 'utf8'));
+    ok(archive(...yes));
+    expect(JSON.parse(readFileSync(config, 'utf8')).features.curation).toBe(false);
+    ok(run(init));
+    const off = archive(...no);
+    ok(off);
+    const restored = JSON.parse(readFileSync(config, 'utf8')) as { features?: { curation?: boolean } };
+    expect(restored).toMatchObject(before);
+    expect(restored.features?.curation).toBeUndefined();
+    expect(out(off)).not.toContain('Restore features.curation manually');
+  });
+
+  it('reports the manual restore when the first init follows enable', () => {
     const config = join(repo, '.devflow', 'config.json');
     ok(archive(...yes));
     expect(readFileSync(config, 'utf8')).toBe('{"features":{"curation":false}}');
     mkdirSync(join(home, '.claude'));
-    ok(run(['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'], { cwd: home }));
-    ok(archive(...no));
-    expect(existsSync(config)).toBe(false);
-    ok(archive(...yes));
-    ok(run(['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules']));
+    ok(run(init));
     const off = archive(...no);
     ok(off);
     expect(out(off)).toContain('Restore features.curation manually. Path: .devflow/config.json');

@@ -9,16 +9,20 @@ const settings = require('./project-config.cjs');
 
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/u;
 const PROJECT_BLOB = 'HEAD:.devflow/project.json';
-const NO_REPO = 'fatal: not a git repository (or any of the parent directories): .git';
 const IF_ABSENT = { throwIfNoEntry: false };
 const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
+const MAX_ARCHIVE_OUTPUT_MIB = 16;
 const ok = value => ({ ok: true, value });
 const fail = error => ({ ok: false, error });
 
 function git(project, argv, maxBuffer, input) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   return spawnSync('git', argv, {
-    cwd: project, env: { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
+    cwd: project,
+    env: {
+      ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_CONFIG_NOSYSTEM: '1', GIT_DISCOVERY_ACROSS_FILESYSTEM: '1',
+    },
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], maxBuffer, input,
   });
 }
@@ -33,7 +37,8 @@ function resolveArchiveProject(cwd) {
   try {
     const result = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--absolute-git-dir', '--show-toplevel', '--is-inside-work-tree'], 32768);
     if (result.error || result.status === null) return fail('GIT_FAILED');
-    if (result.status !== 0) return fail(result.stderr.toString('utf8').trimEnd() === NO_REPO ? 'NO_PROJECT' : 'GIT_FAILED');
+    if (result.status === 1 || result.status === 128) return fail('NO_PROJECT');
+    if (result.status !== 0) return fail('GIT_FAILED');
     const [common, admin, top, inside, ...extra] = result.stdout.toString('utf8').replace(/\n$/u, '').split('\n');
     if (extra.length !== 0 || inside !== 'true' || ![common, admin, top].every(plainAbsolutePath)) return fail('NO_PROJECT');
     if (path.basename(common) !== '.git' || !fs.lstatSync(common, IF_ABSENT)?.isDirectory()) return fail('NO_PROJECT');
@@ -75,19 +80,26 @@ function readArchiveProjectPolicy(project) {
   }
 }
 
+function failedArchiveRun(reason) {
+  return { status: 1, stdout: '', stderr: `${reason}\n`, code: CALL_FAILED };
+}
+
 /** Run the installed entry so the archive records the hook path it will actually use. */
 function runArchiveEntry(devflowDir, cwd, argv) {
   try {
     const entry = path.join(devflowDir, 'scripts', 'archive.mjs');
     const result = spawnSync(process.execPath, [entry, ...argv], {
-      cwd, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1024 * 1024,
+      cwd, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: MAX_ARCHIVE_OUTPUT_MIB * 1024 * 1024,
     });
+    if (result.error?.code === 'ENOBUFS') return failedArchiveRun(`The archive command exceeded the ${MAX_ARCHIVE_OUTPUT_MIB} MiB output limit.`);
+    if (result.signal) return failedArchiveRun('The archive command stopped before it completed.');
+    if (result.error || result.status === null) return failedArchiveRun('The archive command could not start.');
     const stdout = result.stdout ?? '';
     const stderr = result.stderr ?? '';
     const code = /^(?:(?:archive|curation): )?([A-Z_]{1,40}):/mu.exec(stderr)?.[1];
-    return { status: result.status ?? 1, stdout, stderr, code: code ?? (result.error || result.signal ? CALL_FAILED : undefined) };
+    return { status: result.status, stdout, stderr, code };
   } catch {
-    return { status: 1, stdout: '', stderr: '', code: CALL_FAILED };
+    return failedArchiveRun('The archive command could not start.');
   }
 }
 

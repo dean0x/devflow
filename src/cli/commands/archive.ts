@@ -6,7 +6,7 @@ import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModule } from '../../core/archive-consent.js';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
 import { loadArchiveSetup, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
-import { describeEchoedValue } from '../../core/echo-value.js';
+import { describeEchoedValue, neutralizeTerminalControls } from '../../core/echo-value.js';
 
 interface ArchiveOutput {
   out(text: string): void;
@@ -22,20 +22,14 @@ export interface ArchiveContext extends ArchiveOutput {
 }
 
 const MAX_PATH_TEXT = 4096;
-const MAX_MODULE_TEXT = 1024 * 1024;
 const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
 const echo = (raw: string) => describeEchoedValue(raw, MAX_PATH_TEXT);
 
-function moduleText(text: string): string {
-  // Preserve line breaks and indentation in the archive's report, but not terminal controls.
-  return text.split('\n').map(line => describeEchoedValue(line, MAX_MODULE_TEXT)).join('\n');
-}
-
 function showRun(io: ArchiveOutput, run: ArchiveRun): number {
-  io.out(moduleText(run.stdout));
-  io.error(moduleText(run.stderr));
+  io.out(neutralizeTerminalControls(run.stdout, true));
+  io.error(neutralizeTerminalControls(run.stderr, true));
   return run.status;
 }
 
@@ -71,13 +65,23 @@ function checkLinks(ctx: ArchiveContext): boolean {
   return true;
 }
 
-function checkSelectedBundle(ctx: ArchiveContext): boolean {
+function selectedBundleProblem(ctx: ArchiveContext): ArchiveBundleError | 'INVALID_CONSENT' | 'NO_BUNDLE' | undefined {
+  const location = ctx.runtime.inspectBundlePath(ctx.dir);
+  if (!location.ok) return location.error;
   const selected = ctx.consent.readConsent(ctx.dir);
-  if (!selected.ok) { problem(ctx, 'The archive consent file is invalid.'); return false; }
-  if (selected.value.kind !== 'valid') { problem(ctx, 'No archive bundle is selected. Run devflow archive --enable.'); return false; }
+  if (!selected.ok) return 'INVALID_CONSENT';
+  if (selected.value.kind !== 'valid') return 'NO_BUNDLE';
   const bundle = ctx.runtime.checkInstalledArchive(ctx.dir, selected.value.consent.bundle);
-  if (!bundle.ok) { archiveError(ctx, bundle.error); return false; }
-  return true;
+  return bundle.ok ? undefined : bundle.error;
+}
+
+function checkSelectedBundle(ctx: ArchiveContext): boolean {
+  const issue = selectedBundleProblem(ctx);
+  if (issue === undefined) return true;
+  if (issue === 'INVALID_CONSENT') problem(ctx, 'The archive consent file is invalid.');
+  else if (issue === 'NO_BUNDLE') problem(ctx, 'No archive bundle is selected. Run devflow archive --enable.');
+  else archiveError(ctx, issue);
+  return false;
 }
 
 async function enable(ctx: ArchiveContext, projectOnly: boolean): Promise<number> {
@@ -140,15 +144,24 @@ function measureStore(store: string): string {
 }
 
 /** Include both supported locations. Do not follow a link or delete anything. */
-export function retainedArchiveStores(project: ArchiveProject): readonly { readonly path: string; readonly size: string }[] {
-  return [join(project.key, 'archive-store'), join(project.root, '.archive')].flatMap(path => {
-    try {
-      const stat = lstatSync(path, IF_ABSENT);
-      return stat?.isDirectory() ? [{ path, size: measureStore(path) }] : [];
-    } catch {
-      return [];
-    }
+function retainedArchiveStorePaths(project: ArchiveProject): readonly string[] {
+  return [join(project.key, 'archive-store'), join(project.root, '.archive')].filter(path => {
+    try { return lstatSync(path, IF_ABSENT)?.isDirectory() === true; }
+    catch { return false; }
   });
+}
+
+export function retainedArchiveStores(project: ArchiveProject): readonly { readonly path: string; readonly size: string }[] {
+  return retainedArchiveStorePaths(project).map(path => ({ path, size: measureStore(path) }));
+}
+
+function purgeUnavailable(ctx: ArchiveContext, project: ArchiveProject): boolean {
+  if (selectedBundleProblem(ctx) === undefined) return false;
+  const paths = retainedArchiveStorePaths(project);
+  const destinations = paths.length === 0 ? [join(project.key, 'archive-store')] : paths;
+  const store = destinations.length === 1 ? 'the store' : 'the stores';
+  problem(ctx, `The archive is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
+  return true;
 }
 
 function cleanup(ctx: ArchiveContext, key: string, purge: boolean): number {
@@ -176,6 +189,7 @@ function cleanup(ctx: ArchiveContext, key: string, purge: boolean): number {
 
 /** Record off first. Keep consent and scripts available for every cleanup call. */
 export function disableArchive(ctx: ArchiveContext, project?: ArchiveProject, purge = false): number {
+  if (purge && project && purgeUnavailable(ctx, project)) return 1;
   const location = ctx.runtime.inspectBundlePath(ctx.dir);
   if (!location.ok) return archiveError(ctx, location.error);
   const change = project ? ctx.consent.projectOff(ctx.dir, project.key) : ctx.consent.machineOff(ctx.dir);
@@ -240,17 +254,19 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
   if (!consent.ok || !runtime.ok || !setup.ok) return problem(io, 'Archive scripts are not available. Run devflow init.');
   const ctx: ArchiveContext = { ...io, dir: getDevFlowDirectory(), cwd, consent: consent.value, runtime: runtime.value, setup: setup.value };
   if (operand !== undefined) {
-    if (!checkLinks(ctx)) return 1;
+    if (operand !== 'notes' && !checkSelectedBundle(ctx)) return 1;
     return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, cwd, args));
   }
   if (action === '--status') return status(ctx, projectOnly);
   if (action === '--enable') return enable(ctx, projectOnly);
-  if (!checkLinks(ctx)) return 1;
+  if (action !== '--purge' && !checkLinks(ctx)) return 1;
   if (!projectOnly) return disableArchive(ctx);
   const project = ctx.setup.resolveArchiveProject(cwd);
   if (!project.ok) return problem(ctx, `Could not select an archive project (${project.error}).`);
-  if (action === '--purge' && !(await confirmPurge())) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
-  return disableArchive(ctx, project.value, action === '--purge');
+  if (action !== '--purge') return disableArchive(ctx, project.value);
+  if (purgeUnavailable(ctx, project.value)) return 1;
+  if (!(await confirmPurge())) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
+  return disableArchive(ctx, project.value, true);
 }
 
 export const archiveCommand = new Command('archive')
