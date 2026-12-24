@@ -1977,11 +1977,4 @@ describe('Setup agent registration (P3a-S10, EC-68)', () => {
     expect(owners[0].agents).toContain('curate');
   });
 
-  it('adds nothing to the orchestrator charter', () => {
-    const charter = readFileSync(
-      path.join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'assets', 'orchestrator-charter.md'),
-      'utf-8',
-    );
-    expect(charter).not.toContain(SETUP_NAME);
-  });
 });

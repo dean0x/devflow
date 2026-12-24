@@ -54,10 +54,8 @@
  * THE CORPUS is the installed prompt surface by class, each with a sentinel:
  * compiled commands, every agent as installed (dist-first, so the compiled
  * `dist/agents/git.md`), the compiled git references, the hand-authored
- * skills and rules, the ambient orchestrator charter the session-start hook
- * injects, and the directive text the hooks emit (#406): the quoted
- * `*_SECTION` / `*_NOTE` / `*_HEADER` / `CONTEXT` literals, the
- * `json_prompt_output` arguments and the `$(cat <<EOF …)` prompt bodies —
+ * skills and rules, and the directive text the hooks emit (#406): the quoted
+ * `*_SECTION` / `*_NOTE` / `*_HEADER` / `CONTEXT` literals and the `$(cat <<EOF …)` prompt bodies —
  * extracted from the hook source, whose own shell stays out of scope. A
  * non-empty total says nothing about a class that went missing, so every class
  * is asserted by name.
@@ -182,10 +180,9 @@ function readTree(dir: string): PromptFile[] {
 }
 
 const HOOKS_DIR = 'src/assets/scripts/hooks'
-const CHARTER = `${HOOKS_DIR}/assets/orchestrator-charter.md`
 
-/** Where a directive literal opens: an assignment to a directive variable, or the prompt-output helper's argument. */
-const DIRECTIVE_OPENER_RE = /(?:(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9_]*_(?:SECTION|NOTE|HEADER)|CONTEXT)=|json_prompt_output\s+)(["'])/g
+/** Where a directive literal opens: an assignment to a directive variable. */
+const DIRECTIVE_OPENER_RE = /(?:(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9_]*_(?:SECTION|NOTE|HEADER)|CONTEXT)=)(["'])/g
 
 /** A prompt body captured from a heredoc: `X=$(cat <<EOF` … `EOF`. */
 const HEREDOC_PROMPT_RE = /\$\(cat <<-?\s*['"]?(\w+)['"]?\n([\s\S]*?)\n\1\n/g
@@ -259,8 +256,7 @@ function promptSurface(): CorpusClass[] {
     { label: 'references', files: readTree('dist/skills'), sentinel: 'dist/skills/git/references/publication-gate.md', floor: 20 },
     { label: 'skills', files: readTree('src/assets/skills'), sentinel: 'src/assets/skills/git/SKILL.md', floor: 30 },
     { label: 'rules', files: readTree('src/assets/rules'), sentinel: 'src/assets/rules/security.md', floor: 4 },
-    { label: 'charter', files: [{ name: CHARTER, content: readFileSync(path.join(ROOT, CHARTER), 'utf-8') }], sentinel: CHARTER, floor: 1 },
-    { label: 'hook directives', files: hookDirectives(), sentinel: `${HOOKS_DIR}/session-start-context#directives`, floor: 4 },
+    { label: 'hook directives', files: hookDirectives(), sentinel: `${HOOKS_DIR}/session-start-context#directives`, floor: 1 },
   ]
 }
 
@@ -331,21 +327,17 @@ describe('no compiled prompt reads .devflow/project.json or .devflow/config.json
     expect(surface.flatMap(c => c.files).length).toBeGreaterThanOrEqual(120)
   })
 
-  it('reaches the hook-emitted text: every directive a hook hands a model, and the charter', () => {
+  it('reaches the hook-emitted text: every directive a hook hands a model', () => {
     const directives = promptSurface().find(c => c.label === 'hook directives')!.files
     const text = directives.map(f => f.content).join('\n')
     // One marker per emitter, so an extractor that stopped reading one fails by name.
     for (const marker of [
       '--- TRACKER SETUP ---', '--- CURATION MAINTENANCE ---', '--- CURATION PAUSED ---',
-      '--- WORKING MEMORY (', 'Orchestrator reminder:',
-      'You are a working memory updater',
     ]) {
       expect(text, `hook directive text is missing ${marker}`).toContain(marker)
     }
     // …and no hook CODE: the extractor reads literals, never the shell around them.
     expect(text).not.toContain('TRACKER_PROJECT_FILE=')
-    const charter = promptSurface().find(c => c.label === 'charter')!.files[0]
-    expect(charter.content).toContain('--- ORCHESTRATOR CHARTER ---')
   })
 
   it('red probe: a config read seeded into a hook directive literal is reported, and hook code is not', () => {

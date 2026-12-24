@@ -19,6 +19,8 @@ const PARTIALS = [
   ['init', '--hud-only'],
   ['uninstall', '--plugin=code-review'],
   ['uninstall', '--plugin=code-review', '--dry-run'],
+  ['init', '--plugin=ambient'],
+  ['uninstall', '--plugin=devflow-ambient'],
 ];
 const REFUSAL_START = 'This install is from devflow 3, or its update did not finish. ';
 const INIT_REFUSAL = `${REFUSAL_START}Finish open devflow commands, then run devflow init one time with no --plugin or --hud-only. Nothing was changed.`;
@@ -110,23 +112,34 @@ describe('version 3 installs', () => {
     }
   }, 120_000);
 
-  it('removes the installed memory hooks and scripts and preserves project data and user hooks', () => {
+  it('removes retired hooks and files and preserves project data and user hooks', () => {
     const retiredScripts = [
       'background-memory-update', 'memory-worker', 'memory-permission',
       'pre-compact-memory', 'session-start-memory', 'is-hex-sha',
+      'preamble', 'session-start-orchestrator', 'assets/orchestrator-charter.md', 'assets/implement-installed',
     ].map(name => join(sb.home, '.devflow', 'scripts', 'hooks', name));
+    retiredScripts.push(
+      join(sb.home, '.claude', 'agents', 'devflow', 'refactor.md'),
+      join(sb.home, '.claude', 'rules', 'devflow', 'commands.md'),
+    );
+    writeFileSync(join(sb.home, '.devflow', 'scripts', 'hooks', 'assets', 'implement-installed'), 'marker\n');
     expect(retiredScripts.filter(existsSync)).toEqual(retiredScripts);
     const settings = join(sb.home, '.claude', 'settings.json');
     const data = readManifestJson(settings);
     const user = { type: 'command', command: 'echo memory-worker' };
     data.hooks.Stop.find((group: { hooks: { command: string }[] }) =>
       group.hooks.some(hook => hook.command.endsWith('/run-hook memory-worker'))).hooks.push(user);
+    const userPrompt = { type: 'command', command: 'echo preamble' };
+    data.hooks.UserPromptSubmit.find((group: { hooks: { command: string }[] }) =>
+      group.hooks.some(hook => hook.command.endsWith('/run-hook preamble'))).hooks.push(userPrompt);
     for (const [event, name] of [
       ['UserPromptSubmit', 'prompt-capture-memory'], ['Stop', 'stop-update-memory'],
       ['SessionStart', 'session-start-memory'], ['PreCompact', 'pre-compact-memory'],
     ]) {
       data.hooks[event].push({ hooks: [{ type: 'command', command: `/legacy/scripts/hooks/${name}.sh` }] });
     }
+    data.hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/ambient-prompt.sh' }] });
+    data.hooks.SessionStart.push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/run-hook session-start-classification' }] });
     writeFileSync(settings, JSON.stringify(data));
     for (const dir of ['memory', 'curation', 'features', 'docs']) {
       const target = join(sb.repo, '.devflow', dir);
@@ -142,6 +155,11 @@ describe('version 3 installs', () => {
     expect(JSON.stringify(installed.hooks)).not.toMatch(/run-hook (memory-worker|session-start-memory|pre-compact-memory)/);
     expect(JSON.stringify(installed.hooks)).not.toContain('/legacy/scripts/hooks/');
     expect(installed.hooks.Stop).toContainEqual({ hooks: [user] });
+    expect(installed.hooks.UserPromptSubmit).toContainEqual({ hooks: [userPrompt] });
+    expect(JSON.stringify(installed.hooks)).not.toMatch(/run-hook (preamble|session-start-orchestrator)/);
+    const saved = readManifestJson(manifest);
+    expect(saved.plugins).not.toContain('devflow-ambient');
+    expect(saved.knownPlugins).not.toContain('devflow-ambient');
     expect(JSON.stringify(installed.hooks)).toContain('run-hook capture-turn');
     expect(retiredScripts.filter(existsSync)).toEqual([]);
     expect(diffTree(before, projectData())).toEqual({ added: [], modified: [], removed: [] });
@@ -157,6 +175,54 @@ describe('version 3 installs', () => {
     ]);
   });
 
+  it('refuses ambient and prints the update line on a version 3 install', () => {
+    const { status, output } = runCli(sb, ['ambient', '--status']);
+    expect(status).toBe(1);
+    expect(output.trim().split('\n')).toEqual([
+      'devflow ambient was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan',
+      'The version 3 parts still run until you run: devflow init',
+    ]);
+  });
+
+  it.each(['--ambient', '--no-ambient'])('ignores %s and keeps the stored ambient true', flag => {
+    const { status, output } = runCli(sb, [...INIT, flag]);
+    expect(status).toBe(0);
+    expect(output.split('\n')).toContain(`${flag} was removed in 4.0.0 and has no effect. init goes on.`);
+    expect(readManifestJson(manifest).features.ambient).toBe(true);
+  }, 120_000);
+
+  it.each([true, false, undefined, 'legacy'])('normalizes ambient %s through two inits', ambient => {
+    const data = readManifestJson(manifest);
+    data.features.ambient = ambient;
+    writeFileSync(manifest, JSON.stringify(data));
+    for (const args of [INIT, INIT]) {
+      runCliOk(sb, args);
+      expect(readManifestJson(manifest).features.ambient).toBe(ambient === true);
+    }
+  }, 120_000);
+
+  it.each(['ambient', 'devflow-ambient'])('notifies about %s and continues with other plugins', name => {
+    runCliOk(sb, INIT);
+    const initLine = 'The ambient plugin was removed in 4.0.0. init goes on with the other plugins.';
+    const uninstallLine = 'The ambient plugin was removed in 4.0.0. devflow init already removed its files.';
+    const before = readSandbox(sb);
+    for (const [command, message] of [['init', initLine], ['uninstall', uninstallLine]]) {
+      const { status, output } = runCli(sb, [command, `--plugin=${name}`]);
+      expect(status).toBe(0);
+      expect(output.split('\n')).toContain(message);
+    }
+    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+
+    const install = runCli(sb, ['init', `--plugin=${name},typescript`, '--security', 'user']);
+    expect(install.status, install.output).toBe(0);
+    expect(install.output.split('\n')).toContain(initLine);
+    expect(readManifestJson(manifest).plugins).toContain('devflow-typescript');
+    const uninstall = runCli(sb, ['uninstall', `--plugin=${name},typescript`]);
+    expect(uninstall.status, uninstall.output).toBe(0);
+    expect(uninstall.output.split('\n')).toContain(uninstallLine);
+    expect(readManifestJson(manifest).plugins).not.toContain('devflow-typescript');
+  }, 120_000);
+
   it.each(['--memory', '--no-memory'])('prints the retirement line for %s and continues init', flag => {
     const { status, output } = runCli(sb, [...INIT, flag]);
 
@@ -166,13 +232,14 @@ describe('version 3 installs', () => {
     expect(readManifestJson(manifest).features.memory).toBe(true);
   }, 120_000);
 
-  it('refuses a memory model change before validating the model or touching any files', () => {
+  it.each(['memory', 'refactor', 'code-edit'])('refuses %s before validating the model or writing', name => {
+    writeFileSync(join(sb.home, '.devflow', 'agent-models.json'), JSON.stringify({ version: 1, agents: { [name]: { model: 'opus' } } }));
     const before = readSandbox(sb);
 
-    const { status, output } = runCli(sb, ['agents', '--set', 'memory', '--model', 'invalid model']);
+    const { status, output } = runCli(sb, ['agents', '--set', name, '--model', 'invalid model']);
 
     expect(status).toBe(1);
-    expect(output.trim()).toBe('The agent memory was removed in 4.0.0. Nothing was changed.');
+    expect(output.trim()).toBe(`The agent ${name} was removed in 4.0.0. Nothing was changed.`);
     expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
   });
 
@@ -220,9 +287,19 @@ describe('version 3 installs', () => {
     const settings = join(sb.home, '.claude', 'settings.json');
     const installed = readManifestJson(settings);
     installed.hooks.Stop.push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/run-hook memory-worker' }] });
+    installed.hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: '/legacy/scripts/hooks/run-hook preamble' }] });
+    const staleFiles = [
+      join(sb.home, '.devflow', 'scripts', 'hooks', 'preamble'),
+      join(sb.home, '.claude', 'rules', 'devflow', 'commands.md'),
+    ];
+    for (const file of staleFiles) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, 'legacy');
+    }
     writeFileSync(settings, JSON.stringify(installed));
     runCliOk(sb, PARTIALS[2]);
-    expect(readFileSync(settings, 'utf-8')).not.toContain('run-hook memory-worker');
+    expect(readFileSync(settings, 'utf-8')).not.toMatch(/run-hook (memory-worker|preamble)/);
+    expect(staleFiles.filter(existsSync)).toEqual([]);
     expect(readManifestJson(manifest).plugins).not.toContain('devflow-code-review');
     expect(readManifestJson(manifest).installFormat).toBe(upgraded.installFormat);
   }, 120_000);

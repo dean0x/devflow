@@ -162,7 +162,7 @@ export type ComplianceStepOutcome = ComplianceStepResolved | ComplianceStepCance
  *   1. Note — "Current setting: …" header then the framework catalogue.
  *   2. Enable select — labeled Yes / No with hints (seeded from prior state);
  *      p.select is immune to Enter-through muscle memory while still preserving
- *      the seeded value (ambient-prompt style).
+ *      the seeded value.
  *   3. If Yes — framework multiselect (seeded, required:false).
  *
  * Returns:

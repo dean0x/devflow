@@ -664,9 +664,9 @@ export function commandReferenceSections(text: string): CommandReferenceSection[
 }
 
 /**
- * D-CODE-VARIANTS: the seven operating modes of the Code family (`OPERATION`), by the agent type that
+ * D-CODE-VARIANTS: the six operating modes of the Code family (`OPERATION`), by the agent type that
  * runs each. Code takes `implement` (the default when absent) and `issue-fix`; Fix takes the four
- * gate-failure fixes and has no default; Refactor takes `edit`. One map for the spawn-site guard
+ * gate-failure fixes and has no default. One map for the spawn-site guard
  * (tests/guards/code-operation.test.ts), the preload guard (tests/guards/code-preload.test.ts) and the
  * variant-shape guard (tests/guards/code-variants.test.ts), so the three cannot disagree about which
  * variant owns a mode. A key is the agent's `name:` (`capitalizeFirst` of its slug), the string a spawn
@@ -675,13 +675,12 @@ export function commandReferenceSections(text: string): CommandReferenceSection[
 export const CODE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   'Code': ['implement', 'issue-fix'],
   'Fix': ['validation-fix', 'alignment-fix', 'qa-fix', 'ci-fix'],
-  'Refactor': ['edit'],
 }
 
 /** The agent types of the Code family, in the order CODE_OPERATIONS lists them. */
 export const CODE_AGENT_TYPES: readonly string[] = Object.keys(CODE_OPERATIONS)
 
-/** Every mode the Code family runs, across the three variants. */
+/** Every mode the Code family runs, across both variants. */
 export const CODE_MODES: readonly string[] = Object.values(CODE_OPERATIONS).flat()
 
 /** The slug (`devflow agents` key and file basename) of a Code-family agent type: `Fix` is `fix`. */

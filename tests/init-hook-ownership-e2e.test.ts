@@ -110,33 +110,29 @@ afterEach(async () => {
 });
 
 describe('init and the feature toggles keep user hooks that mention devflow marker words (#391)', () => {
-  it('init and ambient --disable touch only devflow\'s own hooks', async () => {
+  it('init removes only devflow\'s retired hooks', async () => {
     // `--security user`: the deny list lands in the sandboxed settings, beside the
     // hooks under test; `none` would reach the real managed file (D-TESTS-NO-SYSTEM-MANAGED).
-    const common = ['--recommended', '--ambient', '--no-proxy', '--security', 'user'];
+    const common = ['--recommended', '--no-proxy', '--security', 'user'];
     const ours = (marker: string): string => `${runHook()} ${marker}`;
 
     runCli('init', ...common);
-    let hooks = await readHooks();
+    const hooks = await readHooks();
     expectUserGroupsIntact(hooks);
     // The older install's memory-worker left the shared group; its siblings stayed, in order.
     expect(hooks.Stop).toContainEqual(SHARED_STOP_AFTER);
     expect(JSON.stringify(hooks)).not.toContain(OLD_RUN_HOOK);
     // Non-vacuity: init did register devflow's own hooks, each exactly once.
     for (const [event, marker] of [
-      ['UserPromptSubmit', 'capture-prompt'], ['UserPromptSubmit', 'preamble'],
+      ['UserPromptSubmit', 'capture-prompt'],
       ['PostToolUse', 'capture-question'], ['Stop', 'capture-turn'],
       ['SessionStart', 'session-start-context'],
-      ['SessionStart', 'session-start-orchestrator'],
     ] as const) {
       expect(commandsOn(hooks, event).filter((c) => c === ours(marker)), `${event} ${marker}`).toHaveLength(1);
     }
 
     expect(commandsOn(hooks, 'Stop')).not.toContain(ours('memory-worker'));
-
-    runCli('ambient', '--disable');
-    hooks = await readHooks();
-    expectUserGroupsIntact(hooks);
     expect(commandsOn(hooks, 'UserPromptSubmit')).not.toContain(ours('preamble'));
+
   }, RUN_TIMEOUT_MS);
 });

@@ -69,7 +69,7 @@ export function addCaptureHooks(settingsJson: string, devflowDir: string): strin
  * Remove all capture hooks (UserPromptSubmit, Stop, PostToolUse) from settings JSON.
  * Accepts either a JSON string or a parsed Settings object.
  * Idempotent — returns unchanged JSON if no capture hooks present.
- * Preserves non-capture hooks (e.g. ambient preamble on UserPromptSubmit, memory-worker on Stop).
+ * Preserves non-capture hooks.
  */
 export function removeCaptureHooks(input: string | Settings): string {
   // No-change return must match the formatted style of the mutating return

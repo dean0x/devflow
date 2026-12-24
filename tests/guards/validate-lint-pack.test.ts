@@ -667,9 +667,9 @@ function dropPart(rule: string, part: string): string {
 }
 
 describe('Fix never edits the lint pack to clear a match', () => {
-  const others: Doc[] = ['code', 'refactor'].map(name => ({ label: `agent ${name}`, text: resolveAgentSource(name).content }))
+  const others: Doc[] = ['code'].map(name => ({ label: `agent ${name}`, text: resolveAgentSource(name).content }))
 
-  it('the rule sits in validation-fix only, and no Code or Refactor body carries it', () => {
+  it('the rule sits in validation-fix only, and no Code body carries it', () => {
     expect(Buffer.byteLength(FIX_BODY), 'the Fix body is read').toBeGreaterThan(5_000)
     expect(FIX_BODY).toContain('## Mode: qa-fix')
     for (const doc of others) expect(doc.text.length, doc.label).toBeGreaterThan(5_000)

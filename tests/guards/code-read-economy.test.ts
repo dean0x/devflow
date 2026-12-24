@@ -1,5 +1,5 @@
 /**
- * code-read-economy — the Code, Fix and Refactor agents read a file once, keep command output small,
+ * code-read-economy — the Code and Fix agents read a file once, keep command output small,
  * and a long plan splits into sequential phases (#452).
  *
  * Decisions recorded here (the last three are the #453 cache-hygiene outcomes):
@@ -18,7 +18,7 @@
  *                       a large file whole, page it, and cap any output; list or count search matches
  *                       before printing them. Evidence (R-452c): grep and find are 37.9% and cat, sed
  *                       and head are 37.8%, a tie for the top class, so one line covers both. The
- *                       context-economy rule states it, and Code, Fix and Refactor keep the rules, so
+ *                       context-economy rule states it, and Code and Fix keep the rules, so
  *                       their bodies carry no copy; `validate.md` omits the rules and carries the line.
  *                       With rules turned off, the Code family has no output line, the same as every
  *                       other agent that keeps the rules.
@@ -53,7 +53,7 @@
  *   planner that counts files and steps is a model, so no test proves a given plan splits correctly.
  * - The three #453 records add no product lever, so they have no text in any body. The test holds that
  *   this header names each record with one key number (the numbers come from the audit), and that no
- *   Code, Fix or Refactor spawn prompt in the compiled `/implement` and `/resolve` asks for the full
+ *   Code or Fix spawn prompt in the compiled `/implement` and `/resolve` asks for the full
  *   suite. A hand-written brief reaches no command file, and that is how 2 of the 3 runs started.
  */
 
@@ -114,7 +114,7 @@ interface Body {
   readonly content: string
 }
 
-/** Code, Fix and Refactor, curation on and curation off: six compiled bodies, each read or the run fails. */
+/** Code and Fix, curation on and curation off: four compiled bodies, each read or the run fails. */
 function codeFamilyBodies(): Body[] {
   const out: Body[] = []
   for (const name of AGENTS) {
@@ -250,7 +250,7 @@ export function collectNoPlanDefects(command: string): string[] {
 
 /**
  * Named collector (D-CODE-FULL-SUITE-BRIEF): how a compiled command's Code-family spawn prompts differ from
- * "never ask for the full suite". Code, Fix and Refactor spawns only: a Validate spawn owns the full suite
+ * "never ask for the full suite". Code and Fix spawns only: a Validate spawn owns the full suite
  * and may ask for it. A spawn prompt that asks a Code-family agent for the suite beats the agent's body rule,
  * and the bodies are guarded elsewhere, so this reads the prompts. Each defect names the file, the line, the
  * agent type and the matched words.
@@ -323,13 +323,12 @@ export function collectRecordDefects(header: string, records: ReadonlyArray<read
 // The corpus arms
 // ---------------------------------------------------------------------------
 
-describe('Code, Fix and Refactor read a file once and cap their output, in both builds (D-CODE-READ-ONCE, D-CODE-QUIET)', () => {
-  it('reads six compiled bodies: three agents, curation on and off', () => {
+describe('Code and Fix read a file once and cap their output, in both builds (D-CODE-READ-ONCE, D-CODE-QUIET)', () => {
+  it('reads four compiled bodies: three agents, curation on and off', () => {
     const bodies = codeFamilyBodies()
     expect(bodies.map(b => b.label)).toEqual([
       'code (curation on)', 'code (curation off)',
       'fix (curation on)', 'fix (curation off)',
-      'refactor (curation on)', 'refactor (curation off)',
     ])
     for (const { label, content } of bodies) expect(content.length, `${label}: nothing read`).toBeGreaterThan(MIN_BODY_BYTES)
   })
@@ -494,7 +493,7 @@ describe('the /implement and /resolve spawn prompts never ask a Code-family agen
     }
   })
 
-  it('no Code, Fix or Refactor spawn prompt asks for the full suite', () => {
+  it('no Code or Fix spawn prompt asks for the full suite', () => {
     for (const { label, content } of spawningCommands()) {
       expect(collectFullSuiteBriefDefects(label, content), label).toEqual([])
     }

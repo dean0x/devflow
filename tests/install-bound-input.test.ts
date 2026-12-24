@@ -1,6 +1,6 @@
 /**
  * D-ARGS-ONCE, on the INSTALLED build: what a user's machine receives binds the
- * command input once, and carries the amended orchestrator charter.
+ * command input once.
  *
  * tests/guards/arguments-once.test.ts holds `dist/commands`, the compiled source
  * of what is installed. This holds the installed copy itself, because the install
@@ -16,8 +16,7 @@ import { readFileSync, readdirSync, realpathSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 
-import { ROOT, requireBuiltCli } from './helpers.js'
-import { charterInventory, renderCharter } from '../src/targets/claude-code/charter-render.js'
+import { requireBuiltCli } from './helpers.js'
 import { createSandbox, removeSandbox, runCliOk, type Sandbox } from './install-snapshot-helpers.js'
 
 requireBuiltCli()
@@ -72,21 +71,6 @@ describe('the installed build binds the command input once (D-ARGS-ONCE)', () =>
     const violations = collectInstalledBindingViolations(commands)
     expect(violations, `Installed commands break the bind-once rule:\n  ${violations.join('\n  ')}`).toEqual([])
     expect((commands.get('implement')!.match(/\$ARGUMENTS/g) ?? []).length).toBe(1)
-  })
-
-  it('the installed charter is the amended source charter, rendered for the installed plugins', () => {
-    const installed = readFileSync(
-      path.join(sandbox!.home, '.devflow', 'scripts', 'hooks', 'assets', 'orchestrator-charter.md'), 'utf-8')
-    const source = readFileSync(
-      path.join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'assets', 'orchestrator-charter.md'), 'utf-8')
-    // The install writes the render, not the source: the lines of an uninstalled owner are deleted.
-    const manifest = JSON.parse(readFileSync(path.join(sandbox!.home, '.devflow', 'manifest.json'), 'utf-8')) as { plugins: string[] }
-    const inventory = charterInventory(manifest.plugins)
-    const expected = renderCharter(source, inventory.commands, inventory.agents)
-    expect(expected.ok, 'the packaged charter renders for the installed plugins').toBe(true)
-    expect(installed).toBe(expected.ok ? expected.content : source)
-    expect(installed).toContain('single git, gh or script command')
-    expect(installed).not.toMatch(/full plan/i)
   })
 
   it('known-bad probe: a second placeholder, and one outside a block, are reported', () => {

@@ -3,7 +3,7 @@
  *
  * One Code agent paid for every mode's text and skills on every spawn. Three hosts now share one partial
  * (`src/assets/agents/_partials/_code.mds`): Code (implement, issue-fix), Fix (validation-fix,
- * alignment-fix, qa-fix, ci-fix) and Refactor (edit). This file holds what the three must share and what
+ * alignment-fix, qa-fix, ci-fix). This file holds what both must share and what
  * none of them may carry, read from the COMPILED prompts a session loads, in both curation variants:
  *
  *   AC-305  No variant has a Step 0 table, a `DOMAIN` input or a runtime skill-load instruction, so no
@@ -195,14 +195,14 @@ describe('every Code variant keeps the scan and apply-decisions; only Code takes
     expect(lost, 'the seed must land').not.toBe(code)
     expect(collectSharedKeepDefects(lost, 'on', true)).toEqual(['does not preload apply-feature-knowledge'])
     // Curation off: a decisions token that survives the arm is reported.
-    const off = compiled('Refactor', 'off')
+    const off = compiled('Fix', 'off')
     expect(collectSharedKeepDefects(off, 'off', false)).toEqual([])
     expect(collectSharedKeepDefects(`${off}\nDECISIONS_CONTEXT: x\n`, 'off', false)).toEqual(['names DECISIONS_CONTEXT under curation off'])
   })
 })
 
 describe('each Code variant is a host with a curation-off build (AC-307)', () => {
-  it('the manifest lists the three hosts and their three curation-off files, and the files exist', () => {
+  it('the manifest lists both hosts and their curation-off files, and the files exist', () => {
     for (const agentType of CODE_AGENT_TYPES) {
       const slug = codeSlugOf(agentType)
       expect(MDS_GENERATOR_HOSTS, `${slug} is a generator host`).toContain(slug)

@@ -36,7 +36,7 @@ const ISSUE_FIX = '\n## Mode: issue-fix\n'
 const CHECK_STATUS = 'If one did not start or did not pass, never report COMPLETE. Report BLOCKED in `issue-fix` or where a rule below orders it, else FAILED. Name the check.'
 const SUITE_EXCEPTION = 'The full suite is the only exception: Validate owns it.'
 
-/** The eight bodies that carry a gate row: the three Code variants (D-CODE-VARIANTS) and five reviewing or gating agents. */
+/** The seven bodies that carry a gate row: the two Code variants (D-CODE-VARIANTS) and five reviewing or gating agents. */
 const GATE_ROWS: Readonly<Record<string, string>> = {
   code:
     `Run the targeted tests for your change in its TDD cycle, plus one affected-tests run after your last edit. ${SCAN_BEFORE_TEST} ` +
@@ -46,7 +46,6 @@ const GATE_ROWS: Readonly<Record<string, string>> = {
   fix:
     'Compile and run the named failing or regression tests. Never the full suite. ' +
     'Batch fixes: one build check per batch, not per edit.',
-  refactor: 'Run the tests of the touched modules once. Never the full suite.',
   polish: 'Run no build, test or lint command. Reading files and git diffs is not verification.',
   evaluate: 'Run no build, test or lint command. Git read commands only.',
   harden: 'Run only a test file you added or changed, once.',
@@ -145,8 +144,8 @@ const codeBuilds = compiledBuilds('agents', 'code').map(build => ({ ...build, td
 const tddSkill = (): string => loadFile('src/assets/skills/test-driven-development/SKILL.md')
 
 describe('D-GATE-OWNERSHIP: who runs which check', () => {
-  it('there are eight gate bodies, one per gate row', () => {
-    expect(GATE_BODIES.length).toBeGreaterThanOrEqual(8)
+  it('there are seven gate bodies, one per gate row', () => {
+    expect(GATE_BODIES.length).toBeGreaterThanOrEqual(7)
   })
 
   it('each other body carries exactly its pinned gate row', () => {

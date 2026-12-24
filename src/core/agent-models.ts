@@ -91,7 +91,7 @@ export const EFFORT_INHERIT = 'inherit';
 /** An effort as stored in agent-models.json: a level, or the `inherit` sentinel. */
 export type StoredEffort = EffortLevel | typeof EFFORT_INHERIT;
 
-const RETIRED_AGENTS: ReadonlySet<string> = new Set(['memory']);
+const RETIRED_AGENTS: ReadonlySet<string> = new Set(['memory', 'refactor', 'code-edit']);
 
 export function isRetiredAgent(name: string): boolean {
   return RETIRED_AGENTS.has(name);
@@ -152,7 +152,6 @@ export const LEGACY_AGENT_KEYS: Readonly<Record<string, string>> = Object.assign
 
     // Rename of six agents to the names that state their job.
     'code-fix':     'fix',
-    'code-edit':    'refactor',
     'scrutinize':   'harden',
     'simplify':     'polish',
     'diagnose':     'debug',

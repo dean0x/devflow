@@ -36,6 +36,7 @@ const names = (list: readonly string[]): readonly string[] => Object.freeze([...
 export const RETIRED_SHIPPED: RetiredShipped = Object.freeze({
   commands: names([
     'ambient',
+    'refactor',
     'audit-claude',
     'brainstorm',
     'breakdown',

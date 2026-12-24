@@ -143,7 +143,7 @@ export function applyAttributionAnswer(
  *   1. Note — "Current setting: …" header with context about what the flag does.
  *   2. Enable select — labeled Yes / No with hints (seeded from prior state);
  *      p.select is immune to Enter-through muscle memory while still preserving
- *      the seeded value (ambient-prompt style).
+ *      the seeded value.
  *
  * Returns:
  *   {kind:'resolved', suppress, messages} — step completed; `suppress` is the chosen

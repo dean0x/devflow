@@ -202,14 +202,6 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
     expect(await manifestCuration()).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
-  it('init --ambient --no-curation installs Refactor but not Curate', async () => {
-    init('--recommended', '--ambient', '--no-curation');
-
-    const tree = await installedTree();
-    expect(tree).toContain('agents/refactor.md');
-    expect(tree).not.toContain('agents/curate.md');
-  }, SCENARIO_TIMEOUT_MS);
-
   it('init --curation restores Curate on a machine with curation off', async () => {
     init('--recommended', '--no-curation');
     expect(await installedTree()).not.toContain('agents/curate.md');

@@ -49,7 +49,6 @@ import { generatedReferenceManifest, SKILL_REFS_SKILL_NAME } from '../src/core/m
 import { CURATION_GATED_AGENTS, CURATION_GATED_SKILLS, TDD_GATED_SKILLS, prefixSkillName } from '../src/core/plugins.js'
 import { initCommand } from '../src/cli/commands/init.js'
 import { uninstallCommand } from '../src/cli/commands/uninstall.js'
-import { ambientCommand } from '../src/cli/commands/ambient.js'
 import { skillsCommand } from '../src/cli/commands/skills.js'
 import { hudCommand } from '../src/cli/commands/hud.js'
 import { flagsCommand } from '../src/cli/commands/flags.js'
@@ -164,7 +163,7 @@ export const UNFENCED_ACTIONS: Readonly<Record<string, string>> = {
 
 /** The command objects the CLI registers, for their option definitions. */
 const COMMANDS: readonly Command[] = [
-  initCommand, uninstallCommand, ambientCommand, skillsCommand, hudCommand, flagsCommand,
+  initCommand, uninstallCommand, skillsCommand, hudCommand, flagsCommand,
   knowledgeCommand, curationCommand, rulesCommand, debugCommand, securityCommand, safeDeleteCommand,
   proxyCommand, agentsCommand, complianceCommand, trackerCommand, behaviorCommand, gatesCommand, tddCommand,
   createDesignCommand(ROOT),

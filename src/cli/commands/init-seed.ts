@@ -35,7 +35,6 @@ import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/t
 
 /** Per-feature boolean state for the init seed. */
 export interface FeatureSeed {
-  ambient: boolean;
   hud: boolean;
   knowledge: boolean;
   curation: boolean;
@@ -79,12 +78,11 @@ export interface FeatureSeed {
 }
 
 /**
- * D-AMBIENT-CURATION-OPT-IN: New installs and `--reset` start with ambient mode and curation off.
+ * D-CURATION-OPT-IN: New installs and `--reset` start with curation off.
  * Re-init keeps each saved value. Runtime readers still treat absent keys as on for old installs.
  * `MOVED_DEFAULT_SWITCHES` below defines the notes about the new defaults.
  */
 export const FEATURE_DEFAULTS: FeatureSeed = {
-  ambient: false,
   hud: true,
   knowledge: true,
   curation: false,
@@ -99,7 +97,6 @@ export const FEATURE_DEFAULTS: FeatureSeed = {
 };
 
 export const MOVED_DEFAULT_SWITCHES = [
-  { key: 'ambient', label: 'Ambient mode', disable: 'devflow ambient --disable' },
   { key: 'curation', label: 'Curation', disable: 'devflow curation --disable' },
 ] as const;
 
@@ -126,7 +123,6 @@ export interface InitSeed {
  * re-init preserves the prior machine-wide choice, the manifest's.
  */
 export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed {
-  const ambient = manifest?.features.ambient ?? FEATURE_DEFAULTS.ambient;
   const hud = manifest?.features.hud ?? FEATURE_DEFAULTS.hud;
   const rules = manifest?.features.rules ?? FEATURE_DEFAULTS.rules;
   const proxy = manifest?.features.proxy ?? FEATURE_DEFAULTS.proxy;
@@ -153,7 +149,7 @@ export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed 
   const gateLevel = manifest?.features.gateLevel;
 
   const design = isOptInFeatureOn(manifest, 'design');
-  return { ambient, hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
+  return { hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
 }
 
 /**
@@ -217,8 +213,7 @@ export function resolveSeedFlags(
  *   - Otherwise → split + adopt newly-added non-optional selectable plugins
  *     whose name is ∉ knownPlugins and ∉ manifestPlugins
  *
- * The plugins init adds itself (devflow-core-skills, devflow-ambient) are filtered
- * out by partitionSelectablePlugins and never appear in the returned buckets.
+ * The core skills plugin is added by init and does not appear in either bucket.
  */
 export function resolveSeedPlugins(
   manifestPlugins: string[] | null,
@@ -260,42 +255,31 @@ export function resolveSeedPlugins(
     } else if (languageNames.has(plugin.name)) {
       languagePlugins.push(plugin.name);
     }
-    // Neither bucket includes the core or ambient plugin.
+    // Neither bucket includes the core skills plugin.
   }
 
   return { workflowPlugins, languagePlugins };
 }
 
 /**
- * The plugins an init run installs, from the selection and the ambient switch.
- *
- * An empty selection starts with all non-optional plugins except `devflow-ambient`.
+ * Resolve the selected plugins. An empty selection uses all non-optional plugins.
  * Every non-empty install includes `devflow-core-skills`.
- *
- * D-AMBIENT-FOLLOWS-SWITCH: The default selection, wizard and re-init seed
- * exclude `devflow-ambient` so the switch controls it on each path. An explicit
- * `--plugin=ambient` selects the plugin even when ambient mode is off.
  *
  * Pure function — no I/O; returns a new array, never mutates its inputs.
  */
 export function resolvePluginsToInstall(
   selectedPlugins: readonly string[],
-  ambientEnabled: boolean,
   allPlugins: readonly PluginDefinition[],
 ): PluginDefinition[] {
   let pluginsToInstall = selectedPlugins.length > 0
     ? allPlugins.filter(p => selectedPlugins.includes(p.name))
-    : allPlugins.filter(p => !p.optional && p.name !== 'devflow-ambient');
+    : allPlugins.filter(p => !p.optional);
 
   const coreSkillsPlugin = allPlugins.find(p => p.name === 'devflow-core-skills');
   if (pluginsToInstall.length > 0 && coreSkillsPlugin && !pluginsToInstall.includes(coreSkillsPlugin)) {
     pluginsToInstall = [coreSkillsPlugin, ...pluginsToInstall];
   }
 
-  const ambientPlugin = allPlugins.find(p => p.name === 'devflow-ambient');
-  if (ambientEnabled && ambientPlugin && !pluginsToInstall.includes(ambientPlugin)) {
-    pluginsToInstall = [...pluginsToInstall, ambientPlugin];
-  }
   return pluginsToInstall;
 }
 
@@ -426,7 +410,7 @@ export function resolveResetGatedInputs(
  * Per-key: `toggles.X ?? base.X` — an explicit CLI value (true/false) wins;
  * undefined means "user did not specify this flag, keep the seed value".
  *
- * Applies explicit --ambient/--no-ambient etc. passed alongside --recommended.
+ * Applies explicit feature flags passed alongside --recommended.
  *
  * The machine gate level is not a toggle: `resolveGateLevelForInit` (gate-level-prompts.ts)
  * is the one place that decides it (--gate-level, then the wizard answer, then the stored
@@ -438,7 +422,6 @@ export function applyCliToggles(
   toggles: Partial<Omit<FeatureSeed, 'gateLevel' | 'design'>>,
 ): FeatureSeed {
   return {
-    ambient: toggles.ambient ?? base.ambient,
     hud: toggles.hud ?? base.hud,
     knowledge: toggles.knowledge ?? base.knowledge,
     curation: toggles.curation ?? base.curation,

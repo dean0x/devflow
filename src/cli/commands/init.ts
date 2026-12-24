@@ -39,13 +39,12 @@ import {
   type ClaudeignoreResult,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, detectShell, getProfilePath, getSafeDeleteInfo, hasSafeDelete, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { generateSafeDeleteBlock, installToProfile, removeFromProfile, getInstalledVersion, SAFE_DELETE_BLOCK_VERSION } from '../../core/safe-delete-install.js';
-import { convergeAmbientHooks } from './ambient.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
-import { removeDreamHook, removeMemoryHooks } from './legacy-hooks.js';
+import { removeDreamHook, removeRetiredHooks, removeRetiredAmbientFiles } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
@@ -130,7 +129,6 @@ import * as os from 'os';
 
 // Re-export pure functions for tests (canonical source is post-install.ts)
 export { substituteSettingsTemplate, mergeDenyList, discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
-export { addAmbientHook, removeAmbientHook, hasAmbientHook } from './ambient.js';
 export { addCaptureHooks, removeCaptureHooks, hasCaptureHooks } from './capture.js';
 export { removeDreamHook, hasDreamHook } from './legacy-hooks.js';
 export { addHudStatusLine, removeHudStatusLine, hasHudStatusLine } from './hud.js';
@@ -978,21 +976,6 @@ export function buildHudOnlyManifest(
 }
 
 /**
- * The plugin names `init --hud-only` renders the orchestrator charter for. Pure.
- *
- * D-CHARTER-INSTALL-RENDER: --hud-only reinstalls no plugin, so the installed charter must keep describing
- * what the manifest says is installed: the recorded plugins, with a deleted name pruned and a legacy name
- * mapped as every other partial run does (`resolvePluginList`), and only names this registry has kept
- * ({@link registeredPluginNames}). With no manifest, or one `readManifest()` refused, nothing is known to be installed, so the set is EMPTY: the
- * render then names no workflow. The registry fallback that uninstall takes
- * would hand a machine with no record every workflow's routing line, which is the failure the render exists
- * to prevent.
- */
-export function hudOnlyCharterPlugins(manifest: ManifestData | null): string[] {
-  return registeredPluginNames(resolvePluginList([], manifest, true));
-}
-
-/**
  * The line `init --hud-only` prints when the version the manifest records is not the
  * running version, or null when there is nothing to say. Pure.
  *
@@ -1101,8 +1084,8 @@ export const initCommand = new Command('init')
   .addOption(new Option('--scope <type>', 'Retired: Devflow installs machine-wide only').hideHelp())
   .option('--verbose', 'Show detailed installation output')
   .option('--plugin <names>', 'Install specific plugin(s), comma-separated (e.g., implement,code-review)')
-  .option('--ambient', 'Enable ambient mode (orchestrator charter + per-prompt reminder)')
-  .option('--no-ambient', 'Disable ambient mode')
+  .addOption(new Option('--ambient').hideHelp())
+  .addOption(new Option('--no-ambient').hideHelp())
   .addOption(new Option('--memory').hideHelp())
   .addOption(new Option('--no-memory').hideHelp())
   .option('--hud', 'Enable HUD (git info, context usage, session stats)')
@@ -1183,6 +1166,9 @@ export const initCommand = new Command('init')
       p.log.error(RETIRED_COMMAND_LINES.unreadableManifest(prior.error));
       process.exit(1);
     }
+    if (options.ambient !== undefined) {
+      console.log(RETIRED_COMMAND_LINES.initFlag(options.ambient ? '--ambient' : '--no-ambient'));
+    }
     if (options.memory !== undefined) {
       console.log(RETIRED_COMMAND_LINES.initFlag(options.memory ? '--memory' : '--no-memory'));
     }
@@ -1205,26 +1191,33 @@ export const initCommand = new Command('init')
         } catch {
           content = '{}';
         }
-        const updated = addHudStatusLine(removeMemoryHooks(content), devflowDir);
+        const updated = addHudStatusLine(removeRetiredHooks(content), devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
         process.exit(1);
       }
 
-      // Install HUD scripts to devflow dir. The orchestrator charter renders for the plugins
-      // the manifest records, and for the empty set when it records none
-      // (D-CHARTER-INSTALL-RENDER). A render failure is a warning.
+      // Install HUD scripts.
       try {
         await installScripts({
           devflowDir,
           scriptsTarget: path.join(devflowDir, 'scripts'),
-          plugins: hudOnlyCharterPlugins(existingManifest),
           warn: (msg) => p.log.warn(msg),
         });
       } catch (error) {
         p.log.error(`Failed to install HUD scripts: ${error instanceof Error ? error.message : error}`);
         process.exit(1);
+      }
+
+      const opened = await openBackupSession({ claudeDir, devflowDir });
+      if (opened.ok) {
+        backupReport.begin(opened.session);
+        await removeRetiredAmbientFiles(claudeDir, devflowDir, file => opened.session.removeExact(file));
+        await opened.session.removeExact(retiredHudReader);
+        backupReport.print();
+      } else {
+        p.log.warn('Could not remove retired files. Run devflow init again.');
       }
 
       try {
@@ -1233,17 +1226,6 @@ export const initCommand = new Command('init')
         p.log.error(`Failed to write installation manifest: ${error instanceof Error ? error.message : error}. Run devflow init again.`);
         process.exitCode = 1;
         return;
-      }
-
-      if (existsSync(retiredHudReader)) {
-        const opened = await openBackupSession({ claudeDir, devflowDir });
-        if (opened.ok) {
-          backupReport.begin(opened.session);
-          await opened.session.removeExact(retiredHudReader);
-          backupReport.print();
-        } else {
-          p.log.warn('Could not remove the previous Codex quota reader.');
-        }
       }
 
       const hudOnlySkew = formatHudOnlySkew(existingManifest?.version ?? null, runningVersion);
@@ -1320,15 +1302,9 @@ export const initCommand = new Command('init')
     // Select plugins to install
     let selectedPlugins: string[] = [];
     if (options.plugin) {
-      // Friendly redirect for retired feature plugins (e.g. devflow-compliance → `devflow compliance`).
-      // Strip retired names, emit the notice, and continue with the remaining plugins so that a
-      // mixed list like `devflow-implement,devflow-compliance` still installs devflow-implement.
-      // Exit 0 only when nothing non-retired remains (compliance-only invocation).
       const rawNames = options.plugin.split(',').map((s: string) => s.trim());
-      const redirect = resolveFeatureRedirect(rawNames);
-      if (redirect.notice) {
-        p.log.info(redirect.notice);
-      }
+      const redirect = resolveFeatureRedirect(rawNames, 'init');
+      for (const notice of redirect.notices) console.log(notice);
       if (redirect.remaining.length === 0) {
         process.exit(0);
       }
@@ -1437,8 +1413,7 @@ export const initCommand = new Command('init')
     // When no --plugin flag is given and a manifest exists, the seed carries the prior
     // selection (existing plugins ∪ new non-optional plugins not yet in knownPlugins).
     // Fresh non-interactive installs (no manifest) fall through to the default path
-    // in resolvePluginsToInstall: every non-optional plugin, with devflow-ambient
-    // following the ambient switch (D-AMBIENT-FOLLOWS-SWITCH).
+    // in resolvePluginsToInstall: every non-optional plugin.
     if (!options.plugin && !process.stdin.isTTY && seedManifest !== null) {
       selectedPlugins = [...seed.workflowPlugins, ...seed.languagePlugins];
     }
@@ -1489,7 +1464,6 @@ export const initCommand = new Command('init')
     }
 
     // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
-    let ambientEnabled = seed.features.ambient;
     let hudEnabled = seed.features.hud;
     let knowledgeEnabled = seed.features.knowledge;
     let curationEnabled = seed.features.curation;
@@ -1677,7 +1651,6 @@ export const initCommand = new Command('init')
       // Precedence: explicit CLI flag > wizard result > seed value (prior state > registry default).
       // proxy is included: --proxy/--no-proxy CLI flags override the seed in non-interactive mode.
       const effectiveFeatures = applyCliToggles(seed.features, {
-        ambient: options.ambient,
         hud: options.hud,
         knowledge: options.knowledge,
         curation: options.curation,
@@ -1688,7 +1661,6 @@ export const initCommand = new Command('init')
         // Precedence: cliOverride ?? wizardResult ?? seed (applyCliToggles supplies the seed arm).
         tracker: cliTrackerOverride ?? wizardTracker,
       });
-      ambientEnabled = effectiveFeatures.ambient;
       hudEnabled = effectiveFeatures.hud;
       knowledgeEnabled = effectiveFeatures.knowledge;
       curationEnabled = effectiveFeatures.curation;
@@ -1734,7 +1706,6 @@ export const initCommand = new Command('init')
       const defaultFlagCount = countActiveFlags(enabledFlags);
       const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
       const summaryLines = [
-        `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
         `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
@@ -1763,33 +1734,8 @@ export const initCommand = new Command('init')
       // Advanced mode requires a TTY for interactive prompts. In non-TTY
       // environments, fall back to --recommended or pass explicit flags.
       if (!process.stdin.isTTY) {
-        p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-ambient).');
+        p.log.error('--advanced requires an interactive terminal. Use --recommended or pass explicit flags (e.g., --no-curation).');
         process.exit(1);
-      }
-
-      if (options.ambient !== undefined) {
-        ambientEnabled = options.ambient;
-      } else {
-        p.note(
-          'Puts every session (git repos only) in orchestrator posture:\n' +
-          'a charter of up to ~850 tokens at session start plus a per-prompt reminder\n' +
-          'steer the main model to delegate work to agents and devflow workflows\n' +
-          'instead of doing it mainline.',
-          'Ambient Mode',
-        );
-        const ambientChoice = await p.select({
-          message: 'Enable ambient mode?',
-          options: [
-            { value: true, label: 'Yes', hint: 'Charter and per-prompt reminder' },
-            { value: false, label: 'No', hint: 'Plain sessions — no charter, no reminder' },
-          ],
-          initialValue: seed.features.ambient,
-        });
-        if (p.isCancel(ambientChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        ambientEnabled = ambientChoice as boolean;
       }
 
       if (options.hud !== undefined) {
@@ -2231,7 +2177,7 @@ export const initCommand = new Command('init')
     s.message('Installing components');
     const rootDir = getPackageRoot();
 
-    const pluginsToInstall = resolvePluginsToInstall(selectedPlugins, ambientEnabled, DEVFLOW_PLUGINS);
+    const pluginsToInstall = resolvePluginsToInstall(selectedPlugins, DEVFLOW_PLUGINS);
 
     // The EFFECTIVE selection — what the manifest will record, resolved here
     // rather than at manifest-write time because the skills install set is
@@ -2422,6 +2368,8 @@ export const initCommand = new Command('init')
     const legacySkills = await sweepLegacySkillFolders({ claudeDir, backups, legacySkills: LEGACY_SKILL_NAMES });
     logSummaryLines(formatKeptLegacySkills(legacySkills.kept));
 
+    await removeRetiredAmbientFiles(claudeDir, devflowDir, file => backups.removeExact(file));
+
     // Disable rules directory if rules not enabled: the files devflow did not ship move aside first.
     if (!rulesEnabled) {
       const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
@@ -2440,8 +2388,6 @@ export const initCommand = new Command('init')
       'pre-compact-memory',
       'session-start-memory',
       'is-hex-sha',
-      'ambient-prompt',
-      'session-start-classification',
       'session-end-kb-refresh',
       'background-kb-refresh',
       'lib/feature-kb.cjs',
@@ -2473,7 +2419,6 @@ export const initCommand = new Command('init')
       'decisions-usage-scan.cjs',
       'learning-lock',
       'lib/learning-store.cjs',
-      'assets/implement-installed',
     ];
     const hooksDir = path.join(devflowDir, 'scripts', 'hooks');
     for (const legacy of LEGACY_HOOK_FILES) {
@@ -2648,7 +2593,7 @@ export const initCommand = new Command('init')
     const { settingsPath } = target;
     const priorReadable = existingManifest !== null;
     const coreFeatures = {
-      ambient: ambientEnabled,
+      ambient: existingManifest?.features.ambient ?? false,
       hud: hudEnabled,
       knowledge: knowledgeEnabled,
       curation: curationEnabled,
@@ -2739,10 +2684,7 @@ export const initCommand = new Command('init')
       try {
         let content = await fs.readFile(settingsPath, 'utf-8');
         const original = content;
-        content = removeMemoryHooks(content);
-
-        // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
-        content = await convergeAmbientHooks(content, ambientEnabled, devflowDir);
+        content = removeRetiredHooks(content);
 
         // Capture hooks are always registered. Each script gates its own work.
         const cleanedForCapture = removeCaptureHooks(content);
@@ -2809,7 +2751,6 @@ export const initCommand = new Command('init')
         if (content !== original) {
           if (!await commitInitSettings(settingsPath, content, handle)) return null;
           if (verbose) {
-            if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`HUD ${hudEnabled ? 'enabled' : 'disabled'}`);
           }
         }

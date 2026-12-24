@@ -259,7 +259,7 @@ describe('AC-406: every read path exists, is read, and resolves the config direc
       const users = DEVFLOW_PLUGINS.filter(p => p.commands.includes(`/${host}`))
       expect(users.map(p => p.name), `${host}: no plugin owns the command`).not.toEqual([])
       for (const plugin of users) {
-        const installed = resolvePluginsToInstall([plugin.name], false, DEVFLOW_PLUGINS)
+        const installed = resolvePluginsToInstall([plugin.name], DEVFLOW_PLUGINS)
         expect(installed.map(p => p.name), `${plugin.name}: devflow-core-skills joins every selection`).toContain('devflow-core-skills')
         expect(skillsOf(installed).has(AGENT_REFERENCES_SKILL), `${plugin.name}: the skill is in its install closure`).toBe(true)
       }

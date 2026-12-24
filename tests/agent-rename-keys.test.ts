@@ -1,5 +1,5 @@
 /**
- * The six-agent rename (Code-fix→Fix, Code-edit→Refactor, Scrutinize→Harden,
+ * The agent rename (Code-fix→Fix, Scrutinize→Harden,
  * Simplify→Polish, Diagnose→Debug, Learning→Curate) as the config layer sees it:
  * the `canonicalise-agent-keys-v2` migration and `readAgentMapping`.
  *
@@ -27,7 +27,6 @@ const V2 = 'canonicalise-agent-keys-v2';
 /** The six agents renamed by this change: old slug, new slug. */
 const SIX_RENAMES: ReadonlyArray<readonly [string, string]> = [
   ['code-fix', 'fix'],
-  ['code-edit', 'refactor'],
   ['scrutinize', 'harden'],
   ['simplify', 'polish'],
   ['diagnose', 'debug'],

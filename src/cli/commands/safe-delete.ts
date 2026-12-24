@@ -68,7 +68,7 @@ export const safeDeleteCommand = new Command('safe-delete')
   .action(async (options: SafeDeleteOptions) => {
     const hasFlag = options.enable || options.disable || options.status;
     if (!hasFlag) {
-      // No flag → show usage (matches ambient/memory/hud/decisions pattern)
+      // No flag → show usage
       p.note(
         `${color.cyan('devflow safe-delete --enable')}   Install safe-delete shell function\n` +
         `${color.cyan('devflow safe-delete --disable')}  Remove safe-delete shell function\n` +

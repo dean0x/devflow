@@ -50,7 +50,7 @@ describe('resolveAllAgents ⊇ getAllAgentNames() (23 agents, AC-0.7)', () => {
     expect(
       resolved.size,
       `Expected 23 agents but found ${resolved.size} — update this test if an agent was added or removed`,
-    ).toBe(23)
+    ).toBe(22)
   })
 
   it('every resolved agent has non-empty content', () => {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { readInstallManifest, readManifest, readManifestPlugins, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
+import { readInstallManifest, readManifest, writeManifest, mergeManifestPlugins, resolvePluginList, detectUpgrade, syncManifestFeature, withoutManifestPlugins, removeManifestPlugins, type ManifestData } from '../src/core/manifest.js';
 import { writeMachineFeature } from '../src/core/feature-switch.js';
 import { readGateManifest } from '../src/core/gate-level.js';
 import { getManifestLockPath } from '../src/core/manifest-lock.js';
@@ -89,18 +89,18 @@ describe('readManifest', () => {
     expect(result).toBeNull();
   });
 
-  it('returns null when features has wrong types', async () => {
+  it.each([undefined, 'yes'])("uses false when the stored ambient value is %s", async ambient => {
     const partial = {
       version: '1.4.0',
       plugins: ['devflow-core-skills'],
       scope: 'user',
-      features: { ambient: 'yes', memory: true },
+      features: { ambient, memory: true },
       installedAt: '2026-03-13T00:00:00.000Z',
       updatedAt: '2026-03-13T00:00:00.000Z',
     };
     await fs.writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify(partial), 'utf-8');
     const result = await readManifest(tmpDir);
-    expect(result).toBeNull();
+    expect(result?.features.ambient).toBe(false);
   });
 
   it('keeps an absent memory key absent through a curation heal', async () => {
@@ -124,15 +124,6 @@ describe('readManifest', () => {
 
     expect((await readManifest(tmpDir))?.features.memory).toBe(memory);
     expect(await fs.readFile(file, 'utf-8')).toBe(raw);
-  });
-
-  it.each([{}, { memory: 'false' }])('reads the plugin list with memory field %j', async memoryField => {
-    const { features: { memory, ...features }, ...data } = makeManifest();
-    const raw = JSON.stringify({ ...data, features: { ...features, ...memoryField } });
-    await fs.writeFile(path.join(tmpDir, 'manifest.json'), raw);
-
-    expect(await readManifestPlugins(tmpDir)).toEqual(data.plugins);
-    expect(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8')).toBe(raw);
   });
 
   it('returns parsed manifest for valid data (without teams)', async () => {

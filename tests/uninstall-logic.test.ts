@@ -208,12 +208,10 @@ describe('computeAssetsToRemove: the retained set comes from what is INSTALLED',
     expect(commands.length).toBeGreaterThan(0);
   });
 
-  it('retains review-methodology when code-review uninstalled (ambient declares it)', () => {
+  it('retains review-methodology when code-review is uninstalled and other owners stay', () => {
     const reviewPlugin = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-code-review')!;
     const { skills } = computeAssetsToRemove([reviewPlugin], DEVFLOW_PLUGINS);
-    // review-methodology is also declared by devflow-ambient, so it must NOT be removed
     expect(skills).not.toContain('review-methodology');
-    // security is also declared by devflow-ambient
     expect(skills).not.toContain('security');
   });
 

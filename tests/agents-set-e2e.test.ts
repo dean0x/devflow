@@ -785,7 +785,6 @@ describe('devflow agents (in process, temp HOME)', () => {
     // known mapping key and the validation that follows does not depend on the registry.
     const RENAMED: ReadonlyArray<readonly [string, string]> = [
       ['code-fix', 'fix'],
-      ['code-edit', 'refactor'],
       ['scrutinize', 'harden'],
       ['simplify', 'polish'],
       ['diagnose', 'debug'],

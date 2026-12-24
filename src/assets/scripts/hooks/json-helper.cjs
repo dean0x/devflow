@@ -16,7 +16,6 @@
 //   extract-cwd-field <field>             Extract cwd + arbitrary field, SOH-byte delimited
 //   extract-cwd-sid-field <field>         Extract cwd + typed session ID + field, SOH-byte delimited
 //   session-output <context> [message]    Build SessionStart output envelope (+ systemMessage)
-//   prompt-output <context>               Build UserPromptSubmit output envelope
 //   backup-construct                      Build pre-compact backup JSON from --arg pairs
 //   assign-anchor <decision|pitfall> <obs_id>
 //                                          Promote a v2 observation to the next ADR/PF number,
@@ -376,17 +375,6 @@ try {
       }
       if (message !== '') envelope.systemMessage = message;
       console.log(JSON.stringify(envelope));
-      break;
-    }
-
-    case 'prompt-output': {
-      const ctx = args[0];
-      console.log(JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: 'UserPromptSubmit',
-          additionalContext: ctx,
-        },
-      }));
       break;
     }
 

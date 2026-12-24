@@ -45,7 +45,6 @@ export function formatDefaultSwitchLines(input: {
 }
 
 const UNSAVED_SWITCH_LABELS = {
-  ambient: 'Ambient mode',
   hud: 'HUD',
   knowledge: 'Knowledge',
   curation: 'Curation',

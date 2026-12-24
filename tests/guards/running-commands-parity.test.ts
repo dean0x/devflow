@@ -1,7 +1,7 @@
 /**
  * Running-commands parity guard (D-FOREGROUND-RUN).
  *
- * The Code, Fix, Refactor, Validate and Test agents each run builds and tests, and
+ * The Code, Fix, Validate and Test agents each run builds and tests, and
  * each carries the same `## Running commands` section: foreground runs under an
  * explicit Bash timeout, capture-then-tail in one call, no backgrounding and no
  * polling across turns. Five agents repeat one doctrine because an agent body is
@@ -46,7 +46,7 @@ const BLOCK_HEADING = '## Running commands'
 const BLOCK_MAX_BYTES = 1368
 
 /** The five bodies that carry the block: the three Code variants share it from one partial (D-CODE-VARIANTS). */
-const CARRIERS = ['code', 'fix', 'refactor', 'validate', 'test'] as const
+const CARRIERS = ['code', 'fix', 'validate', 'test'] as const
 
 /** The three markers of the wait rule: a run past its timeout is waited for with no tool call, and only the last line of its log sets the label. */
 const WAIT_START_MARKER = 'no tool call, even a Read, until its end notice, then read the last line of the log that the first `LOG=` line names'
@@ -226,7 +226,7 @@ const carriers = (): Record<string, string> =>
   Object.fromEntries(CARRIERS.map(name => [name, resolveAgentSource(name).content]))
 
 describe('D-FOREGROUND-RUN: the Running commands block', () => {
-  it('Code, Fix, Refactor, Validate and Test each carry exactly one block, byte-identical, within the byte target', () => {
+  it('Code, Fix, Validate and Test each carry exactly one block, byte-identical, within the byte target', () => {
     expect(collectParityDefects(carriers())).toEqual([])
   })
 

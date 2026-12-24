@@ -18,7 +18,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, getAllAgentNames } from '../src/core/plugins.js';
+import { CURATION_GATED_AGENTS, getAllAgentNames } from '../src/core/plugins.js';
 import { requireBuiltCli, resolveAgentSource, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
@@ -133,15 +133,11 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       expect(bareRun.status, bareRun.stdout + bareRun.stderr).toBe(0);
       expect(mappedRun.status, mappedRun.stdout + mappedRun.stderr).toBe(0);
 
-      // D-AMBIENT-FOLLOWS-SWITCH: init runs with --no-ambient here, so an agent only the ambient plugin
-      // declares (Refactor, which the orchestrator charter routes mechanical edits to) is not installed.
-      const ambientOnly = getAllAgentNames().filter(name => !DEVFLOW_PLUGINS.some(p => p.name !== 'devflow-ambient' && p.agents.includes(name)));
-      expect(ambientOnly, 'the agents only ambient mode installs').toEqual(['refactor']);
-      const gated = new Set([...ambientOnly, ...CURATION_GATED_AGENTS]);
+      const gated: ReadonlySet<string> = new Set(CURATION_GATED_AGENTS);
       for (const home of [bare, mapped]) {
         const installed = await fs.readdir(installedAgentsDir(home));
         for (const name of gated) {
-          expect(installed, `${name} is not installed with ambient mode and curation off`).not.toContain(`${name}.md`);
+          expect(installed, `${name} is not installed with curation off`).not.toContain(`${name}.md`);
         }
       }
 

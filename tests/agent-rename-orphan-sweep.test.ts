@@ -33,7 +33,7 @@ const SPAWN_TIMEOUT_MS = 120_000;
 /** The slugs the six renamed agents shipped under, which a machine may still hold. */
 const OLD_SLUGS = ['code-fix', 'code-edit', 'scrutinize', 'simplify', 'diagnose', 'learning'] as const;
 /** The slugs they ship under now. */
-const NEW_SLUGS = ['fix', 'refactor', 'harden', 'polish', 'debug', 'curate'] as const;
+const NEW_SLUGS = ['fix', 'harden', 'polish', 'debug', 'curate'] as const;
 
 const USER_OWN_AGENT = 'my own simplify agent, not devflow\'s\n';
 
@@ -105,8 +105,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
     expect(run.status, run.out).toBe(0);
     expect(await leftOver(), 'old agent files after init').toEqual([]);
     const installed = await fs.readdir(agentsDir());
-    // Refactor ships with ambient mode. Curate ships only while curation is on.
-    for (const slug of NEW_SLUGS.filter(s => s !== 'refactor' && s !== 'curate')) expect(installed, slug).toContain(`${slug}.md`);
+    for (const slug of NEW_SLUGS.filter(s => s !== 'curate')) expect(installed, slug).toContain(`${slug}.md`);
     expect(installed).not.toContain('curate.md');
     await expectUserAgentUntouched();
   }, SPAWN_TIMEOUT_MS);

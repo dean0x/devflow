@@ -41,7 +41,7 @@ import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI_PATH = requireBuiltCli();
 const SUBPROCESS_TIMEOUT_MS = 60_000;
-const MINIMAL_INIT = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
+const MINIMAL_INIT = ['init', '--recommended', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -131,7 +131,7 @@ describe('init e2e — flags Phase 6 integration', () => {
     // The hook entry MUST use Claude Code's real shape — `{ matcher, hooks: [...] }`.
     // A flattened `{ matcher, command }` entry is not just unrealistic, it makes this
     // test vacuous: removeCaptureHooks does `entry.hooks.some(...)`, which throws on a
-    // missing `hooks` array, and init.ts wraps its ENTIRE settings pass (ambient hooks,
+    // missing `hooks` array, and init.ts wraps its ENTIRE settings pass (retired hooks,
     // capture hooks, memory hooks, HUD, flags, proxy env) in one try/catch that only
     // warns. With a malformed entry the whole pass aborts, settings.json is never
     // touched, and every settings assertion below passes because nothing ran —

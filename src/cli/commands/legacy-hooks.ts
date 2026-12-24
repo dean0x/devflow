@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import {
   devflowHookOwner,
   HOOKS_DIR_SUFFIX,
@@ -46,24 +47,41 @@ export function hasDreamHook(input: string | Settings): boolean {
   return hasHook(settings, 'SessionStart', isDreamHook);
 }
 
-const MEMORY_HOOK_OWNERS = {
-  UserPromptSubmit: devflowHookOwner(['prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch'], [
+const RETIRED_HOOK_OWNERS = {
+  UserPromptSubmit: devflowHookOwner(['prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch', 'preamble', 'ambient-prompt'], [
+    `${HOOKS_DIR_SUFFIX}ambient-prompt.sh`,
     `${HOOKS_DIR_SUFFIX}prompt-capture-memory.sh`,
   ]),
   Stop: devflowHookOwner(['memory-worker', 'stop-update-memory', 'stop-update-learning', 'sidecar-capture', 'dream-capture'], [
     `${HOOKS_DIR_SUFFIX}stop-update-memory.sh`,
   ]),
-  SessionStart: devflowHookOwner(['session-start-memory'], [`${HOOKS_DIR_SUFFIX}session-start-memory.sh`]),
+  SessionStart: devflowHookOwner(['session-start-memory', 'session-start-orchestrator', 'session-start-classification'], [`${HOOKS_DIR_SUFFIX}session-start-memory.sh`]),
   PreCompact: devflowHookOwner(['pre-compact-memory'], [`${HOOKS_DIR_SUFFIX}pre-compact-memory.sh`]),
   SessionEnd: devflowHookOwner(['session-end-learning', 'session-end-decisions', 'session-end-knowledge-refresh', 'sidecar-evaluate', 'dream-evaluate']),
 } as const;
 
 /** Remove exact Devflow hook registrations. Keep other hooks in the same matcher. */
-export function removeMemoryHooks(settingsJson: string): string {
+export function removeRetiredHooks(settingsJson: string): string {
   const settings: Settings = JSON.parse(settingsJson);
   let changed = false;
-  for (const [event, ownsHook] of Object.entries(MEMORY_HOOK_OWNERS)) {
+  for (const [event, ownsHook] of Object.entries(RETIRED_HOOK_OWNERS)) {
     if (removeHooks(settings, event, ownsHook)) changed = true;
   }
   return changed ? JSON.stringify(settings, null, 2) + '\n' : settingsJson;
+}
+
+/** Remove the exact files from the install scope the caller owns. */
+export async function removeRetiredAmbientFiles(
+  claudeDir: string,
+  devflowDir: string,
+  remove: (file: string) => Promise<unknown>,
+): Promise<void> {
+  const hooksDir = join(devflowDir, 'scripts', 'hooks');
+  for (const file of [
+    'preamble', 'session-start-orchestrator', 'ambient-prompt', 'ambient-prompt.sh',
+    'session-start-classification', 'assets/orchestrator-charter.md', 'assets/implement-installed',
+  ]) {
+    await remove(join(hooksDir, file));
+  }
+  await remove(join(claudeDir, 'rules', 'devflow', 'commands.md'));
 }

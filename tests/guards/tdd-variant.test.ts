@@ -15,7 +15,7 @@
  *   on    the preload and the test-first wording present, so the switch removes something;
  *   pair  the off file is the on file with exactly the preload line, the test-first sentence of step 3
  *         and the words " in its TDD cycle" of step 4 replaced, so the two never drift apart;
- *   scope Fix and Refactor are not test-first builds and have no tdd variant;
+ *   scope Fix is not a test-first build and has no tdd variant;
  *   skills the skills a tdd-off machine keeps (every skill folder but the gated one, in the source and
  *         the generated tree) name neither the skill nor a TDD instruction, apart from two bibliographies.
  *
@@ -328,7 +328,8 @@ describe('the Triage tdd arm (#758)', () => {
 })
 
 describe('the other Code variants (#758)', () => {
-  it.each(['fix', 'refactor'])('%s is not a test-first build and has no tdd variant', (name) => {
+  it('Fix is not a test-first build and has no tdd variant', () => {
+    const name = 'fix'
     expect(resolveVariantOffSource('tdd-off', 'agents', name)).toBeNull()
     expect(resolveVariantOffSource('curation-tdd-off', 'agents', name)).toBeNull()
     expect(resolveAgentSource(name).content).not.toContain(`devflow:${TDD_GATED_SKILLS[0]}`)

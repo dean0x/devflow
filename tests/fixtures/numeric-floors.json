@@ -132,11 +132,11 @@
     },
     {
       "id": "agent-roster-count",
-      "floor": 23,
-      "pattern": "toBe(23)",
+      "floor": 22,
+      "pattern": "toBe(22)",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-source-resolver.test.ts",
-      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Setup agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix and Refactor variants of the Code agent (D-CODE-VARIANTS). A floor may only rise. 22 to 23: Track joins the roster."
+      "description": "resolveAllAgents() size — every DEVFLOW_PLUGINS agent resolves through the shared resolver (AC-0.7, GAP-07). 21 since #733 added the Architect variant of the Design agent (D-DESIGN-VARIANTS); 22 since #756 added Plan, devflow's override of the Claude Code built-in Plan. The count includes the hook-spawned Setup agent, which is declared in devflow-core-skills.agents and filtered at install time rather than held outside the roster, Explore, devflow's override of the Claude Code built-in, and the Fix and Refactor variants of the Code agent (D-CODE-VARIANTS). A floor may only rise. 22 to 23: Track joins the roster. Phase 4: 23 to 22. The roster loses one agent file."
     },
     {
       "id": "seam-op-section-map",
@@ -340,19 +340,19 @@
     },
     {
       "id": "gate-ownership-body-count",
-      "floor": 8,
-      "pattern": "GATE_BODIES.length).toBeGreaterThanOrEqual(8)",
+      "floor": 7,
+      "pattern": "GATE_BODIES.length).toBeGreaterThanOrEqual(7)",
       "occurrences": 1,
       "sourceFile": "tests/guards/gate-ownership.test.ts",
-      "description": "Agent bodies that carry a pinned `**Gate ownership:**` row (D-GATE-OWNERSHIP): Code, Fix, Refactor, Polish, Evaluate, Harden, Test and Validate. The guard pins each row's text, so a row cannot be dropped or reworded quietly; this floor stops the table shrinking behind it. Floors rise, never fall."
+      "description": "Agent bodies that carry a pinned `**Gate ownership:**` row (D-GATE-OWNERSHIP): Code, Fix, Polish, Evaluate, Harden, Test and Validate. The guard pins each row's text, so a row cannot be dropped or reworded quietly; this floor stops the table shrinking behind it. Floors rise, never fall. Phase 4: 8 to 7. One Code-family agent file leaves the roster."
     },
     {
       "id": "report-cap-roster-count",
-      "floor": 21,
-      "pattern": "roster.length).toBeGreaterThanOrEqual(21)",
+      "floor": 20,
+      "pattern": "roster.length).toBeGreaterThanOrEqual(20)",
       "occurrences": 1,
       "sourceFile": "tests/guards/report-cap.test.ts",
-      "description": "Roster agents that carry a `Report cap:` line (D-REPORT-CAP): the union of the plugin `agents` arrays, less `curate` and `setup` (hook-spawned). The guard derives the roster rather than listing it and requires an exempt-field record for each member; this floor stops the derivation quietly returning fewer agents. The Git agent split (#425) removed the `git` exclusion and raised it from 14 to 15; the Explore override raised it to 16; the Fix and Refactor variants raised it to 18; #733 raised it to 19 with the Architect variant of the Design agent; #756 raised it to 20 with the Plan override. Floors rise, never fall. 20 to 21: Track now carries its own cap."
+      "description": "Roster agents that carry a `Report cap:` line (D-REPORT-CAP): the union of the plugin `agents` arrays, less `curate` and `setup` (hook-spawned). The guard derives the roster rather than listing it and requires an exempt-field record for each member; this floor stops the derivation quietly returning fewer agents. The Git agent split (#425) removed the `git` exclusion and raised it from 14 to 15; the Explore override raised it to 16; the Fix and Refactor variants raised it to 18; #733 raised it to 19 with the Architect variant of the Design agent; #756 raised it to 20 with the Plan override. Floors rise, never fall. 20 to 21: Track now carries its own cap. Phase 4: 21 to 20. The roster loses one agent with a report cap."
     },
     {
       "id": "retired-commands-count",
@@ -364,11 +364,11 @@
     },
     {
       "id": "retired-agents-count",
-      "floor": 36,
-      "pattern": "RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(36)",
+      "floor": 37,
+      "pattern": "RETIRED_SHIPPED.agents.length).toBeGreaterThanOrEqual(37)",
       "occurrences": 1,
       "sourceFile": "tests/guards/install-backup-sets.test.ts",
-      "description": "Agent names on the delete list of src/core/retired-shipped-names.ts. The floor rises from 35 to 36 because Setup replaces the released tracker agent. Names that no release shipped go to the backup folder instead."
+      "description": "Agent names on the delete list of src/core/retired-shipped-names.ts. The floor rises from 35 to 36 because Setup replaces the released tracker agent. Names that no release shipped go to the backup folder instead. Phase 4: 36 to 37. The retired set gains the Refactor agent."
     },
     {
       "id": "retired-skills-count",
@@ -597,14 +597,6 @@
       "description": "Distinct CLI write-set entries: 13 to 12. The retired memory command has no queue write. The build-derived prompt surface counts as one entry."
     },
     {
-      "id": "charter-char-max",
-      "ceiling": 3342,
-      "pattern": "MAX_CHARTER_BYTES = 3342",
-      "occurrences": 1,
-      "sourceFile": "tests/agent-name-guards.test.ts",
-      "description": "Max bytes (Buffer.byteLength) of the full-install source charter, src/assets/scripts/hooks/assets/orchestrator-charter.md; the hook injects it only at 4096 characters or fewer, so this is 82.4% of that cap. Measured 3376 after #733 named Architect in the routing, and 3342 after the always-loaded cut of #706. Raised once, from 3072 characters to 3384 bytes, by the founder's authorisation on 2026-10-23: the routing now names every roster agent and the installed workflows. A render is never larger than the source. May be LOWERED after a pass that cuts the charter, never raised again."
-    },
-    {
       "id": "arguments-once-max",
       "ceiling": 1,
       "pattern": "MAX_ARGUMENTS_PER_COMMAND = 1",
@@ -637,14 +629,6 @@
       "description": "Measured ceiling: 13,815 to 12,844. Reason: update the Fix skill preload."
     },
     {
-      "id": "refactor-preload-max-bytes",
-      "ceiling": 9276,
-      "pattern": "const REFACTOR_PRELOAD_MAX_BYTES = 9_276",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/code-preload.test.ts",
-      "description": "Measured ceiling: 9,493 to 9,276. Reason: update the Refactor skill preload."
-    },
-    {
       "id": "code-body-max",
       "ceiling": 10400,
       "pattern": "const CODE_BODY_MAX_BYTES = 10_400",
@@ -675,14 +659,6 @@
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
       "description": "D-CODE-VARIANTS: the compiled Fix agent body, dist/agents/fix.md, in bytes. It carries the four gate-failure fix modes (validation-fix, alignment-fix, qa-fix, ci-fix), the commit step with the security scan and the shared Running commands, Principles, Output and Boundaries text, and measured 8,356 (it was 8,401 before the shared Running commands block was rewritten to wait for a run past its timeout, which cut 45 bytes; it was 8,634 after D-COMPLIANCE-INJECT moved the compliance step and input, 525, out of the body into the command's directive, and 8,624 after the agent rename in #467; #452 then added the read-once and quiet-output rules and cut duplicate rules, 120 net, to 8,504; the lint-pack change of #531 then cut 23 net from fix.mds, to 8,481, and left the ceiling at 8,504; the commit step then gained the check of the diff for secrets or tokens in logs or debug output, paid by removing the Output lead-in and the commit-only note, which the PUSH input line already states, net 2 lower, from 8,481; a later change widened that check to the staged diff of every file the agent commits and paid for it by removing the TASK_ID example from the shared input line, so the size did not change; #483 then cut the clause that said the command runs Evaluate again after each alignment-fix attempt, 78 net, from 8,479 to 8,401, and lowered the ceiling to match, with the curation-off build at 7,970 under it). The guard also holds the body free of every PR-opening phrase and keeps the diff check once on the commit line. It rose by 28 bytes to 8,384 at #677, because the wait rule now names the file that sets the result: a run could read the wrong file and report a pass. #708 (lean Code agents) cut it to 7,584. #719 (lean core rules) cut it to 7,436. Lowered by #706 (lean always-loaded descriptions) to 7407. Lowered to 7348 by #756, the measured size with no headroom: one sentence of the shared Running commands text that only a removed command used left the body. Lowered to 7266 by #756, the measured size with no headroom: the report cap line lost its clause on a return that only a Workflow spawn pins. Raised by #775 from 7266 to 7351, the measured size with no headroom: frontmatter tool-list bytes; no body text was cut. Raised by #900 from 7351 to 7534, the measured size with no headroom (+183 over the ceiling, +188 over the measured 7,346): the OPERATION header rule now skips the lines the host adds before a caller message (a reminder block, blank lines and, before a resumed message, one notice line), so Fix no longer refuses every spawn and resume that the host prefixes. No Fix-only text was left to cut: the rest of the OPERATION block is pinned. Old value: 7,534. New value: 7,604, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes)."
-    },
-    {
-      "id": "refactor-body-max",
-      "ceiling": 6037,
-      "pattern": "const REFACTOR_BODY_MAX_BYTES = 6_037",
-      "occurrences": 1,
-      "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "D-CODE-VARIANTS: the compiled Refactor agent body, dist/agents/refactor.md, in bytes. It carries the one edit mode, the commit step with the security scan and the shared Running commands, Principles, Output and Boundaries text, and measured 6,365 (it was 6,410 before the shared Running commands block was rewritten to wait for a run past its timeout, which cut 45 bytes; it was 6,532 after the rename to Refactor and its routing note added 24 bytes; #452 then added the read-once and quiet-output rules and cut duplicate rules, 120 net; the commit step then gained the check of the diff for secrets or tokens in logs or debug output, paid by removing the Output lead-in and the commit-only note, which the PUSH input line already states, net 2 lower, from 6,412; a later change widened that check to the staged diff of every file the agent commits and paid for it by removing the TASK_ID example from the shared input line, so the size did not change). The guard also holds the body free of every PR-opening phrase and keeps the diff check once on the commit line. It rose by 28 bytes to 6,393 at #677, because the wait rule now names the file that sets the result: a run could read the wrong file and report a pass. #708 (lean Code agents) cut it to 6,266. #719 (lean core rules) cut it to 6,118. Lowered by #706 (lean always-loaded descriptions) to 6093. Lowered to 6034 by #756, the measured size with no headroom: one sentence of the shared Running commands text that only a removed command used left the body. Lowered to 5952 by #756, the measured size with no headroom: the report cap line lost its clause on a return that only a Workflow spawn pins. Raised by #775 from 5952 to 6037, the measured size with no headroom: frontmatter tool-list bytes; no body text was cut."
     },
     {
       "id": "synthesize-body-max",

@@ -1,6 +1,6 @@
 /**
  * Shared hook types and hook-ownership helpers for Claude Code settings.json.
- * Used by every module that registers or removes a devflow hook (ambient.ts,
+ * Used by every module that registers or removes a devflow hook (legacy-hooks.ts,
  * capture.ts, context.ts, proxy.ts, legacy-hooks.ts).
  *
  * NOTE: hud.ts uses a structurally different Settings type (statusLine, not hooks)
@@ -67,7 +67,6 @@ export function endsWithAny(suffixes: readonly string[]): HookPredicate {
  * `echo capture-turn` or `/opt/tools/run-hook preamble` is theirs
  * (remove only what devflow can prove it wrote). Removal goes through `removeHooks`,
  * one hook at a time. Every hook module builds its predicates here;
- * D-AMBIENT-EXACT-HOOK is the ambient instance of this rule.
  */
 export function devflowHookOwner(
   markers: readonly string[],

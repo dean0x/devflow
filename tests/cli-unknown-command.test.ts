@@ -32,12 +32,12 @@ describe('CLI: bare invocation exits 0 with help', () => {
     expect(result.stdout + result.stderr).toContain('Usage: devflow');
   });
 
-  it('devflow --help names the selected plugins and how to install ambient mode', () => {
+  it('devflow --help names the selected plugins and hides the retired flag', () => {
     const result = runCli('--help');
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('Usage: devflow');
     expect(result.stdout).toMatch(/^  \$ devflow init +Install selected Devflow plugins$/m);
-    expect(result.stdout).toMatch(/^  \$ devflow init --ambient +Enable ambient mode \(plugin, hooks, charter\)$/m);
+    expect(result.stdout).not.toContain('--ambient');
   });
 });
 
@@ -168,4 +168,17 @@ describe('CLI: the curation forms exit 0 (#529)', () => {
     expect(result.stdout).toContain('--no-curation');
     expect(result.stdout).not.toMatch(/--(no-)?learning/);
   });
+});
+
+it('devflow ambient on a fresh machine prints only its retirement line and writes nothing', () => {
+  const sb = createSandbox();
+  try {
+    const before = readSandbox(sb);
+    const { status, output } = runSandboxCli(sb, ['ambient', '--disable']);
+    expect(status).toBe(1);
+    expect(output.trim()).toBe('devflow ambient was removed in 4.0.0. Start a workflow with its command, for example /devflow:plan');
+    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+  } finally {
+    removeSandbox(sb);
+  }
 });

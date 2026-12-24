@@ -30,11 +30,6 @@ import { stampAgentTools } from '../../core/agent-frontmatter.js';
 import { TRACK_AGENT_NAME, TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../core/tracker.js';
 import { skipsForUserOwnedType } from './agent-type-owner.js';
 import { restampInstalledCommands } from './language-stamp.js';
-import {
-  CHARTER_RELPATH,
-  installRenderedCharter,
-  type InstallRenderedCharterOptions,
-} from './charter-render.js';
 
 // ---------------------------------------------------------------------------
 // Shadow override reporting types
@@ -1749,14 +1744,11 @@ function collectRelativeImports(source: string): string[] {
  *       under ~/.devflow/scripts/ at the same relative-to-dist/ paths
  *   (c) ~/.devflow/scripts/package.json → {"type":"module"}
  *
- * The copy leaves out the orchestrator charter. Install the directory with
- * {@link installScripts}, which writes the charter after the copy.
- *
  * Frozen externally-referenced paths:
  *   ~/.devflow/scripts/hooks/run-hook   (hook bootstrap entry)
  *   ~/.devflow/scripts/hud.sh           (HUD entry script)
  */
-export async function composeScripts(scriptsTarget: string): Promise<void> {
+async function composeScripts(scriptsTarget: string): Promise<void> {
   await fs.mkdir(scriptsTarget, { recursive: true, mode: 0o700 });
 
   // (a) src/assets/scripts/ verbatim
@@ -1767,15 +1759,9 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
   // mirrored dist/hud/ closure), so a re-run gave package.json an exec bit the first
   // run never did and re-init stopped being a no-op on disk (#388 AC-3). Scoping the
   // chmod to the copied entries makes the first and every later run agree.
-  //
-  // D-CHARTER-INSTALL-RENDER: the orchestrator charter is NOT part of this verbatim copy.
-  // It is installed as a render of the packaged source for the installed plugin set;
-  // `installRenderedCharter` is its only writer, so no copy here can put the full source
-  // charter back over a render.
   const srcScripts = scriptsDir();
-  const rendered = new Set([path.join(srcScripts, CHARTER_RELPATH)]);
   try {
-    await copyDirectory(srcScripts, scriptsTarget, rendered);
+    await copyDirectory(srcScripts, scriptsTarget);
     if (process.platform !== 'win32') {
       for (const entry of await fs.readdir(srcScripts, { withFileTypes: true })) {
         const copied = path.join(scriptsTarget, entry.name);
@@ -1837,30 +1823,15 @@ export interface InstallScriptsOptions {
   readonly devflowDir: string;
   /** The installed scripts directory (`~/.devflow/scripts`). */
   readonly scriptsTarget: string;
-  /** The effective selection the charter is rendered for. */
-  readonly plugins: InstallRenderedCharterOptions['plugins'];
   readonly warn: (msg: string) => void;
 }
 
-/**
- * Copy the scripts, save the Codex usage tool path, and render the charter that the copy skips.
- *
- * D-CHARTER-INSTALL-RENDER: a tree from `composeScripts` alone has no charter, so every caller outside this
- * module goes through here and none pairs the two steps by hand. The render is its own step, outside the
- * copy's catch-all, so its failure handling is the writer's own: a warning, never an abort.
- */
+/** Copy the scripts and save the Codex usage tool path. */
 export async function installScripts(opts: InstallScriptsOptions): Promise<void> {
   await composeScripts(opts.scriptsTarget);
   const state = await installTokenmeterState(opts.devflowDir);
   const warning = state.ok ? state.value.warning : state.error;
   if (warning !== undefined) opts.warn(warning);
-
-  await installRenderedCharter({
-    scriptsDir: opts.scriptsTarget,
-    plugins: opts.plugins,
-    warn: opts.warn,
-    mode: 'install',
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -3015,12 +2986,9 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
   // (no dev tooling, no raw TypeScript).
   spinner.message('Installing scripts...');
   const scriptsTarget = path.join(devflowDir, 'scripts');
-  // The charter renders from the EFFECTIVE selection (a partial install
-  // keeps what earlier runs installed).
   await installScripts({
     devflowDir,
     scriptsTarget,
-    plugins: options.effectivePlugins ?? plugins,
     warn,
   });
 

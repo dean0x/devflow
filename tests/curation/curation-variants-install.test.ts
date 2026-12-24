@@ -306,23 +306,19 @@ describe('installViaFileCopy honours the curation switch', () => {
     expect(report.dormantShadows).toEqual([]);
   });
 
-  it.each([
-    { mode: 'full install', partial: false, extraPlugins: [], otherAgent: 'code' },
-    { mode: 'full install with ambient', partial: false, extraPlugins: ['devflow-ambient'], otherAgent: 'refactor' },
-    { mode: 'partial install with ambient', partial: true, extraPlugins: ['devflow-ambient'], otherAgent: 'refactor' },
-  ])('curation off skips Curate at copy time in a $mode', async ({ partial, extraPlugins, otherAgent }) => {
-    await install(false, partial, [...selection(), ...extraPlugins.map(plugin)]);
+  it.each([false, true])('curation off skips Curate at copy time (partial: %s)', async partial => {
+    await install(false, partial, selection());
 
     const copiedAgents = await fs.readdir(path.dirname(installedAgent('curate')));
-    expect(copiedAgents).toContain(`${otherAgent}.md`);
+    expect(copiedAgents).toContain('code.md');
     expect(copiedAgents).not.toContain('curate.md');
   });
 
-  it('the selective uninstall re-copy skips Curate with saved curation off and ambient on', async () => {
-    const retained = [plugin('devflow-ambient')];
+  it('the selective uninstall re-copy skips Curate with saved curation off', async () => {
+    const retained = selection();
     await write(path.join(devflowDir, 'manifest.json'), JSON.stringify({
       version: '3.5.0',
-      plugins: ['devflow-core-skills', 'devflow-ambient'],
+      plugins: retained.map(p => p.name),
       scope: 'user',
       features: { ambient: true, memory: false, curation: false },
       installedAt: 'x',
@@ -332,7 +328,7 @@ describe('installViaFileCopy honours the curation switch', () => {
     await refreshRetainedCommandsAndAgents({ claudeDir, devflowDir, retained, retiredAgents: ['code-fix'] });
 
     const copiedAgents = await fs.readdir(path.dirname(installedAgent('curate')));
-    expect(copiedAgents).toContain('refactor.md');
+    expect(copiedAgents).toContain('code.md');
     expect(copiedAgents).not.toContain('curate.md');
   });
 

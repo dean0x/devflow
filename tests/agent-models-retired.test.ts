@@ -132,7 +132,10 @@ describe('countExternalMappedAgents — retired rows', () => {
   it('does not count a retired entry', () => {
     // A hand-edited external model on a worker is dropped on read, but the
     // count must hold on its own: the proxy status line counts AGENTS.
-    const mapping = file({ memory: { model: 'gpt-5' }, code: { model: 'gpt-5.6-sol' } });
+    const mapping = file({
+      memory: { model: 'gpt-5' }, refactor: { model: 'gpt-5' },
+      'code-edit': { model: 'gpt-5' }, code: { model: 'gpt-5.6-sol' },
+    });
 
     expect(countExternalMappedAgents(mapping)).toBe(1);
   });

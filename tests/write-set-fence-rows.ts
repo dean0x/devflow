@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import type { Sandbox } from './install-snapshot-helpers.js'
 
-export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user', '--ambient', '--curation'] as const
+export const FENCE_INIT_ARGS = ['init', '--recommended', '--security', 'user', '--curation'] as const
 
 /** One allowlist entry for the built prompt-variant roster. */
 export const PROMPT_VARIANT_SURFACE = '<PROMPT-VARIANT-SURFACE>'
@@ -133,9 +133,6 @@ export const FENCE_ROWS: readonly FenceRow[] = [
   { args: ['knowledge', '--enable'], allow: [MANIFEST], mustWrite: true },
   { args: ['knowledge', '--status'], allow: NONE, mustWrite: false },
 
-  { args: ['ambient', '--disable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['ambient', '--enable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['ambient', '--status'], allow: NONE, mustWrite: false },
 
   { args: ['hud', '--disable'], allow: [SETTINGS, HUD_CONFIG, MANIFEST], mustWrite: true },
   { args: ['hud', '--enable'], allow: [SETTINGS, HUD_CONFIG, MANIFEST], mustWrite: true },

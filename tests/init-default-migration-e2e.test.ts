@@ -13,11 +13,10 @@ const SUBPROCESS_TIMEOUT_MS = 60_000;
 const SCENARIO_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
 const OFF_DEFAULTS = { ambient: false, curation: false, learning: false, knowledge: true, memory: false };
 const ALL_ON_FLAGS = [
-  '--recommended', '--ambient', '--curation', '--memory', '--hud', '--knowledge',
+  '--recommended', '--curation', '--hud', '--knowledge',
   '--rules', '--behavior', '--compliance', 'gdpr', '--no-proxy',
 ] as const;
 
-const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable';
 const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
 
 let home: string;
@@ -120,11 +119,10 @@ describe('init defaults and saved choices', () => {
     await expectDefaultSwitches();
   }, SCENARIO_TIMEOUT_MS);
 
-  it('resets the switches, removes devflow ambient hooks and drains pending turns but keeps ledger records', async () => {
+  it('resets the switches and drains pending turns but keeps ledger records', async () => {
     const userHook = { hooks: [{ type: 'command', command: 'echo preamble' }] };
     await fs.writeFile(settingsFile(), JSON.stringify({ hooks: { UserPromptSubmit: [userHook] } }));
     runInit(repo, ...ALL_ON_FLAGS);
-    await expectAmbientHooks(true);
     const { queue, backupQueue, records } = await seedPendingCuration();
 
     runInit(repo, '--reset');
@@ -139,29 +137,29 @@ describe('init defaults and saved choices', () => {
     });
   }, SCENARIO_TIMEOUT_MS);
 
-  it('keeps every saved switch and the ambient and Curate artifacts on re-init', async () => {
+  it('keeps every saved switch and the Curate artifacts on re-init', async () => {
     runInit(repo, ...ALL_ON_FLAGS);
     expect(runCli(repo, 'design', '--enable')).toMatchObject({ status: 0 });
     const prior = await readJson(manifestFile());
     expect(prior).toMatchObject({ features: {
-      ambient: true, curation: true, learning: true, proxy: false, memory: true, hud: true,
+      ambient: false, curation: true, learning: true, proxy: false, memory: false, hud: true,
       knowledge: true, rules: true, behavior: true, tdd: true, design: true, compliance: { enabled: true },
     } });
 
     const out = runInit(repo);
 
-    expect(defaultNotes(out)).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
+    expect(defaultNotes(out)).toEqual([CURATION_NOTE]);
     expect(out).not.toMatch(/Setup mode|Step [12] — .*plugins|press Enter through prompts/i);
     expect(await readJson(manifestFile())).toMatchObject({
       ...savedFeatures(prior),
-      plugins: expect.arrayContaining(['devflow-ambient']),
     });
-    await expectAmbientHooks(true);
     expect(existsSync(agentFile('curate'))).toBe(true);
   }, SCENARIO_TIMEOUT_MS);
 
   it('keeps memory on, HUD off and TDD off without a default-change note for them', async () => {
-    runInit(repo, '--recommended', '--memory', '--no-hud', '--no-ambient', '--no-curation');
+    runInit(repo, '--recommended', '--no-hud', '--no-curation');
+    const prior = JSON.parse(await fs.readFile(manifestFile(), 'utf-8'));
+    await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, memory: true } }));
     expect(runCli(repo, 'tdd', '--disable')).toMatchObject({ status: 0 });
 
     const out = runInit(repo);
@@ -176,7 +174,6 @@ describe('init defaults and saved choices', () => {
       .filter(line => /^(Ambient mode|Curation):/.test(line));
 
     expect(rows).toEqual([
-      'Ambient mode:    disabled (turn on: devflow init --ambient)',
       'Curation:        disabled (turn on: devflow curation --enable)',
     ]);
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(72);
@@ -189,21 +186,6 @@ function defaultNotes(out: string): string[] {
 }
 
 describe('init default notices', () => {
-  it('only reports curation when re-init turns ambient mode off', async () => {
-    runInit(repo, '--ambient', '--curation');
-
-    expect(defaultNotes(runInit(repo, '--no-ambient'))).toEqual([CURATION_NOTE]);
-    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: false, curation: true } });
-  }, SCENARIO_TIMEOUT_MS);
-
-  it('reports ambient mode on each opt-in re-init, but not on reset', async () => {
-    expect(defaultNotes(runInit(repo))).toEqual([]);
-    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
-    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
-    expect(defaultNotes(runInit(repo, '--reset', '--ambient'))).toEqual([]);
-    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: true } });
-  }, SCENARIO_TIMEOUT_MS);
-
   it('defaults only the missing ambient choice on re-init', async () => {
     await fs.mkdir(devflowDir());
     const prior = makeManifest();
@@ -218,8 +200,8 @@ describe('init default notices', () => {
     const prior = makeManifest();
     await fs.writeFile(manifestFile(), JSON.stringify({ ...prior, features: { ...prior.features, memory: undefined } }));
 
-    expect(defaultNotes(runInit(repo))).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
-    await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { memory: true } });
+    expect(defaultNotes(runInit(repo))).toEqual([CURATION_NOTE]);
+    expect((await readJson(manifestFile()) as { features: object }).features).not.toHaveProperty('memory');
   }, SCENARIO_TIMEOUT_MS);
 });
 

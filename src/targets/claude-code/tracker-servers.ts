@@ -9,7 +9,7 @@
  * copied. The list is `manifest.features.tracker.servers`, else TRACKER_MCP_SERVERS_DEFAULT,
  * and `devflow tracker --servers` changes it. Decided here:
  *
- *   - Stamped agents: Track and Setup, the two that call tracker tools. Code, Fix, Refactor and
+ *   - Stamped agents: Track and Setup, the two that call tracker tools. Code, Fix and
  *     Research keep a denylist and so every tool server; Harden and Polish deny them all.
  *   - Where the stamp is written. Every path that writes an installed copy of either agent either
  *     stamps it or carries the stamp it finds:

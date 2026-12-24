@@ -30,7 +30,6 @@ function makeManifest(overrides: Partial<ManifestData> = {}): ManifestData {
     plugins: ['devflow-implement', 'devflow-code-review'],
     scope: 'user',
     features: {
-      ambient: true,
       hud: true,
       knowledge: true,
       curation: true,
@@ -58,7 +57,6 @@ const MOCK_FLAGS: ClaudeCodeFlag[] = [
 // ── resolveSeedFeatures ───────────────────────────────────────────────────────
 
 const expectedFeatureDefaults = {
-  ambient: false,
   hud: true,
   knowledge: true,
   curation: false,
@@ -88,7 +86,7 @@ describe('resolveSeedFeatures', () => {
     expect(resolveInitSeed(prior, '{}', DEVFLOW_PLUGINS).features.design).toBe(design === true);
   });
 
-  it('the defaults table starts with ambient and curation off', () => {
+  it('the defaults table starts with curation off', () => {
     expect(FEATURE_DEFAULTS).toEqual(expectedFeatureDefaults);
   });
 
@@ -108,10 +106,9 @@ describe('resolveSeedFeatures', () => {
     }
   });
 
-  it('manifest present, no config → reads ambient/hud/rules/proxy and knowledge/curation from manifest', () => {
+  it('manifest present, no config → reads hud/rules/proxy and knowledge/curation from manifest', () => {
     const manifest = makeManifest({
       features: {
-        ambient: false,
         hud: false,
         knowledge: false,
         curation: false,
@@ -122,7 +119,6 @@ describe('resolveSeedFeatures', () => {
     });
     const result = resolveSeedFeatures(manifest);
     expect(result).toEqual({
-      ambient: false,
       hud: false,
       knowledge: false,
       curation: false,
@@ -139,7 +135,6 @@ describe('resolveSeedFeatures', () => {
   it('curation and knowledge come from the manifest like every other feature (D-FEATURES-NARROW-ONLY)', () => {
     const manifest = makeManifest({
       features: {
-        ambient: false,
         hud: false,
         knowledge: false,
         curation: true,
@@ -150,7 +145,7 @@ describe('resolveSeedFeatures', () => {
     });
     const result = resolveSeedFeatures(manifest);
     expect(result).toMatchObject({
-      ambient: false, hud: false, knowledge: false, curation: true, rules: false, proxy: true,
+      hud: false, knowledge: false, curation: true, rules: false, proxy: true,
     });
   });
 
@@ -266,11 +261,10 @@ describe('resolveSeedPlugins', () => {
     expect(workflowPlugins).toContain('devflow-implement');
   });
 
-  it('omits core-skills and ambient from both plugin lists on a fresh install', () => {
+  it('omits core-skills from both plugin lists on a fresh install', () => {
     const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS);
     const all = [...workflowPlugins, ...languagePlugins];
     expect(all).not.toContain('devflow-core-skills');
-    expect(all).not.toContain('devflow-ambient');
   });
 
   it('knownPlugins === undefined → split existing into buckets, adopt nothing', () => {
@@ -332,31 +326,16 @@ describe('resolveSeedPlugins', () => {
 describe('resolvePluginsToInstall', () => {
   const names = (plugins: readonly { name: string }[]): string[] => plugins.map(p => p.name);
 
-  it('fresh default selection with ambient OFF does not install devflow-ambient', () => {
-    expect(names(resolvePluginsToInstall([], false, DEVFLOW_PLUGINS))).not.toContain('devflow-ambient');
-  });
-
-  it('fresh default selection with ambient ON installs devflow-ambient', () => {
-    expect(names(resolvePluginsToInstall([], true, DEVFLOW_PLUGINS))).toContain('devflow-ambient');
-  });
-
-  it('adds core-skills to the implement selection and adds ambient when the mode is on', () => {
-    expect(names(resolvePluginsToInstall(['devflow-implement'], false, DEVFLOW_PLUGINS)))
+  it('adds core skills to the selected plugin', () => {
+    expect(names(resolvePluginsToInstall(['devflow-implement'], DEVFLOW_PLUGINS)))
       .toEqual(['devflow-core-skills', 'devflow-implement']);
-    expect(names(resolvePluginsToInstall(['devflow-implement'], true, DEVFLOW_PLUGINS)))
-      .toEqual(['devflow-core-skills', 'devflow-implement', 'devflow-ambient']);
   });
 
-  it('installs an explicitly requested ambient plugin even with ambient off', () => {
-    expect(names(resolvePluginsToInstall(['devflow-ambient'], false, DEVFLOW_PLUGINS)))
-      .toEqual(['devflow-core-skills', 'devflow-ambient']);
-  });
-
-  it.each([true, false])('a re-init seeded from the first install installs the same list (ambient %s, #388 AC-3)', (ambient) => {
-    const first = names(resolvePluginsToInstall([], ambient, DEVFLOW_PLUGINS));
+  it('a re-init seeded from the first install installs the same list', () => {
+    const first = names(resolvePluginsToInstall([], DEVFLOW_PLUGINS));
     const seed = resolveSeedPlugins(first, DEVFLOW_PLUGINS.map(p => p.name), DEVFLOW_PLUGINS);
     const second = names(resolvePluginsToInstall(
-      [...seed.workflowPlugins, ...seed.languagePlugins], ambient, DEVFLOW_PLUGINS,
+      [...seed.workflowPlugins, ...seed.languagePlugins], DEVFLOW_PLUGINS,
     ));
     expect(second).toEqual(first);
   });
@@ -431,7 +410,6 @@ describe('resolveInitSeed', () => {
     // Phase 2: FlagsRecord (was string[] + viewMode); view-mode in flags record
     const manifest = makeManifest({
       features: {
-        ambient: false,
         hud: true,
         knowledge: false,
         curation: true,
@@ -459,7 +437,6 @@ describe('applyCliToggles', () => {
   // treats as equal to absent — so the manifest-group arms would pass
   // vacuously.
   const base: FeatureSeed = {
-    ambient: true,
     hud: true,
     knowledge: true,
     curation: true,
@@ -482,13 +459,13 @@ describe('applyCliToggles', () => {
   });
 
   it('undefined per-key → base value preserved', () => {
-    const result = applyCliToggles(base, { ambient: undefined });
-    expect(result.ambient).toBe(true);
+    const result = applyCliToggles(base, { knowledge: undefined });
+    expect(result.knowledge).toBe(true);
   });
 
   it('explicit false overrides base true', () => {
-    const result = applyCliToggles(base, { ambient: false });
-    expect(result.ambient).toBe(false);
+    const result = applyCliToggles(base, { knowledge: false });
+    expect(result.knowledge).toBe(false);
     // other keys untouched
     expect(result.hud).toBe(true);
     expect(result.curation).toBe(true);
@@ -496,14 +473,13 @@ describe('applyCliToggles', () => {
 
   it('explicit true overrides base false', () => {
     const allFalse: FeatureSeed = {
-      ambient: false, hud: false, knowledge: false,
+      hud: false, knowledge: false,
       curation: false, rules: false, proxy: false, behavior: false, tdd: false, design: false,
       gateLevel: undefined,
       compliance: { enabled: false, frameworks: [] },
       tracker: { provider: 'jira' },
     };
-    const result = applyCliToggles(allFalse, { ambient: true, knowledge: true });
-    expect(result.ambient).toBe(true);
+    const result = applyCliToggles(allFalse, { hud: true, knowledge: true });
     expect(result.knowledge).toBe(true);
     expect(result.rules).toBe(false);  // untouched
     expect(result.tracker).toStrictEqual({ provider: 'jira' }); // untouched
@@ -511,7 +487,7 @@ describe('applyCliToggles', () => {
 
   it('immutable: base object is not mutated', () => {
     const original = { ...base };
-    applyCliToggles(base, { ambient: false });
+    applyCliToggles(base, { knowledge: false });
     expect(base).toStrictEqual(original);
   });
 
@@ -531,7 +507,7 @@ describe('applyCliToggles', () => {
 
   it('absent tracker toggle preserves the base seed provider', () => {
     const seeded: FeatureSeed = { ...base, tracker: { provider: 'linear' } };
-    const result = applyCliToggles(seeded, { ambient: false });
+    const result = applyCliToggles(seeded, { knowledge: false });
     expect(result.tracker).toStrictEqual({ provider: 'linear' });
     // Known-bad probe for the vacuity this fixture completion closes: the key
     // must be present, not merely undefined-equals-absent.
@@ -686,11 +662,10 @@ describe('proxy seeding', () => {
   });
 
   it('applyCliToggles: --proxy overrides seed proxy=false', () => {
-    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, ambient: true, proxy: false };
+    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, knowledge: true, proxy: false };
     const result = applyCliToggles(seed, { proxy: true });
     expect(result.proxy).toBe(true);
     // other fields untouched
-    expect(result.ambient).toBe(true);
   });
 
   it('applyCliToggles: --no-proxy overrides seed proxy=true', () => {
@@ -783,7 +758,7 @@ describe('tdd seeding', () => {
   });
 
   it('applyCliToggles: a seeded tdd passes through untouched when no toggle names it', () => {
-    expect(applyCliToggles({ ...FEATURE_DEFAULTS, tdd: false }, { ambient: true }).tdd).toBe(false);
+    expect(applyCliToggles({ ...FEATURE_DEFAULTS, tdd: false }, { knowledge: true }).tdd).toBe(false);
     expect(applyCliToggles({ ...FEATURE_DEFAULTS, tdd: true }, {}).tdd).toBe(true);
   });
 
@@ -856,11 +831,10 @@ describe('compliance seeding', () => {
   });
 
   it('applyCliToggles: --compliance gdpr,soc2 → {enabled:true, frameworks:[gdpr,soc2]}', () => {
-    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, ambient: true, compliance: { enabled: false, frameworks: [] } };
+    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, knowledge: true, compliance: { enabled: false, frameworks: [] } };
     const result = applyCliToggles(seed, { compliance: { enabled: true, frameworks: ['gdpr', 'soc2'] } });
     expect(result.compliance).toEqual({ enabled: true, frameworks: ['gdpr', 'soc2'] });
     // Other fields untouched
-    expect(result.ambient).toBe(true);
     expect(result.proxy).toBe(FEATURE_DEFAULTS.proxy);
   });
 
@@ -948,11 +922,10 @@ describe('tracker seeding', () => {
   });
 
   it('applyCliToggles: --tracker jira overrides the seed', () => {
-    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, ambient: true, tracker: { provider: 'github' } };
+    const seed: FeatureSeed = { ...FEATURE_DEFAULTS, knowledge: true, tracker: { provider: 'github' } };
     const result = applyCliToggles(seed, { tracker: { provider: 'jira' } });
     expect(result.tracker).toEqual({ provider: 'jira' });
     // Other fields untouched
-    expect(result.ambient).toBe(true);
     expect(result.compliance).toEqual(FEATURE_DEFAULTS.compliance);
   });
 

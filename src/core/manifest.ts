@@ -48,6 +48,7 @@ export interface ManifestData {
    */
   knownPlugins?: string[];
   features: {
+    /** Compatibility field for earlier versions. */
     ambient: boolean;
     /** Raw choice for downgrade compatibility. Do not set this on an existing install. */
     memory?: unknown;
@@ -208,7 +209,7 @@ function parseManifestFlags(
 }
 
 /**
- * Check for a version, a plugin list, a `features` object with boolean `ambient`,
+ * Check for a version, a plugin list, a `features` object,
  * and string `installedAt` and `updatedAt`.
  */
 export function hasRequiredManifestFields(data: Record<string, unknown>): boolean {
@@ -218,7 +219,7 @@ export function hasRequiredManifestFields(data: Record<string, unknown>): boolea
     !Array.isArray(data.plugins) ||
     typeof features !== 'object' ||
     features === null ||
-    typeof features.ambient !== 'boolean' ||
+    Array.isArray(features) ||
     typeof data.installedAt !== 'string' ||
     typeof data.updatedAt !== 'string'
   );
@@ -465,7 +466,7 @@ function withCurationMirror(features: ManifestData['features']): Record<string, 
  * Update a single feature field in the manifest. No-op when no manifest exists.
  * Reads, mutates, and writes atomically. The `updatedAt` timestamp is always refreshed.
  *
- * Use this in toggle commands (ambient, hud, curation, security) instead of
+ * Use this in toggle commands (hud, curation, security) instead of
  * the repeated read → if-exists → mutate → write pattern.
  */
 export async function syncManifestFeature<K extends keyof ManifestData['features']>(
@@ -563,30 +564,6 @@ export async function removeManifestPlugins(
   const isDoomed = doomedEntryTest(names);
   const before = (raw as { plugins: unknown[] }).plugins;
   return { ok: true, removed: before.filter((entry): entry is string => typeof entry === 'string' && isDoomed(entry)) };
-}
-
-/**
- * The plugin names `<devflowDir>/manifest.json` records as installed, or null when there is no usable record.
- * Read only: unlike {@link readManifest} it never heals, never takes the manifest lock and writes nothing, so
- * the file stays byte-identical. That is the property a selective uninstall needs. Its caller works from the
- * record as `removeManifestPlugins` does, and a heal would rewrite a manifest the uninstall did not mean to
- * touch (and write through a link in a legacy local install).
- *
- * A record must hold every required field.
- * If the record does not pass this check, return null so the caller can tell
- * "nothing recorded" from "nothing installed". Skip entries that are not strings.
- */
-export async function readManifestPlugins(devflowDir: string): Promise<string[] | null> {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8'));
-  } catch {
-    return null;
-  }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const record = raw as Record<string, unknown>;
-  if (!hasRequiredManifestFields(record)) return null;
-  return (record.plugins as unknown[]).filter((entry): entry is string => typeof entry === 'string');
 }
 
 /**

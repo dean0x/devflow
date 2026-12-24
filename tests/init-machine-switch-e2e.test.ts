@@ -29,7 +29,6 @@ import * as path from 'path';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
 import { systemManagedSettingsAtRisk } from './helpers/managed-settings.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
-import { hasAmbientHook } from '../src/cli/commands/ambient.js';
 import { hasHudStatusLine } from '../src/cli/commands/hud.js';
 import { addProxyHooks, applyProxyEnv, hasProxyHooks } from '../src/cli/commands/proxy.js';
 import { saveAgentMapping } from '../src/core/agent-models.js';
@@ -497,10 +496,9 @@ describe('init preserves the HUD forecast choice', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('init on→off re-init transitions', () => {
-  it('ambient, HUD, rules, curation and knowledge all turn off on re-init', async () => {
-    runInit(repoA, '--recommended', '--ambient', '--hud', '--rules', '--curation', '--knowledge');
+  it('HUD, rules, curation and knowledge all turn off on re-init', async () => {
+    runInit(repoA, '--recommended', '--hud', '--rules', '--curation', '--knowledge');
     const on = await readSettings();
-    expect(hasAmbientHook(on)).toBe(true);
     expect(hasHudStatusLine(on)).toBe(true);
     expect(existsSync(path.join(claudeDir(), 'rules', 'devflow'))).toBe(true);
     expect(await readManifestFeatures()).toMatchObject({ learning: true, knowledge: true });
@@ -511,11 +509,9 @@ describe('init on→off re-init transitions', () => {
     // Non-vacuity: curation is really on for the seeded queue before the re-init.
     expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
 
-    const out = runInit(repoA, '--recommended', '--no-ambient', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
-    expect(out).toMatch(/^[│ ]*Ambient mode: {4}disabled \(turn on: devflow init --ambient\)[ │]*$/m);
+    const out = runInit(repoA, '--recommended', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
     expect(out).toMatch(/^[│ ]*Curation: {8}disabled \(turn on: devflow curation --enable\)[ │]*$/m);
     const off = await readSettings();
-    expect(hasAmbientHook(off)).toBe(false);
     expect(hasHudStatusLine(off)).toBe(false);
     expect(existsSync(path.join(claudeDir(), 'rules', 'devflow'))).toBe(false);
     expect(await readManifestFeatures()).toMatchObject({

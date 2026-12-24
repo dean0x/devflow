@@ -227,15 +227,14 @@ describe('legacy local uninstall phases never touch HOME (AC-43, in-process)', (
     expect(confirmMessages.some(m => /safe-delete/i.test(m))).toBe(true);
   });
 
-  it('a selective local uninstall of the ambient plugin never purges the legacy rule under HOME', async () => {
+  it('a selective local uninstall removes legacy hooks without a write to HOME', async () => {
     const before = treeState(home);
-    const ambient = DEVFLOW_PLUGINS.filter(p => p.name === 'devflow-ambient');
-    expect(ambient).toHaveLength(1);
+    const selected = DEVFLOW_PLUGINS.filter(p => p.name === 'devflow-implement');
 
     await runSelectivePhaseForScope({
       claudeDir: path.join(repo, '.claude'),
       devflowDir: path.join(repo, '.devflow'),
-      selectedPlugins: ambient,
+      selectedPlugins: selected,
       verbose: false,
       scope: 'local',
     });

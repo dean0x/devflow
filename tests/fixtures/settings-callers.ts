@@ -3,7 +3,7 @@
  * target: Uses the Claude Code install destination selected by the caller.
  * user only: Uses user settings or machine state regardless of the install destination.
  * read only: Reports configuration or checks for an install without a write.
- * goes: Belongs to an ambient, memory or curation action or its cleanup code.
+ * goes: Belongs to a retired command, curation action or its cleanup code.
  * resolver: Selects, validates, or compares roots, or locates a source template.
  * core: Uses a Claude folder supplied by the caller, without an import from the target layer.
  */
@@ -31,11 +31,6 @@ function reviewed(file: string, rows: readonly Review[]): SettingsCaller[] {
 // Both use one settings write in persistFlagConfig.
 // src/cli/commands/init.ts: discoverRepoRoots is user only and reads user Claude history.
 export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
-  ...reviewed('src/cli/commands/ambient.ts', [
-    ['<module>', 'resolver call', 1, 'goes', 'Locates the legacy ambient commands rule.'],
-    ['createAmbientCommand.action', 'resolver call', 1, 'goes', 'Locates the folder that holds ambient hooks.'],
-    ['createAmbientCommand.action', 'settings path', 1, 'goes', 'Locates the file that holds ambient hooks.'],
-  ]),
   ...reviewed('src/cli/commands/curation.ts', [
     ['convergeInstalledVariants', 'resolver call', 1, 'goes', 'Locates the prompt copies for the curation switch.'],
     ['handleToggle', 'resolver call', 1, 'goes', 'Opens the backup session for the curation switch.'],

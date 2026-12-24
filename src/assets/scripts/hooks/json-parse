@@ -94,11 +94,6 @@ json_extract_cwd_field() {
   fi
 }
 
-# Extract the prompt that the UserPromptSubmit preamble uses.
-json_extract_cwd_prompt() {
-  json_extract_cwd_field "prompt"
-}
-
 # --- Hook output envelopes ---
 
 # Build SessionStart output. Usage: json_session_output "$CONTEXT" ["$SYSTEM_MESSAGE"]
@@ -106,9 +101,7 @@ json_extract_cwd_prompt() {
 # D-SYSTEMMESSAGE-ENVELOPE: the optional second argument is a message shown to the
 # user, carried in the top-level `systemMessage` key beside (never inside)
 # `hookSpecificOutput`; it does not enter the model's context. With ONE argument the
-# envelope holds the context alone, byte for byte (ensure-proxy and
-# session-start-orchestrator pass one; session-start-context and session-start-memory
-# pass two). With two:
+# envelope holds the context alone, byte for byte. With two:
 #   - a message and a context  -> both keys, hookSpecificOutput first;
 #   - a message and no context -> `systemMessage` alone, with NO hookSpecificOutput key;
 #   - an empty message         -> the one-argument envelope for that context.
@@ -137,20 +130,5 @@ json_session_output() {
       } else {} end) + {"systemMessage": $msg}'
   else
     node "$_JSON_HELPER" session-output "$ctx" "$msg"
-  fi
-}
-
-# Build UserPromptSubmit output. Usage: json_prompt_output "$CONTEXT"
-json_prompt_output() {
-  local ctx="$1"
-  if [ "$_HAS_JQ" = "true" ]; then
-    jq -n --arg ctx "$ctx" '{
-      "hookSpecificOutput": {
-        "hookEventName": "UserPromptSubmit",
-        "additionalContext": $ctx
-      }
-    }'
-  else
-    node "$_JSON_HELPER" prompt-output "$ctx"
   fi
 }

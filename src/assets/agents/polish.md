@@ -1,6 +1,6 @@
 ---
 name: Polish
-description: "Judgment-based clarity pass on recently changed code (naming, structure, consistency); keeps all behaviour. Use for 'make this code cleaner'; for a given mechanical change use Refactor."
+description: Simplifies code, removes duplication and improves readability without changing behavior.
 model: sonnet
 effort: medium
 skills:
