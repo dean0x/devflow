@@ -3,7 +3,8 @@ import * as p from '@clack/prompts';
 import { isOptInFeatureOn, writeMachineFeature } from '../../core/feature-switch.js';
 import { readGateManifest } from '../../core/gate-level.js';
 import { readInstalledVariants, variantRecordStatus, type VariantRecordStatus } from '../../core/installed-variants.js';
-import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import {
   applyVariantToggle,
   describePostingLeft,
@@ -92,7 +93,7 @@ export function createDesignCommand(packageRoot: string): Command {
         return;
       }
 
-      const claudeDir = getClaudeDirectory();
+      const { claudeDir } = getInstallTarget();
       const backups = await openBackupSessionOrFail({ claudeDir, devflowDir, packageRoot });
       if (backups === null) return;
       const enabled = options.enable === true;
