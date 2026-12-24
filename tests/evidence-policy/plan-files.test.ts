@@ -1813,6 +1813,7 @@ describe('plan-files.cjs collect', () => {
       const result = collect(['security=none'], list);
       expect(result.code).not.toBe(0);
       expect(result.line).toBe('');
+      expect(fs.readdirSync(dir)).toEqual([]);
     },
   );
 
@@ -1843,9 +1844,13 @@ describe('plan-files.cjs collect', () => {
       fs.symlinkSync(`${dir}-moved`, dir);
     }
     copy('s', report('Security'));
-    const before = fs.readdirSync(dir);
+    const entries = () => fs.readdirSync(dir).map(name => {
+      const { ino, mode } = fs.lstatSync(path.join(dir, name));
+      return { name, ino, mode };
+    });
+    const before = entries();
     expect(collect(['security=@written'])).toEqual({ code: 2, line: '' });
-    expect(fs.readdirSync(dir)).toEqual(before);
+    expect(entries()).toEqual(before);
     expect(fs.readFileSync(source, 'utf8')).toBe('untouched');
   }, childTestTimeout());
 
@@ -1917,6 +1922,29 @@ describe('plan-files.cjs collect', () => {
     expect(stderr).toEqual([expect.stringMatching(/^plan-files: performance: [^\n]+\n$/)]);
   });
 
+  it('gives each possible answer in argument order', () => {
+    copy('good', report('Testing'));
+    copy('start', 'No heading.\n');
+    copy('end', '# Performance Review Report\nNo end line.\n');
+    copy('mode', report('Complexity'));
+    fs.chmodSync(path.join(copies, 'mode.md'), 0o640);
+    copy('write', report('Regression'));
+    const rename = cjsFs.renameSync;
+    vi.spyOn(cjsFs, 'renameSync').mockImplementation((from, to) => {
+      if (to === path.join(dir, 'regression.md')) throw new Error('rename');
+      rename(from, to);
+    });
+    const answers = [
+      ['regression', 'write', 'not saved (write failed)'], ['complexity', 'mode', 'not saved (check failed)'],
+      ['reliability', 'none', 'no copy'], ['performance', 'end', 'not saved (no end line)'],
+      ['security', 'start', 'not saved (no start line)'], ['testing', 'good', 'saved'],
+    ];
+    expect(collect(answers.map(([name, id]) => `${name}=${id}`), [...answers.map(([name]) => name), 'review-summary'].join(','))).toEqual(
+      saveLines(...answers.map(([name, , answer]) => `${name}: ${answer}`)),
+    );
+    expect(fs.readdirSync(dir)).toEqual(['testing.md']);
+  });
+
   it.each(['temp', 'rename'])('reports write failed if %s publication fails', operation => {
     copy('s', report('Security'));
     if (operation === 'temp') vi.spyOn(cjsFs, 'mkdtempSync').mockImplementationOnce(() => { throw new Error('temp'); });
@@ -1977,7 +2005,7 @@ describe('plan-files.cjs collect', () => {
     expect(stderr).toEqual([]);
   });
 
-  it('refuses focus copies in a nonempty run but admits written files and the summary beside saved reports', () => {
+  it.each([0, 1])('refuses focus copies in a nonempty run but admits written files and the summary, with %i reports saved before', savedBefore => {
     const focuses = ['security', 'performance', 'architecture', 'complexity', 'consistency', 'regression', 'testing', 'reliability'];
     const list = [...focuses, 'review-summary'].join(',');
     const pairs = (value: string) => focuses.map(name => `${name}=${value}`);
@@ -1989,8 +2017,10 @@ describe('plan-files.cjs collect', () => {
       fs.chmodSync(stage, 0o640);
     });
     expect(collect(pairs('none'), list)).toEqual({ code: 2, line: '' });
-    expect(collect([pairs('@written')[0]], list)).toEqual(saveLines('security: saved'));
-    expect(collect(pairs('@written').slice(1), list)).toEqual(saveLines(...focuses.slice(1).map(name => `${name}: saved`)));
+    if (savedBefore > 0) expect(collect([pairs('@written')[0]], list)).toEqual(saveLines('security: saved'));
+    expect(collect(pairs('@written').slice(savedBefore), list)).toEqual(
+      saveLines(...focuses.slice(savedBefore).map(name => `${name}: saved`)),
+    );
     for (const name of focuses) {
       const final = path.join(dir, `${name}.md`);
       expect(fs.readFileSync(final, 'utf8') === report(name)).toBe(true);

@@ -101,7 +101,7 @@ describe('private report copies', () => {
 
   it('clears earlier copies and removes only old session folders', () => {
     arm();
-    fs.writeFileSync(target, report);
+    fs.writeFileSync(target, report, { mode: 0o600 });
     fs.writeFileSync(path.join(copies, `.claim-${now().getTime()}-${'a'.repeat(24)}.tmp`), '');
     const old = path.join(parent, 'old');
     const fresh = path.join(parent, 'new');
@@ -116,8 +116,12 @@ describe('private report copies', () => {
     for (const dir of [old, other]) fs.utimesSync(dir, past, past);
     fs.utimesSync(fresh, now(), now());
     fs.writeFileSync(path.join(parent, 'foreign'), 'untouched');
-    expect(claim().code).toBe(0);
+    const run = claim();
+    expect(run.code).toBe(0);
     expect(fs.readdirSync(copies)).toEqual([expect.stringMatching(/^\.claim-/)]);
+    expect(call(['collect', run.line.slice('RUN_DIR='.length), '--run', 'security,review-summary', 'security=agent-1'])).toEqual(
+      { code: 0, line: 'security: no copy' },
+    );
     expect(fs.readdirSync(parent).sort()).toEqual(['foreign', 'new', 'other.folder', sessionId].sort());
   });
 
@@ -241,9 +245,13 @@ describe('private report copies', () => {
     expect(fs.readFileSync(path.join(outside, relativeCopy), 'utf8')).toBe(report);
   }, childTestTimeout());
 
-  it.each(['parent permissions', 'session permissions', 'owner'])('does not use a copies folder with bad %s', defect => {
+  it.each([
+    { defect: 'parent group permissions', mode: 0o750 }, { defect: 'parent other permissions', mode: 0o705 },
+    { defect: 'session group permissions', mode: 0o750 }, { defect: 'session other permissions', mode: 0o705 },
+    { defect: 'owner', mode: undefined },
+  ])('does not use a copies folder with bad $defect', ({ defect, mode }) => {
     arm();
-    if (defect !== 'owner') fs.chmodSync(defect === 'parent permissions' ? parent : copies, 0o750);
+    if (mode !== undefined) fs.chmodSync(defect.startsWith('parent') ? parent : copies, mode);
     else {
       const lstat = cjsFs.lstatSync;
       vi.spyOn(cjsFs, 'lstatSync').mockImplementation((file, ...options) => {
@@ -420,9 +428,14 @@ describe('private report copies', () => {
       installScript();
       const before = entries();
       // Node creates a coverage file if the hook starts it.
-      runHook('PostToolUse', JSON.stringify(handback()), { NODE_V8_COVERAGE: path.join(root, 'coverage') });
+      const coverage = path.join(root, 'coverage');
+      const run = () => runHook('PostToolUse', JSON.stringify(handback()), { NODE_V8_COVERAGE: coverage });
+      run();
       expect(entries()).toEqual(before);
-    }, childTestTimeout());
+      arm();
+      run();
+      expect(fs.readdirSync(coverage)).not.toEqual([]);
+    }, childTestTimeout(2));
 
     it('writes nothing if Node is absent', () => {
       arm();
