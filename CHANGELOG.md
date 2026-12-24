@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **One bad report name does not stop other saves.** Each report gets its own result. The command shows each missing report in its reply.
+- **Code review can proceed without a remote or pull request.** The branch is ready if no other rule blocks it. The command reports the missing connection.
+- **Temp-file cleanup does not block the result.** Git removes files only through the cleanup commands in its steps. Browser tests use the supported form of the delete command.
+- **Command examples use full names.** Use the `/devflow:` prefix to select Devflow commands in Claude Code.
+
 ---
 
 ## [3.32.0] - 2026-12-24

@@ -37,7 +37,7 @@ updated: 2026-12-23
 - **KB-INV-13** Issue work goes to the Track agent and branch, PR and release work to Git: `/plan` and `/debug` spawn Track and no Git; `/implement` spawns Track (`prepare-task-issue`) only when an issue input is given or `ISSUE_REQUIRED` is `true`, then Git `setup-task` with the captured `ISSUE_ID`, `ISSUE_TYPE` and `ISSUE_SLUG`, each forwarded only if it matches Git's step 1c shape (a failing value is left out); a Track answer of only DEGRADED or an `(none)` ID is shown once and never retried. `tests/guards/git-track-roles.test.ts` reads the compiled commands and docs.
 - **KB-INV-14** `/code-review`, `/bug-analysis` and `/research` save reports with `collect`. Agents return the whole report and get no save path. Their hooks keep temporary copies. Synthesize gets a status list.
 - **KB-INV-15** Posting and the head marker need every report and the summary `saved`; summary content is read only from a saved summary; the marker holds the commit captured before the diff.
-- **KB-INV-16** A report host supplies its run folder and run names. It expands `report_save` once. The first `collect` call checks the folder before it saves anything.
+- **KB-INV-16** A report host supplies its run folder and uses the run names to track save status. It expands `report_save` once. The first `collect` call checks the folder before it saves anything.
 - **KB-AP-11** Change report boundary lines in the agent template and `plan-files.cjs` together. Keep the host names and preparatory files in step with the script.
 - **KB-AP-12** Only `no copy` permits a fallback: one Write of the exact reply, then `collect` with `@written`. Use no other write method or new spawn. The failure reasons are a closed set.
 - **KB-AP-13** Do not remove a session copy folder on its age alone: a claim can refresh it after the check. Remove only old entries, then use `rmdir`, which keeps a folder that holds a fresh claim marker.
@@ -97,9 +97,9 @@ A provider-neutral vocabulary replaced the old GitHub-bound `#issue-number` plac
 
 ## Report saves: `_report_save.mds`
 
-`report_save(command, run_dir)` gives `collect` the full run list and one name and agent ID per reply (KB-INV-14). Synthesize reads only reports that `REPORTS:` marks `saved`.
+`report_save(command, run_dir)` gives `collect` one `name=value` pair per reply (KB-INV-14). Synthesize reads only reports that `REPORTS:` marks `saved`.
 
-The host supplies the run folder and names (KB-INV-16). Double braces mark MDS parameters. Single braces stay as text in the compiled command. `report_wait()` sets a timer of 3600 seconds per group and marks late replies `no reply`. The summary uses the same save steps and run names in a separate call.
+The host supplies the run folder (KB-INV-16). The call has no separate name list. A bad or repeated name refuses only the pairs with that name. Double braces mark MDS parameters. Single braces stay as text in the compiled command. `report_wait()` sets a timer of 3600 seconds per group and marks late replies `no reply`. The summary uses the same save steps with its own name.
 
 The first `collect` call allows only the family's preparatory files. Reviews and bug analysis admit `pr-description.txt`. The fetch removes `pr-description.tmp` before this call. A whole-call failure stops saves and skips synthesis. For `no copy`, the command can Write the exact reply to `{name}.md.part`. A separate `collect` call with `@written` checks each staged file before it gives it a final name.
 

@@ -19,14 +19,14 @@ Devflow fixes this. Install once, forget about it.
 One feature, four commands, bird's-eye view — each command is an agent pipeline, not a prompt:
 
 ```text
-you: /plan add rate limiting to the /api/upload endpoint
+you: /devflow:plan add rate limiting to the /api/upload endpoint
 
   Skim · Explore         orient in the codebase (at depth normal) — relevant modules, existing middleware patterns
   Design                 gap analysis: completeness, security, performance
   Plan · Synthesize      PR-ready plan document → .devflow/docs/design/
   Git                    traceable issue #42 opened
 
-you: /implement (hand it the plan)
+you: /devflow:implement (hand it the plan)
 
   Git                    branch feat/42-rate-limit-upload
   Code                   implements the plan — your learned decisions, pitfalls, and feature knowledge preloaded
@@ -36,13 +36,13 @@ you: /implement (hand it the plan)
   Test                   5/5 QA scenarios pass
   Git                    PR opened → CI green ✓
 
-you: /code-review
+you: /devflow:code-review
 
   Review ×12             security, architecture, performance, complexity, … (up to 20, in parallel)
   Synthesize             18 findings ranked by severity + confidence
-  /code-review           saves the focus reports and review-summary.md from the replies
+  /devflow:code-review           saves the focus reports and review-summary.md from the replies
 
-you: /resolve
+you: /devflow:resolve
 
   Triage                 every finding validated against a blast-radius matrix — 11 fix-now, 3 by design, 4 false positives
   Code ×11               each real issue fixed
@@ -77,7 +77,7 @@ This is the **orchestrated flow**. You stay in control at each step. With ambien
 
 **Your issue tracker, not just GitHub.** Track uses GitHub, Jira or Linear. Set the machine default with `devflow init --tracker <id>` or `devflow tracker --set <id>`. A repository can select its own tracker in `.devflow/project.json`. Every install includes the references for all providers. Devflow installs the background Setup agent unless you own an agent named Setup. For Jira and Linear, Setup learns conventions from the first repository that uses each provider. It saves the project key, issue types, required fields, transitions and reference format in `~/.devflow/tracker/{provider}.md`. You can edit these files, and uninstall keeps them. Track makes no tracker call if the file names a different provider. For Jira and Linear, Track and Setup use the servers you allow with `devflow tracker --servers`. **GitHub is the default.** It needs no setup run or conventions file.
 
-**Full lifecycle.** Beyond the core flow: `/explore` maps a codebase into knowledge bases, `/research` runs multi-type research with trust-aware synthesis, `/debug` investigates with competing hypotheses in parallel, `/bug-analysis` hunts bugs before review, `/self-review` runs Polish + Harden quality passes, and `/release` ships with learned configuration.
+**Full lifecycle.** Beyond the core flow: `/devflow:explore` maps a codebase into knowledge bases, `/devflow:research` runs multi-type research with trust-aware synthesis, `/devflow:debug` investigates with competing hypotheses in parallel, `/devflow:bug-analysis` hunts bugs before review, `/devflow:self-review` runs Polish + Harden quality passes, and `/devflow:release` ships with learned configuration.
 
 **Everything is composable.** 20 plugins (12 core + 8 optional). Install only what you need.
 
@@ -157,22 +157,22 @@ To keep the knowledge bases or conventions local, add `.devflow/features/` or `.
 
 | Command | What it does |
 |---------|-------------|
-| `/explore` | Codebase exploration with optional knowledge base creation |
-| `/research` | Multi-type research with trust-aware synthesis |
-| `/plan` | Design pipeline: explore (at depth `normal`) → gap analysis → design → PR-ready plan document |
-| `/implement` | Execute plan: accepts plan documents from `/plan`, issues, or task descriptions → PR |
-| `/self-review` | Polish + Harden quality pass |
-| `/code-review` | Multi-perspective parallel code review |
-| `/resolve` | Validate and fix all review issues |
-| `/debug` | Competing hypothesis investigation |
-| `/bug-analysis` | Proactive bug finding with static and semantic analysis |
-| `/release` | Adaptive release with learned configuration |
+| `/devflow:explore` | Codebase exploration with optional knowledge base creation |
+| `/devflow:research` | Multi-type research with trust-aware synthesis |
+| `/devflow:plan` | Design pipeline: explore (at depth `normal`) → gap analysis → design → PR-ready plan document |
+| `/devflow:implement` | Execute plan: accepts plan documents from `/devflow:plan`, issues, or task descriptions → PR |
+| `/devflow:self-review` | Polish + Harden quality pass |
+| `/devflow:code-review` | Multi-perspective parallel code review |
+| `/devflow:resolve` | Validate and fix all review issues |
+| `/devflow:debug` | Competing hypothesis investigation |
+| `/devflow:bug-analysis` | Proactive bug finding with static and semantic analysis |
+| `/devflow:release` | Adaptive release with learned configuration |
 
 See [docs/commands.md](https://github.com/dean0x/devflow/blob/main/docs/commands.md) for detailed usage.
 
-If a focus report or the summary is missing, `/code-review` posts no summary comment and does not update its head marker.
+If a focus report or the summary is missing, `/devflow:code-review` posts no summary comment and does not update its head marker.
 
-**PR-comment publication** for `/code-review` and `/resolve` is visibility-gated (counts-only stub on public repos by default) and every posted body is secret-scrubbed before it leaves your machine. Configure via `reviewPublication` (`auto`, `full` or `off`) in your personal `.devflow/config.json`; a team value in [`.devflow/project.json`](#team-settings) is only a ceiling: it can lower yours, never raise it. A summary section whose heading starts with the word `Private`, for example `## Private notes`, stays out of the comment. Under a `required` evidence policy, `off` still posts the counts-only stub, so a record reaches the PR unless no public text remains. The [test-plan evidence](#test-plan-evidence) comment is a stub unless `reviewPublication` is `full` — details in [docs/commands.md](https://github.com/dean0x/devflow/blob/main/docs/commands.md).
+**PR-comment publication** for `/devflow:code-review` and `/devflow:resolve` is visibility-gated (counts-only stub on public repos by default) and every posted body is secret-scrubbed before it leaves your machine. Configure via `reviewPublication` (`auto`, `full` or `off`) in your personal `.devflow/config.json`; a team value in [`.devflow/project.json`](#team-settings) is only a ceiling: it can lower yours, never raise it. A summary section whose heading starts with the word `Private`, for example `## Private notes`, stays out of the comment. Under a `required` evidence policy, `off` still posts the counts-only stub, so a record reaches the PR unless no public text remains. The [test-plan evidence](#test-plan-evidence) comment is a stub unless `reviewPublication` is `full` — details in [docs/commands.md](https://github.com/dean0x/devflow/blob/main/docs/commands.md).
 
 ## Team settings
 
@@ -195,7 +195,7 @@ Each key is checked on its own, so one bad value never disables the rest: a bad 
 
 `config.json` is personal, so it must not be committed. A `config.json` that git tracks is ignored as if it were absent — otherwise a branch could commit `"reviewPublication":"full"` for whoever reviews it — and `devflow tracker|memory|curation|knowledge|gates --status` say so, with the fix: untrack the tracked entry with `git rm --cached`, then check or delete the file, because untracking leaves the committed bytes on disk as your personal file. Commands never read the file themselves — one local resolver folds it with your `config.json` and the machine settings, without touching the network.
 
-**Gate level.** The gate level (`full`, `standard` or `lean`) is not a narrow-only switch: your personal `.devflow/config.json` may carry a top-level `"gateLevel"` key that raises or lowers the machine default, which sits in `~/.devflow/manifest.json`, and `standard` applies when neither is set. `devflow init` asks for the machine default (an interactive run only; `devflow init --gate-level <full|standard|lean>` sets it with no prompt, and `--recommended` or a non-interactive init keeps the stored value), and `devflow gates --set <level>` changes it later. A `gateLevel` in `project.json` is ignored, and no command writes the personal key. A malformed value reads as `full`. `/code-review` and `/plan` read the level: `standard` and `lean` run fewer review focuses and fewer planning agents. The security checks and, in `/plan`, the design review run at every level and depth. The compliance gap agent runs on its own trigger at every level and depth. At `lean` and at no other level, `/implement` has Validate run your project's `lint-pack` script last (template in `templates/lint-pack/`). The script finds the faults a linter does not, such as a removed flag that a doc still names. To clear a match that you accept, add an allow glob to `.lint-pack.conf`. Run `devflow gates --set full` to keep Polish and the full `/plan` shape; `/plan` also proposes a per-run depth at Gate 0, and the full shape needs depth `normal` (a raise signal never gets `small`). `/implement` and `/resolve` also read the level and name it in their report. At `standard` and `lean` they skip Polish, and `full` keeps it. At `lean`, `/implement` also skips Harden on a docs-only diff (the root `README.md`, the root `CHANGELOG.md` or `.md` files under the root `docs/` that no agent loads as instructions, with the compliance lens `off`), and its report says `Harden: ran` or `Harden: SKIPPED (docs-only diff)`. Run `devflow gates --set standard` or `--set full` to keep Harden on every diff. At `standard` and `lean`, `/implement` runs one Evaluate pass. Evaluate reports a missed or partly met criterion or plan step, a behaviour defect, intent drift, unrequested additions, and a missing or weak test that a criterion or plan step asks for. It leaves out docs, KB, CHANGELOG, comment and cosmetic items that no criterion or plan step names. After a misalignment, one Fix round runs and Evaluate does not run again. When Fix completes, Validate and QA cover the fix and the report shows `MISALIGNED (fixed once, not re-checked)`. Run `devflow gates --set full` to keep up to two Fix rounds, each checked again. `/resolve` applies severity tiers at `standard` and `lean`: it fixes the findings that it keeps, fixes a prose-only MEDIUM finding with text edits alone, and sends lower findings to one backlog issue through manage-debt. A security finding is fixed or escalated at every level, and `full` still fixes a pre-existing finding in a touched file. Run `devflow gates --set full` to keep the `/resolve` fix of every FIX_NOW item as before. A level reference that cannot be read applies no row and keeps the level; `/plan` applies `full` at depth `normal`, also for a missing or malformed row. After updating, run `devflow init`. See the [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#gate-level).
+**Gate level.** The gate level (`full`, `standard` or `lean`) is not a narrow-only switch: your personal `.devflow/config.json` may carry a top-level `"gateLevel"` key that raises or lowers the machine default, which sits in `~/.devflow/manifest.json`, and `standard` applies when neither is set. `devflow init` asks for the machine default (an interactive run only; `devflow init --gate-level <full|standard|lean>` sets it with no prompt, and `--recommended` or a non-interactive init keeps the stored value), and `devflow gates --set <level>` changes it later. A `gateLevel` in `project.json` is ignored, and no command writes the personal key. A malformed value reads as `full`. `/devflow:code-review` and `/devflow:plan` read the level: `standard` and `lean` run fewer review focuses and fewer planning agents. The security checks and, in `/devflow:plan`, the design review run at every level and depth. The compliance gap agent runs on its own trigger at every level and depth. At `lean` and at no other level, `/devflow:implement` has Validate run your project's `lint-pack` script last (template in `templates/lint-pack/`). The script finds the faults a linter does not, such as a removed flag that a doc still names. To clear a match that you accept, add an allow glob to `.lint-pack.conf`. Run `devflow gates --set full` to keep Polish and the full `/devflow:plan` shape; `/devflow:plan` also proposes a per-run depth at Gate 0, and the full shape needs depth `normal` (a raise signal never gets `small`). `/devflow:implement` and `/devflow:resolve` also read the level and name it in their report. At `standard` and `lean` they skip Polish, and `full` keeps it. At `lean`, `/devflow:implement` also skips Harden on a docs-only diff (the root `README.md`, the root `CHANGELOG.md` or `.md` files under the root `docs/` that no agent loads as instructions, with the compliance lens `off`), and its report says `Harden: ran` or `Harden: SKIPPED (docs-only diff)`. Run `devflow gates --set standard` or `--set full` to keep Harden on every diff. At `standard` and `lean`, `/devflow:implement` runs one Evaluate pass. Evaluate reports a missed or partly met criterion or plan step, a behaviour defect, intent drift, unrequested additions, and a missing or weak test that a criterion or plan step asks for. It leaves out docs, KB, CHANGELOG, comment and cosmetic items that no criterion or plan step names. After a misalignment, one Fix round runs and Evaluate does not run again. When Fix completes, Validate and QA cover the fix and the report shows `MISALIGNED (fixed once, not re-checked)`. Run `devflow gates --set full` to keep up to two Fix rounds, each checked again. `/devflow:resolve` applies severity tiers at `standard` and `lean`: it fixes the findings that it keeps, fixes a prose-only MEDIUM finding with text edits alone, and sends lower findings to one backlog issue through manage-debt. A security finding is fixed or escalated at every level, and `full` still fixes a pre-existing finding in a touched file. Run `devflow gates --set full` to keep the `/devflow:resolve` fix of every FIX_NOW item as before. A level reference that cannot be read applies no row and keeps the level; `/devflow:plan` applies `full` at depth `normal`, also for a missing or malformed row. After updating, run `devflow init`. See the [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#gate-level).
 
 ## Evidence policy
 
@@ -211,12 +211,12 @@ How much evidence a change must carry is a team decision, so it lives in the fil
 
 | | `standard` | `required` |
 |---|---|---|
-| Tracker issue | optional — `/plan` offers to create one | mandatory — `/plan` creates or enriches one; `/implement` without one records a self-attested exception or stops |
-| Test plan | written and shown on the PR when there is one; a missing plan is only reported | mandatory — `/implement` without one records a self-attested exception or stops |
+| Tracker issue | optional — `/devflow:plan` offers to create one | mandatory — `/devflow:plan` creates or enriches one; `/devflow:implement` without one records a self-attested exception or stops |
+| Test plan | written and shown on the PR when there is one; a missing plan is only reported | mandatory — `/devflow:implement` without one records a self-attested exception or stops |
 | Naming conventions | not learned, not applied | learned once into `.devflow/conventions.md`, then applied to branch names and PR titles |
-| External review threads | left alone | `/resolve` replies to them and resolves the ones it verifiably fixed |
-| Merge readiness | not checked by `/resolve` | `/resolve` checks it, and READY needs a trusted non-author approval |
-| Releases | no trace gate (`--dry-run` still shows the trace) | `/release` maps every commit since the last release to its issue; untraced commits are attested or the release halts; shipped issues are back-linked and added to the release marker |
+| External review threads | left alone | `/devflow:resolve` replies to them and resolves the ones it verifiably fixed |
+| Merge readiness | not checked by `/devflow:resolve` | `/devflow:resolve` checks it, and READY needs a trusted non-author approval |
+| Releases | no trace gate (`--dry-run` still shows the trace) | `/devflow:release` maps every commit since the last release to its issue; untraced commits are attested or the release halts; shipped issues are back-linked and added to the release marker |
 | `reviewPublication: off` | no PR comment | the counts-only stub still posts, unless no public text remains |
 
 **Defaults.** With no committed `evidence` and no `policy.json` the policy is `standard`, unless compliance is enabled on the machine running devflow — at any framework count — which makes it `required` there, or the repository's `project.json` carries a `compliance` key — on the default branch, its tracking copy or the working tree, whatever its value — which makes it `required` everywhere.
@@ -243,7 +243,7 @@ A TP that checks this branch's PR title, body or labels runs after the PR opens.
 
 For a planned local failure, append ` [expect-exit: <k>]` (1 to 125) and claim `TP-<n>=PASS:<k>` with the true exit; the script reads only the exit.
 
-`/plan` writes the lines, and `/implement` checks them before any code is written. The PR body carries them as a test-plan block between `<!-- devflow:test-plan -->` markers. The Test agent records a claim per line — `PASS`, `FAIL` or `SKIP` at a commit — and the evidence scripts, never a prompt, turn each claim into one of six states:
+`/devflow:plan` writes the lines, and `/devflow:implement` checks them before any code is written. The PR body carries them as a test-plan block between `<!-- devflow:test-plan -->` markers. The Test agent records a claim per line — `PASS`, `FAIL` or `SKIP` at a commit — and the evidence scripts, never a prompt, turn each claim into one of six states:
 
 | State | Meaning |
 |---|---|
@@ -254,7 +254,7 @@ For a planned local failure, append ` [expect-exit: <k>]` (1 to 125) and claim `
 | `FAILED` | a fail, a local exit code that differs from the expected exit, or a failed CI run |
 | `INDETERMINATE` | something the verdict needs could not be resolved, such as a CI run still in progress or expired |
 
-Only the first two count as verified, and the block ticks exactly those lines. `update-pr-evidence` re-derives every state at the PR's head, updates the block — reduced to one counts line when the lines would push the body past its size limit — and edits the evidence comment your login posted so it names the new head. It posts a new comment only when your login has none, or when a newer evidence comment from another user follows it. `/implement` and `/resolve` both refresh it.
+Only the first two count as verified, and the block ticks exactly those lines. `update-pr-evidence` re-derives every state at the PR's head, updates the block — reduced to one counts line when the lines would push the body past its size limit — and edits the evidence comment your login posted so it names the new head. It posts a new comment only when your login has none, or when a newer evidence comment from another user follows it. `/devflow:implement` and `/devflow:resolve` both refresh it.
 
 The evidence comment is a counts-only **STUB** unless `reviewPublication` is `full`. **FULL** adds the scenario table, with links to the CI runs, and the reasons for any self-attested exception, and falls back to the STUB above 55,000 characters. `off` posts no evidence comment, except under a `required` policy, where it becomes the STUB. A self-attested exception — no tracker issue, or no test plan — is recorded in the PR body under `## Evidence Exceptions`, with who attested it and when.
 

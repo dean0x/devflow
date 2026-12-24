@@ -85,7 +85,7 @@ Beyond session memory, Devflow persists architectural decisions and known pitfal
 
 Both files are generated from the local curation ledger and never edited by hand. The Curate agent rewrites an entry in place when its lesson sharpens, and the store keeps its prior wording in `.devflow/curation/decisions-history.jsonl`; a retired entry leaves the rendered body and is listed, with its number, in the file's Inactive table.
 
-These files are read by Review agents automatically during `/code-review`.
+These files are read by Review agents automatically during `/devflow:code-review`.
 
 ## Documentation Structure
 
@@ -95,10 +95,10 @@ Devflow creates project documentation in `.devflow/docs/`:
 .devflow/docs/
 ├── reviews/{branch-slug}/              # Review reports per branch
 │   └── {timestamp}/                   # Timestamped review directory
-│       ├── {focus}.md                 # /code-review saves the Review replies
-│       ├── review-summary.md          # /code-review saves the Synthesize reply
-│       └── resolution-summary.md      # Written by /resolve
+│       ├── {focus}.md                 # /devflow:code-review saves the Review replies
+│       ├── review-summary.md          # /devflow:code-review saves the Synthesize reply
+│       └── resolution-summary.md      # Written by /devflow:resolve
 └── design/                            # Implementation plans
 ```
 
-The incremental head markers are not part of this tree. `/code-review` and `/bug-analysis` keep each marker under the git directory of the worktree, at `<git dir>/devflow/reviews/{branch-slug}/.last-review-head` and `<git dir>/devflow/bug-analysis/{branch-slug}/.last-analysis-head`. `<git dir>` is the path that `git rev-parse --absolute-git-dir` prints. Each worktree has its own markers. Each marker records the commit that the command selected before it built the diff.
+The incremental head markers are not part of this tree. `/devflow:code-review` and `/devflow:bug-analysis` keep each marker under the git directory of the worktree, at `<git dir>/devflow/reviews/{branch-slug}/.last-review-head` and `<git dir>/devflow/bug-analysis/{branch-slug}/.last-analysis-head`. `<git dir>` is the path that `git rev-parse --absolute-git-dir` prints. Each worktree has its own markers. Each marker records the commit that the command selected before it built the diff.
