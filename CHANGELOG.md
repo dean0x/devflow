@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Code review can proceed without a remote or pull request.** The branch is ready if no other rule blocks it. The command reports the missing connection.
 - **Temp-file cleanup does not block the result.** Git removes files only through the cleanup commands in its steps. Browser tests use the supported form of the delete command.
 - **Command examples use full names.** Use the `/devflow:` prefix to select Devflow commands in Claude Code.
+- **The status line no longer goes blank in long sessions.** Each draw reads only the new part of the session file, so the size of the file does not matter.
+- **One slow part no longer blanks the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). The line shows the parts that are ready and names the others, for example `not ready: git`.
+- **The status line shows no false Git values** ([#650](https://github.com/dean0x/devflow/issues/650)). When Git does not answer in time, the branch shows `?`, not a clean tree. Unknown counts do not show as zero.
+- **The update check does not slow the status line** ([#650](https://github.com/dean0x/devflow/issues/650)). It runs in the background once a day, or once an hour after a failure.
 
 ---
 

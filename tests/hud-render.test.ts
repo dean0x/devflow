@@ -10,6 +10,7 @@ import {
   resolveComponents,
 } from '../src/hud/config.js';
 import { stripAnsi } from '../src/hud/colors.js';
+import { REFRESH_VERSION_ARG, refreshLatestVersion } from '../src/hud/components/version-badge.js';
 import type { GatherContext, HudConfig, ComponentId, StdinData } from '../src/hud/types.js';
 
 // The version badge asks npm for the latest devflow-kit version. Every npm call gets this
@@ -17,24 +18,33 @@ import type { GatherContext, HudConfig, ComponentId, StdinData } from '../src/hu
 // The default is older than any checkout, so the badge stays hidden unless a test sets it.
 const { DEFAULT_NPM_LATEST, npmLatest } = vi.hoisted(() => {
   const version = '0.0.0';
-  return { DEFAULT_NPM_LATEST: version, npmLatest: { version } };
+  return { DEFAULT_NPM_LATEST: version, npmLatest: { version } as { version: string | null } };
 });
+
+/** The processes that a draw starts and does not wait for. None of them runs. */
+const spawned = vi.hoisted((): string[][] => []);
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const execFile = (file: string, ...rest: unknown[]): unknown => {
     const callback = rest[rest.length - 1];
     if (file === 'npm') {
-      if (typeof callback === 'function') callback(null, JSON.stringify(npmLatest.version), '');
+      const failure = npmLatest.version === null ? new Error('no registry') : null;
+      if (typeof callback === 'function') callback(failure, JSON.stringify(npmLatest.version), '');
       return undefined;
     }
     return (actual.execFile as (...args: unknown[]) => unknown)(file, ...rest);
   };
-  return { ...actual, execFile };
+  const spawn = (_file: string, args: string[]): unknown => {
+    spawned.push(args.slice(1));
+    return { on: () => undefined, unref: () => undefined };
+  };
+  return { ...actual, execFile, spawn };
 });
 
 afterEach(() => {
   npmLatest.version = DEFAULT_NPM_LATEST;
+  spawned.length = 0;
 });
 
 function makeCtx(
@@ -62,6 +72,7 @@ function makeCtx(
       lastTag: null,
       commitsSinceTag: 0,
       worktreeCount: 1,
+      timedOut: false,
     },
     transcript: null,
     usage: null,
@@ -142,7 +153,7 @@ describe('render', () => {
         limitReached: null,
         observedAt: Date.now(),
       },
-      transcript: { tools: [], agents: [], todos: { completed: 1, total: 2 }, skills: [] },
+      transcript: { todos: { completed: 1, total: 2 }, skills: [] },
     });
     const output = await render(ctx);
     const lines = output.split('\n').map((l) => stripAnsi(l));
@@ -175,8 +186,6 @@ describe('render', () => {
       sessionStartTime: Date.now() - 5 * 60 * 1000,
       usage: { fiveHourPercent: 20, sevenDayPercent: null, fiveHourResetsAt: null, sevenDayResetsAt: null },
       transcript: {
-        tools: [],
-        agents: [],
         todos: { completed: 2, total: 4 },
         skills: [],
       },
@@ -230,8 +239,6 @@ describe('render', () => {
       sessionStartTime: Date.now() - 5 * 60 * 1000,
       usage: { fiveHourPercent: 20, sevenDayPercent: null, fiveHourResetsAt: null, sevenDayResetsAt: null },
       transcript: {
-        tools: [],
-        agents: [],
         todos: { completed: 1, total: 3 },
         skills: [],
       },
@@ -383,6 +390,19 @@ describe('provider quota lines', () => {
   });
 });
 
+describe('parts that are not ready (D-HUD-PART-LIMIT)', () => {
+  it('names them at the end of the first line and keeps the rest', async () => {
+    const lines = stripAnsi(await render(makeCtx({ git: null, notReady: ['git', 'quota'] }))).split('\n');
+    expect(lines[0]).toBe('project \u00B7 not ready: git, quota');
+    expect(lines.length).toBeGreaterThan(1);
+  });
+
+  it('is the whole line when nothing else shows', async () => {
+    const config = { enabled: true, detail: false, forecast: false, components: ['gitBranch' as const] };
+    expect(stripAnsi(await render(makeCtx({ git: null, notReady: ['git'], config })))).toBe('not ready: git');
+  });
+});
+
 describe('version badge', () => {
   let devflowDir: string;
 
@@ -402,14 +422,64 @@ describe('version badge', () => {
 
   it('shows the update badge when npm has a newer version than the install', async () => {
     npmLatest.version = '3.1.0';
+    await refreshLatestVersion(devflowDir);
 
     expect(stripAnsi(await renderBadge())).toBe('\u2726 Devflow v3.1.0 \u00B7 update: npx devflow-kit@latest init');
   });
 
   it('shows no badge when the install is the latest version', async () => {
     npmLatest.version = '3.0.0';
+    await refreshLatestVersion(devflowDir);
 
     expect(await renderBadge()).toBe('');
+  });
+
+  it('starts one check of its own process when a check is due, and draws without it', async () => {
+    expect(await renderBadge()).toBe('');
+    expect(await renderBadge()).toBe('');
+    expect(spawned).toEqual([[REFRESH_VERSION_ARG]]);
+  });
+
+  it('starts no check for a day after a good one, and shows the known version after that', async () => {
+    npmLatest.version = '3.1.0';
+    await refreshLatestVersion(devflowDir);
+    const clock = vi.spyOn(Date, 'now');
+    const start = Date.now();
+    try {
+      clock.mockReturnValue(start + 23 * 3_600_000);
+      expect(await renderBadge()).toContain('v3.1.0');
+      expect(spawned).toEqual([]);
+      clock.mockReturnValue(start + 25 * 3_600_000);
+      expect(await renderBadge()).toContain('v3.1.0');
+      expect(spawned).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('asks a registry that fails once an hour', async () => {
+    npmLatest.version = null;
+    const clock = vi.spyOn(Date, 'now');
+    const start = Date.now();
+    try {
+      clock.mockReturnValue(start);
+      await renderBadge();
+      await refreshLatestVersion(devflowDir);
+      clock.mockReturnValue(start + 59 * 60_000);
+      await renderBadge();
+      expect(spawned).toHaveLength(1);
+      clock.mockReturnValue(start + 61 * 60_000);
+      await renderBadge();
+      expect(spawned).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('starts no check when the cache folder can not be written', async () => {
+    fs.writeFileSync(path.join(devflowDir, 'cache'), 'a file in place of the folder');
+    expect(await renderBadge()).toBe('');
+    expect(spawned).toEqual([]);
   });
 });
 

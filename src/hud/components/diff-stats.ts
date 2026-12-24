@@ -6,6 +6,7 @@ export default async function diffStats(
 ): Promise<ComponentResult | null> {
   if (!ctx.git) return null;
   const { filesChanged, additions, deletions } = ctx.git;
+  if (filesChanged === null || additions === null || deletions === null) return null;
   if (filesChanged === 0 && additions === 0 && deletions === 0) return null;
   const filePart = filesChanged > 0
     ? `${filesChanged} file${filesChanged === 1 ? '' : 's'}`

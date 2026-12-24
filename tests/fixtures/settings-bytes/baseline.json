@@ -574,6 +574,7 @@
       ".devflow/scripts/hud/cost-history.js",
       ".devflow/scripts/hud/git.js",
       ".devflow/scripts/hud/index.js",
+      ".devflow/scripts/hud/part-limit.js",
       ".devflow/scripts/hud/render.js",
       ".devflow/scripts/hud/stdin.js",
       ".devflow/scripts/hud/token-format.js",

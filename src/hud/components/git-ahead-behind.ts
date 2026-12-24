@@ -6,7 +6,7 @@ export default async function gitAheadBehind(
 ): Promise<ComponentResult | null> {
   if (!ctx.git) return null;
   const { ahead, behind } = ctx.git;
-  if (ahead === 0 && behind === 0) return null;
+  if (ahead === null || behind === null || (ahead === 0 && behind === 0)) return null;
   const rawParts: string[] = [];
   if (ahead > 0) rawParts.push(`${ahead}\u2191`);
   if (behind > 0) rawParts.push(`${behind}\u2193`);

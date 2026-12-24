@@ -127,7 +127,7 @@ async function ledgerPresent(ledgerPath: string): Promise<boolean> {
  * Count the ledger the hooks write for a session started in `cwd`: the ledger
  * root (getLedgerRoot — the main checkout in a linked worktree, the repository
  * root from a subdirectory), or `cwd` itself outside a git work tree. One git
- * call, bounded by the HUD's per-command budget; run it alongside the git
+ * call, bounded by LEDGER_ROOT_TIMEOUT_MS; run it alongside the git
  * status gather, not after it (D-LEDGER-MAIN-WORKTREE). Where the old ledger folder
  * still stands it adds the move notice (gatherMoveNotice): any notice when both counts
  * are zero, a skip notice only when a count is above zero.
