@@ -26,6 +26,10 @@ function reviewed(file: string, rows: readonly Review[]): SettingsCaller[] {
   return rows.map(([scope, kind, count, classification, reason]) => ({ file, scope, kind, count, class: classification, reason }));
 }
 
+// Indirect settings callers (not matched by the path guard):
+// src/cli/commands/flags.ts: Session flags are target; machine flags are user only.
+// Both use one settings write in persistFlagConfig.
+// src/cli/commands/init.ts: discoverRepoRoots is user only and reads user Claude history.
 export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
   ...reviewed('src/cli/commands/ambient.ts', [
     ['<module>', 'resolver call', 1, 'goes', 'Locates the legacy ambient commands rule.'],
