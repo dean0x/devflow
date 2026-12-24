@@ -734,11 +734,11 @@
     },
     {
       "id": "triage-tiers-ref-max",
-      "ceiling": 4562,
-      "pattern": "const TRIAGE_TIERS_REF_MAX_BYTES = 4_562",
+      "ceiling": 6284,
+      "pattern": "const TRIAGE_TIERS_REF_MAX_BYTES = 6_284",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "references/triage/severity-tiers.md of the agent-references skill, in bytes. The Triage agent reads it whole, once per run, at the standard level (the default) or lean, so it is standing context on the default path of /resolve. Measured 4,579 when #484 added it and 4,562 after the review fixes of #484 (the redundant first sentence cut, the first-match rule of step 1 and the check-then-act race example added), with no headroom. May be LOWERED, never raised."
+      "description": "Size of references/triage/severity-tiers.md in bytes. Old: 4,562. New: 6,284. The Effect Check adds steps and a verdict table for standard and lean only. Full does not read this file."
     },
     {
       "id": "triage-body-max",

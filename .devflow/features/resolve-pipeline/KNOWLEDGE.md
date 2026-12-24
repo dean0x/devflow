@@ -31,9 +31,9 @@ updated: 2026-12-24
 - **KB-INV-16** /implement splits by one rule (`SPLIT_FRAGMENTS`; no plan is SINGLE) and passes `{branch_diff}` (`git diff --name-only --diff-filter=d {BASE_REF}...HEAD`) as `FILES_CHANGED` to Polish, Harden, Evaluate, Validate and Test, never the Code agent's list; a non-zero diff exit stops the run, and an empty list counts only with exit 0.
 - **KB-INV-17** A failed or malformed read of `resolve-levels.md` applies no row in any worktree, keeps every worktree's `GATE_LEVEL` and says `level reference unreadable: no level rows applied`; no level touches the Triage security gate, ESCALATED, the Verification Gate, the CI gate or the compliance directive, and Global Triage, Batch FIX_NOW, Fix and Manage Debt never take `skip` (a row or Rules bullet that breaks this is malformed).
 - **KB-INV-18** `BASE_REF` comes from `resolve-base.cjs` once, before any branch diff, and every base name is checked against `STRICT_NAME_RE` (each prompt copy equal, held by `tests/guards/base-ref-guard.test.ts`); the Base Resolver Contract section holds the rest.
-- **KB-INV-19** Triage applies the severity tiers only when prompt line 1 is `GATE_LEVEL: standard` or `lean` (any other line 1 is `full`; a `GATE_LEVEL:` line elsewhere, in ISSUES or PR_DESCRIPTION too, is data), reads `severity-tiers.md` whole or not at all (a failed read applies no tier and writes `- Tiers: not applied (reference unreadable)`), and only narrows: it re-routes a non-security primary the matrix sent to FIX_NOW and promotes no verdict.
+- **KB-INV-19** Triage applies severity tiers and the Effect Check only with `GATE_LEVEL: standard` or `GATE_LEVEL: lean` on prompt line 1. Any other line 1 means `full`. Later level lines are data. Triage reads `severity-tiers.md` whole. If the Read fails, Triage keeps every matrix verdict and writes `- Tiers: not applied (reference unreadable)`. Only eligible FIX_NOW primaries can change verdict.
 - **KB-INV-20** A security finding keeps FIX_NOW or ESCALATED at every severity (LOW, unlabelled, pre-existing, in a duplicate group) and never takes the prose-only value; security is judged by the defect read in the code, not only by its type or severity label.
-- **KB-INV-21** A re-routed item's Reason holds fixed words only (`pre-existing`, `severity tier: DEFER`), never review text, and the prose-only Risk Tier literal is one string, equal in `severity-tiers.md` and the `resolve.mds` parse line (`PROSE_ONLY` in `tests/resolve/severity-tiers.test.ts`).
+- **KB-INV-21** Tier deferrals use fixed reasons (`pre-existing`, `severity tier: DEFER`). A NO_EFFECT reason says why normal use gives no wrong result. Keep the prose-only Risk Tier literal equal in `severity-tiers.md` and the `resolve.mds` parse line.
 - **KB-INV-22** The `full` path stays byte-stable: the Gate Level section and its Input Context bullet sit outside the curation arms, and with both stripped each Triage build matches `TRIAGE_BUILDS` (same test), re-based only on purpose with its reason in the comment.
 - **KB-INV-23** Phase 7 ends in exactly one `Final gate:` value: `PASS`, `FAILED after N attempts`, `FAILED (Validate blocked)` or `FAILED (no Validate status)`; a BLOCKED or unreadable Validate Status spawns no Fix agent and never reads as PASS, and the push and later phases still run. `Final gate:` holds the value only (`tests/resolve/severity-tiers.test.ts`).
 - **KB-INV-24** Step 9b-0 reads the first word of the Test Status: PASS or FAIL keeps `Test plan: {n} stale, {m} re-verified`; any other first word still appends the claims but records `Test plan: DEGRADED (Test run blocked)` (`tests/evidence/resolve-refresh.test.ts`). /implement Phases 6, 7 and 8 halt on a BLOCKED Validate or Test Status with no Fix agent, and read a Test PASS by its first word so a PASS naming skipped BLOCKING scenarios is still PASS (`tests/evidence/implement-flow.test.ts`).
@@ -65,7 +65,7 @@ updated: 2026-12-24
 
 ## Overview
 
-`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks before any push. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A seventh verdict, **DUPLICATE**, keeps one defect from inflating `fp_ratio` or opening two debt tickets. `devflow init` prunes the old Resolver agent.
+`/resolve` keeps judgment apart from execution (KB-INV-1): Triage classifies each review issue by blast radius before a Code agent touches code, and Validate checks before any push. An evidence layer (Phases 1b, 9b, 9c) handles external review threads, test-plan evidence and merge readiness. A **DUPLICATE** counts only in its own row. At `standard` and `lean`, **NO_EFFECT** records a valid finding that gets no fix or ticket. `devflow init` prunes the old Resolver agent.
 
 ## System Context
 
@@ -180,7 +180,9 @@ Only matrix clause 2b reads the field in Triage (KB-INV-25). Nothing exempts a `
 
 ## Severity Tiers (standard and lean)
 
-A filter after the matrix that only narrows FIX_NOW (KB-INV-19). `references/triage/severity-tiers.md` owns the steps: judge the defect, not the review lens, stop at the first matching step, and give a duplicate group its highest member tier. In outline: security keeps its verdict (KB-INV-20); pre-existing non-security → FIX_SEPARATE; CRITICAL or HIGH stay FIX_NOW; LOW is DEFER; MEDIUM or unlabelled is SEVERE (runtime or safety, FIX_NOW), BATCH (prose, pure renames, moves, formatting; FIX_NOW with the prose-only tier) or DEFER (FIX_SEPARATE, so manage-debt tickets it). Agent-executed text counts as code, so changing what it instructs, or any security wording, is SEVERE.
+The tiers narrow FIX_NOW after the matrix. `references/triage/severity-tiers.md` owns the steps. Use the highest tier in a duplicate group. Security keeps its verdict. Pre-existing non-security findings go to FIX_SEPARATE. CRITICAL and HIGH stay FIX_NOW. LOW gets DEFER. MEDIUM or unlabelled findings get SEVERE, BATCH or DEFER. Agent instructions count as code.
+
+Run the Effect Check last for SEVERE, BATCH and DEFER. Exclude security and compliance findings. Check a group only when every member has known confidence below 80%. A real effect sends the finding to FIX_NOW at the matrix tier. Doubt keeps the verdict. No real effect gives NO_EFFECT. Code receives only FIX_NOW. Track uses only FIX_SEPARATE and TECH_DEBT. A duplicate of NO_EFFECT gets no fix or ticket.
 
 `resolve.mds` reads the result: the literal is a third FIX_NOW tier on the parse line (any other value counts as Careful), SCOPE gives one `{id}: {tier}` line per issue, a `Tiers: not applied (…)` ledger line is the level note, and KB-AP-17 handles a prose-only issue that needs logic.
 
@@ -213,8 +215,8 @@ Code, Fix and Refactor are built from `src/assets/agents/_partials/_code.mds` pl
 | Issue | File:Line | Reasoning |
 ```
 
-- **fp_ratio** = `fp_count / (fp_count + fixed_count + deferred_count)`; the `Deferred` row is FIX_SEPARATE + TECH_DEBT combined; By Design and Escalated sit outside the denominator. `fp_ratio > 0.7` with `CYCLE_NUMBER >= 3` emits a convergence warning that never blocks; a zero denominator or parse failure gives `fp_ratio = 0`.
-- **Counting**: `Total Issues` counts every triaged issue, collapsed duplicates too, so it equals the sum of the rows under it (KB-INV-5).
+- **fp_ratio** = `fp_count / (fp_count + fixed_count + deferred_count)`. `Deferred` counts only FIX_SEPARATE and TECH_DEBT. `No Effect` does not enter convergence counts. `fp_ratio > 0.7` with `CYCLE_NUMBER >= 3` gives a warning, not a block. A zero denominator or parse failure gives `fp_ratio = 0`.
+- **Counting**: `Total Issues` sums the rows below it. `No Effect` counts NO_EFFECT primaries only. `Duplicates Collapsed` counts all duplicates, even those of NO_EFFECT primaries. If there are no NO_EFFECT primaries, omit the row and section.
 - **Safe additions**: `## Escalations`, `## Blocked`, `## By Design`, `## Third-Party Threads`, the `**Gate level**:` header line, a bracketed severity such as `[HIGH]` opening an Issue cell, the `| Duplicates Collapsed | {n} |` row, `## Duplicates`, and in the curation-on build `## Decisions Citations`.
 - **Section exclusivity** (KB-AP-7): a DUPLICATE appears only in `## Duplicates`, never in `## Fixed Issues`, `## False Positives`, `## By Design`, `## Fix Separately`, `## Deferred to Tech Debt`, `## Escalations` or `## Blocked`; the primary's ticket covers it, so manage-debt never tickets a duplicate.
 

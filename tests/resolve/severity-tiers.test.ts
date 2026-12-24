@@ -75,6 +75,7 @@ const VERDICT_BULLETS: readonly string[] = [
   `- BATCH: FIX_NOW, with the Risk Tier cell exactly this value, never for CRITICAL, HIGH, SEVERE or security items: \`${PROSE_ONLY}\``,
   '- DEFER: FIX_SEPARATE, Reason exactly `severity tier: DEFER`, Blast-Radius Risk `-`.',
   "- A re-routed item's Reason cell holds only these fixed words, never review text.",
+  '- NO_EFFECT: only the Effect Check gives this verdict.',
 ]
 
 /** The examples table: finding, tier, first-match step. */
@@ -134,10 +135,10 @@ export function collectTierReferenceDefects(ref: string): string[] {
   return out
 }
 
-/** How the Verdicts section falls short: the four bullets exactly, and the prose-only value once in the whole reference. */
+/** Check the Verdicts bullets and the single prose-only value. */
 export function collectVerdictDefects(ref: string): string[] {
-  const verdicts = sectionBetween(ref, '## Verdicts\n', '\n## Examples\n')
-  if (verdicts === null) return ['no Verdicts section before Examples']
+  const verdicts = sectionBetween(ref, '## Verdicts\n', '\n## Effect Check\n')
+  if (verdicts === null) return ['no Verdicts section before Effect Check']
   const out = VERDICT_BULLETS.filter(bullet => !verdicts.split('\n').includes(bullet)).map(bullet => `a Verdicts bullet is missing or reworded: ${bullet.slice(0, 40)}`)
   const n = countOf(ref, PROSE_ONLY)
   if (n !== 1) out.push(`the prose-only value occurs ${n} times in the reference, expected once (in the BATCH bullet only)`)
@@ -336,7 +337,7 @@ function collectCodeResultDefects(body: string): string[] {
 /** The Phase 2 clause that shows a degraded tier run: Triage's Summary line is the level note. */
 const TIERS_NOTE = 'A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.'
 const SEVERITY_SENTENCE = 'Open each Issue cell with its severity in brackets when it has one, as `[HIGH]`.'
-const DUPLICATE_PARAGRAPH_OPENER = 'DUPLICATE issues are listed **only** in `## Duplicates`'
+const DUPLICATE_PARAGRAPH_OPENER = 'Put DUPLICATE items only in `## Duplicates`'
 const TEMPLATE_LINE = 'Use the template from the Output Artifact section below.'
 const PHASE_7_SKIPPED = 'If no fixes were made (CODE_AGENT_RESULTS contains 0 commits) → set VERIFICATION_STATUS = SKIPPED, skip: "No fixes applied — skipping Verification Gate."'
 const PHASE_7_PASS = '**If PASS:** set VERIFICATION_STATUS = PASS, Final gate `PASS`; exit the validation loop.'
@@ -510,7 +511,7 @@ describe('the tier reference: checklist (TP-1, TP-7, TP-8, TP-9, TP-10, TP-11, T
 })
 
 describe('the tier reference: verdicts (TP-12, TP-14, TP-17, TP-20)', () => {
-  it('holds the four bullets and the prose-only value once', () => {
+  it('holds the five bullets and the prose-only value once', () => {
     expect(collectVerdictDefects(REFERENCE)).toEqual([])
   })
 
@@ -893,6 +894,66 @@ const RESOLVE_ALL_BUILDS: ReadonlyArray<{ readonly label: string; readonly body:
   if (both === null) throw new Error('dist/curation-compliance-off/commands/resolve.md is absent: run `npm run build:mds`')
   return [...RESOLVE_BUILDS, { label: 'compliance off', body: compliance }, { label: 'both off', body: both }]
 })()
+
+describe('the Effect Check contract', () => {
+  it('checks eligible groups last and keeps the verdict when there is doubt', () => {
+    const check = sectionBetween(REFERENCE, '## Effect Check\n', '\n## Examples\n') ?? ''
+    expect(check).toContain('Run this check last.')
+    expect(check).toContain('sent to SEVERE, BATCH or DEFER. Skip a security or compliance finding.')
+    expect(check).toContain('of any member is 80 or more, or is unknown')
+    const steps = check.split('\n').filter(line => /^\d+\. /.test(line))
+    expect(steps).toEqual([
+      expect.stringContaining('Read the code that the finding names, and the code that calls it.'),
+      expect.stringContaining('a case that can occur in normal use, and the wrong result that a person gets.'),
+      expect.stringContaining('a case that the checks in the code make impossible.'),
+      expect.stringContaining('Low confidence, a LOW label, soft words'),
+      expect.stringMatching(/verdict is FIX_NOW.*If the code leaves doubt, keep the verdict\./),
+      expect.stringMatching(/verdict to NO_EFFECT.*it is not fixed and gets no ticket\./),
+    ])
+    expect(check).toContain('- NO_EFFECT: {n}')
+    expect(check).toContain('### NO_EFFECT\n| Issue ID | File:Line | Reason |')
+  })
+
+  it.each(TRIAGE_BUILDS)('$label: full does not name the Effect Check or its verdict', ({ body }) => {
+    expect(stripGateLevel(body).text).not.toMatch(/Effect Check|NO_EFFECT/)
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: accepts the verdict from the reference only at standard or lean', ({ body }) => {
+    const triage = sectionBetween(body, '### Phase 2: Global Triage', '### Phase 3:') ?? ''
+    const verdict = /^- ([A-Z_]+): only the Effect Check gives this verdict\.$/m.exec(REFERENCE)?.[1]
+    expect(verdict).toBe('NO_EFFECT')
+    expect(triage).toMatch(new RegExp(`^- \\*\\*${verdict}\\*\\*: .+standard.+lean`, 'm'))
+    expect(triage).toContain('`reviewer_confidence` as `confidence`')
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: shows the distinct outcome and counts it only once', ({ body }) => {
+    const stats = sectionBetween(body, '\n## Statistics\n', '\n## Verification\n') ?? ''
+    const report = sectionBetween(body, '\n### Results\n', '\n### Verification\n') ?? ''
+    expect(stats).toContain('| No Effect | {n} |')
+    expect(stats).toContain('`Total Issues` sums all rows below it')
+    expect(report).toContain('| No Effect | {n} |')
+    expect(body).toContain('## No Effect\n| Issue | File:Line | Reason |')
+    expect(body).toContain('Omit the `No Effect` row and section when empty.')
+    expect(body).toContain('Omit the `No Effect` row when empty.')
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: keeps the verdict and its duplicates out of fix and debt inputs', ({ body }) => {
+    const batch = sectionBetween(body, '### Phase 3:', '### Phase 4:') ?? ''
+    const code = sectionBetween(body, 'Agent(subagent_type="Code"):', '### Phase 5:') ?? ''
+    const debt = sectionBetween(body, '### Phase 9:', '### Phase 9b:')
+    expect(batch).toContain('Batch only FIX_NOW by ISSUES location.')
+    expect(code).toContain('ISSUES: {fix_now_issues_in_batch}')
+    expect(code).not.toMatch(/NO_EFFECT|TRIAGE_RESULTS.*ISSUES:/)
+    expect(body).toContain('A duplicate of NO_EFFECT gets no fix or ticket.')
+    if (debt !== null) {
+      expect(debt).toContain('If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent.')
+      expect(debt).toContain('under ## Fix Separately and ## Deferred to Tech Debt.')
+      expect(debt).toContain('Use only `## Fix Separately` and `## Deferred to Tech Debt` as debt inputs.')
+    } else {
+      expect(body).not.toContain('OPERATION: manage-debt')
+    }
+  })
+})
 
 describe('/resolve classifies each issue from the Code report', () => {
   it.each(RESOLVE_ALL_BUILDS)('$label requires status and a fixed issue SHA, with one deferral exception', ({ body }) => {
