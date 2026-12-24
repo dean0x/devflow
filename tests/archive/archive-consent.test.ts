@@ -44,9 +44,9 @@ function saved() {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-function writer(op: 'projectYes' | 'automaticYes', project: string, barrier?: string) {
+function writer(op: 'projectYes' | 'automaticYes', project: string, barrier: string) {
   const fixture = fileURLToPath(new URL('./consent-writer.cjs', import.meta.url));
-  const child = spawn(process.execPath, [fixture, modulePath, op, root, project, version, barrier ?? ''], {
+  const child = spawn(process.execPath, [fixture, modulePath, op, root, project, version, barrier], {
     timeout: 60_000, killSignal: 'SIGKILL', stdio: ['pipe', 'pipe', 'pipe'],
   });
   const done = new Promise<number | null>((resolve, reject) => {
@@ -224,22 +224,26 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(saved()).toEqual(model);
   });
 
-  it('keeps both entries when two processes contend for the same lock', async () => {
+  it('keeps both entries when two processes contend for the same lock', { timeout: 60_000 }, async () => {
     consent().machineYes(root, version, deps);
     const lock = join(dir, 'consent.lock');
+    const barrier = join(root, 'continue');
     mkdirSync(lock);
-    const first = writer('projectYes', a);
-    const second = writer('projectYes', b);
+    const first = writer('projectYes', a, barrier);
+    const second = writer('projectYes', b, barrier);
+    let exits: (number | null)[];
     try {
       expect(await Promise.all([ready(first.child), ready(second.child)])).toEqual(['waiting\n', 'waiting\n']);
     } finally {
       rmdirSync(lock);
+      writeFileSync(barrier, '');
+      exits = await Promise.all([first.done, second.done]);
     }
-    expect(await Promise.all([first.done, second.done])).toEqual([0, 0]);
+    expect(exits).toEqual([0, 0]);
     expect(Object.keys(saved().projects).sort()).toEqual([a, b]);
   });
 
-  it('does not add an automatic yes after a machine off wins the lock', async () => {
+  it('does not add an automatic yes after a machine off wins the lock', { timeout: 60_000 }, async () => {
     consent().machineYes(root, version, deps);
     consent().projectOff(root, a, deps);
     expect(consent().automaticYes(root, a, next).ok).toBe(true);
@@ -248,14 +252,16 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     const barrier = join(root, 'continue');
     mkdirSync(lock);
     const pending = writer('automaticYes', b, barrier);
+    let exit: number | null;
     try {
       expect(await ready(pending.child)).toBe('waiting\n');
       rmdirSync(lock);
       expect(consent().machineOff(root).ok).toBe(true);
     } finally {
       writeFileSync(barrier, '');
+      exit = await pending.done;
     }
-    expect(await pending.done).toBe(0);
+    expect(exit).toBe(0);
     expect(saved()).toEqual({ ...model, all: false, projects: { [a]: { ...entry, state: 'no' } } });
   });
 });
