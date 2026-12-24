@@ -533,6 +533,20 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
   });
 
+  it('promises no storage when init cannot save the consent', () => {
+    mkdirSync(join(home, '.claude'));
+    mkdirSync(devflow, { recursive: true });
+    const target = join(root, 'elsewhere');
+    mkdirSync(target);
+    symlinkSync(target, join(devflow, 'archive'), 'dir');
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(out(result)).toContain('Replace the symbolic link at');
+    expect(result.stdout).not.toContain('the next one is stored');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
+  });
+
   it('keeps the current project off when its committed settings forbid the archive', () => {
     mkdirSync(join(home, '.claude'));
     mkdirSync(join(repo, '.devflow'));

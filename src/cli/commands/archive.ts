@@ -126,39 +126,40 @@ function checkSelectedBundle(ctx: ArchiveContext): boolean {
 
 type ArchiveEnableResult =
   | { readonly kind: 'ready'; readonly status: 0 }
-  | { readonly kind: 'not-ready'; readonly status: number };
+  | { readonly kind: 'not-ready' | 'not-enabled'; readonly status: number };
 
 const notReady = (status: number): ArchiveEnableResult => ({ kind: 'not-ready', status });
+const notEnabled = (status: number): ArchiveEnableResult => ({ kind: 'not-enabled', status });
 
 export async function enableArchive(ctx: ArchiveContext, options: {
   readonly projectOnly?: boolean;
   readonly machineOnly?: boolean;
   readonly source?: ArchivePackage;
 } = {}): Promise<ArchiveEnableResult> {
-  if (!checkLinks(ctx)) return notReady(1);
+  if (!checkLinks(ctx)) return notEnabled(1);
   const source = options.source === undefined
     ? await resolveArchivePackage()
     : { ok: true, value: options.source } as const;
-  if (!source.ok) return notReady(archiveError(ctx, source.error));
+  if (!source.ok) return notEnabled(archiveError(ctx, source.error));
   const { projectOnly } = options;
   const project = options.machineOnly
     ? { ok: false, error: 'NO_PROJECT' } as const
     : ctx.setup.resolveArchiveProject(ctx.cwd);
-  if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return notReady(noProject(ctx, project.error));
+  if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return notEnabled(noProject(ctx, project.error));
   const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
-  if (!policy.ok) return notReady(problem(ctx, `Could not read archive settings (${policy.error}).`));
+  if (!policy.ok) return notEnabled(problem(ctx, `Could not read archive settings (${policy.error}).`));
   const version = installArchiveBundle(ctx.dir, source.value);
-  if (!version.ok) return notReady(archiveError(ctx, version.error));
+  if (!version.ok) return notEnabled(archiveError(ctx, version.error));
   if (project.ok && policy.value === 'forbidden') {
-    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notReady(1);
-    if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notReady(1);
+    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notEnabled(1);
+    if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notEnabled(1);
     ctx.out(FORBIDDEN_BY_PROJECT);
     return notReady(0);
   }
   const change = projectOnly && project.ok
     ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
     : ctx.consent.machineYes(ctx.dir, version.value);
-  if (!showChange(ctx, change)) return notReady(1);
+  if (!showChange(ctx, change)) return notEnabled(1);
   if (!project.ok) { ctx.out('The archive is on for this machine.\n'); return notReady(0); }
   if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return notReady(1);
   const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);

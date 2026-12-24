@@ -3027,7 +3027,8 @@ export const initCommand = new Command('init')
       if (archive === undefined) p.log.warn('Archive scripts are not available.');
       else if (archiveChoice.kind === 'enable') {
         const result = await enableArchive(archive, { source: archiveChoice.source, machineOnly: homeRootedRepo });
-        p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
+        // Without saved machine consent, no project stores a session.
+        if (result.kind !== 'not-enabled') p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
       } else {
         disableArchive(archive);
       }
