@@ -6,12 +6,19 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+import { LEDGER_ROOT_TIMEOUT_MS } from '../src/core/ledger-root.js';
+import { GIT_BUDGET_MS } from '../src/hud/git.js';
 import { PART_LIMIT_MS } from '../src/hud/part-limit.js';
 import type { GatherContext } from '../src/hud/types.js';
 
 const OVERALL_TIMEOUT_MS = 2000;
 const EXIT_GRACE_MS = 300;
 const NOT_READY_LINE = 'Devflow: status line not ready';
+
+it('gives git less time than a part, and a part less than the curation lookup (D-HUD-PART-LIMIT)', () => {
+  expect(GIT_BUDGET_MS).toBeLessThan(PART_LIMIT_MS);
+  expect(PART_LIMIT_MS).toBeLessThan(LEDGER_ROOT_TIMEOUT_MS);
+});
 
 describe('statusline entry point', () => {
   let written: string[];
@@ -38,6 +45,7 @@ describe('statusline entry point', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.doUnmock('../src/hud/render.js');
+    vi.doUnmock('../src/hud/tokenmeter.js');
   });
 
   it('prints the render and leaves no pending timer once it finishes', async () => {
@@ -69,6 +77,24 @@ describe('statusline entry point', () => {
     // The part can still run, so the process ends itself.
     await vi.advanceTimersByTimeAsync(EXIT_GRACE_MS);
     expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it('names the values that a part reports as late', async () => {
+    vi.doMock('../src/hud/git.js', () => ({ gatherGitStatus: async () => ({ branch: 'main', timedOut: true }) }));
+    vi.doMock('../src/hud/tokenmeter.js', () => ({
+      gatherTokenmeterReading: async () => ({ codex: null, limits: [], timedOut: true }),
+    }));
+    let notReady: GatherContext['notReady'];
+    vi.doMock('../src/hud/render.js', () => ({
+      render: async (ctx: GatherContext) => {
+        notReady = ctx.notReady;
+        return '';
+      },
+    }));
+    await import('../src/hud/index.js');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(notReady).toEqual(['git', 'quota']);
   });
 
   it('says that the line is not ready when the render outlasts the overall timeout', async () => {

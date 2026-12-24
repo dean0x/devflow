@@ -4,11 +4,12 @@
 // window, proved by the bytes that it reads. Its positions: a cut line, a line longer than
 // the window, an empty file, a shorter file and another file at the same path.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { readTranscript, scanTranscript, type TranscriptScan } from '../src/hud/transcript.js';
+import { execFileSync } from 'node:child_process';
+import { TRANSCRIPT_WINDOW_BYTES, readTranscript, scanTranscript, type TranscriptScan } from '../src/hud/transcript.js';
 
 const NO_TODOS = { completed: 0, total: 0 };
 
@@ -34,15 +35,20 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-const read = (scanBytes?: number) => readTranscript(file, devflowDir, { scanBytes });
+const read = (windowBytes?: number) => readTranscript(file, devflowDir, { windowBytes });
 const savedScans = (): string[] => fs.readdirSync(path.join(devflowDir, 'cache', 'transcripts'));
 
+function savedOffset(): number {
+  const [name] = savedScans();
+  return JSON.parse(fs.readFileSync(path.join(devflowDir, 'cache', 'transcripts', name), 'utf8')).data.offset;
+}
+
 /** Scan to the end of the file. Fails when that takes more than `maxSteps` windows. */
-async function scanAll(scanBytes: number, maxSteps: number): Promise<{ scan: TranscriptScan; steps: number[] }> {
+async function scanAll(windowBytes: number, maxSteps: number): Promise<{ scan: TranscriptScan; steps: number[] }> {
   let scan: TranscriptScan | null = null;
   const steps: number[] = [];
   while (steps.length < maxSteps) {
-    const step = await scanTranscript(file, scan, scanBytes);
+    const step = await scanTranscript(file, scan, windowBytes);
     if (step === null) throw new Error('not a file');
     steps.push(step.bytesRead);
     scan = step.scan;
@@ -78,6 +84,11 @@ describe('the totals', () => {
   });
 });
 
+it('does not wait for a path that is not a file', async () => {
+  execFileSync('mkfifo', [file]);
+  expect(await read()).toBeNull();
+});
+
 describe('the cost of a draw', () => {
   it('reads only what was added since the last draw', async () => {
     fs.writeFileSync(file, userLine('x'.repeat(200_000)) + skillLine('devflow:git'));
@@ -101,8 +112,32 @@ describe('the cost of a draw', () => {
     expect(scan.totals.skills).toHaveLength(10);
   });
 
+  it('reads at most 32 MiB in one draw of a file of 1 GiB', async () => {
+    // A file with a hole: it uses no disk space.
+    fs.writeFileSync(file, '');
+    fs.truncateSync(file, 1024 ** 3);
+    expect((await scanTranscript(file, null))?.bytesRead).toBe(TRANSCRIPT_WINDOW_BYTES);
+    expect(await read()).toBeNull();
+    expect(savedOffset()).toBe(32 * 1024 * 1024);
+  });
+
+  it('starts no other window when the disk is slow, and saves its position', async () => {
+    fs.writeFileSync(file, userLine('u'.repeat(80)).repeat(20));
+    const start = Date.now();
+    let looks = 0;
+    // Each look at the clock is one second after the last one.
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + 1000 * looks++);
+    try {
+      expect(await read(300)).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(savedOffset()).toBeGreaterThan(0);
+    expect(savedOffset()).toBeLessThanOrEqual(300);
+  });
+
   it('saves its position between draws, and shows no total before the end', async () => {
-    fs.writeFileSync(file, skillLine('a') + userLine('z'.repeat(300)) + skillLine('b') + todoLine('completed'));
+    fs.writeFileSync(file, skillLine('a') + userLine('z'.repeat(300)).repeat(8) + skillLine('b') + todoLine('completed'));
     const draws = [];
     for (let i = 0; i < 20 && draws.at(-1) == null; i++) draws.push(await read(400));
     expect(draws.length).toBeGreaterThan(1);
@@ -155,7 +190,6 @@ describe('the position in the file', () => {
     fs.writeFileSync(file, skillLine('a'));
     await read();
     fs.writeFileSync(file, userLine('v'.repeat(500)) + skillLine('b'));
-    expect(await read()).toBeNull();
     expect((await read())?.skills).toEqual(['b']);
   });
 

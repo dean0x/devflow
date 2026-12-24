@@ -6,7 +6,8 @@ import type { HudPart } from './types.js';
  * D-HUD-PART-LIMIT: each part has its own limit, so a slow or failed part costs only its own
  * segment and the line shows the rest. The line names a part that is not ready, so the
  * problem is visible. The limit is below the 1 s that the curation lookup gives git, so a
- * slow lookup counts as not ready and does not look like a project with no ledger.
+ * slow lookup counts as not ready and does not look like a project with no ledger. The limit
+ * can not stop a synchronous part (`config`, `cost`): those read only small local files.
  */
 export const PART_LIMIT_MS = 900;
 

@@ -6,7 +6,7 @@ import type { GitStatus } from './types.js';
  * The time that all git calls of one draw share, in ms. It is below the limit of one part
  * (PART_LIMIT_MS), so a slow call costs only its own value and the other values still show.
  */
-const GIT_BUDGET_MS = 800;
+export const GIT_BUDGET_MS = 800;
 const GIT_MAXBUFFER = 16 * 1024 * 1024; // 16 MiB — covers >500k refs at ~30 B/ref
 
 /**

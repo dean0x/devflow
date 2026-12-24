@@ -55,7 +55,7 @@ function fetchLatestVersion(): Promise<string | null> {
     execFile(
       'npm',
       ['view', 'devflow-kit', 'version', '--json'],
-      { cwd: homedir(), timeout: 5000 },
+      { cwd: homedir(), timeout: 5000, killSignal: 'SIGKILL' },
       (err, stdout) => {
         if (err) {
           resolve(null);

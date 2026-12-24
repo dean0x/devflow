@@ -5,15 +5,23 @@ import { MAX_TTL_MS, hudCacheDir, readCache, writeCache } from '../core/cache.js
 import type { TranscriptData } from './types.js';
 
 /**
- * The most transcript bytes one draw reads: 32 MiB, about 30 ms from the page cache.
+ * The most transcript bytes one draw reads: four windows of 8 MiB, about 30 ms in all from
+ * the page cache.
  *
- * D-HUD-TRANSCRIPT-INCREMENTAL: a transcript grows for as long as its session lives, so a
- * draw reads only what was added since the last draw, and never more than this. The reader
+ * D-HUD-TRANSCRIPT-INCREMENTAL: a transcript only grows, for as long as its session lives, so
+ * a draw reads only what was added since the last draw, and never more than this. The reader
  * saves its position and its totals for each session. When it is behind (a long session it
- * sees for the first time), the next draws read the rest, one window each. Until it reaches
- * the end it reports nothing, because a total from a part of the file is a false value.
+ * sees for the first time), the next draws read the rest. Until it reaches the end it
+ * reports nothing, because a total from a part of the file is a false value.
  */
-export const TRANSCRIPT_SCAN_BYTES = 32 * 1024 * 1024;
+export const TRANSCRIPT_WINDOW_BYTES = 8 * 1024 * 1024;
+const WINDOWS_PER_DRAW = 4;
+
+/**
+ * After this time, in ms, a draw starts no other window. On a slow disk it then still saves
+ * its position before the limit of the part (PART_LIMIT_MS), and the next draw goes on there.
+ */
+const SCAN_BUDGET_MS = 300;
 
 const MAX_SKILLS = 1000;
 const MAX_SKILL_NAME_LENGTH = 256;
@@ -124,9 +132,10 @@ async function readAt(handle: fs.promises.FileHandle, position: number, length: 
 export async function scanTranscript(
   transcriptPath: string,
   prior: TranscriptScan | null,
-  scanBytes: number = TRANSCRIPT_SCAN_BYTES,
+  windowBytes: number = TRANSCRIPT_WINDOW_BYTES,
 ): Promise<TranscriptScanStep | null> {
-  const handle = await fs.promises.open(transcriptPath, 'r');
+  // O_NONBLOCK: an open that waits (a FIFO) would hold the process after the line is drawn.
+  const handle = await fs.promises.open(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) return null;
@@ -136,7 +145,7 @@ export async function scanTranscript(
 
     // The byte before a line start is a newline. Read it too, to see that the file is still the same.
     const overlap = scan.offset > 0 && !scan.midLine ? 1 : 0;
-    const window = await readAt(handle, scan.offset - overlap, Math.min(size - scan.offset, scanBytes) + overlap);
+    const window = await readAt(handle, scan.offset - overlap, Math.min(size - scan.offset, windowBytes) + overlap);
     const bytesRead = window.length;
     if (overlap === 1 && window[0] !== NEWLINE) return { scan: fresh, caughtUp: false, bytesRead };
 
@@ -172,6 +181,21 @@ async function pruneScans(scanDir: string): Promise<void> {
   }
 }
 
+/** Read window after window: to the end of the file, or until this draw has read enough. */
+async function scanWindows(
+  transcriptPath: string,
+  prior: TranscriptScan | null,
+  windowBytes: number | undefined,
+): Promise<TranscriptScanStep | null> {
+  const stopAt = Date.now() + SCAN_BUDGET_MS;
+  let step = await scanTranscript(transcriptPath, prior, windowBytes);
+  for (let windows = 1; windows < WINDOWS_PER_DRAW && Date.now() < stopAt; windows++) {
+    if (step === null || step.caughtUp) break;
+    step = await scanTranscript(transcriptPath, step.scan, windowBytes);
+  }
+  return step;
+}
+
 async function saveScan(scanDir: string, key: string, scan: TranscriptScan, isNew: boolean): Promise<void> {
   await writeCache(scanDir, key, scan, MAX_TTL_MS);
   if (isNew) await pruneScans(scanDir);
@@ -184,14 +208,14 @@ async function saveScan(scanDir: string, key: string, scan: TranscriptScan, isNe
 export async function readTranscript(
   transcriptPath: string,
   devflowDir: string,
-  options: { readonly scanBytes?: number; readonly waitForCache?: boolean } = {},
+  options: { readonly windowBytes?: number; readonly waitForCache?: boolean } = {},
 ): Promise<TranscriptData | null> {
   const scanDir = path.join(hudCacheDir(devflowDir), 'transcripts');
   const key = createHash('sha256').update(transcriptPath).digest('hex');
   const prior = readCache(scanDir, key, parseScan);
   let step: TranscriptScanStep | null;
   try {
-    step = await scanTranscript(transcriptPath, prior, options.scanBytes);
+    step = await scanWindows(transcriptPath, prior, options.windowBytes);
   } catch (error: unknown) {
     // A new session has no transcript yet. Any other failure is the caller's to report.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
