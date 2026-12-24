@@ -50,7 +50,8 @@ describe('private report copies', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  const now = () => new Date('2026-12-24T12:00:00Z');
+  // Keep the claim clock apart from the file system clock.
+  const now = () => new Date('2040-12-24T12:00:00Z');
   const call = (args: string[], dirs: { machineDir?: string; sessionId?: string } = { machineDir, sessionId }) => {
     const { exec } = scriptedExec([{ tool: 'git', args: ['rev-parse', '--show-toplevel'], stdout: `${root}\n` },
       { tool: 'git', args: ['--no-literal-pathspecs', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--',
@@ -85,20 +86,80 @@ describe('private report copies', () => {
   it('clears earlier copies and removes only old session folders', () => {
     arm();
     fs.writeFileSync(target, report);
+    fs.writeFileSync(path.join(copies, `.claim-${now().getTime()}-${'a'.repeat(24)}.tmp`), '');
     const old = path.join(parent, 'old');
     const fresh = path.join(parent, 'new');
     const other = path.join(parent, 'other.folder');
     for (const dir of [old, fresh, other]) {
       fs.mkdirSync(dir, { mode: 0o700 });
-      fs.writeFileSync(path.join(dir, 'old-agent.md'), report);
+      const file = path.join(dir, 'old-agent.md');
+      fs.writeFileSync(file, report);
+      fs.utimesSync(file, 1, 1);
     }
     const past = new Date(now().getTime() - 25 * 60 * 60 * 1000);
     for (const dir of [old, other]) fs.utimesSync(dir, past, past);
     fs.utimesSync(fresh, now(), now());
     fs.writeFileSync(path.join(parent, 'foreign'), 'untouched');
     expect(claim().code).toBe(0);
-    expect(fs.readdirSync(copies)).toEqual([]);
+    expect(fs.readdirSync(copies)).toEqual([expect.stringMatching(/^\.claim-/)]);
     expect(fs.readdirSync(parent).sort()).toEqual(['foreign', 'new', 'other.folder', sessionId].sort());
+  });
+
+  it.each(['before cleanup', 'after the age check', 'after the entry scan'])('keeps a session that claims %s', order => {
+    arm();
+    fs.utimesSync(copies, 1, 1);
+    let claimedAt: number | undefined;
+    let runDir = '';
+    const refresh = () => {
+      const run = claim();
+      expect(run.code).toBe(0);
+      runDir = run.line.slice('RUN_DIR='.length);
+      claimedAt = fs.statSync(copies).mtimeMs;
+    };
+    if (order === 'before cleanup') refresh();
+    else if (order === 'after the age check') {
+      const lstat = cjsFs.lstatSync;
+      vi.spyOn(cjsFs, 'lstatSync').mockImplementation((file, ...options) => {
+        const stat = lstat(file, ...options);
+        if (file === copies && claimedAt === undefined) {
+          vi.mocked(cjsFs.lstatSync).mockRestore();
+          refresh();
+        }
+        return stat;
+      });
+    } else {
+      const rmdir = cjsFs.rmdirSync;
+      vi.spyOn(cjsFs, 'rmdirSync').mockImplementationOnce((dir) => {
+        expect(dir).toBe(copies);
+        refresh();
+        rmdir(dir);
+      });
+    }
+    expect(call(['claim', 'reviews', 'other-topic'], { machineDir, sessionId: 'other-session' }).code).toBe(0);
+    expect(fs.existsSync(copies)).toBe(true);
+    expect(claimedAt).toBe(now().getTime());
+    send(handback());
+    expect(fs.readFileSync(target, 'utf8') === report).toBe(true);
+    expect(call(['collect', runDir, '--run', 'security,review-summary', 'security=agent-1'])).toEqual(
+      { code: 0, line: 'security: saved' },
+    );
+    expect(fs.readFileSync(path.join(runDir, 'security.md'), 'utf8') === report).toBe(true);
+  }, 65_000);
+
+  it('recreates the session if cleanup removes it just before the claim refresh', () => {
+    arm();
+    const write = cjsFs.writeFileSync;
+    let removed = false;
+    vi.spyOn(cjsFs, 'writeFileSync').mockImplementation((file, ...args) => {
+      if (typeof file === 'string' && path.dirname(file) === copies && !removed) {
+        fs.rmdirSync(copies);
+        removed = true;
+      }
+      return write(file, ...args);
+    });
+    expect(claim().code).toBe(0);
+    expect(removed).toBe(true);
+    expect(fs.statSync(copies).mtimeMs).toBe(now().getTime());
   });
 
   it('stops cleanup after 1,000 entries across the claim', () => {
@@ -108,7 +169,9 @@ describe('private report copies', () => {
     fs.mkdirSync(old, { mode: 0o700 });
     fs.utimesSync(old, 1, 1);
     expect(claim().code).toBe(0);
-    expect(fs.readdirSync(copies)).toHaveLength(1);
+    const entries = fs.readdirSync(copies);
+    expect(entries.filter(name => name.endsWith('.md'))).toHaveLength(1);
+    expect(entries.filter(name => name.startsWith('.claim-'))).toHaveLength(1);
     expect(fs.statSync(old).isDirectory()).toBe(true);
   });
 
@@ -131,11 +194,20 @@ describe('private report copies', () => {
     const keep = path.join(old, 'notes.txt');
     fs.writeFileSync(keep, 'keep');
     fs.symlinkSync(keep, path.join(old, 'link.md'));
-    fs.writeFileSync(path.join(old, 'plain.md'), report);
-    fs.writeFileSync(path.join(old, '.copy-0123456789abcdef01234567.tmp'), report);
+    for (const leaf of ['plain.md', '.copy-0123456789abcdef01234567.tmp']) {
+      const stale = path.join(old, leaf);
+      fs.writeFileSync(stale, report);
+      fs.utimesSync(stale, 1, 1);
+    }
+    const staleMarker = path.join(old, `.claim-1000-${'a'.repeat(24)}.tmp`);
+    fs.writeFileSync(staleMarker, '');
+    fs.utimesSync(staleMarker, now(), now());
+    const fresh = path.join(old, 'fresh.md');
+    fs.writeFileSync(fresh, report);
+    fs.utimesSync(fresh, now(), now());
     fs.utimesSync(old, 1, 1);
     expect(claim().code).toBe(0);
-    expect(fs.readdirSync(old).sort()).toEqual(['link.md', 'notes.txt']);
+    expect(fs.readdirSync(old).sort()).toEqual(['fresh.md', 'link.md', 'notes.txt']);
     expect(fs.readFileSync(keep, 'utf8')).toBe('keep');
   });
 

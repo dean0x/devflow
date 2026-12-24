@@ -65,7 +65,7 @@ The hook reads `SubagentHandback` text from `PostToolUse`, or the last message f
 
 Copies are at `~/.devflow/report-copies/<session ID>/<agent ID>.md`. Each ID has 1 to 64 ASCII letters, digits, underscores or hyphens. The script creates the two copy folders with mode `0700` and the files with mode `0600`. Only your user account has access under these modes. The command uses `plan-files.cjs collect` to read copies for the agents it names.
 
-`collect` tries to delete the named copy after `saved` or `not saved`, but not after `no copy`. A new run in the same session clears its copies. A run also cleans other private session folders with a modification time more than 24 hours old. Cleanup checks at most 1,000 entries per run folder claim and can leave files behind. Uninstall removes the copy folder, even if you keep your documents.
+`collect` tries to delete the named copy after `saved` or `not saved`, but not after `no copy`. A new run in the same session clears its copies and refreshes its folder age. Cleanup checks other private session folders more than 24 hours old. It removes only copy entries of that age and removes the folder only if empty. Cleanup checks at most 1,000 entries per run folder claim and can leave files behind. Uninstall removes the copy folder, even if you keep your documents.
 
 ## Working Memory
 

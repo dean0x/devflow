@@ -258,7 +258,7 @@ const REPORT_ANCHOR_RE = /^(?:- )?\*\*\[I([0-9]{1,3})\] /;
 const REPORT_CONFIDENCE_RE = /Confidence(?:\*\*)?: ?[0-9]{1,3}%/;
 const STAGING_EXT = '.md.part';
 const REPORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const COPY_ENTRY_RE = /^(?:[A-Za-z0-9_-]{1,64}\.md|\.copy-[0-9a-f]{24}\.tmp)$/;
+const COPY_ENTRY_RE = /^(?:[A-Za-z0-9_-]{1,64}\.md|\.(?:copy|claim-(-?[0-9]{1,16}))-[0-9a-f]{24}\.tmp)$/;
 const MAX_COLLECT_NAMES = 21;
 const COLLECT_NAMES = new Set(Object.values(REPORT_NAMES).flat());
 const COLLECT_ANSWER_RE = /^(?:saved|no copy|not saved \((?:no start line|no end line|check failed|write failed)\))$/;
@@ -558,18 +558,43 @@ function reportCopyFolder({ machineDir, sessionId }, create = false) {
   return ownedFolder(dir, uid, true, create) === null ? null : { parent, dir, uid, sessionId };
 }
 
-/** @param {string} dir @param {number} remaining */
-function cleanCopies(dir, remaining) {
+/** @param {string} dir @param {number} remaining @param {number} [oldBefore] */
+function cleanCopies(dir, remaining, oldBefore) {
+  if (remaining === 0) return 0;
   const listing = fs.opendirSync(dir);
   try {
     for (; remaining > 0; remaining--) {
       const entry = listing.readSync();
       if (entry === null) break;
-      if (!COPY_ENTRY_RE.test(entry.name)) continue;
+      const match = COPY_ENTRY_RE.exec(entry.name);
+      if (match === null) continue;
       const file = path.join(dir, entry.name);
-      if (standingAt(file) === 'file') fs.unlinkSync(file);
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile()) continue;
+      const time = match[1] === undefined ? stat.mtimeMs : Number(match[1]);
+      if (oldBefore === undefined || time < oldBefore) fs.unlinkSync(file);
     }
     return remaining;
+  } finally {
+    listing.closeSync();
+  }
+}
+
+/** @param {NonNullable<ReturnType<typeof reportCopyFolder>>} copies @param {number} remaining @param {number} oldBefore */
+function cleanOtherCopySessions(copies, remaining, oldBefore) {
+  if (remaining === 0) return;
+  const listing = fs.opendirSync(copies.parent);
+  try {
+    for (; remaining > 0; remaining--) {
+      const entry = listing.readSync();
+      if (entry === null) break;
+      if (!isReportId(entry.name) || entry.name === copies.sessionId) continue;
+      const dir = path.join(copies.parent, entry.name);
+      const stat = ownedFolder(dir, copies.uid, true);
+      if (stat === null || stat.mtimeMs >= oldBefore) continue;
+      remaining = cleanCopies(dir, remaining - 1, oldBefore) + 1;
+      try { fs.rmdirSync(dir); } catch (_) { /* a fresh marker or a foreign entry keeps the folder */ }
+    }
   } finally {
     listing.closeSync();
   }
@@ -578,24 +603,25 @@ function cleanCopies(dir, remaining) {
 /** @param {CopyContext} context @param {Date} now */
 function armReportCopies(context, now) {
   try {
-    const copies = reportCopyFolder(context, true);
-    if (copies === null) return;
-    let remaining = cleanCopies(copies.dir, MAX_COPY_ENTRIES);
-    if (remaining === 0) return;
-    const listing = fs.opendirSync(copies.parent);
-    try {
-      for (; remaining > 0; remaining--) {
-        const entry = listing.readSync();
-        if (entry === null) break;
-        if (!isReportId(entry.name) || entry.name === copies.sessionId) continue;
-        const dir = path.join(copies.parent, entry.name);
-        const stat = ownedFolder(dir, copies.uid, true);
-        if (stat === null || now.getTime() - stat.mtimeMs <= COPY_MAX_AGE_MS) continue;
-        remaining = cleanCopies(dir, remaining - 1) + 1;
-        try { fs.rmdirSync(dir); } catch (_) { /* foreign entries must stay */ }
+    let remaining;
+    // The name supplies the claim time as soon as the marker exists.
+    const marker = `.claim-${now.getTime()}-${crypto.randomBytes(12).toString('hex')}.tmp`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const copies = reportCopyFolder(context, true);
+      if (copies === null) continue;
+      try {
+        if (remaining === undefined) {
+          remaining = 0; // Do not scan again if the folder disappears mid-scan.
+          remaining = cleanCopies(copies.dir, MAX_COPY_ENTRIES);
+        }
+        fs.writeFileSync(path.join(copies.dir, marker), '', { flag: 'wx', mode: 0o600 });
+        fs.utimesSync(copies.dir, now, now);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') return;
+        continue;
       }
-    } finally {
-      listing.closeSync();
+      cleanOtherCopySessions(copies, remaining, now.getTime() - COPY_MAX_AGE_MS);
+      return;
     }
   } catch (_) { /* a copy is optional; the claim does not depend on it */ }
 }
