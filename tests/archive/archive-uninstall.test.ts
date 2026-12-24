@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -108,7 +108,6 @@ describe('full archive uninstall', () => {
     const first = makeProject('one');
     const second = makeProject('two', 'no');
     mkdirSync(join(archiveDir, 'consent.lock'));
-    const { utimesSync } = await import('node:fs');
     utimesSync(join(archiveDir, 'consent.lock'), new Date(0), new Date(0));
     const confirm = vi.fn<ConfirmPrompt>().mockResolvedValue(false);
     expect(await run({ isTTY: true, confirm })).toBe('complete');

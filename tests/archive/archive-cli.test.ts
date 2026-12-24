@@ -123,7 +123,7 @@ function run(args: string[], opts: { cwd?: string; mode?: string; input?: string
 }
 
 const archive = (...args: string[]) => run(['archive', ...args]);
-const input = (args: string[], opts: Parameters<typeof run>[1]) => run(['archive', ...args], opts);
+const archiveWith = (args: string[], opts: Parameters<typeof run>[1]) => run(['archive', ...args], opts);
 const out = (result: ReturnType<typeof run>) => result.stdout + result.stderr;
 const calls = (): Call[] => existsSync(join(home, 'calls'))
   ? readFileSync(join(home, 'calls'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line) as Call) : [];
@@ -189,10 +189,10 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const bare = join(root, 'bare');
     mkdirSync(bare);
     git(bare, 'init', '--bare', '-q');
-    ok(input(['--enable'], { cwd: bare }));
+    ok(archiveWith(['--enable'], { cwd: bare }));
     expect(stored()).toMatchObject({ all: true, projects: {} });
     expect(calls()).toEqual([]);
-    const project = input(yes, { cwd: bare });
+    const project = archiveWith(yes, { cwd: bare });
     expect(project.status).toBe(1);
     expect(project.stderr).toContain('NO_PROJECT');
   });
@@ -200,7 +200,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   it('reports GIT_FAILED and leaves consent alone when Git does not start', () => {
     const empty = join(root, 'empty-path');
     mkdirSync(empty);
-    const enabled = input(['--enable'], { path: empty });
+    const enabled = archiveWith(['--enable'], { path: empty });
     expect(enabled.status).toBe(1);
     expect(enabled.stderr).toContain('GIT_FAILED');
     expect(enabled.stderr).not.toContain('NO_PROJECT');
@@ -224,7 +224,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ['overflow', 'The archive command exceeded the 16 MiB output limit.'],
   ])('gives one reason for incomplete output after %s', (mode, reason) => {
     ok(archive(...yes));
-    const result = input(['doctor'], { mode });
+    const result = archiveWith(['doctor'], { mode });
     expect(result.status).toBe(1);
     expect(result.stderr.trim()).toBe(reason);
     expect(result.stdout.length).toBe(0);
@@ -232,7 +232,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
   it('passes output above the old limit without a cut', () => {
     ok(archive(...yes));
-    const result = input(['doctor'], { mode: 'large' });
+    const result = archiveWith(['doctor'], { mode: 'large' });
     expect(result.status).toBe(0);
     expect(result.stdout.length).toBe(2 * 1024 * 1024);
     expect(result.stderr).toBe('');
@@ -241,8 +241,8 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   it('uses the same project for a linked checkout and keeps no after a clean', () => {
     const worktree = join(root, 'worktree');
     git(repo, 'worktree', 'add', '-qb', 'linked', worktree);
-    ok(input(yes, { cwd: worktree }));
-    ok(input(no, { cwd: worktree }));
+    ok(archiveWith(yes, { cwd: worktree }));
+    ok(archiveWith(no, { cwd: worktree }));
     git(repo, 'clean', '-qfdx');
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(calls().at(-1)).toEqual({ args: ['uninstall'], cwd: repo, state: 'no', file: consentFile });
@@ -265,8 +265,8 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const gone = makeRepo('gone');
     const other = makeRepo('other');
     ok(archive(...yes));
-    ok(input(yes, { cwd: gone }));
-    ok(input(yes, { cwd: other }));
+    ok(archiveWith(yes, { cwd: gone }));
+    ok(archiveWith(yes, { cwd: other }));
     writeFileSync(join(repo, '.git', 'fail-cleanup'), '');
     rmSync(gone, { recursive: true });
     const off = archive('--disable');
@@ -284,10 +284,10 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(off);
     expect(out(off)).toContain(`The store stays: ${join(repo, '.git', 'archive-store')}, 7 bytes.`);
     expect(out(off)).toContain('devflow archive --purge --project');
-    expect(input(purge, { input: 'yes\n' }).status).toBe(1);
-    expect(input(purge, { terminal: true, input: 'no\n' }).status).toBe(1);
+    expect(archiveWith(purge, { input: 'yes\n' }).status).toBe(1);
+    expect(archiveWith(purge, { terminal: true, input: 'no\n' }).status).toBe(1);
     expect(calls().at(-1)?.args).toEqual(['uninstall']);
-    ok(input(purge, { terminal: true, input: 'yes\n' }));
+    ok(archiveWith(purge, { terminal: true, input: 'yes\n' }));
     expect(calls().at(-1)?.args).toEqual(['uninstall', '--purge']);
     expect(calls().at(-1)?.state).toBe('no');
     expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
@@ -299,10 +299,10 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     if (condition === 'missing consent') rmSync(consentFile);
     else if (condition === 'invalid consent') writeFileSync(consentFile, '{}');
     else rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
-    const refused = input(purge, { terminal: true, input: 'no\n' });
+    const refused = archiveWith(purge, { terminal: true, input: 'no\n' });
     expect(refused.status).toBe(1);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
-    const result = input(purge, { terminal: true, input: 'yes\n' });
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
     expect(result.status).toBe(1);
     expect(result.stderr).toBe(`The archive is not installed; delete the store at ${store} by hand.\n`);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
@@ -319,7 +319,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     mkdirSync(join(home, '.claude'));
     ok(run(init));
     ok(archive('--enable'));
-    ok(input(yes, { cwd: other }));
+    ok(archiveWith(yes, { cwd: other }));
     for (const args of [['archive', ...no], ['archive', '--disable'], ['uninstall', '--keep-docs']]) {
       const result = run(args);
       ok(result);
@@ -357,22 +357,22 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
   });
 
   it('refuses empty lifecycle answers and retries a busy setup at the next start', () => {
-    const silent = input(yes, { mode: 'silent' });
+    const silent = archiveWith(yes, { mode: 'silent' });
     expect(silent.status).toBe(1);
     expect(out(silent)).toContain('NO_ANSWER');
-    expect(input(no, { mode: 'silent' }).status).toBe(1);
-    const busy = input(yes, { mode: 'busy' });
+    expect(archiveWith(no, { mode: 'silent' }).status).toBe(1);
+    const busy = archiveWith(yes, { mode: 'busy' });
     ok(busy);
     expect(out(busy)).toContain('next session start');
   });
 
   it('lists projects after doctor fails and preserves consent on a temporary Git error', () => {
-    const enabled = input(yes, { mode: 'git-failed' });
+    const enabled = archiveWith(yes, { mode: 'git-failed' });
     expect(enabled.status).toBe(1);
     expect(out(enabled)).toContain('GIT_FAILED');
     expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
     const saved = readFileSync(consentFile, 'utf8');
-    const report = input(['--status'], { mode: 'git-failed' });
+    const report = archiveWith(['--status'], { mode: 'git-failed' });
     expect(out(report)).toContain(`${join(repo, '.git')}: on`);
     expect(out(report)).toContain('GIT_FAILED');
     expect(readFileSync(consentFile, 'utf8')).toBe(saved);

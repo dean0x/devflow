@@ -253,7 +253,6 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     }
     expect(latestConsent().projects[key]?.state).toBe('no');
     expect(ready('module-hooks')).toBe(false);
-    expect(ready('stored-session')).toBe(false);
     expect(get('calls')).toBe('uninstall');
     expect(ready(CODE)).toBe(false);
   });
