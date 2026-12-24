@@ -582,11 +582,11 @@
     },
     {
       "id": "claude-md-max-chars",
-      "ceiling": 13161,
-      "pattern": "const CLAUDE_MD_MAX_CHARS = 13161;",
+      "ceiling": 13332,
+      "pattern": "const CLAUDE_MD_MAX_CHARS = 13332;",
       "occurrences": 1,
       "sourceFile": "tests/docs/claude-md-tracker-section.test.ts",
-      "description": "Measured ceiling: 13,029 to 13,161. Reason: document the test guidance."
+      "description": "Measured ceiling: 13,161 to 13,332. Reason: rule 46 names the one switch of the session archive."
     },
     {
       "id": "write-fence-allowlist-size",

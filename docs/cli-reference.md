@@ -102,6 +102,8 @@ npx devflow-kit init --plugin=implement,code-review  # Install multiple
 
 ## Ambient Mode
 
+Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
+
 Ambient mode is off on new installs. Run `devflow init --ambient` to install the ambient plugin and turn the mode on.
 
 ```bash
@@ -114,6 +116,8 @@ npx devflow-kit ambient --status     # Show current status, also for a partial i
 `devflow ambient --enable` registers the hooks under `~/.devflow` and replaces Devflow ambient hooks that point to another directory. It does not install the plugin. If the manifest lacks `devflow-ambient`, the toggle warns you to run init. Run `devflow init --ambient` to install the agents and the charter. A hook belongs to Devflow only if its command ends in `/scripts/hooks/run-hook <name>`. The toggle keeps your hooks, even if they share a matcher group or their commands mention `preamble`.
 
 ## Curation
+
+Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
 
 Curation is off on new installs. `devflow curation --enable` or `devflow init --curation` installs the Curate agent for the selected plugins that use it. Devflow then applies any saved Curate model choice again. `devflow curation --disable` removes Devflow's Curate agent but keeps any Curate agent you own elsewhere.
 
@@ -143,7 +147,47 @@ The move skips a project, and changes nothing in it, when git tracks any entry u
 
 When git tracks a file in a curation data folder at the ledger root (the curation folder, the old ledger folder or a backup folder), or a `.git` entry stands and git does not answer, curation is paused for the project, and these commands read and write nothing there. `--status` prints the machine state line, then the fixed pause notice, and exits 0. `--list`, `--show`, `--restore`, `--reset`, `--clear` and `--configure` (project scope) print the notice as an error, change nothing and exit 1. They ask before they read a ledger file, take a lock or ask you to confirm. `--enable` and `--disable` are not refused: `--disable` records the switch and deletes no queue file. The notice holds nothing from the repository. When git tracks files, it says to run `git ls-files .devflow`, then `git rm --cached <file>` for the files that git lists, in the main checkout, and to delete them if you did not make them. When git did not answer, it says that the check runs again at the next session start, and that you should check that git runs in the project if the notice stays. The pause ends when the files are untracked: the next command or session start asks git again.
 
+## Session Archive
+
+The session archive keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. After a yes, each Git project sets itself up at its next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
+
+```bash
+npx devflow-kit archive --enable             # Turn on the archive for each Git project that you open
+npx devflow-kit archive --enable --project   # Turn on the archive for the current project only
+npx devflow-kit archive --disable            # Turn off the archive in every project and keep the stores
+npx devflow-kit archive --disable --project  # Turn off the archive for the current project and keep its store
+npx devflow-kit archive --status             # Show each project, and the health of the current one
+npx devflow-kit archive --purge --project    # Turn off the current project and delete its store, after a typed yes
+npx devflow-kit archive notes <words>        # Search the lessons and the old decisions and pitfalls
+```
+
+Devflow passes each other command to the archive, for example `devflow archive recall search <word>` or `devflow archive forget <session id>`. Run `devflow archive curation status` to see the state of the lessons.
+
+**Requirements.** The archive needs macOS or Linux, Node.js 22.22 or later, and a Git project. It does not support Windows or folders without Git. Submodules, separate Git folders and bare repositories are not supported. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons.
+
+**Consent.** The file `~/.devflow/archive/consent.json` holds your choice for the machine and for each project. `--disable --project` sets a project to `no`, and a later `--enable` for the machine does not change that. To turn the project on again, run `--enable --project`. A repository can keep the archive off with `"curation": false` under `features` in its committed `.devflow/project.json`. No repository file can turn the archive on.
+
+**What it stores.** The store is `.git/archive-store/` in the main checkout, and all linked worktrees share it. Git does not add or share it. The archive removes known secrets before it writes a file. Redaction cannot find each secret. Parts of the copies go to Claude to write the lessons. The copies stay with no time limit until you delete them. Deletion of a clone deletes its store. A second clone is a new project with its own store. Claude Code's own memory stays as you set it, so a session can load notes from both.
+
+**Old decisions and pitfalls.** The archive never deletes the old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, `notes` finds the entries in force, with their old numbers. The setup turns off [curation](#curation) in that project, except if its personal config sets curation to `true`. Then both run. If you delete the old folder, its entries are gone.
+
+**Version 4.0.0.** Version 4.0.0 removes working memory, curation and ambient mode. To keep the lessons, run `devflow archive --enable` and keep the old folder.
+
+**Way back.** `devflow archive --disable` stops the storage, removes the project hooks and restores the old curation setting. It keeps each store and prints its path and size. If the config file changed after the setup, the output names the file and the key that you must restore. To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
+
+**Limits.**
+
+- The first session after the yes is not stored, because its hooks do not exist yet. Forked sessions are not stored.
+- After a team commits `"curation": false`, an open session goes on until the next session start.
+- A symbolic link at `~/.devflow` or in the archive folder keeps the archive off. The command names the link.
+- If a setup fails, each session start shows one line with a code. Run `devflow archive --status` to see the cause.
+- To repair damaged archive files, see [Installation Paths](reference/file-organization.md#installation-paths).
+
+A full uninstall turns the archive off and keeps each store. See [Uninstall](#uninstall).
+
 ## Working Memory
+
+Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
 
 Working memory is off by default on new installs. A standard re-init keeps your choice.
 `devflow init --reset` restores the off default.
@@ -746,5 +790,7 @@ npx devflow-kit uninstall
 | `--verbose` | Show detailed output |
 
 **Bare legacy skill folders.** A full uninstall removes a bare legacy skill folder in the skills folder of the Claude directory, such as `skills/python` (a name from releases before v2), only when its `SKILL.md` is a copy that a release of devflow installed. The check is the one `devflow init` uses. A skill of your own with such a name stays where it is, byte for byte. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays. The output names each folder that stays (`Kept <path>: devflow did not make this folder`, or `...: devflow could not tell if it made this folder`), and `--dry-run` lists the same folders with `(kept: <reason>)`. A `devflow:`-prefixed skill folder is removed as before.
+
+**Session archive.** A full uninstall turns the archive off, removes its hooks from each project and keeps each store. Then it prints the path and size of each store. Deletion of a clone deletes its store. An interactive run asks if you want to delete the stores, and the default is no. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall names it and prints the command that removes its hooks if the folder comes back. If the cleanup of a project fails, uninstall keeps the archive files and scripts and exits 1. Correct the cause, then run uninstall again.
 
 **Project data.** A full uninstall run interactively inside a git repository offers to remove that repository's `.devflow/` at the git root, wherever in the repository you run it. Before asking, it lists what it would remove and what it keeps: `features/`, `conventions.md`, `policy.json` and `project.json` are shared through git and are always kept, so an uncommitted edit to one of them survives. Outside a git repository, or in a repository rooted at your home directory (whose `.devflow/` is the machine-wide install), the step is skipped. If the repository's `.devflow` is a symbolic link, the step is skipped too and says so: devflow does not follow the link, so neither the link nor what it points to is touched, and `--dry-run` reports the same. `--keep-docs`, a non-interactive run, and answering no all leave `.devflow/` as it was. A data area that git tracks files in, or that git did not answer for, is kept whatever you answer: the curation area is the curation folder, the old ledger folder and the backup folders, and the memory area is `memory/`. The list names them on a `Keep (git tracks them, or git did not answer):` line, `--dry-run` marks each one `kept`, and the final `Kept:` line names them. The line and the marks are absent when nothing is kept for this reason. When nothing else would be removed, devflow prints no list and no `Kept:` line, and the `preserved` line names the kept entries instead.

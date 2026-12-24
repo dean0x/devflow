@@ -207,6 +207,8 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Rules | `~/.claude/rules/devflow/` | Flat `.md`; installed from `src/assets/rules/` (plugin-scoped) |
 | Scripts | `~/.devflow/scripts/` | Helper scripts |
 | Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
+| Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
+| Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Files that devflow did not ship, moved out of its install folders by an install, at their relative paths; made only when a file moves; kept until you delete it or run a full uninstall |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
@@ -439,6 +441,8 @@ rm -rf ~/.devflow/scripts/
 ```
 
 This removal takes each of these folders whole, with any file in it that devflow did not ship. `~/.devflow/install-backups/` is user content: a keep-data uninstall keeps it, and the full-wipe prompt of an interactive uninstall lists it before the wipe.
+
+If `~/.devflow/archive/` exists, uninstall first turns the archive off in each project. If that cleanup fails, `~/.devflow/scripts/` and the archive folder stay, and uninstall exits 1. After a successful cleanup, uninstall removes the bundles. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`.
 
 Skills are removed individually rather than by namespace directory, because `~/.claude/skills/` is shared with other tools. Two separate passes run to avoid deleting foreign dirs:
 - **Prefixed** (`devflow:name`): removed for every skill in the live registry ∪ `LEGACY_SKILL_NAMES`.
