@@ -18,7 +18,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-A repo/.devflow/memory/
 
 ## root · session-start-orchestrator (SessionStart)
 exit 0
@@ -41,7 +40,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-A repo/.devflow/memory/
 
 ## root · capture-question (PostToolUse AskUserQuestion)
 exit 0
@@ -52,7 +50,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-A repo/.devflow/memory/
 
 ## subdir · preamble (UserPromptSubmit)
 exit 0
@@ -67,7 +64,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-A repo/.devflow/memory/
 
 ## subdir · session-start-orchestrator (SessionStart)
 exit 0
@@ -90,7 +86,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-A repo/.devflow/memory/
 
 ## subdir · capture-question (PostToolUse AskUserQuestion)
 exit 0
@@ -101,7 +96,6 @@ A repo/.devflow/curation/
 A repo/.devflow/curation/.pending-turns.jsonl
 A repo/.devflow/docs/
 A repo/.devflow/features/
-A repo/.devflow/memory/
 
 ## worktree · preamble (UserPromptSubmit)
 exit 0
@@ -118,7 +112,6 @@ A wt/.devflow/
 A wt/.devflow/.root-gitignore-configured-v6
 A wt/.devflow/docs/
 A wt/.devflow/features/
-A wt/.devflow/memory/
 A wt/.gitignore
 
 ## worktree · session-start-orchestrator (SessionStart)
@@ -148,7 +141,6 @@ A wt/.devflow/
 A wt/.devflow/.root-gitignore-configured-v6
 A wt/.devflow/docs/
 A wt/.devflow/features/
-A wt/.devflow/memory/
 A wt/.gitignore
 
 ## worktree · capture-question (PostToolUse AskUserQuestion)
@@ -162,7 +154,6 @@ A wt/.devflow/
 A wt/.devflow/.root-gitignore-configured-v6
 A wt/.devflow/docs/
 A wt/.devflow/features/
-A wt/.devflow/memory/
 A wt/.gitignore
 
 ## non-git · preamble (UserPromptSubmit)
