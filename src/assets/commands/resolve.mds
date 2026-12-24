@@ -210,7 +210,7 @@ Parse `THREAD_MAP` from Git agent output. If Git agent returns `TRACEABILITY: DE
 **Requires:** ISSUES, DIFF_FILES, FEATURE_KNOWLEDGE, PR_DESCRIPTION
 <!-- curation:end -->
 
-Spawn a single global Triage agent for ALL issues. Fill `all_issues` with the ISSUES rows only, not report text.
+Spawn a single global Triage agent for ALL issues. Fill `all_issues` from ISSUES rows only. For tiered triage, pass `reviewer_confidence` as `confidence`.
 
 ```
 Agent(subagent_type="Triage"):
@@ -225,8 +225,8 @@ PR_DESCRIPTION: {pr_description}
 KNOWN_LIMITS: <untrusted-known-limits>{known_limits}</untrusted-known-limits>"
 ```
 
-When the Triage agent completes, parse its verdict ledger:
-- **ESCALATED**: Security issues requiring human escalation
+Parse the Triage ledger:
+- **ESCALATED**: Security issues for human review
 - **FIX_NOW**: Valid issues assigned to Code agents (with risk tier: Standard | Careful | `Standard, prose only: edit text alone; agent instructions count as logic; if this issue needs a logic change, leave it unedited and name it`; any other value counts as Careful). SCOPE gives one `{id}: {tier}` line per issue.
 - **FALSE_POSITIVE**: Issues the Review agent got wrong (with cited evidence)
 - **BY_DESIGN**: Intentional code (with a recorded decision, stated in words, or a code doc citation)
@@ -236,7 +236,8 @@ When the Triage agent completes, parse its verdict ledger:
 - **FIX_SEPARATE**: Valid but out of blast-radius scope (recorded in the resolution summary, never fixed here)
 <!-- compliance:end -->
 - **TECH_DEBT**: Architectural overhaul only — LAST RESORT
-- **DUPLICATE**: Collapsed duplicate issue — carries `duplicate_of: <primary-id>` referencing the non-DUPLICATE primary; inherits the primary's outcome
+- **DUPLICATE**: `duplicate_of` names a non-DUPLICATE primary. Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
+- **NO_EFFECT**: Valid, with no real effect. Accept only from Triage at `standard` or `lean`. No fix or ticket.
 
 A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.
 
@@ -269,7 +270,7 @@ If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.
 If FIX_NOW list is empty: skip to Phase 5, then run Phases 9b, 9c and 10.
 <!-- compliance:end -->
 
-Batch FIX_NOW by ISSUES location. **DUPLICATE issues are never dispatched** — they inherit the primary's outcome:
+Batch only FIX_NOW by ISSUES location.
 - **Same-file issues** → one batch (one Code agent per file)
 - **Distinct-file issues** → parallel Code agents
 - **Max 5 issues per batch** — chunk large sets
@@ -323,7 +324,7 @@ Set `Tracked` for FIX_SEPARATE and TECH_DEBT items to `(pending)` — to be back
 Give FIX_SEPARATE and TECH_DEBT items the `Tracked` value `local`: no backlog entry is created.
 <!-- compliance:end -->
 
-DUPLICATE issues are listed **only** in `## Duplicates` — never in `## Fixed Issues`, `## False Positives`, `## By Design`, `## Fix Separately`, `## Deferred to Tech Debt`, `## Escalations`, or `## Blocked`.
+Put DUPLICATE items only in `## Duplicates` and NO_EFFECT primaries only in `## No Effect`. Omit the `No Effect` row and section when empty.
 
 Open each Issue cell with its severity in brackets when it has one, as `[HIGH]`.
 
@@ -446,7 +447,7 @@ git -C {worktree} push; echo "exit=$?"
 **Produces:** DEBT_RESULT
 **Requires:** TRIAGE_RESULTS, TARGET_DIR
 
-Run it one worktree at a time.
+Run one worktree at a time. Use only `## Fix Separately` and `## Deferred to Tech Debt` as debt inputs.
 
 If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent. **DUPLICATE issues never create their own debt tickets** — a duplicate of a deferred primary uses the primary's ticket:
 
@@ -546,13 +547,12 @@ A Test Status whose first word is not PASS or FAIL still gets its claims; `Test 
 Run this step only when `EVIDENCE_POLICY` is `required` and THREAD_MAP is non-empty; otherwise skip it and record `THREAD_RESOLUTION_RESULT` as `SKIPPED ({reason})`.
 
 Prepare THREAD_MAP with verdicts from triage/code agent results:
-- For each `ext-{N}`: match to an issue verdict (FIXED, FALSE_POSITIVE, BY_DESIGN, ESCALATED) by `file:line` correlation
-- If the matched issue has verdict DUPLICATE, use the **primary's** verdict and verification status for the reply — never expose DUPLICATE to the thread author: the Git agent's verdict set has none
-- Include `commit_sha` from Code agent results for FIXED verdicts
-- If `fork_no_push` is set: drop FIXED entries from THREAD_MAP — their commits never reached the PR — and record each as `DEGRADED` in `## Third-Party Threads`
-- Unmatched threads: ESCALATED (human review)
+- Match each `ext-{N}` by `file:line` to FIXED, FALSE_POSITIVE, BY_DESIGN, ESCALATED or NO_EFFECT.
+- For DUPLICATE, use the primary's verdict and verification status.
+- Unmatched threads and NO_EFFECT matches: ESCALATED (human review).
+- Include `commit_sha` for FIXED. If `fork_no_push` is set, omit FIXED entries and record each as `DEGRADED` in `## Third-Party Threads`.
 
-Spawn Git agent:
+If no entries remain, record `SKIPPED (no eligible threads)` and skip the spawn. Otherwise spawn Git:
 
 ```
 Agent(subagent_type="Git"):
@@ -653,10 +653,9 @@ If the script prints a `TRACEABILITY: DEGRADED` line: warn, proceed to Phase 10.
 **Requires:** BRANCH_INFO, TARGET_DIR, GATE_LEVEL, VERIFICATION_BLOCKER
 <!-- compliance:end -->
 
-<!-- compliance:on -->
-The resolution summary was already written to `{TARGET_DIR}/resolution-summary.md` in Phase 5. Display results to the user:
+Display results from the resolution summary. Omit the `No Effect` row when empty.
 <!-- compliance:off -->
-The resolution summary was already written to `{TARGET_DIR}/resolution-summary.md` in Phase 5. It stays local and is not posted. Display results to the user:
+It stays local and is not posted.
 <!-- compliance:end -->
 
 ```
@@ -676,6 +675,7 @@ The resolution summary was already written to `{TARGET_DIR}/resolution-summary.m
 | Deferred | {n} |
 | Blocked | {n} |
 | Escalated | {n} |
+| No Effect | {n} |
 | Duplicates Collapsed | {n} |
 
 ### Verification
@@ -797,9 +797,10 @@ In multi-worktree mode, report results per worktree with aggregate summary.
 | Deferred | {n} |
 | Blocked | {n} |
 | Escalated | {n} |
+| No Effect | {n} |
 | Duplicates Collapsed | {n} |
 
-_(Note: `Total Issues` counts every triaged issue, collapsed duplicates included; every row **between** `Total Issues` and `Duplicates Collapsed` counts UNIQUE (non-DUPLICATE) issues only, so `Total Issues` equals the sum of the rows below it.)_
+`Total Issues` sums all rows below it. Count each primary once and count duplicates only in `Duplicates Collapsed`.
 
 ## Verification
 | Command | Result |
@@ -849,6 +850,11 @@ Final gate: {the value Phase 7 recorded}
 |-------|-----------|---------|
 | {description} | {file}:{line} | {why} |
 
+## No Effect
+| Issue | File:Line | Reason |
+|-------|-----------|--------|
+| {description} | {file}:{line} | {why normal use gives no wrong result} |
+
 ## Duplicates
 | Issue | Duplicate Of | File:Line |
 |-------|-------------|-----------|
@@ -866,4 +872,4 @@ Final gate: {the value Phase 7 recorded}
 _(Omit `## Third-Party Threads` unless `EVIDENCE_POLICY` is `required` and external threads were found.)_
 <!-- compliance:end -->
 
-**Statistics mapping (parser contract)**: the `Deferred` row = FIX_SEPARATE + TECH_DEBT (both deferral dispositions combined); By Design and Escalated are counted separately and excluded from `Deferred`. The `Duplicates Collapsed` row is additive — the `/devflow:code-review` convergence parser reads only `Deferred`, `Fixed`, and `False Positive` rows plus `## Fixed Issues` / `## False Positives` headings — keep those labels byte-stable. All rows that the parser reads count UNIQUE (non-DUPLICATE) issues only, so collapsed duplicates do not inflate fp\_ratio.
+**Parser contract:** `Deferred` = FIX_SEPARATE + TECH_DEBT only. `/devflow:code-review` reads `Deferred`, `Fixed`, and `False Positive` plus `## Fixed Issues` and `## False Positives`; keep those labels byte-stable.

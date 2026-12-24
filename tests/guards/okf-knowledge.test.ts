@@ -211,7 +211,7 @@ describe('OKF writer contracts', () => {
   it('exempts unchanged lines at every budget site (TP-11)', () => {
     const sites = [
       { label: 'skill', text: section(read(SKILL), '### Size Budget') },
-      ...compiledBuilds('agents', 'knowledge').map(({ label, text }) => ({ label, text: text.match(/^.*\*\*Character budget\*\*.*$/m)?.[0] ?? '' })),
+      ...compiledBuilds('agents', 'knowledge').map(({ label, text }) => ({ label, text: text.match(/^.*\*\*Size budget\*\*.*$/m)?.[0] ?? '' })),
       ...WRITE_HOSTS.flatMap(name => compiledBuilds('commands', name)).map(({ label, text }) => ({ label, text: text.match(/^Index line format:.*$/m)?.[0] ?? '' })),
     ];
     expect(sites.length).toBeGreaterThan(8);

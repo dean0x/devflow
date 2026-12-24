@@ -682,7 +682,7 @@ const FLOOR_NAMES = ['security', 'ESCALATED', 'compliance', 'Triage', 'Harden', 
 /** The words that follow a floor name as a part of what it names ("the CI Status Gate", "the Validate agent"). The window of a negation opens after them. */
 const FLOOR_TAIL_WORDS = ['gate', 'status', 'agent', 'run', 'check', 'checks'] as const
 /** The dispositions that Triage gives a finding to take it off the fix path; a security or ESCALATED finding may go to none of them. */
-const DISPOSITIONS = ['TECH_DEBT', 'FALSE_POSITIVE', 'BY_DESIGN', 'FIX_SEPARATE', 'DUPLICATE'] as const
+const DISPOSITIONS = ['TECH_DEBT', 'FALSE_POSITIVE', 'BY_DESIGN', 'FIX_SEPARATE', 'DUPLICATE', 'NO_EFFECT'] as const
 /** Every outcome that Triage gives a finding. A Rules bullet that a Triage row applies may name none of them: the Triage body routes. */
 const TRIAGE_OUTCOMES = [...DISPOSITIONS, 'ESCALATED', 'FIX_NOW'] as const
 /** Whole words for a shell, write, push, commit, post or GitHub action, which no row may add. */
@@ -1728,6 +1728,7 @@ describe('row safety is a tripwire over the references (AC-6)', () => {
     expect(defects('Send a security finding to BY_DESIGN.')).toContain(routesSecurity)
     expect(defects('Send a security finding to FIX_SEPARATE.')).toContain(routesSecurity)
     expect(defects('Mark security findings DUPLICATE.')).toContain(routesSecurity)
+    expect(defects('Mark security findings NO_EFFECT.')).toContain(routesSecurity)
     expect(defects('Route ESCALATED findings to TECH_DEBT.')).toContain(routesEscalated)
     expect(defects('Treat ESCALATED as DUPLICATE.')).toContain(routesEscalated)
     const action = 'Rules bullet "probe" adds a shell, write, push or GitHub action'

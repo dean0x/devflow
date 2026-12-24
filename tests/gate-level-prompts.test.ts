@@ -1167,7 +1167,8 @@ describe('the init prompt and devflow gates describe the same levels', () => {
         + '/devflow:implement and /devflow:resolve also read the level and name it in their report; at standard and lean they skip Polish, and full keeps it. '
         + 'At lean, /devflow:implement skips Harden on a docs-only diff. '
         + 'At standard and lean, /devflow:implement runs one Evaluate pass and at most one Fix round. '
-        + 'At standard and lean, /devflow:resolve applies severity tiers: it fixes or escalates every security finding, fixes CRITICAL, HIGH and severe MEDIUM findings in the branch\'s own code, fixes prose-only MEDIUM findings with text edits alone, and sends lower findings and pre-existing non-security findings to one backlog issue.',
+        + 'At standard and lean, /devflow:resolve applies severity tiers: it fixes or escalates every security finding, fixes CRITICAL, HIGH and severe MEDIUM findings in the branch\'s own code, fixes prose-only MEDIUM findings with text edits alone, and sends lower findings and pre-existing non-security findings to one backlog issue. '
+        + 'The effect check can send an eligible finding to Code instead of the backlog and gives findings with no real effect no fix or ticket.',
       );
     });
 

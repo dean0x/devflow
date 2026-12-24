@@ -1220,32 +1220,25 @@ export async function installSettings(
   }
 }
 
-/**
- * Create .claudeignore in git repository root (skip if already exists).
- * Returns true if a new file was created, false if it already existed or on error.
- */
+export type ClaudeignoreResult = 'created' | 'present' | 'failed';
+
+/** Create .claudeignore in the repository root without replacing an existing file. */
 export async function installClaudeignore(
   gitRoot: string,
   rootDir: string,
   verbose: boolean,
-): Promise<boolean> {
+): Promise<ClaudeignoreResult> {
   const claudeignorePath = path.join(gitRoot, '.claudeignore');
   const claudeignoreTemplatePath = path.join(rootDir, 'src', 'targets', 'claude-code', 'templates', 'claudeignore.template');
 
   try {
     const claudeignoreContent = await fs.readFile(claudeignoreTemplatePath, 'utf-8');
     await fs.writeFile(claudeignorePath, claudeignoreContent, { encoding: 'utf-8', flag: 'wx' });
-    if (verbose) {
-      p.log.success('.claudeignore created');
-    }
-    return true;
+    return 'created';
   } catch (error: unknown) {
-    if (isNodeSystemError(error) && error.code === 'EEXIST') {
-      // Already exists, skip silently
-    } else if (verbose) {
-      p.log.warn(`Could not create .claudeignore: ${error}`);
-    }
-    return false;
+    if (isNodeSystemError(error) && error.code === 'EEXIST') return 'present';
+    if (verbose) p.log.warn(`Could not create .claudeignore: ${error}`);
+    return 'failed';
   }
 }
 

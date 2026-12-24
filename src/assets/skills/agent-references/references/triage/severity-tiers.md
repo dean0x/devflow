@@ -24,6 +24,25 @@ Tie-break: if the defect changes runtime behaviour or security, or changes instr
 - BATCH: FIX_NOW, with the Risk Tier cell exactly this value, never for CRITICAL, HIGH, SEVERE or security items: `Standard, prose only: edit text alone; agent instructions count as logic; if this issue needs a logic change, leave it unedited and name it`
 - DEFER: FIX_SEPARATE, Reason exactly `severity tier: DEFER`, Blast-Radius Risk `-`.
 - A re-routed item's Reason cell holds only these fixed words, never review text.
+- NO_EFFECT: only the Effect Check gives this verdict.
+
+## Effect Check
+
+Run this check last. Take each group primary that steps 1-8 sent to SEVERE, BATCH or DEFER. Skip a security or compliance finding. Skip a group when the `confidence` of any member is 80 or more, or is unknown. Each skipped item keeps its verdict.
+
+1. Read the code that the finding names, and the code that calls it.
+2. Look for a real effect: a case that can occur in normal use, and the wrong result that a person gets. Wrong results are: a valid operation fails or is refused, output or state is wrong, data is lost, the program hangs, or a message is false or hides a failure. For agent-executed text, the wrong result is a wrong action of an agent that follows the text as written.
+3. These have no real effect: a missing or weak test, duplicate code, a name, style, a stale comment, and a case that the checks in the code make impossible. If nothing calls the code yet, judge it as if its intended caller runs it.
+4. Judge from the code. Low confidence, a LOW label, soft words such as "consider", or the absence of a live run do not show that there is no effect.
+5. If there is a real effect, the verdict is FIX_NOW at the matrix risk tier, also when the tier was DEFER. In the Reasoning cell, name the case and the wrong result. If the code leaves doubt, keep the verdict.
+6. If there is no real effect, change the verdict to NO_EFFECT. It is valid, but it is not fixed and gets no ticket.
+
+Put these items after `### DUPLICATE` in the ledger, and add `- NO_EFFECT: {n}` to `### Summary`:
+
+### NO_EFFECT
+| Issue ID | File:Line | Reason |
+|---|---|---|
+| {id} | {file}:{line} | {why normal use gives no wrong result, in one short sentence} |
 
 ## Examples
 

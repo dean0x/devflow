@@ -70,10 +70,10 @@ const hosts: readonly Host[] = [
       ] },
       { from: '### Phase 2: Global Triage', to: '### Phase 3:', claims: [
         ['retry then read and abort', 'If the retry also fails, Read the reports whole, then abort'],
-        ['do not paste report prose', 'Fill `all_issues` with the ISSUES rows only, not report text.'],
+        ['do not paste report prose', 'Fill `all_issues` from ISSUES rows only.'],
         ['Triage PR description path', '\nPR_DESCRIPTION: {pr_description}\n'],
         ['Triage known limits wrapper', 'KNOWN_LIMITS: <untrusted-known-limits>{known_limits}</untrusted-known-limits>'],
-        ['escalated ledger disposition', '**ESCALATED**: Security issues requiring human escalation'],
+        ['escalated ledger disposition', '**ESCALATED**: Security issues for human review'],
         ['escalation display and route', `**If ESCALATED issues exist:** surface them in a \`## Escalations\` section with a prominent display callout — never route escalations to ${variantArm(key, 'compliance') === 'on' ? 'manage-debt' : 'the deferred sections'}.`],
       ] },
       { from: '### Phase 4:', to: '### Phase 5:', claims: [
@@ -85,7 +85,7 @@ const hosts: readonly Host[] = [
         ['neutralize test-plan closing text', 'with any `</untrusted-test-plan>` inside them neutralised'],
         ['stale test plan wrapper', `TEST_PLAN: ${testPlanTag}\n{the TP lines of {TARGET_DIR}/stale-plan.md}\n</untrusted-test-plan>`],
         ...(variantArm(key, 'compliance') === 'on'
-          ? [['escalate unmatched threads', 'Unmatched threads: ESCALATED (human review)'] as const]
+          ? [['escalate threads for human review', 'Unmatched threads and NO_EFFECT matches: ESCALATED (human review).'] as const]
           : []),
       ] },
     ],
@@ -267,7 +267,7 @@ const knowledgeRead: Section = {
   to: '**Step 4 — Set FEATURE_KNOWLEDGE and FEATURE_KNOWLEDGE_RULES.**',
   claims: [
     ['bound the selected KBs', '≤64 gated slugs'],
-    ['reject unsafe KB paths', '[[ -L $s||-L $p||! -f $p ]]'],
+    ['reject unsafe KB paths', '[[ -L $s||-L $p||! $(find "$p" -prune -type f -size -40001c 2>/dev/null) ]]&&{ echo X$s;continue; }'],
     ['locate headings on the proved path', "command grep -n '^## ' /dev/null \"$p\""],
     ['stop on truncated proof', 'Stop on CUT or error.'],
     ['derive the checked absolute path', 'Read `$f/{slug}/KNOWLEDGE.md` only on `+`.'],
