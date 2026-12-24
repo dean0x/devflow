@@ -48,7 +48,8 @@ import {
 } from '../../core/tracker.js';
 import { readManifest, syncManifestFeature } from '../../core/manifest.js';
 import { loadSettingsModule, personalConfigTrackedWarning, repoTrackerSelection, type RepoTrackerSelection } from '../../core/evidence-policy.js';
-import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import { SKILL_REFS_SKILL_NAME, installedReferenceManifest } from '../../core/mds-variants.js';
 import { prefixSkillName } from '../../core/plugins.js';
 import {
@@ -469,7 +470,7 @@ export const trackerCommand = new Command('tracker')
       const selection = repoTrackerSelection(settingsModule, { dir: process.cwd() });
       const effective = selection?.provider ?? current.provider;
       const conventions = await readTrackerStatusConventions(devflowDir, effective);
-      const mechanics = await readTrackerMechanics(getClaudeDirectory(), manifest.features.compliance.enabled);
+      const mechanics = await readTrackerMechanics(getInstallTarget().claudeDir, manifest.features.compliance.enabled);
 
       // [D-F] Inspecting the status re-arms the attempt counters. --status is
       // the command a capped user reaches for to find out why nothing is being
@@ -523,7 +524,7 @@ export const trackerCommand = new Command('tracker')
     if (setServers !== undefined) {
       const outcome = await runTrackerServers({
         devflowDir,
-        claudeDir: getClaudeDirectory(),
+        claudeDir: getInstallTarget().claudeDir,
         current: state,
         requested: setServers,
         io: buildTrackerServersIO(),

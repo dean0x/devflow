@@ -89,10 +89,8 @@ import {
   type RoutingProviderId,
 } from '../../core/routing-providers.js';
 import { getAllAgentNames } from '../../core/plugins.js';
-import {
-  getClaudeDirectory,
-  getDevFlowDirectory,
-} from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import {
   buildRow,
   buildPickerAxes,
@@ -1050,9 +1048,8 @@ export const agentsCommand = new Command('agents')
       process.exitCode = 1;
       return;
     }
-    const claudeDir = getClaudeDirectory();
+    const { claudeDir, agentsDir: installDir } = getInstallTarget();
     const devflowDir = getDevFlowDirectory();
-    const installDir = path.join(claudeDir, 'agents', 'devflow');
     // Cache directory for model discovery — authoritative path from cache.ts.
     const cacheDir = modelCacheDir(devflowDir);
     // Log path mirrors proxy.ts for unified proxy diagnostics.

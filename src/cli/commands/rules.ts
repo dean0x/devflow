@@ -3,7 +3,8 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import { DEVFLOW_PLUGINS, buildRulesMap, getAllRuleNames, FEATURE_OWNED_RULES } from '../../core/plugins.js';
 import { readManifest, writeManifest } from '../../core/manifest.js';
 import { rulesDir } from '../../core/assets.js';
@@ -379,7 +380,7 @@ export const rulesCommand = new Command('rules')
   .option('--status', 'Show installed rules with source and shadow status')
   .option('--list', 'List all available rules with install status and shadow state')
   .action(async (action: string | undefined, name: string | undefined, options: RulesOptions) => {
-    const claudeDir = getClaudeDirectory();
+    const { claudeDir } = getInstallTarget();
     const devflowDir = getDevFlowDirectory();
     const rulesTarget = path.join(claudeDir, 'rules', 'devflow');
 

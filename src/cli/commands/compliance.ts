@@ -51,10 +51,8 @@ import {
 import { convergeFromManifest } from '../../targets/claude-code/compliance-install.js';
 import type { BackupSession } from '../../targets/claude-code/install-backup.js';
 import { validateRuleShadow, validateSkillShadow } from '../../targets/claude-code/installer.js';
-import {
-  getClaudeDirectory,
-  getDevFlowDirectory,
-} from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -422,7 +420,7 @@ export const complianceCommand = new Command('compliance')
   .option('--status', 'Show compliance state: manifest, installed artifacts, shadow presence, and the evidence policy for the current repository')
   .option('--set <list>', 'Set active frameworks (comma-separated IDs); enables compliance. Use --set "" for zero frameworks (generic controls only)')
   .action(async (options: ComplianceOptions) => {
-    const claudeDir = getClaudeDirectory();
+    const { claudeDir } = getInstallTarget();
     const devflowDir = getDevFlowDirectory();
 
     const hasFlag = options.enable || options.disable || options.status || options.set !== undefined;
