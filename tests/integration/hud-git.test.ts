@@ -881,7 +881,7 @@ describe('gatherGitStatus — maxBuffer overflow degrades gracefully', () => {
    * commands (rev-parse, status --porcelain, describe, worktree list) resolve normally.
    */
 
-  it('returns degraded status (ahead=0, behind=0) without crashing when for-each-ref exceeds maxBuffer', async () => {
+  it('keeps the branch and says that ahead and behind are not known when for-each-ref exceeds maxBuffer', async () => {
     // Save the current pass-through implementation so we can restore it in finally.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const passthroughImpl = mockedExecFile.getMockImplementation() as any;
@@ -913,8 +913,9 @@ describe('gatherGitStatus — maxBuffer overflow degrades gracefully', () => {
 
       expect(status).not.toBeNull();
       expect(status?.branch).toBeTruthy();  // branch name still populated
-      expect(status?.ahead).toBe(0);        // degraded: no base branch resolved → 0
-      expect(status?.behind).toBe(0);       // degraded: no base branch resolved → 0
+      // D-HUD-GIT-UNKNOWN: git did not say which refs exist, so 0 would be a false value.
+      expect(status?.ahead).toBeNull();
+      expect(status?.behind).toBeNull();
     } finally {
       // Restore pass-through so subsequent tests are unaffected.
       mockedExecFile.mockImplementation(passthroughImpl);

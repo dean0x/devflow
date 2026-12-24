@@ -374,6 +374,49 @@ describe('the HUD run from the installed scripts directory', { timeout: 30_000 }
   });
 });
 
+describe('a slow command on a draw from the installed scripts directory', { timeout: 30_000 }, () => {
+  /** A PATH whose `git` and `npm` run `script`. `exec` leaves no child that outlives the kill. */
+  function commandsThat(name: string, script: string): string {
+    const bin = path.join(tmp, name);
+    fs.mkdirSync(bin, { mode: 0o700 });
+    for (const command of ['git', 'npm']) {
+      fs.writeFileSync(path.join(bin, command), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    }
+    return bin;
+  }
+
+  it('keeps the line and names git when git does not answer', () => {
+    const slowHome = fs.mkdtempSync(path.join(tmp, 'slow-git-home-'));
+    const line = runInstalledHud(tmp, { home: slowHome, lookupPath: commandsThat('slow-git', 'exec /bin/sleep 20') });
+
+    expect(line).toContain('Test');
+    expect(line).toMatch(/not ready: .*git/);
+  });
+
+  it('does not wait for npm', () => {
+    const npmHome = fs.mkdtempSync(path.join(tmp, 'slow-npm-home-'));
+    fs.mkdirSync(path.join(npmHome, '.devflow'));
+    fs.writeFileSync(path.join(npmHome, '.devflow', 'manifest.json'), '{"version":"3.0.0"}');
+    const marker = path.join(npmHome, 'npm-ended');
+    const lookupPath = commandsThat('slow-npm', `case "$*" in *view*) /bin/sleep 3; : > "${marker}";; *) exit 1;; esac`);
+
+    expect(runInstalledHud(tmp, { home: npmHome, lookupPath })).toContain('Test');
+    expect(fs.existsSync(marker), 'the draw must end before npm does').toBe(false);
+  });
+
+  it('shows the update that the check process found', async () => {
+    const npmHome = fs.mkdtempSync(path.join(tmp, 'npm-home-'));
+    fs.mkdirSync(path.join(npmHome, '.devflow'));
+    fs.writeFileSync(path.join(npmHome, '.devflow', 'manifest.json'), '{"version":"3.0.0"}');
+    const lookupPath = commandsThat('good-npm', `case "$*" in *view*) echo '"3.1.0"';; *) exit 1;; esac`);
+
+    expect(runInstalledHud(tmp, { home: npmHome, lookupPath })).not.toContain('update:');
+    await vi.waitFor(() => expect(fs.existsSync(path.join(npmHome, '.devflow', 'cache', 'version-check.json'))).toBe(true),
+      { timeout: 15_000, interval: 50 });
+    expect(runInstalledHud(tmp, { home: npmHome, lookupPath })).toContain('Devflow v3.1.0');
+  });
+});
+
 describe('probeTrackedArea when the check can not be loaded', () => {
   it('answers unknown with the cause check-failed, and does not reject, when the scripts directory can not be found', async () => {
     vi.resetModules();

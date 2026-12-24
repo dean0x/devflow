@@ -43,6 +43,8 @@ devflow/
 │   │   └── ...                       # feature-config.ts, curate-tuning-config.ts, …
 │   ├── hud/                          # HUD module (TypeScript source)
 │   │   ├── index.ts                  # Entry point: stdin → gather → render → stdout
+│   │   ├── part-limit.ts             # The time limit of each part of the line
+│   │   ├── transcript.ts             # Incremental transcript reader: skills and todo progress
 │   │   ├── render.ts                 # Smart multi-line layout assembly
 │   │   ├── config.ts                 # HUD_COMPONENTS, loadConfig, saveConfig
 │   │   └── components/               # 18 component renderers
@@ -382,7 +384,11 @@ The `weekForecast` component is off by default. The HUD adds it only when the HU
 
 The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. The context part shows the tokens in the context against the window size, for example `210k / 1M`. The tokens are the sum of `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. Without `current_usage` or the window size, it shows `used_percentage`. For Codex and other provider quotas, the HUD runs `tokenmeter hud` once on a cache miss. `devflow init` saves the tool path in `~/.devflow/tokenmeter.json`. The HUD omits each quota without a valid reading. The `limitQuota` component shows one row per provider after the capacity line, in Gemini, Kimi, Cursor order. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the switches and refresh rules.
 
-Each Git command has a 1-second deadline. If the HUD reaches its 2-second deadline, it prints nothing.
+**Time limits.** Each part of the line has a limit of 0.9 seconds, and all Git commands of one draw share 0.8 seconds. The limit cannot stop the `config` and `cost` parts, which read small local files in one step. When a part fails or is late, the HUD shows the other parts and adds `not ready: <parts>` to the first line. The parts are `git`, `transcript`, `curation`, `quota`, `providers`, `config` and `cost`. When Git does not give a value, the HUD omits it or marks it with `?`: `main?` is a branch with an unknown tree state. If a whole draw fails or takes 2 seconds, the HUD prints `Devflow: status line not ready`.
+
+**Transcript.** A draw reads only the text that the session added since the last draw, and at most 32 MiB. The HUD saves its position and its totals for each session in `~/.devflow/cache/transcripts/`. The files hold skill names and counts, but no session text. When the HUD sees a long session for the first time, it needs several draws to read it. Until then, it omits the skill count and the todo progress. When a new session starts, the HUD removes positions that are more than seven days old.
+
+**Update check.** No draw waits for npm. A process of its own asks npm for the newest version once a day, or once an hour after a failure. The badge uses the last known version.
 
 ## Namespace Ownership and Orphan Sweep
 

@@ -128,5 +128,10 @@ export async function render(ctx: GatherContext): Promise<string> {
     }
   }
 
+  if (ctx.notReady !== undefined && ctx.notReady.length > 0) {
+    const notice = dim(`not ready: ${ctx.notReady.join(', ')}`);
+    lines[0] = lines.length === 0 ? notice : lines[0] + SEPARATOR + notice;
+  }
+
   return lines.join('\n');
 }
