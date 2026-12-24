@@ -10,8 +10,8 @@ output-dir: dist/commands
 
 ## Usage
 
-/self-review              (auto-detect changed files from git)
-/self-review <file>...    (review specific files)
+/devflow:self-review              (auto-detect changed files from git)
+/devflow:self-review <file>...    (review specific files)
 
 ## Phases
 

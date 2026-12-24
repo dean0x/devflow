@@ -11,7 +11,7 @@ const PREFIX = '{worktree}/.devflow/docs/reviews/';
 const OUTPUT = 'one `COUNT=<n> STAMPS=<m> DIR=<abs|none>` line';
 const BOUNDS = '`0 <= COUNT <= STAMPS <= 1000`';
 const LEGACY = 'Only if DIR is `none` and `STAMPS=0`';
-const NO_SUMMARY = 'If STAMPS > COUNT, say instead: "A review has no complete summary. Run `/code-review` again."';
+const NO_SUMMARY = 'If STAMPS > COUNT, say instead: "A review has no complete summary. Run `/devflow:code-review` again."';
 const OLD_SHELL_LISTING = '`ls -1d {worktree}/.devflow/docs/reviews/{branch-slug}/20* 2>/dev/null | sort -r`';
 
 function section(text: string, start: string, end: string): string {

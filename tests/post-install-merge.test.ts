@@ -18,7 +18,8 @@
  *  - Empty template → changed:false
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
+import { log } from '@clack/prompts';
 import { mergeDevflowSettingsTemplate, installSettings } from '../src/targets/claude-code/post-install.js';
 import type { HookMatcher } from '../src/targets/claude-code/hooks.js';
 import { FLAG_REGISTRY } from '../src/core/flags.js';
@@ -323,25 +324,27 @@ describe('mergeDevflowSettingsTemplate — FIX 1 (issue #313)', () => {
   });
 });
 
-// ─── installSettings — parse-failure and merge wiring ────────────────────────
-//
-// These tests exercise installSettings(claudeDir, rootDir, devflowDir, verbose)
-// against the real filesystem via real tmpdirs.  They complement the pure
-// mergeDevflowSettingsTemplate unit tests above by pinning the I/O wiring and
-// the parse-failure bail path (post-install.ts:926-935).
-
-describe('installSettings — parse-failure and wiring (issue #313)', () => {
+describe('installSettings', () => {
   let tmpDir: string;
+  let success: MockInstance<typeof log.success>;
+  let warn: MockInstance<typeof log.warn>;
 
   beforeEach(async () => {
     tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'devflow-settings-test-'));
+    success = vi.spyOn(log, 'success').mockImplementation(() => undefined);
+    warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await fsp.rm(tmpDir, { recursive: true, force: true });
   });
 
-  it('(a) leaves settings.json byte-identical on invalid JSON and leaves no .tmp.* residue', async () => {
+  const parseWarning = 'settings.json could not be parsed — Devflow hooks not added. ' +
+    'Fix the JSON manually and re-run devflow init.';
+  const mergeSuccess = 'Settings updated with Devflow hooks and HUD';
+
+  it.each([false, true])('leaves invalid JSON byte-identical (verbose: %s)', async (verbose) => {
     // Arrange — write a syntactically invalid JSON (trailing comma before closing brace)
     const invalidJson = '{ "hooks": { "SessionStart": [] } , }';
     const settingsPath = path.join(tmpDir, 'settings.json');
@@ -349,7 +352,10 @@ describe('installSettings — parse-failure and wiring (issue #313)', () => {
     const bytesBefore = await fsp.readFile(settingsPath);
 
     // Act — parse failure must bail without touching the file
-    await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', false);
+    const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
+
+    expect(warn.mock.calls).toEqual(verbose ? [[parseWarning]] : []);
+    expect(success).not.toHaveBeenCalled();
 
     // Assert — file bytes are identical (no byte was changed)
     const bytesAfter = await fsp.readFile(settingsPath);
@@ -360,6 +366,42 @@ describe('installSettings — parse-failure and wiring (issue #313)', () => {
     const entries = await fsp.readdir(tmpDir);
     const tmpFiles = entries.filter((e) => e.includes('.tmp.'));
     expect(tmpFiles).toHaveLength(0);
+    expect(outcome).toStrictEqual({ ok: false, error: { kind: 'unparseable' } });
+  });
+
+  describe.each([false, true])('incomplete hook install (verbose: %s)', (verbose) => {
+    const stop = [makeHookMatcher('/fake/devflow/scripts/hooks/run-hook capture-turn')];
+    const template = {
+      hooks: {
+        SessionStart: [makeHookMatcher('/fake/devflow/scripts/hooks/run-hook session-start-context')],
+        Stop: stop,
+      },
+    };
+    const stringHooks = '{"hooks":"foreign","statusLine":"user"}\n';
+
+    it.each([
+      { name: 'string hooks', before: stringHooks, after: stringHooks, writes: false },
+      {
+        name: 'string hook event',
+        before: '{"hooks":{"SessionStart":"foreign"}}\n',
+        after: JSON.stringify({ hooks: { SessionStart: 'foreign', Stop: stop } }, null, 2) + '\n',
+        writes: true,
+      },
+      { name: 'top-level array', before: '[ ]\n', after: '[]\n', writes: true },
+    ])('preserves file bytes and messages for $name but returns failure', async ({ before, after, writes }) => {
+      const templateDir = path.join(tmpDir, 'src', 'targets', 'claude-code', 'templates');
+      await fsp.mkdir(templateDir, { recursive: true });
+      await fsp.writeFile(path.join(templateDir, 'settings.json'), JSON.stringify(template));
+      const settingsPath = path.join(tmpDir, 'settings.json');
+      await fsp.writeFile(settingsPath, before);
+
+      const outcome = await installSettings(tmpDir, tmpDir, '/fake/devflow', verbose);
+
+      expect(await fsp.readFile(settingsPath)).toEqual(Buffer.from(after));
+      expect(success.mock.calls).toEqual(verbose && writes ? [[mergeSuccess]] : []);
+      expect(warn).not.toHaveBeenCalled();
+      expect(outcome).toStrictEqual({ ok: false, error: { kind: 'missing-hooks' } });
+    });
   });
 
   it('(b) adds hooks while preserving env and permissions blocks byte-for-byte (wiring pin)', async () => {
@@ -371,8 +413,11 @@ describe('installSettings — parse-failure and wiring (issue #313)', () => {
     const settingsPath = path.join(tmpDir, 'settings.json');
     await fsp.writeFile(settingsPath, JSON.stringify(existingSettings, null, 2) + '\n', 'utf-8');
 
-    // Act — installSettings should merge the template hooks in
-    await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', false);
+    const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', true);
+
+    expect(outcome).toEqual({ ok: true, value: 'written' });
+    expect(success.mock.calls).toEqual([[mergeSuccess]]);
+    expect(warn).not.toHaveBeenCalled();
 
     // Assert — hooks were added (template carries hooks for SessionStart, Stop, etc.)
     const result = JSON.parse(await fsp.readFile(settingsPath, 'utf-8')) as Record<string, unknown>;
@@ -388,5 +433,49 @@ describe('installSettings — parse-failure and wiring (issue #313)', () => {
 
     // Assert — permissions block survived byte-for-byte
     expect(result.permissions).toEqual(existingSettings.permissions);
+  });
+
+  it.each([false, true])('writes fresh settings (verbose: %s)', async (verbose) => {
+    const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
+
+    expect(outcome).toEqual({ ok: true, value: 'written' });
+    expect(await fsp.readFile(path.join(tmpDir, 'settings.json'), 'utf-8')).toContain('/fake/devflow/scripts/');
+    expect(success.mock.calls).toEqual(verbose ? [['Settings configured']] : []);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves configured settings unchanged and silent', async () => {
+    await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', false);
+    const settingsPath = path.join(tmpDir, 'settings.json');
+    const before = (await fsp.readFile(settingsPath, 'utf-8')) + '\n';
+    await fsp.writeFile(settingsPath, before, 'utf-8');
+
+    const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', true);
+
+    expect(outcome).toEqual({ ok: true, value: 'already-configured' });
+    expect((await fsp.readFile(settingsPath, 'utf-8')) === before).toBe(true);
+    expect(success).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('returns a read error and preserves the parse warning (verbose: %s)', async (verbose) => {
+    await fsp.mkdir(path.join(tmpDir, 'settings.json'));
+
+    const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
+
+    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: 'EISDIR' } } });
+    expect(warn.mock.calls).toEqual(verbose ? [[parseWarning]] : []);
+    expect(success).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('reports a failed write (verbose: %s)', async (verbose) => {
+    const file = path.join(tmpDir, 'not-a-folder');
+    await fsp.writeFile(file, '{}', 'utf-8');
+
+    const outcome = await installSettings(file, REPO_ROOT, '/fake/devflow', verbose);
+
+    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: 'ENOTDIR' } } });
+    expect(warn.mock.calls).toEqual(verbose ? [[expect.stringMatching(/^Could not configure settings: .*ENOTDIR/)]] : []);
+    expect(success).not.toHaveBeenCalled();
   });
 });

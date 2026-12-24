@@ -118,7 +118,7 @@ test "$(git -C '{worktree}' rev-parse --show-toplevel)" = '{worktree}' && test !
 
 **Ticket link, only when `ISSUE_REQUIRED` is `true`:** when the Track capture holds no `ISSUE_PR_LINK` (absent, or `(none)`), ask with AskUserQuestion before any Code spawn — "No tracker issue is linked to this task. Record a self-attested exception, or stop?" — offering exactly these two options:
 - **Record an exception** — the user gives the reason as free text. Render it with the exception grammar below, as kind `ticket-link`; when the rendered reason is empty, ask for it once more, and stop as below if it is empty again.
-- **Stop** — report `BLOCKED (no ticket link)`, name the branch setup-task created (`TASK_ID`) and `BASE_BRANCH`, and give the remedy: create or link the tracker issue and re-run `/implement` with its reference, or — for a team that does not want ticket links — commit `.devflow/project.json` as `{"version":1,"evidence":"standard"}` on the default branch. Spawn nothing further.
+- **Stop** — report `BLOCKED (no ticket link)`, name the branch setup-task created (`TASK_ID`) and `BASE_BRANCH`, and give the remedy: create or link the tracker issue and re-run `/devflow:implement` with its reference, or — for a team that does not want ticket links — commit `.devflow/project.json` as `{"version":1,"evidence":"standard"}` on the default branch. Spawn nothing further.
 
 **Exception grammar.** Render each evidence exception as one line under a `## Evidence Exceptions` heading, in exactly this shape:
 
@@ -158,7 +158,7 @@ Fix TP lines once. Write in a `mktemp -d` folder. Replace `--plan` with `--tp-fi
 
 **Missing test plan, only when `EVIDENCE_POLICY` is `required`:** when the check above leaves the test plan missing, ask with AskUserQuestion before any Code spawn — "No test plan could be written for this task. Record a self-attested exception, or stop?" — offering exactly these two options:
 - **Record an exception** — use the ticket-link ask's free-text grammar and retry/stop rule, as kind `test-plan`. Add the line to `EVIDENCE_EXCEPTIONS` under `## Evidence Exceptions`, after any `ticket-link` line.
-- **Stop** — report `BLOCKED (no test plan)`, name `TASK_ID` and `BASE_BRANCH`, and give the remedy: state the acceptance criteria in the task, the issue or a `/plan` document and re-run `/implement`, or — for a team that does not want test plans enforced — commit `.devflow/project.json` as `{"version":1,"evidence":"standard"}` on the default branch. Spawn nothing further.
+- **Stop** — report `BLOCKED (no test plan)`, name `TASK_ID` and `BASE_BRANCH`, and give the remedy: state the acceptance criteria in the task, the issue or a `/devflow:plan` document and re-run `/devflow:implement`, or — for a team that does not want test plans enforced — commit `.devflow/project.json` as `{"version":1,"evidence":"standard"}` on the default branch. Spawn nothing further.
 
 When `EVIDENCE_POLICY` is `standard`, a missing test plan is never asked about. Phase 12 report: `Test plan: missing`.
 
@@ -444,7 +444,7 @@ After a Phase 5 report for decision, if the user decides to continue, set `ALIGN
 **Produces:** VALIDATION_RESULT, VALIDATED_HEAD
 **Requires:** BASE_REF, GATE_LEVEL
 
-Alignment-fix commits get no self-review: Phase 6 Validate and `/code-review` check them.
+Alignment-fix commits get no self-review: Phase 6 Validate and `/devflow:code-review` check them.
 
 After ALIGNED, a single-pass Fix that reports COMPLETE, or a user who continues after a Phase 5 report, spawn Validate agent:
 

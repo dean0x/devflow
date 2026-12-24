@@ -3,6 +3,8 @@ import { execFileSync } from 'child_process';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import { getManagedSettingsPath } from './claude-paths.js';
+import { getInstallTarget, writeTargetSettings } from './install-targets.js';
+import type { Result } from '../../core/evidence-policy.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
@@ -1135,6 +1137,25 @@ export function mergeDevflowSettingsTemplate(
   return { changed };
 }
 
+/** Check that the merged settings can store every template hook command. */
+function hasTemplateHooks(settings: unknown, template: Record<string, unknown>): boolean {
+  if (!isPlainObject(settings)) return false;
+  if (!isPlainObject(template.hooks)) return true;
+  const hooks = isPlainObject(settings.hooks) ? settings.hooks : {};
+  return Object.entries(template.hooks).every(([event, matchers]) => {
+    if (!Array.isArray(matchers)) return true;
+    const current = hooks[event];
+    const commands = new Set(Array.isArray(current) ? current.flatMap(hookCommandsOf) : []);
+    return matchers.flatMap(hookCommandsOf).every((command) => !command || commands.has(command));
+  });
+}
+
+export type InstallSettingsResult = Result<
+  'written' | 'already-configured',
+  | { readonly kind: 'unparseable' | 'missing-hooks' }
+  | { readonly kind: 'failed'; readonly cause: unknown }
+>;
+
 /**
  * Install or update settings.json with Devflow configuration.
  *
@@ -1159,8 +1180,8 @@ export async function installSettings(
   rootDir: string,
   devflowDir: string,
   verbose: boolean,
-): Promise<void> {
-  const settingsPath = path.join(claudeDir, 'settings.json');
+): Promise<InstallSettingsResult> {
+  const { settingsPath } = getInstallTarget(claudeDir);
   const sourceSettingsPath = path.join(rootDir, 'src', 'targets', 'claude-code', 'templates', 'settings.json');
 
   try {
@@ -1176,26 +1197,28 @@ export async function installSettings(
     }
 
     if (!settingsExists) {
-      await writeSettingsFileAtomic(settingsPath, settingsContent);
+      await writeTargetSettings(settingsPath, settingsContent);
       if (verbose) {
         p.log.success('Settings configured');
       }
-      return;
+      return { ok: true, value: 'written' };
     }
 
     // Settings exist — parse and merge (never overwrite wholesale)
     let existingParsed: Record<string, unknown>;
     try {
       existingParsed = JSON.parse(await fs.readFile(settingsPath, 'utf-8')) as Record<string, unknown>;
-    } catch {
-      // Parse failure — warn and skip; file left byte-identical (D-SETTINGS-1)
+    } catch (cause: unknown) {
+      // Leave an unreadable or invalid file unchanged (D-SETTINGS-1).
       if (verbose) {
         p.log.warn(
           'settings.json could not be parsed — Devflow hooks not added. ' +
           'Fix the JSON manually and re-run devflow init.',
         );
       }
-      return;
+      return cause instanceof SyntaxError
+        ? { ok: false, error: { kind: 'unparseable' } }
+        : { ok: false, error: { kind: 'failed', cause } };
     }
 
     const templateParsed = JSON.parse(settingsContent) as Record<string, unknown>;
@@ -1204,19 +1227,21 @@ export async function installSettings(
     // If nothing needs to be added the write is skipped entirely.
     const { changed } = mergeDevflowSettingsTemplate(existingParsed, templateParsed);
 
-    if (!changed) {
-      // Already fully configured — nothing to do
-      return;
+    if (changed) {
+      await writeTargetSettings(settingsPath, JSON.stringify(existingParsed, null, 2) + '\n');
+      if (verbose) {
+        p.log.success('Settings updated with Devflow hooks and HUD');
+      }
     }
-
-    await writeSettingsFileAtomic(settingsPath, JSON.stringify(existingParsed, null, 2) + '\n');
+    if (!hasTemplateHooks(existingParsed, templateParsed)) {
+      return { ok: false, error: { kind: 'missing-hooks' } };
+    }
+    return { ok: true, value: changed ? 'written' : 'already-configured' };
+  } catch (cause: unknown) {
     if (verbose) {
-      p.log.success('Settings updated with Devflow hooks and HUD');
+      p.log.warn(`Could not configure settings: ${cause}`);
     }
-  } catch (error: unknown) {
-    if (verbose) {
-      p.log.warn(`Could not configure settings: ${error}`);
-    }
+    return { ok: false, error: { kind: 'failed', cause } };
   }
 }
 

@@ -304,7 +304,7 @@ const RULE_NEEDLES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Research', [
     'at small, EXPLORE_OUTPUTS is SKIM_CONTEXT, passed once per prompt; else',
     'run 0 Explore only when all hold',
-    `a \`/research\` run in this conversation printed \`${RESEARCH_SUMMARY_SAVED} {path}\` under \`{worktree}/.devflow/docs/research/\` and \`${RESEARCH_REPORT_SAVED} {same dir}/codebase.md\` in its own output`,
+    `a \`/devflow:research\` run in this conversation printed \`${RESEARCH_SUMMARY_SAVED} {path}\` under \`{worktree}/.devflow/docs/research/\` and \`${RESEARCH_REPORT_SAVED} {same dir}/codebase.md\` in its own output`,
     'its topic covers CONFIRMED_SCOPE',
     RESEARCH_READS,
     RESEARCH_EXCLUDED,
@@ -355,7 +355,7 @@ const RULE_NEEDLES: ReadonlyArray<readonly [string, readonly string[]]> = [
     'Scope rule: minimal fix; list siblings, do not expand scope.',
     'A security gap this change introduces or exposes stays in scope and blocking.',
     'Name a sibling vulnerability by its effect only, for Gate 1 and private reporting; it never enters the artifact, a ticket title or any posted text.',
-    "A sibling goes to the artifact's Known limits; /plan files no sibling ticket.",
+    "A sibling goes to the artifact's Known limits; /devflow:plan files no sibling ticket.",
     'Gate 1 shows a sibling vulnerability by its effect only and keeps it out of the Known limits.',
   ]],
   ['Revise', [

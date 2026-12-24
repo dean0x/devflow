@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **CI proof requires tests.** At least one passing run at the verifying commit must run tests. The step and job names decide. If your CI uses other names, start the step name with `test`, for example `Test: install and check`.
 - **Init shows what it changed.** It lists safe-delete and new `.claudeignore` files with steps to undo each change.
-- **`/resolve` reports No Effect findings.** At standard and lean, these findings get no fix or ticket. A small finding with confidence below 80% and a real effect is fixed.
-- **`/code-review` uses prior No Effect verdicts.** It raises them again only if the code changed or a case gives a wrong result.
+- **`/devflow:resolve` reports No Effect findings.** At standard and lean, these findings get no fix or ticket. A small finding with confidence below 80% and a real effect is fixed.
+- **`/devflow:code-review` uses prior No Effect verdicts.** It raises them again only if the code changed or a case gives a wrong result.
+- **Agent fallbacks can read the model list of the next proxy version.** An agent on `opus`, `sonnet`, `haiku` or `fable` still starts with the newest model of that family. Its fallback models do not change.
 
 ### Deprecated
 
@@ -38,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Knowledge loads skip only the affected file.** Other files still load if a file is missing or over 40,000 bytes.
 - **Safe-delete preserves other profile lines.** The disable command removes only the safe-delete block.
+- **One bad report name does not stop other saves.** Each report gets its own result. The command shows each missing report in its reply.
+- **Code review can proceed without a remote or pull request.** The branch is ready if no other rule blocks it. The command reports the missing connection.
+- **Temp-file cleanup does not block the result.** Git removes files only through the cleanup commands in its steps. Browser tests use the supported form of the delete command.
+- **Command examples use full names.** Use the `/devflow:` prefix to select Devflow commands in Claude Code.
 
 ---
 

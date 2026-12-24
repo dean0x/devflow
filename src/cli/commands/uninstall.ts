@@ -4,7 +4,8 @@ import * as os from 'os';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getInstallationPaths, getClaudeDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
+import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
 import { isSameLocation } from '../../core/same-location.js';
@@ -119,7 +120,7 @@ async function legacyLocalInstallPaths(gitRoot: string): Promise<ScopeInstallPat
  * install to act on: outside a git repository, or in one rooted at HOME.
  */
 async function scopeInstallPaths(scope: UninstallScope, gitRoot: string | null): Promise<ScopeInstallPaths | null> {
-  if (scope === 'user') return getInstallationPaths();
+  if (scope === 'user') return { claudeDir: getInstallTarget().claudeDir, devflowDir: getDevFlowDirectory() };
   return gitRoot === null ? null : legacyLocalInstallPaths(gitRoot);
 }
 
@@ -1396,7 +1397,7 @@ export async function runDryRunPhase(opts: {
     const projectData = await resolveProjectDataPlan({
       gitRoot: projectRoot,
       homeDir: getHomeDirectory(),
-      machineDevflowDir: getInstallationPaths().devflowDir,
+      machineDevflowDir: getDevFlowDirectory(),
     });
     if (projectData.kind === 'plan') {
       for (const entry of projectData.plan.remove) {
@@ -1700,7 +1701,7 @@ async function removeScopeSettings(
     ? legacyLocalChangeGuard(paths, 'settings.json not edited')
     : changeUserOwned,
 ): Promise<boolean> {
-  const settingsPath = path.join(paths.claudeDir, 'settings.json');
+  const { settingsPath } = getInstallTarget(paths.claudeDir);
   let original: string;
   try {
     original = await fs.readFile(settingsPath, 'utf-8');
@@ -1727,7 +1728,7 @@ async function removeScopeSettings(
     }
     if (content !== original && await mayChange(settingsPath)) {
       if (proxy?.stillHeld?.() === false) return false;
-      await writeSettingsFileAtomic(settingsPath, content);
+      await writeTargetSettings(settingsPath, content);
       if (verbose) p.log.success(`Devflow hooks removed from settings.json (${scope})`);
     }
     return true;
@@ -2347,7 +2348,7 @@ export async function runCleanupPhase(opts: {
   const projectData = await resolveProjectDataPlan({
     gitRoot,
     homeDir: getHomeDirectory(),
-    machineDevflowDir: getInstallationPaths().devflowDir,
+    machineDevflowDir: getDevFlowDirectory(),
   });
   if (projectData.kind === 'plan') {
     await runProjectDataStep(projectData.plan, { keepDocs, isTTY, confirm });
@@ -2561,7 +2562,8 @@ export const uninstallCommand = new Command('uninstall')
         process.exit(1);
       }
     } else {
-      if (await isDevFlowInstalled(getClaudeDirectory()) || (!isSelectiveUninstall && await proxyJsonExists(getInstallationPaths().devflowDir))) {
+      const { claudeDir } = getInstallTarget();
+      if (await isDevFlowInstalled(claudeDir) || (!isSelectiveUninstall && await proxyJsonExists(getDevFlowDirectory()))) {
         scopesToUninstall.push('user');
       }
 
@@ -2572,7 +2574,7 @@ export const uninstallCommand = new Command('uninstall')
 
       if (scopesToUninstall.length === 0) {
         p.log.error('No Devflow installation found');
-        p.log.info(`Checked user scope (${getClaudeDirectory()}/) and legacy local scope (git-root/.claude/)`);
+        p.log.info(`Checked user scope (${claudeDir}/) and legacy local scope (git-root/.claude/)`);
         process.exit(1);
       }
 
@@ -2582,7 +2584,7 @@ export const uninstallCommand = new Command('uninstall')
             message: 'Found Devflow in multiple scopes. Uninstall from:',
             options: [
               { value: 'both', label: 'Both', hint: 'user + local' },
-              { value: 'user', label: 'User scope', hint: `${getClaudeDirectory()}/` },
+              { value: 'user', label: 'User scope', hint: `${claudeDir}/` },
               { value: 'local', label: 'Local scope', hint: 'git-root/.claude/' },
             ],
           });

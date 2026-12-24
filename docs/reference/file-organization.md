@@ -49,6 +49,7 @@ devflow/
 │   ├── targets/claude-code/          # Claude Code install target
 │   │   ├── installer.ts              # installViaFileCopy, composeScripts, installScripts
 │   │   ├── claude-paths.ts           # getInstallationPaths
+│   │   ├── install-targets.ts        # Claude Code target paths and atomic settings writes
 │   │   ├── hooks.ts                  # Hook registration helpers
 │   │   ├── post-install.ts           # Post-install setup
 │   │   ├── legacy.ts                 # Legacy hook cleanup
@@ -103,7 +104,7 @@ devflow/
 │           ├── resolve-evidence-policy.cjs # Resolves EVIDENCE_POLICY from .devflow/project.json `evidence` (a retired .devflow/policy.json counts by presence only: required); writes nothing
 │           ├── resolve-settings.cjs  # Local settings resolver: folds project.json, config.json and the machine manifest into one settings line, the gate level included; no network, writes nothing
 │           ├── resolve-root.cjs      # Root resolver: one call prints the checkout root (`WORKTREE=`) and the ledger root (`LEDGER=`) a command works from; it requires resolve-settings.cjs for the git call and the ledger rule; no network, writes nothing
-│           ├── plan-files.cjs        # `claim` makes run folders and prepares report copies. `store` keeps a temporary copy. `collect` checks and saves reports. `check` validates plan and design paths. `forecast` checks the Overview and Size forecast. `hash` prints a SHA-256. `list reviews open|resolved` selects a review for the current branch. No network calls.
+│           ├── plan-files.cjs        # `claim` makes run folders and prepares report copies. `store` keeps a temporary copy. `collect <run-dir> <name>=<value> ...` checks and saves each report by its pair. `check` validates plan and design paths. `forecast` checks the Overview and Size forecast. `hash` prints a SHA-256. `list reviews open|resolved` selects a review for the current branch. No network calls.
 │           ├── review-verdict.cjs    # Prints the merge verdict from the Blocking counts and the security report flag
 │           ├── pr-evidence.cjs       # Pure core of test-plan evidence: grammars, markers, the state ladder
 │           ├── verify-evidence.cjs   # I/O half of test-plan evidence: check, render, verify, splice, readback, publish, readiness, claim (`readiness --out` and `verify --stale-out` write local files only; `claim` appends claim lines to the local evidence file)
@@ -301,7 +302,7 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 ## Settings
 
-`devflow init` writes `~/.claude/settings.json` from `src/targets/claude-code/templates/settings.json` when none exists, and otherwise merges into it (never overwriting it wholesale). The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
+`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)

@@ -84,11 +84,11 @@ npm run build:mds
 npm run build
 
 # 3. Reinstall to global context
-node dist/cli.js init                       # All plugins
-node dist/cli.js init --plugin=code-review       # Single plugin
+node dist/cli.js init # All plugins
+node dist/cli.js init --plugin=code-review # Single plugin
 
 # 4. Test immediately
-/code-review
+/devflow:code-review
 ```
 
 **Build commands**: `npm run build` (full — TypeScript + MDS), `npm run build:cli` (TypeScript only — **does not produce installable agents**), `npm run build:mds` (every MDS host, to the `dist/` paths above), `npm run test:golden:update -- <target>` (`git-agent` regenerates the Git-agent golden in a fixture-only commit; `github-status-lines` refuses without `--unfreeze`; `install-snapshot` rewrites the install-snapshot and hook-matrix goldens from the built CLI)

@@ -26,7 +26,8 @@ import { isMachineFeatureOn, writeMachineFeature } from '../../core/feature-swit
 import { readGateManifest } from '../../core/gate-level.js';
 import { readInstalledVariants, variantRecordStatus, type VariantRecordStatus } from '../../core/installed-variants.js';
 import { TDD_GATED_SKILLS, prefixSkillName } from '../../core/plugins.js';
-import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import {
   applyVariantToggle,
   describePostingLeft,
@@ -263,7 +264,7 @@ export const tddCommand = new Command('tdd')
       return;
     }
 
-    const claudeDir = getClaudeDirectory();
+    const { claudeDir } = getInstallTarget();
     const devflowDir = getDevFlowDirectory();
     p.intro(color.cyan(action === 'status' ? 'TDD Status' : `${action === 'enable' ? 'Enable' : 'Disable'} TDD`));
 

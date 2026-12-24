@@ -1617,7 +1617,7 @@ describe('[DR-04] DEGRADED literal registry: reverse direction', () => {
     const survivors: string[] = [];
     for (const entry of corpus) {
       for (const retired of RETIRED_REASONS) {
-        if (entry.content.includes(retired)) survivors.push(`${entry.path}: "${retired}"`);
+        if (entry.content.replaceAll('/devflow:plan', '/plan').includes(retired)) survivors.push(`${entry.path}: "${retired}"`);
       }
     }
     expect(survivors, `retired reason(s) still present:\n  ${survivors.join('\n  ')}`).toEqual([]);

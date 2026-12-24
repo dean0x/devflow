@@ -18,7 +18,7 @@ npm run build
 node dist/cli.js init
 ```
 
-After setup, Devflow commands (`/code-review`, `/implement`, etc.) are available in Claude Code.
+After setup, Devflow commands (`/devflow:code-review`, `/devflow:implement`, etc.) are available in Claude Code.
 
 ## Project Structure
 

@@ -13,15 +13,15 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/research "best caching strategies"
-/research "compare React vs Svelte for our use case"
-/research "what open-source competitors exist"
-/research "how does our auth system work and what are the industry alternatives"
+/devflow:research "best caching strategies"
+/devflow:research "compare React vs Svelte for our use case"
+/devflow:research "what open-source competitors exist"
+/devflow:research "how does our auth system work and what are the industry alternatives"
 ```
 
 ## Input
 
-What follows `/research` is bound once, here. Every later step names it `COMMAND_INPUT`:
+What follows `/devflow:research` is bound once, here. Every later step names it `COMMAND_INPUT`:
 
 <command-input>
 $ARGUMENTS
@@ -117,8 +117,8 @@ Use these steps for the Research spawns:
 
 {{save.report_wait()}}
 
-Set `{names}` to the distinct types in `RESEARCH_PLAN` plus `research-summary`, comma-separated with no spaces.
-If the first call of Save step 2 does not pass, set `{name}: not saved` with the reason `check failed` for every run name. Print each Save step 5 line once. Go to Phase 6.
+The run names are the distinct types in `RESEARCH_PLAN` plus `research-summary`.
+If the first call of Save step 2 does not pass, record `check failed` for every run name. Do Save step 5 once for all of them. Go to Phase 6.
 
 {{save.report_save("research", "{RESEARCH_DIR}")}}
 
@@ -140,7 +140,7 @@ REPORTS:
 {REPORTS}"
 ```
 
-**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Use `research-summary` and the same run names.
+**Save the summary.** Apply **Wait** and **Save** to the Synthesize spawn only. Its name is `research-summary`.
 
 ### Phase 6: Present
 

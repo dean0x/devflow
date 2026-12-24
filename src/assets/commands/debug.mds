@@ -13,14 +13,14 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/debug "description of bug or issue"
-/debug "function returns undefined when called with empty array"
-/debug #42   (investigate bug from issue reference)
+/devflow:debug "description of bug or issue"
+/devflow:debug "function returns undefined when called with empty array"
+/devflow:debug #42   (investigate bug from issue reference)
 ```
 
 ## Input
 
-What follows `/debug` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
+What follows `/devflow:debug` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
 
 <command-input>
 $ARGUMENTS
@@ -194,7 +194,7 @@ With no root cause, skip this phase.
 
 Ask user via AskUserQuestion: "Want me to implement this fix?"
 
-- **YES** → implement the fix through the Code agent, never in this thread. /debug loads no feature knowledge, so the fix gets none:
+- **YES** → implement the fix through the Code agent, never in this thread. /devflow:debug loads no feature knowledge, so the fix gets none:
 
   ```
   Agent(subagent_type="Code"):

@@ -83,7 +83,7 @@ A release version publishes to the `latest` dist-tag. A pre-release version publ
 
 ## Traceability Evidence (Evidence Policy)
 
-When the repository's evidence policy resolves `required` — `evidence` in `.devflow/project.json` on the default branch, a committed retired `.devflow/policy.json` where that project.json has no `evidence` key, a repository `compliance` key, or compliance enabled on the releasing machine — the `/release` command gathers and ships additional evidence. `/release --dry-run` gathers and shows the same evidence under either policy, without asking anything or writing a resume checkpoint.
+When the repository's evidence policy resolves `required` — `evidence` in `.devflow/project.json` on the default branch, a committed retired `.devflow/policy.json` where that project.json has no `evidence` key, a repository `compliance` key, or compliance enabled on the releasing machine — the `/devflow:release` command gathers and ships additional evidence. `/devflow:release --dry-run` gathers and shows the same evidence under either policy, without asking anything or writing a resume checkpoint.
 
 **Last release tag** — `release-trace.cjs last-tag` picks the highest merged tag matching `^v?X.Y.Z$`, compared numerically, so a marker tag (such as `sdlc-baseline-2026-09-24`) or a prerelease tag never counts as the last release. Version analysis uses the same tag under either policy.
 
@@ -99,19 +99,19 @@ When the repository's evidence policy resolves `required` — `evidence` in `.de
 
 **Exceptions or halt** — untraced commits, or unknown coverage (the 500-commit bound hit, the trace unavailable, or the gather indeterminate), trigger one question: record self-attested traceability exceptions, or halt before anything is committed or tagged. Recorded exceptions are appended last to the release notes under `## Traceability exceptions`, scrubbed (D11) with them, and never dropped by the size cap. Exempt commits are always listed there, since an exemption is self-asserted. Jira and Linear have no closing-reference capability, so their gather never reports `READY`: it lands on the partial arm, which warns and never blocks on its own.
 
-**Commit list in release notes** — the release notes body includes a `## Commits` section with the first 100 commits since the last tag. With compliance off, `/release` uses the Git `gather-commit-list` operation for the commit list. Notes over 60,000 characters drop `## Commits` first, then cut the changelog at a line boundary ending `…truncated`; the size is re-checked after the secret scrub.
+**Commit list in release notes** — the release notes body includes a `## Commits` section with the first 100 commits since the last tag. With compliance off, `/devflow:release` uses the Git `gather-commit-list` operation for the commit list. Notes over 60,000 characters drop `## Commits` first, then cut the changelog at a line boundary ending `…truncated`; the size is re-checked after the secret scrub.
 
 **Shipped-issue back-links** — after the release is created, the Track `backlink-shipped-issues` operation posts a marker-deduped comment on each shipped issue (≤50 issues, 1s throttle). Running the release again for the same version is safe — the marker prevents duplicate comments.
 
 **Release association** — the Track `associate-release` operation then adds each shipped issue to the release's tracker marker named `v{VERSION}`: a GitHub milestone, a Jira fixVersion or a Linear label. It adds and never replaces: on GitHub, an issue already on another milestone keeps it.
 
-**Conventions naming authority** — `.devflow/conventions.md` is the canonical source for version/tag/version-PR title conventions. It is written by the Git `learn-conventions` operation (which scans branch/tag/PR history to infer the project's naming patterns) when a `required` policy first needs it, and GIT-TRACKED so the team shares a single naming source. The `/release` command consults it, when present, for the tag and GitHub release names. Re-learn conventions by deleting `.devflow/conventions.md` — the next Git `learn-conventions` call rewrites it from history.
+**Conventions naming authority** — `.devflow/conventions.md` is the canonical source for version/tag/version-PR title conventions. It is written by the Git `learn-conventions` operation (which scans branch/tag/PR history to infer the project's naming patterns) when a `required` policy first needs it, and GIT-TRACKED so the team shares a single naming source. The `/devflow:release` command consults it, when present, for the tag and GitHub release names. Re-learn conventions by deleting `.devflow/conventions.md` — the next Git `learn-conventions` call rewrites it from history.
 
 The tag push and the release create are hard failures. The commit list, back-links and release association degrade gracefully (D4: `TRACEABILITY: DEGRADED ({reason})`) on API or file-access failures — they never block the release.
 
 ## Out of Scope
 
-- **CI releases bypass `/release`.** The tag-push release above runs in GitHub Actions, not through `/release`, so it gathers no evidence, asks nothing about untraced commits, and posts no back-links or release markers. Run `/release --dry-run` first when a release needs its trace.
+- **CI releases bypass `/devflow:release`.** The tag-push release above runs in GitHub Actions, not through `/devflow:release`, so it gathers no evidence, asks nothing about untraced commits, and posts no back-links or release markers. Run `/devflow:release --dry-run` first when a release needs its trace.
 - **No server-side enforcement.** Every evidence gate runs inside the devflow commands on the machine running them. Nothing in CI or branch protection checks the evidence policy, a test plan or a trace map: a PR opened or a release cut without devflow meets no gate.
 - **No auto-merge.** Devflow never merges a PR. `check-merge-readiness` only reports READY or NOT_READY.
 

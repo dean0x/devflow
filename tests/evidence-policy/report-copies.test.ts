@@ -119,7 +119,7 @@ describe('private report copies', () => {
     const run = claim();
     expect(run.code).toBe(0);
     expect(fs.readdirSync(copies)).toEqual([expect.stringMatching(/^\.claim-/)]);
-    expect(call(['collect', run.line.slice('RUN_DIR='.length), '--run', 'security,review-summary', 'security=agent-1'])).toEqual(
+    expect(call(['collect', run.line.slice('RUN_DIR='.length), 'security=agent-1'])).toEqual(
       { code: 0, line: 'security: no copy' },
     );
     expect(fs.readdirSync(parent).sort()).toEqual(['foreign', 'new', 'other.folder', sessionId].sort());
@@ -160,7 +160,7 @@ describe('private report copies', () => {
     expect(claimedAt).toBe(now().getTime());
     send(handback());
     expect(fs.readFileSync(target, 'utf8') === report).toBe(true);
-    expect(call(['collect', runDir, '--run', 'security,review-summary', 'security=agent-1'])).toEqual(
+    expect(call(['collect', runDir, 'security=agent-1'])).toEqual(
       { code: 0, line: 'security: saved' },
     );
     expect(fs.readFileSync(path.join(runDir, 'security.md'), 'utf8') === report).toBe(true);
@@ -263,7 +263,7 @@ describe('private report copies', () => {
     const run = claim();
     expect(run.code).toBe(0);
     fs.writeFileSync(target, report, { mode: 0o600 });
-    expect(call(['collect', run.line.slice('RUN_DIR='.length), '--run', 'security,review-summary', 'security=agent-1'])).toEqual(
+    expect(call(['collect', run.line.slice('RUN_DIR='.length), 'security=agent-1'])).toEqual(
       { code: 0, line: 'security: no copy' },
     );
     storeHere('changed');

@@ -89,6 +89,7 @@ import {
   getClaudeDirectory,
   getDevFlowDirectory,
 } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import {
   devflowHookOwner,
   ensureHook,
@@ -1120,7 +1121,7 @@ export const proxyCommand = new Command('proxy')
       let swapRan = false;
       const result = await refreshProviderState(devflowDir, {
         ifStale: options.ifStale,
-        claudeDir: options.claudeConfigDir ?? getClaudeDirectory(),
+        claudeDir: getInstallTarget(options.claudeConfigDir).claudeDir,
         // A claim cost a full idle wait. It must not lose its slot to a refresh that holds the lock for a moment.
         ...(claim === undefined ? {} : { lockWait: proxySwapWaitOptions() }),
         ...(options.backgroundRefresh ? {
@@ -1344,7 +1345,7 @@ function proxyUpdateError(message: string): void {
 /** @D-PROVIDER-OVERRIDE Save the chosen mode before any routing or agent effect. */
 async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined): Promise<void> {
   const devflowDir = getDevFlowDirectory();
-  const claudeDir = getClaudeDirectory();
+  const { claudeDir } = getInstallTarget();
   const { label } = ROUTING_PROVIDERS[id];
   if (mode === undefined) {
     const view = await readProviderView(devflowDir);
@@ -1352,7 +1353,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     p.log.info(`${label}: ${formatProviderMode(row)}, ${formatProviderSignIn(row)}`);
     return;
   }
-  if (mode !== 'off' && !(await checkEnableCodeMode(claudeDir, devflowDir))) return;
+  if (mode !== 'off' && !(await checkEnableCodeMode(getClaudeDirectory(), devflowDir))) return;
   await runProxyUpdate(async handle => {
     const proxy = await readProxyState(devflowDir);
     if (!proxy.ok) return proxyUpdateError(proxy.error);
@@ -1492,9 +1493,9 @@ async function runEnable(portOption: string | undefined): Promise<void> {
 
 async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | undefined): Promise<void> {
   const { devflowDir } = handle;
-  const claudeDir = getClaudeDirectory();
-  const settingsPath = path.join(claudeDir, 'settings.json');
-  const installDir = path.join(claudeDir, 'agents', 'devflow');
+  const userClaudeDir = getClaudeDirectory();
+  const settingsPath = path.join(userClaudeDir, 'settings.json');
+  const { claudeDir, agentsDir: installDir } = getInstallTarget();
   const logPath = path.join(devflowDir, 'logs', 'proxy.log');
   const pidPath = path.join(devflowDir, 'proxy.pid');
 
@@ -1511,7 +1512,7 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
   }
   const port = portResult.value;
 
-  if (!(await checkEnableCodeMode(claudeDir, devflowDir))) return;
+  if (!(await checkEnableCodeMode(userClaudeDir, devflowDir))) return;
 
   const s = p.spinner();
   s.start('Running preflight checks...');
@@ -1803,9 +1804,9 @@ async function runDisable(): Promise<void> {
 
 async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
   const { devflowDir } = handle;
-  const claudeDir = getClaudeDirectory();
-  const settingsPath = path.join(claudeDir, 'settings.json');
-  const installDir = path.join(claudeDir, 'agents', 'devflow');
+  const userClaudeDir = getClaudeDirectory();
+  const settingsPath = path.join(userClaudeDir, 'settings.json');
+  const { agentsDir: installDir } = getInstallTarget();
   const pidPath = path.join(devflowDir, 'proxy.pid');
 
   // Read prior state FIRST (before settings pass) to determine managed port.
