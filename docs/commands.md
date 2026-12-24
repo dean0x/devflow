@@ -237,7 +237,7 @@ Review, Debug, Research and Synthesize return the whole report as text, even whe
 
 Each group can wait up to 60 minutes for replies. If the timer expires, the command marks pending replies as missing and ignores late replies. The first `collect` call checks the run folder before it saves any report. If the call fails as a whole, the command saves nothing and skips synthesis. Otherwise, synthesis uses the saved files and names each missing focus or type. A bad pair does not stop the other saves.
 
-`collect <run-dir> <name>=<value> ...` takes one pair per reply. An unknown or repeated name fails only its own pairs. An unsafe name appears as `(invalid name)`. A valid name without `=` gives `no copy`. The value can be an agent ID, `none`, or `@written` for a staged reply. A call can mix those values and can include the summary with focus reports.
+`collect <run-dir> <name>=<value> ...` takes up to 42 pairs. An unknown or repeated name fails only its own pairs. An unsafe name appears as `(invalid name)`. A valid name without `=` gives `no copy` when its final and staging paths are absent. The value can be an agent ID, `none`, or `@written` for a staged reply. A call can mix those values and can include the summary with focus reports.
 
 `collect` saves [temporary copies](reference/hooks.md#temporary-report-copies) from agent hooks without a second write of the reply by the model. It returns `saved`, `no copy`, or `not saved` for each report. Only `no copy` permits a fallback: the command writes the exact reply once to a `.md.part` file. `collect` checks the staged file before it gives it the final name. The command uses this route for replies with a Claude Code warning. If the exact reply is not available, the command cannot use the fallback.
 

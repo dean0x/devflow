@@ -1867,6 +1867,7 @@ describe('plan-files.cjs collect', () => {
       return { name, ino, mode };
     });
     const before = entries();
+    expect(collect(['performance=s'])).toEqual({ code: 2, line: '' });
     expect(collect(['security=@written'])).toEqual({ code: 2, line: '' });
     expect(entries()).toEqual(before);
     expect(fs.readFileSync(source, 'utf8')).toBe('untouched');
@@ -2022,7 +2023,7 @@ describe('plan-files.cjs collect', () => {
     expect(stderr).toEqual([]);
   });
 
-  it.each([0, 1])('refuses focus copies in a nonempty run but admits written files and the summary, with %i reports saved before', savedBefore => {
+  it.each([0, 1])('collects staged reports and the summary with %i reports saved before', savedBefore => {
     const focuses = ['security', 'performance', 'architecture', 'complexity', 'consistency', 'regression', 'testing', 'reliability'];
     const pairs = (value: string) => focuses.map(name => `${name}=${value}`);
     expect(collect(pairs('none'))).toEqual(saveLines(...focuses.map(name => `${name}: no copy`)));
@@ -2032,7 +2033,7 @@ describe('plan-files.cjs collect', () => {
       fs.writeFileSync(stage, wrappers[index % wrappers.length](report(name)));
       fs.chmodSync(stage, 0o640);
     });
-    expect(collect(pairs('none'))).toEqual({ code: 2, line: '' });
+    expect(collect(pairs('none'))).toEqual(saveLines(...focuses.map(name => `${name}: not saved (check failed)`)));
     if (savedBefore > 0) expect(collect([pairs('@written')[0]])).toEqual(saveLines('security: saved'));
     expect(collect(pairs('@written').slice(savedBefore))).toEqual(
       saveLines(...focuses.slice(savedBefore).map(name => `${name}: saved`)),
@@ -2045,17 +2046,47 @@ describe('plan-files.cjs collect', () => {
     expect(collect(['review-summary=none'])).toEqual(saveLines('review-summary: no copy'));
   });
 
-  it('refuses a focus collect beside a final report and never replaces it on fallback', () => {
+  it('saves the rest on a second copy call after a partial save', () => {
     fs.writeFileSync(path.join(dir, 'diff.patch'), 'diff');
-    expect(collect(['security=none'])).toEqual(saveLines('security: no copy'));
+    copy('s', report('Security'));
+    expect(collect(['security=s', 'testing=t'])).toEqual(saveLines('security: saved', 'testing: no copy'));
+    copy('t', report('Testing'));
+    expect(collect(['testing=t'])).toEqual(saveLines('testing: saved'));
+    expect(fs.readFileSync(path.join(dir, 'testing.md'), 'utf8') === report('Testing')).toBe(true);
+    expect(fs.readFileSync(path.join(dir, 'security.md'), 'utf8') === report('Security')).toBe(true);
+  });
+
+  it.each(['security.md', 'security.md.part'])('refuses only the copy pair with an existing %s', leaf => {
+    const existing = path.join(dir, leaf);
+    fs.writeFileSync(existing, 'kept');
+    copy('s', report('Security'));
+    copy('p', report('Performance'));
+    expect(collect(['security=s', 'performance=p'])).toEqual(
+      saveLines('security: not saved (check failed)', 'performance: saved'),
+    );
+    expect(fs.readFileSync(existing, 'utf8')).toBe('kept');
+    expect(fs.readFileSync(path.join(dir, 'performance.md'), 'utf8') === report('Performance')).toBe(true);
+  });
+
+  it('never replaces a final report on fallback', () => {
     const final = path.join(dir, 'security.md');
     const stage = path.join(dir, 'security.md.part');
     fs.writeFileSync(final, 'kept');
-    expect(collect(['security=none'])).toEqual({ code: 2, line: '' });
     fs.writeFileSync(stage, report('Security'));
     expect(collect(['security=@written'])).toEqual(saveLines('security: not saved (check failed)'));
     expect(fs.readFileSync(final, 'utf8')).toBe('kept');
     expect(fs.readFileSync(stage, 'utf8') === report('Security')).toBe(true);
+  });
+
+  it('accepts 42 pairs with repeated names and gives a usage error for 43', () => {
+    const repeated = Array<string>(41).fill('security=none');
+    copy('p', report('Performance'));
+    expect(collect([...repeated, 'performance=p', 'testing=none'])).toEqual({ code: 1, line: '' });
+    expect(stderr).toEqual([expect.stringContaining('usage: node plan-files.cjs')]);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(collect([...repeated, 'performance=p'])).toEqual(saveLines(
+      ...repeated.map(() => 'security: not saved (check failed)'), 'performance: saved',
+    ));
   });
 
   it('does not remove refused staging bytes and never returns no copy for a written name', () => {
@@ -2116,7 +2147,7 @@ describe('plan-files.cjs boundary', () => {
   });
 
   it.each(['made-up: saved', '(invalid name): no copy', 'bad/name: not saved (check failed)', 'security: not saved (unknown)', 'security: saved\t', 'security: saved\n', '',
-    Array<string>(22).fill('security: saved').join('\n'), 'security: saved\nsecurity: no copy',
+    Array<string>(43).fill('security: not saved (check failed)').join('\n'), 'security: saved\nsecurity: no copy',
     'security: saved\nsecurity: not saved (check failed)', 'security: not saved (check failed)\nsecurity: no copy',
   ])('refuses collect output outside the closed grammar: %j', line => {
     expect(settleOutcome({ code: 0, line }, 'collect')).toEqual({ code: 4, line: '' });

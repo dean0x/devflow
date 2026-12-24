@@ -77,10 +77,9 @@
 // A report claim arms private copies for its session. `store` silently accepts hook JSON on stdin
 // and keeps the first report text for each agent. A different reply cancels the copy.
 // `collect` requires a real run folder under the git toplevel, or under the cwd outside git.
-// It permits only single-link regular files with a closed name of the family. The first focus call
-// permits only preparatory files. A summary or an @written call also permits report and staging names.
+// It permits only single-link regular files with a preparatory, report or staging name of the family.
 // Each pair stands alone: an unknown, repeated or malformed name gets its own refusal, and the call
-// still saves the other reports.
+// still saves the other reports. A call permits up to 42 pairs.
 // Each final name must be absent. A source copy requires an absent staging name. An @written
 // pair requires a regular, single-link staging file. A refusal keeps those staging bytes.
 // Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
@@ -261,7 +260,7 @@ const REPORT_CONFIDENCE_RE = /Confidence(?:\*\*)?: ?[0-9]{1,3}%/;
 const STAGING_EXT = '.md.part';
 const REPORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COPY_ENTRY_RE = /^(?:[A-Za-z0-9_-]{1,64}\.md|\.(?:copy|claim-(-?[0-9]{1,16}))-[0-9a-f]{24}\.tmp)$/;
-const MAX_COLLECT_NAMES = 21;
+const MAX_COLLECT_PAIRS = 2 * REPORT_NAMES.reviews.length;
 const COLLECT_NAMES = new Set(Object.values(REPORT_NAMES).flat());
 /** Stands for a typed name that is not safe to print. */
 const INVALID_NAME = '(invalid name)';
@@ -334,7 +333,7 @@ function parseArgs(argv) {
   }
   if (rest.length === 1 && rest[0] === 'store') return { kind: 'store' };
   const [verb, target, ...pairs] = rest;
-  if (verb === 'collect' && pairs.length >= 1 && pairs.length <= MAX_COLLECT_NAMES) {
+  if (verb === 'collect' && pairs.length >= 1 && pairs.length <= MAX_COLLECT_PAIRS) {
     return { kind: 'collect', target, pairs };
   }
   if (rest[0] === 'list' && rest[1] === 'reviews') {
@@ -849,10 +848,10 @@ function containsOnlyReportFiles(dir, allowed) {
   }
 }
 
-/** @param {ReportFamily} family @param {readonly string[]} names */
-function reportFileSet(family, names) {
+/** @param {ReportFamily} family */
+function reportFileSet(family) {
   const allowed = new Set(REPORT_PREPARATORY_FILES[family]);
-  for (const name of names) {
+  for (const name of REPORT_NAMES[family]) {
     allowed.add(name + '.md');
     allowed.add(name + STAGING_EXT);
   }
@@ -876,9 +875,9 @@ function reportRunFolder(exec, cwd, parsed) {
 /**
  * D-COLLECT-PAIR-ALONE: judge the name of each pair on its own, so a bad name costs only its own report.
  * A name in two pairs is refused in both, because the call does not say which reply is correct.
- * @param {string[]} args @param {readonly string[]} names @param {string} summary
+ * @param {string[]} args @param {readonly string[]} names
  */
-function collectPairs(args, names, summary) {
+function collectPairs(args, names) {
   const parsed = args.map(arg => {
     const eq = arg.indexOf('=');
     return eq < 0 ? { name: arg, value: '' } : { name: arg.slice(0, eq), value: arg.slice(eq + 1) };
@@ -890,11 +889,9 @@ function collectPairs(args, names, summary) {
   };
   const usable = parsed.filter(pair => nameDefect(pair.name) === null);
   const idCounts = countEach(usable.map(pair => pair.value).filter(value => value !== 'none' && isReportId(value)));
-  const pairs = parsed.map(({ name, value }) => ({
+  return parsed.map(({ name, value }) => ({
     label: isReportId(name) ? name : INVALID_NAME, value, defect: nameDefect(name), id: idCounts.get(value) === 1 ? value : null,
   }));
-  const first = usable.some(pair => pair.name !== summary) && usable.every(pair => pair.value !== '@written');
-  return { pairs, first };
 }
 
 /** @param {string[]} values */
@@ -909,12 +906,10 @@ function collectReports(exec, cwd, args, context) {
   const parsed = parseReportPath(args.target);
   if (parsed === null) return fail(EXIT_CODES.REFUSED, 'invalid report path');
   const { family } = parsed;
-  const names = REPORT_NAMES[family];
-  const { pairs, first } = collectPairs(args.pairs, names, REPORT_SUMMARIES[family]);
   const walked = reportRunFolder(exec, cwd, parsed);
   if (!walked.ok) return fail(walked.code, walked.reason);
   const { dir } = walked;
-  if (!containsOnlyReportFiles(dir, reportFileSet(family, first ? [] : names))) {
+  if (!containsOnlyReportFiles(dir, reportFileSet(family))) {
     return fail(EXIT_CODES.REFUSED, 'the run folder contains a foreign entry');
   }
 
@@ -922,7 +917,7 @@ function collectReports(exec, cwd, args, context) {
   try { folder = reportCopyFolder(context); } catch (_) { /* an unreadable folder has no usable copy */ }
   const uid = process.getuid?.();
   const lines = [];
-  for (const { label: name, value, defect, id } of pairs) {
+  for (const { label: name, value, defect, id } of collectPairs(args.pairs, REPORT_NAMES[family])) {
     if (defect !== null) {
       lines.push(name + ': ' + collectRefusal(name, 'check failed', defect));
       continue;
@@ -1547,8 +1542,8 @@ function settleOutcome(outcome, operation) {
  */
 function isCollectAnswer(line) {
   const names = new Map();
-  const answers = line.split('\n', MAX_COLLECT_NAMES + 1);
-  if (answers.length > MAX_COLLECT_NAMES) return false;
+  const answers = line.split('\n', MAX_COLLECT_PAIRS + 1);
+  if (answers.length > MAX_COLLECT_PAIRS) return false;
   for (const answer of answers) {
     const separator = answer.indexOf(': ');
     if (separator < 0) return false;

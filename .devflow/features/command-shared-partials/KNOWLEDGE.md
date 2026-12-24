@@ -101,7 +101,7 @@ A provider-neutral vocabulary replaced the old GitHub-bound `#issue-number` plac
 
 The host supplies the run folder (KB-INV-16). The call has no separate name list. A bad or repeated name refuses only the pairs with that name. Double braces mark MDS parameters. Single braces stay as text in the compiled command. `report_wait()` sets a timer of 3600 seconds per group and marks late replies `no reply`. The summary uses the same save steps with its own name.
 
-The first `collect` call allows only the family's preparatory files. Reviews and bug analysis admit `pr-description.txt`. The fetch removes `pr-description.tmp` before this call. A whole-call failure stops saves and skips synthesis. For `no copy`, the command can Write the exact reply to `{name}.md.part`. A separate `collect` call with `@written` checks each staged file before it gives it a final name.
+Each `collect` call allows only single-link regular files with a preparatory, report or staging name for that family. Reviews and bug analysis admit `pr-description.txt`. The fetch removes `pr-description.tmp` before the call. A whole-call failure stops saves and skips synthesis. An existing final file or an existing staging file for an ID pair refuses only that pair. For `no copy`, the command can Write the exact reply to `{name}.md.part`. A separate `collect` call with `@written` checks each staged file before it gives it a final name.
 
 `collect` removes text after the end line. It can give a note or refuse extra report structure. A copy with another report's title gives `no copy`. A staged file with that title gives `check failed`. The rerun line quotes the original arguments as needed. The review and bug analysis head markers use the commit captured before the diff.
 
