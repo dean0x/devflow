@@ -317,7 +317,7 @@ Load for `ensure-pr-ready` under every tracker provider.
 
 {{opsteps.ensure_pr_ready_steps_to_4a()}}
 
-4b. (ALWAYS-ON) Keep `Closes #{n}` or `Refs #{n}` as given. When `ISSUE_PR_LINK` is absent, use only the `PR link line` of the `### Handoff Values` block that `prepare-task-issue` or `fetch-issue` returned for this branch. Do not infer a line from the issue number or branch name. If no line exists, skip. Apply step 4a's same whole-line gate. On mismatch, use step 4a's refusal and publish nothing. If the PR lacks `## Related Issues`, publish the admitted line through step 4b's PR-host half. If the update fails, emit `TRACEABILITY: DEGRADED ({reason})` and continue.
+4b. (ALWAYS-ON) Keep `Closes #{n}` or `Refs #{n}` as given. When `ISSUE_PR_LINK` is absent, use only the `PR link line` of the `### Handoff Values` block that `prepare-task-issue` or `fetch-issue` returned for this branch. Do not infer a line from the issue number or branch name. Apply step 4a's same whole-line gate. On mismatch, use step 4a's refusal and omit the link. If the PR lacks `## Related Issues`, publish the admitted line through step 4b's PR-host half. With a valid count, run the PR-host half for a PR found in 4a, even without a link. If the update fails, emit `TRACEABILITY: DEGRADED ({reason})` and continue.
 {{opsteps.ensure_pr_ready_steps_from_4c()}}
 
 {{opsteps.ensure_pr_ready_pr_edit()}}

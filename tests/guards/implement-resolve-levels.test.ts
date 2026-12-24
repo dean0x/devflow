@@ -181,17 +181,17 @@ const HARDEN_EXEMPTION: ExemptRemoval = { phase: '4', name: HARDEN_NAME, line: H
 const ONE_PASS_OPEN = '**One pass, at `standard` and `lean`:**'
 const ONE_PASS_CLAUSES = [
   'each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line.',
-  'Run the initial Evaluate once; a failed initial spawn goes to Error Handling, and its retry is the same pass.',
-  'On MISALIGNED, in place of steps 3 and 4, spawn the Fix once.',
-  'If Fix is not COMPLETE, report the misalignments to the user for decision.',
-  'On COMPLETE, select the security misalignments from the first report.',
-  'If in doubt, include the item.',
+  'Run the initial Evaluate once; Error Handling retries a failed spawn as the same pass.',
+  'On MISALIGNED, replace steps 3 and 4 with one Fix.',
+  'If Fix is not COMPLETE, report the misalignments for decision.',
+  'On COMPLETE, take the initial security misalignments.',
+  'Include uncertain items.',
   'With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6.',
-  'Otherwise, spawn Evaluate once more with the current diff and `RECHECK:` with only those items.',
+  'Otherwise, run Evaluate once on the current diff with `RECHECK:` limited to those items.',
   'Do not retry or spawn Fix again.',
-  'With a valid ALIGNED report and one RESOLVED row per item, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`.',
-  'Otherwise, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item.',
-  'If the report fails or is malformed, list every item.',
+  'If a valid ALIGNED report has one RESOLVED row per item, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`.',
+  'Otherwise set it to `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item.',
+  'If the re-check fails, reports BLOCKED, lacks Status or is malformed, list every item instead.',
   'Then start Phase 6.',
 ] as const
 const ONE_PASS = [ONE_PASS_OPEN, ...ONE_PASS_CLAUSES].join(' ')
@@ -1136,8 +1136,8 @@ export function collectOnePassDefects(body: string): string[] {
   ]
 }
 
-/** The steps of the `full` re-check loop that the one-pass paragraph replaces: "in place of steps N and M". */
-const REPLACED_STEPS = /in place of steps (\d+) and (\d+)\b/
+/** The steps of the `full` re-check loop that the one-pass paragraph replaces: "replace steps N and M". */
+const REPLACED_STEPS = /replace steps (\d+) and (\d+)\b/
 
 /**
  * #483: the numbers that the one-pass paragraph names as the steps it replaces are the leading numbers of the two numbered steps of
@@ -2322,11 +2322,11 @@ describe('Phase 5 runs Evaluate once, then one Fix round, at standard and lean (
 
   it.each(implementBuilds)('$label: known-bad probes: a paragraph or a loop step that is renumbered, and a paragraph without step numbers, are each reported', ({ body }) => {
     const stepDefect = (named: string, wanted: string): string[] => [`the one-pass paragraph replaces steps ${named}, expected the steps ${wanted} of the full loop`]
-    expect(collectOnePassStepDefects(seedOnce(body, 'in place of steps 3 and 4', 'in place of steps 3 and 5')), 'the report step renumbered in the paragraph').toEqual(stepDefect('3 and 5', '3 and 4'))
-    expect(collectOnePassStepDefects(seedOnce(body, 'in place of steps 3 and 4', 'in place of steps 2 and 4')), 'the cap step renumbered in the paragraph').toEqual(stepDefect('2 and 4', '3 and 4'))
+    expect(collectOnePassStepDefects(seedOnce(body, 'replace steps 3 and 4', 'replace steps 3 and 5')), 'the report step renumbered in the paragraph').toEqual(stepDefect('3 and 5', '3 and 4'))
+    expect(collectOnePassStepDefects(seedOnce(body, 'replace steps 3 and 4', 'replace steps 2 and 4')), 'the cap step renumbered in the paragraph').toEqual(stepDefect('2 and 4', '3 and 4'))
     expect(collectOnePassStepDefects(body, FULL_LOOP_LINES.map((line, i) => (i === 3 ? line.replace('4.', '5.') : line))), 'the report step renumbered in the loop').toEqual(stepDefect('3 and 4', '3 and 5'))
     expect(collectOnePassStepDefects(body, FULL_LOOP_LINES.map((line, i) => (i === 1 ? line.replace('3.', '2.') : line))), 'the cap step renumbered in the loop').toEqual(stepDefect('3 and 4', '2 and 4'))
-    expect(collectOnePassStepDefects(seedOnce(body, 'in place of steps 3 and 4, ', '')), 'the paragraph names no steps').toEqual(stepDefect('none', '3 and 4'))
+    expect(collectOnePassStepDefects(seedOnce(body, 'replace steps 3 and 4 with one Fix.', 'run one Fix.')), 'the paragraph names no steps').toEqual(stepDefect('none', '3 and 4'))
     expect(collectOnePassStepDefects(seedOnce(body, `${ONE_PASS}\n\n`, '')), 'no paragraph').toEqual([`Phase 5 holds 0 "${ONE_PASS_OPEN}" paragraphs, expected 1`])
     expect(collectOnePassStepDefects(body, ['2. Increment `alignment_fix_count`']), 'a loop without the numbered steps').toEqual(['the full loop lines hold no numbered step at index 1 or 3'])
   })

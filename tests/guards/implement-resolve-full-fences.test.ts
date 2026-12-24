@@ -69,7 +69,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'ba216845d64d63e6090c291de4fc7c7177f5746b19b6a0c8c7080039da6c065c'],
     ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'f23f8db756871edc4e2a055e9f1e2acfc107406f9eb5829bc3795201c533ba4a'],
-    ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
+    ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
     ['Phase 11: Evidence', 'Knowledge', 1, '53e748a4fbe560e044086e4b9ca8e501ec5fbebb6187d840bfad7717f8a128a9'],
@@ -106,7 +106,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 7: QA Testing', 'Test', 1, '265a6cd9e978c29de8684844ac6367d8a2b9743de07614547c866f9c5d86b2fe'],
     ['Phase 7: QA Testing', 'Fix', 1, 'dcc10ca1774583fd086a8daf5ccf8a10c82fb09af7d1542eaaee85423171940a'],
     ['Phase 8: Re-Validate (only if a qa-fix committed)', 'Validate', 1, 'f23f8db756871edc4e2a055e9f1e2acfc107406f9eb5829bc3795201c533ba4a'],
-    ['Phase 9: Open PR', 'Git', 1, 'd9b060ad4ecafcec9f7a4b1f6d132a5c7def17ff761905c5c79f98b263951b41'],
+    ['Phase 9: Open PR', 'Git', 1, '8df48ee78e6f7a30e83b78dcc388942cbdffb159da2817f60424bfe58ba767cf'],
     // Pass the plan, digest and selected TP IDs by field.
     ['Phase 9: Open PR', 'Test', 1, '6f00e1d4a55bc9ddca9de375a9abc4c8e833049531613e75fa77e77b650fa67c'],
     ['Phase 11: Evidence', 'Knowledge', 1, '884b91b734e9c3fd983c8d07748f96c8ec1babc64dd18efa0609b484edced479'],

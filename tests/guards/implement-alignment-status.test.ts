@@ -3,10 +3,8 @@
  *
  * /implement Phase 5 stops on an Evaluate status that no branch routes.
  *
- * Phase 5 routes two statuses: ALIGNED continues to Phase 6, and MISALIGNED enters the alignment-fix loop. Any other
- * status, and a report with no status, must stop the run and report the status and its cause. Without that arm the
- * run has no rule for such a report and may read it as ALIGNED. Phases 6 and 8 carry the same arm for Validate, and
- * /self-review carries it for its Validate step.
+ * Phase 5 routes ALIGNED and MISALIGNED. Any other or missing status stops the run, except in the one-pass security
+ * re-check. That re-check has its own result rule.
  *
  * Phase 4 routes three Harden statuses: PASS and FIXED continue to Phase 5, and BLOCKED reports and halts. The same
  * arm follows them: any other status, and a report with no status, from a Harden that ran must stop the run and
@@ -36,8 +34,9 @@ const CONTINUE_LINE = 'After a Phase 5 report for decision, if the user decides 
 
 const OPEN_CRITERIA_OUTPUTS = [
   ['### Phase 9: Open PR', '### Phase 10:', [
-    'If `ALIGNMENT_RESULT` lists open security criteria, add "{n} open criteria. Not ready to merge." to `PR_DESCRIPTION_GUIDANCE`.',
-    'Omit their details and the raw `ALIGNMENT_RESULT` from all guidance.',
+    'Pass only the count of open security criteria in `OPEN_CRITERIA_COUNT` (0 if none).',
+    'Never pass criteria or raw `ALIGNMENT_RESULT` to Git.',
+    '\nOPEN_CRITERIA_COUNT: {count from Phase 5, or 0}\n',
   ]],
   ['### Phase 12: Report', '## Principles', [
     'If `ALIGNMENT_RESULT` lists open security criteria, name each as open and say "This branch is not ready to merge."',
@@ -67,6 +66,7 @@ const continueLines = (section: string): string[] => section.split('\n').filter(
 
 /** What the arm must say, as the label of the defect and the text that carries it. */
 const ARM_PARTS: ReadonlyArray<readonly [label: string, text: string]> = [
+  ['exempt only the one-pass security re-check', 'except in that one-pass security re-check'],
   ['report the status, or "none" for a missing one', 'report the status or "none"'],
   ['report the cause', 'its cause'],
   ['halt', 'halt'],
@@ -204,7 +204,7 @@ describe('/implement Phase 5 stops on an unrouted Evaluate status', () => {
     expect(collectAlignmentStatusDefects(body), label).toEqual([])
   })
 
-  it.each(BUILDS)('%s: reports open criteria locally and gives only their count in PR guidance', (label, body) => {
+  it.each(BUILDS)('%s: reports open criteria locally and sends only their count to Git', (label, body) => {
     expect(openCriteriaOutputDefects(body), label).toEqual([])
   })
 
