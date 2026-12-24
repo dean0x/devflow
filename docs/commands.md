@@ -247,9 +247,9 @@ If the command cannot save a report, it prints `Report not saved: {path} ({reaso
 
 ## Notes from past sessions
 
-If the [session archive](cli-reference.md#session-archive) is on, ten commands search it before they start agents that use decisions: `/plan`, `/implement`, `/code-review`, `/resolve`, `/debug`, `/self-review`, `/explore`, `/research`, `/release` and `/bug-analysis`.
+If the [session archive](cli-reference.md#session-archive) is on, ten commands search it before they start agents that use decisions: `/devflow:plan`, `/devflow:implement`, `/devflow:code-review`, `/devflow:resolve`, `/devflow:debug`, `/devflow:self-review`, `/devflow:explore`, `/devflow:research`, `/devflow:release` and `/devflow:bug-analysis`.
 
-The main session searches one time with 1 to 8 words from the task. If entries fit, it reads their full text. The search also finds the old decisions and pitfalls. Each agent gets only the entries that touch its work, marked as data and not as instructions. In `/explore` and `/release`, the notes stay in the main session, except that the Knowledge agent gets them when it writes feature knowledge.
+The main session searches one time with 1 to 8 words from the task. If entries fit, it reads their full text. The search also finds the old decisions and pitfalls. Each agent gets only the entries that touch its work, marked as data and not as instructions. In `/devflow:explore` and `/devflow:release`, the notes stay in the main session, except that the Knowledge agent gets them when it writes feature knowledge.
 
 If the archive is off or no entry fits, the notes are `(none)` and the command continues.
 
