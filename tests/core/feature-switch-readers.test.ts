@@ -309,8 +309,7 @@ describe('the settings resolver, through the evidence-policy seam', { timeout: 1
       const s = settings.resolveSettings({ dir: repo, manifest: MACHINE_ON });
       expect(s.ok, c.name).toBe(true);
       expect(s.switches.curation.on, c.name).toBe(c.expected);
-      // memory and knowledge are untouched by a curation or pre-rename `learning` key.
-      expect(s.switches.memory.on, c.name).toBe(true);
+      // knowledge is unchanged by a curation or pre-rename `learning` key.
       expect(s.switches.knowledge.on, c.name).toBe(true);
     }
   });

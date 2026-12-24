@@ -13,116 +13,17 @@
 # ledger folder's names, df_curation_move_names) itself. Sourcing it only defines
 # functions -- no side effects until they are called.
 #
-# queue_append_row <root> <queue_file> <role> <content> <ts>
-#   Appends one JSONL row {role, content, ts} to <queue_file>, which lies below
-#   <root>: the project root for the memory queue, the ledger root for the curation
-#   queue. When the queue, or a folder between <root> and it, is a symbolic link,
-#   nothing is written: the skip is logged once and the call returns 0, as a
-#   skipped capture does (D-HOOKS-NO-SYMLINK, git-marker). Otherwise it builds the
-#   row first (a row that fails to build writes nothing), then makes one builtin
-#   append under umask 077, so a queue it creates has mode 0600. The umask is the
-#   caller's again when the append returns, so a folder made later in the same hook
-#   has the mode its parent's umask gives. A ledger queue follows the creator rule
-#   (git-marker, df_ledger_queue): it is appended to in the
-#   old learning/ folder while that exists, which is never created here; the new
-#   curation/ folder is created only when the old name is absent. An append that
-#   finds the old folder gone (the one-time move ran meanwhile) looks again and goes
-#   on in the new folder, so a capture never drops a row and never waits. Any other
-#   queue's folder is created if absent.
-#   A queue in an area that git tracks, or that git did not answer for, is paused: before
-#   the row is built, queue_tracked_area asks for the area the queue lies in, and a queue
-#   that is not untracked gets no row, no folder and no file. The skip is logged once. The
-#   check runs on every call, whether or not the queue's folder exists.
-#   After appending, truncates from 200 to the newest 100 lines under a lock
-#   (curation_lock_acquire on "<queue_file>.lock", 2s timeout), keeping mode 0600.
-#   The append itself is intentionally lock-free (accepted-class race shared with
-#   the pre-existing memory design -- see the design doc's "Append-vs-claim race"
-#   note).
-#
-# queue_append_both <memory_root> <memory_queue> <curation_root> <curation_queue> <memory_enabled> <curation_enabled> <role> <content> <ts> [<session_id>]
-#   Builds the required rows in one process, then appends as queue_append_row does.
-#   Only the memory row can carry a valid session_id. The curation row does not change.
-#   Callers compute memory_enabled and curation_enabled with queue_read_gates.
-#   Each queue has its own gate and root. A paused area counts as disabled.
-#   With neither queue enabled, it builds nothing.
-#
-# queue_tracked_area <root> <curation|memory|both> [git|node]
-#   Does git track files in the data folders of the area at <root>? Sets
-#   DF_TRACKED_AREA_CURATION or DF_TRACKED_AREA_MEMORY (one variable per area) to
-#   `tracked`, `untracked` or `unknown`, and always returns 0. The area `both` is one
-#   call over the union of the two: it sets both variables, and a listing in it is
-#   followed by one call per area, so each variable names its own area. A root is asked
-#   once per area in a process. The shell twin of lib/tracked-areas.cjs, held to its
-#   answers by tests/decisions/tracked-area-parity.test.ts:
-#     - no `.git` entry (a file, a folder or a link) at the root: `untracked`, no call;
-#     - a root that is not an absolute path, whose physical parent holds a colon, or that
-#       can not be entered: `unknown`;
-#     - git mode (the default): one `git ls-files -z` over the area's pathspecs, with the
-#       leaf's environment scrub, a ceiling at the root's parent and the fsmonitor command
-#       off. Only the first byte of the listing is read. A byte read means `tracked`,
-#       whatever git's status (git ends on a closed pipe). With no byte, git status 0
-#       means `untracked`, and any other status `unknown`;
-#     - node mode: the json-helper `tracked-area` op, which bounds the call in time. Without
-#       node it runs as git mode; an answer that is not one of the three words is `unknown`.
-#   The capture hooks ask in git mode, with no process but git. The session start asks in
-#   node mode, so a hung git is cut.
-#
-# queue_read_gates <manifest_path> [<root>]
-#   Reads BOTH switches, `memory` and `curation` (curation is read under both of
-#   its keys, the current one and the pre-rename copy), in at most ONE subprocess fork
-#   (AC-P1 -- at most one gate-read fork per capture hook, not two; none when
-#   the fast paths settle it). Sets _QG_MEMORY and _QG_CURATION ("true"/"false")
-#   in the caller's scope. The two values are newline-separated
-#   rather than using a control-character delimiter: they are always the literal
-#   strings "true"/"false", never arbitrary content, so a plain newline split is
-#   unambiguous and easy to review (no invisible bytes hiding in the source).
-#
-#   D-FEATURES-NARROW-ONLY (src/core/feature-switch.ts): a switch is on iff the
-#   machine switch is on AND neither repository file sets `features.<name>` to
-#   the literal `false` -- the rule resolve-settings.cjs folds, held to the same
-#   answers by the shared table tests/fixtures/settings-switch-table.ts (TP-49).
-#   A repository can switch memory or curation off for itself, never back on.
-#     machine   <manifest_path>, the ~/.devflow/manifest.json `devflow init` and
-#               `devflow memory|curation --enable/--disable` write. Only an
-#               explicit boolean `false` switches a feature off -- an absent,
-#               unreadable or malformed manifest, a missing key, or a non-boolean
-#               value leaves it ON (fail-open), the rule
-#               isMachineFeatureOn() applies in the CLI.
-#     project   <root>/.devflow/project.json (team-committed) and
-#     personal  <root>/.devflow/config.json (this worktree's own), read ONLY under
-#               `features.memory` and, for curation, `features.curation` or
-#               `features.learning` (a narrow-only union: a literal false in
-#               either key turns curation off, and each key is parsed on its
-#               own). The retired top-level keys (`memory`, `curation`,
-#               `learning`, `decisions`) and `features.decisions` narrow nothing
-#               (#378: reading them let a feature run in every repo but one). An
-#               invalid file -- unparseable, over 4096 bytes, a BOM, a symlink, a
-#               duplicated key -- narrows nothing.
-#   <root> is the checkout's toplevel (DF_ROOT, which every caller holds as
-#   $PROJECT_ROOT), for curation too: project.json is committed per branch and
-#   config.json lives per worktree, so both are read where the session runs, as
-#   resolve-settings.cjs reads them -- never at DF_LEDGER_ROOT, which only says
-#   where the queue lands. Without <root> (or with an empty one) no repository
-#   file is read.
-#
-#   The machine rule for curation (#529), the one isMachineFeatureOn() applies:
-#   off when `features.curation` or `features.learning` is a boolean false; else
-#   on when either is a boolean true; else, when neither is a boolean, the
-#   pre-rename `features.decisions` decides if it is a boolean; else on. A
-#   non-boolean value is ignored for that key only, so a disagreeing pair
-#   resolves to off.
-#
-#   D-LEARNING-LEGACY-DECISIONS: in the MANIFEST only, the pre-rename
-#   `features.decisions` is read when neither current key is a boolean --
-#   readManifest's migration precedence exactly, so a legacy `decisions: false`
-#   switches curation off before any command has healed the file.
-#
-#   Every hook that gates on memory or curation reads it through here: the
-#   capture hooks, session-start-context (Sections 1-2), memory-worker,
-#   session-start-memory, pre-compact-memory and background-memory-update. The
-#   callers pass <manifest_path> as $HOME/.devflow/manifest.json, the machine
-#   root (D-ONE-HOME); memory-worker hands its resolved path to the background
-#   worker it spawns.
+# queue_append_row <ledger_root> <queue_file> <role> <content> <ts>
+#   Append a whole turn as one JSONL row. Past 200 rows, keep the newest 100.
+#   If git tracks the ledger or does not answer, do not write to the queue.
+# queue_tracked_area <root> curation [git|node]
+#   Set DF_TRACKED_AREA_CURATION to tracked, untracked, or unknown. The git mode
+#   reads at most one byte. The node mode uses the bounded tracked-area helper.
+# queue_read_gates <manifest_path> <project_root>
+#   Set _QG_CURATION to true or false. Only an explicit false switches curation
+#   off. The machine keys are `features.curation` and `features.learning`. False takes
+#   precedence. Only when neither is boolean does decisions apply. A project
+#   or personal feature key can narrow the machine switch, not turn it on.
 
 # queue_append_row checks its queue with df_no_symlink_below, so this helper sources
 # git-marker itself rather than trusting every caller to have done so first. One that
@@ -143,44 +44,22 @@
 # back, so the umask the process holds when it first appends is the one it keeps.
 _QAR_UMASK=""
 
-# queue_session_id_valid <id> -- check the ID with builtins only.
-queue_session_id_valid() {
-  local _sid="${1:-}"
-  case "$_sid" in ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;; esac
-  [ "${#_sid}" -le 64 ]
-}
-
-# _qar_build_row <role> <content> <ts> [<sid> [<both>]] -- set _QAR_ROW to the
-# sole row or the curation row. When both is true, set _QAR_MEMORY_ROW too.
-# Use one jq or node call. Refuse incomplete output before either queue can use it.
+# _qar_build_row <role> <content> <ts> -- set _QAR_ROW with one parser call.
 _qar_build_row() {
-  local _sid="${4:-}" _both="${5:-false}" _out=""
+  local _out=""
   _QAR_ROW=""
   # Keep the final newline until the row count check can see extra empty lines.
   if [ "$_HAS_JQ" = "true" ]; then
     _out=$(jq -n -c --arg role "$1" --arg content "$2" --argjson ts "$3" \
-      --arg sid "$_sid" --argjson both "$_both" '
-      {role: $role, content: $content, ts: $ts} |
-      if $sid == "" then .
-      elif $both then ., (. + {session_id: $sid})
-      else . + {session_id: $sid} end' && printf x) || _out=""
+      '{role: $role, content: $content, ts: $ts}' && printf x) || _out=""
   else
     _out=$(node -e '
-      const [role, content, ts, sid, both] = process.argv.slice(1);
-      const row = {role, content, ts: parseInt(ts)};
-      if (both === "true") console.log(JSON.stringify(row));
-      console.log(JSON.stringify(sid === "" ? row : {...row, session_id: sid}));
-    ' -- "$1" "$2" "$3" "$_sid" "$_both" && printf x) || _out=""
+      const [role, content, ts] = process.argv.slice(1);
+      console.log(JSON.stringify({role, content, ts: Number(ts)}));
+    ' -- "$1" "$2" "$3" && printf x) || _out=""
   fi
   _out=${_out%x}
   _out=${_out%$'\n'}
-  if [ "$_both" = "true" ]; then
-    case "$_out" in
-      $'\n'*|*$'\n'|*$'\n'*$'\n'*) _out="" ;;
-      *$'\n'*) _QAR_MEMORY_ROW=${_out#*$'\n'}; _out=${_out%%$'\n'*} ;;
-      *) _out="" ;;
-    esac
-  fi
   case "$_out" in
     ''|*$'\n'*) log "Queue skipped: the row could not be built; nothing written"; return 1 ;;
   esac
@@ -221,7 +100,7 @@ _qar_append() {
 
   # The creator rule (git-marker, df_ledger_queue): a ledger queue is appended to in
   # the old folder while that folder is present, so a new name never hides an old
-  # ledger. Any other queue (the memory queue) comes back unchanged. A helper that
+  # ledger. A helper that
   # failed to source is a command not found, so the queue stays as given and the
   # check below, from the same library, refuses it.
   if df_ledger_queue "$_qar_file" "$_qar_old" "$_qar_new"; then _qar_file="$DF_LEDGER_QUEUE"; fi
@@ -308,7 +187,7 @@ _qar_trim_overflow() {
 # documented above). The check runs before the row is built and before any folder is
 # made, on every call, whether or not the queue's folder exists.
 
-# _qta_specs <curation|memory|both> -- sets the array _QTA_SPECS to the pathspecs of the
+# _qta_specs curation -- sets the array _QTA_SPECS to the pathspecs of the
 # area: the shell twin of AREA_PATHSPECS in lib/tracked-areas.cjs, in the leaf's order and
 # spelling (tests/decisions/tracked-area-parity.test.ts holds the two equal, element by
 # element). `.devflow` is spelled twice, the second time with the fl ligature (U+FB02,
@@ -316,7 +195,7 @@ _qar_trim_overflow() {
 # entry itself (a link, a gitlink or a plain file) stands over every folder: the character
 # class keeps `glob` from matching it as a leading directory. Fails for any other word.
 _qta_specs() {
-  local _qs_fl=$'\xef\xac\x82' _qs_dir="" _qs_curation=() _qs_memory=() _qs_entry=()
+  local _qs_fl=$'\xef\xac\x82' _qs_dir="" _qs_curation=() _qs_entry=()
   for _qs_dir in ".devflow" ".dev${_qs_fl}ow"; do
     _qs_curation+=(
       ":(icase,literal)${_qs_dir}/learning"
@@ -324,19 +203,16 @@ _qta_specs() {
       ":(icase,glob)${_qs_dir}/learning.backup-*"
       ":(icase,glob)${_qs_dir}/learning.backup-*/**"
     )
-    _qs_memory+=(":(icase,literal)${_qs_dir}/memory")
     _qs_entry+=(":(icase,glob)[.]${_qs_dir#.}")
   done
   case "${1:-}" in
     curation) _QTA_SPECS=("${_qs_curation[@]}" "${_qs_entry[@]}") ;;
-    memory) _QTA_SPECS=("${_qs_memory[@]}" "${_qs_entry[@]}") ;;
-    both) _QTA_SPECS=("${_qs_curation[@]}" "${_qs_entry[@]}" "${_qs_memory[@]}") ;;
     *) _QTA_SPECS=(); return 1 ;;
   esac
   return 0
 }
 
-# _qta_probe <root> <curation|memory|both> <git|node> -- sets _QTA_ANSWER to `tracked`,
+# _qta_probe <root> curation <git|node> -- sets _QTA_ANSWER to `tracked`,
 # `untracked` or `unknown`, as queue_tracked_area documents. Always returns 0.
 #
 # The git mode reads one byte of the listing and ends. Under bash 3.2 with errexit set the
@@ -356,7 +232,7 @@ _qta_probe() {
     return 0
   fi
   if [ "$_qp_mode" = "node" ] && [ "${_HAS_NODE:-}" = "true" ] && [ -n "${_JSON_HELPER:-}" ]; then
-    case "$_qp_area" in curation|memory|both) ;; *) return 0 ;; esac
+    case "$_qp_area" in curation) ;; *) return 0 ;; esac
     _qp_out=$(node "$_JSON_HELPER" tracked-area "$_qp_area" "$_qp_root" 2>/dev/null) || _qp_out=""
     _qp_out="${_qp_out%%$'\n'*}"
     case "$_qp_out" in tracked|untracked|unknown) _QTA_ANSWER="$_qp_out" ;; esac
@@ -386,146 +262,28 @@ _qta_probe() {
   return 0
 }
 
-# _qta_ask <root> <curation|memory> <git|node> -- sets the area's variable, unless this
-# process already asked for that root and area. Always returns 0.
-_qta_ask() {
-  case "$2" in
-    curation)
-      if [ "${_QTA_ASKED_CURATION:-}" != "r$1" ]; then
-        _qta_probe "$1" curation "$3"
-        DF_TRACKED_AREA_CURATION="$_QTA_ANSWER"
-        _QTA_ASKED_CURATION="r$1"
-      fi
-      ;;
-    memory)
-      if [ "${_QTA_ASKED_MEMORY:-}" != "r$1" ]; then
-        _qta_probe "$1" memory "$3"
-        DF_TRACKED_AREA_MEMORY="$_QTA_ANSWER"
-        _QTA_ASKED_MEMORY="r$1"
-      fi
-      ;;
-  esac
-  return 0
-}
-
 queue_tracked_area() {
-  local _qa_root="${1:-}" _qa_area="${2:-}" _qa_mode="${3:-git}"
-  case "$_qa_area" in
-    curation|memory)
-      _qta_ask "$_qa_root" "$_qa_area" "$_qa_mode"
-      ;;
-    both)
-      if [ "${_QTA_ASKED_CURATION:-}" != "r$_qa_root" ] || [ "${_QTA_ASKED_MEMORY:-}" != "r$_qa_root" ]; then
-        _qta_probe "$_qa_root" both "$_qa_mode"
-        if [ "$_QTA_ANSWER" = "tracked" ]; then
-          # The union listed something: one call per area says which.
-          _QTA_ASKED_CURATION=""
-          _QTA_ASKED_MEMORY=""
-          _qta_ask "$_qa_root" curation "$_qa_mode"
-          _qta_ask "$_qa_root" memory "$_qa_mode"
-        else
-          DF_TRACKED_AREA_CURATION="$_QTA_ANSWER"
-          DF_TRACKED_AREA_MEMORY="$_QTA_ANSWER"
-          _QTA_ASKED_CURATION="r$_qa_root"
-          _QTA_ASKED_MEMORY="r$_qa_root"
-        fi
-      fi
-      ;;
-  esac
-  return 0
-}
-
-# _qar_gate <memory_root> <memory_on> <curation_root> <curation_on> -- the one gate both
-# append functions use. Sets _QAR_MEMORY_ON and _QAR_CURATION_ON to the flags as given,
-# except that a queue whose area is not `untracked` reads "false" (paused), with one fixed
-# log line. Only an enabled queue is asked about. When both are enabled at one root, one
-# call over the union answers for both (queue_tracked_area `both`). Always returns 0.
-_qar_gate() {
-  local _qg_mroot="$1" _qg_mon="$2" _qg_croot="$3" _qg_con="$4"
-  if [ "$_qg_mon" = "true" ] && [ "$_qg_con" = "true" ] && [ "$_qg_mroot" = "$_qg_croot" ]; then
-    queue_tracked_area "$_qg_mroot" both git
-  else
-    if [ "$_qg_mon" = "true" ]; then queue_tracked_area "$_qg_mroot" memory git; fi
-    if [ "$_qg_con" = "true" ]; then queue_tracked_area "$_qg_croot" curation git; fi
+  local _qa_root="${1:-}" _qa_mode="${3:-git}"
+  if [ "${2:-}" != "curation" ]; then return 0; fi
+  if [ "${_QTA_ASKED_CURATION:-}" != "r$_qa_root" ]; then
+    _qta_probe "$_qa_root" curation "$_qa_mode"
+    DF_TRACKED_AREA_CURATION="$_QTA_ANSWER"
+    _QTA_ASKED_CURATION="r$_qa_root"
   fi
-  if [ "$_qg_mon" = "true" ] && [ "${DF_TRACKED_AREA_MEMORY:-unknown}" != "untracked" ]; then
-    _qg_mon="false"
-    log "Queue skipped: the memory area is paused (git tracks files in its data folders, or did not answer); nothing written"
-  fi
-  if [ "$_qg_con" = "true" ] && [ "${DF_TRACKED_AREA_CURATION:-unknown}" != "untracked" ]; then
-    _qg_con="false"
-    log "Queue skipped: the curation area is paused (git tracks files in its data folders, or did not answer); nothing written"
-  fi
-  _QAR_MEMORY_ON="$_qg_mon"
-  _QAR_CURATION_ON="$_qg_con"
-  return 0
-}
-
-# _qar_area_of <root> <queue_file> -- sets _QAR_AREA to the area the queue lies in:
-# `memory` below <root>/.devflow/memory, `curation` below the ledger folder (either name),
-# and `both` for a queue in neither, which is paused when either area is.
-_qar_area_of() {
-  case "$2" in
-    "$1"/.devflow/memory/*) _QAR_AREA="memory" ;;
-    "$1"/.devflow/learning/*|"$1"/.devflow/curation/*) _QAR_AREA="curation" ;;
-    *) _QAR_AREA="both" ;;
-  esac
   return 0
 }
 
 queue_append_row() {
-  _qar_area_of "$1" "$2"
-  case "$_QAR_AREA" in
-    memory)
-      _qar_gate "$1" true "" false
-      if [ "$_QAR_MEMORY_ON" != "true" ]; then return 0; fi
-      ;;
-    curation)
-      _qar_gate "" false "$1" true
-      if [ "$_QAR_CURATION_ON" != "true" ]; then return 0; fi
-      ;;
-    *)
-      _qar_gate "$1" true "$1" true
-      if [ "$_QAR_MEMORY_ON" != "true" ] || [ "$_QAR_CURATION_ON" != "true" ]; then return 0; fi
-      ;;
-  esac
+  queue_tracked_area "$1" curation git
+  if [ "${DF_TRACKED_AREA_CURATION:-unknown}" != "untracked" ]; then
+    log "Queue skipped: the curation area is paused (git tracks files in its data folders, or did not answer); nothing written"
+    return 0
+  fi
   _qar_build_row "$3" "$4" "$5" || return 0
   if _qar_append "$1" "$2" "$_QAR_ROW"; then _qar_trim_overflow "$_QAR_FILE"; fi
   return 0
 }
 
-queue_append_both() {
-  local _qab_memory_root="$1" _qab_memory_queue="$2"
-  local _qab_curation_root="$3" _qab_curation_queue="$4"
-  local _qab_memory_enabled="$5" _qab_curation_enabled="$6"
-  local _qab_role="$7" _qab_content="$8" _qab_ts="$9" _qab_sid="${10:-}" _qab_both="false"
-  local _QAR_ROW="" _QAR_MEMORY_ROW=""
-
-  # A paused queue reads as not enabled: the gate comes before the row is built.
-  _qar_gate "$_qab_memory_root" "$_qab_memory_enabled" "$_qab_curation_root" "$_qab_curation_enabled"
-  _qab_memory_enabled="$_QAR_MEMORY_ON"
-  _qab_curation_enabled="$_QAR_CURATION_ON"
-  if [ "$_qab_memory_enabled" != "true" ] && [ "$_qab_curation_enabled" != "true" ]; then return 0; fi
-  if [ "$_qab_memory_enabled" != "true" ] || ! queue_session_id_valid "$_qab_sid"; then
-    _qab_sid=""
-  elif [ "$_qab_curation_enabled" = "true" ]; then
-    _qab_both="true"
-  fi
-  _qar_build_row "$_qab_role" "$_qab_content" "$_qab_ts" "$_qab_sid" "$_qab_both" || return 0
-
-  if [ "$_qab_memory_enabled" = "true" ]; then
-    if _qar_append "$_qab_memory_root" "$_qab_memory_queue" "${_QAR_MEMORY_ROW:-$_QAR_ROW}"; then _qar_trim_overflow "$_QAR_FILE"; fi
-  fi
-  if [ "$_qab_curation_enabled" = "true" ]; then
-    if _qar_append "$_qab_curation_root" "$_qab_curation_queue" "$_QAR_ROW"; then _qar_trim_overflow "$_QAR_FILE"; fi
-  fi
-  return 0
-}
-
-# _qg_repo_file_can_narrow <file> -- succeeds when <file> COULD set
-# features.memory, features.curation or features.learning to false, so only the
-# parser can decide it; fails when it certainly cannot. Builtins only: no fork.
-#
 # D-GATES-FAST-PATH (repository files): the read is bounded -- `-n 4097`, which
 # bash 3.2 supports -- and `read -d ''` succeeds only when it stops short of the
 # end of the file: at a NUL byte (never valid in JSON) or at 4097 characters,
@@ -534,14 +292,14 @@ queue_append_both() {
 # symlink and refuses a directory or FIFO, so nothing here can block; the parser
 # itself refuses the symlink. A `\u` escape is the only JSON spelling of a
 # letter other than the letter itself, so without one a narrowing file shows
-# `"features"`, then `{`, then `"memory"`, `"curation"` or `"learning"`, then
+# `"features"`, then `{`, then `"curation"` or `"learning"`, then
 # `false`, literally and in that order. `.` spans newlines (POSIX ERE without
 # REG_NEWLINE), so the match can only over-report -- an over-report costs one
 # fork and the parser's answer, never a wrong one. No `"decisions"` and no
 # top-level key before `features` is ever matched.
 _qg_repo_file_can_narrow() {
   local _qgf_text=""
-  local _qgf_re='"features"[[:space:]]*:[[:space:]]*[{].*"(memory|curation|learning)"[[:space:]]*:[[:space:]]*false'
+  local _qgf_re='"features"[[:space:]]*:[[:space:]]*[{].*"(curation|learning)"[[:space:]]*:[[:space:]]*false'
   [ -f "$1" ] || return 1
   if IFS= read -r -d '' -n 4097 _qgf_text 2>/dev/null < "$1"; then return 1; fi
   case "$_qgf_text" in *'\u'*) return 0 ;; esac
@@ -551,18 +309,12 @@ _qg_repo_file_can_narrow() {
 queue_read_gates() {
   local _qg_manifest="${1:-}" _qg_root="${2:-}" _qg_text="" _qg_parse="false" _qg_repo="false" _qg_fields=""
   local _qg_scripts="${BASH_SOURCE[0]%/*}/.."
-  _QG_MEMORY="true"
   _QG_CURATION="true"
 
   if [ -n "$_qg_manifest" ] && [ -f "$_qg_manifest" ]; then
-    # D-GATES-FAST-PATH: new installs set memory to false, so each hook pays
-    # one parser fork for the gate. Only a JSON boolean `false` under a
-    # "memory", "curation", "learning" or "decisions" key can switch a feature
-    # off. With no `\u` escape, such a key appears literally. With no escape
-    # and no key followed by `false`, builtins can settle the gate as both-on.
-    # `read -d ''` succeeds when it stops at a NUL byte. In that case, use the
-    # full parser too. An unreadable file reads as empty and leaves both on.
-    local _qg_re='"(memory|curation|learning|decisions)"[[:space:]]*:[[:space:]]*false'
+    # With no Unicode escape or curation key followed by false, builtins can
+    # settle the gate. A NUL byte also takes the parser path.
+    local _qg_re='"(curation|learning|decisions)"[[:space:]]*:[[:space:]]*false'
     IFS= read -r -d '' _qg_text 2>/dev/null < "$_qg_manifest" && _qg_parse="true"
     case "$_qg_text" in *'\u'*) _qg_parse="true" ;; esac
     if [[ $_qg_text =~ $_qg_re ]]; then _qg_parse="true"; fi
@@ -581,7 +333,7 @@ queue_read_gates() {
     # hooks/ directory), so every file rule -- symlink, size, BOM, fatal UTF-8,
     # duplicate keys -- is the parser's, not a shell copy of it. It folds the
     # manifest too, read only when the fast path above flagged it (an unflagged
-    # manifest is both-on), so a false in all three layers still costs one fork.
+    # manifest leaves curation on), so a false in all three layers still costs one fork.
     # jq cannot see duplicate keys, so this path is node whatever _HAS_JQ says.
     local _qg_manifest_arg=""
     [ "$_qg_parse" = "true" ] && _qg_manifest_arg="$_qg_manifest"
@@ -592,7 +344,7 @@ queue_read_gates() {
         try { m = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8')); } catch (_) { m = undefined; }
       }
       const w = S.foldSettings(Object.assign({ manifest: m }, S.readRepoLayers(process.argv[3]))).switches;
-      process.stdout.write(String(w.memory.on) + String.fromCharCode(10) + String(w.curation.on));
+      process.stdout.write(String(w.curation.on));
     " -- "$_qg_scripts" "$_qg_manifest_arg" "$_qg_root" 2>/dev/null) || _qg_fields=""
   fi
 
@@ -602,12 +354,10 @@ queue_read_gates() {
   if [ -z "$_qg_fields" ] && [ "$_qg_parse" = "true" ]; then
     if [ "$_HAS_JQ" = "true" ]; then
       # `try` covers a manifest whose top level or `features` is not an object; a
-      # parse failure empties the output, which reads as "not switched off". The
-      # comma produces two raw-output lines (newline-separated) in one jq process.
+      # parse failure empties the output, which reads as "not switched off".
       # Curation (#529): off when a boolean curation or learning is false; else,
       # when neither is a boolean, off when decisions is false (isMachineFeatureOn).
       _qg_fields=$(jq -r '
-        (if (try .features.memory catch null) == false then "false" else "true" end),
         (if (try (.features
             | ([.curation, .learning] | map(select(type == "boolean"))) as $c
             | if ($c | length) > 0 then any($c[]; . == false) else .decisions == false end
@@ -620,20 +370,16 @@ queue_read_gates() {
       _qg_fields=$(node -e "
         const S = require(require('path').resolve(process.argv[2], 'resolve-settings.cjs'));
         const m = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
-        process.stdout.write(String(S.machineSwitchOn(m, 'memory')) + String.fromCharCode(10) + String(S.machineSwitchOn(m, 'curation')));
+        process.stdout.write(String(S.machineSwitchOn(m, 'curation')));
       " -- "$_qg_manifest" "$_qg_scripts" 2>/dev/null) || _qg_fields=""
     fi
   fi
 
-  # Only the four well-formed answers are taken; anything else is fail-open.
   case "$_qg_fields" in
-    true$'\n'true|true$'\n'false|false$'\n'true|false$'\n'false)
-      _QG_MEMORY="${_qg_fields%%$'\n'*}"
-      _QG_CURATION="${_qg_fields#*$'\n'}"
-      ;;
+    true|false) _QG_CURATION="$_qg_fields" ;;
   esac
 
-  # Explicit return: this function's meaning is "populate _QG_* outputs," not a
+  # Explicit return: this function's meaning is "populate _QG_CURATION," not a
   # success/failure signal, so its exit status must never leak the truthiness of
   # the last internal test into a `set -e` caller that invokes this function as
   # a plain statement.

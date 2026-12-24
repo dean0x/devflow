@@ -75,10 +75,7 @@ dbg() { :; }
 # json-parse unavailable further down) find stdin already consumed.
 INPUT=$(cat)
 
-# Re-entrancy guard — before hook-bootstrap to minimize background session
-# overhead. The memory worker's own claude -p session fires SessionStart hooks;
-# without this guard the nested session would re-inject its own context (and
-# receive a Curate spawn directive it must never act on).
+# Skip background sessions so they do not receive their own context or a Curate directive.
 if [ "${DEVFLOW_BG_UPDATER:-}" = "1" ]; then dbg "EXIT: bg_updater"; exit 0; fi
 
 # JSON parsing (jq with node fallback) — silently no-op if neither available
@@ -104,9 +101,7 @@ fi
 devflow_debug_set_cwd "$CWD"
 dbg "CWD=$CWD"
 
-# Normal logging, set up before the carve-out below: its skips, and those of the
-# ensure-root-gitignore it sources, are written with log(), and with memory and
-# curation both off this hook is the only one that reaches the carve-out.
+# Set up the log before the gitignore check so log() can report skips.
 source "$SCRIPT_DIR/hook-log-init" "session-start-context"
 
 # Anchor .devflow/ to the project root (prevents a stray nested .devflow/ when this
@@ -134,14 +129,8 @@ else
   dbg "project work skipped: not a git project, or the project root is HOME"
 fi
 
-# Ensure the project root .gitignore ignores .devflow/ wholesale. This runs on every
-# git-project session regardless of feature toggles, so memory-off projects
-# (curation/knowledge only) still get .devflow/ ignored — this is the
-# memory-independent path that fixes the gitignore/memory coupling. Single
-# source of truth: ensure-root-gitignore. Soft-fail: a gitignore write must never
-# block context injection. Marker keeps it O(1). A `.devflow` that is a symbolic
-# link is skipped, since the marker would land in the folder the link names, and
-# the skip is logged once (D-HOOKS-NO-SYMLINK, git-marker).
+# Set the root .gitignore on each git-project session, independent of feature switches.
+# A failed write must not block context. Skip a linked .devflow and log the skip once.
 if [ -n "$PROJECT_OK" ] && [ -d "$PROJECT_ROOT" ] && [ -f "$SCRIPT_DIR/ensure-root-gitignore" ]; then
   if df_no_symlink_below "$PROJECT_ROOT" "$PROJECT_ROOT/.devflow"; then
     source "$SCRIPT_DIR/ensure-root-gitignore" "$PROJECT_ROOT" || true
@@ -651,11 +640,8 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
   TRACKER_ATTEMPTS_MAX=5
   # Its OWN literal, deliberately NOT shared with Curate's 900 above: one
   # shared constant would make a change to either feature silently reclassify the
-  # other's live runs as crashed. 600s is longer than the memory worker's 300s
-  # lock (a Setup run does more — a capability probe plus bounded git scans)
-  # and shorter than Curate's 900s (no multi-part curation phase). Too long
-  # costs one session's delay before a crashed run retries; too short burns an
-  # attempt against the cap.
+  # other's live runs as crashed.
+  # A long delay slows recovery. A short delay retries a live run and uses an attempt.
   TRACKER_PROCESSING_STALE_SECS=600
 
   TRACKER_AGENT_SCAN_MAX_FILES=500  # per agents folder

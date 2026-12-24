@@ -7,8 +7,8 @@
  * bodies and commit messages taken from a tracker — untrusted strings by definition
  * — so an unquoted delimiter in a shipped recipe is a command-injection template.
  *
- * This guard scans `src/assets/` for an unquoted delimiter and fails on any site
- * that is not in the frozen exclusion list below. It does NOT scan `dist/`: dist is
+ * This guard scans `src/assets/` for unquoted delimiters.
+ * It does not scan `dist/`: dist is
  * compiled from src, so a src-scoped scan catches the same text one step earlier and
  * cannot be satisfied by a stale build.
  */
@@ -67,22 +67,6 @@ const UNQUOTED_HEREDOC_RE = /(?<!<)<<(?!<)-?[ \t]*(?!['"\\])[A-Za-z_][A-Za-z0-9_
 /** Files worth scanning: prompt assets and the shell hooks, not binaries. */
 const SCANNED_EXTENSIONS: readonly string[] = ['.md', '.mds', '.sh', '.bash'];
 
-/**
- * Frozen exclusions — real shell programs under `src/assets/scripts/hooks/` whose
- * heredocs deliberately interpolate a shell variable the script itself computed.
- *
- * They are NOT prompt text: nothing copies them into a command, and the values they
- * expand are the script's own. They are listed by `file:line` rather than silenced by
- * narrowing the scan, so a NEW unquoted heredoc anywhere — including a fourth one in
- * these same files — goes red, and an entry that stops matching goes red too. The
- * list may shrink, never grow.
- */
-const KNOWN_UNQUOTED_HEREDOCS: readonly string[] = [
-  'src/assets/scripts/hooks/background-memory-update:813',
-  'src/assets/scripts/hooks/background-memory-update:986',
-  'src/assets/scripts/hooks/capture-question:162',
-];
-
 interface HeredocSite {
   /** Repo-relative, POSIX-spelled. */
   readonly file: string;
@@ -120,23 +104,12 @@ describe('heredoc quoting: no unquoted delimiter ships in src/assets/ (GAP-15, S
     ).toBeGreaterThan(50);
   });
 
-  it('every unquoted heredoc is one of the frozen shell-script exclusions', () => {
-    const unexpected = scan.sites
-      .filter(s => !KNOWN_UNQUOTED_HEREDOCS.includes(`${s.file}:${s.line}`))
-      .map(s => `${s.file}:${s.line}  ${s.text}`);
+  it('no unquoted heredoc ships', () => {
+    const unexpected = scan.sites.map(s => `${s.file}:${s.line}  ${s.text}`);
     expect(
       unexpected,
       'unquoted heredoc delimiter(s) found — single-quote the delimiter (`<<\'EOF\'`) and ' +
       'compose any interpolated value BEFORE the heredoc:\n  ' + unexpected.join('\n  '),
-    ).toEqual([]);
-  });
-
-  it('no frozen exclusion has gone stale', () => {
-    const seen = new Set(scan.sites.map(s => `${s.file}:${s.line}`));
-    expect(
-      KNOWN_UNQUOTED_HEREDOCS.filter(known => !seen.has(known)),
-      'frozen exclusion(s) no longer match an unquoted heredoc — delete them from the list ' +
-      '(a stale exclusion silences whatever moves onto that line next)',
     ).toEqual([]);
   });
 

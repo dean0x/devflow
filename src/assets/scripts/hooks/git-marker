@@ -77,7 +77,7 @@ df_is_project_root() {
 # one. `>>` and `touch` write through a linked file and `mkdir -p` creates folders
 # inside a linked folder, so a linked queue or folder would put captured
 # conversation text into whatever file the link names. `head`, `sed`, `read` and
-# `jq` read through one, so a linked working memory, backup or decisions file would
+# `jq` read through one, so a linked decisions file would
 # put whatever file the link names into the session, the memory refresh's prompt or
 # the backup the next session restores, with no one choosing to read it. Each hook
 # checks every path this rule covers: a refused write is skipped and a refused

@@ -67,15 +67,9 @@ describe('composeScripts', () => {
 
     // Well-known hook scripts that must always be present.
     const hooksDir = path.join(target, 'hooks');
-    await expect(
-      fs.access(path.join(hooksDir, 'capture-turn')),
-      'capture-turn hook not found in compose output',
-    ).resolves.toBeUndefined();
-
-    await expect(
-      fs.access(path.join(hooksDir, 'memory-worker')),
-      'memory-worker hook not found in compose output',
-    ).resolves.toBeUndefined();
+    const hooks = await fs.readdir(hooksDir);
+    expect(hooks).toContain('capture-turn');
+    expect(hooks).not.toContain('memory-worker');
   });
 
   it('writes a {"type":"module"} package.json to the target', async () => {

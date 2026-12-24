@@ -7,7 +7,7 @@
  * stages, commits or checks out. devflow's hooks, resolvers and HUD run inside
  * arbitrary repositories, so an unguarded index read there executes code the
  * repository chose. The override is `-c core.fsmonitor=false` before the
- * subcommand. The behavioural tests (tests/memory-hooks-fsmonitor.test.ts,
+ * subcommand. The behavioural tests (
  * tests/decisions/ledger-ops.test.ts, tests/integration/hud-git.test.ts,
  * tests/evidence-policy/settings-mode.test.ts) prove the override holds at run
  * time; this guard stops a new call from forgetting it.
@@ -139,14 +139,12 @@ const NOTICE_COMMAND_PHRASES: readonly string[] = [
 ];
 
 /**
- * The files that hold a notice: the TypeScript copies and the two session start hooks'
- * (curation and memory). The only files where the phrases are prose.
+ * The files that hold a notice: the TypeScript copies and the session start hook. The only files where the phrases are prose.
  */
 const NOTICE_TS_FILE = 'src/core/curation-move-skip.ts';
 const AREA_PAUSE_TS_FILE = 'src/core/area-pause-notice.ts';
 const NOTICE_SHELL_FILE = 'src/assets/scripts/hooks/session-start-context';
-const NOTICE_MEMORY_SHELL_FILE = 'src/assets/scripts/hooks/session-start-memory';
-const NOTICE_FILES: readonly string[] = [NOTICE_TS_FILE, AREA_PAUSE_TS_FILE, NOTICE_SHELL_FILE, NOTICE_MEMORY_SHELL_FILE];
+const NOTICE_FILES: readonly string[] = [NOTICE_TS_FILE, AREA_PAUSE_TS_FILE, NOTICE_SHELL_FILE];
 
 /**
  * True when `index` stands inside a single-quoted span of its shell line. A scan from the
@@ -264,10 +262,10 @@ describe('every index-reading git call turns core.fsmonitor off (D-NO-FSMONITOR)
   it('reaches the shipped scripts, the HUD, and their index reads', () => {
     const paths = corpus.map(e => e.path);
     expect(paths).toContain('src/assets/scripts/hooks/json-helper.cjs');
-    expect(paths).toContain('src/assets/scripts/hooks/pre-compact-memory');
+    expect(paths).toContain('src/assets/scripts/hooks/queue-append');
     expect(paths).toContain('src/hud/git.ts');
     // the curation store's two ls-files, resolve-settings ls-files, verify-evidence diff,
-    // two each in pre-compact-memory and background-memory-update, HUD status + diff.
+    // the queue append gate, and HUD status and diff.
     expect(countIndexReads(corpus)).toBeGreaterThanOrEqual(9);
   });
 
@@ -317,7 +315,6 @@ describe('no-fsmonitor-index-read guard: seeded probes', () => {
     { name: 'a wrapper call across lines', entry: { path: JS, content: "runGit(exec, root,\n  ['add', '--', file], MAX);" } },
     { name: 'a command string', entry: { path: 'src/core/x.ts', content: "execSync('git commit -m x');" } },
     { name: 'a shell call after the words of a notice', entry: { path: NOTICE_SHELL_FILE, content: "N='run `git ls-files .devflow`'; git ls-files -z\n" } },
-    { name: 'a shell call after the words of the memory notice', entry: { path: NOTICE_MEMORY_SHELL_FILE, content: "N='run `git ls-files .devflow`'; git ls-files -z\n" } },
     { name: 'a notice phrase with other arguments', entry: { path: NOTICE_SHELL_FILE, content: "N='run `git ls-files .devflow --others`'\n" } },
     { name: 'a notice phrase in double quotes in a shell file', entry: { path: NOTICE_SHELL_FILE, content: 'N="run `git ls-files .devflow`"\n' } },
     { name: 'a notice phrase outside any quotes in a shell file', entry: { path: NOTICE_SHELL_FILE, content: 'echo run `git ls-files .devflow`\n' } },
@@ -363,7 +360,6 @@ describe('no-fsmonitor-index-read guard: seeded probes', () => {
     const notice = 'To find them, run `git ls-files .devflow`. Untrack them with `git rm --cached <file>`, and delete them.';
     expect(findUnguardedIndexReads([
       { path: NOTICE_SHELL_FILE, content: `AREA_PAUSE_MESSAGE='Devflow curation is paused: ${notice}'\n` },
-      { path: NOTICE_MEMORY_SHELL_FILE, content: `AREA_PAUSE_MESSAGE='Devflow memory is paused: ${notice}'\n` },
       { path: NOTICE_TS_FILE, content: `const T = '${notice}';\nconst U =\n  \`${notice}\`;` },
       { path: AREA_PAUSE_TS_FILE, content: `const T = '${notice}';\nconst U =\n  \`${notice}\`;` },
     ])).toEqual([]);

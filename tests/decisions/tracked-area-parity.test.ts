@@ -243,43 +243,20 @@ describe('the shell twin, the leaf and the TypeScript runner agree', { timeout: 
     }
   }
 
-  /**
-   * The shell twin's answers for every area, from one bash 3.2 process with errexit set. The
-   * process forgets its per-root answers between areas, so each area asks git again.
-   */
-  function shellAnswers(target: string, mode: 'git' | 'node', env: Env): Record<Area, Answer> {
+  /** The shell twin only checks the curation area. */
+  function shellCuration(target: string, mode: 'git' | 'node', env: Env): string {
     const script = [
       'set -e',
-      'log() { :; }',
-      'dbg() { :; }',
       '_HAS_NODE=true',
       `_JSON_HELPER="${JSON_HELPER}"`,
       `source "${QUEUE_APPEND}"`,
-      'for area in curation memory both; do',
-      '  _QTA_ASKED_CURATION=""; _QTA_ASKED_MEMORY=""; DF_TRACKED_AREA_CURATION=""; DF_TRACKED_AREA_MEMORY=""',
-      '  queue_tracked_area "$1" "$area" "$2"',
-      '  printf "%s %s %s\\n" "$area" "$DF_TRACKED_AREA_CURATION" "$DF_TRACKED_AREA_MEMORY"',
-      'done',
-      'echo END',
+      'queue_tracked_area "$1" curation "$2"',
+      'printf "%s\\n" "$DF_TRACKED_AREA_CURATION"',
     ].join('\n');
     const run = spawnSync(SHELL, ['-c', script, '_', target, mode], { env: { ...process.env, ...env }, encoding: 'utf8', timeout: 60_000 });
     expect(run.stderr).toBe('');
     expect(run.status).toBe(0);
-    const lines = run.stdout.trim().split('\n');
-    expect(lines.pop(), 'the caller was not ended before the last area').toBe('END');
-    const byArea = new Map(lines.map(line => line.split(' ') as [Area, string, string]).map(([area, cur, mem]) => [area, { cur, mem }]));
-    // The union asks one call; a listing in it is followed by one call per area, so the
-    // two variables then name their own area. Otherwise both hold the union's answer.
-    const asAnswer = (word: string | undefined): Answer => (word === 'tracked' || word === 'untracked' || word === 'unknown' ? word : 'unknown');
-    const both = byArea.get('both');
-    const union: Answer = both === undefined ? 'unknown'
-      : both.cur === 'tracked' || both.mem === 'tracked' ? 'tracked'
-        : both.cur === 'unknown' || both.mem === 'unknown' ? 'unknown' : 'untracked';
-    return {
-      curation: asAnswer(byArea.get('curation')?.cur),
-      memory: asAnswer(byArea.get('memory')?.mem),
-      both: union,
-    };
+    return run.stdout.trim();
   }
 
   describe.each(FIXTURES.map(fixture => [fixture.name, fixture] as const))('%s', (_name, fixture) => {
@@ -291,13 +268,13 @@ describe('the shell twin, the leaf and the TypeScript runner agree', { timeout: 
       const fromLeaf = Object.fromEntries(AREAS.map(area => [area, withEnv(env, () => leaf.inspectTrackedArea(target, area).answer)])) as Record<Area, Answer>;
       const fromRunner = {} as Record<Area, Answer>;
       for (const area of AREAS) fromRunner[area] = (await withEnvAsync(env, () => probeTrackedArea(target, area))).answer;
-      const fromShell = shellAnswers(target, 'git', env);
-      const fromNode = shellAnswers(target, 'node', env);
+      const fromShell = shellCuration(target, 'git', env);
+      const fromNode = shellCuration(target, 'node', env);
 
       expect(fromLeaf, 'the leaf').toEqual(fixture.expected);
       expect(fromRunner, 'the TypeScript runner').toEqual(fixture.expected);
-      expect(fromShell, 'the shell twin').toEqual(fixture.expected);
-      expect(fromNode, 'the shell twin in node mode').toEqual(fixture.expected);
+      expect(fromShell, 'the shell twin').toBe(fixture.expected.curation);
+      expect(fromNode, 'the shell twin in node mode').toBe(fixture.expected.curation);
     });
   });
 
@@ -362,7 +339,8 @@ describe('the shell twin makes the call the leaf describes', () => {
     expect(run.status, run.stderr).toBe(0);
   }
 
-  it.each(AREAS)('runs git with the leaf argv for the %s area, in the root, with the leaf environment', (area) => {
+  it('runs git with the leaf argv and environment at the curation root', () => {
+    const area = 'curation';
     const call = leaf.trackedAreaCall(root, area) as { cwd: string; argv: string[]; env: NodeJS.ProcessEnv };
 
     shellCall(area);
@@ -378,12 +356,11 @@ describe('the shell twin makes the call the leaf describes', () => {
     expect(env.get('GIT_CEILING_DIRECTORIES')).toBe(call.env.GIT_CEILING_DIRECTORIES);
   });
 
-  it('holds its pathspecs equal to the leaf pathspecs of each area, element by element', () => {
-    for (const area of AREAS) {
-      const run = spawnSync(SHELL, ['-c', `source "${QUEUE_APPEND}"\n_qta_specs "$1"\nprintf '%s\\0' "\${_QTA_SPECS[@]}"`, '_', area], { encoding: 'utf8' });
-      expect(run.status, run.stderr).toBe(0);
-      expect(run.stdout.split('\0').slice(0, -1), area).toEqual([...leaf.AREA_PATHSPECS[area]]);
-    }
+  it('holds its curation pathspecs equal to the leaf pathspecs', () => {
+    const area = 'curation';
+    const run = spawnSync(SHELL, ['-c', `source "${QUEUE_APPEND}"\n_qta_specs "$1"\nprintf '%s\\0' "\${_QTA_SPECS[@]}"`, '_', area], { encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.split('\0').slice(0, -1)).toEqual([...leaf.AREA_PATHSPECS[area]]);
   });
 
   it('refuses an area it does not know, and names no pathspec for it', () => {
@@ -428,26 +405,6 @@ describe('the folder-to-area maps name the folders the leaf names', () => {
   it('reads the leaf pathspecs as the curation folder, the old ledger folder, a backup folder and the memory folder', () => {
     expect(leafFolders('curation').sort()).toEqual([CURATION_DIR_NAME, LEGACY_NAMES.folder, BACKUP].sort());
     expect(leafFolders('memory')).toEqual([MEMORY_FOLDER]);
-  });
-
-  describe('the shell twin (_qar_area_of)', () => {
-    const shellAreaOf = (queue: string): string => {
-      const run = spawnSync(SHELL, ['-c', `source "${QUEUE_APPEND}"\n_qar_area_of "$1" "$2"\nprintf '%s' "$_QAR_AREA"`, '_', REPO, queue], { encoding: 'utf8' });
-      expect(run.status, run.stderr).toBe(0);
-      return run.stdout;
-    };
-
-    it.each(FOLDERS.filter(([, name]) => name !== BACKUP))('puts a queue in %s/%s in the same area as the leaf', (area, name) => {
-      expect(shellAreaOf(`${REPO}/.devflow/${name}/.pending-turns.jsonl`)).toBe(area);
-    });
-
-    it('puts a queue in a backup folder in neither area, so it reads as both: paused when either area is', () => {
-      expect(shellAreaOf(`${REPO}/.devflow/${BACKUP}/.pending-turns.jsonl`)).toBe('both');
-    });
-
-    it.each([`${REPO}/elsewhere/.pending-turns.jsonl`, `${REPO}/.devflow/features/.pending-turns.jsonl`])('puts a queue at %s in both areas', (queue) => {
-      expect(shellAreaOf(queue)).toBe('both');
-    });
   });
 
   describe('the uninstall cleanup (projectDataAreaOf, through partitionProjectData)', () => {

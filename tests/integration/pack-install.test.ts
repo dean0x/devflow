@@ -149,11 +149,8 @@ describe('Guard 6 (pack-install): npm pack produces a working installable packag
     ).resolves.toBeUndefined();
 
     const hooksEntries = await fs.readdir(hooksDir);
-    const hasCaptureTurn = hooksEntries.includes('capture-turn');
-    const hasMemoryWorker = hooksEntries.includes('memory-worker');
-
-    expect(hasCaptureTurn, 'capture-turn hook is missing from the installed package').toBe(true);
-    expect(hasMemoryWorker, 'memory-worker hook is missing from the installed package').toBe(true);
+    expect(hooksEntries).toContain('capture-turn');
+    expect(hooksEntries).not.toContain('memory-worker');
   });
 
   it('installed package has a source for every registered agent (.md or .mds)', async () => {

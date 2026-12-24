@@ -6,12 +6,7 @@
  * tools without limiting a path. It is data only and registers no test,
  * so any test file may import it:
  *
- *   - tests/eager-memory-refresh.test.ts — no argv form the memory worker passes to
- *     `claude -p` carries one
- *   - tests/guards/no-permission-skip-in-hooks.test.ts — no file under
- *     src/assets/scripts/hooks/ spells one
- *
- * Both read this one array, so the argv check and the source check cannot drift apart.
+ * The hook guard imports this list.
  */
 
 export const FORBIDDEN_ARGV = [

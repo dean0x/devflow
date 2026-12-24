@@ -197,16 +197,6 @@ function getNestedField(obj, field) {
   return current;
 }
 
-function parseArgs(argList) {
-  const result = {};
-  for (let i = 0; i < argList.length; i++) {
-    if (argList[i] === '--arg' && i + 2 < argList.length) {
-      result[argList[i + 1]] = argList[i + 2];
-      i += 2;
-    }
-  }
-  return result;
-}
 
 // ---------------------------------------------------------------------------
 // Curation-op adapter
@@ -357,34 +347,16 @@ try {
       break;
     }
 
-    case 'array-length': {
-      // The count of an array field: digits for an array, the word `unknown` for an
-      // absent field or any other type, so a caller can tell none from not reported.
-      // jq's `length` on an array agrees (json-parse json_array_length_file).
-      const input = JSON.parse(readStdin());
-      const val = getNestedField(input, args[0]);
-      console.log(Array.isArray(val) ? String(val.length) : 'unknown');
-      break;
-    }
-
-    case 'extract-cwd-field':
-    case 'extract-cwd-sid-field': {
+    case 'extract-cwd-field': {
       const field = args[0];
       const input = JSON.parse(readStdin());
       const cwd = input.cwd || '';
-      const value = (field && input[field]) || '';
-      if (op === 'extract-cwd-field') {
-        process.stdout.write(cwd + '\x01' + value);
-        break;
-      }
-      // Cwd must fit before the first SOH. The value can contain SOH bytes.
       if (typeof cwd !== 'string' || cwd.includes('\0') || cwd.includes('\x01')) {
         process.exitCode = 1;
         break;
       }
-      const id = input.session_id;
-      const sid = typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
-      process.stdout.write(cwd + '\x01' + sid + '\x01' + value);
+      const value = (field && input[field]) || '';
+      process.stdout.write(cwd + '\x01' + value);
       break;
     }
 
@@ -415,21 +387,6 @@ try {
           additionalContext: ctx,
         },
       }));
-      break;
-    }
-
-    case 'backup-construct': {
-      const data = parseArgs(args);
-      console.log(JSON.stringify({
-        timestamp: data.ts || '',
-        trigger: 'pre-compact',
-        git: {
-          branch: data.branch || '',
-          status: data.status || '',
-          log: data.log || '',
-          diff_stat: data.diff || '',
-        },
-      }, null, 2));
       break;
     }
 

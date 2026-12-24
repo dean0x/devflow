@@ -21,7 +21,7 @@
 dbg() { :; }
 
 # Re-entrancy guard — must come before hook-bootstrap to minimize overhead
-# in background worker sessions (claude -p for memory / curation workers fire hooks too)
+# in background sessions
 if [ "${DEVFLOW_BG_UPDATER:-}" = "1" ]; then exit 0; fi
 
 SCRIPT_DIR="$(cd "$(/usr/bin/dirname "$0")" && pwd)"

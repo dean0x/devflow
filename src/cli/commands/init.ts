@@ -2434,6 +2434,12 @@ export const initCommand = new Command('init')
     // (paths relative to hooksDir; copyDirectory is additive, so stale files
     // must be actively swept on init or they linger after upgrade)
     const LEGACY_HOOK_FILES = [
+      'background-memory-update',
+      'memory-worker',
+      'memory-permission',
+      'pre-compact-memory',
+      'session-start-memory',
+      'is-hex-sha',
       'ambient-prompt',
       'session-start-classification',
       'session-end-kb-refresh',

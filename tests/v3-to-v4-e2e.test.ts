@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -110,7 +110,12 @@ describe('version 3 installs', () => {
     }
   }, 120_000);
 
-  it('removes the registered memory hooks and preserves project data and user hooks', () => {
+  it('removes the installed memory hooks and scripts and preserves project data and user hooks', () => {
+    const retiredScripts = [
+      'background-memory-update', 'memory-worker', 'memory-permission',
+      'pre-compact-memory', 'session-start-memory', 'is-hex-sha',
+    ].map(name => join(sb.home, '.devflow', 'scripts', 'hooks', name));
+    expect(retiredScripts.filter(existsSync)).toEqual(retiredScripts);
     const settings = join(sb.home, '.claude', 'settings.json');
     const data = readManifestJson(settings);
     const user = { type: 'command', command: 'echo memory-worker' };
@@ -138,6 +143,7 @@ describe('version 3 installs', () => {
     expect(JSON.stringify(installed.hooks)).not.toContain('/legacy/scripts/hooks/');
     expect(installed.hooks.Stop).toContainEqual({ hooks: [user] });
     expect(JSON.stringify(installed.hooks)).toContain('run-hook capture-turn');
+    expect(retiredScripts.filter(existsSync)).toEqual([]);
     expect(diffTree(before, projectData())).toEqual({ added: [], modified: [], removed: [] });
   }, 120_000);
 

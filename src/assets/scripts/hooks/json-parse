@@ -69,21 +69,6 @@ json_string_field_file() {
   fi
 }
 
-# The element count of an array field in a JSON file. Usage: json_array_length_file "/path/to/file.json" "field"
-# Prints the count as digits when the field is an array, and the word `unknown` for an
-# absent field or any other type (a number, string, object, boolean or null), so a
-# caller can tell "none" from "not reported". Prints nothing, and fails, when the file
-# cannot be read or parsed. Silent on stderr and read the same way on both backends
-# (the node path reads the file on stdin, with its stderr redirected first).
-json_array_length_file() {
-  local file="$1" field="$2"
-  if [ "$_HAS_JQ" = "true" ]; then
-    jq -r "(try .$field catch null) | if type == \"array\" then length else \"unknown\" end" "$file" 2>/dev/null
-  else
-    node "$_JSON_HELPER" array-length "$field" 2>/dev/null < "$file"
-  fi
-}
-
 # --- Multi-field batched extraction ---
 
 # Extract cwd and an arbitrary top-level field from stdin JSON in a single
@@ -99,35 +84,17 @@ json_array_length_file() {
 json_extract_cwd_field() {
   local field="$1"
   if [ "$_HAS_JQ" = "true" ]; then
-    jq -r --arg f "$field" '(.cwd // "") + "\u0001" + (.[$f] // "")' 2>/dev/null
+    jq -j --arg f "$field" '
+      (.cwd // "") as $cwd
+      | if ($cwd | type == "string" and all(explode[]; . != 0 and . != 1)) then
+          $cwd + "\u0001" + (.[$f] // "")
+        else error("invalid cwd") end' 2>/dev/null
   else
     node "$_JSON_HELPER" extract-cwd-field "$field" 2>/dev/null
   fi
 }
 
-# Extract cwd, a typed session ID, and a top-level value, separated by two SOH
-# bytes. An invalid ID gives an empty field. Split only at the first two markers.
-json_extract_cwd_sid_field() {
-  local field="$1"
-  if [ "$_HAS_JQ" = "true" ]; then
-    jq -j --arg f "$field" '
-      def sid:
-        if type != "string" then ""
-        elif length < 1 or length > 64 then ""
-        elif all(explode[]; . == 45 or . == 95 or (. >= 48 and . <= 57)
-          or (. >= 65 and . <= 90) or (. >= 97 and . <= 122)) then .
-        else "" end;
-      (.cwd // "") as $cwd
-      | if ($cwd | all(explode[]; . != 0 and . != 1)) then
-          $cwd + "\u0001" + (.session_id | sid) + "\u0001" + (.[$f] // "")
-        else error("invalid cwd") end' 2>/dev/null
-  else
-    node "$_JSON_HELPER" extract-cwd-sid-field "$field" 2>/dev/null
-  fi
-}
-
-# Thin wrapper over json_extract_cwd_field -- kept as a named function since
-# it is the most common call site (capture-prompt, preamble).
+# Extract the prompt that the UserPromptSubmit preamble uses.
 json_extract_cwd_prompt() {
   json_extract_cwd_field "prompt"
 }
@@ -187,13 +154,3 @@ json_prompt_output() {
     node "$_JSON_HELPER" prompt-output "$ctx"
   fi
 }
-
-# Build pre-compact backup JSON. Usage: json_backup_construct --arg ts X --arg branch Y ...
-json_backup_construct() {
-  if [ "$_HAS_JQ" = "true" ]; then
-    jq -n "$@" '{timestamp: $ts, trigger: "pre-compact", git: {branch: $branch, status: $status, log: $log, diff_stat: $diff}}'
-  else
-    node "$_JSON_HELPER" backup-construct "$@"
-  fi
-}
-
