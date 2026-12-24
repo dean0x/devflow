@@ -2581,36 +2581,61 @@ describe('installClaudeignore return value', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  it('returns true when .claudeignore is newly created', async () => {
+  it('returns created when it writes a new .claudeignore file', async () => {
     const gitRoot = path.join(tmpDir, 'project');
     await fs.mkdir(gitRoot, { recursive: true });
 
     const result = await installClaudeignore(gitRoot, rootDir, false);
-    expect(result).toBe(true);
+    expect(result).toBe('created');
 
     const content = await fs.readFile(path.join(gitRoot, '.claudeignore'), 'utf-8');
     expect(content).toContain('node_modules/');
   });
 
-  it('returns false when .claudeignore already exists', async () => {
+  it('returns present when .claudeignore already exists', async () => {
     const gitRoot = path.join(tmpDir, 'project');
     await fs.mkdir(gitRoot, { recursive: true });
     await fs.writeFile(path.join(gitRoot, '.claudeignore'), '# existing', 'utf-8');
 
     const result = await installClaudeignore(gitRoot, rootDir, false);
-    expect(result).toBe(false);
+    expect(result).toBe('present');
 
     // Should not overwrite existing file
     const content = await fs.readFile(path.join(gitRoot, '.claudeignore'), 'utf-8');
     expect(content).toBe('# existing');
   });
 
-  it('reports only a zero count when the write fails', async () => {
-    const root = path.join(tmpDir, 'missing');
-    const created = await installClaudeignore(root, rootDir, false);
+  it('reports a count when all writes fail and shows the reason only in verbose mode', async () => {
+    const missing = [path.join(tmpDir, 'missing-a'), path.join(tmpDir, 'missing-b')];
+    const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
+    try {
+      const results = await Promise.all(missing.map(async root => ({
+        root,
+        outcome: await installClaudeignore(root, rootDir, false),
+      })));
+      expect(warn).not.toHaveBeenCalled();
+      await installClaudeignore(missing[0], rootDir, true);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Could not create \.claudeignore: .*ENOENT/));
+      expect(formatClaudeignoreStatus(results)).toEqual([
+        { level: 'warn', message: 'Could not create 2 .claudeignore files.' },
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
-    expect(formatClaudeignoreStatus([{ root, created }])).toEqual([
-      { level: 'info', message: 'No .claudeignore files created.' },
+  it('reports a failed write and lists only the file that it created', async () => {
+    const repo = await fs.mkdtemp(path.join(tmpDir, 'project-'));
+    const missing = path.join(tmpDir, 'missing');
+    const results = await Promise.all([repo, missing].map(async root => ({
+      root,
+      outcome: await installClaudeignore(root, rootDir, false),
+    })));
+    expect(formatClaudeignoreStatus(results)).toEqual([
+      { level: 'success', message: '.claudeignore:   created 1 file' },
+      { level: 'info', message: path.join(repo, '.claudeignore') },
+      { level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' },
+      { level: 'warn', message: 'Could not create 1 .claudeignore file.' },
     ]);
   });
 
@@ -2626,7 +2651,7 @@ describe('installClaudeignore return value', () => {
       const gitRoot = await fs.mkdtemp(path.join(tmpDir, 'project-'));
       await seed(gitRoot);
       expect(await hasClaudeignore(gitRoot), label).toBe(present);
-      expect(await installClaudeignore(gitRoot, rootDir, false), label).toBe(!present);
+      expect(await installClaudeignore(gitRoot, rootDir, false), label).toBe(present ? 'present' : 'created');
     }
   });
 });
@@ -2646,6 +2671,12 @@ describe('projectRoots', () => {
 });
 
 describe('resolveClaudeignoreOutcome', () => {
+  it('defines the rule for what init reports before and after the writes', async () => {
+    const source = await fs.readFile(path.join(ROOT, 'src/cli/commands/init.ts'), 'utf-8');
+    const definition = source.match(/\/\*\*[^*]*(?:\*[^/][^*]*)*\*\/\s*export function resolveClaudeignoreOutcome\(/)?.[0];
+    expect(definition).toContain('D-INIT-REAL-OUTCOME:');
+  });
+
   it('plans to create a file without claiming success before the write', () => {
     expect(resolveClaudeignoreOutcome([true, false, true])).toBe('will try to create');
     expect(resolveClaudeignoreOutcome([false])).toBe('will try to create');
@@ -2663,29 +2694,34 @@ describe('resolveClaudeignoreOutcome', () => {
 describe('formatClaudeignoreStatus', () => {
   it('lists the file created in the current repo and gives the undo', () => {
     const roots = projectRoots([], 'repo');
-    expect(formatClaudeignoreStatus(roots.map(root => ({ root, created: true })))).toEqual([
+    expect(formatClaudeignoreStatus(roots.map(root => ({ root, outcome: 'created' })))).toEqual([
       { level: 'success', message: '.claudeignore:   created 1 file' },
       { level: 'info', message: path.join('repo', '.claudeignore') },
       { level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' },
     ]);
   });
 
-  it('lists at most ten created paths and counts only the other created files', () => {
+  it('lists every created path and omits existing files', () => {
     const results = [
-      { root: 'unchanged', created: false },
-      ...Array.from({ length: 12 }, (_, i) => ({ root: `repo-${i}`, created: true })),
-    ];
+      { root: 'unchanged', outcome: 'present' },
+      ...Array.from({ length: 12 }, (_, i) => ({ root: `repo-${i}`, outcome: 'created' as const })),
+    ] as const;
     const messages = formatClaudeignoreStatus(results).map(({ message }) => message);
     expect(messages).toEqual([
       '.claudeignore:   created 12 files',
-      ...Array.from({ length: 10 }, (_, i) => path.join(`repo-${i}`, '.claudeignore')),
-      'and 2 more',
+      ...Array.from({ length: 12 }, (_, i) => path.join(`repo-${i}`, '.claudeignore')),
       'To undo this change, delete the .claudeignore files this run created.',
     ]);
   });
 
+  it('reports no new files when all files already exist', () => {
+    expect(formatClaudeignoreStatus([{ root: 'unchanged', outcome: 'present' }])).toEqual([
+      { level: 'info', message: 'No .claudeignore files created. All files already exist.' },
+    ]);
+  });
+
   it('replaces control characters in paths before display', () => {
-    const messages = formatClaudeignoreStatus([{ root: 'repo\n\x1b\x9b', created: true }]).map(({ message }) => message);
+    const messages = formatClaudeignoreStatus([{ root: 'repo\n\x1b\x9b', outcome: 'created' }]).map(({ message }) => message);
     expect(messages).toContain(path.join('repo???', '.claudeignore'));
   });
 
@@ -2699,8 +2735,18 @@ describe('formatSafeDeleteStatus', () => {
   const info = { command: 'trash', installHint: 'brew install trash-cli' };
   const base = { interactive: false, action: 'skip', state: null, available: true, profilePath, info } as const;
   const effect = { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' };
-  const undo = { level: 'info', message: 'To undo this change, run: devflow safe-delete --disable' };
+  const undo = { level: 'info', message: 'To remove the rm function, run: npx devflow-kit safe-delete --disable' };
+  const restartAfterUndo = { level: 'info', message: 'Open shells keep the function until you restart them.' };
   const restart = { level: 'info', message: expect.stringContaining(`source ${profilePath}`) };
+
+  it('shows safe-delete status once after the profile write and before init can stop on a busy manifest', async () => {
+    const source = await fs.readFile(path.join(ROOT, 'src/cli/commands/init.ts'), 'utf-8');
+    const statusCall = 'logSummaryLines(formatSafeDeleteStatus(';
+    const status = source.indexOf(statusCall);
+    expect(status).toBe(source.lastIndexOf(statusCall));
+    expect(status).toBeGreaterThan(source.lastIndexOf('await installToProfile(profilePath, safeDeleteBlock)'));
+    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') return;"));
+  });
   // The lines as the terminal shows them. picocolors colours the profile path
   // whenever CI or FORCE_COLOR is set, so a phrase that runs into the path
   // matches only once the escape codes are removed.
@@ -2714,6 +2760,7 @@ describe('formatSafeDeleteStatus', () => {
         effect,
         restart,
         undo,
+        restartAfterUndo,
       ]);
     }
   });
@@ -2725,6 +2772,7 @@ describe('formatSafeDeleteStatus', () => {
         effect,
         restart,
         undo,
+        restartAfterUndo,
       ]);
     }
   });

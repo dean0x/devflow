@@ -300,7 +300,7 @@ npx devflow-kit agents --set review --provider codex --model sol # Select the Co
 npx devflow-kit uninstall               # Remove Devflow
 ```
 
-If `devflow init` creates `.claudeignore` files, it shows the first ten paths and gives a count for the rest. To undo that change, delete only the files that this run created.
+If `devflow init` creates `.claudeignore` files, it shows the path of each new file. To undo that change, delete only those files.
 
 See [docs/cli-reference.md](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md) for all options.
 
