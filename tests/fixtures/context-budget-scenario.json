@@ -394,6 +394,9 @@
     "designIssueLocate": { "bytes": 101, "est4": 104 }
   },
   "resolve": {
+    "prBodyPath": { "bytes": 82, "est4": 82 },
+    "prBodyPathReply": { "bytes": 98, "est4": 98 },
+    "prHeadFactsCall": { "bytes": 166, "est4": 166 },
     "prBody": {
       "bytes": 1262,
       "est4": 1262

@@ -34,6 +34,7 @@ All generated documentation lives under `.devflow/docs/` at the checkout's tople
 │       └── stale-plan.md              # /resolve: stale test-plan lines
 ├── bug-analysis/{branch-slug}/         # /bug-analysis, per branch
 │   └── {timestamp}/
+│       ├── pr-description.txt         # PR body for Debug, passed by path
 │       ├── {focus}.md                 # Debug agent report
 │       ├── static-findings.md         # Top 50 static findings and the status of each tool
 │       ├── {tool}.sarif               # Scanner SARIF file (semgrep, snyk, codeql); snyk-all.json is Snyk before its scope filter, changed.z the changed names for that filter

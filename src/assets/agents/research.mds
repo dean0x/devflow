@@ -129,7 +129,7 @@ Follow the loaded skill's method, safety rules and body format. For codebase, us
 
 ## Limitations
 
-{What was not investigated, scope boundaries, data freshness concerns}
+{What was not investigated, scope boundaries, data freshness concerns, and each contradiction you could not reconcile, both sides with their sources}
 <!-- end of research report -->
 ```
 
@@ -156,4 +156,3 @@ Report cap: none. No report file. Return the whole report, even with zero findin
 **Escalate to orchestrator:**
 - Required tool unavailable (e.g., WebSearch not accessible for external research)
 - Research question is ambiguous in a way that would produce useless findings
-- Findings from multiple sources fundamentally contradict each other and cannot be reconciled

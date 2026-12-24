@@ -177,7 +177,7 @@ Not listed: {number of Suggestions above the limit of 3, 0 if none}
 | Should Fix | {n} | {n} | {n} | {n} |
 | Pre-existing | {n} | - | - | - |
 
-**Recommendation**: {BLOCK | CHANGES_REQUESTED | APPROVED_WITH_CONDITIONS | APPROVED}
+**Recommendation**: {BLOCK | CHANGES_REQUESTED | APPROVED_WITH_COMMENTS | APPROVED}
 <!-- end of review report -->
 ```
 

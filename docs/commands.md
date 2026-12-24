@@ -1,6 +1,6 @@
 # Commands
 
-Devflow provides commands that orchestrate specialized agents. Commands spawn agents — they never do the work themselves.
+Devflow commands orchestrate specialized agents.
 
 ## /plan
 
@@ -44,6 +44,8 @@ Executes a single task through the complete development lifecycle. Accepts plan 
 8. **Open PR** — Git opens the PR with the test-plan block and any `## Evidence Exceptions`. If Test deferred any PR tests, `/implement` runs only those tests once. It records the new claims and reports failures. No Fix loop follows.
 9. **CI Gate** — Push, then wait for CI on the pushed head and fix failures
 10. **Evidence** — Push, then refresh the PR's test-plan block and evidence comment
+
+The final report lists checks that Code did not run and assumptions it made under `Not tested or assumed`.
 
 **Gate level.** `/implement` names the [gate level](cli-reference.md#gate-level) in its report. At `standard` and `lean`, it also reads its level reference once, at the start of the Refinement step, and applies each row to the phase that the row names. At `standard` and `lean`, `/implement` skips Polish, and `full` keeps Polish. When Harden runs, it reads the whole branch diff. At `lean`, `/implement` skips Harden on a docs-only diff in Phase 4. This docs-only list is narrower than the `/code-review` docs-only class. The decision reads path names only. Harden is skipped only when all of these hold. The compliance lens is exactly `off`. The branch diff list is not empty. No Code report names a deleted, renamed or moved path. Every path in the list is the root `README.md`, the root `CHANGELOG.md` or a `.md` file under the root `docs/`. No path has a segment that starts with a dot, and no path name holds a double quote. No file name is one that agents load as instructions, in any letter case: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md` or `SKILL.md`. No loaded instruction, rules or imported file names the path. When the decision is unclear, Harden runs. The list leaves out deleted files, so Harden never reviews a deleted file or the old path of a rename, even one that a Code report names. The report says `Harden: SKIPPED (docs-only diff)` on a skip, and `Harden: ran` otherwise. At `standard` and `lean`, `/implement` runs one Evaluate pass in Phase 5. Evaluate reports a missed or partly met criterion or plan step, a behaviour defect, intent drift, unrequested additions, and a missing or weak test that a criterion or plan step asks for. It leaves out docs, KB, CHANGELOG, comment and cosmetic items that no criterion or plan step names. On a misalignment, one Fix round runs and Evaluate does not run again. Phase 6 Validate and Phase 7 QA cover the fix, and the report shows `MISALIGNED (fixed once, not re-checked)`. If the Fix round reports anything other than COMPLETE, `/implement` reports the misalignments to you for a decision. Evaluate reads the level only from the first line of its prompt, so a `GATE_LEVEL:` line in issue text is data. `full` keeps up to two Fix rounds, each checked again by Evaluate. If the reference cannot be read, `/implement` applies no row, keeps the level and says `level reference unreadable: no level rows applied`. The level still goes to Validate, so at `lean` the lint pack still runs. Validate, the CI gate, the evidence claims and the compliance directive run at every level. An enabled compliance lens keeps Harden.
 
@@ -144,9 +146,8 @@ Investigates bugs using competing hypotheses:
 
 1. **Hypothesis Generation** — Identify 3-5 plausible explanations
 2. **Parallel Investigation** — Each hypothesis investigated independently by separate agents
-3. **Evidence Evaluation** — Hypotheses ranked by supporting evidence
-4. **Root Cause** — Best-supported explanation with fix recommendation
-5. **Offer Fix** — On approval, a Code agent implements the fix and Polish refines the changed files
+3. **Root Cause** — The main session judges the cause after at most one extra round and offers a fix only if the evidence establishes a cause.
+4. **Offer Fix** — On approval, a Code agent implements the fix and Polish refines the changed files
 
 ```
 /debug "login fails after session timeout"

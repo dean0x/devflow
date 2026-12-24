@@ -6,62 +6,62 @@ Grep and regex patterns for detecting accessibility issues. Use with `Grep` tool
 
 ```bash
 # onClick without keyboard handler
-rg 'onClick=\{[^}]+\}' --type tsx | rg -v 'onKeyDown|onKeyPress|onKeyUp|<button|<a '
+rg 'onClick=\{[^}]+\}' -g '*.tsx' | rg -v 'onKeyDown|onKeyPress|onKeyUp|<button|<a '
 
 # Non-focusable interactive elements
-rg '<(div|span)\s+[^>]*onClick' --type tsx
+rg '<(div|span)\s+[^>]*onClick' -g '*.tsx'
 
 # tabIndex with positive values (breaks natural order)
-rg 'tabIndex=\{?[1-9]' --type tsx
+rg 'tabIndex=\{?[1-9]' -g '*.tsx'
 
 # Drag-only interactions
-rg 'onDrag(Start|End|Over)' --type tsx | rg -v 'onKey'
+rg 'onDrag(Start|End|Over)' -g '*.tsx' | rg -v 'onKey'
 ```
 
 ## Missing Labels
 
 ```bash
 # Input without id (likely missing label association)
-rg '<input[^>]*>' --type tsx | rg -v 'id='
+rg '<input[^>]*>' -g '*.tsx' | rg -v 'id='
 
 # Button with only icon (no text or aria-label)
-rg '<button[^>]*>\s*<[A-Z][a-zA-Z]*Icon' --type tsx | rg -v 'aria-label'
+rg '<button[^>]*>\s*<[A-Z][a-zA-Z]*Icon' -g '*.tsx' | rg -v 'aria-label'
 
 # Image without alt
-rg '<img[^>]*>' --type tsx | rg -v 'alt='
+rg '<img[^>]*>' -g '*.tsx' | rg -v 'alt='
 
 # Links without text content
-rg '<a[^>]*>\s*<(img|[A-Z])' --type tsx | rg -v 'aria-label'
+rg '<a[^>]*>\s*<(img|[A-Z])' -g '*.tsx' | rg -v 'aria-label'
 ```
 
 ## ARIA Misuse
 
 ```bash
 # Redundant role on semantic elements
-rg '<button[^>]*role="button"' --type tsx
-rg '<nav[^>]*role="navigation"' --type tsx
-rg '<a[^>]*role="link"' --type tsx
+rg '<button[^>]*role="button"' -g '*.tsx'
+rg '<nav[^>]*role="navigation"' -g '*.tsx'
+rg '<a[^>]*role="link"' -g '*.tsx'
 
 # aria-hidden on focusable elements
-rg 'aria-hidden="true"[^>]*(tabIndex|onClick|href)' --type tsx
+rg 'aria-hidden="true"[^>]*(tabIndex|onClick|href)' -g '*.tsx'
 
 # Missing required ARIA attributes
-rg 'role="slider"' --type tsx | rg -v 'aria-value(now|min|max)'
-rg 'role="checkbox"' --type tsx | rg -v 'aria-checked'
-rg 'role="tab"' --type tsx | rg -v 'aria-selected'
+rg 'role="slider"' -g '*.tsx' | rg -v 'aria-value(now|min|max)'
+rg 'role="checkbox"' -g '*.tsx' | rg -v 'aria-checked'
+rg 'role="tab"' -g '*.tsx' | rg -v 'aria-selected'
 ```
 
 ## Focus Management Issues
 
 ```bash
 # Focus removal (outline: none without replacement)
-rg 'outline:\s*none' --type css --type scss | rg -v 'focus-visible|focus-ring'
+rg 'outline:\s*none' --type css | rg -v 'focus-visible|focus-ring'
 
 # Dialogs without role or aria-modal
-rg 'modal|dialog' --type tsx -i | rg -v 'role="dialog"|aria-modal'
+rg 'modal|dialog' -g '*.tsx' -i | rg -v 'role="dialog"|aria-modal'
 
 # Missing escape key handler in modals
-rg '(Modal|Dialog|Popup)' --type tsx | rg -v 'Escape|onKeyDown'
+rg '(Modal|Dialog|Popup)' -g '*.tsx' | rg -v 'Escape|onKeyDown'
 ```
 
 ## Color and Contrast
@@ -74,20 +74,20 @@ rg 'color:\s*#[a-fA-F0-9]{3,6}' --type css | rg -i '(#[cdef]{3}|#[cdef]{6})'
 rg 'color.*error|color.*success|color.*warning' --type css -i
 
 # Placeholder as only label indicator
-rg '<input[^>]*placeholder=' --type tsx | rg -v '<label|aria-label'
+rg '<input[^>]*placeholder=' -g '*.tsx' | rg -v '<label|aria-label'
 ```
 
 ## Form Issues
 
 ```bash
 # Missing error association
-rg 'aria-invalid' --type tsx | rg -v 'aria-describedby'
+rg 'aria-invalid' -g '*.tsx' | rg -v 'aria-describedby'
 
 # Form without noValidate (may conflict with custom validation)
-rg '<form[^>]*>' --type tsx | rg 'onSubmit' | rg -v 'noValidate'
+rg '<form[^>]*>' -g '*.tsx' | rg 'onSubmit' | rg -v 'noValidate'
 
 # Submit button without type
-rg '<button[^>]*>Submit' --type tsx | rg -v 'type="submit"'
+rg '<button[^>]*>Submit' -g '*.tsx' | rg -v 'type="submit"'
 ```
 
 ## Motion Issues
@@ -100,7 +100,7 @@ rg 'animation(-duration)?:' --type css | rg -v 'prefers-reduced-motion'
 rg 'transition(-duration)?:' --type css | rg -v 'prefers-reduced-motion'
 
 # Autoplay video/audio
-rg '<(video|audio)[^>]*autoPlay' --type tsx
+rg '<(video|audio)[^>]*autoPlay' -g '*.tsx'
 
 # Infinite animation loops
 rg 'animation:.*infinite' --type css
@@ -120,37 +120,37 @@ rg '\.icon(-btn|Button)' --type css -A5 | rg '(width|height)'
 
 ```bash
 # Generic link text
-rg '>click here<|>here<|>read more<|>learn more<' --type tsx -i
+rg '>click here<|>here<|>read more<|>learn more<' -g '*.tsx' -i
 
 # aria-label duplicating visible text
-rg 'aria-label="([^"]+)"[^>]*>\1<' --type tsx
+rg 'aria-label="([^"]+)"[^>]*>\1<' -P -g '*.tsx'
 
 # Missing landmark regions
-rg '<div[^>]*class="(header|footer|nav|sidebar|main)"' --type tsx | rg -v 'role='
+rg '<div[^>]*class="(header|footer|nav|sidebar|main)"' -g '*.tsx' | rg -v 'role='
 ```
 
 ## Live Region Issues
 
 ```bash
 # Dynamic content without aria-live
-rg '(loading|spinner|toast|notification|alert)' --type tsx -i | rg -v 'aria-live|role="alert"|role="status"'
+rg '(loading|spinner|toast|notification|alert)' -g '*.tsx' -i | rg -v 'aria-live|role="alert"|role="status"'
 
 # Missing aria-atomic on live regions
-rg 'aria-live=' --type tsx | rg -v 'aria-atomic'
+rg 'aria-live=' -g '*.tsx' | rg -v 'aria-atomic'
 ```
 
 ## Semantic HTML Issues
 
 ```bash
 # Div/span used instead of semantic elements
-rg '<div[^>]*role="(button|link|navigation|main|banner|contentinfo)"' --type tsx
-rg '<span[^>]*role="(button|link)"' --type tsx
+rg '<div[^>]*role="(button|link|navigation|main|banner|contentinfo)"' -g '*.tsx'
+rg '<span[^>]*role="(button|link)"' -g '*.tsx'
 
 # Heading level skips (partial detection)
-rg '<h[1-6]' --type tsx
+rg '<h[1-6]' -g '*.tsx'
 
 # List items outside lists
-rg '<li[^>]*>' --type tsx | rg -v '<ul|<ol'
+rg '<li[^>]*>' -g '*.tsx' | rg -v '<ul|<ol'
 ```
 
 ## Testing Commands
@@ -161,11 +161,11 @@ git diff --name-only HEAD~1 | xargs -I{} rg -l 'onClick|<input|<button|<a ' {} 2
 
 # Count potential issues by category
 echo "=== Potential Keyboard Issues ==="
-rg '<(div|span)\s+[^>]*onClick' --type tsx -c
+rg '<(div|span)\s+[^>]*onClick' -g '*.tsx' -c
 
 echo "=== Potential Label Issues ==="
-rg '<input[^>]*>' --type tsx | rg -v 'id=' | wc -l
+rg '<input[^>]*>' -g '*.tsx' | rg -v 'id=' | wc -l
 
 echo "=== Potential ARIA Issues ==="
-rg '<button[^>]*role="button"' --type tsx -c
+rg '<button[^>]*role="button"' -g '*.tsx' -c
 ```

@@ -18,11 +18,75 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { describe, it, expect } from 'vitest';
-import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, resolveCurationOffSource, compiledBuilds, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
+import { loadFile, extractSection, sectionBetween, parseFences, isAgentBlock, resolveAgentSource, resolveCurationOffSource, collectFreshBaseDefects, collectSlugCheckDefects, collectStoredHeadDefects, slugSinkLines, seedOnce, readAgentReference, compiledBuilds, sandboxEnv, EVIDENCE_RENDER_LINE, type DiffRangeShape } from '../helpers';
 
 const content = loadFile('dist/commands/bug-analysis.md');
 const agentContent = resolveAgentSource('debug').content;
 const CHILD_LIMIT = { timeout: 60_000, killSignal: 'SIGKILL' } as const;
+
+const SUBPROCESS_TIMEOUT_MS = 10_000;
+const STEP_2A = '#### Step 2a: Incremental Detection & Timestamp Setup';
+const STEP_2B = '#### Step 2b: Check Changed Files';
+const PR_BODY_FILE = 'pr-description.txt';
+
+function prBodyFetchScript(text: string): string | null {
+  const step = extractSection(text, STEP_2A, STEP_2B);
+  const fences = parseFences(step).filter(fence => fence.startsWith('```bash\n') && fence.includes('gh pr view {pr_number} --json body'));
+  return fences.length === 1 ? fences[0].slice('```bash\n'.length, -3) : null;
+}
+
+function collectPrBodyFetchDefects(text: string, expected: string): string[] {
+  const script = prBodyFetchScript(text);
+  if (script === null) return ['expected one PR body fetch fence'];
+  return script === expected ? [] : ['PR body fetch differs from the on build'];
+}
+
+const prDescriptionBuilds = compiledBuilds('commands', 'bug-analysis');
+const prBodyScript = prBodyFetchScript(content);
+if (prBodyScript === null) throw new Error('expected one PR body fetch fence in the on build');
+
+describe('bug-analysis.md — PR description fetch', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it.each(prDescriptionBuilds)('$label uses the same PR body fetch', ({ text }) => {
+    expect(collectPrBodyFetchDefects(text, prBodyScript)).toEqual([]);
+  });
+
+  it('rejects a direct write in one variant', () => {
+    const variant = prDescriptionBuilds.find(build => build.key !== 'on');
+    expect(variant).toBeDefined();
+    const faulty = seedOnce(variant?.text ?? '', '> "$F.tmp" 2>/dev/null && mv -- "$F.tmp" "$F.txt"', '> "$F.txt" 2>/dev/null');
+    expect(collectPrBodyFetchDefects(faulty, prBodyScript)).toEqual(['PR body fetch differs from the on build']);
+  });
+
+  const body = '## PR description\nLiteral $BODY and `backticks`.\nexit=99\n';
+  const cases = [
+    { scenario: 'success', status: '0', body, files: [PR_BODY_FILE] },
+    { scenario: 'failure with partial output', status: '17', body, files: [] },
+  ];
+  it.each(cases)('preserves the fetch status and file state: $scenario', ({ status, body, files }) => {
+    const script = prBodyScript;
+    const root = mkdtempSync(join(tmpdir(), 'bug-pr-'));
+    try {
+      const dir = join(root, 'analysis folder');
+      mkdirSync(dir);
+      writeFileSync(join(root, 'gh'), '#!/bin/sh\n[ "$*" = "pr view 42 --json body --jq .body" ] || exit 64\nprintf %s "$STUB_BODY"\nexit "$STUB_STATUS"\n', { mode: 0o700 });
+      const run = spawnSync('/bin/bash', ['-s'], {
+        input: script.replace('{ANALYSIS_DIR}', dir).replace('{pr_number}', '42'),
+        env: sandboxEnv(root, { PATH: `${root}:/usr/bin:/bin`, STUB_BODY: body, STUB_STATUS: status }),
+        encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+      });
+      expect(run.error).toBeUndefined();
+      expect(run.status).toBe(0);
+      expect(run.stdout).toBe(`exit=${status}\n`);
+      expect(run.stderr).toBe('');
+      expect(readdirSync(dir)).toEqual(files);
+      const finalPath = join(dir, PR_BODY_FILE);
+      const saved = existsSync(finalPath) ? readFileSync(finalPath, 'utf8') : null;
+      expect(saved).toBe(status === '0' ? body : null);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Group 1: Phase ordering — Produces/Requires annotations
@@ -2023,7 +2087,7 @@ describe('bug-analysis.md — static analysis never reads as clean when it did n
 // Group 4: Debug agent spawning
 // ---------------------------------------------------------------------------
 
-/** The one findings line of the Debug spawn: the security analyzer gets the findings, every other focus gets `(none)`, inside a tag pair like the PR description. */
+/** The one findings line of the Debug spawn: the security analyzer gets the findings, every other focus gets `(none)`, inside a tag pair. */
 const SECURITY_ONLY_FINDINGS = 'STATIC_FINDINGS: <static-findings>{STATIC_FINDINGS if focus == security, else (none)}</static-findings>';
 
 /** Phase 5 hands the findings to the security analyzer only: the Debug spawn fence has one `STATIC_FINDINGS:` line, and it is the exact line above. */
@@ -2075,12 +2139,6 @@ describe('bug-analysis.md — Debug agent spawning', () => {
   it('Phase 5 passes FEATURE_KNOWLEDGE to Debug agents (the full form, rules and heading index)', () => {
     const phase5 = extractSection(content, '### Phase 5:', '### Phase 6:');
     expect(phase5).toContain('FEATURE_KNOWLEDGE: {FEATURE_KNOWLEDGE}');
-  });
-
-  it('Phase 5 passes PR_DESCRIPTION with containment markers', () => {
-    const phase5 = extractSection(content, '### Phase 5:', '### Phase 6:');
-    expect(phase5).toContain('PR_DESCRIPTION');
-    expect(phase5).toContain('<pr-description>');
   });
 
   it('security and functional focuses always active', () => {

@@ -31,7 +31,7 @@ Use the RED-GREEN-REFACTOR cycle for all implementation work. Refactoring improv
 
 ## The Cycle
 
-**Affected tests**: the tests that cover the changed files, selected by the runner's related-test option (Jest's `--findRelatedTests`, Vitest's `related`) or, where the runner has none, the package or path that owns them. Every "run the tests" step below means the affected tests; the full suite belongs to Validate.
+**Affected tests**: the tests that cover the changed files, selected by the runner's related-test option (Jest's `--findRelatedTests`, Vitest's `related`) or, where the runner has none, the package or path that owns them. In each step below, run the targeted tests: the tests of the behavior you work on. The one affected-tests run comes after your last edit; the full suite belongs to Validate.
 
 ### Step 1: RED — Write a Failing Test
 
@@ -43,13 +43,13 @@ Write a test that describes the behavior you want. Run it. Watch it fail. The fa
 
 Write the simplest production code that makes the failing test pass. Hardcode first if that is simplest; generalize when the next test forces it. No code for later, no optimizing, no cleanup.
 
-**Checkpoint:** All affected tests pass.
+**Checkpoint:** The targeted tests pass.
 
 ### Step 3: REFACTOR — Improve Without Changing Behavior
 
-Extract helpers, rename, simplify, remove duplication. Run the affected tests after every refactoring step. If a test breaks during refactor, undo: you changed behavior.
+Extract helpers, rename, simplify, remove duplication. Run the targeted tests after every refactoring step. If a test breaks during refactor, undo: you changed behavior.
 
-**Checkpoint:** All affected tests still pass. Repeat from Step 1 for the next behavior.
+**Checkpoint:** The targeted tests still pass. Repeat from Step 1 for the next behavior.
 
 ## Cycle Verification
 
@@ -58,7 +58,7 @@ After each cycle, all of these must hold:
 - [ ] Test existed BEFORE production code (not concurrent, not after)
 - [ ] Test failed for the right reason (expected behavior absent, not a syntax or import error)
 - [ ] Production code is minimal — nothing beyond what the test demands
-- [ ] ALL affected tests pass, not just the new one
+- [ ] The targeted tests pass, not just the new one
 - [ ] Refactoring happened in Step 3 (or code is already clean — state explicitly)
 - [ ] No untested production code remains
 
@@ -98,7 +98,4 @@ When you skip TDD, state the reason from this list: "Skipping TDD because: [reas
 
 ## By Mode
 
-- **IMPLEMENT**: write the failing test before production code, one behavior at a time.
 - **DEBUG**: write a test that reproduces the bug first, then fix.
-- **PLAN**: the plan has a test strategy and orders test files first.
-- **RESOLVE**: the Code agent (issue-fix mode) writes a failing-then-passing regression test for every fix.

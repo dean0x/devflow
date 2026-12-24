@@ -11,16 +11,14 @@ The canonical source of architectural patterns and principles for consistent, hi
 
 ## Iron Law
 
-> **Never throw in business logic**
+> **Never throw in business logic where the project uses Result types; else follow its error style.**
 >
-> Every operation that can fail must return a Result type. Exceptions are allowed
-> only at system boundaries (API handlers, database adapters). A `throw` statement
-> in business logic is a violation.
+> Where the project uses Result types, or is new, every operation that can fail must return a Result type. There, exceptions are allowed only at system boundaries (API handlers, database adapters), and a `throw` statement in business logic is a violation.
 
 ## Philosophy
 
 1. **Functional Core, Imperative Shell** — Pure business logic, side effects at boundary
-2. **Explicit Error Handling** — Result types, no exceptions in business logic
+2. **Explicit Error Handling** — Result types where the project uses them or is new; else its own error style
 3. **Immutability by Default** — Return new objects, never mutate (copy before `.sort()`)
 4. **Dependency Injection** — All deps injected, nothing instantiated internally
 5. **Make Illegal States Unrepresentable** — Types enforce invariants at compile time; discriminated unions with exhaustive switches; each error variant carries its full context
@@ -37,7 +35,7 @@ The canonical source of architectural patterns and principles for consistent, hi
 
 ## Anti-Patterns
 
-- Throwing in business logic — use Result
+- Throwing in business logic where the project uses Result types — use Result
 - Silent failures — swallowed catch blocks
 - Mutable state — return new objects
 - Service locator — inject instead

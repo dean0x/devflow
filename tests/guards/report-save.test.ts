@@ -246,7 +246,7 @@ function nameDefects(command: Command, text: string, preparatory = REPORT_PREPAR
       }
       return rows.map(([, , file]) => file)
     }
-    if (path === 'pr-description' && command.family === 'reviews' &&
+    if (path === 'pr-description' && (command.family === 'reviews' || command.family === 'bug-analysis') &&
         text.includes('mv -- "$F.tmp" "$F.txt"; r=$?; rm -- "$F.tmp"')) {
       // The PR description uses a stem. Only the .txt output can remain at the save point.
       return ['pr-description.txt']
@@ -367,6 +367,13 @@ describe('/bug-analysis scanner files', () => {
       'semgrep.part', 'semgrep.sarif', 'findings-semgrep.tsv', 'findings-snyk.tsv', 'findings-codeql.tsv',
       'findings.tsv', 'findings-top.tsv',
     ]))
+  })
+
+  it.each(builds)('$label requires the PR body preparatory name and its temporary file cleanup', ({ text }) => {
+    const names = REPORT_PREPARATORY_FILES['bug-analysis'].filter(file => file !== 'pr-description.txt')
+    expect(nameDefects(bug, text, names)).toContain('run directory file not in closed sets: pr-description.txt')
+    const noCleanup = seedOnce(text, '; rm -- "$F.tmp" 2>/dev/null', '')
+    expect(nameDefects(bug, noCleanup)).toContain('run directory file not in closed sets: pr-description')
   })
 
   it.each([

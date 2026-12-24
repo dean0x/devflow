@@ -53,13 +53,13 @@ export const RETIRED_RUNTIME_SKILLS: readonly string[] = [
 ]
 
 /** The SKILL.md files of Code's preload together, in bytes. Registered as `code-preload-max-bytes` in tests/fixtures/numeric-floors.json; lowered, never raised. */
-const CODE_PRELOAD_MAX_BYTES = 20_014
+const CODE_PRELOAD_MAX_BYTES = 18_831
 
 /** The SKILL.md files of Fix's preload together, in bytes. Registered as `fix-preload-max-bytes`; lowered, never raised. */
-const FIX_PRELOAD_MAX_BYTES = 13_815
+const FIX_PRELOAD_MAX_BYTES = 12_844
 
 /** The SKILL.md files of Refactor's preload together, in bytes. Registered as `refactor-preload-max-bytes`; lowered, never raised. */
-const REFACTOR_PRELOAD_MAX_BYTES = 9_493
+const REFACTOR_PRELOAD_MAX_BYTES = 9_276
 
 const PRELOAD_MAX_BYTES: Readonly<Record<string, number>> = {
   'Code': CODE_PRELOAD_MAX_BYTES,

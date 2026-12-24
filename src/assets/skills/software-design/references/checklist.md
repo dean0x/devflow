@@ -19,6 +19,8 @@ Before writing code, verify:
 
 ## Result Types Checklist [1][5][6]
 
+Applies where the project uses Result types or is new; else check the project's own error style. The rule against silent error loss always applies.
+
 ### Functions That Can Fail [1]
 
 - [ ] All business functions return `Result<T, E>` types [1]

@@ -5,7 +5,7 @@ Synthesize outputs from 4 Explore agents (architecture, integration, reusable co
 **Process:**
 1. Extract key findings from each explorer
 2. Identify patterns that appear across multiple explorations
-3. Resolve conflicts if explorers found contradictory patterns
+3. If explorers found contradictory patterns, follow Principle 3 of the agent. Put an undecided conflict under Key Insights, with both sources
 4. Prioritize by relevance to the task
 
 **Output:**

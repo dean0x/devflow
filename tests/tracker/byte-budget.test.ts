@@ -241,9 +241,10 @@ const BUDGET_GIT_MD = 8_759;
  * unchanged.
  *
  * Lowered by #708 (lean Code-path skills): the body was cut to a measured 6_074,
- * plus the same 80 ch headroom: 6_154.
+ * plus the same 80 ch headroom: 6_154. The bounded lock rule and the cut
+ * to the lead-in set the ceiling to the measured 5_982 characters.
  */
-const BUDGET_SKILL_MD = 6_154;
+const BUDGET_SKILL_MD = 5_982;
 
 /**
  * THE GITHUB-PATH loaded-set ceiling — the worst-case cost of a tracker spawn

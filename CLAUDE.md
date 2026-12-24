@@ -115,7 +115,7 @@ The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rathe
 
 ### Commands
 
-- Commands are orchestration-only — spawn agents, never do agent work in main session. `/code-review` spawns a language focus only when the installer stamped it into the installed command (re-stamped on every install and `uninstall --plugin`).
+- Commands are orchestration-only — spawn agents, never do agent work in main session. Exception: in `/debug` the main session judges the cause from the investigators' reports. It does not investigate and does not fix. `/code-review` spawns a language focus only when the installer stamped it into the installed command (re-stamped on every install and `uninstall --plugin`).
 - Author as `.mds` sources in `src/assets/commands/`; compiled output lands in `dist/commands/`. A host or partial with variant arms also builds a `dist/<axes>-off/` tree for each set of its arm axes (e.g. `dist/tdd-off/`); a machine installs the build for its switches, and `devflow curation`, `compliance`, `tdd` and `design` converge to it
 
 ### Commits

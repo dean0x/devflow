@@ -26,7 +26,6 @@ allowed-tools: Bash, Read
 `main`, `master`, `develop`, `integration`, `trunk`, `release/*`, `staging`, `production`
 
 Every protected-branch check uses this exact list.
-The HUD mirrors it in `TRUNK_BRANCHES`/`TRUNK_BRANCH_PREFIXES`/`isTrunkBranch()` in `src/core/git.ts`: update both together.
 
 ## Extended References
 

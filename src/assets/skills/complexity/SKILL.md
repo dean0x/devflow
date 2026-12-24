@@ -39,5 +39,5 @@ Detection patterns for complexity and maintainability review. Use with `devflow:
 |----------|----------|
 | **CRITICAL** | Functions > 200 lines, complexity > 20, nesting > 6, duplication in 5+ places, unbounded loop on external I/O |
 | **HIGH** | Functions 50-200 lines, complexity 10-20, nesting 4-6, 5+ boolean conditions, 5+ parameters, retry with no max |
-| **MEDIUM** | Functions 30-49 lines, complexity 5-9, magic values, minor duplication |
+| **MEDIUM** | Functions 30-49 lines, files > 500 lines, complexity 5-9, magic values, minor duplication |
 | **LOW** | Could be more readable, comments would help |

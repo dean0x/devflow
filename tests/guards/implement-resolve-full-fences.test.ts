@@ -48,6 +48,7 @@ const FILES: ReadonlyArray<{ readonly label: string; readonly text: string }> = 
  * Knowledge moves to Implement Phase 11 and Resolve Phase 9b so evidence follows write-back.
  * At those phase keys the OKF index line changes the on digest from bed1e6fb to 53e748a4,
  * and the curation-off digest from 0796535f to 884b91b7, in both commands.
+ * Triage takes the PR body path and keeps its input rules in the agent body.
  */
 const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/implement.md': [
@@ -57,7 +58,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 2: Implement', 'Code', 2, '32fe218c735f493e560258a47cd38ca90a1c0df7a1e1926e66cb3654182c84b7'],
     ['Phase 2: Implement', 'Code', 3, 'c7c5e406487300fa427613c300c5d3b465b4918994c34406fac503f9205a77c9'],
     ['Phase 2: Implement', 'Code+Code', 1, '6f7dc352c3da5a501e2142ad82ed3cb3a7eac0692d9a22f793ddbd8a826ac528'],
-    ['Phase 3: Polish', 'Polish', 1, '6ed165778357a4b2b4bbeaf9479e56d91b79b369ca33ff560c727b192f3fa5b8'],
+    ['Phase 3: Polish', 'Polish', 1, '60c7db5e4783b1bd439683bf984a3871e01ab9c860c5e16aff3e45a4fe888fa5'],
     // Pass the plan Overview by path and line range.
     ['Phase 4: Self-Review', 'Harden', 1, '6ba222d6150f53fbf11c08dbdad582f4d9138a92bf2a9439be1f105920a9243d'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],
@@ -76,9 +77,9 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
     ['Phase 1b: Fetch External Review Threads', 'Git', 1, 'b3a3328a3ae352dc08637c75088dfe6fff4d2f94d1bdd29cda71eba29cb12f71'],
-    ['Phase 2: Global Triage', 'Triage', 1, 'fa62d360c11c70d35b824e6aa645496ce03e3a006977d229ba25316883303ac7'],
-    ['Phase 4: Fix (Code agent × N)', 'Code', 1, '1ee89eb5a5d12f3ee617af3d9e4488366ce5fd095038682390d4823a6751ad49'],
-    ['Phase 6: Polish', 'Polish', 1, '91b9fa0a27affb8358861e0571be27ff2ee4e59b4ba8379814d860ed95329da3'],
+    ['Phase 2: Global Triage', 'Triage', 1, '965f501cc66fd897cc60263ad7971f32afbf4d04910a126192ff86aac8d8a1a7'],
+    ['Phase 4: Fix (Code agent × N)', 'Code', 1, '4906a6c4ae775429ef3f19e18aad96eef36e8f8549367aad5772797b87df6b18'],
+    ['Phase 6: Polish', 'Polish', 1, 'ca3932ac5e5c89ddf6aec47bc555932be2894977c45d972d25fe34e555680d58'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, 'e1fe8256d1d5b2d473356cbd502b08e1b50d02ba83ca865d0f90f7d7defd9e75'],
     ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'c2069f8d526c5933f38886704c6b5371fe79bdd85143f7e88709cd51e9b116a0'],
@@ -94,7 +95,7 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
     ['Phase 2: Implement', 'Code', 2, '57edb261da474f2c9e084b400b3e948ed44b8d38c98d86f4a0c17b67e70b51b9'],
     ['Phase 2: Implement', 'Code', 3, '70b938db21cc6ea52c752d4df80856342b4a2de08310bcea7148eba4f81889a8'],
     ['Phase 2: Implement', 'Code+Code', 1, '0459138039397b653c8a141c74d0e6bd7f0943af29c86a5ff12bf88a6602ba59'],
-    ['Phase 3: Polish', 'Polish', 1, '6ed165778357a4b2b4bbeaf9479e56d91b79b369ca33ff560c727b192f3fa5b8'],
+    ['Phase 3: Polish', 'Polish', 1, '60c7db5e4783b1bd439683bf984a3871e01ab9c860c5e16aff3e45a4fe888fa5'],
     // Pass the plan Overview by path and line range.
     ['Phase 4: Self-Review', 'Harden', 1, 'cf2b7f4699c5a04ba4eec24ea854122309b37196913cbc1f090c0f809e32f898'],
     ['Phase 5: Alignment Check', 'Evaluate', 1, 'd3f687a3cfcec0df21fcf3b56360d11e47a8540297ff0c0b9f29b588d079a66b'],
@@ -113,9 +114,9 @@ const PINNED_FENCES: Readonly<Record<string, readonly PinnedFence[]>> = {
   'dist/curation-off/commands/resolve.md': [
     ['Step 0b: Per-Worktree Pre-Flight (Git Agent)', 'Git', 1, 'df319572ae6c58eb5615cf467fa3df01390f1b03a242e466e5395dda098d5329'],
     ['Phase 1b: Fetch External Review Threads', 'Git', 1, 'b3a3328a3ae352dc08637c75088dfe6fff4d2f94d1bdd29cda71eba29cb12f71'],
-    ['Phase 2: Global Triage', 'Triage', 1, '6ecc3501baeefa65f19a513d77897681cb45adc0acbdc61543141f6f73b0778b'],
-    ['Phase 4: Fix (Code agent × N)', 'Code', 1, '36cbbba8ff34bc250f00290d20ab2c830bf7f8e072fc54697f789e5b8fbcb7eb'],
-    ['Phase 6: Polish', 'Polish', 1, '91b9fa0a27affb8358861e0571be27ff2ee4e59b4ba8379814d860ed95329da3'],
+    ['Phase 2: Global Triage', 'Triage', 1, 'bde10d4f68764fc0b94daaab5bd890b513c755cc15c09eeebf988462c722a329'],
+    ['Phase 4: Fix (Code agent × N)', 'Code', 1, 'f2fa5db7049fc0a1b06a072389836e325e7ae887eb643ba1a0e1bf2b6048981c'],
+    ['Phase 6: Polish', 'Polish', 1, 'ca3932ac5e5c89ddf6aec47bc555932be2894977c45d972d25fe34e555680d58'],
     ['Phase 7: Verification Gate', 'Validate', 1, '32626e7d0678f9248c8f25d7f84a49c9edbe2e59c20ecb094b3d15b64bdffb6d'],
     ['Phase 7: Verification Gate', 'Fix', 1, 'bbd779426a35c58b4a736587a137408a1ebb1f19ed4061855cc5ffa74488f63c'],
     ['Phase 9: Manage Debt (Sequential)', 'Track', 1, 'c2069f8d526c5933f38886704c6b5371fe79bdd85143f7e88709cd51e9b116a0'],

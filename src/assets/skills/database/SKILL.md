@@ -66,4 +66,4 @@ Detection patterns for database design and query review. Use with `devflow:revie
 | **CRITICAL** | Data integrity or severe performance | SQL injection, N+1 unbounded, data loss migrations, missing FK on critical relations |
 | **HIGH** | Significant database issues | Inefficient JOINs, missing constraints, migrations without rollback |
 | **MEDIUM** | Moderate concerns | Minor denormalization, missing non-critical indexes |
-| **LOW** | Minor improvements | Naming conventions, index organization |
+| **LOW** | Minor improvements | Index organization |
