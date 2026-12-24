@@ -79,30 +79,36 @@ export type ComponentFn = (ctx: GatherContext) => Promise<ComponentResult | null
 
 /**
  * Git status data gathered from the working directory.
+ *
+ * D-HUD-GIT-UNKNOWN: null means that git gave no answer, so the value is not known. It is
+ * never drawn as a clean tree or as a zero. `lastTag` alone is also null with no tag.
  */
 export interface GitStatus {
-  branch: string;
-  dirty: boolean;
-  staged: boolean;
-  ahead: number;
-  behind: number;
-  filesChanged: number;
-  additions: number;
-  deletions: number;
+  branch: string | null;
+  dirty: boolean | null;
+  staged: boolean | null;
+  ahead: number | null;
+  behind: number | null;
+  filesChanged: number | null;
+  additions: number | null;
+  deletions: number | null;
   lastTag: string | null;
-  commitsSinceTag: number;
-  worktreeCount: number;
+  commitsSinceTag: number | null;
+  worktreeCount: number | null;
+  /** At least one git call did not answer in time. */
+  timedOut: boolean;
 }
 
 /**
  * Transcript data parsed from session JSONL.
  */
 export interface TranscriptData {
-  tools: Array<{ name: string; status: 'running' | 'completed'; target?: string; description?: string }>;
-  agents: Array<{ name: string; model?: string; status: 'running' | 'completed'; description?: string }>;
-  todos: { completed: number; total: number };
-  skills: string[];
+  readonly todos: { readonly completed: number; readonly total: number };
+  readonly skills: readonly string[];
 }
+
+/** The parts of the line that are gathered on their own, each with its own time limit. */
+export type HudPart = 'git' | 'transcript' | 'curation' | 'quota' | 'providers' | 'config' | 'cost';
 
 /**
  * Usage quota data extracted from stdin rate_limits.
@@ -207,4 +213,6 @@ export interface GatherContext {
   sessionStartTime: number | null;
   terminalWidth: number;
   terminalWidthMeasured?: boolean;
+  /** Parts that failed or did not answer in time. The line names them. */
+  notReady?: readonly HudPart[];
 }

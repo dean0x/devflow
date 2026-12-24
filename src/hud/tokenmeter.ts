@@ -44,6 +44,8 @@ interface SampledLimit extends ProviderLimit {
 interface TokenmeterReading {
   readonly codex: CodexUsage | null;
   readonly limits: readonly SampledLimit[];
+  /** The tool did not answer in time, so the quotas are not known. */
+  readonly timedOut?: true;
 }
 
 interface GatherOptions {
@@ -52,6 +54,7 @@ interface GatherOptions {
 }
 
 const EMPTY_READING: TokenmeterReading = { codex: null, limits: [] };
+const TIMED_OUT_READING: TokenmeterReading = { ...EMPTY_READING, timedOut: true };
 
 function filteredPath(raw: string, uid: number | undefined): string {
   if (uid === undefined || Buffer.byteLength(raw) > MAX_PATH_BYTES) return '';
@@ -234,6 +237,7 @@ function parseCached(value: unknown, now: number): TokenmeterReading | null {
   if (!isRecord(value)) return null;
   const codex = parseCachedUsage(value.usage, now);
   if (codex === undefined) return null;
+  if (value.timedOut === true) return TIMED_OUT_READING;
   const { limits: rawLimits } = value;
   if (rawLimits === undefined) return { codex, limits: [] };
   if (!Array.isArray(rawLimits) || rawLimits.length < 1 || rawLimits.length > LIMIT_PROVIDER_ORDER.length) return null;
@@ -254,7 +258,7 @@ function parseCached(value: unknown, now: number): TokenmeterReading | null {
 /** D-TOKENMETER-HUD: Read quota only through the verified local tool. Never pass HUD stdin. */
 async function fetchReading(bin: string, now: number, deadlineMs: number): Promise<TokenmeterReading> {
   try {
-    const stdout = await new Promise<Buffer | null>((resolve) => {
+    const stdout = await new Promise<Buffer | 'timed-out' | null>((resolve) => {
       const child = execFile(process.execPath, [bin, 'hud'], {
         shell: false,
         cwd: homedir(),
@@ -263,10 +267,14 @@ async function fetchReading(bin: string, now: number, deadlineMs: number): Promi
         timeout: deadlineMs,
         killSignal: 'SIGKILL',
         maxBuffer: MAX_OUTPUT_BYTES,
-      }, (error, output) => resolve(error ? null : output));
+      }, (error, output) => {
+        if (!error) resolve(output);
+        else resolve(error.killed === true ? 'timed-out' : null);
+      });
       child.stdin?.on('error', () => undefined);
       child.stdin?.end();
     });
+    if (stdout === 'timed-out') return TIMED_OUT_READING;
     if (stdout === null || stdout.length > MAX_OUTPUT_BYTES) return EMPTY_READING;
     const parsed: unknown = JSON.parse(stdout.toString('utf8'));
     return parseReading(parsed, now);
@@ -296,7 +304,12 @@ export async function gatherTokenmeterReading(
   const reading = bin === null ? EMPTY_READING : await fetchReading(bin, now, options.deadlineMs ?? DEADLINE_MS);
   const { codex: usage, limits } = reading;
   // D-LIMIT-CACHE: Keep legacy cache bytes when there are no provider rows.
-  const cacheWrite = writeCache(cacheDir, CACHE_KEY, limits.length === 0 ? { usage } : { usage, limits }, cacheTtl(usage, now), now);
+  const entry = {
+    usage,
+    ...(limits.length === 0 ? {} : { limits }),
+    ...(reading.timedOut ? { timedOut: true } : {}),
+  };
+  const cacheWrite = writeCache(cacheDir, CACHE_KEY, entry, cacheTtl(usage, now), now);
   if (options.waitForCache !== false) await cacheWrite;
   return reading;
 }
