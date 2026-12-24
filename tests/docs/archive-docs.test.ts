@@ -50,7 +50,6 @@ interface Fact {
 const DECISION_FACTS: readonly Fact[] = [
   { name: 'off by default', pattern: /off by default/i },
   { name: 'the way to turn it on', pattern: /devflow archive --enable/ },
-  { name: 'both old folders stay', pattern: /old decisions and pitfalls[^\n]*`\.devflow\/curation\/`[^\n]*`\.devflow\/learning\/`/ },
   { name: 'the loss with a deleted clone', pattern: /Deletion of a clone deletes its (?:archive )?store/ },
   { name: 'the parts that 4.0.0 removes', pattern: /4\.0\.0 removes working memory, curation and ambient mode/ },
   { name: 'no lessons with only an API key', pattern: /API key/ },
@@ -59,6 +58,17 @@ const DECISION_FACTS: readonly Fact[] = [
   { name: "Claude Code's own memory", pattern: /Claude Code's own memory stays as you set it/ },
 ];
 
+const OLD_FOLDERS: Fact = {
+  name: 'both old folders stay',
+  pattern: /old decisions and pitfalls[^\n]*`\.devflow\/curation\/`[^\n]*`\.devflow\/learning\/`/,
+};
+
+/** The CHANGELOG does not name the older folder, because a guard keeps the old feature word out of new text. */
+const OLD_FOLDERS_CHANGELOG: Fact = {
+  name: 'both old folders stay',
+  pattern: /old decisions and pitfalls[^\n]*`\.devflow\/curation\/` or its older folder/,
+};
+
 const WAY_BACK: Fact = {
   name: 'the way back to an older version',
   pattern: /To go back to an older version[^\n]*devflow archive --disable[^\n]*install that version and run `devflow init`/,
@@ -66,6 +76,7 @@ const WAY_BACK: Fact = {
 
 const REFERENCE_FACTS: readonly Fact[] = [
   ...DECISION_FACTS,
+  OLD_FOLDERS,
   { name: 'the store path', pattern: /`\.git\/archive-store\/`/ },
   { name: 'secrets can stay', pattern: /Redaction cannot find each secret/ },
   { name: 'no time limit', pattern: /no time limit/ },
@@ -89,8 +100,8 @@ describe('session archive docs', () => {
 
   it.each([
     ['CLI reference', ARCHIVE_SECTION, REFERENCE_FACTS],
-    ['README', README, DECISION_FACTS],
-    ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, WAY_BACK]],
+    ['README', README, [...DECISION_FACTS, OLD_FOLDERS]],
+    ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, OLD_FOLDERS_CHANGELOG, WAY_BACK]],
   ])('the %s states each fact', (_name, text, facts) => {
     expect(missing(text, facts)).toEqual([]);
   });
