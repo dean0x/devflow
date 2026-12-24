@@ -101,7 +101,7 @@ devflow/
 │           ├── resolve-evidence-policy.cjs # Resolves EVIDENCE_POLICY from .devflow/project.json `evidence` (a retired .devflow/policy.json counts by presence only: required); writes nothing
 │           ├── resolve-settings.cjs  # Local settings resolver: folds project.json, config.json and the machine manifest into one settings line, the gate level included; no network, writes nothing
 │           ├── resolve-root.cjs      # Root resolver: one call prints the checkout root (`WORKTREE=`) and the ledger root (`LEDGER=`) a command works from; it requires resolve-settings.cjs for the git call and the ledger rule; no network, writes nothing
-│           ├── plan-files.cjs        # `claim` creates a plan, review, bug-analysis, research or design folder. `check` checks a report path. `report` checks the staged report and gives it its final name. `forecast` checks that the Overview section comes first and that the Size forecast line ends the Implementation Plan section. `hash` prints a SHA-256. `list reviews open|resolved` counts stamp folders and reports the selected review for the current branch. Only `claim` and `report` write. No network calls.
+│           ├── plan-files.cjs        # `claim` makes run folders and prepares report copies. `store` keeps a temporary copy. `collect` checks and saves reports. `check` validates plan and design paths. `forecast` checks the Overview and Size forecast. `hash` prints a SHA-256. `list reviews open|resolved` selects a review for the current branch. No network calls.
 │           ├── review-verdict.cjs    # Prints the merge verdict from the Blocking counts and the security report flag
 │           ├── pr-evidence.cjs       # Pure core of test-plan evidence: grammars, markers, the state ladder
 │           ├── verify-evidence.cjs   # I/O half of test-plan evidence: check, render, verify, splice, readback, publish, readiness, claim (`readiness --out` and `verify --stale-out` write local files only; `claim` appends claim lines to the local evidence file)
@@ -449,7 +449,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 
 ### Install Artifacts Removed on Uninstall
 
-`removeDevFlowInstallArtifacts` removes Devflow-generated files from `~/.devflow/` on every uninstall path (decline, cancel, non-interactive, and `--keep-docs`). These are machine-generated and safe to delete — they are re-created on the next `devflow init`.
+`removeDevFlowInstallArtifacts` removes Devflow-generated files from `~/.devflow/` during a full uninstall, even if you keep your documents. Devflow creates them again as needed.
 
 | Artifact | Path | Notes |
 |----------|------|-------|
@@ -458,6 +458,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 | Agent overrides | `~/.devflow/agent-models.json` | Stale keys re-apply to renamed agents on reinstall |
 | Logs | `~/.devflow/logs/` | Per-project hook logs (capped at the 200 most recently written folders) + `proxy.log` |
 | Costs | `~/.devflow/costs/` | Session cost history |
+| Report copies | `~/.devflow/report-copies/` | [Temporary agent replies](hooks.md#temporary-report-copies) |
 | Cache | `~/.devflow/cache/` | Model-discovery and HUD component caches |
 | Provider quota tool path | `~/.devflow/tokenmeter.json` | Path that the HUD uses to run `tokenmeter hud` for Codex and other provider quotas |
 | Proxy state | `~/.devflow/proxy.json`, `proxy-routing.json`, `proxy.pid`, `.proxy-spawn.lock/` | Relay runtime state. `proxy.json` can also record the Node.js and Devflow paths for the session-start entry. |

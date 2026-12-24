@@ -32,13 +32,13 @@ Report cap: [the final message is at most about 1,500 tokens; longer material go
 [What to escalate vs handle autonomously]
 ```
 
-If the agent returns a report as text and writes no file, use this cap line instead:
+If the agent returns the full report as text instead of a path, use this cap line:
 
 ```markdown
 Report cap: none. No report file. Return the whole report, even with zero findings.
 ```
 
-For such agents, `/code-review`, `/bug-analysis` and `/research` save each report and the summary.
+For Review, Debug, Research and Synthesize, agent hooks keep [temporary copies](hooks.md#temporary-report-copies). `/code-review`, `/bug-analysis` and `/research` use `collect` to save each report and summary.
 
 ## Tool Restrictions
 

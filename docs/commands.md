@@ -230,11 +230,13 @@ By default, `/bug-analysis` analyzes only commits since the last marked run. The
 
 ## Report saves
 
-Review, Debug, Research and Synthesize return the whole report as text, even when you start them directly. They write no report file. `/code-review`, `/bug-analysis` and `/research` save these replies, even when there are no findings.
+Review, Debug, Research and Synthesize return the whole report as text, even when you start them directly. `/code-review`, `/bug-analysis` and `/research` save reports even when there are no findings.
 
-Each group can wait up to 60 minutes for pending replies. If the timer ends first, the command marks pending replies as missing and ignores late replies. The command uses `check --first` once per run folder, before the first save. If that check fails, it saves no reports and skips synthesis. Otherwise, synthesis can use the reports that the command saved and names each missing focus or type.
+Each group can wait up to 60 minutes for replies. If the timer expires, the command marks pending replies as missing and ignores late replies. The first `collect` call checks the run folder before it saves any report. If the call fails as a whole, the command saves nothing and skips synthesis. Otherwise, synthesis uses the saved files and names each missing focus or type.
 
-The save script checks the report and keeps its contents through the last end line outside a code fence. It drops blank lines and known platform trailers after that line. If other text follows, it prints a note or refuses the save if it finds more report structure. For titles that it checks, it refuses an empty title, a placeholder or a title that names another report in the same family. It keeps other unusual titles and prints a note.
+`collect` saves [temporary copies](reference/hooks.md#temporary-report-copies) from agent hooks without a second write of the reply by the model. It returns `saved`, `no copy`, or `not saved` for each report. Only `no copy` permits a fallback: the command writes the exact reply once to a `.md.part` file. `collect` checks the staged file before it gives it the final name. The command uses this route for replies with a Claude Code warning. If the exact reply is not available, the command cannot use the fallback.
+
+Both sources get the same format checks. `collect` strips outer blank lines, one outer fence pair and the two-space hand-back frame where present. It drops text after the end line and can print a note or reject extra report structure. A copy with the title of another report gives `no copy`; a staged file with that title fails the check. Other unusual titles can pass with a note. The reasons for `not saved` are `no start line`, `no end line`, `check failed` and `write failed`.
 
 If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.` The rerun line keeps the same arguments in the same order, including `--full` if you used it.
 

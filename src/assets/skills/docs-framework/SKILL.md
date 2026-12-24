@@ -97,7 +97,7 @@ Make a run directory, or the `design/` folder, only with `node "$HOME/.devflow/s
 
 ### Who Writes What
 
-After the folder check, `/code-review`, `/bug-analysis` and `/research` save each report and the summary from the agent replies.
+`/code-review`, `/bug-analysis` and `/research` use `collect` to check the run folder and save reports and summaries.
 
 - **Reviews**: `/code-review` saves them in `reviews/{branch-slug}/{timestamp}/`. It writes HEAD to `.last-review-head` under the git directory only when all are saved. `/resolve` adds `resolution-summary.md` in Phase 5.
 - **Bug analysis**: `/bug-analysis` saves them in `bug-analysis/{branch-slug}/{timestamp}/`. Scanner calls write the SARIF files, Snyk changed-name list and CodeQL log there. The counts step writes the findings tables there. The command writes HEAD to `.last-analysis-head` under the git directory only when all reports and the summary are saved. Every tool due to run must also complete, unless `--no-static` is set.
@@ -110,7 +110,7 @@ After the folder check, `/code-review`, `/bug-analysis` and `/research` save eac
 
 - Track (`fetch-issue`: read-only); Git (`post-review-summary`: one consolidated PR comment)
 - Code agent (commits to git; its only file is the handoff section it appends when `HANDOFF_FILE` is given)
-- Review, Debug, Research, Synthesize (the command saves the replies)
+- Review, Debug, Research, Synthesize (agent hooks keep copies)
 
 ## Implementation Checklist
 
