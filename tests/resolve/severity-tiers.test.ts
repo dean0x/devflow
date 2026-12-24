@@ -812,6 +812,20 @@ const PHASE_8_SKIP = 'If VERIFICATION_STATUS is not PASS → skip CI gate.'
 const GATE_LINE = 'Final gate: {the value Phase 7 recorded}'
 const PHASE_7_PRODUCES = '**Produces:** VERIFICATION_STATUS, VERIFICATION_BLOCKER'
 const BLOCKER_LINE = '{VERIFICATION_BLOCKER, if any}'
+const PUSH_GATE_RULE = 'On push success: if PASS, use `pushed (Phase 7, CI fix, or both)`. Else use `pushed; validation did not pass: {Final gate value}` (`SKIPPED` only on the no-fix route).'
+const PUSH_REPORT_LINE = '- Push: {successful push value above | skipped (no fixes) | skipped (cannot push to fork) | DEGRADED (ci push failed)}'
+
+function collectPushReportDefects(body: string): string[] {
+  const report = sectionBetween(body, '### Phase 10: Report', '## Architecture') ?? ''
+  const pushLines = report.split('\n').filter(line => line.startsWith('- Push: '))
+  return [
+    ...(countOf(report, PUSH_GATE_RULE) === 1 && report.indexOf(PUSH_GATE_RULE) < report.indexOf('```')
+      ? [] : ['Phase 10 does not state how a successful push reports the final gate']),
+    ...(pushLines.length === 1 && pushLines[0] === PUSH_REPORT_LINE
+      ? [] : ['Phase 10 Push does not use the successful push value from the gate rule']),
+  ]
+}
+
 /** What a fixed-words record must not carry: a log path or a temp path. */
 const LOG_PATH = /log path|LOG=|\/tmp\/|\.log\b/
 
@@ -934,7 +948,7 @@ describe('the Effect Check contract', () => {
     expect(report).toContain('| No Effect | {n} |')
     expect(body).toContain('## No Effect\n| Issue | File:Line | Reason |')
     expect(body).toContain('Omit the `No Effect` row and section when empty.')
-    expect(body).toContain('Omit the `No Effect` row when empty.')
+    expect(body).toContain('Omit an empty `No Effect` row.')
   })
 
   it.each(RESOLVE_BUILDS)('$label: routes external threads with no effect to a person', ({ body }) => {
@@ -997,6 +1011,20 @@ describe('resolve.mds records a blocked validation as a failed gate with a fixed
 
   it.each(RESOLVE_ALL_BUILDS)('$label: Phase 7, Phase 8 and both Final gate templates hold the rule', ({ body }) => {
     expect(collectResolveBlockedDefects(body)).toEqual([])
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: a successful push without a pass shows the final gate on the Push line', ({ body }) => {
+    expect(collectPushReportDefects(body)).toEqual([])
+  })
+
+  it.each(RESOLVE_ALL_BUILDS)('$label: known-bad probes report a Push line without the failed gate', ({ body }) => {
+    const oldLine = PUSH_REPORT_LINE.replace('successful push value above', 'pushed (Phase 7, a CI-fix push, or both)')
+    expect(collectPushReportDefects(seedOnce(body, PUSH_REPORT_LINE, oldLine))).toEqual([
+      'Phase 10 Push does not use the successful push value from the gate rule',
+    ])
+    expect(collectPushReportDefects(seedOnce(body, PUSH_GATE_RULE, PUSH_GATE_RULE.replace(': {Final gate value}', '')))).toEqual([
+      'Phase 10 does not state how a successful push reports the final gate',
+    ])
   })
 
   it.each(RESOLVE_ALL_BUILDS)('$label: known-bad probes on the BLOCKED step: dropped, doubled, reworded to spawn Fix, moved behind the PASS line or the halt sentence are each reported', ({ label, body }) => {

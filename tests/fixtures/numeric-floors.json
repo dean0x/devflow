@@ -1078,19 +1078,19 @@
     },
     {
       "id": "command-resolve-max",
-      "ceiling": 47677,
-      "pattern": "['resolve', 'on', 47_677],",
+      "ceiling": 47800,
+      "pattern": "['resolve', 'on', 47_800],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 47,720 to 47,974. Reason: pass the PR body by path and read Code status. Old value: 47974. New value: 47573. Reason: Shorten the workflow text and report No Effect findings. Old value: 47,573. New value: 47,677. Reason: Use the full Devflow command names."
+      "description": "Measured ceiling: 47,720 to 47,974. Reason: pass the PR body by path and read Code status. Old value: 47974. New value: 47573. Reason: Shorten the workflow text and report No Effect findings. Old value: 47,573. New value: 47,677. Reason: Use the full Devflow command names. Old value: 47,677. New value: 47,800. Reason: Report the final gate on a successful push without a pass, after shorter Phase 10 text."
     },
     {
       "id": "command-resolve-curation-off-max",
-      "ceiling": 45672,
-      "pattern": "['resolve', 'off', 45_672],",
+      "ceiling": 45795,
+      "pattern": "['resolve', 'off', 45_795],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 45,646 to 45,969. Reason: pass the PR body by path and read Code status. Old value: 45969. New value: 45568. Reason: Shorten the workflow text and report No Effect findings. Old value: 45,568. New value: 45,672. Reason: Use the full Devflow command names."
+      "description": "Measured ceiling: 45,646 to 45,969. Reason: pass the PR body by path and read Code status. Old value: 45969. New value: 45568. Reason: Shorten the workflow text and report No Effect findings. Old value: 45,568. New value: 45,672. Reason: Use the full Devflow command names. Old value: 45,672. New value: 45,795. Reason: Report the final gate on a successful push without a pass, after shorter Phase 10 text."
     },
     {
       "id": "command-self-review-max",
@@ -1206,19 +1206,19 @@
     },
     {
       "id": "command-resolve-compliance-off-max",
-      "ceiling": 41418,
-      "pattern": "['resolve', 'compliance-off', 41_418],",
+      "ceiling": 41541,
+      "pattern": "['resolve', 'compliance-off', 41_541],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names."
+      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names. Old value: 41,418. New value: 41,541. Reason: Report the final gate on a successful push without a pass, after shorter Phase 10 text."
     },
     {
       "id": "command-resolve-both-off-max",
-      "ceiling": 39397,
-      "pattern": "['resolve', 'both-off', 39_397],",
+      "ceiling": 39520,
+      "pattern": "['resolve', 'both-off', 39_520],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names."
+      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names. Old value: 39,397. New value: 39,520. Reason: Report the final gate on a successful push without a pass, after shorter Phase 10 text."
     },
     {
       "id": "quality-cut-bullet-max-bytes",

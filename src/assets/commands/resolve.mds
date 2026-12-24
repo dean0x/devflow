@@ -653,10 +653,12 @@ If the script prints a `TRACEABILITY: DEGRADED` line: warn, proceed to Phase 10.
 **Requires:** BRANCH_INFO, TARGET_DIR, GATE_LEVEL, VERIFICATION_BLOCKER
 <!-- compliance:end -->
 
-Display results from the resolution summary. Omit the `No Effect` row when empty.
+Show the summary. Omit an empty `No Effect` row.
 <!-- compliance:off -->
 It stays local and is not posted.
 <!-- compliance:end -->
+
+On push success: if PASS, use `pushed (Phase 7, CI fix, or both)`. Else use `pushed; validation did not pass: {Final gate value}` (`SKIPPED` only on the no-fix route).
 
 ```
 ## Resolution Summary
@@ -697,7 +699,7 @@ Final gate: {the value Phase 7 recorded}
 - Resolution comment: {POSTED | POSTED+TRUNCATED | SKIPPED (already posted) | SKIPPED (publication off) | SKIPPED (no PR) | DEGRADED (reason)}
 - Publication: {FULL (private repo) | FULL (config override) | STUB (public repository) | OFF (publication disabled by config) | STUB (visibility undeterminable) | STUB (evidence policy)}
 - Thread replies: {COMPLETE | PARTIAL | TRUNCATED | SKIPPED (reason) | DEGRADED (reason)}
-- Push: {pushed (Phase 7, a CI-fix push, or both) | skipped (no fixes) | skipped (cannot push to fork) | DEGRADED (ci push failed)}
+- Push: {successful push value above | skipped (no fixes) | skipped (cannot push to fork) | DEGRADED (ci push failed)}
 - Test-plan re-verification: {Test plan: n stale, m re-verified | SKIPPED (head unchanged) | DEGRADED (reason)}
 - Test-plan evidence: {the EVIDENCE line's VERIFIED-CI + ATTESTED-LOCAL / total, then the Body / Comment line | SKIPPED (reason) | DEGRADED (reason)}
 
@@ -712,7 +714,7 @@ Final gate: {the value Phase 7 recorded}
 - {n} items recorded in the resolution summary (Tracked: local)
 
 ### Local Evidence
-- Push: {pushed (Phase 7, a CI-fix push, or both) | skipped (no fixes) | skipped (cannot push to fork) | DEGRADED (ci push failed)}
+- Push: {successful push value above | skipped (no fixes) | skipped (cannot push to fork) | DEGRADED (ci push failed)}
 - Test-plan re-verification: {Test plan: n stale, m re-verified | SKIPPED (head unchanged) | SKIPPED (no local evidence file) | DEGRADED (reason)}
 - Test-plan evidence: {the EVIDENCE line's VERIFIED-CI + ATTESTED-LOCAL / total | SKIPPED (reason) | DEGRADED (reason)}
 - Traceability: {the compliance-off line Step 0d recorded, when it did}

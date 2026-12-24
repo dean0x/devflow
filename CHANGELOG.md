@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Test reports incomplete QA when a required scenario is skipped and none fail or are blocked.** `/devflow:implement` shows that status instead of a pass.
+- **`/devflow:resolve` says when pushed commits did not pass validation.** The Push line gives the final gate result.
 - **`/devflow:implement` creates the first feature knowledge base when it finds durable knowledge.** ([#458](https://github.com/dean0x/devflow/issues/458))
 - **`/devflow:implement` reports when open criteria leave the branch not ready to merge.** ([#619](https://github.com/dean0x/devflow/issues/619))
 - **The CI status check of the Git agent uses the same rule as the CI wait.** A pull request passes only if a GitHub Actions check passed and the pull request has no conflict ([#645](https://github.com/dean0x/devflow/issues/645)).
