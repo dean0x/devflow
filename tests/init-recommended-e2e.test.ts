@@ -1,7 +1,7 @@
 /**
- * End-to-end: `devflow init --recommended` asks nothing, also in a terminal.
+ * End-to-end: `devflow init --recommended` asks nothing, also in a terminal. A run with no terminal selects the same plugins.
  *
- * These drive the real compiled CLI. A preload makes the child read its stdin as a terminal, so each
+ * These drive the real compiled CLI. For a terminal run, a preload makes the child read its stdin as a terminal, so each
  * prompt that init can show opens, and each open prompt prints one mark. Every spawn has its HOME pinned to a temp dir.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -39,11 +39,22 @@ beforeEach(() => {
 
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-function runInTerminal(...args: string[]): { status: number | null; out: string } {
-  const result = spawnSync('node', ['-r', terminal, CLI, 'init', ...args], {
+interface Run { status: number | null; out: string }
+
+function runNode(args: string[]): Run {
+  const result = spawnSync('node', args, {
     cwd: repo, env: sandboxEnv(home), encoding: 'utf-8', timeout: SPAWN_MS, killSignal: 'SIGKILL',
   });
   return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+}
+
+const runInTerminal = (...args: string[]): Run => runNode(['-r', terminal, CLI, 'init', ...args]);
+
+/** The child gets a pipe as its stdin, and no mode flag. */
+function initWithNoTerminal(): string {
+  const { status, out } = runNode([CLI, 'init']);
+  expect(status, `init with no terminal failed:\n${out}`).toBe(0);
+  return out;
 }
 
 function initInTerminal(...args: string[]): string {
@@ -105,5 +116,23 @@ describe('init --recommended in a terminal', () => {
     const { status, out } = runInTerminal('--recommended', '--advanced');
     expect(status).toBe(1);
     expect(out).not.toContain(QUESTION);
+  }, TEST_MS);
+});
+
+describe('init with no terminal and no flag', () => {
+  it('installs the language plugins on a new install, and keeps the saved plugins on a second run', () => {
+    writeFileSync(path.join(repo, 'main.go'), 'package main\n');
+    const first = initWithNoTerminal();
+    const saved = installed();
+
+    expect(saved).toEqual(expect.arrayContaining(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-go']));
+    expect(saved).not.toContain('devflow-python');
+    expect(first).toContain('Language plugins: go.');
+
+    writeFileSync(path.join(repo, 'tool.py'), '\n');
+    const second = initWithNoTerminal();
+
+    expect(installed().sort()).toEqual([...saved].sort());
+    expect(second).toContain('devflow init --plugin=python');
   }, TEST_MS);
 });

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`devflow init --recommended` asks no question.** It uses the defaults and the language plugins that fit the files of your project. A second run keeps your saved plugins. The last lines say what is installed and how to change it.
+- **`devflow init --recommended` asks no question.** It uses the defaults and the language plugins that fit the files of your project. A second run keeps your saved plugins. A run with no terminal does the same. The last lines say what is installed and how to change it.
 - **CI proof requires tests.** At least one passing run at the verifying commit must run tests. The step and job names decide. If your CI uses other names, start the step name with `test`, for example `Test: install and check`.
 - **Init shows what it changed.** It lists safe-delete and new `.claudeignore` files with steps to undo each change.
 - **`/devflow:resolve` reports No Effect findings.** At standard and lean, these findings get no fix or ticket. A small finding with confidence below 80% and a real effect is fixed.
