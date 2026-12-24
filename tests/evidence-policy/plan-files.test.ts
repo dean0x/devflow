@@ -34,7 +34,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { makeFifo, realGit, runResolver, scopedEnv, scriptedExec, type ExecFn, type ScriptedCall } from './scripted-shim.js';
+import { childTestTimeout, makeFifo, realGit, runResolver, scopedEnv, scriptedExec, type ExecFn, type ScriptedCall } from './scripted-shim.js';
 
 const PLAN_SCRIPT = path.resolve(import.meta.dirname, '../../src/assets/scripts/plan-files.cjs');
 
@@ -1163,7 +1163,8 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
     });
   });
 
-  describe('collect reports through the CLI', () => {
+  // The longest case starts four Node children and sets up a Git fixture.
+  describe('collect reports through the CLI', { timeout: childTestTimeout(5) }, () => {
     const reviewEnd = '<!-- end of review report -->';
     const reviewStart = '# Security Review Report';
     const cleanReview = `${reviewStart}\n\nNo findings.\n${reviewEnd}\n`;
@@ -1479,7 +1480,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
 
     it.each(['check', 'report'])('refuses the old %s report operation', verb => {
       expectClosed(run([verb, '/report.md.part', '--run', 'security,review-summary'], outside), 1);
-    });
+    }, childTestTimeout());
   });
 
   it('fails when git is not installed on the path', () => {
@@ -1846,7 +1847,7 @@ describe('plan-files.cjs collect', () => {
     expect(collect(['security=@written'])).toEqual({ code: 2, line: '' });
     expect(fs.readdirSync(dir)).toEqual(before);
     expect(fs.readFileSync(source, 'utf8')).toBe('untouched');
-  });
+  }, childTestTimeout());
 
   it.each(['mode', 'owner', 'link'])('refuses a copy with a bad %s without a fallback or a save', defect => {
     const source = path.join(copies, 's.md');
@@ -1865,6 +1866,39 @@ describe('plan-files.cjs collect', () => {
     expect(collect(['security=s'])).toEqual(saveLines('security: not saved (check failed)'));
     expect(fs.readdirSync(dir)).toEqual([]);
     expect(fs.readFileSync(other, 'utf8')).toBe(report('Security'));
+  });
+
+  it('keeps a staged report from a different owner without a save', () => {
+    const stage = path.join(dir, 'security.md.part');
+    const text = report('Security');
+    fs.writeFileSync(stage, text);
+    const stat = cjsFs.fstatSync;
+    vi.spyOn(cjsFs, 'fstatSync').mockImplementationOnce((fd, ...options) => {
+      const entry = stat(fd, ...options);
+      return Object.assign(entry, { uid: Number(entry.uid) + 1 });
+    });
+    expect(collect(['security=@written'])).toEqual(saveLines('security: not saved (check failed)'));
+    expect(fs.readdirSync(dir)).toEqual(['security.md.part']);
+    expect(fs.readFileSync(stage, 'utf8') === text).toBe(true);
+  });
+
+  it('saves a fenced stored copy as an exact report', () => {
+    const text = report('Security');
+    copy('s', '```md\n' + text + '```\n');
+    expect(collect(['security=s'])).toEqual(saveLines('security: saved'));
+    expect(fs.readFileSync(path.join(dir, 'security.md'), 'utf8') === text).toBe(true);
+  });
+
+  it('keeps a final report that appears while it reads the copy', () => {
+    copy('s', report('Security'));
+    const final = path.join(dir, 'security.md');
+    const open = cjsFs.openSync;
+    vi.spyOn(cjsFs, 'openSync').mockImplementation((file, ...args) => {
+      if (file === path.join(copies, 's.md')) fs.writeFileSync(final, 'kept', { flag: 'wx' });
+      return open(file, ...args);
+    });
+    expect(collect(['security=s'])).toEqual(saveLines('security: not saved (check failed)'));
+    expect(fs.readFileSync(final, 'utf8')).toBe('kept');
   });
 
   it('keeps a prior save and handles a read failure and an absent copy by name', () => {

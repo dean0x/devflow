@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDocument } from 'yaml';
 
 import { resolveAgentSource, splitFrontmatter } from '../helpers.js';
-import { scopedEnv, scriptedExec, type ExecFn } from './scripted-shim.js';
+import { CHILD_TIMEOUT_MS, childTestTimeout, scopedEnv, scriptedExec, type ExecFn } from './scripted-shim.js';
 
 const script = path.resolve(import.meta.dirname, '../../src/assets/scripts/plan-files.cjs');
 const require = createRequire(import.meta.url);
@@ -64,12 +64,28 @@ describe('private report copies', () => {
   const store = (input: string | Buffer) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [script, 'store'], {
       cwd: root, env: scopedEnv(home, { CLAUDE_CODE_SESSION_ID: sessionId }),
-      input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+      input, encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
   };
   const send = (event: unknown) => store(JSON.stringify(event));
   const arm = () => fs.mkdirSync(copies, { recursive: true, mode: 0o700 });
+  const storeHere = (message: string, firstReadError?: string) => {
+    const input = Buffer.from(JSON.stringify(handback(message)));
+    let consumed = 0;
+    let first = true;
+    const readSync = cjsFs.readSync;
+    const read = vi.spyOn(cjsFs, 'readSync').mockImplementation(((fd: number, buffer: Buffer, ...rest: [number, number, null]) => {
+      if (fd !== 0) return readSync(fd, buffer, ...rest);
+      const error = first ? firstReadError : undefined;
+      first = false;
+      if (error !== undefined) throw Object.assign(new Error('stdin not ready'), { code: error });
+      const size = input.copy(buffer, rest[0], consumed, consumed + rest[1]);
+      consumed += size;
+      return size;
+    }) as typeof cjsFs.readSync);
+    try { expect(call(['store'])).toEqual({ code: 0, line: '' }); } finally { read.mockRestore(); }
+  };
 
   it.each(['reviews', 'bug-analysis', 'research'])('claims a run and arms private copies for %s', family => {
     expect(claim(family).line).toMatch(/^RUN_DIR=\//);
@@ -144,7 +160,7 @@ describe('private report copies', () => {
       { code: 0, line: 'security: saved' },
     );
     expect(fs.readFileSync(path.join(runDir, 'security.md'), 'utf8') === report).toBe(true);
-  }, 65_000);
+  }, childTestTimeout());
 
   it('recreates the session if cleanup removes it just before the claim refresh', () => {
     arm();
@@ -223,12 +239,11 @@ describe('private report copies', () => {
     expect(claim().code).toBe(0);
     send(handback('changed'));
     expect(fs.readFileSync(path.join(outside, relativeCopy), 'utf8')).toBe(report);
-  });
+  }, childTestTimeout());
 
-  it.each(['permissions', 'owner'])('does not use a copies folder with a bad %s', defect => {
+  it.each(['parent permissions', 'session permissions', 'owner'])('does not use a copies folder with bad %s', defect => {
     arm();
-    fs.writeFileSync(target, report, { mode: 0o600 });
-    if (defect === 'permissions') fs.chmodSync(parent, 0o750);
+    if (defect !== 'owner') fs.chmodSync(defect === 'parent permissions' ? parent : copies, 0o750);
     else {
       const lstat = cjsFs.lstatSync;
       vi.spyOn(cjsFs, 'lstatSync').mockImplementation((file, ...options) => {
@@ -239,23 +254,39 @@ describe('private report copies', () => {
     }
     const run = claim();
     expect(run.code).toBe(0);
+    fs.writeFileSync(target, report, { mode: 0o600 });
     expect(call(['collect', run.line.slice('RUN_DIR='.length), '--run', 'security,review-summary', 'security=agent-1'])).toEqual(
       { code: 0, line: 'security: no copy' },
     );
-    if (defect === 'permissions') send(handback('changed'));
-    else {
-      // The owner fault exists only in this process, so `store` reads its input here.
-      let input = Buffer.from(JSON.stringify(handback('changed')));
-      const readSync = cjsFs.readSync;
-      vi.spyOn(cjsFs, 'readSync').mockImplementation(((fd: number, buffer: Buffer, ...rest: [number, number, null]) => {
-        if (fd !== 0) return readSync(fd, buffer, ...rest);
-        const size = input.copy(buffer, rest[0]);
-        input = input.subarray(size);
-        return size;
-      }) as typeof cjsFs.readSync);
-      expect(call(['store']).code).toBe(0);
-    }
+    storeHere('changed');
     expect(fs.readFileSync(target, 'utf8')).toBe(report);
+  });
+
+  it('retries stdin when it is not ready on the first read', () => {
+    arm();
+    storeHere(report, 'EAGAIN');
+    expect(fs.existsSync(target)).toBe(true);
+    expect(fs.readFileSync(target, 'utf8') === report).toBe(true);
+  });
+
+  it('cancels a different copy that another hook publishes first', () => {
+    arm();
+    const link = cjsFs.linkSync;
+    vi.spyOn(cjsFs, 'linkSync').mockImplementationOnce((from, to) => {
+      fs.writeFileSync(to, report.replace('findings', 'issues'), { mode: 0o600 });
+      link(from, to);
+    });
+    storeHere(report);
+    expect(fs.statSync(target).size).toBe(0);
+  });
+
+  it('removes the old copy if the empty replacement cannot get its name', () => {
+    arm();
+    storeHere(report);
+    expect(fs.readFileSync(target, 'utf8') === report).toBe(true);
+    vi.spyOn(cjsFs, 'renameSync').mockImplementationOnce(() => { throw new Error('rename'); });
+    storeHere('A different reply.');
+    expect(fs.readdirSync(copies)).toEqual([]);
   });
 
   it('does not arm a session without both valid test inputs or create a missing machine folder', () => {
@@ -281,7 +312,7 @@ describe('private report copies', () => {
     expect(fs.statSync(target).mode & 0o777).toBe(0o600);
     expect(fs.statSync(target).nlink).toBe(1);
     expect(fs.readdirSync(copies).sort()).toEqual(['agent-1.md', 'agent-2.md']);
-  });
+  }, childTestTimeout(2));
 
   it('ignores inputs outside both event shapes', () => {
     arm();
@@ -292,7 +323,7 @@ describe('private report copies', () => {
     store('{');
     expect(fs.readdirSync(copies)).toEqual([]);
     expect(fs.readdirSync(parent)).toEqual([sessionId]);
-  });
+  }, childTestTimeout(10));
 
   it('refuses hook bytes and escaped text that cannot give an exact UTF-8 copy', () => {
     arm();
@@ -304,7 +335,7 @@ describe('private report copies', () => {
     const valid = report.replace('findings', '\u{1f680}');
     send(handback(valid));
     expect(fs.readFileSync(target, 'utf8')).toBe(valid);
-  });
+  }, childTestTimeout(3));
 
   it('reads an input of exactly 16 MiB and refuses even one extra byte', () => {
     arm();
@@ -314,7 +345,7 @@ describe('private report copies', () => {
     expect(fs.readdirSync(copies)).toEqual([]);
     store(exact);
     expect(fs.readFileSync(target, 'utf8') === report).toBe(true);
-  });
+  }, childTestTimeout(2));
 
   it('stores nothing without an armed session or a recognized start line', () => {
     send(handback());
@@ -322,7 +353,7 @@ describe('private report copies', () => {
     arm();
     send(handback('Not a report.'));
     expect(fs.readdirSync(copies)).toEqual([]);
-  });
+  }, childTestTimeout(2));
 
   it.each([
     report.replace('findings', 'issues'),
@@ -337,7 +368,7 @@ describe('private report copies', () => {
     expect(fs.statSync(target).size).toBe(0);
     send(handback());
     expect(fs.statSync(target).size).toBe(0);
-  });
+  }, childTestTimeout(4));
 
   it.each(['symlink', 'hardlink', 'file'])('replaces a planted %s with an empty private copy without following it', kind => {
     arm();
@@ -354,7 +385,7 @@ describe('private report copies', () => {
     expect(stat.size).toBe(0);
     expect(fs.readFileSync(outside, 'utf8')).toBe(report);
     expect(fs.readdirSync(copies)).toEqual(['agent-1.md']);
-  });
+  }, childTestTimeout());
 
   describe.each(['review', 'debug', 'research', 'synthesize'])('%s report hooks', agent => {
     const scriptsDir = () => path.join(machineDir, 'scripts');
@@ -369,7 +400,7 @@ describe('private report copies', () => {
       assert(typeof command === 'string' && command !== '', `${agent}: missing ${event} hook command`);
       const { status, stdout, stderr } = spawnSync('/bin/sh', ['-c', command], {
         cwd: root, env: scopedEnv(fs.realpathSync(home), { CLAUDE_CODE_SESSION_ID: sessionId, ...extra }),
-        input, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+        input, encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
       });
       expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
     }
@@ -383,7 +414,7 @@ describe('private report copies', () => {
       runHook(event, JSON.stringify(input));
       expect(fs.readdirSync(copies)).toEqual([file]);
       expect(fs.readFileSync(path.join(copies, file), 'utf8')).toBe(report);
-    }, 65_000);
+    }, childTestTimeout());
 
     it('does not start Node before the copies folder exists', () => {
       installScript();
@@ -391,7 +422,7 @@ describe('private report copies', () => {
       // Node creates a coverage file if the hook starts it.
       runHook('PostToolUse', JSON.stringify(handback()), { NODE_V8_COVERAGE: path.join(root, 'coverage') });
       expect(entries()).toEqual(before);
-    }, 65_000);
+    }, childTestTimeout());
 
     it('writes nothing if Node is absent', () => {
       arm();
@@ -399,14 +430,14 @@ describe('private report copies', () => {
       const before = entries();
       runHook('PostToolUse', JSON.stringify(handback()), { PATH: scriptsDir() });
       expect(entries()).toEqual(before);
-    }, 65_000);
+    }, childTestTimeout());
 
     it('writes nothing if the installed script is absent', () => {
       arm();
       const before = entries();
       runHook('PostToolUse', JSON.stringify(handback()));
       expect(entries()).toEqual(before);
-    }, 65_000);
+    }, childTestTimeout());
 
     it('writes nothing if stdin is not JSON', () => {
       arm();
@@ -414,6 +445,6 @@ describe('private report copies', () => {
       const before = entries();
       runHook('PostToolUse', '{');
       expect(entries()).toEqual(before);
-    }, 65_000);
+    }, childTestTimeout());
   });
 });
