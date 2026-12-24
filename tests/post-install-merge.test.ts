@@ -340,6 +340,10 @@ describe('installSettings', () => {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   });
 
+  const parseWarning = 'settings.json could not be parsed — Devflow hooks not added. ' +
+    'Fix the JSON manually and re-run devflow init.';
+  const mergeSuccess = 'Settings updated with Devflow hooks and HUD';
+
   it.each([false, true])('leaves invalid JSON byte-identical (verbose: %s)', async (verbose) => {
     // Arrange — write a syntactically invalid JSON (trailing comma before closing brace)
     const invalidJson = '{ "hooks": { "SessionStart": [] } , }';
@@ -350,11 +354,7 @@ describe('installSettings', () => {
     // Act — parse failure must bail without touching the file
     const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
 
-    expect(outcome).toMatchObject({ ok: false, error: { kind: 'unparseable' } });
-    expect(warn.mock.calls).toEqual(verbose ? [[
-      'settings.json could not be parsed — Devflow hooks not added. ' +
-      'Fix the JSON manually and re-run devflow init.',
-    ]] : []);
+    expect(warn.mock.calls).toEqual(verbose ? [[parseWarning]] : []);
     expect(success).not.toHaveBeenCalled();
 
     // Assert — file bytes are identical (no byte was changed)
@@ -366,6 +366,42 @@ describe('installSettings', () => {
     const entries = await fsp.readdir(tmpDir);
     const tmpFiles = entries.filter((e) => e.includes('.tmp.'));
     expect(tmpFiles).toHaveLength(0);
+    expect(outcome).toStrictEqual({ ok: false, error: { kind: 'unparseable' } });
+  });
+
+  describe.each([false, true])('incomplete hook install (verbose: %s)', (verbose) => {
+    const stop = [makeHookMatcher('/fake/devflow/scripts/hooks/run-hook capture-turn')];
+    const template = {
+      hooks: {
+        SessionStart: [makeHookMatcher('/fake/devflow/scripts/hooks/run-hook session-start-context')],
+        Stop: stop,
+      },
+    };
+    const stringHooks = '{"hooks":"foreign","statusLine":"user"}\n';
+
+    it.each([
+      { name: 'string hooks', before: stringHooks, after: stringHooks, writes: false },
+      {
+        name: 'string hook event',
+        before: '{"hooks":{"SessionStart":"foreign"}}\n',
+        after: JSON.stringify({ hooks: { SessionStart: 'foreign', Stop: stop } }, null, 2) + '\n',
+        writes: true,
+      },
+      { name: 'top-level array', before: '[ ]\n', after: '[]\n', writes: true },
+    ])('preserves file bytes and messages for $name but returns failure', async ({ before, after, writes }) => {
+      const templateDir = path.join(tmpDir, 'src', 'targets', 'claude-code', 'templates');
+      await fsp.mkdir(templateDir, { recursive: true });
+      await fsp.writeFile(path.join(templateDir, 'settings.json'), JSON.stringify(template));
+      const settingsPath = path.join(tmpDir, 'settings.json');
+      await fsp.writeFile(settingsPath, before);
+
+      const outcome = await installSettings(tmpDir, tmpDir, '/fake/devflow', verbose);
+
+      expect(await fsp.readFile(settingsPath)).toEqual(Buffer.from(after));
+      expect(success.mock.calls).toEqual(verbose && writes ? [[mergeSuccess]] : []);
+      expect(warn).not.toHaveBeenCalled();
+      expect(outcome).toStrictEqual({ ok: false, error: { kind: 'missing-hooks' } });
+    });
   });
 
   it('(b) adds hooks while preserving env and permissions blocks byte-for-byte (wiring pin)', async () => {
@@ -380,7 +416,7 @@ describe('installSettings', () => {
     const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', true);
 
     expect(outcome).toEqual({ ok: true, value: 'written' });
-    expect(success.mock.calls).toEqual([['Settings updated with Devflow hooks and HUD']]);
+    expect(success.mock.calls).toEqual([[mergeSuccess]]);
     expect(warn).not.toHaveBeenCalled();
 
     // Assert — hooks were added (template carries hooks for SessionStart, Stop, etc.)
@@ -422,13 +458,13 @@ describe('installSettings', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('reports a failed read as a failure, not invalid JSON', async () => {
+  it.each([false, true])('returns a read error and preserves the parse warning (verbose: %s)', async (verbose) => {
     await fsp.mkdir(path.join(tmpDir, 'settings.json'));
 
-    const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', false);
+    const outcome = await installSettings(tmpDir, REPO_ROOT, '/fake/devflow', verbose);
 
     expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: 'EISDIR' } } });
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual(verbose ? [[parseWarning]] : []);
     expect(success).not.toHaveBeenCalled();
   });
 

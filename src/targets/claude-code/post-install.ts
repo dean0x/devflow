@@ -1137,9 +1137,23 @@ export function mergeDevflowSettingsTemplate(
   return { changed };
 }
 
+/** Check that the merged settings can store every template hook command. */
+function hasTemplateHooks(settings: unknown, template: Record<string, unknown>): boolean {
+  if (!isPlainObject(settings)) return false;
+  if (!isPlainObject(template.hooks)) return true;
+  const hooks = isPlainObject(settings.hooks) ? settings.hooks : {};
+  return Object.entries(template.hooks).every(([event, matchers]) => {
+    if (!Array.isArray(matchers)) return true;
+    const current = hooks[event];
+    const commands = new Set(Array.isArray(current) ? current.flatMap(hookCommandsOf) : []);
+    return matchers.flatMap(hookCommandsOf).every((command) => !command || commands.has(command));
+  });
+}
+
 export type InstallSettingsResult = Result<
   'written' | 'already-configured',
-  { readonly kind: 'unparseable' | 'failed'; readonly cause: unknown }
+  | { readonly kind: 'unparseable' | 'missing-hooks' }
+  | { readonly kind: 'failed'; readonly cause: unknown }
 >;
 
 /**
@@ -1202,8 +1216,9 @@ export async function installSettings(
           'Fix the JSON manually and re-run devflow init.',
         );
       }
-      const kind = cause instanceof SyntaxError ? 'unparseable' : 'failed';
-      return { ok: false, error: { kind, cause } };
+      return cause instanceof SyntaxError
+        ? { ok: false, error: { kind: 'unparseable' } }
+        : { ok: false, error: { kind: 'failed', cause } };
     }
 
     const templateParsed = JSON.parse(settingsContent) as Record<string, unknown>;
@@ -1212,15 +1227,16 @@ export async function installSettings(
     // If nothing needs to be added the write is skipped entirely.
     const { changed } = mergeDevflowSettingsTemplate(existingParsed, templateParsed);
 
-    if (!changed) {
-      return { ok: true, value: 'already-configured' };
+    if (changed) {
+      await writeTargetSettings(settingsPath, JSON.stringify(existingParsed, null, 2) + '\n');
+      if (verbose) {
+        p.log.success('Settings updated with Devflow hooks and HUD');
+      }
     }
-
-    await writeTargetSettings(settingsPath, JSON.stringify(existingParsed, null, 2) + '\n');
-    if (verbose) {
-      p.log.success('Settings updated with Devflow hooks and HUD');
+    if (!hasTemplateHooks(existingParsed, templateParsed)) {
+      return { ok: false, error: { kind: 'missing-hooks' } };
     }
-    return { ok: true, value: 'written' };
+    return { ok: true, value: changed ? 'written' : 'already-configured' };
   } catch (cause: unknown) {
     if (verbose) {
       p.log.warn(`Could not configure settings: ${cause}`);
