@@ -31,8 +31,8 @@ switch (argv.join(' ')) {
       model('cursor', 'carbon', 'cursor-carbon-fixture', 'cursor:carbon', null, 'included-quota'),
     ] });
     break;
-  case 'models --json --client codex':
-    reply({ kind: 'models', schemaVersion: 1, client: 'codex', subswitchVersion: version, models: [] });
+  case 'models --json --schema-version 3 --client claude-code':
+    reply({ kind: 'models', schemaVersion: 3, client: 'claude-code', models: { codex: [], claude: [] } });
     break;
   case 'doctor --json':
     reply({ schema: 1, version, providers: ['kimi', 'cursor'].map(id => ({
