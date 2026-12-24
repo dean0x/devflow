@@ -99,7 +99,7 @@ Choose one category: `architecture`, `conventions`, `component-patterns`, `domai
 
 ### Size Budget
 
-Per KB: target 30,000 characters, ceiling 40,000. A new or changed index line is at most 300 characters. A byte-identical line is exempt. A description is at most 220 characters. **Curate, never truncate**: reword or consolidate. Split into focused sub-knowledge bases (one entry each) only when curation cannot bring a KB under the ceiling.
+Per KB: target 30,000 bytes, ceiling 40,000. A new or changed index line is at most 300 characters. A byte-identical line is exempt. A description is at most 220 characters. **Curate, never truncate**: reword or consolidate. Split into focused sub-knowledge bases (one entry each) only when curation cannot bring a KB under the ceiling.
 
 ### Refreshing an Existing KB
 

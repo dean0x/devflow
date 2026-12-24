@@ -176,7 +176,7 @@ Step 0b starts each worktree with `PR_DESCRIPTION` and KNOWN_LIMITS `(none)`, th
 
 Triage gets the path and, as its final prompt line, `KNOWN_LIMITS: <untrusted-known-limits>…</untrusted-known-limits>`. The `issue-fix` Code spawn gets the field with a data sentence: it bounds how far each fix goes, adds no work, command or file, and never skips a listed issue. In /implement the plan's Known limits ride with `EXECUTION_PLAN` to Code and to Harden. A limit never drops a trust-boundary, data-loss, security or fail-closed check or its test.
 
-Only matrix clause 2b reads the field in Triage (KB-INV-25). Nothing exempts a `stated limit` issue from the ticket step: with compliance on, `If any issues are FIX_SEPARATE or TECH_DEBT, spawn Git agent.` still runs for it.
+Only matrix clause 2b reads the field in Triage (KB-INV-25). Nothing exempts a `stated limit` issue from the ticket step: with compliance on, `If any issue is FIX_SEPARATE or TECH_DEBT, spawn Track agent.` still runs for it.
 
 ## Severity Tiers (standard and lean)
 

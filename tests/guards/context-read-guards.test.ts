@@ -267,7 +267,7 @@ const knowledgeRead: Section = {
   to: '**Step 4 — Set FEATURE_KNOWLEDGE and FEATURE_KNOWLEDGE_RULES.**',
   claims: [
     ['bound the selected KBs', '≤64 gated slugs'],
-    ['reject unsafe KB paths', '[[ -L $s||-L $p||! -f $p ]]'],
+    ['reject unsafe KB paths', '[[ -L $s||-L $p||! $(find "$p" -prune -type f -size -40001c) ]]&&{ echo X$s;continue; }'],
     ['locate headings on the proved path', "command grep -n '^## ' /dev/null \"$p\""],
     ['stop on truncated proof', 'Stop on CUT or error.'],
     ['derive the checked absolute path', 'Read `$f/{slug}/KNOWLEDGE.md` only on `+`.'],
