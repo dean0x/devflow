@@ -2414,7 +2414,7 @@ function collectPointerDefects(md: string, revalidate: string = revalidateRefere
   need('the continuation path names no order', revalidate.includes('**Run Phases 3-8** — Polish (at `full`), Self-Review, Alignment, the one full Validate, QA Testing and the conditional Re-Validate'))
   need('the Orchestration-only principle does not name the Phase 10 push and the ci-wait call', /\*\*Orchestration only\*\*[^\n]*Phase 10[^\n]*push[^\n]*ci-wait call/.test(md))
   out.push(...collectInlineResolverDefects(md))
-  need('the Loop-limits principle does not carry the CI gate budget', /\*\*Loop limits\*\*[^\n]*at most 3 waits and 2 fixes/.test(md))
+  need('the Limits principle does not carry the CI gate budget', /\*\*Limits\*\*[^\n]*CI: 3 waits and 2 fixes\./.test(md))
   return out
 }
 
@@ -2431,7 +2431,7 @@ describe('#421 AC-26: the cross-references match the new phase numbers', () => {
       'a retired pointer remains: "Phase 3 or Phase 6 PASS"',
       'Phase 1 does not point Harden at Phase 4',
     ]))
-    expect(collectPointerDefects(md.replace('the CI gate allows at most 3 waits and 2 fixes', 'the CI gate polls ten times'))).toEqual(['the Loop-limits principle does not carry the CI gate budget'])
+    expect(collectPointerDefects(md.replace('CI: 3 waits and 2 fixes.', 'CI: 10 waits.'))).toEqual(['the Limits principle does not carry the CI gate budget'])
     const unnamed = md.replace("the fresh base step's resolver calls (Phase 1, re-validation), ", '')
     expect(unnamed, 'the seed must land').not.toBe(md)
     expect(collectPointerDefects(unnamed)).toEqual(['the Orchestration-only principle does not name the resolver calls of the fresh base step'])

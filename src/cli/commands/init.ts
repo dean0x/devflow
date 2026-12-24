@@ -1901,8 +1901,8 @@ export const initCommand = new Command('init')
       } else {
         p.note(
           'Per-feature knowledge bases capture cross-cutting patterns,\n' +
-          'conventions, and gotchas. Created and updated automatically\n' +
-          'when workflows touch a documented area (write-through model).\n' +
+          'conventions, and gotchas. /devflow:implement can create the first base\n' +
+          'from durable knowledge. Workflows update bases in documented areas.\n' +
           'Applies to every project.',
           'Feature Knowledge Bases',
         );

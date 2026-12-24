@@ -624,6 +624,8 @@ Run once, after Phase 10 or the re-validation path's Phase 9, under every strate
 
 At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.
 
+**First knowledge base.** After Step 1 allows write-back, Step 2 also passes if the project has no knowledge base. Confirm that no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or has no entries. A failed or cut load or a rejected entry is not proof of absence. For the first base, run Step 3 once with `FIRST_KB: true`. Scope the spawn to the main changed folder only. Give one line in the final report for the result. On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."
+
 **Feature Knowledge Write-Back (Conditional).**
 
 **Step 1 — Check the opt-out gate, with `{root}` = `{worktree}`:** take the settings line resolved above for that root, resolving it with the settings block when this run has not yet.

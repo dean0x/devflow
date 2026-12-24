@@ -782,19 +782,19 @@
     },
     {
       "id": "knowledge-body-max",
-      "ceiling": 8392,
-      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 8_392",
+      "ceiling": 8501,
+      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 8_501",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "The compiled Knowledge agent, dist/agents/knowledge.md, in bytes. OKF moves this ceiling from 7,113 to 8,392 for the checkout check, migration gate and index rules. The agent plus skill total moves from 15,567 to 15,972 bytes. Both values come from fresh builds."
+      "description": "The compiled Knowledge agent, dist/agents/knowledge.md, in bytes. OKF moves this ceiling from 7,113 to 8,392 for the checkout check, migration gate and index rules. The agent plus skill total moves from 15,567 to 15,972 bytes. Both values come from fresh builds. Old value: 8392. New value: 8501. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "knowledge-body-curation-off-max",
-      "ceiling": 8009,
-      "pattern": "const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 8_009",
+      "ceiling": 8118,
+      "pattern": "const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 8_118",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "The compiled Knowledge agent, dist/curation-off/agents/knowledge.md, in bytes. OKF moves this ceiling from 6,645 to 8,009 for the same gate and index rules as the curation-on build. The agent plus skill total moves from 15,099 to 15,589 bytes. Both values come from fresh builds."
+      "description": "The compiled Knowledge agent, dist/curation-off/agents/knowledge.md, in bytes. OKF moves this ceiling from 6,645 to 8,009 for the same gate and index rules as the curation-on build. The agent plus skill total moves from 15,099 to 15,589 bytes. Both values come from fresh builds. Old value: 8009. New value: 8118. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "feature-knowledge-skill-max",
@@ -998,35 +998,35 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 47262,
-      "pattern": "['implement', 'on-design-on', 47_262]",
+      "ceiling": 47788,
+      "pattern": "['implement', 'on-design-on', 47_788]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47262. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47262. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 47262. New value: 47788. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-implement-max",
-      "ceiling": 45818,
-      "pattern": "['implement', 'on', 45_818],",
+      "ceiling": 46344,
+      "pattern": "['implement', 'on', 46_344],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45818. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45818. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 45818. New value: 46344. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 45400,
-      "pattern": "['implement', 'off-design-on', 45_400]",
+      "ceiling": 45926,
+      "pattern": "['implement', 'off-design-on', 45_926]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45400. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45400. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 45400. New value: 45926. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-implement-curation-off-max",
-      "ceiling": 43956,
-      "pattern": "['implement', 'off', 43_956],",
+      "ceiling": 44482,
+      "pattern": "['implement', 'off', 44_482],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43956. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43956. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 43956. New value: 44482. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-plan-max",
@@ -1142,35 +1142,35 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 49266,
-      "pattern": "['implement', 'compliance-off-design-on', 49_266]",
+      "ceiling": 49792,
+      "pattern": "['implement', 'compliance-off-design-on', 49_792]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49266. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49266. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 49266. New value: 49792. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 47822,
-      "pattern": "['implement', 'compliance-off', 47_822],",
+      "ceiling": 48348,
+      "pattern": "['implement', 'compliance-off', 48_348],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47822. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47822. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 47822. New value: 48348. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 47404,
-      "pattern": "['implement', 'both-off-design-on', 47_404]",
+      "ceiling": 47930,
+      "pattern": "['implement', 'both-off-design-on', 47_930]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47404. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47404. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 47404. New value: 47930. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 45960,
-      "pattern": "['implement', 'both-off', 45_960],",
+      "ceiling": 46486,
+      "pattern": "['implement', 'both-off', 46_486],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45960. Reason: Require one limited re-check and distinct local and pull request reports for open criteria."
+      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45960. Reason: Require one limited re-check and distinct local and pull request reports for open criteria. Old value: 45960. New value: 46486. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "command-plan-compliance-off-max",
