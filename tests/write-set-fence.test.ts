@@ -4,7 +4,7 @@
  * D-WRITE-SET-FENCE: every CLI toggle — each `--enable`, `--disable` and `--set`
  * a command defines, plus the state-clearing and read-only actions beside them —
  * runs once, in table order, against one sandbox installed by the BUILT CLI
- * (`init --recommended --security user`; `npm run build` first). Around each run
+ * (with `FENCE_INIT_ARGS`; `npm run build` first). Around each run
  * the whole sandbox is walked with contents (HOME, the repo, its subdirectory and
  * worktree, the non-git dir, TMPDIR, the fake `claude`'s call log; `.git` is not
  * walked), and every path the run added, modified or removed must fall inside that
