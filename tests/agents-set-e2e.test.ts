@@ -176,10 +176,9 @@ describe('devflow agents (in process, temp HOME)', () => {
         modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }), modelRow('gemini', 'gemini-test'),
         modelRow('cursor', 'cursor-test'),
       ]));
-      await put('claude-models-v1', { schemaVersion: 2, kind: 'models', client: 'codex', models: [
-        { id: primary, provider: 'claude', registered: true, aliases: ['sonnet'] },
-        { id: 'claude-opus-test', provider: 'claude', registered: true, aliases: ['opus'] },
-      ] });
+      await put('claude-models-v2', {
+        kind: 'models', schemaVersion: 3, client: 'claude-code', models: { claude: [primary, 'claude-opus-5-5'] },
+      });
     }
 
     it('saves ordered targets with the shipped primary and prints the three facts', async () => {

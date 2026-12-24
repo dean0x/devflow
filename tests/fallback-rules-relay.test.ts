@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import * as relayConfig from 'subswitch/dist/config.js';
-import { claudeModelRows } from 'subswitch/dist/claude-models.js';
+import { CLAUDE_MODELS } from 'subswitch/dist/claude-models.js';
 import { buildRedirectTable, redirectSummary } from 'subswitch/dist/model-redirect.js';
 import { isReservedAnthropicName } from 'subswitch/dist/models.js';
 import { buildPickerCatalog } from 'subswitch/dist/models-catalog.js';
@@ -33,7 +33,9 @@ function chooseFallback() {
   const options = load(base);
   expect(options.ok).toBe(true);
   const external = parseModelsJson(JSON.stringify(buildPickerCatalog(options.value.config)));
-  const claude = parseClaudeModelsJson(JSON.stringify({ schemaVersion: 2, kind: 'models', client: 'codex', models: claudeModelRows({}) }));
+  const claude = parseClaudeModelsJson(JSON.stringify({
+    kind: 'models', schemaVersion: 3, client: 'claude-code', models: { claude: CLAUDE_MODELS.map((model: { id: string }) => model.id) },
+  }));
   if (!external.ok || !claude.ok) throw new Error('Cannot load the model fixture.');
   const kimiModel = external.value.families.get('kimi')?.get('kimi')?.resolvedId ?? '';
   expect(kimiModel).not.toBe('');
@@ -247,8 +249,8 @@ describe('real relay binary', () => {
     ]);
   });
 
-  it('maps opus, sonnet, haiku and fable through the Codex client catalog', () => {
-    const catalog = run(['models', '--json', '--client', 'codex'], { port });
+  it('maps opus, sonnet, haiku and fable through the Claude model list', () => {
+    const catalog = run(['models', '--json', '--schema-version', '3', '--client', 'claude-code'], { port });
     expect(catalog.status).toBe(0);
     const parsed = parseClaudeModelsJson(catalog.stdout.toString('utf8'));
     expect(parsed.ok).toBe(true);

@@ -109,9 +109,11 @@ const MAX_ENTRY_BYTES = 2 * STDOUT_CAP + 1_024;
 /** Keep the `models` positional: the relay defaults to `serve` with no positional. */
 const DISCOVERY_ARGV = ['models', '--json', '--schema-version', '4'] as const;
 
-/** D-CLAUDE-CATALOG: Use the registered Claude rows from the Codex catalog. */
-const CLAUDE_DISCOVERY_ARGV = ['models', '--json', '--client', 'codex'] as const;
+/** D-CLAUDE-CATALOG: Schema 3 lists the Claude models that Claude Code can use. */
+const CLAUDE_DISCOVERY_ARGV = ['models', '--json', '--schema-version', '3', '--client', 'claude-code'] as const;
 const CLAUDE_MODEL_FAMILIES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES);
+/** A family and its version. The two-digit limit keeps a date from reading as a version part. */
+const CLAUDE_FAMILY_ID_RE = /^claude-([a-z]+)-(\d{1,2}(?:-\d{1,2})*)$/;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -356,7 +358,16 @@ export function parseModelsJson(raw: string): Result<ParsedCatalog> {
   });
 }
 
-/** D-CLAUDE-CATALOG: Resolve only built-in family aliases from registered rows. */
+/** Compare version parts as numbers. A missing part is lower than each number. */
+function compareVersionParts(left: readonly number[], right: readonly number[]): number {
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const difference = (left[index] ?? -1) - (right[index] ?? -1);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+/** D-CLAUDE-CATALOG: A family alias is the ID with the highest version. The list order is not a version order. */
 export function parseClaudeModelsJson(raw: string): Result<ParsedClaudeCatalog> {
   if (Buffer.byteLength(raw) > STDOUT_CAP) return Err('catalog is too large');
   let parsed: unknown;
@@ -365,20 +376,20 @@ export function parseClaudeModelsJson(raw: string): Result<ParsedClaudeCatalog> 
   } catch {
     return Err('invalid JSON');
   }
-  if (!isRecord(parsed) || parsed.schemaVersion !== 2 || parsed.kind !== 'models' || parsed.client !== 'codex'
-      || !Array.isArray(parsed.models)) return Err('unexpected Claude catalog');
+  if (!isRecord(parsed) || parsed.schemaVersion !== 3 || parsed.kind !== 'models' || parsed.client !== 'claude-code'
+      || !isRecord(parsed.models) || !Array.isArray(parsed.models.claude)) return Err('unexpected Claude catalog');
 
-  const ids = new Set<string>();
-  const aliasToId = new Map<string, string>();
-  for (const row of parsed.models as readonly unknown[]) {
-    if (!isRecord(row) || row.provider !== 'claude' || row.registered !== true || !isClaudeCatalogId(row.id)) continue;
-    ids.add(row.id);
-    if (!Array.isArray(row.aliases)) continue;
-    for (const alias of row.aliases as readonly unknown[]) {
-      if (typeof alias === 'string' && CLAUDE_MODEL_FAMILIES.has(alias) && !aliasToId.has(alias)) aliasToId.set(alias, row.id);
-    }
+  const ids = new Set((parsed.models.claude as readonly unknown[]).filter(isClaudeCatalogId));
+  if (ids.size === 0) return Err('zero rows survived filtering');
+  const newest = new Map<string, { readonly id: string; readonly version: readonly number[] }>();
+  for (const id of ids) {
+    const [, family, digits] = CLAUDE_FAMILY_ID_RE.exec(id) ?? [];
+    if (family === undefined || digits === undefined || !CLAUDE_MODEL_FAMILIES.has(family)) continue;
+    const version = digits.split('-').map(Number);
+    const best = newest.get(family);
+    if (best === undefined || compareVersionParts(version, best.version) > 0) newest.set(family, { id, version });
   }
-  return ids.size === 0 ? Err('zero rows survived filtering') : Ok({ ids, aliasToId });
+  return Ok({ ids, aliasToId: new Map([...newest].map(([family, { id }]) => [family, id])) });
 }
 
 type DiscoverySpec<T> = Readonly<{
@@ -391,9 +402,9 @@ type DiscoverySpec<T> = Readonly<{
 const EXTERNAL_SPEC = {
   prefix: 'external-models-v2-', argv: DISCOVERY_ARGV, parse: parseModelsJson, allowOtherVersions: true,
 } satisfies DiscoverySpec<ParsedCatalog>;
-/** D-CLAUDE-CATALOG: Another relay version cannot prove a Claude id is still registered. */
+/** D-CLAUDE-CATALOG: Another relay version cannot prove that a Claude id is still available. */
 const CLAUDE_SPEC = {
-  prefix: 'claude-models-v1-', argv: CLAUDE_DISCOVERY_ARGV, parse: parseClaudeModelsJson, allowOtherVersions: false,
+  prefix: 'claude-models-v2-', argv: CLAUDE_DISCOVERY_ARGV, parse: parseClaudeModelsJson, allowOtherVersions: false,
 } satisfies DiscoverySpec<ParsedClaudeCatalog>;
 
 // ---------------------------------------------------------------------------

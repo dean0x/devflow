@@ -227,7 +227,7 @@ Only an absent file starts with the port alone. A read or parse error leaves the
 
 Only keys reachable in a config written by a previously pinned devflow belong on the list.
 
-**Relay upgrade checks.** Compare the full legacy key table with `ROUTING_CONFIG_REJECTED_SUBKEYS` at each pin change. Check the `ROUTING_PROVIDERS.fallback` column and `RESERVED_SOURCE_RE` against the new relay. Check both model catalogs, which include the Claude rows from `models --json --client codex`. Run `tests/fallback-rules-relay.test.ts` to check the mirrored contracts and rule resolution.
+**Relay upgrade checks.** Compare the full legacy key table with `ROUTING_CONFIG_REJECTED_SUBKEYS` at each pin change. Check the `ROUTING_PROVIDERS.fallback` column and `RESERVED_SOURCE_RE` against the new relay. Check both model catalogs: `models --json --schema-version 4`, and the Claude list from `models --json --schema-version 3 --client claude-code`. Run `tests/fallback-rules-relay.test.ts` to check the mirrored contracts and rule resolution.
 
 **`anthropic.connectTimeoutMs`** bounds only the DNS and TCP connect: armed on the socket, disarmed on the `'connect'` event. It never bounds the headers or stream phase, so it cannot cap a long request that has already connected. The relay's own default applies when the user set none, `buildRoutingConfigJson` injects no value, and a user-set value is preserved as is.
 
