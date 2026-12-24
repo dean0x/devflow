@@ -53,6 +53,8 @@ const state = consent.projects[join(cwd, '.git')]?.state ?? null;
 appendFileSync(join(process.env.HOME, 'calls'), JSON.stringify({ args, cwd, state, file }) + '\\n');
 const config = join(cwd, '.devflow', 'config.json');
 const store = join(cwd, '.git', 'archive-store');
+const hooks = join(cwd, '.git', 'archive-test-hooks');
+const legacy = join(cwd, '.archive');
 const mode = process.env.FAKE_ARCHIVE_MODE;
 if (mode === 'git-failed') {
   console.error('GIT_FAILED: Try again later.');
@@ -72,8 +74,10 @@ if (mode === 'git-failed') {
     console.error('NOT_FOUND: The requested record does not exist.');
     process.exitCode = 1;
   } else {
+    const already = existsSync(store);
     mkdirSync(store, { recursive: true });
     writeFileSync(join(store, 'data'), '1234567');
+    writeFileSync(hooks, '');
     mkdirSync(join(cwd, '.devflow'), { recursive: true });
     const created = !existsSync(config);
     const body = created ? {} : JSON.parse(readFileSync(config, 'utf8'));
@@ -84,7 +88,15 @@ if (mode === 'git-failed') {
       const { dev, ino } = statSync(config);
       writeFileSync(join(store, 'undo.json'), JSON.stringify({ created, dev, ino }));
     }
-    console.log('initialized');
+    if (mode === 'off-during-setup' || mode === 'off-during-failed-setup') {
+      consent.all = false;
+      consent.projects[join(cwd, '.git')].state = 'off';
+      writeFileSync(file, JSON.stringify(consent));
+    }
+    if (mode === 'off-during-failed-setup') {
+      console.error('IO_ERROR: Setup did not complete.');
+      process.exitCode = 1;
+    } else console.log(already ? 'already initialized' : 'initialized');
   }
 } else if (args[0] === 'uninstall') {
   if (state === 'on') throw new Error('Consent still on');
@@ -107,8 +119,23 @@ if (mode === 'git-failed') {
       }
       rmSync(undo);
     }
-    if (args[1] === '--purge') rmSync(store, { recursive: true });
-    console.log(args[1] === '--purge' ? 'uninstalled and purged' : 'uninstalled');
+    const hadHooks = existsSync(hooks);
+    if (hadHooks) rmSync(hooks);
+    const anchor = join(cwd, '.git', 'archive-anchor');
+    const purging = args[1] === '--purge';
+    const hasLegacyStore = existsSync(join(legacy, 'project.json'));
+    if (!existsSync(store) && !hasLegacyStore) {
+      const finished = purging && existsSync(anchor);
+      if (finished) rmSync(anchor);
+      if (hadHooks) console.log('No store was found. The hook entries are removed.');
+      else console.log(finished ? 'purge finished' : 'No store was found. No owned hook entries were found.');
+    } else if (purging) {
+      const hasActiveStore = existsSync(store);
+      rmSync(hasActiveStore ? store : legacy, { recursive: true });
+      console.log(hasActiveStore && hasLegacyStore
+        ? 'Uninstalled and removed the active store. The older store in .archive/ stays on disk.'
+        : 'uninstalled and purged');
+    } else console.log('uninstalled');
   }
 } else if (args[0] === 'doctor') {
   const doctors = ${JSON.stringify(DOCTORS)};
@@ -405,6 +432,79 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(Object.values(stored().projects).map(entry => entry.state)).toEqual(['off', 'off', 'off']);
   });
 
+  it.each(['bad JSON', 'oversized blob', 'directory'])('refuses project enable with a committed %s policy', damage => {
+    const policy = join(repo, '.devflow', 'project.json');
+    mkdirSync(join(repo, '.devflow'));
+    if (damage === 'directory') {
+      mkdirSync(policy);
+      writeFileSync(join(policy, 'entry'), '{}');
+    } else writeFileSync(policy, damage === 'bad JSON' ? '{"features":{"curation":false},}' : '{}'.padEnd(8 * 1024));
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Commit damaged policy');
+    const result = archive(...yes);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('PROJECT_CONFIG_INVALID');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('cleans up after a store was deleted by hand, with or without hooks left', () => {
+    ok(archive(...yes));
+    rmSync(join(repo, '.git', 'archive-store'), { recursive: true });
+    const first = archive(...no);
+    ok(first);
+    expect(first.stdout).toContain('No store was found. The hook entries are removed.');
+    const second = archive(...no);
+    ok(second);
+    expect(second.stdout).toContain('No store was found. No owned hook entries were found.');
+  });
+
+  it('finishes a purge after the store and its hooks are gone', () => {
+    ok(archive(...yes));
+    ok(archiveWith(purge, { terminal: true, input: 'yes\n' }));
+    const anchor = join(repo, '.git', 'archive-anchor');
+    writeFileSync(anchor, 'test archive identity');
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    ok(result);
+    expect(result.stdout).toContain('purge finished');
+    expect(existsSync(anchor)).toBe(false);
+  });
+
+  it('purges the active store and reports that the older store stays', () => {
+    ok(archive(...yes));
+    const legacy = join(repo, '.archive');
+    mkdirSync(legacy);
+    writeFileSync(join(legacy, 'project.json'), '{"schema":1,"project_id":"test"}');
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    ok(result);
+    expect(result.stdout).toContain('Uninstalled and removed the active store. The older store in .archive/ stays on disk.');
+    expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
+    expect(existsSync(join(legacy, 'project.json'))).toBe(true);
+  });
+
+  it.each(['missing', 'wrong schema', 'non-text ID', 'linked record', 'oversized record'])('does not offer a .archive folder with a %s record for deletion', record => {
+    ok(archive(...yes));
+    const legacy = join(repo, '.archive');
+    mkdirSync(legacy);
+    const valid = '{"schema":1,"project_id":"test"}';
+    const meta = join(legacy, 'project.json');
+    if (record === 'linked record') {
+      writeFileSync(join(root, 'foreign.json'), valid);
+      symlinkSync(join(root, 'foreign.json'), meta);
+    } else if (record === 'wrong schema') writeFileSync(meta, '{"schema":2,"project_id":"test"}');
+    else if (record === 'non-text ID') writeFileSync(meta, '{"schema":1,"project_id":1}');
+    else if (record === 'oversized record') writeFileSync(meta, valid.padEnd(64 * 1024 + 1));
+    const off = archive(...no);
+    ok(off);
+    expect(off.stdout).not.toContain(legacy);
+    rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const manual = archiveWith(purge, { terminal: true, input: 'yes\n' });
+    expect(manual.status).toBe(1);
+    expect(manual.stderr).toContain(join(repo, '.git', 'archive-store'));
+    expect(manual.stderr).not.toContain(legacy);
+    expect(existsSync(legacy)).toBe(true);
+  });
+
   it('reports retained data and only purges after a terminal yes', () => {
     ok(archive(...yes));
     const off = archive(...no);
@@ -498,6 +598,25 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(out(off)).not.toContain('Restore features.curation manually');
     expect(JSON.parse(readFileSync(config, 'utf8')).features?.curation).toBeUndefined();
     expect(existsSync(join(repo, '.git', 'archive-store', 'data'))).toBe(true);
+  });
+
+  it.each(['off-during-setup', 'off-during-failed-setup'])('undoes project enable for %s', mode => {
+    const result = archiveWith(yes, { mode });
+    expect(result.status).toBe(1);
+    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'uninstall']);
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('off');
+    expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
+  });
+
+  it('completes init without a promise of storage after an off during setup', () => {
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive'], { mode: 'off-during-setup' });
+    ok(result);
+    expect(out(result)).toMatch(/turned off during .*setup/);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(result.stdout).not.toContain(OTHER_PROJECTS);
+    expect(existsSync(join(repo, '.git', 'archive-test-hooks'))).toBe(false);
   });
 
   it('reports only other projects when setup is busy', () => {

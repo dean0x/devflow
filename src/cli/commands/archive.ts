@@ -7,6 +7,7 @@ import { loadArchiveConsent, type ArchiveConsentChange, type ArchiveConsentModul
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchiveBundleError, type ArchivePackage, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
 import { loadArchiveSetup, type ArchiveExecutableIssue, type ArchiveProject, type ArchiveRun, type ArchiveSetupModule } from '../../core/archive-setup.js';
 import { describeEchoedValue, neutralizeTerminalControls } from '../../core/echo-value.js';
+import { loadProjectConfigLib } from '../../core/evidence-policy.js';
 
 interface ArchiveOutput {
   out(text: string): void;
@@ -126,9 +127,10 @@ function checkSelectedBundle(ctx: ArchiveContext): boolean {
 
 type ArchiveEnableResult =
   | { readonly kind: 'ready'; readonly status: 0 }
-  | { readonly kind: 'not-ready' | 'not-enabled'; readonly status: number };
+  | { readonly kind: 'not-ready'; readonly status: number; readonly turnedOff?: true }
+  | { readonly kind: 'not-enabled'; readonly status: number };
 
-const notReady = (status: number): ArchiveEnableResult => ({ kind: 'not-ready', status });
+const notReady = (status: number) => ({ kind: 'not-ready', status } as const);
 const notEnabled = (status: number): ArchiveEnableResult => ({ kind: 'not-enabled', status });
 
 export async function enableArchive(ctx: ArchiveContext, options: {
@@ -167,6 +169,9 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return notReady(0);
     case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return notReady(0);
     case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return notReady(0);
+    case 'turned-off':
+      ctx.out('The archive was turned off during the setup.\n');
+      return { ...notReady(1), turnedOff: true };
     case 'ready':
     case 'failed': {
       const runStatus = result.run ? showRun(ctx, result.run) : 1;
@@ -208,12 +213,32 @@ function measureStore(store: string): string {
   catch { return 'size unavailable'; }
 }
 
-/** Include both supported locations. Do not follow a link or delete anything. */
+function isLegacyArchiveStore(dir: string): boolean {
+  try {
+    const before = lstatSync(dir, IF_ABSENT);
+    if (!before?.isDirectory()) return false;
+    const lib = loadProjectConfigLib();
+    if (!lib.ok) return false;
+    const read = lib.value.readBoundedRegularFile(join(dir, 'project.json'), 64 * 1024, false);
+    if (read.kind !== 'ok') return false;
+    const record: unknown = JSON.parse(read.bytes.toString('utf8'));
+    const after = lstatSync(dir, IF_ABSENT);
+    return after?.isDirectory() === true && before.dev === after.dev && before.ino === after.ino &&
+      typeof record === 'object' && record !== null && !Array.isArray(record) &&
+      'schema' in record && record.schema === 1 && 'project_id' in record && typeof record.project_id === 'string';
+  } catch { return false; }
+}
+
+/** Include the active store and an identified older store. Do not follow a link. */
 function retainedArchiveStorePaths(project: ArchiveProject): readonly string[] {
-  return [join(project.key, 'archive-store'), join(project.root, '.archive')].filter(path => {
-    try { return lstatSync(path, IF_ABSENT)?.isDirectory() === true; }
-    catch { return false; }
-  });
+  const active = join(project.key, 'archive-store');
+  const legacy = join(project.root, '.archive');
+  const stores: string[] = [];
+  try {
+    if (lstatSync(active, IF_ABSENT)?.isDirectory()) stores.push(active);
+  } catch { /* The active store path cannot be checked. */ }
+  if (isLegacyArchiveStore(legacy)) stores.push(legacy);
+  return stores;
 }
 
 export interface RetainedArchiveStore {

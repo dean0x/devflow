@@ -24,7 +24,7 @@ New installs and factory resets use these defaults unless you select other value
 
 Use `--archive` or `--no-archive` to answer without a prompt in a full init. Before a question or `--archive`, init checks for macOS or Linux, Node.js 22.22 or later, and the optional package. If a check fails, init gives one reason and continues without a change to consent. The archive also needs Claude Code 2.1.286 or later, with `claude` on PATH.
 
-After a Yes, init writes its managed config and then sets up the current project. Committed project settings can keep the archive off. If setup fails, init reports the error and completes the Devflow install. If the archive detects a problem with `claude`, init gives the next step. After setup, init reports when the archive can store sessions.
+After a Yes, init writes its managed config and then sets up the current project. Committed project settings can keep the archive off. If setup fails, init reports the error and completes the Devflow install. If the archive detects a problem with `claude`, init gives the next step. If you turn the archive off during setup, init reports the off and gives no promise of storage. Otherwise, init reports when the archive can store sessions.
 
 A No after a prior Yes uses the same cleanup as `devflow archive --disable` and keeps the stores. The consent file is the only record of the choices.
 

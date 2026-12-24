@@ -25,9 +25,13 @@ if (existsSync(join(key, 'fail-cleanup'))) {
   if (existsSync(join(key, 'switch-bundle'))) {
     writeFileSync(process.env.ARCHIVE_CONSENT_FILE, JSON.stringify({ ...consent, bundle: '1.0.0' }));
   }
-  console.error('Run: claude mcp remove archive --scope local');
-  if (args.includes('--purge')) rmSync(join(key, 'archive-store'), { recursive: true });
-  console.log(args.includes('--purge') ? 'uninstalled and purged' : 'uninstalled');
+  const store = join(key, 'archive-store');
+  if (!existsSync(store)) console.log('No store was found. No owned hook entries were found.');
+  else if (args.includes('--purge')) {
+    rmSync(store, { recursive: true });
+    console.log('uninstalled and purged');
+  } else console.log('uninstalled');
+  console.log('The MCP entry can still be there. To remove it, run in this project: claude mcp remove archive -s local');
 }
 `;
 
@@ -123,7 +127,7 @@ describe('full archive uninstall', () => {
       expect(existsSync(join(key, 'devflow-archive-code'))).toBe(false);
     }
     expect(text).not.toContain('devflow archive --purge');
-    expect(text).toContain('claude mcp remove archive --scope local');
+    expect(text).toContain('claude mcp remove archive -s local');
     expect(existsSync(consentPath())).toBe(true);
     for (const name of [VERSION, '1.0.0', 'compile-cache', '.stage-leftover', 'consent.lock']) {
       expect(existsSync(join(archiveDir, name)), name).toBe(false);
@@ -142,6 +146,34 @@ describe('full archive uninstall', () => {
     expect(await run()).toBe('complete');
     expect(existsSync(consentPath())).toBe(true);
     expect(readEntry(key).state).toBe('no');
+  });
+
+  it('completes after a separate purge left no store or hooks', async () => {
+    installBundle();
+    const key = makeProject('one');
+    expect(consent.value.projectOff(devflowDir, key).ok).toBe(true);
+    rmSync(join(key, 'archive-store'), { recursive: true });
+    expect(await run()).toBe('complete');
+    expect(output.join('')).toContain('No store was found. No owned hook entries were found.');
+    expect(existsSync(devflowScriptsDir)).toBe(false);
+  });
+
+  it('does not count, name or purge a foreign .archive folder', async () => {
+    installBundle();
+    const key = makeProject('one');
+    rmSync(join(key, 'archive-store'), { recursive: true });
+    const foreign = join(home, 'one', '.archive');
+    mkdirSync(foreign);
+    writeFileSync(join(foreign, 'notes.md'), 'Keep these notes.');
+    const preview = (await enumerateDryRunExtras(claudeDir, devflowDir)).join('\n');
+    expect(preview).not.toContain(foreign);
+    const confirm = vi.fn<ConfirmPrompt>().mockResolvedValue(true);
+    expect(await run({ isTTY: true, confirm })).toBe('complete');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(output.join('')).not.toContain(foreign);
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expect(readFileSync(join(foreign, 'notes.md'), 'utf8')).toBe('Keep these notes.');
+    expect(existsSync(consentPath())).toBe(false);
   });
 
   it('keeps consent for a retained store even without a project set to no', async () => {

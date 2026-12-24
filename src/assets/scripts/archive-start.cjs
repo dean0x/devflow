@@ -79,6 +79,7 @@ function finish(devflowDir, project, code) {
 function setupAndRecord(devflowDir, project) {
   const result = setup.setupArchiveProject(devflowDir, project);
   if (result.kind === 'busy') return;
+  if (result.kind === 'turned-off') { recordCode(project.key, 'ok'); return; }
   if (result.kind === 'ready') {
     const code = stillConsented(devflowDir, project.key) ? diagnose(devflowDir, project).code : 'ok';
     finish(devflowDir, project, code);

@@ -16,7 +16,7 @@ export interface ArchiveRun {
 }
 
 export type ArchiveSetupResult =
-  | { readonly kind: 'ready'; readonly run: ArchiveRun }
+  | { readonly kind: 'ready' | 'turned-off'; readonly run: ArchiveRun }
   | { readonly kind: 'busy' | 'forbidden' | 'no-consent' }
   | { readonly kind: 'failed'; readonly code: string; readonly run?: ArchiveRun };
 
@@ -39,11 +39,15 @@ export interface ArchiveSetupModule {
   diagnoseArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveDoctor;
   setupArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveSetupResult;
   uninstallArchiveProject(devflowDir: string, project: ArchiveProject, purge?: boolean): ArchiveRun;
+  listArchiveSetupMarkers(devflowDir: string): Result<
+    { readonly live: readonly string[]; readonly stale: readonly string[] }, 'SETUP_MARKERS_UNAVAILABLE'
+  >;
 }
 
 const SURFACE = {
   resolveArchiveProject: 'function', readArchiveProjectPolicy: 'function', runArchiveEntry: 'function',
   diagnoseArchiveProject: 'function', setupArchiveProject: 'function', uninstallArchiveProject: 'function',
+  listArchiveSetupMarkers: 'function',
 } as const satisfies Record<keyof ArchiveSetupModule, SurfaceKind>;
 
 export function loadArchiveSetup(dir = scriptsDir()): Result<ArchiveSetupModule, EvidencePolicyLoadError> {

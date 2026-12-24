@@ -1,9 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, cpSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
+import { loadArchiveSetup } from '../../src/core/archive-setup.js';
 import { scriptsDir } from '../../src/core/assets.js';
 import { sandboxEnv } from '../helpers.js';
 
@@ -41,10 +42,18 @@ if (command === 'doctor') {
       if (!existsSync(file('release'))) fail('IO_ERROR');
     }
   }
-  if (!process.exitCode) { write('store'); write('module-hooks'); console.log('initialized'); }
+  if (!process.exitCode) {
+    const already = existsSync(file('store')) && existsSync(file('module-hooks'));
+    write('store');
+    write('module-hooks');
+    console.log(already ? 'already initialized' : 'initialized');
+  }
 } else if (command === 'uninstall') {
-  if (existsSync(file('module-hooks'))) unlinkSync(file('module-hooks'));
-  console.log('uninstalled');
+  const hadHooks = existsSync(file('module-hooks'));
+  if (hadHooks) unlinkSync(file('module-hooks'));
+  if (existsSync(file('store'))) console.log('uninstalled');
+  else if (hadHooks) console.log('No store was found. The hook entries are removed.');
+  else console.log('No store was found. No owned hook entries were found.');
 }
 `;
 
@@ -227,6 +236,22 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(ready('module-hooks')).toBe(false);
   });
 
+  it.each(['bad JSON', 'oversized blob', 'directory'])('skips setup with a committed %s policy', async damage => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    const policy = join(repo, '.devflow/project.json');
+    mkdirSync(dirname(policy));
+    if (damage === 'directory') {
+      mkdirSync(policy);
+      writeFileSync(join(policy, 'entry'), '{}');
+    } else writeFileSync(policy, damage === 'bad JSON' ? '{"features":{"curation":false},}' : '{}'.padEnd(8 * 1024));
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, 'commit', '-qm', 'Commit damaged policy');
+    expect(await start()).toEqual(SILENT);
+    expect(ready(CODE) && get(CODE)).toBe('PROJECT_CONFIG_INVALID');
+    expect(latestConsent().projects).toEqual({});
+    expect(ready('calls')).toBe(false);
+  });
+
   it('sets up only the project with a yes when the machine switch is off', async () => {
     expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
     expect(await start()).toEqual(SILENT);
@@ -240,21 +265,43 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(latestConsent().all).toBe(false);
   });
 
-  it('honors project off while the module sets up hooks', async () => {
+  it('keeps a private setup marker until it honors project off and removes the hooks', async () => {
     expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
     put('hold');
     const first = start();
+    const dir = join(devflow, 'archive');
+    const markerNames = () => readdirSync(dir).filter(name => name.startsWith('setup.'));
     try {
       await vi.waitFor(() => expect(ready('entered')).toBe(true), { timeout: 15_000 });
+      const names = markerNames();
+      expect(names).toHaveLength(1);
+      expect(statSync(join(dir, ...names)).mode & 0o777).toBe(0o600);
       expect(consent.projectOff(devflow, key).ok).toBe(true);
+      expect(markerNames()).toEqual(names);
     } finally {
       put('release');
       expect(await first).toEqual(SILENT);
     }
+    expect(markerNames()).toEqual([]);
     expect(latestConsent().projects[key]?.state).toBe('no');
     expect(ready('module-hooks')).toBe(false);
     expect(get('calls')).toBe('uninstall');
     expect(ready(CODE)).toBe(false);
+  });
+
+  it('lists only real setup markers and separates live processes from stale markers', () => {
+    const dir = join(devflow, 'archive');
+    const live = join(dir, `setup.${process.pid}.00000000-0000-4000-8000-000000000000`);
+    const old = join(dir, `setup.${process.pid}.00000000-0000-4000-8000-000000000001`);
+    const dead = join(dir, 'setup.2147483647.00000000-0000-4000-8000-000000000002');
+    for (const file of [live, old, dead]) writeFileSync(file, '', { mode: 0o600 });
+    utimesSync(old, new Date(0), new Date(0));
+    symlinkSync(live, join(dir, `setup.${process.pid}.00000000-0000-4000-8000-000000000003`));
+    writeFileSync(join(dir, 'setup.notes'), 'not a marker');
+    const loadedSetup = loadArchiveSetup();
+    const markers = loadedSetup.ok ? loadedSetup.value.listArchiveSetupMarkers?.(devflow) : undefined;
+    expect(markers).toEqual({ ok: true, value: { live: [live], stale: expect.arrayContaining([old, dead]) } });
+    expect(markers?.ok && markers.value.stale).toHaveLength(2);
   });
 
   it('does not follow a linked devflow folder or overwrite a linked code file', async () => {

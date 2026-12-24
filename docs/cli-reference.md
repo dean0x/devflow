@@ -175,7 +175,7 @@ Devflow passes each other command to the archive, for example `devflow archive r
 
 **Version 4.0.0.** Version 4.0.0 removes working memory, curation and ambient mode. To keep the lessons, run `devflow archive --enable` and keep the old folder.
 
-**Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
+**Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. Devflow lists an older `.archive/` store only if it has an archive project record. The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
 
 To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
 
