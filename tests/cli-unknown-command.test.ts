@@ -14,6 +14,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { createSandbox, runCli as runSandboxCli, removeSandbox, readSandbox, diffTree } from './install-snapshot-helpers.js';
 
 const CLI = requireBuiltCli();
 
@@ -57,6 +58,19 @@ describe('CLI: unknown subcommand exits 1 with error message', () => {
     const result = runCli('list');
     expect(result.stderr).toContain("'list'");
   });
+});
+
+it('devflow memory on a fresh machine prints only its retirement line and writes nothing', () => {
+  const sb = createSandbox();
+  try {
+    const before = readSandbox(sb);
+    const { status, output } = runSandboxCli(sb, ['memory', '--enable']);
+    expect(status).toBe(1);
+    expect(output.trim()).toBe('devflow memory was removed in 4.0.0. Your files stay in .devflow/memory/. To learn from sessions, run: devflow archive --enable. Then check this project: devflow archive --status');
+    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+  } finally {
+    removeSandbox(sb);
+  }
 });
 
 describe('CLI: real subcommands are unaffected', () => {

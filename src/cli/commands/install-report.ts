@@ -46,7 +46,6 @@ export function formatDefaultSwitchLines(input: {
 
 const UNSAVED_SWITCH_LABELS = {
   ambient: 'Ambient mode',
-  memory: 'Working memory',
   hud: 'HUD',
   knowledge: 'Knowledge',
   curation: 'Curation',
@@ -91,7 +90,7 @@ export function unsavedManifestLines(input: {
   const message = changes.length === 0
     ? 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds.'
     : `Settings were not saved, so these keep their old values until devflow init succeeds: ${changes.join(', ')}.`;
-  const capture = prior.memory || prior.curation ? ' Session capture stays on.' : '';
+  const capture = prior.curation ? ' Session capture stays on.' : '';
   return [{ level: 'warn', message: message + capture }];
 }
 

@@ -50,7 +50,6 @@ import { CURATION_GATED_AGENTS, CURATION_GATED_SKILLS, TDD_GATED_SKILLS, prefixS
 import { initCommand } from '../src/cli/commands/init.js'
 import { uninstallCommand } from '../src/cli/commands/uninstall.js'
 import { ambientCommand } from '../src/cli/commands/ambient.js'
-import { memoryCommand } from '../src/cli/commands/memory.js'
 import { skillsCommand } from '../src/cli/commands/skills.js'
 import { hudCommand } from '../src/cli/commands/hud.js'
 import { flagsCommand } from '../src/cli/commands/flags.js'
@@ -165,7 +164,7 @@ export const UNFENCED_ACTIONS: Readonly<Record<string, string>> = {
 
 /** The command objects the CLI registers, for their option definitions. */
 const COMMANDS: readonly Command[] = [
-  initCommand, uninstallCommand, ambientCommand, memoryCommand, skillsCommand, hudCommand, flagsCommand,
+  initCommand, uninstallCommand, ambientCommand, skillsCommand, hudCommand, flagsCommand,
   knowledgeCommand, curationCommand, rulesCommand, debugCommand, securityCommand, safeDeleteCommand,
   proxyCommand, agentsCommand, complianceCommand, trackerCommand, behaviorCommand, gatesCommand, tddCommand,
   createDesignCommand(ROOT),
@@ -333,7 +332,6 @@ describe('write-set fence coverage', () => {
     const section = /\nCommands:\n([\s\S]*?)(?:\n\n|\n?$)/.exec(r.stdout)?.[1] ?? ''
     const listed = [...section.matchAll(/^ {2}([a-z][a-z-]*) /gm)].map(m => m[1]).filter(name => name !== 'help')
     // Non-vacuity: the help really listed the commands.
-    expect(listed).toContain('memory')
     expect(listed.sort()).toEqual(COMMANDS.map(c => c.name()).sort())
     const fenced = new Set(FENCE_ROWS.map(row => row.args[0]))
     expect(listed.filter(name => !fenced.has(name) && !(name in UNFENCED_COMMANDS))).toEqual([])

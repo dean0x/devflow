@@ -19,13 +19,9 @@ import type { RoutingProviderId } from './routing-providers.js';
 /**
  * The states an agent row can be in.
  *
- * Drives the STATE column in both `devflow agents --list` and the TUI. The first
- * four are installation states and the only values classifyAgentState returns.
- * `worker` marks the row of a background worker (D-WORKER-AGENTS): it has no
- * installed agent file, so it can be neither installed, not installed nor
- * dormant, and its rows bypass classifyAgentState.
+ * Drives the STATE column in both `devflow agents --list` and the TUI.
  */
-export type AgentState = 'active' | 'saved-inactive' | 'not-installed' | 'unknown' | 'worker';
+export type AgentState = 'active' | 'saved-inactive' | 'not-installed' | 'unknown';
 
 // ---------------------------------------------------------------------------
 // AGENT_STATE_LABELS
@@ -42,7 +38,6 @@ export const AGENT_STATE_LABELS: Readonly<Record<AgentState, string>> = {
   'saved-inactive': 'saved-inactive',
   'not-installed': 'not installed',
   'unknown': 'unknown',
-  'worker': 'worker',
 };
 
 // ---------------------------------------------------------------------------
@@ -104,7 +99,7 @@ export function classifyAgentState({
   pair,
   installed,
   inRegistry,
-}: ClassifyAgentStateOptions): Exclude<AgentState, 'worker'> {
+}: ClassifyAgentStateOptions): AgentState {
   if (!inRegistry) return 'unknown';
   if (!installed) return 'not-installed';
   if (pair?.kind === 'mismatch' || pair?.kind === 'unproven') return 'saved-inactive';

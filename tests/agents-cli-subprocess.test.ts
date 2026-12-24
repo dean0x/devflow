@@ -101,43 +101,21 @@ describe('devflow agents and init (built CLI, temp HOME)', () => {
       expect(cli(home, 'proxy', '--help').stdout).not.toContain('Select the model provider');
     });
 
-    it('--list prints the memory worker row after the agents', () => {
-      const result = cli(home, 'agents', '--list');
-
-      expect(result.status, result.stderr).toBe(0);
-      const lines = result.stdout.split('\n');
-      const memoryAt = lines.findIndex(l => l.startsWith('memory'));
-      expect(memoryAt).toBeGreaterThan(0);
-      expect(lines[memoryAt]).toMatch(/^memory\s+claude-sonnet-5-5\s+Claude\s+default\s+default \(high\)\s+worker$/);
-      expect(lines.slice(memoryAt + 1).filter(l => l.startsWith('memory'))).toEqual([]);
-    });
-
-    it('--set memory --model sonnet --effort medium persists, and --reset --yes removes it', async () => {
-      expect(cli(home, 'agents', '--set', 'memory', '--model', 'sonnet', '--effort', 'medium').status).toBe(0);
-      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents.memory).toEqual({
-        model: 'sonnet',
-        effort: 'medium',
-      });
-
-      expect(cli(home, 'agents', '--reset', '--yes').status).toBe(0);
-      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents.memory).toBeUndefined();
-    });
-
-    it.each([
-      ['an external model', ['--model', 'gpt-5']],
-      ['inherit as the effort', ['--effort', 'inherit']],
-    ])('--set memory with %s exits 1 and leaves agent-models.json byte-identical', async (_label, flags) => {
+    it('--list hides the retired memory row', async () => {
       await writeMapping(home, { memory: { model: 'haiku' } });
-      const before = await fs.readFile(mappingFile(home), 'utf-8');
-
-      const result = cli(home, 'agents', '--set', 'memory', ...flags);
-
-      expect(result.status).toBe(1);
-      expect(await fs.readFile(mappingFile(home), 'utf-8')).toBe(before);
+      const result = cli(home, 'agents', '--list');
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).not.toMatch(/^memory\s/m);
     });
 
-    it('--set memory --model claude-sonnet-4-6 is accepted', async () => {
-      expect(cli(home, 'agents', '--set', 'memory', '--model', 'claude-sonnet-4-6').status).toBe(0);
+    it('sets a live agent and resets live rows without changing the retired memory row', async () => {
+      const memory = { model: 'haiku', effort: 'high' };
+      await writeMapping(home, { memory });
+
+      expect(cli(home, 'agents', '--set', 'curate', '--model', 'sonnet').status).toBe(0);
+      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents).toEqual({ memory, curate: { model: 'sonnet' } });
+      expect(cli(home, 'agents', '--reset', '--yes').status).toBe(0);
+      expect(JSON.parse(await fs.readFile(mappingFile(home), 'utf-8')).agents).toEqual({ memory });
     });
   });
 

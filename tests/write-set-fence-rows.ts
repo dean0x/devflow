@@ -37,7 +37,6 @@ const TRACKER_SENTINEL = '<HOME>/.devflow/.tracker.enabled'
 const SKILL_SHADOWS = '<HOME>/.devflow/skills/**'
 const AGENT_MODELS = '<HOME>/.devflow/agent-models.json'
 const PROVIDER_OVERRIDES = '<HOME>/.devflow/proxy-providers.json'
-const REPO_MEMORY = '<REPO>/.devflow/memory/**'
 const REPO_CURATION = '<REPO>/.devflow/curation/**'
 
 export const NONE: readonly string[] = []
@@ -118,10 +117,6 @@ const seedNoDenyList = (sb: Sandbox): void => {
  * leaves the install where it found it.
  */
 export const FENCE_ROWS: readonly FenceRow[] = [
-  { args: ['memory', '--enable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['memory', '--disable'], allow: [SETTINGS, MANIFEST], mustWrite: true },
-  { args: ['memory', '--clear'], allow: [REPO_MEMORY], mustWrite: true, seed: seedMemoryQueue },
-  { args: ['memory', '--status'], allow: NONE, mustWrite: false },
 
   { args: ['curation', '--disable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },
   { args: ['curation', '--enable'], allow: [MANIFEST, PROMPT_VARIANT_SURFACE], mustWrite: true },

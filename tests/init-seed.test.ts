@@ -31,7 +31,6 @@ function makeManifest(overrides: Partial<ManifestData> = {}): ManifestData {
     scope: 'user',
     features: {
       ambient: true,
-      memory: true,
       hud: true,
       knowledge: true,
       curation: true,
@@ -60,7 +59,6 @@ const MOCK_FLAGS: ClaudeCodeFlag[] = [
 
 const expectedFeatureDefaults = {
   ambient: false,
-  memory: false,
   hud: true,
   knowledge: true,
   curation: false,
@@ -98,23 +96,22 @@ describe('resolveSeedFeatures', () => {
     expect(resolveSeedFeatures(null)).toEqual(expectedFeatureDefaults);
   });
 
-  it('keeps curation and memory on for a legacy manifest with neither key', async () => {
-    const { features: { curation, memory, ...features }, ...manifest } = makeManifest();
+  it('keeps curation on for a legacy manifest with neither curation key', async () => {
+    const { features: { curation, ...features }, ...manifest } = makeManifest();
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-legacy-seed-'));
     try {
       await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, features }));
       const prior = await readManifest(dir, { heal: false });
-      expect(resolveSeedFeatures(prior)).toMatchObject({ curation: true, memory: true });
+      expect(resolveSeedFeatures(prior)).toMatchObject({ curation: true });
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
 
-  it('manifest present, no config → reads ambient/hud/rules/proxy and memory/knowledge/curation from manifest', () => {
+  it('manifest present, no config → reads ambient/hud/rules/proxy and knowledge/curation from manifest', () => {
     const manifest = makeManifest({
       features: {
         ambient: false,
-        memory: false,
         hud: false,
         knowledge: false,
         curation: false,
@@ -126,7 +123,6 @@ describe('resolveSeedFeatures', () => {
     const result = resolveSeedFeatures(manifest);
     expect(result).toEqual({
       ambient: false,
-      memory: false,
       hud: false,
       knowledge: false,
       curation: false,
@@ -140,11 +136,10 @@ describe('resolveSeedFeatures', () => {
     });
   });
 
-  it('memory, curation and knowledge come from the manifest like every other feature (D-FEATURES-NARROW-ONLY)', () => {
+  it('curation and knowledge come from the manifest like every other feature (D-FEATURES-NARROW-ONLY)', () => {
     const manifest = makeManifest({
       features: {
         ambient: false,
-        memory: false,
         hud: false,
         knowledge: false,
         curation: true,
@@ -155,16 +150,15 @@ describe('resolveSeedFeatures', () => {
     });
     const result = resolveSeedFeatures(manifest);
     expect(result).toMatchObject({
-      ambient: false, memory: false, hud: false, knowledge: false, curation: true, rules: false, proxy: true,
+      ambient: false, hud: false, knowledge: false, curation: true, rules: false, proxy: true,
     });
   });
 
   it('a machine-wide off is re-seeded as off — a re-init never re-enables it (#378)', () => {
     const manifest = makeManifest({
-      features: { ...makeManifest().features, memory: false, curation: false, knowledge: false },
+      features: { ...makeManifest().features, curation: false, knowledge: false },
     });
     const result = resolveSeedFeatures(manifest);
-    expect(result.memory).toBe(false);
     expect(result.curation).toBe(false);
     expect(result.knowledge).toBe(false);
   });
@@ -438,7 +432,6 @@ describe('resolveInitSeed', () => {
     const manifest = makeManifest({
       features: {
         ambient: false,
-        memory: true,
         hud: true,
         knowledge: false,
         curation: true,
@@ -467,7 +460,6 @@ describe('applyCliToggles', () => {
   // vacuously.
   const base: FeatureSeed = {
     ambient: true,
-    memory: true,
     hud: true,
     knowledge: true,
     curation: true,
@@ -490,15 +482,13 @@ describe('applyCliToggles', () => {
   });
 
   it('undefined per-key → base value preserved', () => {
-    const result = applyCliToggles(base, { ambient: undefined, memory: undefined });
+    const result = applyCliToggles(base, { ambient: undefined });
     expect(result.ambient).toBe(true);
-    expect(result.memory).toBe(true);
   });
 
   it('explicit false overrides base true', () => {
-    const result = applyCliToggles(base, { ambient: false, memory: false });
+    const result = applyCliToggles(base, { ambient: false });
     expect(result.ambient).toBe(false);
-    expect(result.memory).toBe(false);
     // other keys untouched
     expect(result.hud).toBe(true);
     expect(result.curation).toBe(true);
@@ -506,7 +496,7 @@ describe('applyCliToggles', () => {
 
   it('explicit true overrides base false', () => {
     const allFalse: FeatureSeed = {
-      ambient: false, memory: false, hud: false, knowledge: false,
+      ambient: false, hud: false, knowledge: false,
       curation: false, rules: false, proxy: false, behavior: false, tdd: false, design: false,
       gateLevel: undefined,
       compliance: { enabled: false, frameworks: [] },
@@ -515,7 +505,6 @@ describe('applyCliToggles', () => {
     const result = applyCliToggles(allFalse, { ambient: true, knowledge: true });
     expect(result.ambient).toBe(true);
     expect(result.knowledge).toBe(true);
-    expect(result.memory).toBe(false); // untouched
     expect(result.rules).toBe(false);  // untouched
     expect(result.tracker).toStrictEqual({ provider: 'jira' }); // untouched
   });
@@ -605,21 +594,6 @@ describe('resolveInitSeed — re-init composability (WS1)', () => {
     expect(seed.languagePlugins).toEqual([]);
   });
 
-  it('composability fix: --no-memory on re-init preserves other prior state via applyCliToggles', () => {
-    const seed = resolveInitSeed(makeManifest(), '{}', DEVFLOW_PLUGINS);
-
-    const seedWithMemoryDisabled: FeatureSeed = {
-      ...seed.features,
-      memory: false,
-    };
-
-    const result = applyCliToggles(seed.features, { memory: false });
-    expect(result).toEqual(seedWithMemoryDisabled);
-    // Pin the unchanged values from the prior manifest.
-    expect(result.ambient).toBe(true);
-    expect(result.curation).toBe(true);
-    expect(result.knowledge).toBe(true);
-  });
 });
 
 // ── resolveResetGatedInputs ─────────────────────────────────────────────────────
@@ -717,7 +691,6 @@ describe('proxy seeding', () => {
     expect(result.proxy).toBe(true);
     // other fields untouched
     expect(result.ambient).toBe(true);
-    expect(result.memory).toBe(FEATURE_DEFAULTS.memory);
   });
 
   it('applyCliToggles: --no-proxy overrides seed proxy=true', () => {

@@ -41,7 +41,6 @@ function makeRow(overrides: Partial<AgentRow> = {}): AgentRow {
     dormantModel: null,
     installed: true,
     inRegistry: true,
-    worker: false,
     ...overrides,
   };
 }
@@ -1324,74 +1323,10 @@ describe('EFFORT cell — shipped effort and inherit', () => {
 });
 
 // ---------------------------------------------------------------------------
-// D-WORKER-AGENTS: the memory worker row
-// ---------------------------------------------------------------------------
-
-describe('worker row', () => {
-  const memoryRow = (overrides: Partial<AgentRow> = {}): AgentRow =>
-    makeRow({
-      name: 'memory',
-      worker: true,
-      shippedDefault: 'claude-sonnet-5-5',
-      shippedEffort: 'high',
-      installed: false,
-      inRegistry: false,
-      ...overrides,
-    });
-
-  it('clips the worker model cell and keeps effort and state visible', () => {
-    const state = makeState({ rows: [makeRow({ name: 'code' }), memoryRow()], cursor: 0 });
-    const line = renderStripped(state).find(l => l.includes('Memory'));
-    expect(line).toBeDefined();
-    expect(line).toContain('default (claude-sonn…');
-    expect(line).toContain('default (high)');
-    expect(line!.slice(66)).toBe('worker');
-  });
-
-  it('is not rendered as an orphan: its STATE is not unknown or not installed', () => {
-    const state = makeState({ rows: [memoryRow()], cursor: 0 });
-    const text = renderStripped(state).join('\n');
-    expect(text).not.toContain('unknown');
-    expect(text).not.toContain('not installed');
-  });
-
-  it('shows a configured worker model and effort', () => {
-    const state = makeState({
-      rows: [memoryRow({ configuredModel: 'sonnet', originalModel: 'sonnet', configuredEffort: 'medium', originalEffort: 'medium' })],
-      cursor: 0,
-    });
-    const line = renderStripped(state).find(l => l.includes('Memory'));
-    expect(line).toContain('sonnet');
-    expect(line).toContain('medium');
-    expect(line).not.toContain('default (claude-sonnet-5-5)');
-  });
-
-  it('shows a full claude- identifier bare, not as unavailable: it is in the worker domain', () => {
-    const state = makeState({
-      rows: [makeRow({ name: 'code' }), memoryRow({ configuredModel: 'claude-sonnet-4-6', originalModel: 'claude-sonnet-4-6' })],
-      cursor: 0,
-    });
-    const line = renderStripped(state).find(l => l.includes('Memory'));
-    expect(line?.slice(23, 44).trim()).toBe('claude-sonnet-4-6');
-  });
-
-});
-
-// ---------------------------------------------------------------------------
 // D-FOCUSED-CELL-FITS: the focused cell keeps its arrows and unsaved mark
 // ---------------------------------------------------------------------------
 
 describe('focused MODEL cell fits its column', () => {
-  const memoryRow = (overrides: Partial<AgentRow> = {}): AgentRow =>
-    makeRow({
-      name: 'memory',
-      worker: true,
-      shippedDefault: 'claude-sonnet-5-5',
-      shippedEffort: 'high',
-      installed: false,
-      inRegistry: false,
-      ...overrides,
-    });
   const modelCellOf = (line: string): string => line.slice(23, 44);
   const focusedLine = (row: AgentRow): string => {
     const state = makeState({ rows: [makeRow({ name: 'code' }), row], cursor: 1, activeField: 'model' });
@@ -1399,33 +1334,6 @@ describe('focused MODEL cell fits its column', () => {
     if (line === undefined) throw new Error(`no ${row.name} row`);
     return line;
   };
-
-  it('memory row, MODEL focused, unsaved: the unsaved mark and both arrows survive', () => {
-    const line = focusedLine(memoryRow({ configuredModel: 'default', originalModel: 'sonnet' }));
-    const cell = modelCellOf(line).trim();
-    expect(cell.startsWith('‹')).toBe(true);
-    expect(cell.endsWith('›')).toBe(true);
-    expect(cell).toContain('default (claude');
-    expect(cell.indexOf('●')).toBeGreaterThan(cell.indexOf('claude'));
-    expect(cell.indexOf('●')).toBeLessThan(cell.lastIndexOf('›'));
-    expect(cell).toContain('…');
-  });
-
-  it('memory row, MODEL focused, saved: both arrows survive', () => {
-    const line = focusedLine(memoryRow());
-    const cell = modelCellOf(line).trim();
-    expect(cell.startsWith('‹')).toBe(true);
-    expect(cell.endsWith('›')).toBe(true);
-    expect(cell).toContain('default (claude');
-    expect(cell).toContain('…');
-  });
-
-  it('the memory row keeps EFFORT and STATE in their columns and the line inside 80 columns', () => {
-    const line = focusedLine(memoryRow({ configuredModel: 'default', originalModel: 'sonnet' }));
-    expect(line.slice(44, 66).trim()).toBe('default (high)');
-    expect(line.slice(66)).toBe('worker');
-    expect(line.length).toBeLessThanOrEqual(80);
-  });
 
   it('an agent whose off-catalog pin overflows the column still shows both arrows and the unsaved mark', () => {
     const line = focusedLine(makeRow({

@@ -44,9 +44,8 @@ import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { detectPlatform, detectShell, getProfilePath, getSafeDeleteInfo, hasSafeDelete, type SafeDeleteInfo } from '../../core/safe-delete.js';
 import { generateSafeDeleteBlock, installToProfile, removeFromProfile, getInstalledVersion, SAFE_DELETE_BLOCK_VERSION } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
-import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
-import { removeDreamHook } from './legacy-hooks.js';
+import { removeDreamHook, removeMemoryHooks } from './legacy-hooks.js';
 import { addProxyHooks, removeProxyHooks, applyProxyEnv, stripProxyEnv, runProxyPreflight, buildRealPreflightDeps } from './proxy.js';
 import { reapplyAgentMapping, reapplyAgentMappingLocked, readAgentMapping, hasAgentMappingEntries, type ReapplyResult } from '../../core/agent-models.js';
 import { readProxyState, writeProxyState, buildProxyState, recordTrustedEntries, writeRoutingConfig, routingConfigWriteMessage, DEFAULT_PROXY_PORT, proxyJsonExists } from '../../core/proxy-state.js';
@@ -132,7 +131,6 @@ import * as os from 'os';
 // Re-export pure functions for tests (canonical source is post-install.ts)
 export { substituteSettingsTemplate, mergeDenyList, discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
 export { addAmbientHook, removeAmbientHook, hasAmbientHook } from './ambient.js';
-export { addMemoryHooks, removeMemoryHooks, hasMemoryHooks } from './memory.js';
 export { addCaptureHooks, removeCaptureHooks, hasCaptureHooks } from './capture.js';
 export { removeDreamHook, hasDreamHook } from './legacy-hooks.js';
 export { addHudStatusLine, removeHudStatusLine, hasHudStatusLine } from './hud.js';
@@ -151,7 +149,7 @@ export type { MigrationLogger };
  *      migrations are vacuously applied per D37 semantics).
  *
  * Migrations are a one-time cleanup pass over ~/.devflow runtime data
- * (memory, curation, knowledge). They never touch the installer's
+ * (curation, knowledge). They never touch the installer's
  * copy targets (skills, agents, rules, commands, scripts), so ordering
  * relative to installViaFileCopy carries no data dependency.
  *
@@ -835,47 +833,18 @@ export async function lookupDrainLedgerRoot(
 
 /** The queue drains `drainDisabledFeatureQueues` performs — injected for tests. */
 export interface DisabledQueueDrainIO {
-  drainMemoryQueue(projectRoot: string): Promise<MemoryQueueDrain>;
   drainCurationQueue(ledgerRoot: string): Promise<CurationQueueDrain>;
 }
 
-const defaultQueueDrainIO: DisabledQueueDrainIO = { drainMemoryQueue, drainCurationQueue: drainDisabledCurationQueue };
+const defaultQueueDrainIO: DisabledQueueDrainIO = { drainCurationQueue: drainDisabledCurationQueue };
 
 /**
- * Drain this repo's memory and curation queues for each feature init switched
- * off, so stale turns are not processed on a future re-enable — the same drains
- * `devflow memory --disable` and `devflow curation --disable` perform (the curation
- * drain also removes the pending rows of the backups a move left). Other
- * repos' queues are inert: every gate reads the machine-wide switch, so nothing
- * appends to or processes them while the feature is off.
- *
- * D-INIT-DRAIN-AFTER-SWITCH: the drain runs only AFTER the manifest holding the
- * switch is persisted (`manifestWritten`), the order the standalone toggles use
- * (write the switch, then drain). The capture hooks read the manifest on every
- * turn, so draining first left a window — the whole install — in which a
- * concurrent session, still reading the old "on", appended turns that then
- * survived the disable. When the manifest write failed the feature is still on
- * everywhere, so its queue is live and is left alone.
- *
- * D-LEDGER-MAIN-WORKTREE: each queue drains where the hooks write it — memory at
- * this checkout's toplevel (`gitRoot`), curation at the ledger root (`ledgerRoot`,
- * lookupOwnLedgerRoot), which in a linked worktree is the main checkout.
- *
- * Returns one warning for each drain refused because a folder on the way to its
- * queue is a symbolic link (D-CLI-NO-SYMLINK), one for a curation drain that
- * could not list the backups (the live queue is drained then), one for a curation
- * drain that left the project alone because git tracks a data folder or did not answer
- * (the fixed notice of a paused curation area), and one for a memory drain that left the project
- * alone because git tracks the memory folder or did not answer (the fixed notice of a
- * paused memory area); the caller prints them. When the move step has printed its own
- * notice of a skipped move for the ledger root (`shownSkip`, its reason), the curation
- * drain's line is only the short sentence that the queue was not drained.
+ * Drain the ledger's curation queue after the manifest records that curation is off.
+ * A linked worktree uses the ledger in the main checkout.
  */
 export async function drainDisabledFeatureQueues(
   opts: {
-    gitRoot: string | null;
     ledgerRoot: string | null;
-    memoryEnabled: boolean;
     curationEnabled: boolean;
     manifestWritten: boolean;
     shownSkip?: MoveSkipReason | null;
@@ -884,10 +853,6 @@ export async function drainDisabledFeatureQueues(
 ): Promise<readonly string[]> {
   if (!opts.manifestWritten) return [];
   const refused: string[] = [];
-  if (!opts.memoryEnabled && opts.gitRoot !== null) {
-    const memory = await io.drainMemoryQueue(opts.gitRoot);
-    if (!memory.drained) refused.push(formatMemoryNotDrained(memory));
-  }
   if (!opts.curationEnabled && opts.ledgerRoot !== null) {
     const curation = await io.drainCurationQueue(opts.ledgerRoot);
     if (!curation.drained) refused.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
@@ -916,13 +881,12 @@ export async function settleManifestStep<T>(input: {
   readonly prior: ManifestSwitchSnapshot | null;
   readonly settingsPath: string;
   readonly gitRoot: string | null;
-  readonly memoryEnabled: boolean;
   readonly curationEnabled: boolean;
   readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
 }, io: ManifestSettlementIO): Promise<
   { kind: 'stop' } | { kind: 'continue'; value: T; runDrain: () => Promise<void> }
 > {
-  const { lock, state, priorReadable, prior, settingsPath, gitRoot, memoryEnabled, curationEnabled, curationMove } = input;
+  const { lock, state, priorReadable, prior, settingsPath, gitRoot, curationEnabled, curationMove } = input;
   const { persisted, intended } = state;
 
   const value = lock.ok ? lock.value : null;
@@ -954,7 +918,7 @@ export async function settleManifestStep<T>(input: {
       const drainRoot = await io.lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: persisted });
       if (drainRoot.warning !== null) io.warn(drainRoot.warning);
       const refused = await drainDisabledFeatureQueues({
-        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, curationEnabled, manifestWritten: persisted,
+        ledgerRoot: drainRoot.ledgerRoot, curationEnabled, manifestWritten: persisted,
         shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
       }, io.drain);
       for (const line of refused) io.warn(line);
@@ -969,10 +933,10 @@ export async function settleManifestStep<T>(input: {
  * nothing else, so the manifest keeps every recorded value — plugins, version,
  * installedAt and every feature — and only `features.hud` turns on. The
  * earlier shape rewrote the whole record as a HUD-only fresh install (ambient,
- * memory, curation, knowledge, rules and proxy all `false`, plugins `[]`) while
+ * curation, knowledge, rules and proxy all `false`, plugins `[]`) while
  * leaving those features' artifacts on disk: the record stopped describing the
  * machine, the next re-init seeded every feature off, and with
- * memory/curation/knowledge switched by the manifest alone
+ * curation and knowledge switched by the manifest alone
  * (D-FEATURES-NARROW-ONLY) a HUD install would have really disabled them
  * everywhere. `version` is kept too: --hud-only reinstalls no plugin, and a
  * bumped version would make the next init skip the upgrade it still owes.
@@ -1139,8 +1103,8 @@ export const initCommand = new Command('init')
   .option('--plugin <names>', 'Install specific plugin(s), comma-separated (e.g., implement,code-review)')
   .option('--ambient', 'Enable ambient mode (orchestrator charter + per-prompt reminder)')
   .option('--no-ambient', 'Disable ambient mode')
-  .option('--memory', 'Enable working memory (session context preservation)')
-  .option('--no-memory', 'Disable working memory hooks')
+  .addOption(new Option('--memory').hideHelp())
+  .addOption(new Option('--no-memory').hideHelp())
   .option('--hud', 'Enable HUD (git info, context usage, session stats)')
   .option('--no-hud', 'Disable HUD status line')
   .option('--knowledge', 'Enable feature knowledge bases')
@@ -1219,6 +1183,9 @@ export const initCommand = new Command('init')
       p.log.error(RETIRED_COMMAND_LINES.unreadableManifest(prior.error));
       process.exit(1);
     }
+    if (options.memory !== undefined) {
+      console.log(RETIRED_COMMAND_LINES.initFlag(options.memory ? '--memory' : '--no-memory'));
+    }
     const existingManifest = prior.ok ? prior.value : null;
     const target = getInstallTarget(claudeDir);
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
@@ -1238,7 +1205,7 @@ export const initCommand = new Command('init')
         } catch {
           content = '{}';
         }
-        const updated = addHudStatusLine(content, devflowDir);
+        const updated = addHudStatusLine(removeMemoryHooks(content), devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
@@ -1523,7 +1490,6 @@ export const initCommand = new Command('init')
 
     // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
     let ambientEnabled = seed.features.ambient;
-    let memoryEnabled = seed.features.memory;
     let hudEnabled = seed.features.hud;
     let knowledgeEnabled = seed.features.knowledge;
     let curationEnabled = seed.features.curation;
@@ -1712,7 +1678,6 @@ export const initCommand = new Command('init')
       // proxy is included: --proxy/--no-proxy CLI flags override the seed in non-interactive mode.
       const effectiveFeatures = applyCliToggles(seed.features, {
         ambient: options.ambient,
-        memory: options.memory,
         hud: options.hud,
         knowledge: options.knowledge,
         curation: options.curation,
@@ -1724,7 +1689,6 @@ export const initCommand = new Command('init')
         tracker: cliTrackerOverride ?? wizardTracker,
       });
       ambientEnabled = effectiveFeatures.ambient;
-      memoryEnabled = effectiveFeatures.memory;
       hudEnabled = effectiveFeatures.hud;
       knowledgeEnabled = effectiveFeatures.knowledge;
       curationEnabled = effectiveFeatures.curation;
@@ -1771,7 +1735,6 @@ export const initCommand = new Command('init')
       const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
       const summaryLines = [
         `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
-        `Working memory:  ${memoryEnabled ? 'enabled' : 'disabled (turn on: devflow memory --enable)'}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
         `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
         `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
@@ -1827,21 +1790,6 @@ export const initCommand = new Command('init')
           process.exit(0);
         }
         ambientEnabled = ambientChoice as boolean;
-      }
-
-      if (options.memory !== undefined) {
-        memoryEnabled = options.memory;
-      } else {
-        p.note(workingMemoryNote(), 'Working Memory');
-        const memoryChoice = await p.confirm({
-          message: 'Enable working memory?',
-          initialValue: seed.features.memory,
-        });
-        if (p.isCancel(memoryChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        memoryEnabled = memoryChoice;
       }
 
       if (options.hud !== undefined) {
@@ -2543,7 +2491,7 @@ export const initCommand = new Command('init')
     await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
-    // memory/curation/knowledge are the manifest's; a hand-written `features`
+    // curation and knowledge are the manifest's; a hand-written `features`
     // object here only narrows them and is carried, never written
     // (D-FEATURES-NARROW-ONLY; the managed write drops the retired top-level
     // per-repo keys). A managed
@@ -2580,7 +2528,7 @@ export const initCommand = new Command('init')
     // Deterministically ensure .devflow/ is gitignored at the repo root — independent
     // of every feature toggle. The always-on ensure-root-gitignore
     // hook covers projects that never re-run init; this covers the init-time path so a
-    // fresh install never tracks .devflow/. Decoupled from memory.
+    // fresh install never tracks .devflow/.
     if (gitRoot) {
       await ensureDevflowGitignore(gitRoot, verbose);
     }
@@ -2695,7 +2643,6 @@ export const initCommand = new Command('init')
     const priorReadable = existingManifest !== null;
     const coreFeatures = {
       ambient: ambientEnabled,
-      memory: memoryEnabled,
       hud: hudEnabled,
       knowledge: knowledgeEnabled,
       curation: curationEnabled,
@@ -2782,30 +2729,18 @@ export const initCommand = new Command('init')
         proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
       }, handle);
 
-      // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
+      // Configure hooks and the HUD statusLine in a single read-modify-write pass
       try {
         let content = await fs.readFile(settingsPath, 'utf-8');
         const original = content;
+        content = removeMemoryHooks(content);
 
         // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
         content = await convergeAmbientHooks(content, ambientEnabled, devflowDir);
 
-        // Capture hooks — always-on (like the context hook below), remove-then-add for
-        // upgrade safety. Queue-append only (capture-prompt/capture-turn/capture-question);
-        // each script gates its own per-queue write on the machine-wide switch, so there
-        // is no CLI-level enable/disable toggle here. Runs before convergeMemoryHooks below
-        // so capture-turn lands before memory-worker in the Stop array, matching what
-        // `devflow memory --enable` produces (AC-C2). The Stop hooks still run in
-        // parallel; the memory worker tolerates a not-yet-appended turn.
+        // Capture hooks are always registered. Each script gates its own work.
         const cleanedForCapture = removeCaptureHooks(content);
         content = addCaptureHooks(cleanedForCapture, devflowDir);
-
-        // Memory hooks — Stop (memory-worker), SessionStart (session-start-memory),
-        // PreCompact — through the same transform `devflow memory --enable/--disable`
-        // uses (D-FEATURES-NARROW-ONLY). Curate agent (spawned via
-        // session-start-context directive) handles decision/pitfall detection.
-        // Knowledge is handled in-command via write-through (knowledge_writeback MDS partial).
-        content = convergeMemoryHooks(content, memoryEnabled, devflowDir);
 
         // HUD statusLine
         content = hudEnabled
@@ -2869,7 +2804,6 @@ export const initCommand = new Command('init')
           if (!await commitInitSettings(settingsPath, content, handle)) return null;
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
-            p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
             p.log.info(`HUD ${hudEnabled ? 'enabled' : 'disabled'}`);
           }
         }
@@ -2894,6 +2828,8 @@ export const initCommand = new Command('init')
         knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
         features: {
           ...coreFeatures,
+          ...(existingManifest === null || options.reset ? { memory: false }
+            : Object.hasOwn(existingManifest.features, 'memory') ? { memory: existingManifest.features.memory } : {}),
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: enabledFlags,
@@ -2959,7 +2895,6 @@ export const initCommand = new Command('init')
       prior: existingManifest?.features ?? null,
       settingsPath,
       gitRoot,
-      memoryEnabled,
       curationEnabled,
       curationMove,
     }, {

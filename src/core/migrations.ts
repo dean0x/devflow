@@ -13,7 +13,6 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { pooled } from './pool.js';
-import { getMemoryDir } from './project-paths.js';
 import {
   EFFORT_INHERIT, LEGACY_AGENT_KEYS, canonicaliseAgentKeys, isMappingLimit, parseAgentMappingEnvelope, saveAgentMappingEnvelope,
   type ParseEnvelopeResult,
@@ -30,14 +29,7 @@ export type MigrationScope = 'global' | 'per-project';
 /**
  * D38: Discriminated union context types eliminate ISP violation.
  *
- * GlobalMigrationContext: only devflowDir — per-project fields (memoryDir,
- * projectRoot) are structurally absent, so migrations that accidentally
- * reference them fail at compile time rather than receiving empty-string
- * sentinels. claudeDir is dropped entirely (was present in original but never
- * consumed by any migration).
- *
- * PerProjectMigrationContext: adds memoryDir and projectRoot so per-project
- * migrations can access them without receiving '' sentinels.
+ * The per-project context adds projectRoot. A global migration does not have it.
  *
  * Migration.run uses a conditional type directly over these two concrete types;
  * a union alias is not needed.
@@ -50,7 +42,6 @@ export type GlobalMigrationContext = {
 export type PerProjectMigrationContext = {
   scope: 'per-project';
   devflowDir: string;
-  memoryDir: string;
   projectRoot: string;
 };
 
@@ -489,11 +480,9 @@ async function runPerProjectMigration(
     discoveredProjects,
     16,
     (projectRoot) => {
-      const memoryDir = getMemoryDir(projectRoot);
       return migration.run({
         scope: 'per-project',
         devflowDir: ctx.devflowDir,
-        memoryDir,
         projectRoot,
       });
     },
@@ -530,7 +519,7 @@ async function runPerProjectMigration(
  * runs every ID is already in the applied set and the loop is a no-op.
  *
  * @param ctx - devflowDir, the resolved machine root (`~/.devflow`) that also holds
- *   migrations.json; memoryDir and projectRoot are filled per-project
+ *   migrations.json; projectRoot is filled per project
  * @param discoveredProjects - absolute paths to discovered Claude-enabled project roots
  * @param registryOverride - override MIGRATIONS for testing (defaults to module-level MIGRATIONS)
  */

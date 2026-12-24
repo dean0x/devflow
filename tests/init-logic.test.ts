@@ -432,10 +432,7 @@ describe('substituteSettingsTemplate', () => {
   });
 });
 
-// AC-C2 end-state shape: the shipped settings.json template must seed all 5
-// always-on hooks (UserPromptSubmit/PostToolUse/Stop capture bundle + the
-// SessionStart/PreCompact memory-dream bundle) exactly, not rely on init's
-// addCaptureHooks runtime healing to fill gaps.
+// The template registers the capture and context hooks.
 describe('settings.json template: AC-C2 complete hook seed shape', () => {
   const TEMPLATE_PATH = path.resolve(__dirname, '..', 'src', 'targets', 'claude-code', 'templates', 'settings.json');
 
@@ -444,10 +441,10 @@ describe('settings.json template: AC-C2 complete hook seed shape', () => {
     return JSON.parse(raw).hooks;
   }
 
-  it('seeds all 5 always-on hook event types', async () => {
+  it('seeds the four hook events', async () => {
     const hooks = await loadHooks();
     expect(Object.keys(hooks).sort()).toEqual(
-      ['PostToolUse', 'PreCompact', 'SessionStart', 'Stop', 'UserPromptSubmit'].sort(),
+      ['PostToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit'],
     );
   });
 
@@ -464,25 +461,16 @@ describe('settings.json template: AC-C2 complete hook seed shape', () => {
     expect(hooks.PostToolUse[0].hooks[0].command).toContain('run-hook capture-question');
   });
 
-  it('Stop keeps the AC-C2 order: [capture-turn, memory-worker]', async () => {
+  it('Stop seeds capture-turn', async () => {
     const hooks = await loadHooks();
-    const commands = hooks.Stop.map((m) => m.hooks[0].command);
-    expect(commands[0]).toContain('run-hook capture-turn');
-    expect(commands[1]).toContain('run-hook memory-worker');
+    expect(hooks.Stop).toHaveLength(1);
+    expect(hooks.Stop[0].hooks[0].command).toContain('run-hook capture-turn');
   });
 
-  it('SessionStart keeps the AC-C2 order: [session-start-memory, session-start-context]', async () => {
+  it('SessionStart seeds session-start-context', async () => {
     const hooks = await loadHooks();
-    const commands = hooks.SessionStart.map((m) => m.hooks[0].command);
-    expect(commands).toHaveLength(2);
-    expect(commands[0]).toContain('run-hook session-start-memory');
-    expect(commands[1]).toContain('run-hook session-start-context');
-  });
-
-  it('PreCompact seeds pre-compact-memory', async () => {
-    const hooks = await loadHooks();
-    expect(hooks.PreCompact).toHaveLength(1);
-    expect(hooks.PreCompact[0].hooks[0].command).toContain('run-hook pre-compact-memory');
+    expect(hooks.SessionStart).toHaveLength(1);
+    expect(hooks.SessionStart[0].hooks[0].command).toContain('run-hook session-start-context');
   });
 });
 

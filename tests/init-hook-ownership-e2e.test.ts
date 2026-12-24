@@ -1,5 +1,5 @@
 /**
- * End-to-end (#391, D-EXACT-HOOK-OWNER): `devflow init`, and the memory and
+ * End-to-end (#391, D-EXACT-HOOK-OWNER): `devflow init`, and the
  * ambient toggles, touch only the hooks devflow wrote. A user's hook whose
  * command merely CONTAINS a devflow marker word — `capture-turn`,
  * `memory-worker`, `session-start-context`, `ensure-proxy`, ... — is theirs, and
@@ -110,13 +110,13 @@ afterEach(async () => {
 });
 
 describe('init and the feature toggles keep user hooks that mention devflow marker words (#391)', () => {
-  it('init, init --no-memory, memory --enable and ambient --disable touch only devflow\'s own hooks', async () => {
+  it('init and ambient --disable touch only devflow\'s own hooks', async () => {
     // `--security user`: the deny list lands in the sandboxed settings, beside the
     // hooks under test; `none` would reach the real managed file (D-TESTS-NO-SYSTEM-MANAGED).
     const common = ['--recommended', '--ambient', '--no-proxy', '--security', 'user'];
     const ours = (marker: string): string => `${runHook()} ${marker}`;
 
-    runCli('init', ...common, '--memory');
+    runCli('init', ...common);
     let hooks = await readHooks();
     expectUserGroupsIntact(hooks);
     // The older install's memory-worker left the shared group; its siblings stayed, in order.
@@ -125,22 +125,14 @@ describe('init and the feature toggles keep user hooks that mention devflow mark
     // Non-vacuity: init did register devflow's own hooks, each exactly once.
     for (const [event, marker] of [
       ['UserPromptSubmit', 'capture-prompt'], ['UserPromptSubmit', 'preamble'],
-      ['PostToolUse', 'capture-question'], ['Stop', 'capture-turn'], ['Stop', 'memory-worker'],
-      ['SessionStart', 'session-start-memory'], ['SessionStart', 'session-start-context'],
-      ['SessionStart', 'session-start-orchestrator'], ['PreCompact', 'pre-compact-memory'],
+      ['PostToolUse', 'capture-question'], ['Stop', 'capture-turn'],
+      ['SessionStart', 'session-start-context'],
+      ['SessionStart', 'session-start-orchestrator'],
     ] as const) {
       expect(commandsOn(hooks, event).filter((c) => c === ours(marker)), `${event} ${marker}`).toHaveLength(1);
     }
 
-    runCli('init', ...common, '--no-memory');
-    hooks = await readHooks();
-    expectUserGroupsIntact(hooks);
     expect(commandsOn(hooks, 'Stop')).not.toContain(ours('memory-worker'));
-
-    runCli('memory', '--enable');
-    hooks = await readHooks();
-    expectUserGroupsIntact(hooks);
-    expect(commandsOn(hooks, 'Stop')).toContain(ours('memory-worker'));
 
     runCli('ambient', '--disable');
     hooks = await readHooks();

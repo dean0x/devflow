@@ -50,12 +50,6 @@ export interface AgentRow {
   readonly installed: boolean;
   /** True when the agent name exists in the plugin registry. False for orphan rows. */
   readonly inRegistry: boolean;
-  /**
-   * True for the row of a background worker (D-WORKER-AGENTS). It has no
-   * installed agent file, takes only the worker value domain, and its STATE is
-   * always 'worker'.
-   */
-  readonly worker: boolean;
 }
 
 /** Full TUI state — immutable by convention. */
@@ -103,7 +97,6 @@ export interface PickerAxes {
 
 export const EFFORT_CYCLE: readonly EffortStop[] = ['default', ...EFFORT_LEVELS, EFFORT_INHERIT];
 const CLAUDE_MODEL_CYCLE: readonly string[] = ['default', ...CLAUDE_MODEL_ALIASES];
-const WORKER_EFFORT_CYCLE: readonly EffortStop[] = ['default', ...EFFORT_LEVELS];
 
 /** D-MODEL-CHOICES: Build the axes once. Keep unavailable families for display only. */
 export function buildPickerAxes(catalog: ExternalModelCatalog, offered: ReadonlySet<RoutingProviderId>): PickerAxes {
@@ -140,7 +133,7 @@ export function persistedProviderFor(row: AgentRow): RoutingProviderId | undefin
 }
 
 export function choiceFor(row: AgentRow, picker: PickerAxes): ModelChoice | undefined {
-  if (row.worker || (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven'))) return undefined;
+  if (!isDirtyModel(row) && (row.savedPair?.kind === 'mismatch' || row.savedPair?.kind === 'unproven')) return undefined;
   const choice = picker.choices.get(persistedModelFor(row));
   return choice?.provider === persistedProviderFor(row) ? choice : undefined;
 }
@@ -152,7 +145,7 @@ export function choiceFor(row: AgentRow, picker: PickerAxes): ModelChoice | unde
  */
 export function lockedProviderFor(row: AgentRow, picker: PickerAxes): RoutingProviderId | undefined {
   const provider = row.configuredProvider;
-  return row.worker || provider === undefined || picker.models.has(provider) ? undefined : provider;
+  return provider === undefined || picker.models.has(provider) ? undefined : provider;
 }
 
 /**
@@ -166,7 +159,6 @@ export function lockedReason(provider: RoutingProviderId, relayOutdated: boolean
 }
 
 export function effortCycleFor(row: AgentRow, picker: PickerAxes): readonly EffortStop[] {
-  if (row.worker) return WORKER_EFFORT_CYCLE;
   const choice = choiceFor(row, picker);
   return choice === undefined ? EFFORT_CYCLE : picker.efforts.get(choice.modelLine) ?? EFFORT_CYCLE;
 }
@@ -245,13 +237,10 @@ export function unsavedCount(rows: readonly AgentRow[]): number {
  * model would keep showing 'saved-inactive' even though 'opus' is what gets
  * written. Mirroring the merge rule keeps display and persistence in lockstep.
  *
- * A worker row (D-WORKER-AGENTS) has no installed file and cannot be dormant,
- * so it bypasses classification and is always 'worker'.
  *
  * Pure function, no I/O.
  */
 export function rowState(row: AgentRow, view: Pick<AgentsViewState, 'proxyEnabled' | 'providerUsable'>): AgentState {
-  if (row.worker) return 'worker';
   return classifyAgentState({
     configured: persistedModelFor(row),
     proxyEnabled: view.proxyEnabled,
@@ -299,7 +288,6 @@ function cycleField(row: AgentRow, field: ActiveField, forward: boolean, picker:
   const cycle = forward ? cycleNext : cyclePrev;
   if (field === 'effort') return { ...row, configuredEffort: cycle(effortCycleFor(row, picker), row.configuredEffort) };
   if (field === 'provider') {
-    if (row.worker) return row;
     const current = persistedProviderFor(row) ?? 'claude';
     const next = cycle(providerCycleFor(row, picker), current);
     if (next === current) return row;
@@ -313,7 +301,7 @@ function cycleField(row: AgentRow, field: ActiveField, forward: boolean, picker:
   // No choices for a saved provider. Keep the line until a deliberate provider change or reset.
   if (models === undefined) return row;
   const sameProvider = row.originalProvider === row.configuredProvider;
-  const pin = sameProvider && !row.worker && row.dormantModel === null && !models.includes(row.originalModel)
+  const pin = sameProvider && row.dormantModel === null && !models.includes(row.originalModel)
     ? row.originalModel : undefined;
   return { ...row, configuredModel: cycle(models, row.configuredModel, pin) };
 }
@@ -368,21 +356,15 @@ export interface InitRowInput {
    * (keys in agent-models.json not present in the registry).
    */
   inRegistry: boolean;
-  /**
-   * True for the row of a background worker (D-WORKER-AGENTS). Optional: omitted
-   * means an ordinary agent row.
-   */
-  worker?: boolean;
 }
 
 /** D-MODEL-PROVIDER-PAIR: Preserve the exact saved line; never turn an ID into a family. */
 export function buildRow(input: InitRowInput): AgentRow {
-  const worker = input.worker === true;
   const pair = input.savedPair;
   const inferred = pair?.kind === 'agreed' || pair?.kind === 'legacy' ? pair.provider ?? undefined : undefined;
   const provider = input.savedProvider ?? inferred;
   const rejected = pair?.kind === 'mismatch' || pair?.kind === 'unproven';
-  const dormant = !worker && !rejected && isDormantExternalModel(input.savedModel, input.proxyEnabled);
+  const dormant = !rejected && isDormantExternalModel(input.savedModel, input.proxyEnabled);
   const configuredModel = dormant ? 'default' : input.savedModel ?? 'default';
   const configuredEffort = input.savedEffort ?? 'default';
 
@@ -400,7 +382,6 @@ export function buildRow(input: InitRowInput): AgentRow {
     dormantModel: dormant ? (input.savedModel ?? null) : null,
     installed: input.installed,
     inRegistry: input.inRegistry,
-    worker,
   };
 }
 
@@ -433,8 +414,7 @@ export function reduce(input: AgentsViewState, key: string): ReduceResult {
       const newOffset = adjustViewport(newCursor, viewportOffset, viewportHeight, n);
       if (newCursor === cursor && newOffset === viewportOffset) return { state, intent: 'none' };
       return {
-        state: { ...state, cursor: newCursor, viewportOffset: newOffset,
-          activeField: activeField === 'provider' && rows[newCursor].worker ? 'model' : activeField },
+        state: { ...state, cursor: newCursor, viewportOffset: newOffset },
         intent: 'none',
       };
     }
@@ -446,8 +426,7 @@ export function reduce(input: AgentsViewState, key: string): ReduceResult {
       const newOffset = adjustViewport(newCursor, viewportOffset, viewportHeight, n);
       if (newCursor === cursor && newOffset === viewportOffset) return { state, intent: 'none' };
       return {
-        state: { ...state, cursor: newCursor, viewportOffset: newOffset,
-          activeField: activeField === 'provider' && rows[newCursor].worker ? 'model' : activeField },
+        state: { ...state, cursor: newCursor, viewportOffset: newOffset },
         intent: 'none',
       };
     }
@@ -455,7 +434,7 @@ export function reduce(input: AgentsViewState, key: string): ReduceResult {
     case 'tab': {
       let newField: ActiveField = 'model';
       if (activeField === 'model') newField = 'effort';
-      if (activeField === 'effort' && !rows[cursor]?.worker) newField = 'provider';
+      if (activeField === 'effort') newField = 'provider';
       return { state: { ...state, activeField: newField }, intent: 'none' };
     }
 

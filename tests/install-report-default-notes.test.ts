@@ -108,8 +108,8 @@ describe('unsavedManifestLines', () => {
     }]);
   });
 
-  it('reports no change and keeps the capture clause when only memory is on', () => {
-    const prior = { ...REINIT.saved, curation: false };
+  it('reports no change and keeps the capture clause when curation is on', () => {
+    const prior = REINIT.saved;
     expect(unsavedManifestLines({ ...UNSAVED, priorReadable: true, prior, intended: prior })).toEqual([{
       level: 'warn',
       message: 'Settings were not saved, so the saved settings stay as they are until devflow init succeeds. Session capture stays on.',
@@ -126,7 +126,7 @@ describe('unsavedManifestLines', () => {
     expect(unsavedManifestLines({ ...UNSAVED, priorReadable: true, prior, intended })).toEqual([{
       level: 'warn',
       message: 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
-        'Ambient mode on, Working memory off, HUD on, Knowledge on, Curation off, Rules on, ' +
+        'Ambient mode on, HUD on, Knowledge on, Curation off, Rules on, ' +
         'Behavior off, TDD on, Design off, Proxy off, Compliance off.',
     }]);
   });

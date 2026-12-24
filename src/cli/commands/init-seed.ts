@@ -36,7 +36,6 @@ import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/t
 /** Per-feature boolean state for the init seed. */
 export interface FeatureSeed {
   ambient: boolean;
-  memory: boolean;
   hud: boolean;
   knowledge: boolean;
   curation: boolean;
@@ -86,7 +85,6 @@ export interface FeatureSeed {
  */
 export const FEATURE_DEFAULTS: FeatureSeed = {
   ambient: false,
-  memory: false,
   hud: true,
   knowledge: true,
   curation: false,
@@ -121,7 +119,7 @@ export interface InitSeed {
  * manifest.features, with registry defaults when the manifest is absent.
  *
  * D-FEATURES-NARROW-ONLY (src/core/feature-switch.ts): the machine switches for
- * memory, curation and knowledge are recorded in the manifest alone (a repository
+ * curation and knowledge are recorded in the manifest alone (a repository
  * only narrows them at read time), so the seed takes no per-repo input at all. Seeding from whatever repo init happens to run in
  * would flip the switch for EVERY repo as a side effect — a stale per-repo
  * `true` would silently re-enable a feature the user turned off. State-aware
@@ -147,7 +145,6 @@ export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed 
   const rawTracker = manifest?.features.tracker ?? FEATURE_DEFAULTS.tracker;
   const tracker = { ...rawTracker };
 
-  const memory = manifest?.features.memory ?? FEATURE_DEFAULTS.memory;
   const knowledge = manifest?.features.knowledge ?? FEATURE_DEFAULTS.knowledge;
   const curation = manifest?.features.curation ?? FEATURE_DEFAULTS.curation;
   // The raw stored level, with no default operator: `??` would turn a stored `null`
@@ -156,7 +153,7 @@ export function resolveSeedFeatures(manifest: ManifestData | null): FeatureSeed 
   const gateLevel = manifest?.features.gateLevel;
 
   const design = isOptInFeatureOn(manifest, 'design');
-  return { ambient, memory, hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
+  return { ambient, hud, knowledge, curation, rules, proxy, behavior, tdd, design, compliance, tracker, gateLevel };
 }
 
 /**
@@ -442,7 +439,6 @@ export function applyCliToggles(
 ): FeatureSeed {
   return {
     ambient: toggles.ambient ?? base.ambient,
-    memory: toggles.memory ?? base.memory,
     hud: toggles.hud ?? base.hud,
     knowledge: toggles.knowledge ?? base.knowledge,
     curation: toggles.curation ?? base.curation,

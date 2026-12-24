@@ -41,10 +41,6 @@ describe('AGENT_STATE_LABELS', () => {
     expect(AGENT_STATE_LABELS['unknown']).toBe('unknown');
   });
 
-  it('worker label is "worker" (D-WORKER-AGENTS row state, never produced by classifyAgentState)', () => {
-    const state: AgentState = 'worker';
-    expect(AGENT_STATE_LABELS[state]).toBe('worker');
-  });
 });
 
 // ---------------------------------------------------------------------------

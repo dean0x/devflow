@@ -301,8 +301,7 @@ fi
 # run. A CLI whose version is read and is older than MEMORY_MIN_PERMISSION_VERSION, the
 # lowest version on which the worker's write was measured to be limited to its staged
 # file, gets no run at all: the queue is kept and the run's `Run:` line says below-floor.
-# `devflow init` states this version; src/cli/commands/memory.ts holds the same value, and
-# a test holds the two equal. The probe runs here, once $CLAUDE_BIN has resolved and the link check has
+# The probe runs once $CLAUDE_BIN has resolved and the link check has
 # passed, and before the lock is taken, so a slow or hung `--version` can never extend
 # the lock's hold. It is bounded by DEVFLOW_BG_VERSION_PROBE_SECS (default 10, at most
 # 60; tests override it as they do DEVFLOW_BG_WATCHDOG_SECS) with the watchdog's
@@ -1033,10 +1032,7 @@ EOF
 )
 
 # --- Model and effort (D-MEMORY-WORKER-LEAN) ---
-# One authority: WORKER_AGENTS.memory in src/core/agent-models.ts, which `devflow
-# agents` shows as the worker's default. The two defaults below are that row spelled
-# out for bash, held equal to it by tests/agent-models-worker.test.ts, as are the
-# alias and effort lists and the name rules. A personal `agents.memory` entry in
+
 # $HOME/.devflow/agent-models.json (the machine root; nothing relocates it) overrides
 # them. Each field is validated on its own against the worker domain, so a bad model
 # keeps a good effort and the reverse:

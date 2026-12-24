@@ -39,8 +39,6 @@
  * directory. Each cell starts from the same tree: the harness snapshots the whole
  * sandbox (contents included) before the matrix and restores it after every cell,
  * so a cell records what that hook writes on its own, independent of test order.
- * `memory-worker` is skipped by name: it launches a detached `claude -p` worker that
- * outlives the hook, so its writes are neither bounded nor attributable to it.
  */
 
 import { spawnSync } from 'child_process'
@@ -72,12 +70,12 @@ export interface InstallConfig {
  * `devflow init` accepts; install-snapshot.test.ts holds it to the commander definition.
  */
 export const INSTALL_CONFIGS: readonly InstallConfig[] = [
-  { name: 'github', initArgs: ['--recommended', '--ambient', '--curation', '--memory', '--security', 'user'] },
+  { name: 'github', initArgs: ['--recommended', '--ambient', '--curation', '--security', 'user'] },
   { name: 'jira-hipaa', initArgs: ['--tracker', 'jira', '--compliance', 'hipaa', '--security', 'user'] },
   {
     name: 'all-off',
     initArgs: [
-      '--no-ambient', '--no-memory', '--no-hud', '--no-knowledge', '--no-curation',
+      '--no-ambient', '--no-hud', '--no-knowledge', '--no-curation',
       '--no-rules', '--no-proxy', '--no-behavior', '--no-compliance', '--security', 'user',
     ],
   },
@@ -522,11 +520,6 @@ export function installGoldenHeader(config: InstallConfig): string[] {
 export const HOOK_LOCATIONS = ['root', 'subdir', 'worktree', 'non-git'] as const
 export type HookLocation = typeof HOOK_LOCATIONS[number]
 
-/** Hooks the matrix never runs, by name, with the reason recorded in the golden. */
-export const SKIPPED_HOOKS: Readonly<Record<string, string>> = {
-  'memory-worker': 'launches a detached claude -p worker that outlives the hook; its writes are not the hook\'s',
-}
-
 export function locationDir(sb: Sandbox, location: HookLocation): string {
   switch (location) {
     case 'root': return sb.repo
@@ -677,7 +670,6 @@ export function runHookCell(sb: Sandbox, baseline: TreeState, hook: InstalledHoo
   return normaliseText([`exit ${exit}`, ...(writes.length === 0 ? ['(no writes)'] : writes)].join('\n'), n)
 }
 
-export const skippedCellBody = (hook: InstalledHook): string => `SKIPPED: ${SKIPPED_HOOKS[hook.name]}`
 
 export function hookMatrixHeader(): string[] {
   const config = findConfig(HOOK_MATRIX_CONFIG)
@@ -698,7 +690,7 @@ export function captureHookMatrix(sb: Sandbox, n: Normaliser): Section[] {
   const sections: Section[] = []
   for (const location of HOOK_LOCATIONS) {
     for (const hook of hooks) {
-      const body = hook.name in SKIPPED_HOOKS ? skippedCellBody(hook) : runHookCell(sb, baseline, hook, location, n)
+      const body = runHookCell(sb, baseline, hook, location, n)
       sections.push({ heading: cellHeading(location, hook), body })
     }
   }

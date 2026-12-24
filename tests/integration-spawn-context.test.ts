@@ -19,7 +19,6 @@ import * as path from 'path';
 import { ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { REDIRECT_ENV_VARS, assertTempHome } from './setup/home-isolation.js';
 import { countCaptureHooks } from '../src/cli/commands/capture.js';
-import { countMemoryHooks } from '../src/cli/commands/memory.js';
 import {
   BEFORE_ALL_TIMEOUT_MS,
   CREDENTIAL_NAMES,
@@ -507,7 +506,7 @@ describe('installDevflow', () => {
     expect(existsSync(path.join(agents, 'validate.md'))).toBe(true);
     expect(existsSync(path.join(agents, 'test.md'))).toBe(true);
     const settings = readFileSync(path.join(ctx.home, '.claude', 'settings.json'), 'utf-8');
-    expect(countMemoryHooks(settings)).toBe(0);
+    expect(settings).not.toMatch(/run-hook (?:memory-worker|session-start-memory|pre-compact-memory)/);
     expect(countCaptureHooks(settings)).toBe(0);
     const manifest = JSON.parse(readFileSync(path.join(ctx.home, '.devflow', 'manifest.json'), 'utf-8')) as {
       features: { memory: boolean; learning: boolean };

@@ -182,10 +182,10 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'release installed. Init deletes them on upgrade.',
   },
   {
-    path: 'src/cli/commands/memory.ts',
+    path: 'src/cli/commands/legacy-hooks.ts',
     pattern: /'(?:stop-update|session-end)-learning'/,
     reason:
-      'The memory command sweeps the retired hook suffixes that an older release registered ' +
+      'Init and uninstall sweep the retired hook suffixes that an older release registered ' +
       'in the settings file.',
   },
   {
@@ -387,11 +387,6 @@ export const TEST_TITLE_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
     path: 'tests/shell-hooks.test.ts',
     pattern: /\bagents\.learning\b/,
     reason: 'The title names the pre-rename agent key that the model lookup still reads as a fallback.',
-  },
-  {
-    path: 'tests/memory.test.ts',
-    pattern: /\b(?:stop-update|session-end)-learning\b/,
-    reason: 'The title names the retired hook files that the memory command removes from the settings.',
   },
   {
     path: 'tests/decisions/index-content.test.ts',

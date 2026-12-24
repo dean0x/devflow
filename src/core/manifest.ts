@@ -49,7 +49,8 @@ export interface ManifestData {
   knownPlugins?: string[];
   features: {
     ambient: boolean;
-    memory: boolean;
+    /** Raw choice for downgrade compatibility. Do not set this on an existing install. */
+    memory?: unknown;
     hud: boolean;
     /** Absent (with no legacy `kb`) reads as true — D-FEATURES-ABSENT-ON in readManifest */
     knowledge: boolean;
@@ -207,10 +208,8 @@ function parseManifestFlags(
 }
 
 /**
- * Check for a version, a plugin list, a `features` object with boolean `ambient`
- * and `memory`, and string `installedAt` and `updatedAt`.
- * Raw readers require a stored `memory` boolean. {@link readManifest} supplies
- * `true` before this check if the key is absent.
+ * Check for a version, a plugin list, a `features` object with boolean `ambient`,
+ * and string `installedAt` and `updatedAt`.
  */
 export function hasRequiredManifestFields(data: Record<string, unknown>): boolean {
   const features = data.features as Record<string, unknown> | undefined;
@@ -220,7 +219,6 @@ export function hasRequiredManifestFields(data: Record<string, unknown>): boolea
     typeof features !== 'object' ||
     features === null ||
     typeof features.ambient !== 'boolean' ||
-    typeof features.memory !== 'boolean' ||
     typeof data.installedAt !== 'string' ||
     typeof data.updatedAt !== 'string'
   );
@@ -235,7 +233,7 @@ interface ManifestReadOptions {
  * Read and parse the manifest file. Returns null if missing or corrupt.
  *
  * Self-heals the following on-disk inconsistencies:
- * - features.memory absent → true (D-FEATURES-ABSENT-ON); a non-boolean value is rejected
+ * - features.memory passes through as stored for downgrade compatibility
  * - features.kb → features.knowledge rename (both absent → true, D-FEATURES-ABSENT-ON)
  * - the curation switch (features.curation beside its pre-rename copy features.learning,
  *   and the oldest features.decisions) resolves by the machine rule — false in either
@@ -298,14 +296,10 @@ async function readManifestSnapshot(
     const rawFeatures = raw.features;
     if (typeof rawFeatures !== 'object' || rawFeatures === null || Array.isArray(rawFeatures)) return unreadable;
 
-    // Runtime gates read an absent memory key as on. Keep that state on re-init.
-    const memoryMissing = !Object.hasOwn(rawFeatures, 'memory');
-    const data: Record<string, unknown> = memoryMissing
-      ? { ...raw, features: { ...rawFeatures, memory: true } }
-      : raw;
+    const data: Record<string, unknown> = raw;
     const recovered = hasBom || !hasRequiredManifestFields(data);
     if (recovered && !recoverChoices) return unreadable;
-    const features = data.features as Record<string, unknown>;
+    const features = rawFeatures as Record<string, unknown>;
 
     // Self-heal: rename features.kb → features.knowledge on disk.
     // Coalesce: features.knowledge wins; fall back to features.kb; default ON.
@@ -347,7 +341,6 @@ async function readManifestSnapshot(
     // (a disagreeing pair, one key alone and neither key all heal); once healed,
     // the pair holds and a second read writes nothing.
     const needsHeal =
-      memoryMissing ||
       features.kb !== undefined ||
       features.decisions !== undefined ||
       features.curation !== curation ||
@@ -372,7 +365,7 @@ async function readManifestSnapshot(
       knownPlugins,
       features: {
         ambient: features.ambient === true,
-        memory: features.memory === true,
+        ...(Object.hasOwn(features, 'memory') ? { memory: features.memory } : {}),
         hud: typeof features.hud === 'boolean' ? features.hud : recoverChoices,
         knowledge,
         curation,
@@ -472,7 +465,7 @@ function withCurationMirror(features: ManifestData['features']): Record<string, 
  * Update a single feature field in the manifest. No-op when no manifest exists.
  * Reads, mutates, and writes atomically. The `updatedAt` timestamp is always refreshed.
  *
- * Use this in toggle commands (ambient, hud, memory, decisions, security) instead of
+ * Use this in toggle commands (ambient, hud, curation, security) instead of
  * the repeated read → if-exists → mutate → write pattern.
  */
 export async function syncManifestFeature<K extends keyof ManifestData['features']>(
@@ -579,7 +572,7 @@ export async function removeManifestPlugins(
  * record as `removeManifestPlugins` does, and a heal would rewrite a manifest the uninstall did not mean to
  * touch (and write through a link in a legacy local install).
  *
- * A record must hold every required field, including a `memory` boolean.
+ * A record must hold every required field.
  * If the record does not pass this check, return null so the caller can tell
  * "nothing recorded" from "nothing installed". Skip entries that are not strings.
  */

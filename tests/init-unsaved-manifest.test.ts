@@ -16,11 +16,11 @@ import type { ManifestData } from '../src/core/manifest.js';
 import { makeManifest } from './helpers.js';
 
 const PRIOR = makeManifest().features;
-const DISABLED = { ...PRIOR, ambient: false, memory: false, curation: false };
+const DISABLED = { ...PRIOR, ambient: false, curation: false };
 const CAPTURE = addCaptureHooks('{}', '/devflow');
 const CAPTURE_WARNING = 'Settings were not saved. Session capture stays on until devflow init succeeds.';
 const RESET_WARNING = 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
-  'Ambient mode on, Working memory on, Curation on. Session capture stays on.';
+  'Ambient mode on, Curation on. Session capture stays on.';
 const SETTINGS_PATH = '/claude/settings.json';
 const GIT_ROOT = '/repo-worktree';
 const LEDGER_ROOT = '/repo';
@@ -33,7 +33,6 @@ function settlementIO(settings = CAPTURE) {
     readSettings: vi.fn(async () => settings),
     lookupDrainLedgerRoot: vi.fn(async () => ({ ledgerRoot: LEDGER_ROOT, warning: null })),
     drain: {
-      drainMemoryQueue: vi.fn(async () => ({ drained: true } as const)),
       drainCurationQueue: vi.fn(async () => ({ drained: true } as const)),
     },
   };
@@ -64,14 +63,13 @@ function fixture(prior: Features | null, intended: Features = DISABLED) {
   const log = settlementIO();
   const settle = (lock: ManifestLockResult<ManifestTrackerOutcome>) => settleManifestStep({
     lock, state, priorReadable: prior !== null, prior, settingsPath: SETTINGS_PATH,
-    gitRoot: GIT_ROOT, memoryEnabled: intended.memory, curationEnabled: intended.curation,
+    gitRoot: GIT_ROOT, curationEnabled: intended.curation,
     curationMove: { leftAlone: [] },
   }, log);
   return { state, stillHeld, io, captureIO, settings: () => settings, persist, log, settle };
 }
 
 function expectNoDrain({ drain }: ReturnType<typeof settlementIO>): void {
-  expect(drain.drainMemoryQueue).not.toHaveBeenCalled();
   expect(drain.drainCurationQueue).not.toHaveBeenCalled();
 }
 
@@ -122,10 +120,10 @@ describe('settleManifestStep', () => {
   });
 
   it.each([
-    ['HUD off', { ...PRIOR, memory: false, hud: false }, 'so these keep their old values until devflow init succeeds: HUD on.'],
-    ['no change', { ...PRIOR, memory: false }, 'so the saved settings stay as they are until devflow init succeeds.'],
+    ['HUD off', { ...PRIOR, hud: false }, 'so these keep their old values until devflow init succeeds: HUD on.'],
+    ['no change', { ...PRIOR }, 'so the saved settings stay as they are until devflow init succeeds.'],
   ] as const)('warns once and retains the capture clause on an unsaved run with %s', async (_name, intended, warning) => {
-    const run = fixture({ ...PRIOR, memory: false }, intended);
+    const run = fixture({ ...PRIOR }, intended);
     const step = await run.settle({ ok: true, value: await run.persist() });
     if (step.kind !== 'continue') throw new Error('Expected init to continue');
     await step.runDrain();
@@ -254,7 +252,6 @@ describe('settleManifestStep', () => {
     if (step.kind !== 'continue') throw new Error('Expected init to continue');
     await step.runDrain();
 
-    expect(run.log.drain.drainMemoryQueue.mock.calls).toEqual([[GIT_ROOT]]);
     expect(run.log.drain.drainCurationQueue.mock.calls).toEqual([[LEDGER_ROOT]]);
     expect(run.log.warn).not.toHaveBeenCalled();
     expect(run.log.setExitCode).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import {
   devflowHookOwner,
+  HOOKS_DIR_SUFFIX,
   hasHook,
   removeHooks,
   type Settings,
@@ -26,7 +27,7 @@ const isDreamHook = devflowHookOwner([SPAWN_DREAM_WORKER_MARKER]);
  * Remove the spawn-dream-worker hook from settings JSON.
  * Idempotent — returns unchanged JSON if hook not present.
  * Removes the single hook, so the other hooks of its matcher group and every
- * other SessionStart group (session-start-memory, session-start-context) stay in place.
+ * other SessionStart group stay in place.
  */
 export function removeDreamHook(settingsJson: string): string {
   const settings: Settings = JSON.parse(settingsJson);
@@ -43,4 +44,26 @@ export function removeDreamHook(settingsJson: string): string {
 export function hasDreamHook(input: string | Settings): boolean {
   const settings: Settings = typeof input === 'string' ? JSON.parse(input) : input;
   return hasHook(settings, 'SessionStart', isDreamHook);
+}
+
+const MEMORY_HOOK_OWNERS = {
+  UserPromptSubmit: devflowHookOwner(['prompt-capture-memory', 'sidecar-dispatch', 'dream-dispatch'], [
+    `${HOOKS_DIR_SUFFIX}prompt-capture-memory.sh`,
+  ]),
+  Stop: devflowHookOwner(['memory-worker', 'stop-update-memory', 'stop-update-learning', 'sidecar-capture', 'dream-capture'], [
+    `${HOOKS_DIR_SUFFIX}stop-update-memory.sh`,
+  ]),
+  SessionStart: devflowHookOwner(['session-start-memory'], [`${HOOKS_DIR_SUFFIX}session-start-memory.sh`]),
+  PreCompact: devflowHookOwner(['pre-compact-memory'], [`${HOOKS_DIR_SUFFIX}pre-compact-memory.sh`]),
+  SessionEnd: devflowHookOwner(['session-end-learning', 'session-end-decisions', 'session-end-knowledge-refresh', 'sidecar-evaluate', 'dream-evaluate']),
+} as const;
+
+/** Remove exact Devflow hook registrations. Keep other hooks in the same matcher. */
+export function removeMemoryHooks(settingsJson: string): string {
+  const settings: Settings = JSON.parse(settingsJson);
+  let changed = false;
+  for (const [event, ownsHook] of Object.entries(MEMORY_HOOK_OWNERS)) {
+    if (removeHooks(settings, event, ownsHook)) changed = true;
+  }
+  return changed ? JSON.stringify(settings, null, 2) + '\n' : settingsJson;
 }

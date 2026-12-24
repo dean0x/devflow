@@ -1,7 +1,7 @@
 /**
  * Shared hook types and hook-ownership helpers for Claude Code settings.json.
  * Used by every module that registers or removes a devflow hook (ambient.ts,
- * capture.ts, memory.ts, context.ts, proxy.ts, legacy-hooks.ts).
+ * capture.ts, context.ts, proxy.ts, legacy-hooks.ts).
  *
  * NOTE: hud.ts uses a structurally different Settings type (statusLine, not hooks)
  * and is intentionally excluded from this shared module.

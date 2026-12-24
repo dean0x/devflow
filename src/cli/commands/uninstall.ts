@@ -16,9 +16,8 @@ import { readInstallManifest, readManifest, readManifestPlugins, removeManifestP
 import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
 import { removeAmbientHook } from './ambient.js';
-import { removeMemoryHooks } from './memory.js';
 import { removeCaptureHooks } from './capture.js';
-import { removeDreamHook } from './legacy-hooks.js';
+import { removeDreamHook, removeMemoryHooks } from './legacy-hooks.js';
 import { removeHudStatusLine } from './hud.js';
 import { removeContextHook } from './context.js';
 import { applyProxyTeardownToSettings } from './proxy.js';
@@ -1632,19 +1631,21 @@ export async function runSelectivePhaseForScope(opts: {
     }
   }
 
-  // Clean up ambient hook if ambient plugin is being removed
-  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient')) {
-    const settingsPath = path.join(claudeDir, 'settings.json');
-    try {
-      const settings = await fs.readFile(settingsPath, 'utf-8');
-      const updated = await removeAmbientHook(settings, { purgeLegacyRule: scope === 'user' });
-      if (updated !== settings && await mayChange(settingsPath)) {
-        await writeSettingsFileAtomic(settingsPath, updated);
-        if (verbose) {
-          p.log.success('Ambient mode hooks removed from settings.json');
-        }
-      }
-    } catch { /* settings.json may not exist */ }
+  const { settingsPath } = getInstallTarget(claudeDir);
+  try {
+    const original = await fs.readFile(settingsPath, 'utf-8');
+    let content = removeMemoryHooks(original);
+    if (selectedPlugins.some(sp => sp.name === 'devflow-ambient')) {
+      content = await removeAmbientHook(content, { purgeLegacyRule: scope === 'user' });
+    }
+    if (content !== original && await mayChange(settingsPath)) {
+      await writeTargetSettings(settingsPath, content);
+      if (verbose) p.log.success('Devflow hooks removed from settings.json');
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      p.log.warn('Could not update settings.json. Run devflow init to clean up old hook registrations.');
+    }
   }
 
   logLinkReport(links);

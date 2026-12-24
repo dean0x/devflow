@@ -5,7 +5,6 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { encodeProjectDir } from '../../scripts/token-audit/discover.js';
 import { removeCaptureHooks, countCaptureHooks } from '../../src/cli/commands/capture.js';
-import { countMemoryHooks } from '../../src/cli/commands/memory.js';
 import { ROOT, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { REDIRECT_ENV_VARS } from '../setup/home-isolation.js';
 
@@ -331,7 +330,7 @@ export function installDevflow(
   const settingsPath = path.join(ctx.home, '.claude', 'settings.json');
   const settings = removeCaptureHooks(readFileSync(settingsPath, 'utf-8'));
   writeFileSync(settingsPath, settings, 'utf-8');
-  if (countMemoryHooks(settings) !== 0) throw new Error('settings.json holds a memory hook');
+  if (/run-hook (?:memory-worker|session-start-memory|pre-compact-memory)/.test(settings)) throw new Error('settings.json holds a memory hook');
   if (countCaptureHooks(settings) !== 0) throw new Error('settings.json holds a capture hook');
 
   const changed = statusChange(statusBefore, initWrittenStatus(readStatus(env)));

@@ -24,8 +24,7 @@
  * D-SPAWN-BUDGET: every CLI spawn here is a full install, so each config runs
  * init, re-init and uninstall exactly once — 9 CLI spawns: the three for github and
  * jira-hipaa in-process, and the same three for all-off inside TP-8's generator run
- * — plus 32 hook spawns (the matrix's 36 cells less its 4 skipped memory-worker
- * cells). No counter enforces the number; the file's structure holds it.
+ * The hook matrix starts one child for each cell. No counter enforces the number; the file's structure holds it.
  * `all-off` has no in-process describe: TP-8 regenerates exactly that config and
  * compares the WHOLE file byte-for-byte, so its TP-2, TP-5 and TP-6 claims are all
  * proven there, through the generator's own path, for no extra spawn.
@@ -40,11 +39,11 @@ import * as path from 'path'
 import { initCommand } from '../src/cli/commands/init.js'
 import { ROOT, loadGolden, requireBuiltCli } from './helpers.js'
 import {
-  HOOK_LOCATIONS, HOOK_MATRIX_CONFIG, HOOK_MATRIX_GOLDEN, INSTALL_CONFIGS, SKIPPED_HOOKS, SUBPROCESS_TIMEOUT_MS,
+  HOOK_LOCATIONS, HOOK_MATRIX_CONFIG, HOOK_MATRIX_GOLDEN, INSTALL_CONFIGS, SUBPROCESS_TIMEOUT_MS,
   REINIT_HEADING, UNINSTALL_HEADINGS, baselineSections, buildNormaliser, captureBaseline, captureInstall, captureUninstall,
   cellHeading, diffTree, findConfig, lineDiff, installGoldenName, installedHooks, matrixNormaliser, noSwitchDrift, normaliseText,
   parseCellHeading, parseGolden, pathSlug, readPackageVersion, readSandbox, removeSandbox, renderManifest,
-  renderReinitDiff, renderSettings, resolveOnPath, runCliOk, runHookCell, sandboxChildEnv, skippedCellBody,
+  renderReinitDiff, renderSettings, resolveOnPath, runCliOk, runHookCell, sandboxChildEnv,
   snapshotNormaliser, createSandbox,
   type Baseline, type HookLocation, type InstallConfig, type InstalledHook, type Normaliser, type Sandbox,
   type Section, type TreeState,
@@ -185,17 +184,11 @@ function describeHookMatrix(sandbox: () => Sandbox): void {
 
     it('the golden holds one cell per installed hook per location, in settings order', () => {
       expect([...MATRIX.keys()]).toEqual(HOOK_LOCATIONS.flatMap(location => hooks.map(hook => cellHeading(location, hook))))
-      for (const location of HOOK_LOCATIONS) {
-        for (const hook of hooks.filter(h => h.name in SKIPPED_HOOKS)) {
-          expect(MATRIX.get(cellHeading(location, hook))).toBe(skippedCellBody(hook))
-        }
-      }
     })
 
     for (const [heading, body] of MATRIX) {
       const { location, name } = parseCellHeading(heading)
-      const cell = name in SKIPPED_HOOKS ? it.skip : it
-      cell(heading, () => {
+      it(heading, () => {
         const hook = hooks.find(h => cellHeading(location, h) === heading)
         if (!hook) throw new Error(`no installed hook matches the golden cell '${heading}'`)
         const rendered = runHookCell(sandbox(), baseline, hook, location, n)
@@ -204,11 +197,11 @@ function describeHookMatrix(sandbox: () => Sandbox): void {
       }, SUBPROCESS_TIMEOUT_MS)
     }
 
-    it('each location runs every hook but one, and the one skipped is memory-worker', () => {
+    it('each location runs every installed hook', () => {
       for (const location of HOOK_LOCATIONS) {
         const ran = executed.get(location) ?? []
-        expect(ran, location).toHaveLength(hooks.length - 1)
-        expect(hooks.map(h => h.name).filter(name => !ran.includes(name)), location).toEqual(['memory-worker'])
+        expect(ran, location).toHaveLength(hooks.length)
+        expect(hooks.map(h => h.name).filter(name => !ran.includes(name)), location).toEqual([])
       }
     })
 
@@ -291,7 +284,7 @@ describe('re-init goldens (TP-5, AC-3)', () => {
  * CLI (D-SPAWN-BUDGET), so a new `--no-x` fails here by name.
  */
 describe('all-off config passes every --no-* switch', () => {
-  const accepted = initCommand.options.flatMap(o => (o.long?.startsWith('--no-') ? [o.long] : []))
+  const accepted = initCommand.options.flatMap(o => (!o.hidden && o.long?.startsWith('--no-') ? [o.long] : []))
   const allOff = findConfig(GENERATOR_CONFIG).initArgs
 
   it('init accepts at least one --no-* switch (the comparison is not vacuous)', () => {

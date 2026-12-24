@@ -1,5 +1,5 @@
 /**
- * End-to-end: memory, curation and knowledge are MACHINE-WIDE features (#378,
+ * End-to-end: curation and knowledge are MACHINE-WIDE features (#378,
  * D-FEATURES-NARROW-ONLY). `devflow init --[no-]<feature>` and `devflow
  * <feature> --enable/--disable` write the one switch — `features.<feature>` in
  * ~/.devflow/manifest.json — and every runtime gate reads that switch; a
@@ -29,7 +29,6 @@ import * as path from 'path';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
 import { systemManagedSettingsAtRisk } from './helpers/managed-settings.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
-import { countMemoryHooks, hasMemoryHooks } from '../src/cli/commands/memory.js';
 import { hasAmbientHook } from '../src/cli/commands/ambient.js';
 import { hasHudStatusLine } from '../src/cli/commands/hud.js';
 import { addProxyHooks, applyProxyEnv, hasProxyHooks } from '../src/cli/commands/proxy.js';
@@ -219,33 +218,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
     expect(runCli(repoB, 'knowledge', '--status').out).toContain('Status: enabled');
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('memory: a second repo and a non-git cwd stop appending to the memory queue', async () => {
-    await writeRepoConfig(repoB, STALE_ON);
-
-    runInit(repoA, '--recommended', '--no-memory', '--curation');
-    expect(await readManifestFeatures()).toMatchObject({ memory: false });
-    expect(hasMemoryHooks(await readSettings())).toBe(false);
-
-    captureTurn(repoB);
-    expect(linesOf(memoryQueue(repoB)), 'memory captured in a second repo after init --no-memory').toBe(0);
-    // Non-vacuity: the hooks ran and curation (still on) captured the turn.
-    expect(queueLines(repoB), 'the capture hooks did not run in the second repo').toBe(2);
-    // A non-git cwd captures nothing at all, whatever the switches say (D-HOOKS-GIT-ONLY).
-    captureTurn(nonGit);
-    expect(linesOf(memoryQueue(nonGit))).toBe(0);
-    expect(queueLines(nonGit)).toBe(0);
-    expect(runCli(repoB, 'memory', '--status').out).toContain('Working memory: disabled');
-
-    // init --memory from another directory restores it everywhere.
-    runInit(nonGit, '--recommended', '--memory');
-    expect(hasMemoryHooks(await readSettings())).toBe(true);
-    captureTurn(repoB);
-    expect(linesOf(memoryQueue(repoB))).toBe(2);
-  }, MULTI_RUN_TIMEOUT_MS);
-
-  it('from a linked worktree: drains the main checkout\'s curation queue and this checkout\'s memory queue (D-LEDGER-MAIN-WORKTREE)', async () => {
-    // The hooks queue curation turns into the main checkout's ledger (DF_LEDGER_ROOT)
-    // but keep working memory per checkout, so init drains each where it is written.
+  it('from a linked worktree: drains the main checkout\'s curation queue (D-LEDGER-MAIN-WORKTREE)', async () => {
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repoA });
     const wtParent = await fs.mkdtemp(path.join(os.tmpdir(), 'df-switch-wt-'));
     const wt = path.join(wtParent, 'wt');
@@ -257,11 +230,10 @@ describe('init --no-<feature> switches the feature off in every project', () => 
       await fs.mkdir(path.dirname(memoryQueue(wt)), { recursive: true });
       await fs.writeFile(memoryQueue(wt), '{"role":"user"}\n', 'utf-8');
 
-      runInit(wt, '--recommended', '--no-curation', '--no-memory');
+      runInit(wt, '--recommended', '--no-curation');
 
       expect(existsSync(curationQueue(repoA)), 'the main checkout\'s curation queue survived init --no-curation').toBe(false);
-      expect(existsSync(memoryQueue(wt)), 'this checkout\'s memory queue survived init --no-memory').toBe(false);
-      // Memory is per checkout: the main checkout's own queue is not this run's to drain.
+      expect(existsSync(memoryQueue(wt))).toBe(true);
       expect(existsSync(memoryQueue(repoA))).toBe(true);
     } finally {
       await fs.rm(wtParent, { recursive: true, force: true });
@@ -269,22 +241,20 @@ describe('init --no-<feature> switches the feature off in every project', () => 
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a re-init keeps the machine-wide choice even from a repo whose config says true', async () => {
-    runInit(repoA, '--recommended', '--no-curation', '--no-knowledge', '--no-memory');
+    runInit(repoA, '--recommended', '--no-curation', '--no-knowledge');
     await writeRepoConfig(repoB, STALE_ON);
 
     // A plain re-init (an upgrade, say) from repo B must not flip the switch back.
     runInit(repoB, '--recommended');
     expect(await readManifestFeatures()).toMatchObject({ learning: false, knowledge: false, memory: false });
-    expect(hasMemoryHooks(await readSettings())).toBe(false);
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a stale repo config saying false switches nothing off, and init drops it', async () => {
-    runInit(repoA, '--recommended', '--memory', '--curation');
+    runInit(repoA, '--recommended', '--curation');
     await writeRepoConfig(repoB, { ...STALE_OFF, tracker: 'jira' });
 
     // Every feature is on for repo B: the stale per-repo false decides nothing.
     captureTurn(repoB);
-    expect(linesOf(memoryQueue(repoB))).toBe(2);
     expect(queueLines(repoB)).toBe(2);
     expect(sessionContext(repoB)).toContain('--- CURATION MAINTENANCE ---');
     expect(runCli(repoB, 'curation', '--status').out).toContain('Curation: enabled');
@@ -293,7 +263,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
     // A re-init from repo B does not turn anything off machine-wide, and its
     // managed write drops the retired keys while keeping the repo's own facts.
     runInit(repoB, '--recommended');
-    expect(await readManifestFeatures()).toMatchObject({ memory: true, learning: true, knowledge: true });
+    expect(await readManifestFeatures()).toMatchObject({ memory: false, learning: true, knowledge: true });
     expect(await readRepoConfig(repoB)).toEqual({ reviewPublication: 'auto', tracker: 'jira' });
   }, MULTI_RUN_TIMEOUT_MS);
 });
@@ -302,7 +272,7 @@ describe('init --no-<feature> switches the feature off in every project', () => 
 // The feature commands are the same machine-wide switch
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('devflow memory|curation|knowledge --enable/--disable are machine-wide', () => {
+describe('devflow curation|knowledge --enable/--disable are machine-wide', () => {
   it('curation --disable from one repo silences every repo and drains that repo; --enable from a non-git cwd restores', async () => {
     runInit(repoA, '--recommended', '--curation');
     await seedCurationQueue(repoA);
@@ -321,55 +291,7 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
     expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('memory --disable converges settings.json exactly as init --no-memory does, and drains the repo queue', async () => {
-    runInit(repoA, '--recommended', '--memory');
-    await fs.mkdir(path.dirname(memoryQueue(repoA)), { recursive: true });
-    await fs.writeFile(memoryQueue(repoA), '{"role":"user","content":"x","ts":1}\n');
-
-    expect(runCli(repoA, 'memory', '--disable').status).toBe(0);
-    const viaCommand = await readSettings();
-    expect(hasMemoryHooks(viaCommand)).toBe(false);
-    expect((await readManifestFeatures()).memory).toBe(false);
-    expect(existsSync(memoryQueue(repoA))).toBe(false);
-    captureTurn(repoB);
-    expect(linesOf(memoryQueue(repoB))).toBe(0);
-
-    // The same settings init itself produces for the same choice. Parsed, not
-    // byte-compared: a re-init re-serialises its own top-level keys (flags, env)
-    // in its own order; every hook array — order included — must match.
-    runInit(repoA, '--recommended', '--no-memory');
-    expect(JSON.parse(await readSettings())).toEqual(JSON.parse(viaCommand));
-  }, MULTI_RUN_TIMEOUT_MS);
-
-  it('a fresh recommended install records memory off and registers no memory hooks', async () => {
-    const out = runInit(repoA, '--recommended');
-
-    expect(out).toMatch(/Working memory:\s+disabled \(turn on: devflow memory --enable\)/);
-    expect(await readManifestFeatures()).toMatchObject({ memory: false });
-    expect(countMemoryHooks(await readSettings())).toBe(0);
-  }, MULTI_RUN_TIMEOUT_MS);
-
-  it('memory --enable after a fresh install registers the worker after capture-turn and starts capture', async () => {
-    runInit(repoA, '--recommended');
-
-    const enabled = runCli(nonGit, 'memory', '--enable');
-    expect(enabled.status, enabled.out).toBe(0);
-    const settings = await readSettings();
-    expect(hasMemoryHooks(settings)).toBe(true);
-    expect((await readManifestFeatures()).memory).toBe(true);
-    const stop = (JSON.parse(settings) as Settings).hooks?.Stop ?? [];
-    const commands = stop.flatMap((m) => m.hooks.map((h) => h.command));
-    const captureAt = commands.findIndex((c) => c.includes('capture-turn'));
-    const workerAt = commands.findIndex((c) => c.includes('memory-worker'));
-    expect(captureAt).toBeGreaterThanOrEqual(0);
-    expect(workerAt, 'memory-worker must follow capture-turn in the Stop array').toBeGreaterThan(captureAt);
-    expect(runCli(repoB, 'memory', '--status').out).toContain('Working memory: enabled');
-
-    captureTurn(repoB);
-    expect(linesOf(memoryQueue(repoB))).toBe(2);
-  }, MULTI_RUN_TIMEOUT_MS);
-
-  it('curation --disable, memory --disable and init --no-curation --no-memory delete nothing through a linked queue folder, and say so (D-CLI-NO-SYMLINK)', async () => {
+  it('curation --disable and init --no-curation delete nothing through a linked queue folder, and say so (D-CLI-NO-SYMLINK)', async () => {
     runInit(repoA, '--recommended', '--curation');
     const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'df-switch-outside-'));
     try {
@@ -378,21 +300,17 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
       const repoReal = await fs.realpath(repoA);
       const kept = path.join(outside, '.pending-turns.jsonl');
       await fs.writeFile(kept, 'a file outside the project\n', 'utf-8');
-      for (const folder of ['memory', 'curation']) {
-        await fs.rm(path.join(repoA, '.devflow', folder), { recursive: true, force: true });
-        await fs.symlink(outside, path.join(repoA, '.devflow', folder));
-      }
+      const curationDir = path.join(repoA, '.devflow', 'curation');
+      await fs.rm(curationDir, { recursive: true, force: true });
+      await fs.symlink(outside, curationDir);
 
-      for (const [feature, folder] of [['curation', 'curation'], ['memory', 'memory']]) {
-        const run = runCli(repoA, feature, '--disable');
-        expect(run.status, run.out).toBe(0);
-        expect(run.out).toContain(`${path.join(repoReal, '.devflow', folder)} is a symbolic link`);
-      }
-      const reinit = runInit(repoA, '--recommended', '--no-curation', '--no-memory');
-      expect(reinit).toContain(`${path.join(repoReal, '.devflow', 'memory')} is a symbolic link`);
+      const run = runCli(repoA, 'curation', '--disable');
+      expect(run.status, run.out).toBe(0);
+      expect(run.out).toContain(`${path.join(repoReal, '.devflow', 'curation')} is a symbolic link`);
+      const reinit = runInit(repoA, '--recommended', '--no-curation');
       expect(reinit).toContain(`${path.join(repoReal, '.devflow', 'curation')} is a symbolic link`);
 
-      expect(await fs.readFile(kept, 'utf-8'), 'nothing is deleted through either link').toBe('a file outside the project\n');
+      expect(await fs.readFile(kept, 'utf-8'), 'nothing is deleted through the link').toBe('a file outside the project\n');
       expect(await readManifestFeatures()).toMatchObject({ learning: false, memory: false });
     } finally {
       await fs.rm(outside, { recursive: true, force: true });
@@ -417,7 +335,7 @@ describe('devflow memory|curation|knowledge --enable/--disable are machine-wide'
     await fs.mkdir(path.join(repoB, '.devflow'), { recursive: true });
     await fs.writeFile(path.join(repoB, '.devflow', 'config.json'), body, 'utf-8');
 
-    for (const args of [['curation', '--disable'], ['memory', '--disable'], ['knowledge', '--disable'], ['curation', '--enable']]) {
+    for (const args of [['curation', '--disable'], ['knowledge', '--disable'], ['curation', '--enable']]) {
       expect(runCli(repoB, ...args).status).toBe(0);
     }
     expect(await fs.readFile(path.join(repoB, '.devflow', 'config.json'), 'utf-8')).toBe(body);
@@ -445,18 +363,6 @@ async function editManifestVersion(version: string): Promise<void> {
 }
 
 describe('older manifests agree with the runtime gates', () => {
-  it('re-init records an absent memory switch as on and retains other switches', async () => {
-    runInit(repoA, '--recommended', '--no-knowledge');
-    await editManifestFeatures(['memory']);
-    captureTurn(repoB);
-    expect(linesOf(memoryQueue(repoB))).toBe(2);
-
-    runInit(repoA, '--recommended');
-
-    expect(await readManifestFeatures()).toMatchObject({ memory: true, knowledge: false });
-    expect(hasMemoryHooks(await readSettings())).toBe(true);
-  }, MULTI_RUN_TIMEOUT_MS);
-
   it('a manifest without the curation key, the legacy learning key and the knowledge key: a plain re-init keeps both enabled (D-FEATURES-ABSENT-ON)', async () => {
     runInit(repoA, '--recommended', '--curation');
     await editManifestFeatures(['curation', 'learning', 'knowledge']);
@@ -472,7 +378,7 @@ describe('older manifests agree with the runtime gates', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('a manifest holding only the legacy decisions:false: curation is off in the hooks and the CLI status (D-LEARNING-LEGACY-DECISIONS)', async () => {
-    runInit(repoA, '--recommended', '--memory', '--curation');
+    runInit(repoA, '--recommended', '--curation');
     await editManifestFeatures(['curation', 'learning'], { decisions: false });
     await seedCurationQueue(repoB);
 
@@ -480,12 +386,12 @@ describe('older manifests agree with the runtime gates', () => {
     const before = queueLines(repoB);
     captureTurn(repoB);
     expect(queueLines(repoB), 'curation captured under a legacy decisions:false').toBe(before);
-    // Non-vacuity: the capture hooks ran — memory (still on) captured the turn.
-    expect(linesOf(memoryQueue(repoB))).toBe(2);
     expect(runCli(repoA, 'curation', '--status').out).toContain('Curation: disabled');
 
     // An explicit value for the current key and its pre-rename copy wins over the legacy decisions key.
     await editManifestFeatures([], { curation: true, learning: true });
+    captureTurn(repoB);
+    expect(queueLines(repoB)).toBe(before + 2);
     expect(sessionContext(repoB)).toContain('--- CURATION MAINTENANCE ---');
     expect(runCli(repoA, 'curation', '--status').out).toContain('Curation: enabled');
   }, MULTI_RUN_TIMEOUT_MS);
@@ -591,26 +497,24 @@ describe('init preserves the HUD forecast choice', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('init on→off re-init transitions', () => {
-  it('memory, ambient, HUD, rules, curation and knowledge all turn off on re-init', async () => {
-    runInit(repoA, '--recommended', '--ambient', '--memory', '--hud', '--rules', '--curation', '--knowledge');
+  it('ambient, HUD, rules, curation and knowledge all turn off on re-init', async () => {
+    runInit(repoA, '--recommended', '--ambient', '--hud', '--rules', '--curation', '--knowledge');
     const on = await readSettings();
-    expect(hasMemoryHooks(on)).toBe(true);
     expect(hasAmbientHook(on)).toBe(true);
     expect(hasHudStatusLine(on)).toBe(true);
     expect(existsSync(path.join(claudeDir(), 'rules', 'devflow'))).toBe(true);
     expect(await readManifestFeatures()).toMatchObject({ learning: true, knowledge: true });
-    // Pending memory and curation queues that the off re-init must drain.
+    // The re-init drains curation and keeps the memory queue.
     await fs.mkdir(path.dirname(memoryQueue(repoA)), { recursive: true });
     await fs.writeFile(memoryQueue(repoA), '{"role":"user","content":"x","ts":1}\n');
     await seedCurationQueue(repoA);
     // Non-vacuity: curation is really on for the seeded queue before the re-init.
     expect(sessionContext(repoA)).toContain('--- CURATION MAINTENANCE ---');
 
-    const out = runInit(repoA, '--recommended', '--no-ambient', '--no-memory', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
+    const out = runInit(repoA, '--recommended', '--no-ambient', '--no-hud', '--no-rules', '--no-curation', '--no-knowledge');
     expect(out).toMatch(/^[│ ]*Ambient mode: {4}disabled \(turn on: devflow init --ambient\)[ │]*$/m);
     expect(out).toMatch(/^[│ ]*Curation: {8}disabled \(turn on: devflow curation --enable\)[ │]*$/m);
     const off = await readSettings();
-    expect(hasMemoryHooks(off)).toBe(false);
     expect(hasAmbientHook(off)).toBe(false);
     expect(hasHudStatusLine(off)).toBe(false);
     expect(existsSync(path.join(claudeDir(), 'rules', 'devflow'))).toBe(false);
@@ -619,7 +523,7 @@ describe('init on→off re-init transitions', () => {
     });
     // init never writes a feature switch into the per-repo config (D-FEATURES-NARROW-ONLY).
     expect(await readRepoConfig(repoA)).toEqual({ reviewPublication: 'auto' });
-    expect(existsSync(memoryQueue(repoA))).toBe(false);
+    expect(existsSync(memoryQueue(repoA))).toBe(true);
     expect(existsSync(curationQueue(repoA)), 'the curation-off re-init drains the repo curation queue').toBe(false);
     expect(sessionContext(repoA)).not.toContain('CURATION MAINTENANCE');
     expect(runCli(repoA, 'knowledge', '--status').out).toContain('Status: disabled');

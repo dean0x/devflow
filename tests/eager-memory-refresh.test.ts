@@ -23,8 +23,6 @@ import { pollForTerminalLine } from './helpers/poll-for-terminal-line.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import { useGitRepoTemplate } from './helpers/git-template.js';
 import { snapshotTree, trackInGit } from './decisions/curation-fixtures.js';
-import { WORKER_AGENTS, validateWorkerValue } from '../src/core/agent-models.js';
-import { MEMORY_MIN_PERMISSION_VERSION } from '../src/cli/commands/memory.js';
 import { FORBIDDEN_ARGV } from './fixtures/forbidden-argv.js';
 import {
   FIFO_RUN_BOUND_MS,
@@ -3532,8 +3530,8 @@ describe('S28: the memory hooks never read through a symbolic link into the sess
 // the legacy one below it, or when the probe fails, times out or prints nothing
 // parseable. Model and effort are read from $HOME/.devflow/agent-models.json
 // (`agents.memory`), each field validated on its own against the worker domain
-// (tests/agent-models-worker.test.ts holds the hook's lists to the TypeScript
-// ones). The fake claude here records what it was handed, so every assertion
+// using the shell defaults when a field does not match.
+// The fake claude here records what it was handed, so every assertion
 // reads what the CLI would have received, not the hook's source.
 // =============================================================================
 
@@ -3582,7 +3580,9 @@ const LEAN_ONLY_FLAGS = [
  * value `devflow init` states and the hook holds equal (tests/memory.test.ts). The cases
  * below test just under it, between it and the lean floor, and exactly on it.
  */
-const PERMISSION_FLOOR = MEMORY_MIN_PERMISSION_VERSION;
+const PERMISSION_FLOOR = '2.1.269';
+const DEFAULT_MODEL = 'claude-sonnet-5-5';
+const DEFAULT_EFFORT = 'high';
 
 /** The lowest CLI version that gets the lean form (MEMORY_MIN_CLAUDE_VERSION in the hook). */
 const LEAN_FLOOR = '2.1.286';
@@ -3775,7 +3775,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
     it('passes exactly the lean argv with the shipped model and effort, and no inherited effort level', () => {
       const rec = runWith(HEALTHY_VERSION, { CLAUDE_CODE_EFFORT_LEVEL: 'low' });
 
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, ruleStaged()));
       expect(recordedEnv(rec)).toEqual({
         DEVFLOW_BG_UPDATER: '1',
         CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
@@ -3795,7 +3795,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
       runWith(HEALTHY_VERSION);
 
       expect(workerLog()).toContain(
-        `Spawning claude -p (model ${WORKER_AGENTS.memory.model}, effort ${WORKER_AGENTS.memory.effort}, lean argv, `,
+        `Spawning claude -p (model ${DEFAULT_MODEL}, effort ${DEFAULT_EFFORT}, lean argv, `,
       );
     });
 
@@ -3826,7 +3826,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
     it.each(LEGACY_CASES)('a claude that %s gets the legacy argv, and the run still swaps', (_label, versionBody) => {
       const rec = runWith(versionBody);
 
-      expect(recordedArgv(rec)).toEqual(legacyArgv(WORKER_AGENTS.memory.model, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(legacyArgv(DEFAULT_MODEL, ruleStaged()));
       expect(recordedEnv(rec)).toEqual({
         DEVFLOW_BG_UPDATER: '1',
         CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
@@ -3838,13 +3838,13 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
       }
       expectNoForbiddenFlag(recordedArgv(rec));
       expectSwapCompleted();
-      expect(workerLog()).toContain(`Spawning claude -p (model ${WORKER_AGENTS.memory.model}, no effort passed, legacy argv, `);
+      expect(workerLog()).toContain(`Spawning claude -p (model ${DEFAULT_MODEL}, no effort passed, legacy argv, `);
     });
 
     it('a claude whose --version outlasts the probe bound gets the legacy argv, and the probe is killed', () => {
       const rec = runWith('sleep 30', { DEVFLOW_BG_VERSION_PROBE_SECS: '1' });
 
-      expect(recordedArgv(rec)).toEqual(legacyArgv(WORKER_AGENTS.memory.model, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(legacyArgv(DEFAULT_MODEL, ruleStaged()));
       expectSwapCompleted();
       // The probe writes its PID as its first line. A missing file means the fake was killed
       // by the 1 s bound before it started, and the kill below would prove nothing.
@@ -3868,7 +3868,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
     it.each(MODERN_CASES)('a claude that reports %s gets the lean argv', (_label, versionBody) => {
       const rec = runWith(versionBody);
 
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, ruleStaged()));
     });
   });
 
@@ -3904,7 +3904,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
       const rec = runWith(HEALTHY_VERSION);
 
-      expect(recordedArgv(rec)).toEqual(leanArgv('claude-opus-4-8', WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv('claude-opus-4-8', DEFAULT_EFFORT, ruleStaged()));
     });
 
     it('takes the shipped value for `default`, without a fallback line', () => {
@@ -3912,20 +3912,20 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
       const rec = runWith(HEALTHY_VERSION);
 
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, ruleStaged()));
       expect(workerLog()).not.toContain('agents.memory');
     });
 
     it('passes the model alone when only a model is set', () => {
       writeAgentModels(homeDir, { memory: { model: 'haiku' } });
 
-      expect(recordedArgv(runWith(HEALTHY_VERSION))).toEqual(leanArgv('haiku', WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(runWith(HEALTHY_VERSION))).toEqual(leanArgv('haiku', DEFAULT_EFFORT, ruleStaged()));
     });
 
     it('passes the effort alone when only an effort is set', () => {
       writeAgentModels(homeDir, { memory: { effort: 'xhigh' } });
 
-      expect(recordedArgv(runWith(HEALTHY_VERSION))).toEqual(leanArgv(WORKER_AGENTS.memory.model, 'xhigh', ruleStaged()));
+      expect(recordedArgv(runWith(HEALTHY_VERSION))).toEqual(leanArgv(DEFAULT_MODEL, 'xhigh', ruleStaged()));
     });
 
     it('ignores an entry for another agent and a file with no agents.memory', () => {
@@ -3933,7 +3933,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
       const rec = runWith(HEALTHY_VERSION);
 
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, ruleStaged()));
     });
 
     it('treats a value that is not a string as absent', () => {
@@ -3941,7 +3941,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
       const rec = runWith(HEALTHY_VERSION);
 
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, ruleStaged()));
     });
 
     it('treats an unparseable agent-models.json as absent', () => {
@@ -3950,7 +3950,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
       const rec = runWith(HEALTHY_VERSION);
 
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, ruleStaged()));
     });
 
     it('reads agents.memory on the node backend when jq is not installed', () => {
@@ -3978,7 +3978,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
     /**
      * Values outside the worker domain, each with a reason it is outside. The loop
-     * asks `validateWorkerValue` too, so this table and the TypeScript domain cannot
+     * checks each value against the worker rules.
      * disagree about which values are in.
      */
     const BAD_MODELS: ReadonlyArray<readonly [string, string]> = [
@@ -4008,13 +4008,11 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
     it.each(BAD_MODELS.map((row, i) => [...row, BAD_EFFORTS[i % BAD_EFFORTS.length]] as const))(
       'a model that is %s never reaches argv, and its effort neither when it is bad too',
       (_modelLabel, badModel, [, badEffort]) => {
-        expect(validateWorkerValue('model', badModel).ok, `domain: ${JSON.stringify(badModel)}`).toBe(false);
-        expect(validateWorkerValue('effort', badEffort).ok, `domain: ${JSON.stringify(badEffort)}`).toBe(false);
         writeAgentModels(homeDir, { memory: { model: badModel, effort: badEffort } });
 
         const rec = runWith(HEALTHY_VERSION, { LC_ALL: 'en_US.UTF-8' });
 
-        expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, ruleStaged()));
+        expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, ruleStaged()));
         const log = workerLog();
         expect(log, 'the model fallback names its field').toMatch(/agents\.memory\.model[^\n]*shipped/);
         expect(log, 'the effort fallback names its field').toMatch(/agents\.memory\.effort[^\n]*shipped/);
@@ -4034,12 +4032,11 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
     });
 
     it.each(BAD_EFFORTS)('an effort that is %s never reaches argv, and a valid model beside it still does', (_label, badEffort) => {
-      expect(validateWorkerValue('effort', badEffort).ok).toBe(false);
       writeAgentModels(homeDir, { memory: { model: 'opus', effort: badEffort } });
 
       const rec = runWith(HEALTHY_VERSION, { LC_ALL: 'en_US.UTF-8' });
 
-      expect(recordedArgv(rec)).toEqual(leanArgv('opus', WORKER_AGENTS.memory.effort, ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv('opus', DEFAULT_EFFORT, ruleStaged()));
       expect(workerLog()).toMatch(/agents\.memory\.effort[^\n]*shipped/);
       expect(workerLog()).not.toMatch(/agents\.memory\.model[^\n]*shipped/);
     });
@@ -4049,7 +4046,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
 
       const rec = runWith(HEALTHY_VERSION);
 
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, 'low', ruleStaged()));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, 'low', ruleStaged()));
       expect(workerLog()).toMatch(/agents\.memory\.model[^\n]*shipped/);
     });
   });
@@ -4206,7 +4203,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
       runWorkerAt(project);
 
       const staged = path.join(fs.realpathSync(project), '.devflow', 'memory', 'WORKING-MEMORY.md.new');
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, staged));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, staged));
       expect(fs.existsSync(path.join(memory, 'WORKING-MEMORY.md')), 'the memory was written').toBe(true);
       expect(fs.existsSync(path.join(memory, '.worker-notice-path'))).toBe(false);
     });
@@ -4220,7 +4217,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
       const staged = path.join(fs.realpathSync(project), '.devflow', 'memory', 'WORKING-MEMORY.md.new');
       expect(staged, 'the path holds both parentheses').toContain('obs ( )/proj (copy)/');
       expect(recordedArgv(rec), 'allow Edit(//<staged>), deny Edit(//<staged>/*), both with the parentheses').toEqual(
-        leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, staged),
+        leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, staged),
       );
       expect(fs.existsSync(path.join(memory, 'WORKING-MEMORY.md')), 'the memory was written').toBe(true);
       expect(fs.existsSync(path.join(memory, '.worker-notice-path')), 'no path notice').toBe(false);
@@ -4243,7 +4240,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
       runWorkerAt(project);
 
       const staged = path.join(fs.realpathSync(project), '.devflow', 'memory', 'WORKING-MEMORY.md.new');
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, staged));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, staged));
       expect(fs.existsSync(path.join(memory, 'WORKING-MEMORY.md')), 'the memory was written').toBe(true);
     });
 
@@ -4256,7 +4253,7 @@ describe('S29: the memory worker reads agents.memory and picks its argv by CLI v
       runWorkerAt(linked);
 
       const staged = path.join(fs.realpathSync(project), '.devflow', 'memory', 'WORKING-MEMORY.md.new');
-      expect(recordedArgv(rec)).toEqual(leanArgv(WORKER_AGENTS.memory.model, WORKER_AGENTS.memory.effort, staged));
+      expect(recordedArgv(rec)).toEqual(leanArgv(DEFAULT_MODEL, DEFAULT_EFFORT, staged));
       const prompt = fs.readFileSync(rec.stdinFile, 'utf-8');
       expect(prompt, 'the prompt names the canonical staged path').toContain(`write ${staged} using the Write tool`);
       expect(prompt, 'the link never reaches the prompt').not.toContain(linked);

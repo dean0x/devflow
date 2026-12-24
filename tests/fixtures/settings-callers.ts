@@ -50,10 +50,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['initCommand.action', 'settings path', 1, 'user only', 'Applies the deny list to user settings.'],
     ['reapplyAgentMappingForInit', 'agents path', 1, 'target', 'Reapplies saved model assignments to the installed agents.'],
   ]),
-  ...reviewed('src/cli/commands/memory.ts', [
-    ['memoryCommand.action', 'resolver call', 2, 'goes', 'Locates project history and the folder that holds memory hooks.'],
-    ['memoryCommand.action', 'settings path', 1, 'goes', 'Locates the file that holds memory hooks.'],
-  ]),
   ...reviewed('src/cli/commands/proxy.ts', [
     ['runDisableLocked', 'resolver call', 1, 'user only', 'Selects the user folder for proxy removal.'],
     ['runDisableLocked', 'settings path', 1, 'user only', 'Removes proxy hooks and values from user settings.'],
@@ -63,6 +59,9 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['runProvider', 'resolver call', 1, 'user only', 'Checks the user Code Mode state before a provider change.'],
     ['runStatus', 'resolver call', 1, 'user only', 'Selects the user folder for the proxy status check.'],
     ['runStatus', 'settings path', 1, 'user only', 'Reports the proxy values in user settings.'],
+  ]),
+  ...reviewed('src/cli/commands/retired-commands.ts', [
+    ['createRetiredCommand.action', 'resolver call', 1, 'read only', 'Checks whether the user install needs a full init.'],
   ]),
   ...reviewed('src/cli/commands/security.ts', [
     ['securityCommand.action', 'resolver call', 1, 'user only', 'Selects the user folder for the deny list.'],
@@ -80,7 +79,6 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['runCleanupPhase', 'settings path', 1, 'user only', 'Reads the user deny list before the removal prompt.'],
     ['runFullPhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a full uninstall can restore.'],
     ['runSelectivePhaseForScope', 'agents path', 1, 'target', 'Selects the agents whose overrides a selective uninstall can restore.'],
-    ['runSelectivePhaseForScope', 'settings path', 1, 'goes', 'Removes ambient hooks from the selected scope.'],
     ['sweepDevflowNamespaces', 'agents path', 1, 'target', 'Removes orphan agent files from the selected scope.'],
   ]),
   ...reviewed('src/core/claude-md-audit.ts', [
