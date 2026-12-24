@@ -3,12 +3,12 @@
 
 - **Shape:** `- [ ] TP-<n> (AC-<m>) <scenario> — method:<ci|local|manual>`, optionally followed by ` [files: <glob>[, <glob>…]]` and, on a `local` line only, ` [expect-exit: <k>]`, each optional (the brackets are literal).
 - **Fields:** `<n>`: 1–200, unique and ascending. Cite one `AC-<m>` (1–999). `<scenario>`: 1–200 printable characters, no outer space, `<`, `>`, backtick, `[`, `]`, `#`, `@`, `/` or ` — method:`. It reaches the PR body: no issue, mention, link or markup. Put paths in `files:`. Use at most 10 globs that match `[A-Za-z0-9._/*?-]{1,120}`. `**` crosses `/`; `**/` can match zero directories. `*` and `?` do not cross `/`. `<k>`: 1–125.
-- **Methods:** `ci` — CI suite coverage; `local` — a command with exit 0 or the stated `<k>`; `manual` — steps the agent takes and observes. Use `<k>` only for a failure the criterion plans. Name its expected output. Never add, change or remove `<k>` to settle a FAILED or UNVERIFIED TP. A TP that checks this branch's PR title, body or labels runs after the PR opens. A TP about CI checks is `method:ci`. If CI uses names that do not match, put the word `test` in a step or job name. A TP about a comment that a later step posts belongs to that step.
+- **Methods:** `ci` — CI suite coverage; `local` — a command with exit 0 or the stated `<k>`; `manual` — steps the agent takes and observes. Use `<k>` only for a failure the criterion plans. Name its expected output. Never add, change or remove `<k>` to settle a FAILED or UNVERIFIED TP. A TP that checks this branch's PR title, body or labels runs after the PR opens. A TP about CI checks is `method:ci`. A TP about a comment that a later step posts belongs to that step.
 @end
 
 @define test_plan_line():
 {{test_plan_entry()}}
-- **States (closed):** `VERIFIED-CI | ATTESTED-LOCAL | UNVERIFIED | STALE | FAILED | INDETERMINATE`. Only the first two count as verified. Only the evidence scripts assign a state; never write one by hand. They take the first match in the order `UNVERIFIED → INDETERMINATE → STALE → FAILED → VERIFIED-CI → ATTESTED-LOCAL → UNVERIFIED`. For `VERIFIED-CI`, a successful run needs a successful step in a successful job. The step or job name must match a whole test word or a known test command. Workflow names do not count.
+- **States (closed):** `VERIFIED-CI | ATTESTED-LOCAL | UNVERIFIED | STALE | FAILED | INDETERMINATE`. Only the first two count as verified. Only the evidence scripts assign a state; never write one by hand. They take the first match in the order `UNVERIFIED → INDETERMINATE → STALE → FAILED → VERIFIED-CI → ATTESTED-LOCAL → UNVERIFIED`. `VERIFIED-CI` needs a successful run with tests, judged by job and step names. If no name matches, tell the user; do not edit CI to settle a TP.
 @end
 
 @export test_plan_entry

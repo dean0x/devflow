@@ -541,7 +541,7 @@ interface Recorded { readonly file: string; readonly args: readonly string[]; re
 function twin(calls: readonly TwinCall[], realGitCheck = false): { exec: ExecFn; recorded: Recorded[] } {
   const spent = new Set<number>()
   const recorded: Recorded[] = []
-  const exec: ExecFn = (file, args) => {
+  const exec: ExecFn = (file, args, opts) => {
     const tracked = trackedCheckAnswer(file, args, realGitCheck)
     if (tracked !== null) return tracked
     const i = calls.findIndex((c, k) => !spent.has(k) && c.tool === file
@@ -551,7 +551,11 @@ function twin(calls: readonly TwinCall[], realGitCheck = false): { exec: ExecFn;
     const c = calls[i]
     if (c.once) spent.add(i)
     if (c.spawnError !== undefined) return { status: null, error: { code: c.spawnError } } as ExecResult
-    return { status: c.exit ?? 0, stdout: Buffer.from(c.stdout ?? ''), stderr: Buffer.from(c.stderr ?? '') }
+    const stdout = Buffer.from(c.stdout ?? '')
+    if (typeof opts.maxBuffer === 'number' && stdout.length > opts.maxBuffer) {
+      return { status: null, error: { code: 'ENOBUFS' } }
+    }
+    return { status: c.exit ?? 0, stdout, stderr: Buffer.from(c.stderr ?? '') }
   }
   return { exec, recorded }
 }
@@ -824,10 +828,75 @@ describe('runs — every latest attempt at the verifying SHA', () => {
   })
 
   it.each([
-    ['a test word in a successful job name', runJob('Build and TeST', 'Run suite'), 'VERIFIED-CI'],
-    ['a known test tool', runJob('Build', 'Run pytest -q'), 'VERIFIED-CI'],
-    ['a known test command', runJob('Build', 'Run mvn verify'), 'VERIFIED-CI'],
-    ['latest is not a test word', runJob('Use latest', 'Run latest'), 'UNVERIFIED'],
+    ['Run npm test', 'VERIFIED-CI'],
+    ['Run pytest -q', 'VERIFIED-CI'],
+    ['Build and TeST', 'VERIFIED-CI'],
+    ['./gradlew build', 'VERIFIED-CI'],
+    ['./gradlew check', 'VERIFIED-CI'],
+    ['./mvnw verify', 'VERIFIED-CI'],
+    ['mvn -B verify', 'VERIFIED-CI'],
+    ['mvn clean verify', 'VERIFIED-CI'],
+    ['python -m unittest', 'VERIFIED-CI'],
+    ['unit_tests', 'VERIFIED-CI'],
+    ['run_tests.sh', 'VERIFIED-CI'],
+    ['UnitTests', 'VERIFIED-CI'],
+    ['npm t', 'VERIFIED-CI'],
+    ['e2e', 'VERIFIED-CI'],
+    ['cypress run', 'VERIFIED-CI'],
+    ['playwright', 'VERIFIED-CI'],
+    ['mocha', 'VERIFIED-CI'],
+    ['Run npm ci && npm test', 'VERIFIED-CI'],
+    ['Run the unit tests and upload coverage', 'VERIFIED-CI'],
+    ['Run snyk test', 'UNVERIFIED'],
+    ['Static Application Security Testing (SAST)', 'UNVERIFIED'],
+    ['Validate OpenAPI spec', 'UNVERIFIED'],
+    ['Run pip install pytest', 'UNVERIFIED'],
+    ['Run npm ci --workspace tests', 'UNVERIFIED'],
+    ['Test plan comment', 'UNVERIFIED'],
+    ['Set up test environment', 'UNVERIFIED'],
+    ['Upload test results', 'UNVERIFIED'],
+    ['Download test fixtures', 'UNVERIFIED'],
+    ['Publish test results', 'UNVERIFIED'],
+    ['Report test results', 'UNVERIFIED'],
+    ['Cache test data', 'UNVERIFIED'],
+    ['Post Run tests', 'UNVERIFIED'],
+    ['Post Run npm ci && npm test', 'UNVERIFIED'],
+    ['Run true || npm test', 'UNVERIFIED'],
+    ['Run latest', 'UNVERIFIED'],
+    ['x'.repeat(2048) + ' npm test', 'UNVERIFIED'],
+  ] as const)('step or job name %s gives %s', (name, state) => {
+    for (const job of [runJob('Build', name), runJob(name, 'Run suite')]) {
+      const v = verifyScn({ scn: { runs: { [HEAD]: [{ id: 101, jobs: [job] }] } }, evidence: ciFile() })
+      expect(v.states.get(1), `job ${job.name.slice(0, 32)}`).toBe(state)
+    }
+  })
+
+  it.each([
+    ['only housekeeping', [], 'UNVERIFIED'],
+    ['only setup and a scan', [['Run npm ci', 'success'], ['Run snyk test', 'success']], 'UNVERIFIED'],
+    ['a skipped test', [['Run npm test', 'skipped'], ['Run suite', 'success']], 'UNVERIFIED'],
+    ['an unsuccessful test', [['Run npm test', 'failure'], ['Run suite', 'success']], 'UNVERIFIED'],
+    ['a skipped test beside a successful test', [['Run npm test', 'skipped'], ['Run pytest', 'success']], 'VERIFIED-CI'],
+    ['a successful unnamed test', [['Run suite', 'success']], 'VERIFIED-CI'],
+  ] as const)('a job named Test with %s gives %s', (_name, extra, state) => {
+    const steps = ['Set up job', 'Complete job', 'Initialize containers', 'Stop containers', 'Post Run tests', 'Run actions/checkout@v4']
+      .map(name => ({ name, conclusion: 'success' }))
+      .concat(extra.map(([name, conclusion]) => ({ name, conclusion })))
+    const v = verifyScn({ scn: { runs: { [HEAD]: [{ id: 101, jobs: [{ name: 'Test', conclusion: 'success', steps }] }] } }, evidence: ciFile() })
+    expect(v.states.get(1)).toBe(state)
+  })
+
+  it.each([
+    ['a larger reply under the bound', 512 * 1024, 'VERIFIED-CI', []],
+    ['a reply over one MiB', 1024 * 1024, 'INDETERMINATE', ['run-view-buffer']],
+  ] as const)('%s', (_name, padding, state, notes) => {
+    const jobs = [runJob('Build', 'Run npm test'), runJob('Setup', 'x'.repeat(padding))]
+    const v = verifyScn({ scn: { runs: { [HEAD]: [{ id: 101, jobs }] } }, evidence: ciFile() })
+    expect(v.states.get(1)).toBe(state)
+    expect(notesOf(v.stderr)).toEqual(notes)
+  })
+
+  it.each([
     ['a skipped test step', runJob('Build', 'Run npm test', 'skipped'), 'UNVERIFIED'],
     ['a failed test step in a successful job', runJob('Build', 'Run npm test', 'failure'), 'UNVERIFIED'],
     ['a test step in a failed job', runJob('Build', 'Run npm test', 'success', 'failure'), 'UNVERIFIED'],

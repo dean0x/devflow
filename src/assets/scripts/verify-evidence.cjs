@@ -119,6 +119,7 @@
 // `local-no-exit`: a local PASS reads UNVERIFIED because it has no exit code.
 // `run-failed`: a ci PASS reads FAILED because a run at its verifying commit failed.
 // `no-test-run`: a ci PASS reads UNVERIFIED because no run succeeded and held tests.
+// `run-view-buffer`: a run reply exceeds 1 MiB and leaves the run unresolved.
 //
 // Exit codes:
 //   0  ok
@@ -241,7 +242,7 @@ const GIT_LOCAL_TIMEOUT_MS = 20000;
 const PR_VIEW_MAX_BUFFER = 64 * 1024 * 1024;
 const RUN_LIST_MAX_BUFFER = 1024 * 1024;
 // A two-job CI reply is about 4 KiB. Allow for larger matrices.
-const RUN_VIEW_MAX_BUFFER = 256 * 1024;
+const RUN_VIEW_MAX_BUFFER = 1024 * 1024;
 const LINE_MAX_BUFFER = 4096;
 /** A comment read back as a JSON string: 65,536 characters, each escaped to six, fit. */
 const COMMENT_READ_MAX_BUFFER = 8 * 65536;
@@ -1748,10 +1749,37 @@ function listRuns(io, memo, sha) {
   return runs;
 }
 
-const TEST_NAME_RE = /\b(?:test|tests|testing|spec|pytest|vitest|jest|tox|nox|rspec|ctest|phpunit|nextest|mvn\s+verify|gradle\s+(?:build|check)|make\s+check)\b/i;
+const TEST_NAME_MAX_CHARS = 1024;
+const TEST_NAME_RE = /\b(?:tests?|testing|e2e|unittest|pytest|vitest|jest|tox|nox|rspec|ctest|phpunit|nextest|cypress|playwright|mocha|gradlew? (?:build|check)|make check|npm t)\b|^(?:run )?(?:\.\/)?mvnw? (?:-\S+ |clean )*verify\b/;
+const NON_TEST_NAME_RE = /^(?:run )?(?:set ?up|install|upload|download|publish|comment|report|cache|complete job|initialize containers|stop containers|(?:pip3?|npm|pnpm|yarn|bun) install|npm ci|test (?:plans?|results?)|(?:npx )?snyk)\b|\b(?:application security|security (?:scan|testing|audit|analysis)|sast|dast|codeql)\b/;
 
 /**
- * Check every job and step in the bounded run reply. Null means bad shape.
+ * Workflow names show intent, not work. Use job and step names, exclude setup
+ * and scans, and allow tests after setup in a successful `&&` chain. A job name
+ * can stand for an unnamed test step only if real work succeeded and no named
+ * test step failed to succeed. Ignore long names rather than match a cut word.
+ *
+ * @param {string} name
+ * @returns {'test' | 'ignored' | 'other'}
+ */
+function testName(name) {
+  if (name.length > TEST_NAME_MAX_CHARS) return 'ignored';
+  const label = name.trim();
+  const lower = label.toLowerCase();
+  if (!label || lower.startsWith('post ') || lower.startsWith('run actions/') || label.includes('||')) return 'ignored';
+  let other = false;
+  for (const part of label.split('&&')) {
+    const words = part.replace(/([a-z0-9])([A-Z][a-z])/g, '$1 $2')
+      .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/[_\s]+/g, ' ').trim().toLowerCase();
+    if (!words || NON_TEST_NAME_RE.test(words)) continue;
+    if (TEST_NAME_RE.test(words)) return 'test';
+    other = true;
+  }
+  return other ? 'other' : 'ignored';
+}
+
+/**
+ * Check every job and step in the bounded reply. Null means bad shape.
  * @param {unknown} jobs
  * @returns {boolean | null}
  */
@@ -1762,14 +1790,21 @@ function testRun(jobs) {
     const job = obj(rawJob);
     if (typeof job.name !== 'string' || (job.conclusion !== null && typeof job.conclusion !== 'string')
       || !Array.isArray(job.steps)) return null;
-    const testJob = TEST_NAME_RE.test(job.name);
+    let successfulTest = false;
+    let unsuccessfulTest = false;
+    let successfulWork = false;
     for (const rawStep of job.steps) {
       const step = obj(rawStep);
       if (typeof step.name !== 'string' || (step.conclusion !== null && typeof step.conclusion !== 'string')) return null;
-      if (job.conclusion === 'success' && step.conclusion === 'success' && (testJob || TEST_NAME_RE.test(step.name))) {
-        tests = true;
+      const kind = testName(step.name);
+      if (kind === 'test') {
+        if (step.conclusion === 'success') successfulTest = true;
+        else unsuccessfulTest = true;
       }
+      if (kind === 'other' && step.conclusion === 'success') successfulWork = true;
     }
+    if (job.conclusion === 'success' && (successfulTest
+      || (successfulWork && !unsuccessfulTest && testName(job.name) === 'test'))) tests = true;
   }
   return tests;
 }
@@ -1814,6 +1849,8 @@ function viewRun(io, memo, run) {
       const headSha = typeof o.headSha === 'string' && SHA40_RE.test(o.headSha) ? o.headSha : '';
       view = Object.freeze({ id: run.id, attempt: run.attempt, status, conclusion, headSha, url, tests });
     }
+  } else if (r.errorCode === 'ENOBUFS') {
+    io.notes.add('run-view-buffer');
   } else if (answered(r) && /HTTP 404\b/.test(r.stderr)) {
     view = Object.freeze({ id: run.id, attempt: run.attempt, expired: true });
   }

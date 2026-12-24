@@ -69,7 +69,11 @@ A TP line has this form: `- [ ] TP-<n> (AC-<m>) <scenario> — method:<ci|local|
 
 Order matters. INDETERMINATE comes before STALE, so a stale ci claim still needs its runs resolved first. UNVERIFIED comes first, so a missing claim or a SKIP reads UNVERIFIED even when the head is unresolved. Passing run conclusions are `success`, `skipped` and `neutral`. Failing ones are `failure`, `timed_out` and `startup_failure`. `cancelled`, `action_required` and `stale` are unsettled, so they give INDETERMINATE.
 
-A run holds tests if a successful job has a successful step and either name matches the test rule. Names match without regard to case. The script looks for the whole words `test`, `tests`, `testing`, `spec`, `pytest`, `vitest`, `jest`, `tox`, `nox`, `rspec`, `ctest`, `phpunit` and `nextest`. It also accepts `mvn verify`, `gradle build`, `gradle check` and `make check` as whole words. An unnamed step such as `Run npm test` can match. A skipped step does not count. Workflow names do not count. If a repo uses other names, put the word `test` in the step or job name.
+A run holds tests if a successful job has a successful test step. A test job name can stand for an unnamed test step if useful work succeeded and no named test step failed to succeed. Housekeeping, setup, scans and test-result work do not count.
+
+The rule uses step and job names, not workflow names. It ignores case, splits underscores and camel case, and excludes names longer than 1024 characters. It accepts test words, common test tools and commands such as `npm t`, `./gradlew check` and `mvn -B verify`. It also accepts test commands in a successful `&&` chain.
+
+If your test run uses a name that the rule does not match, put the word `test` in its step or job name.
 
 `verify` gathers facts lazily, in ladder order, and stops at the first arm that can decide (`gatherFacts`). A fact that is absent reads as unresolved, never as a pass. When a ci claim has no runs at its own SHA and the diff does not touch the TP, `classifyTp` asks for the head's runs and re-classifies (`verifyingSha`). The head's answer replaces the first only when the head's runs resolved.
 
@@ -142,6 +146,7 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 - `local-no-exit`: the final state is UNVERIFIED, the TP is a local PASS with no exit, the claim is in the PR, and the TP text matches. The note follows the final state, so STALE, INDETERMINATE and other UNVERIFIED causes get none.
 - `run-failed`: a ci PASS reads FAILED and the verdict names a failed run. A FAIL claim gets no note.
 - `no-test-run`: a ci PASS reads UNVERIFIED. The script found runs at the verifying SHA, but none succeeded and held tests.
+- `run-view-buffer`: a `gh run view` reply exceeds 1 MiB. The run stays unresolved and the ci claim reads INDETERMINATE if the verdict needs that run.
 
 `tests/evidence/verify-evidence.test.ts`, in the describe block for these notes, holds a quiet-rows table. Each row names a verdict that must give no `local-no-exit` note. Add a row there when you add a state path.
 
