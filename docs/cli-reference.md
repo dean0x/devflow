@@ -20,6 +20,8 @@ For non-interactive setup, use `--recommended` or pass explicit feature flags. `
 | `--ambient` / `--no-ambient` | Turn ambient mode on or off (default for new installs: off). With it on, init installs the ambient plugin and registers its hooks. |
 | `--memory` / `--no-memory` | Turn working memory on or off (default for new installs: off) |
 | `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). With it off, init installs the curation-off prompts and omits Curate and `devflow:apply-decisions`. |
+| `--archive` | Turn on the [session archive](#session-archive) for this computer without a prompt. Set up the current project if it permits the archive. |
+| `--no-archive` | Turn off the session archive without a prompt. Keep the stores. |
 | `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
@@ -149,7 +151,7 @@ When git tracks a file in a curation data folder at the ledger root (the curatio
 
 ## Session Archive
 
-The session archive keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. After a yes, each Git project sets itself up at its next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
+The session archive keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Say Yes in `devflow init` or run `devflow archive --enable` to turn it on. Devflow sets up the current project if it permits the archive. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
 
 ```bash
 npx devflow-kit archive --enable             # Turn on the archive for each Git project that you open
