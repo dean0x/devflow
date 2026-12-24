@@ -312,6 +312,23 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
   const init = ['init', '--recommended', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules'];
 
+  it('names the old folders and the loss with a deleted clone in the output of disable and uninstall', () => {
+    const oldEntries = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
+    const loss = 'Deletion of the clone deletes it too.';
+    const other = makeRepo('other');
+    mkdirSync(join(home, '.claude'));
+    ok(run(init));
+    ok(archive('--enable'));
+    ok(input(yes, { cwd: other }));
+    for (const args of [['archive', ...no], ['archive', '--disable'], ['uninstall', '--keep-docs']]) {
+      const result = run(args);
+      ok(result);
+      expect(out(result).split(oldEntries), args.join(' ')).toHaveLength(2);
+      const stores = args.includes('--project') ? 1 : 2;
+      expect(out(result).split(loss), args.join(' ')).toHaveLength(stores + 1);
+    }
+  });
+
   it('restores curation after a second init in the project', () => {
     const config = join(repo, '.devflow', 'config.json');
     mkdirSync(join(home, '.claude'));

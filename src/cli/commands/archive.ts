@@ -22,6 +22,7 @@ export interface ArchiveContext extends ArchiveOutput {
 }
 
 const MAX_PATH_TEXT = 4096;
+const OLD_ENTRIES_STAY = 'The archive never deletes the old decisions and pitfalls in .devflow/curation/ or .devflow/learning/.';
 const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
@@ -232,15 +233,15 @@ export function disableArchive(
   if (!showChange(ctx, change)) return 1;
   const projects = ctx.consent.listProjects(ctx.dir);
   if (!projects.ok) return problem(ctx, `Could not list archive projects (${projects.error}).`);
-  if (project && (purge || projects.value.some(([key]) => key === project.key))) return cleanup(ctx, project.key, purge, options);
-  if (project) return 0;
+  if (project && !purge && !projects.value.some(([key]) => key === project.key)) return 0;
   let status = 0;
   // The consent file bounds the number of projects. A failure does not stop the loop.
-  for (const [key] of projects.value) {
-    const purgeProject = options.purgeProjects?.has(key) === true && inspectArchiveProjectPath(key) === 'ready' &&
-      retainedArchiveStorePaths({ key, root: dirname(key) }).length > 0;
+  for (const key of project ? [project.key] : projects.value.map(([listed]) => listed)) {
+    const purgeProject = purge || (options.purgeProjects?.has(key) === true && inspectArchiveProjectPath(key) === 'ready' &&
+      retainedArchiveStorePaths({ key, root: dirname(key) }).length > 0);
     if (cleanup(ctx, key, purgeProject, options) !== 0) status = 1;
   }
+  if (project || projects.value.length > 0) ctx.out(`${OLD_ENTRIES_STAY}\n`);
   return status;
 }
 

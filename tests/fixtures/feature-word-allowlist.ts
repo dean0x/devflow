@@ -182,6 +182,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'release installed. Init deletes them on upgrade.',
   },
   {
+    path: 'src/cli/commands/archive.ts',
+    pattern: /in \.devflow\/curation\/ or \.devflow\/learning\/\./,
+    reason: 'The output names each folder that can hold old entries, which the archive reads and never deletes.',
+  },
+  {
     path: 'src/cli/commands/memory.ts',
     pattern: /'(?:stop-update|session-end)-learning'/,
     reason:

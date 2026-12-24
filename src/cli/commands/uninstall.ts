@@ -1911,7 +1911,7 @@ const ARCHIVE_CODE = 'devflow-archive-code';
 const MAX_ARCHIVE_ENTRIES = 4096;
 const archivePathText = (value: string) => describeEchoedValue(value, 4096);
 const archiveStoreStays = (store: { readonly path: string; readonly size: string }): string =>
-  `The store stays: ${archivePathText(store.path)}, ${store.size}. To delete it later, delete this folder.`;
+  `The store stays: ${archivePathText(store.path)}, ${store.size}. Deletion of the clone deletes it too. To delete it later, delete this folder.`;
 /** The command must work after this uninstall, so it does not name devflow or its scripts. */
 const archiveProjectGone = (packageSpec: string) => (root: string): string =>
   `The project folder at ${archivePathText(root)} does not exist. If it comes back, its archive hooks can remain. ` +

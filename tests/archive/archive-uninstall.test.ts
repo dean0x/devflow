@@ -116,7 +116,7 @@ describe('full archive uninstall', () => {
     expect(calls()).toEqual([['one', 'uninstall'], ['two', 'uninstall']]);
     const text = output.join('');
     for (const key of [first, second]) {
-      expect(text).toContain(`The store stays: ${join(key, 'archive-store')}, 4 bytes. To delete it later, delete this folder.`);
+      expect(text).toContain(`The store stays: ${join(key, 'archive-store')}, 4 bytes. Deletion of the clone deletes it too. To delete it later, delete this folder.`);
       expect(existsSync(join(key, 'archive-store'))).toBe(true);
       expect(existsSync(join(key, 'devflow-archive-code'))).toBe(false);
     }
