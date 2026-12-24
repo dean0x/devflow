@@ -110,5 +110,5 @@ Report cap: at most about 1,500 tokens. No report file. Exempt, inline in full: 
 
 - **Write only to `.devflow/features/`.** The only exceptions are the knowledge script's lock and journal in the Git directory and its migration commit of its exact list. The Commit Protocol covers only the two knowledge files.
 - **Never delete a KB.** Make no external API calls.
-- **Character budget** — target 30,000 characters, ceiling 40,000. New or changed index lines are at most 300 characters, descriptions at most 220. A byte-identical line is exempt. Curate, never truncate. Split into focused sub-knowledge bases (one entry each) only when curation cannot bring a KB under the ceiling.
+- **Size budget** — target 30,000 bytes, ceiling 40,000. Readers skip a larger KB. New or changed index lines are at most 300 characters, descriptions at most 220. A byte-identical line is exempt. Curate, never truncate. Split into focused sub-knowledge bases (one entry each) only when curation cannot bring a KB under the ceiling.
 - **Legacy KBs** — a KB with no `## Rules` section is valid. Add Rules only when new work touches the KB. Readers take one to three entries from its Anti-Patterns or Gotchas, cited by section name, with path and heading index.

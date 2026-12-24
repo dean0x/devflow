@@ -376,6 +376,13 @@ describe('the doc sites state the effect of each shipped row and keep no retired
     for (const text of ['one batch per file', 'batching', 'in a batcher', 'inbatches']) expect(BATCHING.test(text), text).toBe(false)
   })
 
+  it('the gate help and command docs say when a finding gets no fix or ticket', () => {
+    const sites = DOC_SITES.filter(({ label, cmds }) => cmds.includes('resolve') && label !== README_SITE.label)
+    for (const { label, text } of sites) {
+      expect(text, label).toMatch(/applies severity tiers[^.]*\. [^.]*no real effect[^.]*no fix or ticket\./)
+    }
+  })
+
   it('no doc site and no upgrade note describes the tiers by a batching mode', () => {
     for (const { label, text } of [...DOC_SITES, CHANGELOG_TIERS_SITE]) expect(text, label).not.toMatch(BATCHING)
   })

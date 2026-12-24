@@ -28,6 +28,8 @@ After a Yes, init writes its managed config and then sets up the current project
 
 A No after a prior Yes uses the same cleanup as `devflow archive --disable` and keeps the stores. The consent file is the only record of the choices.
 
+**Safe-delete and `.claudeignore`.** If init installs or upgrades safe-delete, the `rm` function in your shell profile moves files to the trash. Run `npx devflow-kit safe-delete --disable` to remove the function. Open shells keep the function until you restart them. If init creates `.claudeignore` files, it shows the path of each new file. To undo that change, delete only those files. Init reports the number of files it could not create. Use `--verbose` to see the reasons.
+
 **Install and reset effects.** With ambient mode off, init omits the ambient plugin and Refactor agent unless you explicitly select `--plugin=ambient`. Init does not register the ambient hooks. With curation off, init omits Curate and `devflow:apply-decisions`, even with ambient mode on. It uses the curation-off prompts. A reset to the off defaults removes Devflow's ambient hooks but keeps user hooks. It drains pending curation captures for the current project's ledger and backups, not those of other projects. It keeps recorded decisions and pitfalls. It also leaves tracked, linked, or unverifiable curation data alone.
 
 **Saved settings.** In a readable legacy manifest, an absent memory switch still means on. Curation also reads as on if no current or legacy switch sets its value. If init rejects the prior manifest or cannot read its contents, it starts from the defaults for new installs. Outside `--reset`, a successful save in that case gives a warning about the defaults.

@@ -142,16 +142,16 @@ export async function isAlreadyInstalled(profilePath: string): Promise<boolean> 
 export async function installToProfile(profilePath: string, block: string): Promise<void> {
   await fs.mkdir(path.dirname(profilePath), { recursive: true });
 
-  let existing = '';
+  let existing: Buffer = Buffer.alloc(0);
   try {
-    existing = await fs.readFile(profilePath, 'utf-8');
+    existing = await fs.readFile(profilePath);
   } catch {
-    // File doesn't exist yet — will be created
+    // Create the file if it does not exist.
   }
 
-  const separator = existing.length > 0 && !existing.endsWith('\n') ? '\n\n' : '\n';
-  const content = existing.length > 0 ? existing + separator + block + '\n' : block + '\n';
-  await fs.writeFile(profilePath, content, 'utf-8');
+  let separator = '';
+  if (existing.length > 0) separator = existing.at(-1) === 0x0a ? '\n' : '\n\n';
+  await fs.writeFile(profilePath, Buffer.concat([existing, Buffer.from(separator + block + '\n')]));
 }
 
 /**
@@ -179,26 +179,30 @@ export async function getInstalledVersion(profilePath: string): Promise<number> 
 export async function removeFromProfile(profilePath: string): Promise<boolean> {
   let content: string;
   try {
-    content = await fs.readFile(profilePath, 'utf-8');
+    // Map each byte to one code unit. The markers and line breaks use ASCII.
+    content = await fs.readFile(profilePath, 'latin1');
   } catch {
     return false;
   }
 
-  const startIdx = content.indexOf(START_MARKER);
-  const endIdx = content.indexOf(END_MARKER);
-  if (startIdx === -1 || endIdx === -1) return false;
+  const lines = content.split('\n');
+  const start = lines.findIndex(line => line === START_MARKER || line === `${START_MARKER}\r`);
+  if (start === -1) return false;
+  const end = lines.findIndex((line, index) => index > start && (line === END_MARKER || line === `${END_MARKER}\r`));
+  if (end === -1) return false;
 
-  const before = content.slice(0, startIdx);
-  const after = content.slice(endIdx + END_MARKER.length);
+  // Remove only blank lines next to the block. Keep CR and spaces on user lines.
+  const blank = /^[\t ]*\r?$/;
+  let before = start;
+  while (before > 0 && blank.test(lines[before - 1])) before--;
+  let after = end + 1;
+  while (after < lines.length && blank.test(lines[after])) after++;
 
-  // Clean up surrounding whitespace
-  const cleaned = (before.trimEnd() + after.trimStart()).trim();
-
-  if (cleaned.length === 0) {
-    // File is empty after removal — delete it (fish function files)
+  if (before === 0 && after === lines.length) {
     await fs.unlink(profilePath);
   } else {
-    await fs.writeFile(profilePath, cleaned + '\n', 'utf-8');
+    const prefix = before === 0 ? '' : lines.slice(0, before).join('\n') + '\n';
+    await fs.writeFile(profilePath, prefix + lines.slice(after).join('\n'), 'latin1');
   }
 
   return true;

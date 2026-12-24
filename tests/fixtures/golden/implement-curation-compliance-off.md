@@ -201,7 +201,7 @@ In a prompt, `{notes}` is the full text of the entries that touch that agent's w
 **Step 2 — Pick relevant KBs:** Prefer the most specific entries.
 
 **Step 3 — Read each selected KB's Rules:**
-1. ≤64 gated slugs: `for s in {slugs};do p=./$s/KNOWLEDGE.md;[[ -L $s||-L $p||! -f $p ]]&&{ echo X$s;continue; };[[ $(find "$p" -prune -type f -size -40001c) ]]||{ echo CUT;exit; };echo +$s;command grep -n '^## ' /dev/null "$p"||(($?==1))||{ echo CUT;exit; };done|LC_ALL=C awk '(n+=length+1)>12000{print"CUT";exit}1'`. Stop on CUT or error. Read `$f/{slug}/KNOWLEDGE.md` only on `+`. Fallback: Read complete frontmatter (1–64).
+1. ≤64 gated slugs: `for s in {slugs};do p=./$s/KNOWLEDGE.md;[[ -L $s||-L $p||! $(find "$p" -prune -type f -size -40001c 2>/dev/null) ]]&&{ echo X$s;continue; };echo +$s;command grep -n '^## ' /dev/null "$p"||(($?==1))||{ echo CUT;exit; };done|LC_ALL=C awk '(n+=length+1)>12000{print"CUT";exit}1'`. Stop on CUT or error. `X{slug}`: report and skip only this KB (over 40,000 bytes or not a file). Read `$f/{slug}/KNOWLEDGE.md` only on `+`. Fallback: Read complete frontmatter (1–64).
 2. Read Rules with the Read tool, using `offset` and `limit`. Keep 1–3.
 3. Else `## Anti-Patterns` or `## Gotchas` range.
 

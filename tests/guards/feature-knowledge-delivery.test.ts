@@ -79,6 +79,7 @@ const LOAD_ELEMENTS: ReadonlyArray<{ readonly label: string; readonly literal: s
   { label: 'the checkout proof', literal: `r='{worktree}';f=$r/.devflow/features;cd -P "$f"` },
   { label: 'the fallback proof', literal: 'Glob `$f/*/KNOWLEDGE.md` only on ABSENT or no entry after Read.' },
   { label: 'the heading loop', literal: 'for s in {slugs};' },
+  { label: 'the skip of one large KB', literal: '`X{slug}`: report and skip only this KB (over 40,000 bytes or not a file).' },
 ]
 
 /**
@@ -128,8 +129,11 @@ function spanOf(text: string): string {
 const format: { convertIndex(input: string): { state: string; text?: string } } =
   createRequire(import.meta.url)(path.join(ROOT, 'src/assets/scripts/lib/knowledge-format.cjs'))
 
+/** The legacy index and load cost 14,852 bytes. The checked load reports and skips one unusable file. */
+const LOAD_COST_MAX = 14_905
+
 function exceedsLoadCost(span: string, indexBytes: number): boolean {
-  return span.length === 0 || Buffer.byteLength(span) + indexBytes > 14852
+  return span.length === 0 || Buffer.byteLength(span) + indexBytes > LOAD_COST_MAX
 }
 
 it('pays for the converted index in every compiled load variant', () => {
@@ -142,7 +146,7 @@ it('pays for the converted index in every compiled load variant', () => {
   expect(indexBytes - Buffer.byteLength(legacy)).toBe(313)
   expect(Buffer.byteLength(old)).toBe(2187)
 
-  const exactFit = 'x'.repeat(14852 - indexBytes)
+  const exactFit = 'x'.repeat(LOAD_COST_MAX - indexBytes)
   expect(exceedsLoadCost(exactFit, indexBytes), 'an exact fit must pass').toBe(false)
   expect(exceedsLoadCost(exactFit, indexBytes + 1), 'one extra index byte must exceed the ceiling').toBe(true)
 
@@ -255,7 +259,6 @@ it.each(['dangling link', 'fifo', 'directory'])('refuses an index or KB that is 
 
 it.each([
   ['one very long heading', [`## ${'a'.repeat(12000)}\n`]],
-  ['an oversized KB', ['a'.repeat(40001)]],
   ['an over-budget set', Array(4).fill(`## ${'a'.repeat(4000)}\n`) as string[]],
   ['a KB with no headings', ['plain text\n']],
 ] as const)('bounds the proof for %s', (_name, bodies) => {
@@ -271,6 +274,39 @@ it.each([
     expect(proof.error).toBeUndefined()
     expect(proof.stdout.endsWith('CUT\n')).toBe(bodies[0] !== 'plain text\n')
     if (bodies[0] === 'plain text\n') expect(proof.stdout).toBe('+repo-0\n')
+  })
+})
+
+it('skips only the KB over 40,000 bytes, names it and reads the KBs after it', () => {
+  for (const name of LOAD_HOSTS) {
+    for (const { label, text } of compiledBuilds('commands', name)) {
+      const commands = proofCommands(spanOf(text))
+      withProofTree((_base, root, features) => {
+        const bodies = { first: '## Rules\n', big: `## Rules\n${'a'.repeat(39992)}`, full: `## Rules\n${'a'.repeat(39991)}`, last: '## Overview\n' }
+        for (const [slug, body] of Object.entries(bodies)) {
+          mkdirSync(path.join(features, slug))
+          writeFileSync(path.join(features, slug, 'KNOWLEDGE.md'), body)
+        }
+        const proof = runProof(commands.headings, root, root, Object.keys(bodies))
+        expect(proof.stdout.split('\n'), label).toEqual([
+          '+first', './first/KNOWLEDGE.md:1:## Rules', 'Xbig',
+          '+full', './full/KNOWLEDGE.md:1:## Rules', '+last', './last/KNOWLEDGE.md:1:## Overview', '',
+        ])
+      })
+    }
+  }
+})
+
+it('marks a missing KB without an error and reads the next KB', () => {
+  const commands = proofCommands(spanOf(requireDistFile('implement.md')))
+  withProofTree((_base, root, features) => {
+    mkdirSync(path.join(features, 'missing'))
+    mkdirSync(path.join(features, 'next'))
+    writeFileSync(path.join(features, 'next', 'KNOWLEDGE.md'), '## Rules\n')
+    const { status, stdout, stderr } = runProof(commands.headings, root, root, ['missing', 'next'])
+    expect({ status, stdout, stderr }).toEqual({
+      status: 0, stdout: 'Xmissing\n+next\n./next/KNOWLEDGE.md:1:## Rules\n', stderr: '',
+    })
   })
 })
 
