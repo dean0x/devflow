@@ -3876,14 +3876,15 @@ describe('isSameLocation compares physical paths (TP-50, D-HOOKS-GIT-ONLY)', () 
     expect(await isSameLocation(path.join(linkHome, '.devflow'), path.join(realHome, '.devflow'))).toBe(true);
   });
 
-  it('a tmp path spelled under /var matches its /private/var realpath (macOS)', async () => {
+  it('a tmp path under /var or /tmp matches its physical path (macOS)', async () => {
     const dir = path.join(base, 'repo');
     await fs.mkdir(dir);
     const physical = await fs.realpath(dir);
+    const linked = process.platform === 'darwin' ? physical.replace(/^\/private(?=\/(?:var|tmp)\/)/, '') : dir;
     if (process.platform === 'darwin') {
-      expect(physical, 'the fixture must exercise the /var link').not.toBe(dir);
+      expect(linked, 'the fixture must exercise the /var or /tmp link').not.toBe(physical);
     }
-    expect(await isSameLocation(dir, physical)).toBe(true);
+    expect(await isSameLocation(linked, physical)).toBe(true);
   });
 
   it('two different directories are not the same location', async () => {
