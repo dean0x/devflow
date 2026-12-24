@@ -6,6 +6,7 @@ const { isAbsolute, join, normalize } = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 
 const MAX_BYTES = 256 * 1024;
+const MAX_GRANT_BYTES = MAX_BYTES - 16 * 1024; // Keep room for an off: each project can add one byte.
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/u;
 const ID = /^[A-Za-z0-9_-]{16,128}(?![\s\S])/u;
 const invalid = { ok: false, error: 'INVALID_CONSENT' };
@@ -144,10 +145,10 @@ function acquireConsentLock(devflowDir) {
   }
 }
 
-function publish(devflowDir, consent, stillHeld, previous) {
+function publish(devflowDir, consent, stillHeld, previous, maxBytes) {
   if (!validConsent(consent)) return { ok: false, error: 'INVALID_CHANGE' };
   const text = `${JSON.stringify(consent)}\n`;
-  if (Buffer.byteLength(text) > MAX_BYTES) return { ok: false, error: 'INVALID_CHANGE' };
+  if (Buffer.byteLength(text) > maxBytes) return { ok: false, error: 'INVALID_CHANGE' };
   const path = consentPath(devflowDir);
   const temp = `${path}.${defaults.randomId()}.tmp`;
   const fd = fs.openSync(temp, 'wx', 0o600);
@@ -172,7 +173,7 @@ function publish(devflowDir, consent, stillHeld, previous) {
   return null;
 }
 
-function change(devflowDir, createWith, transform) {
+function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES) {
   // Only explicit yes can create or replace a file. All mutations re-read under the lock.
   try {
     const dir = join(devflowDir, 'archive');
@@ -192,7 +193,7 @@ function change(devflowDir, createWith, transform) {
       const result = transform(base);
       if (!result.ok) return result;
       if (result.value === old) return unchanged;
-      return publish(devflowDir, result.value, lock.value.stillHeld, read) ??
+      return publish(devflowDir, result.value, lock.value.stillHeld, read, maxBytes) ??
         { ok: true, value: { changed: true, resetInvalid: !read.ok } };
     } finally {
       lock.value.release();
@@ -209,7 +210,7 @@ function machineYes(devflowDir, version, deps = defaults) {
     if (base.all && base.bundle === version && off.length === 0) return { ok: true, value: base };
     const revived = Object.fromEntries(off.map(([key]) => [key, newEntry('on', deps)]));
     return { ok: true, value: { ...base, all: true, bundle: version, projects: { ...base.projects, ...revived } } };
-  });
+  }, MAX_GRANT_BYTES);
 }
 
 function machineOff(devflowDir) {
@@ -232,7 +233,7 @@ function projectChange(devflowDir, key, state, version, deps, automatic = false)
       ? { ...prior, state }
       : newEntry(state, deps);
     return { ok: true, value: { ...base, bundle, projects: { ...base.projects, [key]: entry } } };
-  });
+  }, state === 'on' ? MAX_GRANT_BYTES : MAX_BYTES);
 }
 
 function projectYes(devflowDir, key, version, deps = defaults) {

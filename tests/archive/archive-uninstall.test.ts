@@ -10,6 +10,7 @@ import { loadArchiveSetup } from '../../src/core/archive-setup.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import { scriptsDir } from '../../src/core/assets.js';
 import { sandboxEnv } from '../helpers.js';
+import { fillArchiveConsent } from './full-consent.js';
 
 const VERSION = '1.2.3';
 const FAKE_BIN = `
@@ -139,6 +140,18 @@ function replaceArchiveWithLink(): string {
 }
 
 describe('full archive uninstall', () => {
+  it('completes after the consent writer refuses another project yes', async () => {
+    installBundle();
+    const key = makeProject('one');
+    fillArchiveConsent(consent.value, devflowDir, home);
+
+    expect(await run()).toBe('complete');
+    expect(readEntry(key)?.state).toBe('off');
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expect(existsSync(bundleDir())).toBe(false);
+    expect(existsSync(join(key, 'archive-store'))).toBe(true);
+  }, 20_000);
+
   it('keeps the bundle on a settings error and completes after settings are repaired', async () => {
     installBundle();
     const key = makeProject('one');

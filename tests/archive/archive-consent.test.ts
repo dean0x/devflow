@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import type { ArchiveConsentModule } from '../../src/core/archive-consent.js';
+import { fillArchiveConsent } from './full-consent.js';
 
 const modulePath = fileURLToPath(new URL('../../src/assets/scripts/lib/archive-consent.cjs', import.meta.url));
 function consent(): ArchiveConsentModule {
@@ -147,6 +148,32 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().setBundleVersion(root, '0.3.0', version).ok).toBe(true);
     expect(consent().setBundleVersion(root, '0.4.0', version)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
     expect(saved()).toEqual({ ...model, all: false, bundle: '0.3.0' });
+  });
+
+  it('records a new project refusal and a machine off after the writer refuses another yes', () => {
+    const api = consent();
+    expect(api.machineYes(root, version).ok).toBe(true);
+    const denied = fillArchiveConsent(api, root, root);
+
+    expect(api.projectOff(root, denied).ok).toBe(true);
+    expect(api.machineOff(root).ok).toBe(true);
+    const stopped = api.readConsent(root);
+    if (!stopped.ok || stopped.value.kind !== 'valid') throw new Error('Consent is not readable.');
+    expect(stopped.value.consent.all).toBe(false);
+    expect(stopped.value.consent.projects[denied]?.state).toBe('no');
+    expect(Object.values(stopped.value.consent.projects).some(value => value.state === 'on')).toBe(false);
+  });
+
+  it('uses the reserved space for a bundle version change, not for an explicit yes', () => {
+    const api = consent();
+    expect(api.machineYes(root, version).ok).toBe(true);
+    const denied = fillArchiveConsent(api, root, root);
+    const longerVersion = `0.3.0-${'x'.repeat(1024)}`;
+
+    expect(api.projectYes(root, denied, version).ok).toBe(false);
+    expect(api.machineYes(root, longerVersion).ok).toBe(false);
+    expect(api.setBundleVersion(root, longerVersion).ok).toBe(true);
+    expect(saved().bundle).toBe(longerVersion);
   });
 
   it('keeps the prior consent and releases the lock after a full disk error', () => {
