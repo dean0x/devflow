@@ -115,10 +115,10 @@
 // No byte of a PR body, a comment, a review or a gh/git answer is ever printed: the
 // boundary re-checks every stdout line against these shapes before writing it.
 // The stderr summary `verify-evidence: notes: <tokens>` lists closed tokens, sorted.
-// Two of them name why a TP did not verify, and neither changes a state:
-// `local-no-exit`: a local PASS with no exit code reads UNVERIFIED, since it needs
-// the exit code its TP line expects. `run-failed`: a ci PASS reads FAILED because
-// a run at its verifying commit failed (any failed run at that commit fails a ci TP).
+// Notes do not change the state of a TP.
+// `local-no-exit`: a local PASS reads UNVERIFIED because it has no exit code.
+// `run-failed`: a ci PASS reads FAILED because a run at its verifying commit failed.
+// `no-test-run`: a ci PASS reads UNVERIFIED because no run succeeded and held tests.
 //
 // Exit codes:
 //   0  ok
@@ -240,7 +240,8 @@ const GIT_LOCAL_TIMEOUT_MS = 20000;
 /** A PR's JSON: 1,000 comments of 65,536 characters, JSON-escaped, still fits. */
 const PR_VIEW_MAX_BUFFER = 64 * 1024 * 1024;
 const RUN_LIST_MAX_BUFFER = 1024 * 1024;
-const RUN_VIEW_MAX_BUFFER = 65536;
+// A two-job CI reply is about 4 KiB. Allow for larger matrices.
+const RUN_VIEW_MAX_BUFFER = 256 * 1024;
 const LINE_MAX_BUFFER = 4096;
 /** A comment read back as a JSON string: 65,536 characters, each escaped to six, fit. */
 const COMMENT_READ_MAX_BUFFER = 8 * 65536;
@@ -1677,8 +1678,9 @@ function diffPaths(io, repo, claim) {
 // ---------------------------------------------------------------------------
 
 /**
+ * @typedef {import('./pr-evidence.cjs').Run} Run
  * @typedef {{ id: number, attempt: number }} RunId
- * @typedef {{ lists: Map<string, readonly RunId[] | null>, views: Map<string, object | null>,
+ * @typedef {{ lists: Map<string, readonly RunId[] | null>, views: Map<string, Run | null>,
  *   htmlUrl: string | null | undefined }} RunMemo
  */
 
@@ -1746,6 +1748,32 @@ function listRuns(io, memo, sha) {
   return runs;
 }
 
+const TEST_NAME_RE = /\b(?:test|tests|testing|spec|pytest|vitest|jest|tox|nox|rspec|ctest|phpunit|nextest|mvn\s+verify|gradle\s+(?:build|check)|make\s+check)\b/i;
+
+/**
+ * Check every job and step in the bounded run reply. Null means bad shape.
+ * @param {unknown} jobs
+ * @returns {boolean | null}
+ */
+function testRun(jobs) {
+  if (!Array.isArray(jobs)) return null;
+  let tests = false;
+  for (const rawJob of jobs) {
+    const job = obj(rawJob);
+    if (typeof job.name !== 'string' || (job.conclusion !== null && typeof job.conclusion !== 'string')
+      || !Array.isArray(job.steps)) return null;
+    const testJob = TEST_NAME_RE.test(job.name);
+    for (const rawStep of job.steps) {
+      const step = obj(rawStep);
+      if (typeof step.name !== 'string' || (step.conclusion !== null && typeof step.conclusion !== 'string')) return null;
+      if (job.conclusion === 'success' && step.conclusion === 'success' && (testJob || TEST_NAME_RE.test(step.name))) {
+        tests = true;
+      }
+    }
+  }
+  return tests;
+}
+
 /**
  * One attempt of one run: `gh run view <id> --attempt <n>`. A 404 is an expired
  * run (`expired: true` — INDETERMINATE, never a silent pass). The URL is kept only
@@ -1756,19 +1784,20 @@ function listRuns(io, memo, sha) {
  * @param {Io} io
  * @param {RunMemo} memo
  * @param {RunId} run
- * @returns {object | null}
+ * @returns {Run | null}
  */
 function viewRun(io, memo, run) {
   const key = run.id + '/' + run.attempt;
-  if (memo.views.has(key)) return /** @type {object | null} */ (memo.views.get(key));
+  const cached = memo.views.get(key);
+  if (cached !== undefined) return cached;
   if (io.budget.runViews >= CAPS.RUN_VIEWS) {
     io.notes.add('run-view-cap');
     return null;
   }
   io.budget.runViews++;
   const r = gh(io, ['run', 'view', String(run.id), '--attempt', String(run.attempt), '--json',
-    'headSha,conclusion,status,url'], RUN_VIEW_MAX_BUFFER);
-  /** @type {object | null} */
+    'headSha,conclusion,status,url,jobs'], RUN_VIEW_MAX_BUFFER);
+  /** @type {Run | null} */
   let view = null;
   if (r.ok) {
     let json = null;
@@ -1777,12 +1806,13 @@ function viewRun(io, memo, run) {
     const status = typeof o.status === 'string' && o.status.length <= MAX_TOKEN_CHARS ? o.status : null;
     const conclusion = o.conclusion === null ? null
       : typeof o.conclusion === 'string' && o.conclusion.length <= MAX_TOKEN_CHARS ? o.conclusion : undefined;
-    if (status !== null && conclusion !== undefined) {
+    const tests = testRun(o.jobs);
+    if (status !== null && conclusion !== undefined && tests !== null) {
       const url = typeof o.url === 'string' && o.url.length <= MAX_URL_CHARS
         && (o.url.endsWith('/actions/runs/' + run.id) || o.url.endsWith('/actions/runs/' + run.id + '/attempts/' + run.attempt))
         ? o.url : '';
       const headSha = typeof o.headSha === 'string' && SHA40_RE.test(o.headSha) ? o.headSha : '';
-      view = Object.freeze({ id: run.id, attempt: run.attempt, status, conclusion, headSha, url });
+      view = Object.freeze({ id: run.id, attempt: run.attempt, status, conclusion, headSha, url, tests });
     }
   } else if (answered(r) && /HTTP 404\b/.test(r.stderr)) {
     view = Object.freeze({ id: run.id, attempt: run.attempt, expired: true });
@@ -1799,7 +1829,7 @@ function viewRun(io, memo, run) {
  * @param {Io} io
  * @param {RunMemo} memo
  * @param {string} sha
- * @returns {readonly object[] | null}
+ * @returns {readonly Run[] | null}
  */
 function runsAt(io, memo, sha) {
   const list = listRuns(io, memo, sha);
@@ -1825,6 +1855,8 @@ function runsAt(io, memo, sha) {
 /**
  * @typedef {import('./pr-evidence.cjs').Tp} Tp
  * @typedef {import('./pr-evidence.cjs').Claim} Claim
+ * @typedef {import('./pr-evidence.cjs').Facts} Facts
+ * @typedef {import('./pr-evidence.cjs').Verdict} Verdict
  * @typedef {{ plan: { tps: readonly Tp[] } | null, claims: Map<number, Claim>, exceptions: readonly any[] | null,
  *   malformed: number }} EvidenceInput
  */
@@ -1938,11 +1970,11 @@ function recordClaim(record, expectedExit) {
  * @param {Repo} repo
  * @param {RunMemo} memo
  * @param {TpInput} x
- * @returns {object}
+ * @returns {Facts}
  */
 function gatherFacts(io, repo, memo, x) {
-  const claim = /** @type {any} */ (x.claim);
-  /** @type {Record<string, unknown>} */
+  const claim = x.claim;
+  /** @type {Facts} */
   const facts = { claim, head: repo.headResolved ? repo.head : null, inPr: null };
   if (x.textMatches !== undefined) facts.textMatches = x.textMatches;
   if (claim === null || claim.outcome === 'SKIP' || !repo.headResolved) return facts;
@@ -1972,18 +2004,20 @@ function gatherFacts(io, repo, memo, x) {
  * @param {Repo} repo
  * @param {RunMemo} memo
  * @param {TpInput} x
- * @returns {{ state: string, sha: string | null, outcome: string | null, run: any, exit: number | null }}
+ * @returns {Verdict}
  */
 function classifyTp(io, repo, memo, x) {
   // D-VERIFY-THROTTLE: the record that would decide this TP could not be read, so
   // no claim rests on it (tpInputs attaches none) — INDETERMINATE, sha:none.
   if (x.forceIndeterminate) return { state: 'INDETERMINATE', sha: null, outcome: null, run: null, exit: null };
-  const facts = gatherFacts(io, repo, memo, x);
+  let facts = gatherFacts(io, repo, memo, x);
   let verdict = PE.classify(x.tp, facts);
-  const claim = /** @type {any} */ (x.claim);
-  if (x.tp.method === 'ci' && verdict.state === 'ATTESTED-LOCAL' && verdict.run === 'none' && claim.sha !== repo.head) {
+  if (x.tp.method === 'ci' && verdict.state === 'ATTESTED-LOCAL' && verdict.run === 'none' && verdict.sha !== repo.head) {
     const headRuns = runsAt(io, memo, repo.head);
-    if (headRuns !== null) verdict = PE.classify(x.tp, { ...facts, verifyingSha: repo.head, runs: headRuns });
+    if (headRuns !== null) {
+      facts = { ...facts, verifyingSha: repo.head, runs: headRuns };
+      verdict = PE.classify(x.tp, facts);
+    }
   }
   noteVerdict(io, x, facts, verdict);
   return verdict;
@@ -1997,18 +2031,21 @@ function classifyTp(io, repo, memo, x) {
  * verifying SHA failed (the claim's own runs, or the head's); any failed run fails a ci TP, since
  * no TP field names its own job. A FAIL claim gets no note. The note is a closed token, with no
  * byte of a run.
+ * `no-test-run`: a ci PASS reads UNVERIFIED and the resolved run set has no successful test run.
  *
  * @param {Io} io
  * @param {TpInput} x
- * @param {Record<string, unknown>} facts
- * @param {{ state: string, outcome: string | null, run: unknown, exit: number | null }} verdict
+ * @param {Facts} facts
+ * @param {Verdict} verdict
  * @returns {void}
  */
 function noteVerdict(io, x, facts, verdict) {
   if (verdict.state === 'UNVERIFIED' && x.tp.method === 'local' && verdict.outcome === 'PASS' && verdict.exit === null
     && facts.inPr === true && facts.textMatches !== false) io.notes.add('local-no-exit');
-  if (verdict.state === 'FAILED' && x.tp.method === 'ci' && verdict.outcome === 'PASS'
-    && verdict.run !== null && typeof verdict.run === 'object') io.notes.add('run-failed');
+  if (x.tp.method !== 'ci' || verdict.outcome !== 'PASS') return;
+  if (verdict.state === 'FAILED' && verdict.run !== null && typeof verdict.run === 'object') io.notes.add('run-failed');
+  if (verdict.state === 'UNVERIFIED' && facts.runs && facts.runs.length > 0
+    && !facts.runs.some(r => r.conclusion === 'success' && r.tests === true)) io.notes.add('no-test-run');
 }
 
 // ---------------------------------------------------------------------------

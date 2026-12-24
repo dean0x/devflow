@@ -518,7 +518,7 @@ const ARGV = {
   htmlUrl: ['api', 'repos/{owner}/{repo}', '--jq', '.html_url'],
   permission: (login: string): string[] => ['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission'],
   runList: (sha: string): string[] => ['run', 'list', '--commit', sha, '--json', 'databaseId,attempt,workflowName', '--limit', '20'],
-  runView: (id: number, attempt: number): string[] => ['run', 'view', String(id), '--attempt', String(attempt), '--json', 'headSha,conclusion,status,url'],
+  runView: (id: number, attempt: number): string[] => ['run', 'view', String(id), '--attempt', String(attempt), '--json', 'headSha,conclusion,status,url,jobs'],
   fetchPr: (n = PR): string[] => G('fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', 'origin', `refs/pull/${n}/head`),
   fetchSha: (sha: string): string[] => G('fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', 'origin', sha),
   resolve: (sha: string): string[] => G('rev-parse', '--verify', '--quiet', `${sha}^{commit}`),
@@ -565,7 +565,14 @@ interface RunSpec {
   readonly url?: string
   readonly expired?: boolean
   readonly viewExit?: number
+  readonly workflowName?: string
+  readonly jobs?: unknown
 }
+
+const runJob = (name: string, step: string, stepConclusion = 'success', conclusion = 'success') =>
+  ({ name, conclusion, steps: [{ name: step, conclusion: stepConclusion }] })
+const SCAN_JOBS = [runJob('Analyze (javascript)', 'Perform CodeQL Analysis')]
+
 interface CommentSpec { readonly login: string; readonly association?: string; readonly body: string; readonly viewerDidAuthor?: boolean }
 interface ReviewSpec { readonly login: string; readonly association?: string; readonly state: string }
 type Permission = string | 'http-404' | 'http-429' | 'http-403-push'
@@ -613,7 +620,7 @@ function runCalls(sha: string, spec: readonly RunSpec[] | 'error' | 'http-429'):
   if (spec === 'http-429') return [{ tool: 'gh', args: ARGV.runList(sha), exit: 1, stderr: 'gh: API rate limit exceeded (HTTP 429)\n' }]
   const calls: TwinCall[] = [{
     tool: 'gh', args: ARGV.runList(sha),
-    stdout: JSON.stringify(spec.map(r => ({ databaseId: r.id, attempt: r.attempt ?? 1, workflowName: 'ci' }))),
+    stdout: JSON.stringify(spec.map(r => ({ databaseId: r.id, attempt: r.attempt ?? 1, workflowName: r.workflowName ?? 'CI' }))),
   }]
   for (const r of spec) {
     const attempt = r.attempt ?? 1
@@ -630,6 +637,7 @@ function runCalls(sha: string, spec: readonly RunSpec[] | 'error' | 'http-429'):
           conclusion: r.conclusion === undefined ? 'success' : r.conclusion,
           status: r.status ?? 'completed',
           url: r.url ?? `${HTML}/actions/runs/${r.id}/attempts/${attempt}`,
+          jobs: r.jobs === undefined ? [runJob('Build', 'Run npm test')] : r.jobs,
         }),
       })
     }
@@ -746,6 +754,12 @@ function verifyScn(o: {
   }
 }
 
+/** The closed tokens of the stderr summary line, or none. */
+const notesOf = (stderr: string): string[] => {
+  const m = /^verify-evidence: notes: (\S+)$/m.exec(stderr)
+  return m === null ? [] : m[1].split(',')
+}
+
 const ghCalls = (rec: readonly Recorded[]): Recorded[] => rec.filter(c => c.file === 'gh')
 const countArgv = (rec: readonly Recorded[], argv: readonly string[]): number =>
   rec.filter(c => c.args.length === argv.length && c.args.every((a, i) => a === argv[i])).length
@@ -792,6 +806,63 @@ describe('runs — every latest attempt at the verifying SHA', () => {
       expect(v.fields?.counts[state]).toBe(1)
     })
   }
+
+  it('a scan alone gives UNVERIFIED even if the workflow name says Test', () => {
+    const runs = [{ id: 101, workflowName: 'Test', jobs: SCAN_JOBS }]
+    const v = verifyScn({ scn: { runs: { [HEAD]: runs } }, evidence: ciFile() })
+    expect(v.states.get(1)).toBe('UNVERIFIED')
+    expect(notesOf(v.stderr)).toEqual(['no-test-run'])
+  })
+
+  it('links the run with the unnamed npm test step, not the scan', () => {
+    const runs = [{ id: 101, jobs: SCAN_JOBS }, { id: 102, attempt: 2, jobs: [runJob('Build', 'Run npm test')] }]
+    const v = verifyScn({ scn: { runs: { [HEAD]: runs } }, evidence: ciFile(), publication: 'full' })
+    expect(v.states.get(1)).toBe('VERIFIED-CI')
+    expect(v.records[0].run).toEqual({ id: 102, attempt: 2 })
+    expect(v.comment).toContain(`[102/2](${HTML}/actions/runs/102/attempts/2)`)
+    expect(notesOf(v.stderr)).not.toContain('no-test-run')
+  })
+
+  it.each([
+    ['a test word in a successful job name', runJob('Build and TeST', 'Run suite'), 'VERIFIED-CI'],
+    ['a known test tool', runJob('Build', 'Run pytest -q'), 'VERIFIED-CI'],
+    ['a known test command', runJob('Build', 'Run mvn verify'), 'VERIFIED-CI'],
+    ['latest is not a test word', runJob('Use latest', 'Run latest'), 'UNVERIFIED'],
+    ['a skipped test step', runJob('Build', 'Run npm test', 'skipped'), 'UNVERIFIED'],
+    ['a failed test step in a successful job', runJob('Build', 'Run npm test', 'failure'), 'UNVERIFIED'],
+    ['a test step in a failed job', runJob('Build', 'Run npm test', 'success', 'failure'), 'UNVERIFIED'],
+  ] as const)('%s', (_label, job, state) => {
+    const v = verifyScn({ scn: { runs: { [HEAD]: [{ id: 101, jobs: [job] }] } }, evidence: ciFile() })
+    expect(v.states.get(1)).toBe(state)
+  })
+
+  it('a failed scan still fails the row beside a green test run', () => {
+    const runs = [{ id: 101, jobs: SCAN_JOBS, conclusion: 'failure' }, { id: 102 }]
+    const v = verifyScn({ scn: { runs: { [HEAD]: runs } }, evidence: ciFile() })
+    expect(v.states.get(1)).toBe('FAILED')
+    expect(notesOf(v.stderr)).toEqual(['run-failed'])
+  })
+
+  it.each([
+    ['jobs is not an array', {}],
+    ['a job lacks steps', [{ name: 'Test', conclusion: 'success' }]],
+    ['a step has a bad type after a valid test job', [runJob('Build', 'Run npm test'), { name: 'Scan', conclusion: 'success', steps: [null] }]],
+  ] as const)('%s leaves the run unresolved', (_label, jobs) => {
+    const v = verifyScn({ scn: { runs: { [HEAD]: [{ id: 101, jobs }, { id: 102 }] } }, evidence: ciFile() })
+    expect(v.states.get(1)).toBe('INDETERMINATE')
+    expect(notesOf(v.stderr)).not.toContain('no-test-run')
+  })
+
+  it('notes a scan-only set when the head supplies the runs', () => {
+    const line = `${CI} [files: src/**]`
+    const scn: Scn = {
+      ancestry: { [OLD]: 'in' }, diffs: { [OLD]: ['docs/x.md'] },
+      runs: { [OLD]: [], [HEAD]: [{ id: 101, jobs: SCAN_JOBS }] },
+    }
+    const v = verifyScn({ scn, evidence: evidenceFile([line], [claimLine(1, 'PASS', OLD)]) })
+    expect(v.states.get(1)).toBe('UNVERIFIED')
+    expect(notesOf(v.stderr)).toEqual(['no-test-run'])
+  })
 
   it('an expired run is never VERIFIED-CI or FAILED, whatever else ran (AC-3)', () => {
     for (const other of ['success', 'failure', 'timed_out', 'neutral'] as const) {
@@ -1516,11 +1587,6 @@ describe('refresh re-derives a recorded claim from current facts (D-VERIFY-RECOR
 
 describe('the notes that name why a TP did not verify', () => {
   const LOCAL = tpLine(1, 'a local check', 'local', ['src/**'])
-  /** The closed tokens of the stderr summary line, or none. */
-  const notesOf = (stderr: string): string[] => {
-    const m = /^verify-evidence: notes: (\S+)$/m.exec(stderr)
-    return m === null ? [] : m[1].split(',')
-  }
   const viewer = (text: string): CommentSpec => ({ login: 'devbot', body: text, viewerDidAuthor: true })
   const record = (over: Partial<RecordSpec> = {}): RecordSpec =>
     ({ id: 1, state: 'UNVERIFIED', sha: HEAD, line: LOCAL, out: 'PASS', ...over })

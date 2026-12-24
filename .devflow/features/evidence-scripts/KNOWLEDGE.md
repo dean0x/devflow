@@ -63,11 +63,13 @@ A TP line has this form: `- [ ] TP-<n> (AC-<m>) <scenario> — method:<ci|local|
 | 2 | INDETERMINATE | the head is unresolved, the claim is not in the PR, a needed diff is missing, or (ci) the runs are missing, too many, at a wrong SHA or not settled |
 | 3 | STALE | the claim is at an older commit and the TP has no files or the diff overlaps them |
 | 4 | FAILED | a FAIL claim, a local claim with an exit that differs from the expected exit, or (ci) any failed run |
-| 5 | VERIFIED-CI | a ci PASS, at least one run, every latest attempt passing at the verifying SHA, each linked under this repository, and at least one `success` |
+| 5 | VERIFIED-CI | a ci PASS, every latest attempt passing at the verifying SHA and linked under this repository, and at least one successful run with tests |
 | 6 | ATTESTED-LOCAL | a local PASS with the expected exit, a manual PASS, or a ci PASS whose SHA has no runs (run label `none`) |
 | 7 | UNVERIFIED | the conservative default (always matches) |
 
 Order matters. INDETERMINATE comes before STALE, so a stale ci claim still needs its runs resolved first. UNVERIFIED comes first, so a missing claim or a SKIP reads UNVERIFIED even when the head is unresolved. Passing run conclusions are `success`, `skipped` and `neutral`. Failing ones are `failure`, `timed_out` and `startup_failure`. `cancelled`, `action_required` and `stale` are unsettled, so they give INDETERMINATE.
+
+A run holds tests if a successful job has a successful step and either name matches the test rule. Names match without regard to case. The script looks for the whole words `test`, `tests`, `testing`, `spec`, `pytest`, `vitest`, `jest`, `tox`, `nox`, `rspec`, `ctest`, `phpunit` and `nextest`. It also accepts `mvn verify`, `gradle build`, `gradle check` and `make check` as whole words. An unnamed step such as `Run npm test` can match. A skipped step does not count. Workflow names do not count. If a repo uses other names, put the word `test` in the step or job name.
 
 `verify` gathers facts lazily, in ladder order, and stops at the first arm that can decide (`gatherFacts`). A fact that is absent reads as unresolved, never as a pass. When a ci claim has no runs at its own SHA and the diff does not touch the TP, `classifyTp` asks for the head's runs and re-classifies (`verifyingSha`). The head's answer replaces the first only when the head's runs resolved.
 
@@ -134,11 +136,12 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 
 ## The closed notes
 
-`main` ends with one stderr line, `verify-evidence: notes: <tokens>`, with the tokens sorted and comma-joined. The tokens come from `io.notes`. Three matter here, and none of them changes a state.
+`main` ends with one stderr line, `verify-evidence: notes: <tokens>`. It sorts the `io.notes` tokens and joins them with commas. These notes do not change a state.
 
 - `evidence-ignored`: `admitPaths` dropped a tracked `--evidence` file, or one git cannot answer for, so the run went on as if the flag was absent. A tracked output path is a write failure (exit 3) and the file stays untouched.
 - `local-no-exit`: the final state is UNVERIFIED, the TP is a local PASS with no exit, the claim is in the PR, and the TP text matches. The note follows the final state, so STALE, INDETERMINATE and other UNVERIFIED causes get none.
-- `run-failed`: the final state is FAILED, the TP is ci, the claim is PASS, and the verdict carries a run (a failed run at the verifying SHA, from the claim's own runs or the head's). A FAIL claim gets no note.
+- `run-failed`: a ci PASS reads FAILED and the verdict names a failed run. A FAIL claim gets no note.
+- `no-test-run`: a ci PASS reads UNVERIFIED. The script found runs at the verifying SHA, but none succeeded and held tests.
 
 `tests/evidence/verify-evidence.test.ts`, in the describe block for these notes, holds a quiet-rows table. Each row names a verdict that must give no `local-no-exit` note. Add a row there when you add a state path.
 
@@ -146,7 +149,8 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 
 - A local PASS needs the exit code its TP line expects. A different exit reads FAILED if no earlier arm applies. See KB-INV-3.
 - Any failed run at the claim commit fails a ci TP. There is no TP-to-job link, so one unrelated failed job fails every ci TP at that commit. This is deliberate.
-- A ci PASS verifies only when every run is settled, passing, at exactly the verifying SHA, and linked under this repository's own HTML URL.
+- A ci PASS needs at least one successful run with tests. Every run must be settled, pass, match the verifying SHA and link under this repository's HTML URL.
+- A bad jobs or steps shape leaves the run unresolved. A scan-only set of successful runs gives UNVERIFIED and `no-test-run`.
 - An unlisted or malformed fact reads as unresolved. `classify` is total: a bad TP gives `NO_VERDICT` (UNVERIFIED), and a malformed claim becomes no claim.
 - A run that cannot read a needed record (rate limit) gives INDETERMINATE with `sha:none` (`forceIndeterminate`).
 - A closed vocabulary sends every unlisted input to the conservative verdict. Never add a default that verifies.
