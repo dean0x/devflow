@@ -50,7 +50,7 @@ interface Fact {
 const DECISION_FACTS: readonly Fact[] = [
   { name: 'off by default', pattern: /off by default/i },
   { name: 'the way to turn it on', pattern: /devflow archive --enable/ },
-  { name: 'the old folder stays', pattern: /old decisions and pitfalls[^\n]*`\.devflow\/curation\/`/ },
+  { name: 'both old folders stay', pattern: /old decisions and pitfalls[^\n]*`\.devflow\/curation\/`[^\n]*`\.devflow\/learning\/`/ },
   { name: 'the loss with a deleted clone', pattern: /Deletion of a clone deletes its (?:archive )?store/ },
   { name: 'the parts that 4.0.0 removes', pattern: /4\.0\.0 removes working memory, curation and ambient mode/ },
   { name: 'no lessons with only an API key', pattern: /API key/ },
@@ -59,16 +59,20 @@ const DECISION_FACTS: readonly Fact[] = [
   { name: "Claude Code's own memory", pattern: /Claude Code's own memory stays as you set it/ },
 ];
 
+const WAY_BACK: Fact = {
+  name: 'the way back to an older version',
+  pattern: /To go back to an older version[^\n]*devflow archive --disable[^\n]*install that version and run `devflow init`/,
+};
+
 const REFERENCE_FACTS: readonly Fact[] = [
   ...DECISION_FACTS,
-  { name: 'the folder from before 3.8', pattern: /`\.devflow\/learning\/`/ },
   { name: 'the store path', pattern: /`\.git\/archive-store\/`/ },
   { name: 'secrets can stay', pattern: /Redaction cannot find each secret/ },
   { name: 'no time limit', pattern: /no time limit/ },
   { name: 'the first session', pattern: /first session[^\n]*is not stored/ },
   { name: 'unsupported Git layouts', pattern: /Submodules, separate Git folders and bare repositories/ },
   { name: 'the manual restore', pattern: /names the file and the key/ },
-  { name: 'the way back to an older version', pattern: /To go back to an older version/ },
+  WAY_BACK,
   { name: 'the emergency stop', pattern: /delete `~\/\.devflow\/archive\/consent\.json`/ },
   { name: 'uninstall keeps the stores', pattern: /uninstall[^\n]*keeps each store/i },
 ];
@@ -86,7 +90,7 @@ describe('session archive docs', () => {
   it.each([
     ['CLI reference', ARCHIVE_SECTION, REFERENCE_FACTS],
     ['README', README, DECISION_FACTS],
-    ['CHANGELOG entry', CHANGELOG_ENTRY, DECISION_FACTS],
+    ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, WAY_BACK]],
   ])('the %s states each fact', (_name, text, facts) => {
     expect(missing(text, facts)).toEqual([]);
   });

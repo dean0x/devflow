@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `devflow archive --enable` keeps a private copy of your Claude Code sessions on this computer and learns from it.
   Each Git project sets itself up at its next session start. `devflow archive --enable --project` turns on one project only.
   Ten commands search the lessons, and also the old decisions and pitfalls, for notes that fit the task.
-  The archive never deletes your old decisions and pitfalls in `.devflow/curation/`.
+  The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`.
   `devflow archive --disable` and uninstall keep each store and print its path.
   Deletion of a clone deletes its store.
   The archive needs macOS or Linux and Node.js 22.22 or later. It does not support Windows or folders without Git.
@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 
 - **Version 4.0.0 removes working memory, curation and ambient mode.** They still work in version 3.
-  To keep the lessons, run `devflow archive --enable` and keep the folder `.devflow/curation/`.
+  To keep the lessons, run `devflow archive --enable`. Keep `.devflow/curation/` and `.devflow/learning/` if they exist.
   To go back to an older version, run `devflow archive --disable` first. Then install that version and run `devflow init`.
 
 ### Changed
