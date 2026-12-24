@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Optional session archive** ([#927](https://github.com/dean0x/devflow/issues/927)). It is off by default.
   `devflow archive --enable` keeps a private copy of your Claude Code sessions on this computer and learns from it.
   On supported systems, `devflow init` asks if you want the archive.
-  Other Git projects set themselves up at their next session start. `devflow archive --enable --project` turns on one project only.
+  A yes sets up the current project. Other Git projects set themselves up at their next session start. `devflow archive --enable --project` turns on one project only.
   Ten commands search the lessons, and also the old decisions and pitfalls, for notes that fit the task.
   The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or its older folder. The README names both.
   `devflow archive --disable` and uninstall keep each store and print its path.
