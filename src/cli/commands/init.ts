@@ -1389,7 +1389,7 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
     // --recommended asks nothing, also in a terminal.
-    const canAsk = process.stdin.isTTY && !options.recommended;
+    const canAsk = process.stdin.isTTY === true && !options.recommended;
 
     // Select plugins to install
     let selectedPlugins: string[] = [];
@@ -2278,10 +2278,10 @@ export const initCommand = new Command('init')
       const manifestMode = existingManifest?.features.security as SecurityMode | undefined;
       const resolution = resolveSecurityAction(flagValue, manifestMode, detected, canAsk);
 
-      if (resolution.warn) {
-        p.log.warn(resolution.warn);
-        denyListKept = true;
-      }
+      if (resolution.warn) p.log.warn(resolution.warn);
+      // Keep an existing managed deny list on later promptless runs, too.
+      denyListKept = resolution.warn !== undefined ||
+        (!canAsk && flagValue === undefined && resolution.target === 'managed' && detected.managed);
 
       // On a CONFLICT, prompt the user when init can ask (the pure fn returned prompt descriptor)
       if (resolution.prompt && canAsk) {
@@ -2636,10 +2636,8 @@ export const initCommand = new Command('init')
       info: safeDeleteInfo,
     }));
 
-    // ── Dedicated security step (always targets ~/.claude/settings.json for user mode) ──
-    // Runs AFTER managed-install so effective mode is known.
-    // Reads the current template deny list, asserts historical superset at install time.
-    {
+    // Leave the deny list unchanged when init keeps the detected state.
+    if (!denyListKept) {
       const userSettingsPath = path.join(claudeDir, 'settings.json');
 
       // Use canonical loadTemplateDenyEntries (avoids duplicating parse logic here).
@@ -2706,14 +2704,12 @@ export const initCommand = new Command('init')
         // canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
         const stripResult = await stripUserSecurityDenyList(userSettingsPath);
         if (stripResult && verbose) p.log.info(`Security deny list removed (${stripResult.removed.length} entries stripped)`);
-        // Then managed settings, through the one removal security.ts also uses.
-        // Before this, `none` left the managed file in place: the deny list kept
-        // applying — at the highest precedence — while the manifest said `none`.
-        // A permission failure is reported, never thrown (the install already
-        // succeeded; the manifest records the choice and a re-run can retry).
+        // The manifest records the choice. A permission failure warns so the user can retry.
         if (managedDenyDetected) {
-          s.stop('Removing managed security settings (may prompt for sudo password)...');
-          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose));
+          s.stop(canAsk
+            ? 'Removing managed security settings (may prompt for sudo password)...'
+            : 'Removing managed security settings...');
+          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAsk));
           if (managedMsg.level === 'warn') p.log.warn(managedMsg.text);
           else if (verbose) p.log.info(managedMsg.text);
           s.start('Finalizing installation...');
@@ -3193,7 +3189,7 @@ export const initCommand = new Command('init')
     }
 
     if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
-    if (options.recommended && denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
+    if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
   }));

@@ -9,6 +9,8 @@ import { execFileSync, spawnSync } from 'child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, realpathSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
+import type { ManifestData } from '../src/core/manifest.js';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
@@ -17,16 +19,46 @@ const TEST_MS = 4 * SPAWN_MS;
 /** What the preload prints when a prompt takes the keyboard. The spinner takes it too, and is no question. */
 const QUESTION = 'PROMPT-OPENED';
 
+const hasManagedSettings = process.platform === 'darwin' || process.platform === 'linux';
 let home: string;
 let repo: string;
 let terminal: string;
+let managedSettings: string;
+let managedPreload: string;
+
+function isolateManagedSettings(): void {
+  managedSettings = path.join(home, 'managed-settings.json');
+  managedPreload = path.join(home, 'managed-settings.cjs');
+  const systemPath = hasManagedSettings ? getManagedSettingsPath() : null;
+  writeFileSync(managedPreload, [
+    'const fs = require("node:fs");',
+    'const child = require("node:child_process");',
+    'const path = require("node:path");',
+    `const systemPath = ${JSON.stringify(systemPath)};`,
+    `const scratchPath = ${JSON.stringify(managedSettings)};`,
+    'const redirect = (method, from = systemPath, to = scratchPath) =>',
+    '  (file, ...args) => method(file === from ? to : file, ...args);',
+    'fs.promises.readFile = redirect(fs.promises.readFile);',
+    'fs.promises.writeFile = redirect(fs.promises.writeFile);',
+    'if (systemPath) fs.promises.mkdir = redirect(fs.promises.mkdir, path.dirname(systemPath), path.dirname(scratchPath));',
+    'fs.writeFileSync = redirect(fs.writeFileSync);',
+    'fs.unlinkSync = redirect(fs.unlinkSync);',
+    'const execFileSync = child.execFileSync;',
+    'child.execFileSync = (file, ...args) => {',
+    '  if (file === "sudo") throw new Error("This test does not run sudo");',
+    '  return execFileSync(file, ...args);',
+    '};',
+    'require("node:module").syncBuiltinESMExports();',
+  ].join('\n'));
+}
 
 beforeEach(() => {
   home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'devflow-recommended-')));
   repo = path.join(home, 'repo');
   mkdirSync(path.join(home, '.claude'), { recursive: true });
   mkdirSync(repo);
-  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['init', '-q', repo], { env: sandboxEnv(home), timeout: SPAWN_MS, killSignal: 'SIGKILL' });
+  isolateManagedSettings();
   terminal = path.join(home, 'terminal.cjs');
   writeFileSync(terminal, [
     'process.stdin.isTTY = true;',
@@ -42,7 +74,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 interface Run { status: number | null; out: string }
 
 function runNode(args: string[]): Run {
-  const result = spawnSync('node', args, {
+  const result = spawnSync(process.execPath, ['-r', managedPreload, ...args], {
     cwd: repo, env: sandboxEnv(home), encoding: 'utf-8', timeout: SPAWN_MS, killSignal: 'SIGKILL',
   });
   return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
@@ -64,9 +96,16 @@ function initInTerminal(...args: string[]): string {
 }
 
 const manifestPath = (): string => path.join(home, '.devflow', 'manifest.json');
+const readManifest = (): ManifestData => JSON.parse(readFileSync(manifestPath(), 'utf-8')) as ManifestData;
+const installed = (): string[] => readManifest().plugins;
+const userSettingsPath = (): string => path.join(home, '.claude', 'settings.json');
+const userDenyList = (): unknown[] | undefined =>
+  (JSON.parse(readFileSync(userSettingsPath(), 'utf-8')) as { permissions?: { deny?: unknown[] } }).permissions?.deny;
 
-const installed = (): string[] =>
-  (JSON.parse(readFileSync(manifestPath(), 'utf-8')) as { plugins: string[] }).plugins;
+function saveDenyListMode(security: 'none' | 'managed'): void {
+  const manifest = readManifest();
+  writeFileSync(manifestPath(), JSON.stringify({ ...manifest, features: { ...manifest.features, security } }));
+}
 
 describe('init --recommended in a terminal', () => {
   it('control: a run with no mode flag opens a question', () => {
@@ -97,20 +136,34 @@ describe('init --recommended in a terminal', () => {
 
   it('keeps the deny list as it is on disk when the saved mode does not agree', () => {
     initInTerminal('--recommended', '--security', 'user');
-    const manifest = JSON.parse(readFileSync(manifestPath(), 'utf-8')) as { features: Record<string, unknown> };
-    manifest.features.security = 'none';
-    writeFileSync(manifestPath(), JSON.stringify(manifest));
-    const denied = (): unknown[] =>
-      (JSON.parse(readFileSync(path.join(home, '.claude', 'settings.json'), 'utf-8')) as { permissions: { deny: unknown[] } }).permissions.deny;
-    const before = denied();
+    saveDenyListMode('none');
+    const before = userDenyList();
     const out = initInTerminal('--recommended');
 
     expect(out).not.toContain(QUESTION);
     expect(out).toContain('The security deny list stays on (user settings), as you had it.');
     expect(out).toContain('devflow security --disable');
-    expect(before.length).toBeGreaterThan(0);
-    expect(denied()).toEqual(before);
+    expect(before?.length).toBeGreaterThan(0);
+    expect(userDenyList()).toEqual(before);
   }, TEST_MS);
+
+  it.skipIf(!hasManagedSettings).each(['none', 'managed'] as const)(
+    'keeps a managed-only deny list when the saved mode is %s', (savedMode) => {
+      initInTerminal('--recommended', '--security', 'user');
+      saveDenyListMode(savedMode);
+      const managed = JSON.stringify({ permissions: { deny: userDenyList() } });
+      writeFileSync(managedSettings, managed);
+      writeFileSync(userSettingsPath(), '{}');
+
+      const out = initInTerminal('--recommended');
+
+      expect(userDenyList()).toBeUndefined();
+      expect(readFileSync(managedSettings, 'utf-8')).toBe(managed);
+      expect(readManifest().features.security).toBe('managed');
+      expect(out).toContain('The security deny list stays on (managed settings), as you had it.');
+      expect(out).not.toContain(QUESTION);
+    }, TEST_MS,
+  );
 
   it('refuses both modes before it asks anything', () => {
     const { status, out } = runInTerminal('--recommended', '--advanced');

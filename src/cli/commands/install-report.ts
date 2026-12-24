@@ -83,7 +83,7 @@ export function formatUnaskedPlugins(
   return lines;
 }
 
-/** The deny list that a run kept as it was on disk, because the saved mode did not agree and init asked nothing. */
+/** The deny list that init kept as it was on disk without a prompt. */
 export function formatUnaskedDenyList(kept: SecurityMode): SummaryLine[] {
   const [state, change] = kept === 'none'
     ? ['off', 'devflow security --enable']
