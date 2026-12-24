@@ -137,9 +137,9 @@ Load for `check-ci-status` under every tracker provider.
 
 1. If `PR_NUMBER` not provided, discover it: `gh pr view --json number --jq '.number' 2>/dev/null`
 2. If no PR found → output status `NO_PR`, stop
-3. Fetch checks: `gh pr checks {number} --json name,state,bucket; echo "exit=$?"` — exit 0, or 8 (checks pending), is a result; any other exit is a failure
-4. If the result is `[]`, or the failure says `no checks reported` → output status `NO_CI`; any other failure → output status `INDETERMINATE`
-5. Classify by `bucket` in priority order: any `pending` → `PENDING`; else any `fail` or `cancel` → `FAILING`; else every check `pass` or `skipping` with at least one `pass` → `PASSING`; else → `INDETERMINATE`
+3. Fetch the merge state: `gh pr view {number} --json mergeable --jq '.mergeable'`; `CONFLICTING` → output status `INDETERMINATE`, stop. Fetch checks: `gh pr checks {number} --json name,state,bucket,workflow; echo "exit=$?"` — exit 0, or 8 (checks pending), is a result; any other exit is a failure
+4. If the result is `[]`, or the failure says `no checks reported`, run `gh api 'repos/{owner}/{repo}/actions/workflows?per_page=100'` → output status `NO_CI` only if the merge state is `MERGEABLE` and the complete list (`total_count` rows) has no `active` row with a path under `.github/workflows/`; any other result or failure → output status `INDETERMINATE`
+5. Classify by `bucket` in priority order: any `pending` → `PENDING`; else any `fail` or `cancel` → `FAILING`; else every check `pass` or `skipping`, at least one `pass` with a non-empty `workflow`, and merge state `MERGEABLE` → `PASSING`; else → `INDETERMINATE`
 6. List failing/pending checks with names
 @end
 
@@ -269,7 +269,7 @@ Run the script only when `PR_NUMBER` is digits only (any other value is `TRACEAB
 2. Fetch PR review decision: `gh pr view {PR_NUMBER} --json reviewDecision --jq '.reviewDecision'`
    - Values: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null
 3. Fetch CI status (same logic as `check-ci-status`)
-   Those steps are in `references/pr/check-ci-status.md` — load it and apply them to this `PR_NUMBER`, every arm unchanged.
+   Those steps are in `references/pr/check-ci-status.md` — load it and apply them to this `PR_NUMBER`, every arm unchanged. `PASSING` and `NO_CI` count only when the PR head before this step equals the head of step 4; else `INDETERMINATE`.
 4. Read the test-plan evidence at the current head, for a `PR_NUMBER` of digits only, from `WORKTREE_PATH` (else cwd): `node "$HOME/.devflow/scripts/verify-evidence.cjs" verify --pr {PR_NUMBER} --approval; echo "exit=$?"`. The evidence is *known* only on `exit=0` with stdout exactly one `EVIDENCE pr:{PR_NUMBER} …` line; otherwise it is *unknown*. From it read `total`, `VERIFIED-CI`, `ATTESTED-LOCAL` (report the two apart), `exceptions` and `approval`; *verified* = `VERIFIED-CI` + `ATTESTED-LOCAL`, never inferred from an absent field. The script re-derives every state at the head and decides `approval` by the trust rule; it prints nothing it read from the PR.
 5. Classify (first matching rule wins):
    - `NOT_READY (unresolved threads: {n})` — unresolved_threads > 0

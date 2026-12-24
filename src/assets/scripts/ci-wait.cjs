@@ -343,20 +343,19 @@ function formatNames(names) {
 }
 
 /**
- * D-CI-CLASSIFIER: check-ci-status step 5 over `bucket`, plus the stricter workflow
- * rule. In priority order: any `pending` is PENDING; else any `fail` or `cancel` is
+ * D-CI-CLASSIFIER: check-ci-status step 5 over `bucket` and `workflow`. In priority order: any `pending` is PENDING; else any `fail` or `cancel` is
  * FAILING; else every check `pass` or `skipping` with at least one `pass` is PASSING;
  * else INDETERMINATE. PASSING is a positive conjunction, so an undocumented bucket, an
  * all-`skipping` set or an empty set never reaches it.
  *
- * D-CI-WORKFLOW-RULE: a set that passes by step 5 is PASSING only when at least one
+ * D-CI-WORKFLOW-RULE: a set that passes by its buckets is PASSING only when at least one
  * passing check is a GitHub Actions job (a non-empty string `workflow`). A set with
  * passes from external checks alone, a commit status or a third-party app, is
  * INDETERMINATE (no-workflow-check): the repository's workflow may not have run. So
  * PASSING proves that a GitHub Actions check passed and nothing is pending or failing;
  * it does not prove that the test workflow ran by name. merge-readiness.test.ts runs
- * every multiset of 1 to 3 checks through this and through the prose clauses and
- * requires the statuses to agree, or this to be stricter only by no-workflow-check.
+ * every multiset of 1 to 3 checks, with each merge state and workflow answer, through
+ * matchedStep and through the prose clauses, and requires the statuses to agree.
  * (The empty set is not classified here: an empty list is "no checks", which
  * waitForCi reads as no classification at all.)
  *

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The CI status check of the Git agent uses the same rule as the CI wait.** A pull request passes only if a GitHub Actions check passed and the pull request has no conflict ([#645](https://github.com/dean0x/devflow/issues/645)).
 - **Knowledge loads skip only the affected file.** Other files still load if a file is missing or over 40,000 bytes.
 - **Safe-delete preserves other profile lines.** The disable command removes only the safe-delete block.
 - **One bad report name does not stop other saves.** Each report gets its own result. The command shows each missing report in its reply.
