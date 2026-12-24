@@ -7,7 +7,7 @@ import { loadScript } from './evidence-policy.js';
 import type { EvidencePolicyLoadError, Result, SurfaceKind } from './evidence-policy.js';
 import { resolvePackageBin } from './tokenmeter-bin.js';
 
-const PACKAGE_NAME = '@dean0x/archive';
+export const ARCHIVE_PACKAGE = '@dean0x/archive';
 const BIN_NAME = 'archive';
 const MAX_FILES = 1024;
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -50,7 +50,7 @@ export async function resolveArchivePackage(packageDir?: string): Promise<Result
   if (!platform.ok) return platform;
   try {
     const bin = packageDir === undefined
-      ? await resolvePackageBin(PACKAGE_NAME, BIN_NAME)
+      ? await resolvePackageBin(ARCHIVE_PACKAGE, BIN_NAME)
       : { ok: true as const, value: { binPath: join(await fs.realpath(packageDir), 'dist', 'bin.js') } };
     if (!bin.ok) return unavailable;
     const { binPath } = bin.value;
@@ -69,7 +69,7 @@ function isArchiveManifest(value: unknown, runtime: ArchiveRuntimeModule): value
   if (typeof value !== 'object' || value === null) return false;
   const manifest = value as Record<string, unknown>;
   const bin = manifest.bin;
-  return manifest.name === PACKAGE_NAME && manifest.type === 'module' && runtime.isArchiveVersion(manifest.version) &&
+  return manifest.name === ARCHIVE_PACKAGE && manifest.type === 'module' && runtime.isArchiveVersion(manifest.version) &&
     typeof bin === 'object' && bin !== null && 'archive' in bin && bin.archive === './dist/bin.js';
 }
 

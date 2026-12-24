@@ -169,29 +169,36 @@ function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
 export interface ArchiveDisableOptions {
   readonly purgeProjects?: ReadonlySet<string>;
   readonly retainedStoreMessage?: (store: { readonly path: string; readonly size: string }) => string;
+  /** With this message, a project folder that does not exist is no failure. */
+  readonly goneProjectMessage?: (root: string) => string;
 }
 
-/** Classify the stored path without letting a replacement link select another project. */
-export function inspectArchiveProjectPath(key: string): 'ready' | 'missing' | 'unavailable' {
+/**
+ * Classify the stored path without letting a replacement link select another project.
+ * `gone` means only that the main checkout folder does not exist. A read error is `unavailable`.
+ */
+export function inspectArchiveProjectPath(key: string): 'ready' | 'gone' | 'missing' | 'unavailable' {
   const root = dirname(key);
   try {
     if (basename(key) !== '.git') return 'unavailable';
-    const rootStat = lstatSync(root, IF_ABSENT);
-    if (rootStat === undefined) return 'missing';
-    if (!rootStat.isDirectory()) return 'unavailable';
+    if (!lstatSync(root).isDirectory()) return 'unavailable';
     const gitStat = lstatSync(key, IF_ABSENT);
     if (gitStat === undefined) return 'missing';
     if (!gitStat.isDirectory()) return 'unavailable';
     return realpathSync.native(key) === key ? 'ready' : 'unavailable';
-  } catch {
-    return 'unavailable';
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' && (error as NodeJS.ErrnoException).path === root ? 'gone' : 'unavailable';
   }
 }
 
 function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: ArchiveDisableOptions): number {
   const root = dirname(key);
   const pathState = inspectArchiveProjectPath(key);
-  if (pathState === 'missing') return problem(ctx, `Archive cleanup could not find the project at ${echo(root)}.`);
+  if (pathState === 'gone' && options.goneProjectMessage !== undefined) {
+    ctx.out(`${options.goneProjectMessage(root)}\n`);
+    return 0;
+  }
+  if (pathState === 'gone' || pathState === 'missing') return problem(ctx, `Archive cleanup could not find the project at ${echo(root)}.`);
   if (pathState !== 'ready') return problem(ctx, `Archive cleanup could not check the project at ${echo(root)}.`);
   const project = ctx.setup.resolveArchiveProject(root);
   if (!project.ok) return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${project.error}).`);

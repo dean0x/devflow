@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,6 +95,12 @@ const run = (opts: { isTTY?: boolean; keepDocs?: boolean; confirm?: ConfirmPromp
 });
 const calls = () => readFileSync(join(home, 'archive-calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
 const consentPath = () => consent.value.consentPath(devflowDir);
+const readEntry = (key: string) => JSON.parse(readFileSync(consentPath(), 'utf8')).projects[key];
+function expectInstallKept(): void {
+  expect(existsSync(join(devflowScriptsDir, 'archive.mjs'))).toBe(true);
+  expect(existsSync(join(archiveDir, VERSION))).toBe(true);
+  expect(existsSync(consentPath())).toBe(true);
+}
 
 describe('full archive uninstall', () => {
   it('records off first, lists stores that stay and prints the manual MCP command', async () => {
@@ -141,15 +147,60 @@ describe('full archive uninstall', () => {
     expect(existsSync(join(archiveDir, VERSION))).toBe(true);
   });
 
-  it('names a missing project and still cleans up the other project', async () => {
+  const goneLine = () => `The project folder at ${join(home, 'one')} does not exist. If it comes back, its archive hooks can remain. ` +
+    `To remove them, run in that folder: npx @dean0x/archive@${VERSION} uninstall`;
+
+  it.each(['on', 'no'] as const)('completes when the only project folder is gone and keeps its entry (%s)', async state => {
+    installBundle();
+    const key = makeProject('one', state);
+    const before = readEntry(key);
+    rmSync(join(home, 'one'), { recursive: true });
+    const preview = (await enumerateDryRunExtras(claudeDir, devflowDir)).join('\n');
+    expect(preview).toContain(goneLine());
+    expect(preview).not.toContain('cleanup cannot complete');
+    expect(await run()).toBe('complete');
+    expect(existsSync(join(home, 'archive-calls'))).toBe(false);
+    expect(output.join('')).toContain(goneLine());
+    expect(readEntry(key)).toEqual({ ...before, state: state === 'on' ? 'off' : 'no' });
+    expect(existsSync(join(archiveDir, VERSION))).toBe(false);
+    expect(existsSync(devflowScriptsDir)).toBe(false);
+  });
+
+  it('cleans up the other project when one project folder is gone', async () => {
+    installBundle();
+    const gone = makeProject('one');
+    const other = makeProject('two');
+    rmSync(join(home, 'one'), { recursive: true });
+    rmSync(join(other, 'archive-store'), { recursive: true });
+    expect(await run()).toBe('complete');
+    expect(calls()).toEqual([['two', 'uninstall']]);
+    expect(output.join('')).toContain(goneLine());
+    expect(existsSync(join(other, 'devflow-archive-code'))).toBe(false);
+    expect(readEntry(gone)).toMatchObject({ state: 'off' });
+  });
+
+  it.skipIf(process.getuid?.() === 0)('stops when a project folder gives no access', async () => {
     installBundle();
     makeProject('one');
     makeProject('two');
-    rmSync(join(home, 'one'), { recursive: true });
-    expect(await run()).toBe('failed');
+    chmodSync(join(home, 'one'), 0o000);
+    try {
+      expect(await run()).toBe('failed');
+    } finally {
+      chmodSync(join(home, 'one'), 0o700);
+    }
     expect(calls()).toEqual([['two', 'uninstall']]);
+    expect(output.join('')).toContain(`could not check the project at ${join(home, 'one')}`);
+    expectInstallKept();
+  });
+
+  it('stops when the project folder exists without its Git folder', async () => {
+    installBundle();
+    const key = makeProject('one');
+    rmSync(key, { recursive: true });
+    expect(await run()).toBe('failed');
     expect(output.join('')).toContain(`could not find the project at ${join(home, 'one')}`);
-    expect(existsSync(consentPath())).toBe(true);
+    expectInstallKept();
   });
 
   it('purges only after a separate yes and removes the empty archive folder', async () => {

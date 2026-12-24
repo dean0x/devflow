@@ -56,7 +56,7 @@ import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-clean
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
-import { loadArchiveRuntime } from '../../core/archive-bundle.js';
+import { ARCHIVE_PACKAGE, loadArchiveRuntime } from '../../core/archive-bundle.js';
 import { loadArchiveSetup } from '../../core/archive-setup.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { disableArchive, inspectArchiveProjectPath, retainedArchiveStorePaths, retainedArchiveStores } from './archive.js';
@@ -1912,11 +1912,17 @@ const MAX_ARCHIVE_ENTRIES = 4096;
 const archivePathText = (value: string) => describeEchoedValue(value, 4096);
 const archiveStoreStays = (store: { readonly path: string; readonly size: string }): string =>
   `The store stays: ${archivePathText(store.path)}, ${store.size}. To delete it later, delete this folder.`;
+/** The command must work after this uninstall, so it does not name devflow or its scripts. */
+const archiveProjectGone = (packageSpec: string) => (root: string): string =>
+  `The project folder at ${archivePathText(root)} does not exist. If it comes back, its archive hooks can remain. ` +
+  `To remove them, run in that folder: npx ${packageSpec} uninstall`;
 
 interface ArchiveUninstallPlan {
   readonly dir: string;
   readonly artifacts: readonly string[];
   readonly projects: readonly string[];
+  /** The npm name of the archive, with the selected version when it is valid. */
+  readonly packageSpec: string;
   readonly consentPath: string;
   readonly hasConsent: boolean;
   readonly hasConsentLock: boolean;
@@ -1960,7 +1966,9 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
     )).map(entry => path.join(dir, entry.name));
     const hasConsent = selected.value.kind === 'valid';
     const projects = Object.entries(hasConsent ? selected.value.consent.projects : {});
+    const bundle = hasConsent ? selected.value.consent.bundle : '';
     return { kind: 'plan', plan: {
+      packageSpec: runtime.value.isArchiveVersion(bundle) ? `${ARCHIVE_PACKAGE}@${bundle}` : ARCHIVE_PACKAGE,
       dir, artifacts, projects: projects.map(([key]) => key), consentPath: consent.value.consentPath(devflowDir),
       hasConsent,
       hasConsentLock: entries.some(entry => entry.name === 'consent.lock' && entry.isDirectory()),
@@ -1987,9 +1995,16 @@ async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: str
   const lines: string[] = [];
   let keepsScripts = false;
   let storesStay = false;
+  let projectGone = false;
   for (const key of plan.projects) {
     const stores = archiveStoresAt(key);
-    if (inspectArchiveProjectPath(key) !== 'ready') {
+    const state = inspectArchiveProjectPath(key);
+    if (state === 'gone') {
+      lines.push(archiveProjectGone(plan.packageSpec)(path.dirname(key)));
+      projectGone = true;
+      continue;
+    }
+    if (state !== 'ready') {
       lines.push(`${archivePathText(path.dirname(key))} (archive cleanup cannot find or check this project)`);
       keepsScripts = true;
       continue;
@@ -1999,7 +2014,7 @@ async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: str
     storesStay ||= stores.length > 0;
     lines.push(...stores.map(archiveStoreStays));
   }
-  const consentStays = plan.keepsConsent || storesStay || keepsScripts;
+  const consentStays = plan.keepsConsent || storesStay || projectGone || keepsScripts;
   const removal = keepsScripts ? 'kept: archive cleanup cannot complete' : 'remove after archive cleanup';
   lines.push(...plan.artifacts.map(artifact => `${archivePathText(artifact)} (${removal})`));
   if (plan.hasConsentLock) lines.push(`${archivePathText(path.join(plan.dir, 'consent.lock'))} (remove if stale)`);
@@ -2035,7 +2050,7 @@ async function removeArchiveInstall(
     }
     if ((plan.hasConsent || plan.hasConsentLock) && disableArchive({ dir: devflowDir, cwd: process.cwd(), consent: consent.value,
       setup: setup.value, runtime: runtime.value, out, error }, undefined, false, {
-      purgeProjects, retainedStoreMessage: archiveStoreStays,
+      purgeProjects, retainedStoreMessage: archiveStoreStays, goneProjectMessage: archiveProjectGone(plan.packageSpec),
     }) !== 0) return false;
 
     // Check again before removal. Never remove a new selection or a new grant.
@@ -2047,9 +2062,11 @@ async function removeArchiveInstall(
     }
     const keepsConsent = plan.keepsConsent || (after.value.kind === 'valid' &&
       Object.values(after.value.consent.projects).some(entry => entry.state === 'no')) ||
-      plan.projects.some(archiveStoreExists);
+      plan.projects.some(key => archiveStoreExists(key) || inspectArchiveProjectPath(key) === 'gone');
     for (const key of plan.projects) {
-      if (!stillHeld() || inspectArchiveProjectPath(key) !== 'ready') return false;
+      const state = inspectArchiveProjectPath(key);
+      if (!stillHeld() || (state !== 'ready' && state !== 'gone')) return false;
+      if (state === 'gone') continue;
       const code = path.join(key, ARCHIVE_CODE);
       if ((await archiveLstat(code))?.isFile()) await fs.unlink(code);
     }
