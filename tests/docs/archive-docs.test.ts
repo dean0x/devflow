@@ -35,6 +35,11 @@ const CLI_REFERENCE = read('docs/cli-reference.md');
 const cliSection = (name: string): string => sectionOf(CLI_REFERENCE, `## ${name}`, /^## /);
 const ARCHIVE_SECTION = cliSection('Session Archive');
 const README = read('README.md');
+const README_ARCHIVE = [
+  sectionOf(README, '**Session archive, opt-in.**', /^$/),
+  sectionOf(README, '**Version 4.0.0 removes', /^$/),
+  sectionOf(README, '**Session archive.**', /^$/),
+].join('\n');
 const CHANGELOG = read('CHANGELOG.md');
 const CHANGELOG_ENTRY = [
   sectionOf(CHANGELOG, '- **Optional session archive**', /^(?:- |#)/),
@@ -109,7 +114,7 @@ describe('session archive docs', () => {
 
   it.each([
     ['CLI reference', ARCHIVE_SECTION, REFERENCE_FACTS],
-    ['README', README, [...DECISION_FACTS, OLD_FOLDERS, CLAUDE_REQUIREMENT]],
+    ['README', README_ARCHIVE, [...DECISION_FACTS, OLD_FOLDERS, CLAUDE_REQUIREMENT]],
     ['init reference', sectionOf(read('docs/reference/init.md'), '**Session archive wizard step.**', /^\*\*/u), [CLAUDE_REQUIREMENT]],
     ['CHANGELOG entry', CHANGELOG_ENTRY, [...DECISION_FACTS, OLD_FOLDERS_CHANGELOG, WAY_BACK]],
   ])('the %s states each fact', (_name, text, facts) => {
