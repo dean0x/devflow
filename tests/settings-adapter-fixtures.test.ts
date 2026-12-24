@@ -1,10 +1,15 @@
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { ROOT } from './helpers.js'
 import * as snapshots from './install-snapshot-helpers.js'
-import { renderFixture, SETTINGS_FIXTURE_DIR, writeSettingsAdapterFixtures } from './settings-adapter-fixture-helpers.js'
+import { assetDiff, renderFixture, SETTINGS_FIXTURE_DIR, writeSettingsAdapterFixtures } from './settings-adapter-fixture-helpers.js'
+
+const GENERATOR_TIMEOUT_MS = 120_000
+const FIXTURE_NAMES = ['baseline.json', 'toggle-diffs.json'] as const
 
 function assertFixture(actual: string, expected: string, label: string): void {
   const lines = actual.split('\n')
@@ -17,40 +22,42 @@ function assertFixture(actual: string, expected: string, label: string): void {
 
 const readFixture = (dir: string, name: string): string => readFileSync(join(dir, name), 'utf8')
 
-it('rejects an asset content change at the same path', async () => {
-  const outDir = mkdtempSync(join(tmpdir(), 'devflow-settings-content-'))
-  const asset = '.devflow/scripts/ci-wait.cjs'
-  const runCli = snapshots.runCli
-  const probe = vi.spyOn(snapshots, 'runCli').mockImplementation((sb, args) => {
-    const result = runCli(sb, args)
-    if (args.length === 1 && args[0] === 'gates') {
-      const file = join(sb.home, asset)
-      writeFileSync(file, Buffer.concat([readFileSync(file), Buffer.from('\n// Probe\n')]))
-    }
-    return result
-  })
-  try {
-    await writeSettingsAdapterFixtures(outDir)
-    const actual = readFixture(outDir, 'toggle-diffs.json')
-    expect(actual.includes(`"changed ${asset}"`)).toBe(true)
-    const expected = readFixture(SETTINGS_FIXTURE_DIR, 'toggle-diffs.json')
-    expect(() => assertFixture(actual, expected, 'switch differences')).toThrow(/switch differences differs at line/)
-  } finally {
-    probe.mockRestore()
-    rmSync(outDir, { recursive: true, force: true })
-  }
-}, 120_000)
+function runGenerator(outDir: string): void {
+  const result = spawnSync(
+    join(ROOT, 'node_modules', '.bin', 'tsx'),
+    ['scripts/update-golden.ts', 'settings-adapter', '--out-dir', outDir],
+    { cwd: ROOT, encoding: 'utf8', timeout: GENERATOR_TIMEOUT_MS },
+  )
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
+}
+
+function snapshotCommittedFixture(name: string): { file: string; bytes: Buffer; mtimeMs: number } {
+  const file = join(SETTINGS_FIXTURE_DIR, name)
+  return { file, bytes: readFileSync(file), mtimeMs: statSync(file).mtimeMs }
+}
+
+it('reports an asset byte change at the same path', () => {
+  const before = new Map([['a.cjs', Buffer.from('1')]])
+  const after = new Map([['a.cjs', Buffer.from('2')]])
+  expect(assetDiff(before, after)).toEqual(['changed a.cjs'])
+})
 
 describe('settings adapter fixtures', () => {
   let outDir: string
 
-  beforeAll(async () => {
+  beforeAll(() => {
     outDir = mkdtempSync(join(tmpdir(), 'devflow-settings-fixtures-'))
     const otherFile = join(outDir, 'other.json')
     writeFileSync(otherFile, '{}')
     symlinkSync(otherFile, join(outDir, 'baseline.json'))
-    await writeSettingsAdapterFixtures(outDir)
-  }, 120_000)
+    const committed = FIXTURE_NAMES.map(snapshotCommittedFixture)
+    runGenerator(outDir)
+    for (const { file, bytes, mtimeMs } of committed) {
+      assert.ok(readFileSync(file).equals(bytes), `${file}: committed fixture bytes changed`)
+      assert.equal(statSync(file).mtimeMs, mtimeMs, `${file}: committed fixture was rewritten`)
+    }
+  }, GENERATOR_TIMEOUT_MS + 5_000)
 
   afterAll(() => {
     if (outDir) rmSync(outDir, { recursive: true, force: true })

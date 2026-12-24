@@ -60,7 +60,7 @@ function captureAssets(sb: Sandbox): ByKind<AssetBytes> {
   }))
 }
 
-function assetDiff(before: AssetBytes, after: AssetBytes): AssetChange[] {
+export function assetDiff(before: AssetBytes, after: AssetBytes): AssetChange[] {
   // Both captures use the same sandbox. Asset bytes need no normalization.
   const added: AssetChange[] = []
   const changed: AssetChange[] = []
