@@ -1750,7 +1750,7 @@ function listRuns(io, memo, sha) {
 }
 
 const TEST_NAME_MAX_CHARS = 1024;
-const TEST_NAME_RE = /\b(?:tests?|testing|e2e|unittest|pytest|vitest|jest|tox|nox|rspec|ctest|phpunit|nextest|cypress|playwright|mocha|gradlew? (?:build|check)|make check|npm t)\b|^(?:run )?(?:\.\/)?mvnw? (?:-\S+ |clean )*verify\b/;
+const TEST_NAME_RE = /\b(?:tests?|testing|e2e|unittest|pytest|vitest|jest|tox|nox|rspec|ctest|phpunit|nextest|cypress|playwright|mocha|gradlew? (?:build|check)|make check|npm t)\b|^(?:run )?(?:\.\/)?(?:mvnw? (?:[^ ;|&]+ )*(?:package|install|verify)|gradlew? (?:[^ ;|&]+ )*(?:build|check))(?= |$)/;
 const NON_TEST_NAME_RE = /^(?:run )?(?:set ?up|install|upload|download|publish|comment|report|cache|complete job|initialize containers|stop containers|(?:pip3?|npm|pnpm|yarn|bun) install|npm ci|test (?:plans?|results?)|(?:npx )?snyk)\b|\b(?:application security|security (?:scan|testing|audit|analysis)|sast|dast|codeql)\b/;
 
 /**

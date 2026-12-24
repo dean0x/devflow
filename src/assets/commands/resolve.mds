@@ -236,7 +236,7 @@ Parse the Triage ledger:
 - **FIX_SEPARATE**: Valid but out of blast-radius scope (recorded in the resolution summary, never fixed here)
 <!-- compliance:end -->
 - **TECH_DEBT**: Architectural overhaul only — LAST RESORT
-- **DUPLICATE**: Inherits the outcome of its `duplicate_of` primary. A duplicate of NO_EFFECT gets no fix or ticket.
+- **DUPLICATE**: `duplicate_of` names a non-DUPLICATE primary. Inherit its outcome. A duplicate of NO_EFFECT gets no fix or ticket.
 - **NO_EFFECT**: Valid, with no real effect. Accept only from Triage at `standard` or `lean`. No fix or ticket.
 
 A ledger `### Summary` line `- Tiers: not applied (…)` is the level note.
@@ -548,9 +548,9 @@ Run this step only when `EVIDENCE_POLICY` is `required` and THREAD_MAP is non-em
 
 Prepare THREAD_MAP with verdicts from triage/code agent results:
 - Match each `ext-{N}` by `file:line` to FIXED, FALSE_POSITIVE, BY_DESIGN, ESCALATED or NO_EFFECT.
-- For DUPLICATE, use the primary's verdict and verification status. Omit NO_EFFECT matches from the reply map.
+- For DUPLICATE, use the primary's verdict and verification status.
+- Unmatched threads and NO_EFFECT matches: ESCALATED (human review).
 - Include `commit_sha` for FIXED. If `fork_no_push` is set, omit FIXED entries and record each as `DEGRADED` in `## Third-Party Threads`.
-- Unmatched threads: ESCALATED (human review)
 
 If no entries remain, record `SKIPPED (no eligible threads)` and skip the spawn. Otherwise spawn Git:
 

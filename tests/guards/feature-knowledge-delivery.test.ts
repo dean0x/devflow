@@ -79,7 +79,7 @@ const LOAD_ELEMENTS: ReadonlyArray<{ readonly label: string; readonly literal: s
   { label: 'the checkout proof', literal: `r='{worktree}';f=$r/.devflow/features;cd -P "$f"` },
   { label: 'the fallback proof', literal: 'Glob `$f/*/KNOWLEDGE.md` only on ABSENT or no entry after Read.' },
   { label: 'the heading loop', literal: 'for s in {slugs};' },
-  { label: 'the skip of one large KB', literal: '`X{slug}`: skip only that KB and tell the user (over 40,000 bytes or not a file).' },
+  { label: 'the skip of one large KB', literal: '`X{slug}`: report and skip only this KB (over 40,000 bytes or not a file).' },
 ]
 
 /**
@@ -295,6 +295,19 @@ it('skips only the KB over 40,000 bytes, names it and reads the KBs after it', (
       })
     }
   }
+})
+
+it('marks a missing KB without an error and reads the next KB', () => {
+  const commands = proofCommands(spanOf(requireDistFile('implement.md')))
+  withProofTree((_base, root, features) => {
+    mkdirSync(path.join(features, 'missing'))
+    mkdirSync(path.join(features, 'next'))
+    writeFileSync(path.join(features, 'next', 'KNOWLEDGE.md'), '## Rules\n')
+    const { status, stdout, stderr } = runProof(commands.headings, root, root, ['missing', 'next'])
+    expect({ status, stdout, stderr }).toEqual({
+      status: 0, stdout: 'Xmissing\n+next\n./next/KNOWLEDGE.md:1:## Rules\n', stderr: '',
+    })
+  })
 })
 
 const WRITEBACK_HOSTS = ['debug', 'explore', 'implement', 'resolve', 'self-review']

@@ -20,7 +20,7 @@ updated: 2026-12-24
 - **KB-INV-5** Statistics rows between `Total Issues` and `Duplicates Collapsed` count unique (non-DUPLICATE) issues, so duplicates never inflate `fp_ratio`.
 - **KB-INV-6** FALSE_POSITIVE needs a cited grep or file:line; BY_DESIGN needs a read decision stated in words, or an inline comment/doc.
 - **KB-INV-7** Code and Fix run `PUSH: false`; the orchestrator pushes in Phase 7 only once the gate has run (PASSED or FAILED), so unvalidated commits never reach the remote, and FAILED gets a blocking callout, never a silent pass.
-- **KB-INV-8** Threads resolve by the D9 gate alone (PASS + FIXED + non-empty `commit_sha`); all else is reply-only, FALSE_POSITIVE and BY_DESIGN included, and an unmatched `ext-{N}` thread is ESCALATED.
+- **KB-INV-8** Resolve only when verification is PASS, the verdict is FIXED and `commit_sha` is non-empty. Other eligible threads get a reply only. Route unmatched and NO_EFFECT threads to ESCALATED for human review.
 - **KB-INV-9** Phases 1b and 9b-1 need `EVIDENCE_POLICY` required, 9b-2 runs whenever a PR is known, 9c needs `REQUIRE_NON_AUTHOR_APPROVAL`; the compliance-off build has no 1b, 9, 9b-1 or 9b-2 and runs 9c for every known PR; /resolve has no compliance gate.
 - **KB-INV-10** Spawn↔op enums match on both sides: the DUPLICATE verdict is pinned by `tests/resolve/duplicate-verdict.test.ts` (producer) and `tests/build-mds.test.ts` §16b (consumer).
 - **KB-INV-11** Same-file issues go to one Code agent in one commit, sequentially; only distinct-file batches run in parallel, within the Phase 3 batch cap.
@@ -140,7 +140,7 @@ Steps 0a and 0c list reviews with `plan-files.cjs`, which picks the newest stamp
 `evidence_policy()` resolves `EVIDENCE_POLICY` once per run; these phases key on it (or on `REQUIRE_NON_AUTHOR_APPROVAL`). The compliance build arm also changes them (KB-INV-9).
 
 - **1b**: Git returns `THREAD_MAP`, one `ext-{N}` record per unresolved non-devflow thread. DEGRADED → record, empty map, continue.
-- **9b-1** (after the Phase 9 backfill): each `ext-{N}` is matched to a verdict by file:line, with `commit_sha` added for FIXED; unmatched is ESCALATED, never dropped; a DUPLICATE match uses the primary's verdict and verification. Results go into `## Third-Party Threads` before 9b-2 posts that file.
+- **9b-1** (after the Phase 9 backfill): match each `ext-{N}` by file:line. For DUPLICATE, use the primary's verdict and verification. Route unmatched and NO_EFFECT threads to ESCALATED. Add `commit_sha` for FIXED. If the command cannot push to the fork, record fixed threads as DEGRADED without a reply. Record results in `## Third-Party Threads` before 9b-2 posts the summary.
 - **D9 gate** (KB-INV-8): applied by the `resolve-review-threads` reference under `references/pr/`, not `git.md`; on reply-only threads devflow cites evidence and the thread author closes.
 - **9b-2** (every known PR): one comment keyed on `<!-- devflow:resolution-summary ts:{TS} -->`, skipped when already posted; visibility-gated (counts-only STUB on public or unknown repos).
 - **9b-3**: `verify-evidence.cjs publish`, with `--publication` set to the mode 9b-2 reported and `--evidence` dropped when 9b-0 appended no claim. Exit 2 is a valid result; empty stdout or another exit is `TRACEABILITY: DEGRADED (evidence unavailable)`. Never blocks.

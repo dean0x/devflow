@@ -833,9 +833,17 @@ describe('runs — every latest attempt at the verifying SHA', () => {
     ['Build and TeST', 'VERIFIED-CI'],
     ['./gradlew build', 'VERIFIED-CI'],
     ['./gradlew check', 'VERIFIED-CI'],
+    ['./gradlew clean build', 'VERIFIED-CI'],
+    ['Run gradle --no-daemon clean check', 'VERIFIED-CI'],
     ['./mvnw verify', 'VERIFIED-CI'],
     ['mvn -B verify', 'VERIFIED-CI'],
     ['mvn clean verify', 'VERIFIED-CI'],
+    ['mvn -B package --file pom.xml', 'VERIFIED-CI'],
+    ['Run mvn install', 'VERIFIED-CI'],
+    ['Run ./mvnw --file pom.xml install', 'VERIFIED-CI'],
+    ['Run npm install', 'UNVERIFIED'],
+    ['typecheck and test', 'VERIFIED-CI'],
+    ['Test rskim-proxy', 'VERIFIED-CI'],
     ['python -m unittest', 'VERIFIED-CI'],
     ['unit_tests', 'VERIFIED-CI'],
     ['run_tests.sh', 'VERIFIED-CI'],
@@ -869,6 +877,12 @@ describe('runs — every latest attempt at the verifying SHA', () => {
       const v = verifyScn({ scn: { runs: { [HEAD]: [{ id: 101, jobs: [job] }] } }, evidence: ciFile() })
       expect(v.states.get(1), `job ${job.name.slice(0, 32)}`).toBe(state)
     }
+  })
+
+  it('accepts a build-and-test job whose successful check step has no test name', () => {
+    const jobs = [runJob('build-and-test', 'Run npm run check')]
+    const v = verifyScn({ scn: { runs: { [HEAD]: [{ id: 101, jobs }] } }, evidence: ciFile() })
+    expect(v.states.get(1)).toBe('VERIFIED-CI')
   })
 
   it.each([

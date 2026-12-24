@@ -937,6 +937,20 @@ describe('the Effect Check contract', () => {
     expect(body).toContain('Omit the `No Effect` row when empty.')
   })
 
+  it.each(RESOLVE_BUILDS)('$label: routes external threads with no effect to a person', ({ body }) => {
+    const threads = sectionBetween(body, '**Step 9b-1: Resolve external threads**', '**Step 9b-2:') ?? ''
+    expect(threads).toContain("For DUPLICATE, use the primary's verdict and verification status.")
+    expect(threads).toContain('Unmatched threads and NO_EFFECT matches: ESCALATED (human review).')
+    expect(threads).toMatch(/fork_no_push[^\n]+DEGRADED[^\n]+\n[\s\S]*If no entries remain, record `SKIPPED \(no eligible threads\)` and skip the spawn\./)
+  })
+
+  it('does not repeat a No Effect finding without a change or a case with a wrong result', () => {
+    for (const review of compiledBuilds('agents', 'review')) {
+      const section = sectionBetween(review.text, '## Cross-Cycle Awareness', '## Issue Categories') ?? ''
+      expect(section, review.label).toContain('Parse the No Effect table — do not re-raise unless the code changed or you can name a case with a wrong result.')
+    }
+  })
+
   it.each(RESOLVE_ALL_BUILDS)('$label: keeps the verdict and its duplicates out of fix and debt inputs', ({ body }) => {
     const batch = sectionBetween(body, '### Phase 3:', '### Phase 4:') ?? ''
     const code = sectionBetween(body, 'Agent(subagent_type="Code"):', '### Phase 5:') ?? ''
