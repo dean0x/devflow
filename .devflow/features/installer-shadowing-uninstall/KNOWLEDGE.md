@@ -27,7 +27,7 @@ updated: 2026-10-30
 - **KB-AP-12** A legacy local-scope removal never follows a link under `<repo>/.claude` or `<repo>/.devflow`: each target passes the `ChangeGuard`.
 - **KB-AP-13** `removeManagedSettings`'s path override is a parameter, never an env var: the function can run `sudo rm` / `sudo cp`, and an env-selectable target would let anyone controlling the environment redirect a root write.
 - **KB-AP-14** No sudo path goes through a shell: every call is `execFileSync('sudo', [...])` with argv.
-- **KB-INV-1** Install artifacts are removed on every path (confirm, decline, cancel, non-interactive, `--keep-docs`); user content survives every path but a confirmed full-directory rm.
+- **KB-INV-1** Full uninstall removes install artifacts even with `--keep-docs` or without a full wipe. If archive cleanup fails, uninstall exits 1 and leaves the install artifacts in place. Only a confirmed full wipe removes user content.
 - **KB-INV-2** `resolveDevflowDirCleanup` returns `'artifacts-only'` unless its four preconditions hold, and always under `--keep-docs`; it never throws.
 - **KB-INV-3** `installArtifactPaths` is the single source of truth for both the removal loop and the dry-run preview.
 - **KB-INV-4** A local-only uninstall never touches HOME, and an explicit `--scope local` where no legacy install can exist exits 1 before any phase runs.
