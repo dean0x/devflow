@@ -1750,7 +1750,9 @@ function listRuns(io, memo, sha) {
 }
 
 const TEST_NAME_MAX_CHARS = 1024;
-const TEST_NAME_RE = /\b(?:tests?|testing|e2e|unittest|pytest|vitest|jest|tox|nox|rspec|ctest|phpunit|nextest|cypress|playwright|mocha|gradlew? (?:build|check)|make check|npm t)\b|^(?:run )?(?:\.\/)?(?:mvnw? (?:[^ ;|&]+ )*(?:package|install|verify)|gradlew? (?:[^ ;|&]+ )*(?:build|check))(?= |$)/;
+const TEST_NAME_RE = /\b(?:tests?|testing|e2e|unittest|pytest|vitest|jest|tox|nox|rspec|ctest|phpunit|nextest|cypress|playwright|mocha|make check|npm t)\b/;
+const BUILD_WITH_TESTS_RE = /^(?:run )?(?:\.\/)?mvnw? (?:[^ ;|&]+ )*(?:package|install|verify)(?= |$)|(?:^|[ /])(?:gradlew (?:[^ ;|&]+ )*|gradle (?:-[^ ;|&]+ |clean )*)(?:[^ ;|&]*:)?(?:build|check)(?= |$)/;
+const TESTS_OFF_RE = / (?:-x|--exclude-task)[ =](?:[^ ;|&]*:)?(?:test|check)(?= |$)| ["']?-d(?:skiptests|maven\.test\.skip|quickly)\b(?!=false)/;
 const NON_TEST_NAME_RE = /^(?:run )?(?:set ?up|install|upload|download|publish|comment|report|cache|complete job|initialize containers|stop containers|(?:pip3?|npm|pnpm|yarn|bun) install|npm ci|test (?:plans?|results?)|(?:npx )?snyk)\b|\b(?:application security|security (?:scan|testing|audit|analysis)|sast|dast|codeql)\b/;
 
 /**
@@ -1758,6 +1760,8 @@ const NON_TEST_NAME_RE = /^(?:run )?(?:set ?up|install|upload|download|publish|c
  * and scans, and allow tests after setup in a successful `&&` chain. A job name
  * can stand for an unnamed test step only if real work succeeded and no named
  * test step failed to succeed. Ignore long names rather than match a cut word.
+ * Match a Maven or Gradle command before the camel-case split, so `spotlessCheck`
+ * is not `check`. Ignore a command that turns its tests off.
  *
  * @param {string} name
  * @returns {'test' | 'ignored' | 'other'}
@@ -1769,10 +1773,12 @@ function testName(name) {
   if (!label || lower.startsWith('post ') || lower.startsWith('run actions/') || label.includes('||')) return 'ignored';
   let other = false;
   for (const part of label.split('&&')) {
+    const command = part.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (TESTS_OFF_RE.test(command)) continue;
     const words = part.replace(/([a-z0-9])([A-Z][a-z])/g, '$1 $2')
       .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/[_\s]+/g, ' ').trim().toLowerCase();
     if (!words || NON_TEST_NAME_RE.test(words)) continue;
-    if (TEST_NAME_RE.test(words)) return 'test';
+    if (TEST_NAME_RE.test(words) || BUILD_WITH_TESTS_RE.test(command)) return 'test';
     other = true;
   }
   return other ? 'other' : 'ignored';

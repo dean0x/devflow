@@ -155,7 +155,7 @@ D-CLAIM-CAUSE: stdout names the closed reason. Stderr names the cause that the r
 - A local PASS needs the exit code its TP line expects. A different exit reads FAILED if no earlier arm applies. See KB-INV-3.
 - Any failed run at the claim commit fails a ci TP. There is no TP-to-job link, so one unrelated failed job fails every ci TP at that commit. This is deliberate.
 - A ci PASS needs at least one successful run with tests. Every run must be settled, pass, match the verifying SHA and link under this repository's HTML URL.
-- A bad jobs or steps shape leaves the run unresolved. A scan-only set of successful runs gives UNVERIFIED and `no-test-run`.
+- A bad jobs or steps shape leaves the run unresolved. A scan-only set of successful runs gives UNVERIFIED and `no-test-run`. A Maven or Gradle command that turns its tests off is not a test step.
 - An unlisted or malformed fact reads as unresolved. `classify` is total: a bad TP gives `NO_VERDICT` (UNVERIFIED), and a malformed claim becomes no claim.
 - A run that cannot read a needed record (rate limit) gives INDETERMINATE with `sha:none` (`forceIndeterminate`).
 - A closed vocabulary sends every unlisted input to the conservative verdict. Never add a default that verifies.

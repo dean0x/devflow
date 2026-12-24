@@ -254,7 +254,7 @@ For a planned local failure, append ` [expect-exit: <k>]` (1 to 125) and claim `
 | `FAILED` | a fail, a local exit code that differs from the expected exit, or a failed CI run |
 | `INDETERMINATE` | something the verdict needs could not be resolved, such as a CI run still in progress or expired |
 
-If CI runs tests under another name, add `test` to the step or job name when you see `no-test-run`.
+If CI runs tests under another name, start the step name with `test` when you see `no-test-run`, for example `Test: install and check`.
 
 Only the first two count as verified, and the block ticks exactly those lines. `update-pr-evidence` re-derives every state at the PR's head, updates the block — reduced to one counts line when the lines would push the body past its size limit — and edits the evidence comment your login posted so it names the new head. It posts a new comment only when your login has none, or when a newer evidence comment from another user follows it. `/implement` and `/resolve` both refresh it.
 
