@@ -1073,7 +1073,7 @@ describe('git agent — static content guards', () => {
   it('lets Git remove temp files only when a step gives an exact rm command without flags', () => {
     const off = resolveVariantOffSource('compliance-off', 'agents', 'git');
     for (const agent of [content, off]) {
-      expect(agent).toContain('Keep files unless a step gives `rm --`. Add no flags. Delete failure never changes status.');
+      expect(agent).toContain('Keep files unless a step gives `rm --`. Add no flags. A failed or denied delete never changes the status.');
     }
     const offRefs = walkFiles(path.join(ROOT, 'dist/compliance-off/skills/git/references'), file => file.endsWith('.md'));
     const corpus = [...gitAuthorityCorpus(), ...cachedSinkCorpus()].filter(entry =>

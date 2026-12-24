@@ -81,9 +81,9 @@ Pre-flight: make the branch ready for review and open its PR.
 
 ### Status: READY | BLOCKED
 {BLOCKED reason if applicable}
-{If no remote, login or PR is the only issue: READY, PR `none`, one `TRACEABILITY: DEGRADED ({reason})` line.}
 {Any `TRACEABILITY: DEGRADED ({reason})` lines from steps 4b/4c — these never change the READY/BLOCKED verdict}
 {`TRACEABILITY: DEGRADED (base {REASON}; fix: {fix})` or `(base name unreadable; fix: re-run)` from step 5; only an invalid base name, or a step-4a base that cannot be written, makes the Status BLOCKED}
+{If no remote, login or PR is the only issue: READY, PR `none`, one `TRACEABILITY: DEGRADED ({reason})` line.}
 
 ### Uncommitted files
 {only when `COMMIT_UNCOMMITTED` is `false`: one `- {path}` line each, or `none`}
