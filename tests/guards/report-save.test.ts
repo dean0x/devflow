@@ -90,10 +90,10 @@ const COMMANDS: readonly Command[] = [{
 }]
 
 const collectCall = (directory: string): string =>
-  `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" collect '{${directory}}' --run {names} {pairs}); echo "exit=$?"`
+  `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" collect '{${directory}}' {pairs}); echo "exit=$?"`
 
 const setupFailure = (command: Command): string =>
-  `If the first call of Save step 2 does not pass, set \`{name}: not saved\` with the reason \`check failed\` for every run name. Print each Save step 5 line once. Go to ${command.reportStep.match(/Phase \d+/)?.[0]}.`
+  `If the first call of Save step 2 does not pass, record \`check failed\` for every run name. Do Save step 5 once for all of them. Go to ${command.reportStep.match(/Phase \d+/)?.[0]}.`
 
 function protocolDefects(command: Command, text: string): string[] {
   const [, afterHeading = ''] = text.split(command.saveReports)
@@ -102,7 +102,7 @@ function protocolDefects(command: Command, text: string): string[] {
   const defects: string[] = []
   const step = (number: number): string => save.match(new RegExp(`^${number}\\. (.*)$`, 'm'))?.[1] ?? ''
   if (!setup.includes(setupFailure(command)) || !setup.includes('**Wait.**') ||
-      /plan-files\.cjs" (?:check|report) |--first|--retry|\| Report name \| Start line \| End line \|/.test(afterHeading)) {
+      /plan-files\.cjs" (?:check|report) |--first|--retry|--run|\| Report name \| Start line \| End line \|/.test(afterHeading)) {
     defects.push('skip synthesis on the first collection refusal and use no old save operation')
   }
   if (countOf(text, collectCall(command.directory)) !== 1 || !step(2).includes(collectCall(command.directory))) {
@@ -116,7 +116,7 @@ function protocolDefects(command: Command, text: string): string[] {
     if (!(number === 0 ? setup : step(number)).includes(rule)) defects.push(defect)
   }
   const rerun = save.split('\n').find(line => line.startsWith('`{rerun}`')) ?? ''
-  if (!rerun.includes(`\`/${command.name}\``) || !/every argument.*same order.*single quotes/.test(rerun) ||
+  if (!rerun.includes(`\`/devflow:${command.name}\``) || !/every argument.*same order.*single quotes/.test(rerun) ||
       !rerun.includes("`'\\''`")) defects.push('use the command-specific rerun with its arguments')
   const reasons = new Set([...save.matchAll(/record `([^`]+)`/g)].map(match => match[1]))
   if (reasons.size !== 3 || ['no reply', 'write failed', 'check failed'].some(reason => !reasons.has(reason))) {
@@ -156,7 +156,7 @@ function flowDefects(command: Command, text: string): string[] {
   if (/Summary write:|Check summary absence/i.test(text)) defects.push('use the same save steps for the summary')
   if (hasShellHeredoc(text)) defects.push('do not save reports with a shell heredoc')
   const setup = text.split(command.saveReports)[1]?.split('**Save.**')[0] ?? ''
-  if (!setup.includes(`\`${command.runSource}\` plus \`${command.summary}\``)) defects.push('include the summary in the run names')
+  if (!setup.includes(`The run names are the distinct ${command.family === 'research' ? 'types' : 'names'} in \`${command.runSource}\` plus \`${command.summary}\`.`)) defects.push('include the summary in the run names')
   const synthesis = text.split(SAVE)[1]?.split('Agent(subagent_type="Synthesize",')[0] ?? ''
   const unit = command.family === 'research' ? 'type' : 'focus'
   if (!new RegExp(`^Spawn Synthesize also when a ${unit} report is not saved\\.$`, 'm').test(synthesis) &&
@@ -265,11 +265,11 @@ const SAVE_RULES = [
   [4, 'Never write a report from memory.', 'never reconstruct the report'],
   [4, 'If a Write fails, record `write failed`.', 'record a failed Write'],
   [4, 'Use no other write method.', 'use no other write method'],
-  [4, "After the last Write, run the call of step 2 one more time, with the same `{names}` and with one `'{name}=@written'` for each Write that passed.", 'collect successful Writes together'],
+  [4, "After the last Write, run the call of step 2 one more time, with one `'{name}=@written'` for each Write that passed.", 'collect successful Writes together'],
   [4, 'Read its answer as in step 3.', 'check the result of the fallback collection'],
   [4, 'If no Write passed, do not run it.', 'skip collection with no written reports'],
   [5, 'For each name of this group, set `{name}: saved` only after the answer `saved`, else set `{name}: not saved`.', 'set status only from a saved answer'],
-  [5, 'Print `Report not saved: {p} ({reason}). Run {rerun} again.` for each not-saved name of this group.', 'use the not-saved status line'],
+  [5, 'For each not-saved name of this group, print this line in your reply: `Report not saved: {p} ({reason}). Run {rerun} again.` Print it for every reason, also for `no reply` and after a failed call. The user does not see tool output.', 'use the not-saved status line'],
   [5, 'Never run a spawn again to save its report.', 'never spawn again to save'],
   [5, 'After this save point, pass paths, not report text.', 'pass paths after saving'],
 ] as const
@@ -286,7 +286,7 @@ describe('report save protocol', () => {
     [collectCall(command.directory), collectCall(command.directory).replace('collect ', 'check '), 'collect this group in one call'],
     ['Use no other write method.', 'Use no other write method. Use Edit if Write fails.', 'use one Write only for a name with no copy'],
     ['For each name with `no copy`, first check', 'For each name, first check', 'use one Write only for a name with no copy'],
-    ['`{rerun}` is `/code-review`', '`{rerun}` is `/other`', 'use the command-specific rerun with its arguments'],
+    ['`{rerun}` is `/devflow:code-review`', '`{rerun}` is `/other`', 'use the command-specific rerun with its arguments'],
     ['with every argument', 'without arguments', 'use the command-specific rerun with its arguments'],
     ['record `write failed`', 'record `write denied`', 'use only the closed save failure reasons'],
   ])('rejects a fault at %s', (from, to, defect) => {

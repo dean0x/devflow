@@ -1542,11 +1542,11 @@ function settleOutcome(outcome, operation) {
 }
 
 /**
- * Only a refusal may name a report outside the closed set, or name one again.
+ * Only a check refusal may name a report outside the closed set or share a name.
  * @param {string} line
  */
 function isCollectAnswer(line) {
-  const names = new Set();
+  const names = new Map();
   const answers = line.split('\n', MAX_COLLECT_NAMES + 1);
   if (answers.length > MAX_COLLECT_NAMES) return false;
   for (const answer of answers) {
@@ -1555,8 +1555,10 @@ function isCollectAnswer(line) {
     const name = answer.slice(0, separator);
     const result = answer.slice(separator + 2);
     if (!COLLECT_ANSWER_RE.test(result) || !(isReportId(name) || name === INVALID_NAME)) return false;
-    if ((!COLLECT_NAMES.has(name) || names.has(name)) && result !== REFUSED_NAME_ANSWER) return false;
-    names.add(name);
+    const previous = names.get(name);
+    if ((!COLLECT_NAMES.has(name) || previous !== undefined) && result !== REFUSED_NAME_ANSWER) return false;
+    if (previous !== undefined && previous !== REFUSED_NAME_ANSWER) return false;
+    names.set(name, result);
   }
   return true;
 }
