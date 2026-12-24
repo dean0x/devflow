@@ -2572,6 +2572,7 @@ export const initCommand = new Command('init')
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
 
+    // This step is best effort. The final settings pass reports its own read, parse, and write failures.
     await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
