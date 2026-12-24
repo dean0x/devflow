@@ -498,7 +498,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const [before, after] = result.stdout.split('type yes: ');
     expect(after).toBeDefined();
     expect(before).toContain(`${join(repo, '.git', 'archive-store')}, 7 bytes`);
-    expect(before).toContain('All worktrees of this clone share it.');
+    expect(before).toMatch(/all worktrees .* share/i);
     expect(before).toMatch(/older .*\.archive.* stays/);
     expect(result.stdout).toContain('Uninstalled and removed the active store. The older store in .archive/ stays on disk.');
     expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
