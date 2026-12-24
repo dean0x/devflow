@@ -1,0 +1,272 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, cpSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadArchiveConsent } from '../../src/core/archive-consent.js';
+import { scriptsDir } from '../../src/core/assets.js';
+import { sandboxEnv } from '../helpers.js';
+
+const TIMEOUT = 60_000;
+const VERSION = '1.2.3';
+
+const fakeArchive = `
+import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { setTimeout } from 'node:timers/promises';
+const dir = process.cwd() + '/.git/';
+const file = name => dir + name;
+const read = name => existsSync(file(name)) ? readFileSync(file(name), 'utf8').trim() : '';
+const write = (name, data = '') => writeFileSync(file(name), data);
+const command = process.argv[2];
+write('calls', command + '\\n');
+function fail(code) { console.error(code + ': Test diagnostic.'); process.exitCode = 1; }
+if (command === 'doctor') {
+  if (read('doctor-code')) fail(read('doctor-code'));
+  else if (!existsSync(file('store'))) fail('NOT_ACTIVE');
+  else {
+    const curator = read('curator-code') || 'ok';
+    const report = { nested: { closing: '}', text: 'HOOK_MISSING' }, setup: existsSync(file('module-hooks')) ? curator : 'HOOK_MISSING' };
+    console.log('archive: ' + JSON.stringify(report, null, 2));
+    console.log('curation: ' + JSON.stringify({ curator }, null, 2));
+    console.log('Store note: This text does not report status.');
+  }
+} else if (command === 'init') {
+  if (process.argv.slice(3).join(' ') !== '--curator-model claude-haiku-5-5') fail('BAD_INPUT');
+  else if (read('init-code')) fail(read('init-code'));
+  else if (existsSync(file('hold'))) {
+    try { writeFileSync(file('entered'), '', { flag: 'wx' }); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; fail('LOCK_BUSY'); }
+    if (!process.exitCode) {
+      for (let count = 0; count < 500 && !existsSync(file('release')); count++) await setTimeout(20);
+      if (!existsSync(file('release'))) fail('IO_ERROR');
+    }
+  }
+  if (!process.exitCode) { write('store'); write('module-hooks'); console.log('initialized'); }
+} else if (command === 'uninstall') {
+  if (existsSync(file('module-hooks'))) unlinkSync(file('module-hooks'));
+  console.log('uninstalled');
+}
+`;
+
+const loaded = loadArchiveConsent();
+if (!loaded.ok) throw new Error('Cannot load archive consent');
+const consent = loaded.value;
+let scratch: string;
+let home: string;
+let devflow: string;
+let repo: string;
+let key: string;
+let helper: string;
+
+function git(cwd: string, ...args: string[]): void {
+  const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+    cwd, env: sandboxEnv(home), encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL',
+  });
+  expect(result.status, result.stderr).toBe(0);
+}
+
+function start(cwd = repo, common = key): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const child = spawn(process.execPath, [helper, devflow, cwd, common], {
+    cwd: home, env: sandboxEnv(home), stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT, killSignal: 'SIGKILL',
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (data: string) => { stdout += data; });
+  child.stderr.setEncoding('utf8').on('data', (data: string) => { stderr += data; });
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+function ready(name: string): boolean { return existsSync(join(key, name)); }
+function put(name: string, value = ''): void { writeFileSync(join(key, name), value); }
+function get(name: string): string { return readFileSync(join(key, name), 'utf8').trim(); }
+function latestConsent() {
+  const result = consent.readConsent(devflow);
+  if (!result.ok || result.value.kind !== 'valid') throw new Error('Cannot read archive consent');
+  return result.value.consent;
+}
+function commitPolicy(curation: boolean): void {
+  mkdirSync(join(repo, '.devflow'), { recursive: true });
+  writeFileSync(join(repo, '.devflow/project.json'), JSON.stringify({ features: { curation } }));
+  git(repo, 'add', '-f', '.devflow/project.json');
+  git(repo, 'commit', '-qm', 'Set project policy');
+}
+
+const CODE = 'devflow-archive-code';
+const SILENT = { status: 0, stdout: '', stderr: '' };
+beforeEach(() => {
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), 'archive-start-')));
+  home = join(scratch, 'home');
+  devflow = join(home, '.devflow');
+  repo = join(scratch, "project's checkout");
+  key = join(repo, '.git');
+  helper = join(devflow, 'scripts', 'archive-start.cjs');
+  mkdirSync(repo);
+  cpSync(scriptsDir(), dirname(helper), { recursive: true });
+  git(repo, 'init', '-q');
+  git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit', '--allow-empty');
+  const bundle = join(devflow, 'archive', VERSION);
+  mkdirSync(bundle, { recursive: true, mode: 0o700 });
+  writeFileSync(join(bundle, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(bundle, 'bin.js'), fakeArchive);
+});
+afterEach(() => rmSync(scratch, { recursive: true, force: true }));
+
+const supported = process.platform === 'darwin' || process.platform === 'linux';
+describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
+  it('sets up the main checkout from a linked checkout and keeps the first consent', async () => {
+    const linked = join(scratch, 'linked');
+    git(repo, 'worktree', 'add', '-qb', 'linked', linked);
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    expect(await start(linked)).toEqual(SILENT);
+    expect(ready('module-hooks')).toBe(true);
+    const entry = latestConsent().projects[key];
+    expect(entry?.state).toBe('on');
+    expect(await start(linked)).toEqual(SILENT);
+    expect(get('calls')).toBe('doctor');
+    expect(latestConsent().projects[key]).toEqual(entry);
+    expect(ready(CODE)).toBe(false);
+  });
+
+  it('leaves an existing code unchanged while another start owns setup', async () => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    put('hold');
+    put(CODE, 'IO_ERROR\n');
+    const first = start();
+    try {
+      await vi.waitFor(() => expect(ready('entered')).toBe(true), { timeout: 15_000 });
+      expect(await start()).toEqual(SILENT);
+      expect(get(CODE)).toBe('IO_ERROR');
+      expect(ready('module-hooks')).toBe(false);
+    } finally {
+      put('release');
+      expect(await first).toEqual(SILENT);
+    }
+    expect(ready('module-hooks')).toBe(true);
+    expect(ready(CODE)).toBe(false);
+  });
+
+  it('records a setup or curator code until setup and the curator work', async () => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    put('init-code', 'SETTINGS_UNPARSABLE');
+    expect(await start()).toEqual(SILENT);
+    expect(get(CODE)).toBe('SETTINGS_UNPARSABLE');
+    expect(statSync(join(key, CODE)).mode & 0o777).toBe(0o600);
+    put('init-code');
+    put('curator-code', 'IO_ERROR');
+    expect(await start()).toEqual(SILENT);
+    expect(get(CODE)).toBe('IO_ERROR');
+    expect(get('calls')).toBe('doctor');
+    put('curator-code');
+    expect(await start()).toEqual(SILENT);
+    expect(ready(CODE)).toBe(false);
+    for (const missing of ['module-hooks', 'store']) {
+      rmSync(join(key, missing));
+      expect(await start()).toEqual(SILENT);
+      expect(ready(missing)).toBe(true);
+    }
+  });
+
+  it('reports transient Git failure without changing consent or calling init', async () => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    const original = latestConsent();
+    put('doctor-code', 'GIT_FAILED');
+    expect(await start()).toEqual(SILENT);
+    expect(ready('module-hooks')).toBe(false);
+    expect(get(CODE)).toBe('GIT_FAILED');
+    expect(latestConsent()).toEqual(original);
+    put('doctor-code');
+    expect(await start()).toEqual(SILENT);
+    expect(ready('module-hooks')).toBe(true);
+    expect(ready(CODE)).toBe(false);
+  });
+
+  it('does not add a first project entry when doctor reports Git failure', async () => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    put('doctor-code', 'GIT_FAILED');
+    expect(await start()).toEqual(SILENT);
+    expect(get(CODE)).toBe('GIT_FAILED');
+    expect(latestConsent().projects).toEqual({});
+    expect(ready('module-hooks')).toBe(false);
+  });
+
+  it('does not give consent for committed or personal true', async () => {
+    commitPolicy(true);
+    writeFileSync(join(repo, '.devflow/config.json'), '{"features":{"curation":true}}');
+    expect(await start()).toEqual(SILENT);
+    expect(ready('calls')).toBe(false);
+  });
+
+  it('records a project no for committed false and removes existing hooks', async () => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    expect(await start()).toEqual(SILENT);
+    expect(ready('module-hooks')).toBe(true);
+    commitPolicy(false);
+    expect(await start()).toEqual(SILENT);
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(ready('module-hooks')).toBe(false);
+    expect(get('calls')).toBe('uninstall');
+    expect(ready(CODE)).toBe(false);
+  });
+
+  it('does not set up a new project when committed policy forbids it', async () => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    commitPolicy(false);
+    expect(await start()).toEqual(SILENT);
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(ready('module-hooks')).toBe(false);
+  });
+
+  it('sets up only the project with a yes when the machine switch is off', async () => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    expect(await start()).toEqual(SILENT);
+    expect(ready('module-hooks')).toBe(true);
+    const second = join(scratch, 'second');
+    mkdirSync(second);
+    git(second, 'init', '-q');
+    expect(await start(second, join(second, '.git'))).toEqual(SILENT);
+    expect(existsSync(join(second, '.git', 'calls'))).toBe(false);
+    expect(Object.keys(latestConsent().projects)).toEqual([key]);
+    expect(latestConsent().all).toBe(false);
+  });
+
+  it('honors project off while the module sets up hooks', async () => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    put('hold');
+    const first = start();
+    try {
+      await vi.waitFor(() => expect(ready('entered')).toBe(true), { timeout: 15_000 });
+      expect(consent.projectOff(devflow, key).ok).toBe(true);
+    } finally {
+      put('release');
+      expect(await first).toEqual(SILENT);
+    }
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(ready('module-hooks')).toBe(false);
+    expect(ready('stored-session')).toBe(false);
+    expect(get('calls')).toBe('uninstall');
+    expect(ready(CODE)).toBe(false);
+  });
+
+  it('does not follow a linked devflow folder or overwrite a linked code file', async () => {
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    const target = join(scratch, 'target');
+    writeFileSync(target, 'LEAVE_ME');
+    symlinkSync(target, join(key, CODE));
+    put('init-code', 'IO_ERROR');
+    expect(await start()).toEqual(SILENT);
+    expect(readFileSync(target, 'utf8')).toBe('LEAVE_ME');
+    expect(get(CODE)).toBe('LEAVE_ME');
+    rmSync(join(key, 'calls'));
+    const linkedHome = join(scratch, 'linked-home');
+    mkdirSync(linkedHome);
+    symlinkSync(devflow, join(linkedHome, '.devflow'));
+    const run = spawnSync(process.execPath, [helper, join(linkedHome, '.devflow'), repo, key], {
+      cwd: linkedHome, env: sandboxEnv(linkedHome), encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL',
+    });
+    expect({ status: run.status, stdout: run.stdout, stderr: run.stderr }).toEqual(SILENT);
+    expect(ready('calls')).toBe(false);
+  });
+});

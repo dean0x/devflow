@@ -97,6 +97,7 @@ devflow/
 │       │   └── .mdsroot                # Pins the MDS project root to src/assets/mds/, so the tracker and git modules can import each other's partials
 │       └── scripts/                  # Installed verbatim to ~/.devflow/scripts/, except hooks/assets/orchestrator-charter.md, which devflow init writes
 │           ├── archive.mjs            # Starts the selected session archive bundle when the consent file is valid
+│           ├── archive-start.cjs      # Checks archive consent and sets up a project after session start
 │           ├── hud.sh                # HUD status-line entry script
 │           ├── redact-secrets.cjs    # D11 secret scrubber for every posted body and notes file
 │           ├── resolve-evidence-policy.cjs # Resolves EVIDENCE_POLICY from .devflow/project.json `evidence` (a retired .devflow/policy.json counts by presence only: required); writes nothing

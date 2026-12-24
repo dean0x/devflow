@@ -73,8 +73,8 @@ function readArchiveProjectPolicy(project) {
     const parsed = settings.parseProjectBytes(answer.stdout.subarray(end + 1, end + 1 + size));
     if (parsed.kind === 'invalid') return fail('PROJECT_CONFIG_INVALID');
     if (parsed.kind !== 'parsed' || parsed.features.kind !== 'valid') return ok('allowed');
-    const { curation, learning } = parsed.features.value;
-    return ok([curation, learning].some(field => field.kind === 'valid' && field.value === false) ? 'forbidden' : 'allowed');
+    const { curation, learning: legacyCuration } = parsed.features.value;
+    return ok([curation, legacyCuration].some(field => field.kind === 'valid' && field.value === false) ? 'forbidden' : 'allowed');
   } catch {
     return fail('GIT_FAILED');
   }
@@ -111,15 +111,20 @@ function lifecycle(devflowDir, project, argv, answers) {
   return run;
 }
 
-/** A setup never grants consent. The caller records an explicit or automatic yes first. */
-function setupArchiveProject(devflowDir, project) {
+/** Record a committed refusal before either caller can proceed to setup. */
+function checkArchiveProjectPolicy(devflowDir, project) {
   const policy = readArchiveProjectPolicy(project);
   if (!policy.ok) return { kind: 'failed', code: policy.error };
-  if (policy.value === 'forbidden') {
-    const change = consent.projectForbidden(devflowDir, project.key);
-    if (!change.ok) return change.error === 'LOCK_BUSY' ? { kind: 'busy' } : { kind: 'failed', code: change.error };
-    return { kind: 'forbidden' };
-  }
+  if (policy.value === 'allowed') return { kind: 'allowed' };
+  const change = consent.projectForbidden(devflowDir, project.key);
+  if (!change.ok) return change.error === 'LOCK_BUSY' ? { kind: 'busy' } : { kind: 'failed', code: change.error };
+  return { kind: 'forbidden' };
+}
+
+/** A setup never grants consent. The caller records an explicit or automatic yes first. */
+function setupArchiveProject(devflowDir, project) {
+  const policy = checkArchiveProjectPolicy(devflowDir, project);
+  if (policy.kind !== 'allowed') return policy;
   const selected = consent.readConsent(devflowDir);
   if (!selected.ok) return { kind: 'failed', code: selected.error };
   if (selected.value.kind !== 'valid' || !consent.projectHasConsent(selected.value.consent, project.key)) return { kind: 'no-consent' };
@@ -135,4 +140,6 @@ function uninstallArchiveProject(devflowDir, project, purge = false) {
   return lifecycle(devflowDir, project, purge ? ['uninstall', '--purge'] : ['uninstall'], [purge ? 'uninstalled and purged' : 'uninstalled']);
 }
 
-module.exports = { resolveArchiveProject, readArchiveProjectPolicy, runArchiveEntry, setupArchiveProject, uninstallArchiveProject };
+module.exports = {
+  resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, runArchiveEntry, setupArchiveProject, uninstallArchiveProject,
+};

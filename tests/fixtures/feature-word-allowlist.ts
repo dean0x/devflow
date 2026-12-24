@@ -242,6 +242,11 @@ export const FEATURE_WORD_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'classified on its own. The retired top-level keys are never read.',
   },
   {
+    path: 'src/assets/scripts/lib/archive-setup.cjs',
+    pattern: /^    const \{ curation, learning: legacyCuration \} = parsed\.features\.value;$/,
+    reason: 'The archive respects a committed refusal under either curation key.',
+  },
+  {
     path: 'src/assets/scripts/resolve-settings.cjs',
     pattern: /^ \* `learning` \(#529\)\.|\['curation', 'learning'\]|and `learning`, #529/,
     reason:

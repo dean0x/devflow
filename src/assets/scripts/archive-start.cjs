@@ -1,0 +1,150 @@
+'use strict';
+
+const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
+const { homedir } = require('node:os');
+const path = require('node:path');
+const consent = require('./lib/archive-consent.cjs');
+const runtime = require('./lib/archive-runtime.cjs');
+const setup = require('./lib/archive-setup.cjs');
+
+const CODE = /^[A-Z_]{1,40}(?![\s\S])/u;
+const IF_ABSENT = { throwIfNoEntry: false };
+const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
+
+/** Use the module's named JSON fields, not its prose or other fields. */
+function doctorField(stdout, section, field) {
+  const block = new RegExp(`^${section}: (\\{(?:[^\\n]*\\}|[\\s\\S]*?^\\}))$`, 'mu').exec(stdout)?.[1];
+  if (block === undefined) return undefined;
+  try {
+    const value = JSON.parse(block)?.[field];
+    return value === 'ok' || (typeof value === 'string' && CODE.test(value)) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function diagnose(devflowDir, project) {
+  const run = setup.runArchiveEntry(devflowDir, project.root, ['doctor']);
+  if (run.status !== 0 || run.code === 'GIT_FAILED') return { code: run.code ?? CALL_FAILED };
+  const archive = doctorField(run.stdout, 'archive', 'setup');
+  const curator = doctorField(run.stdout, 'curation', 'curator');
+  if (archive === undefined || curator === undefined) return { code: 'NO_ANSWER' };
+  return { archive, code: archive === 'ok' ? curator : archive };
+}
+
+/** Publish a private record in the common Git directory. Never use a linked target. */
+function recordCode(key, code) {
+  if (code === 'LOCK_BUSY') return;
+  const target = path.join(key, 'devflow-archive-code');
+  let temp;
+  try {
+    if (!fs.lstatSync(key).isDirectory() || fs.realpathSync.native(key) !== key) return;
+    const before = fs.lstatSync(target, IF_ABSENT);
+    if (before !== undefined && !before.isFile()) return;
+    if (code === 'ok') {
+      if (before !== undefined) fs.unlinkSync(target);
+      return;
+    }
+    if (!CODE.test(code)) return;
+    const next = `${target}.${randomUUID()}.tmp`;
+    const fd = fs.openSync(next, 'wx', 0o600);
+    temp = next;
+    try {
+      fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, `${code}\n`);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temp, target);
+    temp = undefined;
+  } catch {
+    // A blocked marker does not change consent or the module setup.
+  } finally {
+    if (temp !== undefined) {
+      try { fs.unlinkSync(temp); } catch { /* The temp file is gone or blocked. */ }
+    }
+  }
+}
+
+function readSelected(devflowDir) {
+  const selected = consent.readConsent(devflowDir);
+  return selected.ok && selected.value.kind === 'valid' ? selected.value.consent : undefined;
+}
+
+function finish(devflowDir, project, code) {
+  if (code === 'LOCK_BUSY') return;
+  const latest = readSelected(devflowDir);
+  if (latest !== undefined && consent.projectHasConsent(latest, project.key)) {
+    recordCode(project.key, code);
+  } else {
+    // Off can race with init. Only the installed entry can remove its hooks.
+    setup.uninstallArchiveProject(devflowDir, project);
+    recordCode(project.key, 'ok');
+  }
+}
+
+function start(devflowDir, cwd, key) {
+  if (process.env.DEVFLOW_BG_UPDATER === '1' || process.env.ARCHIVE_INTERNAL !== undefined) return;
+  const location = runtime.inspectBundlePath(devflowDir);
+  if (!location.ok) return;
+  const selected = readSelected(devflowDir);
+  const resolved = setup.resolveArchiveProject(cwd);
+  if (!resolved.ok || resolved.value.key !== key) return;
+  const project = resolved.value;
+  if (project.root === path.dirname(devflowDir)) return;
+  const entry = selected?.projects[key];
+  if (selected === undefined || (entry === undefined ? !selected.all : !consent.projectHasConsent(selected, key))) {
+    recordCode(key, 'ok');
+    return;
+  }
+
+  const bundle = runtime.checkInstalledArchive(devflowDir, selected.bundle);
+  if (!bundle.ok) {
+    if (typeof bundle.error === 'string') recordCode(key, bundle.error);
+    return;
+  }
+  const policy = setup.checkArchiveProjectPolicy(devflowDir, project);
+  if (policy.kind === 'busy') return;
+  if (policy.kind === 'forbidden') { finish(devflowDir, project, 'ok'); return; }
+  if (policy.kind === 'failed') { recordCode(key, policy.code); return; }
+
+  const initial = diagnose(devflowDir, project);
+  if (initial.code === 'LOCK_BUSY') return;
+  if (initial.code === 'GIT_FAILED') {
+    // A transient failure is not a reason to give a new project consent.
+    if (entry === undefined) recordCode(key, initial.code);
+    else finish(devflowDir, project, initial.code);
+    return;
+  }
+  if (entry === undefined) {
+    const change = consent.automaticYes(devflowDir, key);
+    if (!change.ok) { recordCode(key, change.error); return; }
+    const latest = readSelected(devflowDir);
+    if (latest === undefined || !consent.projectHasConsent(latest, key)) { finish(devflowDir, project, 'ok'); return; }
+  }
+
+  if (initial.archive === 'ok' || (initial.archive === undefined && initial.code !== 'NOT_ACTIVE')) {
+    finish(devflowDir, project, initial.code);
+    return;
+  }
+  const result = setup.setupArchiveProject(devflowDir, project);
+  if (result.kind === 'busy') return;
+  if (result.kind === 'ready') {
+    const latest = readSelected(devflowDir);
+    const code = latest !== undefined && consent.projectHasConsent(latest, key) ? diagnose(devflowDir, project).code : 'ok';
+    finish(devflowDir, project, code);
+    return;
+  }
+  finish(devflowDir, project, result.kind === 'failed' ? result.code : 'ok');
+}
+
+// Anchor the machine directory to the same physical HOME as the installed entry.
+const [devflowDir, cwd, key] = process.argv.slice(2);
+if (devflowDir !== undefined && cwd !== undefined && key !== undefined) {
+  let home;
+  try { home = fs.realpathSync.native(homedir()); } catch { /* HOME is not usable. */ }
+  if (home !== undefined && path.resolve(devflowDir) === path.resolve(homedir(), '.devflow')) {
+    start(path.join(home, '.devflow'), cwd, key);
+  }
+}
