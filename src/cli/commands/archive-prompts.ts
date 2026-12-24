@@ -41,17 +41,18 @@ export async function runArchiveStep(input: {
 
   prompts.note(`Current setting: ${input.current ? 'on' : 'off'}\n\n${COST}\n\n${RETENTION}`, 'Session archive');
   if (ask) {
+    const turnsOff = input.current || input.reset;
     const answer = await prompts.select({
       message: QUESTION,
       options: [
         { value: true, label: 'Yes', hint: 'turn on the archive for this computer' },
-        { value: false, label: 'No', hint: 'keep the archive off for new projects' },
+        { value: false, label: 'No', hint: turnsOff ? 'turn off the archive for every project and keep the stores' : 'keep the archive off for new projects' },
       ],
       initialValue: input.current && !input.reset,
     });
     if (answer.kind === 'cancel') return { kind: 'cancel' };
     if (!answer.value) {
-      if (input.current || input.reset) return { kind: 'disable' };
+      if (turnsOff) return { kind: 'disable' };
       prompts.info('The archive stays off for new projects.');
       return { kind: 'keep' };
     }

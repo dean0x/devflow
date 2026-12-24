@@ -53,6 +53,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     const out = init({ mode });
     expect(out).toContain('Current setting: off');
     expect(out).toContain(QUESTION);
+    expect(out).toContain('keep the archive off for new projects');
     expect(out).not.toContain(FIRST_SESSION);
     expect(existsSync(consent)).toBe(false);
   });
@@ -75,6 +76,7 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: true });
     const no = init({ mode: 'advanced', answer: 'no' });
     expect(no).toContain('Current setting: on');
+    expect(no).toContain('turn off the archive for every project and keep the stores');
     expect(no).not.toContain(FIRST_SESSION);
     expect(JSON.parse(readFileSync(consent, 'utf8'))).toMatchObject({ all: false });
   });
