@@ -8,7 +8,8 @@ import { requireBuiltCli, sandboxEnv } from '../helpers.js';
 
 const TIMEOUT = 60_000;
 const QUESTION = 'Keep a private copy of your Claude Code sessions on this computer and learn from it? This covers every git project you open, from now on. Known secrets are removed; others can stay. The copies stay until you delete them. If you turned this on before, it can also learn from the copies that are already saved. Parts of them go to Claude to write the lessons.';
-const FIRST_SESSION = 'The first session in a project sets it up. The next one is stored.';
+const FIRST_SESSION = 'In each project, the first session sets it up and the next one is stored.';
+const PROJECT_READY = 'This project is set up now, and its next session is stored.';
 const PRELOAD = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
 
 describe('init session archive consent', { timeout: TIMEOUT }, () => {
@@ -84,7 +85,10 @@ describe('init session archive consent', { timeout: TIMEOUT }, () => {
   it('prints the consent disclosure for --archive and keeps consent with --recommended', () => {
     const yes = init({ flags: ['--archive'] });
     expect(yes).toContain(QUESTION);
+    expect(yes).toContain('The archive is on for this machine.');
     expect(yes).toContain(FIRST_SESSION);
+    expect(yes.indexOf(FIRST_SESSION)).toBeGreaterThan(yes.indexOf('The archive is on for this machine.'));
+    expect(yes).not.toContain(PROJECT_READY);
     const before = readFileSync(consent, 'utf8');
     expect(init({ mode: 'recommended', flags: ['--recommended'] })).not.toContain(QUESTION);
     expect(readFileSync(consent, 'utf8')).toBe(before);

@@ -11,6 +11,8 @@ import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
 const DOCTOR = 'archive: {\n  "setup": "ok"\n}\ncuration: {}\n';
+const PROJECT_READY = 'This project is set up now, and its next session is stored.';
+const OTHER_PROJECTS = 'In each other project, the first session sets it up and the next one is stored.';
 const doctorWith = (setup: string, executable: unknown) =>
   `archive: ${JSON.stringify({ setup }, null, 2)}\ncuration: ${JSON.stringify({ executable }, null, 2)}\n`;
 const CLAUDE_CASES = [
@@ -450,6 +452,17 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
       expect(result.stderr.split('\n').filter(line => line.startsWith('The archive ') && line.includes('Claude Code')), args.join(' '))
         .toEqual(message === undefined ? [] : [message]);
       if (args.includes('--status')) expect(result.stdout).toContain(doctor);
+      if (args[0] === 'init') {
+        expect(result.stdout).toContain(OTHER_PROJECTS);
+        if (message === undefined) {
+          expect(result.stdout).toContain(`${PROJECT_READY} ${OTHER_PROJECTS}`);
+          expect(result.stdout.indexOf(PROJECT_READY)).toBeGreaterThan(result.stdout.indexOf('initialized'));
+        } else {
+          expect(result.stdout).not.toContain(PROJECT_READY);
+        }
+      } else {
+        expect(result.stdout).not.toContain(OTHER_PROJECTS);
+      }
       expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'on' } } });
     }
   });
@@ -487,12 +500,36 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(existsSync(join(repo, '.git', 'archive-store', 'data'))).toBe(true);
   });
 
+  it('reports only other projects when setup is busy', () => {
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive'], { mode: 'busy' });
+    ok(result);
+    expect(result.stdout).toContain('The archive setup is busy.');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(calls().map(call => call.args[0])).toEqual(['init']);
+  });
+
+  it('reports only other projects when this project has a stored no', () => {
+    ok(archive('--enable'));
+    ok(archive(...no));
+    mkdirSync(join(home, '.claude'));
+    const result = run([...init, '--archive']);
+    ok(result);
+    expect(result.stdout).toContain('The archive has no consent for this project.');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
+    expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
+  });
+
   it('installs devflow when archive setup fails', () => {
     mkdirSync(join(home, '.claude'));
     const result = run([...init, '--archive'], { mode: 'git-failed' });
     ok(result);
     expect(out(result)).toContain('Archive setup stopped');
     expect(out(result)).toContain('GIT_FAILED');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
     expect(existsSync(join(devflow, 'manifest.json'))).toBe(true);
   });
 
@@ -505,6 +542,8 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const result = run([...init, '--archive']);
     ok(result);
     expect(out(result)).toContain('Committed project settings do not permit the archive.');
+    expect(result.stdout).toContain(OTHER_PROJECTS);
+    expect(result.stdout).not.toContain(PROJECT_READY);
     expect(stored()).toMatchObject({ all: true, projects: { [join(repo, '.git')]: { state: 'no' } } });
     expect(calls()).toEqual([]);
   });

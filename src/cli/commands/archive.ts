@@ -124,53 +124,60 @@ function checkSelectedBundle(ctx: ArchiveContext): boolean {
   return false;
 }
 
+type ArchiveEnableResult =
+  | { readonly kind: 'ready'; readonly status: 0 }
+  | { readonly kind: 'not-ready'; readonly status: number };
+
+const notReady = (status: number): ArchiveEnableResult => ({ kind: 'not-ready', status });
+
 export async function enableArchive(ctx: ArchiveContext, options: {
   readonly projectOnly?: boolean;
   readonly machineOnly?: boolean;
   readonly source?: ArchivePackage;
-} = {}): Promise<number> {
-  if (!checkLinks(ctx)) return 1;
+} = {}): Promise<ArchiveEnableResult> {
+  if (!checkLinks(ctx)) return notReady(1);
   const source = options.source === undefined
     ? await resolveArchivePackage()
     : { ok: true, value: options.source } as const;
-  if (!source.ok) return archiveError(ctx, source.error);
+  if (!source.ok) return notReady(archiveError(ctx, source.error));
   const { projectOnly } = options;
   const project = options.machineOnly
     ? { ok: false, error: 'NO_PROJECT' } as const
     : ctx.setup.resolveArchiveProject(ctx.cwd);
-  if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return noProject(ctx, project.error);
+  if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return notReady(noProject(ctx, project.error));
   const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
-  if (!policy.ok) return problem(ctx, `Could not read archive settings (${policy.error}).`);
+  if (!policy.ok) return notReady(problem(ctx, `Could not read archive settings (${policy.error}).`));
   const version = installArchiveBundle(ctx.dir, source.value);
-  if (!version.ok) return archiveError(ctx, version.error);
+  if (!version.ok) return notReady(archiveError(ctx, version.error));
   if (project.ok && policy.value === 'forbidden') {
-    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return 1;
-    if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return 1;
+    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return notReady(1);
+    if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return notReady(1);
     ctx.out(FORBIDDEN_BY_PROJECT);
-    return 0;
+    return notReady(0);
   }
   const change = projectOnly && project.ok
     ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
     : ctx.consent.machineYes(ctx.dir, version.value);
-  if (!showChange(ctx, change)) return 1;
-  if (!project.ok) { ctx.out('The archive is on for this machine.\n'); return 0; }
-  if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return 1;
+  if (!showChange(ctx, change)) return notReady(1);
+  if (!project.ok) { ctx.out('The archive is on for this machine.\n'); return notReady(0); }
+  if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return notReady(1);
   const result = ctx.setup.setupArchiveProject(ctx.dir, project.value);
   switch (result.kind) {
-    case 'ready': {
-      const code = showRun(ctx, result.run);
-      const doctor = ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
-      showExecutableIssue(ctx, doctor.executableIssue);
-      return code;
-    }
-    case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return 0;
-    case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return 0;
-    case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return 0;
+    case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return notReady(0);
+    case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return notReady(0);
+    case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return notReady(0);
+    case 'ready':
     case 'failed': {
-      if (result.run) showRun(ctx, result.run);
-      const code = problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${echo(result.code)}).`);
-      if (result.run) showExecutableIssue(ctx, ctx.setup.diagnoseArchiveProject(ctx.dir, project.value).executableIssue);
-      return code;
+      const runStatus = result.run ? showRun(ctx, result.run) : 1;
+      const status = result.kind === 'failed'
+        ? problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${echo(result.code)}).`)
+        : runStatus;
+      const doctor = result.run && ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
+      showExecutableIssue(ctx, doctor?.executableIssue);
+      if (status !== 0 || doctor?.run.status !== 0 || doctor.archiveSetup !== 'ok' || doctor.executableIssue !== undefined) {
+        return notReady(status);
+      }
+      return { kind: 'ready', status };
     }
   }
 }
@@ -384,7 +391,7 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
     return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, cwd, args));
   }
   if (action === '--status') return status(ctx, projectOnly);
-  if (action === '--enable') return enableArchive(ctx, { projectOnly });
+  if (action === '--enable') return (await enableArchive(ctx, { projectOnly })).status;
   if (action === '--disable' && projectOnly && !checkArchiveLocation(ctx)) return 1;
   if (!projectOnly) return disableArchive(ctx);
   const project = ctx.setup.resolveArchiveProject(cwd);

@@ -9,7 +9,7 @@ import { getGitRoot } from '../../core/git.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { disableArchive, enableArchive, loadArchiveContext } from './archive.js';
-import { runArchiveStep } from './archive-prompts.js';
+import { archiveSessionMessage, runArchiveStep } from './archive-prompts.js';
 import { clackNote, clackSelect } from './prompt-io.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
@@ -3026,7 +3026,8 @@ export const initCommand = new Command('init')
       const archive = loadArchiveContext(devflowDir, process.cwd());
       if (archive === undefined) p.log.warn('Archive scripts are not available.');
       else if (archiveChoice.kind === 'enable') {
-        await enableArchive(archive, { source: archiveChoice.source, machineOnly: homeRootedRepo });
+        const result = await enableArchive(archive, { source: archiveChoice.source, machineOnly: homeRootedRepo });
+        p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
       } else {
         disableArchive(archive);
       }
