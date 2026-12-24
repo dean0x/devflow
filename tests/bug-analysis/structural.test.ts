@@ -2321,19 +2321,19 @@ describe('bug-analysis.md — Synthesize takes the static analysis status only f
 describe('bug-analysis.md — resolve compatibility', () => {
   function checksResolveGate(body: string): boolean {
     const phase7 = sectionBetween(body, '### Phase 7:', '## Architecture') ?? '';
-    const suggestions = phase7.split('\n').filter(line => line.includes('`/resolve`'));
-    return suggestions.length === 1 && /^\s*- Only if Passed and\b[^.\n]*saved summary\b[^.\n]*CRITICAL or HIGH\b[^.\n]*, suggest `\/resolve`\.$/.test(suggestions[0]);
+    const suggestions = phase7.split('\n').filter(line => line.includes('`/devflow:resolve`'));
+    return suggestions.length === 1 && /^\s*- Only if Passed and\b[^.\n]*saved summary\b[^.\n]*CRITICAL or HIGH\b[^.\n]*, suggest `\/devflow:resolve`\.$/.test(suggestions[0]);
   }
 
-  it.each(compiledBuilds('commands', 'bug-analysis'))('suggests /resolve only for a passed run with blocking bugs ($label)', ({ text }) => {
+  it.each(compiledBuilds('commands', 'bug-analysis'))('suggests /devflow:resolve only for a passed run with blocking bugs ($label)', ({ text }) => {
     expect(checksResolveGate(text)).toBe(true);
     const fault = seedOnce(text, 'Only if Passed and the saved summary names', 'If any report names');
     expect(checksResolveGate(fault)).toBe(false);
   });
 
-  it('documents that /resolve detects bug analysis reports automatically', () => {
+  it('documents that /devflow:resolve detects bug analysis reports automatically', () => {
     // Resolve Compatibility section or similar text
-    expect(content).toMatch(/[Rr]esolve.*[Cc]ompatibility|\/resolve.*bug.analysis|bug.analysis.*\/resolve/is);
+    expect(content).toMatch(/[Rr]esolve.*[Cc]ompatibility|\/devflow:resolve.*bug.analysis|bug.analysis.*\/devflow:resolve/is);
   });
 });
 

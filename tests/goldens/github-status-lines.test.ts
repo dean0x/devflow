@@ -4,10 +4,10 @@
  * Measurements pinned to the current git-agent.md golden (lines are NEWLINE
  * counts, the unit every `*_LINES` baseline below is measured in):
  *
- *   tests/fixtures/golden/git-agent.md           8,759 ch / 127 L   (== dist/agents/git.md)
- *   src/assets/skills/git/SKILL.md               5,989 ch / 189 L
+ *   tests/fixtures/golden/git-agent.md           8,747 ch / 128 L   (== dist/agents/git.md)
+ *   src/assets/skills/git/SKILL.md               5,982 ch / 187 L
  *   src/assets/skills/worktree-support/SKILL.md  1,010 ch / 33 L
- *   Total (all three)                           15,758 ch / 349 L
+ *   Total (all three)                           15,739 ch / 348 L
  *
  * The post-Phase-0 figures the budget is derived FROM — git.md 65,677 ch / 992 L,
  * SKILL.md 9,205 ch / 283 L, total 77,824 ch / 1,367 L — are the pre-split
@@ -181,8 +181,9 @@ export const PRE_PHASE0_GIT_MD_LINES = 938
 // byte-budget.test.ts can import them without re-deriving (C6). These are equality
 // baselines: they move only in the same commit as the golden fixture.
 // Merge of #859 with #856: from 8,512 (main) and 9,929 (branch) to 8,759 characters, and from 122 and 136 to 127 lines. Track takes the tracker text; Git keeps the root and completion rules, and the one-reference rule starts on its own line.
-export const GIT_MD_CHARS = 8_759
-export const GIT_MD_LINES = 127
+// Old: 8,759 chars / 127 lines. New: 8,747 chars / 128 lines. The Git step rule takes priority.
+export const GIT_MD_CHARS = 8_747
+export const GIT_MD_LINES = 128
 // SKILL_GIT_CHARS/SKILL_GIT_LINES pin src/assets/skills/git/SKILL.md, the
 // preloaded skill file the git-agent golden above cross-references. Like
 // GIT_MD_CHARS/GIT_MD_LINES, this is an equality baseline: it moves only in
@@ -207,8 +208,9 @@ export const SKILL_WORKTREE_LINES = 33
  * red assertion.
  */
 // The shorter lock rule reduces the total from 15,758 to 15,751 characters and from 349 to 347 lines.
-export const TOTAL_CHARS = 15_751
-export const TOTAL_LINES = 347
+// Old: 15,751 chars / 347 lines. New: 15,739 chars / 348 lines. Only the Git agent changed.
+export const TOTAL_CHARS = 15_739
+export const TOTAL_LINES = 348
 
 // Fixture invariants — these ARE bytes (Buffer.byteLength), not JS .length
 export const FIXTURE_BYTES = 17_152

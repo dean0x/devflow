@@ -181,6 +181,14 @@ describe('init --gate-level <level>', () => {
   }, MULTI_RUN_TIMEOUT_MS);
 });
 
+it('shows the full command names in the install summary', () => {
+  const out = runInit(repo, '--recommended');
+  const note = out.split('Available commands')[1] ?? '';
+  expect(note).toContain('/devflow:code-review');
+  expect(note).toContain('/devflow:plan');
+  expect(note).not.toMatch(/(?<![\w:])\/(?:code-review|plan)\b/);
+}, SUBPROCESS_TIMEOUT_MS);
+
 describe('init without --gate-level, with no prompt', () => {
   it('a first install records no level and the summary names the default', async () => {
     const out = runInit(repo, '--recommended');

@@ -48,7 +48,7 @@ Determine port from (in order):
 
 - Kill dev server: `kill $DEV_SERVER_PID 2>/dev/null`
 - Kill process group: `kill -- -$DEV_SERVER_PID 2>/dev/null || true`
-- Remove log file: `rm -f "$SERVER_LOG"`
+- Remove log file: `rm -- "$SERVER_LOG"`
 - NEVER kill a pre-existing server
 
 ---

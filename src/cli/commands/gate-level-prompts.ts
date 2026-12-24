@@ -462,8 +462,9 @@ export async function runGateLevelStep(opts: {
 
   prompts.note(
     `${currentSettingLines(stored, storedOrigin)}\n\n` +
-    'Sets how much checking /code-review, /plan, /implement and /resolve\n' +
-    'apply on this machine. A personal "gateLevel" in a repository\'s\n' +
+    'These commands read the machine gate level:\n' +
+    '/devflow:code-review, /devflow:plan, /devflow:implement,\n' +
+    'and /devflow:resolve. A personal "gateLevel" in a repository\'s\n' +
     '.devflow/config.json overrides it in that repository. Change it later\n' +
     'with devflow gates --set <level>.\n\n' +
     formatGateLevelCatalogue(),

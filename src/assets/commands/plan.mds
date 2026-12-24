@@ -15,15 +15,15 @@ output-dir: dist/commands
 ## Usage
 
 ```
-/plan <feature description>
-/plan #42 (GitHub issue)
-/plan #12 #15 #18 (multi-issue)
-/plan (use conversation context)
+/devflow:plan <feature description>
+/devflow:plan #42 (GitHub issue)
+/devflow:plan #12 #15 #18 (multi-issue)
+/devflow:plan (use conversation context)
 ```
 
 ## Input
 
-What follows `/plan` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
+What follows `/devflow:plan` is bound once, here. Every later step names it `COMMAND_INPUT` and never restates it:
 
 <command-input>
 $ARGUMENTS
@@ -31,7 +31,7 @@ $ARGUMENTS
 
 `COMMAND_INPUT` is one of:
 - Opens with a candidate issue reference → issue mode (one candidate = single-ref, more than one = multi-issue)
-- Path to existing `.md` file → **error**: "Use /implement with plan documents"
+- Path to existing `.md` file → **error**: "Use /devflow:implement with plan documents"
 - Other text → feature description
 - Empty → use conversation context
 
@@ -281,7 +281,7 @@ Explore outputs: {all 4 outputs}"
 **Produces:** PLAN_OUTPUTS
 **Requires:** IMPL_EXPLORATION_SYNTHESIS, GAP_SYNTHESIS
 
-Spawn 3 `Agent(subagent_type="Plan")` agents **in a single message**, each with implementation exploration synthesis and `GAP_SYNTHESIS`. Ask each agent for a final report of at most about 1,500 tokens: the plan itself, not a restatement of the exploration. Add this line to every Plan prompt, at every level: `Per step give its files, the callers and consumers to update, its Must lines (what has to hold) and one rung, the lowest that meets the acceptance criteria: not needed, reuse, standard library, installed dependency, one line, minimum new code. Add Known limits: accepted risks and deferred items of the whole change, each with one reason; a limit of one step goes on its Must line. Never lower or flag a trust-boundary, security, data-loss or fail-closed guard, or its test.` Ask the agent that reports the steps for one plain line right after them, in the message (no bullet, bold or backticks): `Size forecast: files a-b, added a-b, removed a-b, commits a-b`, whole numbers, a <= b, for the whole change with tests and docs: files written (created, changed or deleted), diff lines added and removed, commits `/implement` makes before review. Never drop or shrink a step to fit it.
+Spawn 3 `Agent(subagent_type="Plan")` agents **in a single message**, each with implementation exploration synthesis and `GAP_SYNTHESIS`. Ask each agent for a final report of at most about 1,500 tokens: the plan itself, not a restatement of the exploration. Add this line to every Plan prompt, at every level: `Per step give its files, the callers and consumers to update, its Must lines (what has to hold) and one rung, the lowest that meets the acceptance criteria: not needed, reuse, standard library, installed dependency, one line, minimum new code. Add Known limits: accepted risks and deferred items of the whole change, each with one reason; a limit of one step goes on its Must line. Never lower or flag a trust-boundary, security, data-loss or fail-closed guard, or its test.` Ask the agent that reports the steps for one plain line right after them, in the message (no bullet, bold or backticks): `Size forecast: files a-b, added a-b, removed a-b, commits a-b`, whole numbers, a <= b, for the whole change with tests and docs: files written (created, changed or deleted), diff lines added and removed, commits `/devflow:implement` makes before review. Never drop or shrink a step to fit it.
 
 | Focus | Output |
 |---|---|
@@ -347,7 +347,7 @@ User can:
 - **Accept** — proceed to output phases
 - **Revise** — when fewer than 2 revisions have run, re-run phases 10-12 with new constraints. Budget: at most 2 revisions, counted over the whole run. A revision replaces the affected text. It adds no section. A LOW finding goes to Known limits.
 - **Cancel** — stop gracefully, no artifact written
-- **Restart /plan with these constraints** — offered in place of Revise once 2 revisions have run: stop gracefully, write no artifact, and print the constraints given so far for a fresh `/plan` run
+- **Restart /devflow:plan with these constraints** — offered in place of Revise once 2 revisions have run: stop gracefully, write no artifact, and print the constraints given so far for a fresh `/devflow:plan` run
 
 **MANDATORY**: Do not write design artifact until Gate 2 is confirmed.
 
@@ -429,7 +429,7 @@ Stop on `'` or a control character in the artifact path. Check it first: `(cd '{
 node "$HOME/.devflow/scripts/verify-evidence.cjs" check tp '{the artifact path}' --section; echo "exit=$?"
 ```
 
-Only `exit=0` passes. On refusal, Edit the TP lines once as the line and code on stderr indicate. Check again. If still refused, keep the section and report the warning. `/implement` re-checks it before any Code spawn.
+Only `exit=0` passes. On refusal, Edit the TP lines once as the line and code on stderr indicate. Check again. If still refused, keep the section and report the warning. `/devflow:implement` re-checks it before any Code spawn.
 
 Run `node "$HOME/.devflow/scripts/plan-files.cjs" forecast '{the artifact path}'; echo "exit=$?"`. Only `exit=0` passes. On refusal, Edit the part the reason names once and run the check again. If the Overview still fails, stop. Leave DRAFT, do not spawn Track, and report the path and reason. For any other second refusal, keep the file and report the warning.
 
@@ -442,7 +442,7 @@ When `EVIDENCE_POLICY` is `required`, record `TRACEABILITY: DEGRADED (compliance
 
 **Create or enrich tracker issue:**
 
-Issue linking is MANDATORY only when `EVIDENCE_POLICY` is `required` — proceed to the spawn below. DEGRADED states are exempt, with a warning in the final summary: `/implement` asks about the missing ticket before it spawns any Code agent.
+Issue linking is MANDATORY only when `EVIDENCE_POLICY` is `required` — proceed to the spawn below. DEGRADED states are exempt, with a warning in the final summary: `/devflow:implement` asks about the missing ticket before it spawns any Code agent.
 
 When `EVIDENCE_POLICY` is `standard`, issue linking is optional. Prompt the user first via AskUserQuestion: "Create or enrich a tracker issue for this plan?" — skip the spawn entirely if the user declines.
 
@@ -451,7 +451,7 @@ Spawn the Track agent:
 ```
 Agent(subagent_type="Track"):
 "OPERATION: ensure-traceable-issue
-ISSUE_INPUT: {the raw candidate token from COMMAND_INPUT if /plan was invoked with an issue reference, else omit}
+ISSUE_INPUT: {the raw candidate token from COMMAND_INPUT if /devflow:plan was invoked with an issue reference, else omit}
 TASK_DESCRIPTION: {Gate 0 confirmed scope — one-line title}
 INITIAL_REQUEST: {the Gate 0 confirmed scope statement}
 <!-- compliance:on -->
@@ -469,7 +469,7 @@ The Track agent will create a tracker issue (or enrich an existing one) using th
 Return the issue number."
 ```
 
-Capture `ISSUE_NUMBER` from the Track agent output for use in the completion report and the `/implement` hand-off suggestion.
+Capture `ISSUE_NUMBER` from the Track agent output for use in the completion report and the `/devflow:implement` hand-off suggestion.
 
 **Patch the frontmatter `issue:` line in place** — when it still reads `issue: pending` and the spawn returned an issue (`CREATED` or `ENRICHED`), replace only that one line inside the leading `---` block with `issue: {ISSUE_NUMBER}` — bare, no `#` (`issue: #42` parses as YAML null) — using the Edit tool. Never rename the artifact, never rewrite it, never spawn `ensure-traceable-issue` again. Declined or DEGRADED ⇒ leave `issue: pending`.
 
@@ -486,7 +486,7 @@ Show this summary:
 - Design review summary (N anti-patterns found, M mitigated in plan)
 - Gate level: {GATE_LEVEL}, depth {depth from CONFIRMED_SCOPE, else normal}, with any level note
 - Size forecast line, or after a second refusal this fixed line: `Size forecast: missing`
-- Suggested next step: `/implement {artifact-path}` or `/implement #{issue-number}`
+- Suggested next step: `/devflow:implement {artifact-path}` or `/devflow:implement #{issue-number}`
 
 ## Principles
 
@@ -495,5 +495,5 @@ Show this summary:
 ## Error Handling
 
 - If any agent fails, report the phase, agent type, and error
-- If user selects "Revise" at Gate 2 and fewer than 2 revisions have run, loop back to Phase 10 with user's constraints; after the second revision Gate 2 offers Accept, Cancel or "Restart /plan with these constraints" only
+- If user selects "Revise" at Gate 2 and fewer than 2 revisions have run, loop back to Phase 10 with user's constraints; after the second revision Gate 2 offers Accept, Cancel or "Restart /devflow:plan with these constraints" only
 - If user selects "Cancel" at any gate, stop gracefully without writing artifact

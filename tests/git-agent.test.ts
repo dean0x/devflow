@@ -1054,6 +1054,44 @@ describe('git agent — static content guards', () => {
     expect(content.length, `${GIT_AGENT_PATH} is empty`).toBeGreaterThan(0);
   });
 
+  it('returns READY with one degradation line when only the remote, login or PR is missing', () => {
+    const references = [
+      readGeneratedReference('pr/ensure-pr-ready.md'),
+      readFileSync(path.join(ROOT, 'dist/compliance-off/skills/git/references/pr/ensure-pr-ready.md'), 'utf-8'),
+    ];
+    for (const reference of references) {
+      const output = reference.split('**Output:**')[1]?.split('### Process')[0];
+      expect(output).toContain('- **PR**: #{number} or `none`');
+      expect(output).toMatch(/no remote, login or PR is the only issue: READY, PR `none`, one `TRACEABILITY: DEGRADED/);
+    }
+    for (const agent of [content, resolveVariantOffSource('compliance-off', 'agents', 'git')]) {
+      expect(agent).toMatch(/No remote .* no PR → emit `TRACEABILITY: DEGRADED \(\{reason\}\)`.*continue/);
+      const completion = agent.split('## Completion\n')[1];
+      expect(completion?.trimEnd().split('\n').at(-1)).toBe(
+        'Refuse if a step says stop, fail or BLOCKED. Else go on with no remote, PR or login, or a rate limit (D4), or a failed or denied delete.',
+      );
+    }
+  });
+
+  it('lets Git remove temp files only when a step gives an exact rm command without flags', () => {
+    const off = resolveVariantOffSource('compliance-off', 'agents', 'git');
+    for (const agent of [content, off]) {
+      expect(agent).toContain('7. Use `mktemp`. Keep files unless a step gives `rm --`. Add no flags.');
+    }
+    const offRefs = walkFiles(path.join(ROOT, 'dist/compliance-off/skills/git/references'), file => file.endsWith('.md'));
+    const corpus = [...gitAuthorityCorpus(), ...cachedSinkCorpus()].filter(entry =>
+      /(?:agents\/git\.md|skills\/git\/)/.test(entry.path));
+    expect(offRefs.some(file => file.endsWith('/pr/ensure-pr-ready.md'))).toBe(true);
+    expect(corpus.some(entry => entry.path.endsWith('/pr/ensure-pr-ready.md'))).toBe(true);
+    expect(corpus.some(entry => entry.path.endsWith('/github-api.md'))).toBe(true);
+    corpus.push(...offRefs.map(file => ({ path: file, content: readFileSync(file, 'utf-8') })));
+    const flaggedDelete = /\brm[ \t]+-(?!-(?:\s|`|$))[\w-]/;
+    expect('`rm -f "$TMP"`').toMatch(flaggedDelete);
+    expect('`rm -- "$TMP"`').not.toMatch(flaggedDelete);
+    expect([off, ...corpus.flatMap(entry => entry.content.split('\n').map(line => `${entry.path}: ${line}`))]
+      .filter(line => line !== null && flaggedDelete.test(line))).toEqual([]);
+  });
+
   // ── Guard 1: Required traceability operation sections exist ─────────────────
   //
   // Guard 6 in registry-integrity.test.ts cross-checks OPERATION: names in
