@@ -135,6 +135,24 @@ describe('full archive uninstall', () => {
     expect(choice).toMatchObject({ ok: true, value: { consent: { projects: { [second]: { state: 'no' } } } } });
   });
 
+  it('keeps consent for a project set to no even without a store', async () => {
+    installBundle();
+    const key = makeProject('one', 'no');
+    rmSync(join(key, 'archive-store'), { recursive: true });
+    expect(await run()).toBe('complete');
+    expect(existsSync(consentPath())).toBe(true);
+    expect(readEntry(key).state).toBe('no');
+  });
+
+  it('keeps consent for a retained store even without a project set to no', async () => {
+    installBundle();
+    const key = makeProject('one');
+    expect(await run()).toBe('complete');
+    expect(existsSync(join(key, 'archive-store'))).toBe(true);
+    expect(existsSync(consentPath())).toBe(true);
+    expect(readEntry(key).state).toBe('off');
+  });
+
   it('keeps both bundles if the selection changes during cleanup', async () => {
     installBundle();
     const key = makeProject('one');
