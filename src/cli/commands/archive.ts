@@ -1,5 +1,5 @@
-import { lstatSync, opendirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { lstatSync, opendirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
@@ -144,7 +144,7 @@ function measureStore(store: string): string {
 }
 
 /** Include both supported locations. Do not follow a link or delete anything. */
-function retainedArchiveStorePaths(project: ArchiveProject): readonly string[] {
+export function retainedArchiveStorePaths(project: ArchiveProject): readonly string[] {
   return [join(project.key, 'archive-store'), join(project.root, '.archive')].filter(path => {
     try { return lstatSync(path, IF_ABSENT)?.isDirectory() === true; }
     catch { return false; }
@@ -166,31 +166,58 @@ function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
   return problem(ctx, `The archive is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
 }
 
-function cleanup(ctx: ArchiveContext, key: string, purge: boolean): number {
+export interface ArchiveDisableOptions {
+  readonly purgeProjects?: ReadonlySet<string>;
+  readonly retainedStoreMessage?: (store: { readonly path: string; readonly size: string }) => string;
+}
+
+/** Classify the stored path without letting a replacement link select another project. */
+export function inspectArchiveProjectPath(key: string): 'ready' | 'missing' | 'unavailable' {
   const root = dirname(key);
   try {
-    if (!lstatSync(root, IF_ABSENT)?.isDirectory() || !lstatSync(key, IF_ABSENT)?.isDirectory()) {
-      return problem(ctx, `Archive cleanup could not find the project at ${echo(root)}.`);
-    }
+    if (basename(key) !== '.git') return 'unavailable';
+    const rootStat = lstatSync(root, IF_ABSENT);
+    if (rootStat === undefined) return 'missing';
+    if (!rootStat.isDirectory()) return 'unavailable';
+    const gitStat = lstatSync(key, IF_ABSENT);
+    if (gitStat === undefined) return 'missing';
+    if (!gitStat.isDirectory()) return 'unavailable';
+    return realpathSync.native(key) === key ? 'ready' : 'unavailable';
   } catch {
-    return problem(ctx, `Archive cleanup could not check the project at ${echo(root)}.`);
+    return 'unavailable';
   }
+}
+
+function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: ArchiveDisableOptions): number {
+  const root = dirname(key);
+  const pathState = inspectArchiveProjectPath(key);
+  if (pathState === 'missing') return problem(ctx, `Archive cleanup could not find the project at ${echo(root)}.`);
+  if (pathState !== 'ready') return problem(ctx, `Archive cleanup could not check the project at ${echo(root)}.`);
   const project = ctx.setup.resolveArchiveProject(root);
   if (!project.ok) return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${project.error}).`);
   if (project.value.key !== key) return problem(ctx, `Archive cleanup refused a different project at ${echo(root)}.`);
   const run = ctx.setup.uninstallArchiveProject(ctx.dir, project.value, purge);
   const stores = retainedArchiveStores(project.value);
   // A project can have a consent entry without a store, for example after purge.
-  if (!purge && run.code === 'NOT_ACTIVE' && stores.length === 0) return 0;
+  if (!purge && run.code === 'NOT_ACTIVE' && stores.length === 0) {
+    if (options.retainedStoreMessage !== undefined) showRun(ctx, run);
+    return 0;
+  }
   showRun(ctx, run);
   for (const store of stores) {
+    if (options.retainedStoreMessage !== undefined) {
+      ctx.out(`${options.retainedStoreMessage(store)}\n`);
+      continue;
+    }
     ctx.out(`The store stays: ${echo(store.path)}, ${store.size}. Deletion of the clone deletes it too. To delete it, run in that project: devflow archive --purge --project\n`);
   }
   return run.status === 0 ? 0 : problem(ctx, `Archive cleanup stopped for ${echo(root)} (${run.code ?? 'ARCHIVE_CALL_FAILED'}).`);
 }
 
 /** Record off first. Keep consent and scripts available for every cleanup call. */
-export function disableArchive(ctx: ArchiveContext, project?: ArchiveProject, purge = false): number {
+export function disableArchive(
+  ctx: ArchiveContext, project?: ArchiveProject, purge = false, options: ArchiveDisableOptions = {},
+): number {
   if (purge && project && selectedBundleProblem(ctx) !== undefined) return purgeByHand(ctx, project);
   const location = ctx.runtime.inspectBundlePath(ctx.dir);
   if (!location.ok) return archiveError(ctx, location.error);
@@ -198,11 +225,15 @@ export function disableArchive(ctx: ArchiveContext, project?: ArchiveProject, pu
   if (!showChange(ctx, change)) return 1;
   const projects = ctx.consent.listProjects(ctx.dir);
   if (!projects.ok) return problem(ctx, `Could not list archive projects (${projects.error}).`);
-  if (project && (purge || projects.value.some(([key]) => key === project.key))) return cleanup(ctx, project.key, purge);
+  if (project && (purge || projects.value.some(([key]) => key === project.key))) return cleanup(ctx, project.key, purge, options);
   if (project) return 0;
   let status = 0;
   // The consent file bounds the number of projects. A failure does not stop the loop.
-  for (const [key] of projects.value) if (cleanup(ctx, key, false) !== 0) status = 1;
+  for (const [key] of projects.value) {
+    const purgeProject = options.purgeProjects?.has(key) === true && inspectArchiveProjectPath(key) === 'ready' &&
+      retainedArchiveStorePaths({ key, root: dirname(key) }).length > 0;
+    if (cleanup(ctx, key, purgeProject, options) !== 0) status = 1;
+  }
   return status;
 }
 
