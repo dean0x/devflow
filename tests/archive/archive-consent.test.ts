@@ -1,9 +1,9 @@
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import type { ArchiveConsentModule } from '../../src/core/archive-consent.js';
 
@@ -81,7 +81,7 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     ['empty bundle', JSON.stringify({ ...model, bundle: '' })],
     ['bundle control', JSON.stringify({ ...model, bundle: String.fromCharCode(133) })],
     ['projects array', JSON.stringify({ ...model, projects: [] })],
-    ['duplicate top-level key', JSON.stringify(model).replace('{', '{"\\u0076":1,')],
+    ['duplicate top-level key', `{"\\u0076":1,${JSON.stringify(model).slice(1)}`],
     ['duplicate project key', JSON.stringify(model).replace('"projects":{', `"projects":{${JSON.stringify(b)}:${JSON.stringify(entry)},${JSON.stringify(b)}:${JSON.stringify(entry)},`)],
     ['duplicate entry key', JSON.stringify(model).replace('"state":"on"', '"state":"off","st\\u0061te":"on"')],
     ['relative project', JSON.stringify({ ...model, projects: { 'project/.git': entry } })],
@@ -127,7 +127,7 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     consent().automaticYes(root, a, deps);
     consent().automaticYes(root, b, deps);
     consent().projectOff(root, b, next);
-    consent().projectForbidden(root, c, deps);
+    consent().projectForbidden(root, c, version, deps);
     consent().projectYes(root, a, version, next);
     expect(saved().projects[a]).toEqual(entry);
     expect(consent().machineOff(root).ok).toBe(true);
@@ -147,6 +147,54 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().setBundleVersion(root, '0.3.0', version).ok).toBe(true);
     expect(consent().setBundleVersion(root, '0.4.0', version)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
     expect(saved()).toEqual({ ...model, all: false, bundle: '0.3.0' });
+  });
+
+  it('keeps the prior consent and releases the lock after a full disk error', () => {
+    put(JSON.stringify(model));
+    const api = consent();
+    const write = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('No space left'), { code: 'ENOSPC' });
+    });
+    try {
+      expect(api.machineOff(root)).toEqual({ ok: false, error: 'WRITE_FAILED' });
+    } finally {
+      write.mockRestore();
+    }
+    expect(saved()).toEqual(model);
+    expect(fs.readdirSync(dir)).toEqual(['consent.json']);
+    expect(api.machineOff(root).ok).toBe(true);
+  });
+
+  it('leaves a replacement lock and the prior consent intact', () => {
+    put(JSON.stringify(model));
+    const lock = join(dir, 'consent.lock');
+    const change = consent().automaticYes(root, b, { randomId() {
+      rmdirSync(lock);
+      mkdirSync(lock);
+      return id;
+    } });
+    expect(change).toEqual({ ok: false, error: 'LOCK_BUSY' });
+    expect(saved()).toEqual(model);
+    expect(lstatSync(lock).isDirectory()).toBe(true);
+  });
+
+  it('does not restore consent after its removal during a project change', () => {
+    put(JSON.stringify(model));
+    const change = consent().automaticYes(root, b, { randomId() {
+      rmSync(file);
+      return id;
+    } });
+    expect(change).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'missing' } });
+  });
+
+  it('refuses consent changes through a linked machine folder', () => {
+    put(JSON.stringify(model));
+    const linked = join(root, 'link');
+    symlinkSync(root, linked);
+    expect(consent().readConsent(linked).ok).toBe(false);
+    expect(consent().projectOff(linked, a).ok).toBe(false);
+    expect(saved()).toEqual(model);
   });
 
   it('keeps both entries when two processes contend for the same lock', async () => {

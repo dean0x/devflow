@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const { isUtf8 } = require('node:buffer');
 const { isAbsolute, join, normalize } = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 
 const MAX_BYTES = 256 * 1024;
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/u;
@@ -72,6 +73,7 @@ function privateFile(stat) {
 
 function readConsent(devflowDir) {
   try {
+    if (fs.lstatSync(devflowDir, { throwIfNoEntry: false })?.isSymbolicLink()) return invalid;
     const parent = fs.lstatSync(join(devflowDir, 'archive'), { throwIfNoEntry: false });
     if (parent === undefined) return missing;
     if (!privateDirectory(parent)) return invalid;
@@ -114,7 +116,35 @@ function newEntry(state, { now = defaults.now, randomId = defaults.randomId }) {
   return { state, id: randomId(), at: now().toISOString() };
 }
 
-function publish(devflowDir, consent) {
+/** A stale lock can pass to another writer. Keep its inode open so its number cannot be reused. */
+function acquireConsentLock(devflowDir) {
+  const dir = join(devflowDir, 'archive');
+  const lock = join(dir, 'consent.lock');
+  try {
+    if (!fs.lstatSync(devflowDir).isDirectory() || !privateDirectory(fs.lstatSync(dir))) return invalid;
+    const { acquireMkdirLock, releaseLock } = require('../hooks/lib/mkdir-lock.cjs');
+    if (!acquireMkdirLock(lock, 2000)) return { ok: false, error: 'LOCK_BUSY' };
+    const fd = fs.openSync(lock, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    function stillHeld() {
+      try {
+        const held = fs.fstatSync(fd);
+        const current = fs.lstatSync(lock);
+        return current.dev === held.dev && current.ino === held.ino;
+      } catch {
+        return false;
+      }
+    }
+    function release() {
+      if (stillHeld()) releaseLock(lock);
+      fs.closeSync(fd);
+    }
+    return { ok: true, value: { stillHeld, release } };
+  } catch {
+    return { ok: false, error: 'WRITE_FAILED' };
+  }
+}
+
+function publish(devflowDir, consent, stillHeld, previous) {
   if (!validConsent(consent)) return { ok: false, error: 'INVALID_CHANGE' };
   const text = `${JSON.stringify(consent)}\n`;
   if (Buffer.byteLength(text) > MAX_BYTES) return { ok: false, error: 'INVALID_CHANGE' };
@@ -127,6 +157,12 @@ function publish(devflowDir, consent) {
       fs.writeFileSync(fd, text);
     } finally {
       fs.closeSync(fd);
+    }
+    // A manual edit or removal does not take our lock.
+    const same = isDeepStrictEqual(readConsent(devflowDir), previous);
+    if (!same || !stillHeld()) {
+      fs.unlinkSync(temp);
+      return { ok: false, error: same ? 'LOCK_BUSY' : 'CONSENT_CHANGED' };
     }
     fs.renameSync(temp, path);
   } catch {
@@ -141,14 +177,12 @@ function change(devflowDir, createWith, transform) {
   try {
     const dir = join(devflowDir, 'archive');
     if (createWith !== undefined) {
+      if (!fs.lstatSync(devflowDir).isDirectory()) return invalid;
       try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') return { ok: false, error: 'WRITE_FAILED' }; }
     }
-    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
-    if (stat === undefined) return unchanged;
-    if (!privateDirectory(stat)) return invalid;
-    const lock = join(dir, 'consent.lock');
-    const { acquireMkdirLock, releaseLock } = require('../hooks/lib/mkdir-lock.cjs');
-    if (!acquireMkdirLock(lock, 2000)) return { ok: false, error: 'LOCK_BUSY' };
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })) return unchanged;
+    const lock = acquireConsentLock(devflowDir);
+    if (!lock.ok) return lock;
     try {
       const read = readConsent(devflowDir);
       if (!read.ok && createWith === undefined) return read;
@@ -158,9 +192,10 @@ function change(devflowDir, createWith, transform) {
       const result = transform(base);
       if (!result.ok) return result;
       if (result.value === old) return unchanged;
-      return publish(devflowDir, result.value) ?? { ok: true, value: { changed: true, resetInvalid: !read.ok } };
+      return publish(devflowDir, result.value, lock.value.stillHeld, read) ??
+        { ok: true, value: { changed: true, resetInvalid: !read.ok } };
     } finally {
-      releaseLock(lock);
+      lock.value.release();
     }
   } catch {
     return { ok: false, error: 'WRITE_FAILED' };
@@ -209,7 +244,7 @@ function projectOff(devflowDir, key, deps = defaults) {
   return projectChange(devflowDir, key, 'no', undefined, deps);
 }
 
-function projectForbidden(devflowDir, key, deps = defaults, version) {
+function projectForbidden(devflowDir, key, version, deps = defaults) {
   if (version !== undefined && !bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
   return projectChange(devflowDir, key, 'no', version, deps);
 }
@@ -227,6 +262,6 @@ function setBundleVersion(devflowDir, version, expectedVersion) {
 }
 
 module.exports = {
-  consentPath, readConsent, projectHasConsent, listProjects, machineYes, machineOff, projectYes,
+  consentPath, readConsent, acquireConsentLock, projectHasConsent, listProjects, machineYes, machineOff, projectYes,
   projectOff, projectForbidden, automaticYes, setBundleVersion,
 };

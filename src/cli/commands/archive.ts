@@ -1,4 +1,4 @@
-import { lstatSync, opendirSync, realpathSync } from 'node:fs';
+import { lstatSync, opendirSync, realpathSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
@@ -111,7 +111,7 @@ async function enable(ctx: ArchiveContext, projectOnly: boolean): Promise<number
   const version = installArchiveBundle(ctx.dir, source.value);
   if (!version.ok) return archiveError(ctx, version.error);
   if (project.ok && policy.value === 'forbidden') {
-    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, undefined, version.value))) return 1;
+    if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, version.value))) return 1;
     if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return 1;
     ctx.out(FORBIDDEN_BY_PROJECT);
     return 0;
@@ -223,6 +223,19 @@ export function archiveStoreExists(key: string): boolean {
   return inspectArchiveProjectPath(key) === 'ready' && retainedArchiveStorePaths({ key, root: dirname(key) }).length > 0;
 }
 
+export const ARCHIVE_CODE = 'devflow-archive-code';
+
+/** The next session reads this notice before it can check project consent. */
+export function clearArchiveNotice(key: string): boolean {
+  try {
+    const file = join(key, ARCHIVE_CODE);
+    if (lstatSync(file, IF_ABSENT)?.isFile()) unlinkSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: ArchiveDisableOptions): number {
   const root = dirname(key);
   const pathState = inspectArchiveProjectPath(key);
@@ -235,6 +248,10 @@ function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: Arch
   const project = ctx.setup.resolveArchiveProject(root);
   if (!project.ok) return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${project.error}).`);
   if (project.value.key !== key) return problem(ctx, `Archive cleanup refused a different project at ${echo(root)}.`);
+  // Full uninstall clears these notices together after every project succeeds.
+  if (!options.retainedStoreMessage && !clearArchiveNotice(key)) {
+    ctx.error(`Could not clear the archive notice for ${echo(root)}.\n`);
+  }
   const run = ctx.setup.uninstallArchiveProject(ctx.dir, project.value, purge);
   const stores = retainedArchiveStores(project.value);
   // A project can have a consent entry without a store, for example after purge.

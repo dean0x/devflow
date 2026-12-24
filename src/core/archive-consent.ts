@@ -35,19 +35,23 @@ export type ArchiveConsentChange = Result<
 export interface ArchiveConsentModule {
   consentPath(devflowDir: string): string;
   readConsent(devflowDir: string): ArchiveConsentRead;
+  acquireConsentLock(devflowDir: string): Result<
+    { stillHeld(): boolean; release(): void }, 'INVALID_CONSENT' | 'LOCK_BUSY' | 'WRITE_FAILED'
+  >;
   listProjects(devflowDir: string): Result<readonly (readonly [string, ArchiveConsentEntry])[], 'INVALID_CONSENT'>;
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
   machineYes(devflowDir: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   machineOff(devflowDir: string): ArchiveConsentChange;
   projectYes(devflowDir: string, projectKey: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   projectOff(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
-  projectForbidden(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps, version?: string): ArchiveConsentChange;
+  projectForbidden(devflowDir: string, projectKey: string, version?: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   automaticYes(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   setBundleVersion(devflowDir: string, version: string, expectedVersion?: string): ArchiveConsentChange;
 }
 
 const SURFACE = {
-  consentPath: 'function', readConsent: 'function', listProjects: 'function', projectHasConsent: 'function',
+  consentPath: 'function', readConsent: 'function', acquireConsentLock: 'function',
+  listProjects: 'function', projectHasConsent: 'function',
   machineYes: 'function', machineOff: 'function', projectYes: 'function', projectOff: 'function',
   projectForbidden: 'function', automaticYes: 'function', setBundleVersion: 'function',
 } as const satisfies Record<keyof ArchiveConsentModule, SurfaceKind>;

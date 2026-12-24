@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { scriptsDir } from '../../src/core/assets.js';
 import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const VERSION = '1.2.3';
@@ -135,6 +136,7 @@ const purge = ['--purge', '--project'];
 
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  const writeFake = useWarmFakeExecutables();
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'archive-cli-')));
     home = join(root, 'home');
@@ -197,6 +199,15 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(project.stderr).toContain('NO_PROJECT');
   });
 
+  it('does not pass unrelated command variables to Git', () => {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFake(join(bin, 'git'), '#!/bin/bash\n[ -z "$FAKE_ARCHIVE_MODE" ] || exit 2\nexit 128\n');
+    const result = archiveWith(['--status', '--project'], { path: bin, mode: 'unrelated' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('NO_PROJECT');
+  });
+
   it('reports GIT_FAILED and leaves consent alone when Git does not start', () => {
     const empty = join(root, 'empty-path');
     mkdirSync(empty);
@@ -242,7 +253,10 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     const worktree = join(root, 'worktree');
     git(repo, 'worktree', 'add', '-qb', 'linked', worktree);
     ok(archiveWith(yes, { cwd: worktree }));
+    const code = join(repo, '.git', 'devflow-archive-code');
+    writeFileSync(code, 'IO_ERROR\n');
     ok(archiveWith(no, { cwd: worktree }));
+    expect(existsSync(code)).toBe(false);
     git(repo, 'clean', '-qfdx');
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(calls().at(-1)).toEqual({ args: ['uninstall'], cwd: repo, state: 'no', file: consentFile });
@@ -255,7 +269,12 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     git(repo, 'add', '-f', '.devflow/project.json');
     git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
     writeFileSync(file, '{"features":{"learning":true}}');
-    const result = archive(...yes);
+    const linked = join(root, 'linked');
+    git(repo, 'worktree', 'add', '-qb', 'linked', linked);
+    git(linked, 'rm', '-q', '--', '.devflow/project.json');
+    git(linked, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Local policy');
+    const result = archiveWith(yes, { cwd: linked });
+    ok(result);
     expect(out(result)).toContain('Committed');
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(calls()).toEqual([]);

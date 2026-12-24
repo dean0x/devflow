@@ -59,8 +59,8 @@ import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { ARCHIVE_PACKAGE, loadArchiveRuntime } from '../../core/archive-bundle.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import {
-  archiveStoreExists, disableArchive, inspectArchiveProjectPath, loadArchiveContext, retainedArchiveStores,
-  type RetainedArchiveStore,
+  ARCHIVE_CODE, archiveStoreExists, clearArchiveNotice, disableArchive, inspectArchiveProjectPath, loadArchiveContext, retainedArchiveStores,
+  type ArchiveContext, type RetainedArchiveStore,
 } from './archive.js';
 import { MANIFEST_LOCK_NAME, MANIFEST_LOCK_STALE_MARK } from '../../core/manifest-lock.js';
 import { CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME, LEGACY_NAMES, MOVE_JOURNAL_SUFFIX, MOVE_LOCK_PREFIX, MOVE_LOCK_SUFFIX, getMemoryDir } from '../../core/project-paths.js';
@@ -1902,7 +1902,6 @@ export async function runFullPhaseForScope(opts: {
 }
 
 const ARCHIVE_DIR = 'archive';
-const ARCHIVE_CODE = 'devflow-archive-code';
 const MAX_ARCHIVE_ENTRIES = 4096;
 const archivePathText = (value: string) => describeEchoedValue(value, 4096);
 const archiveStoreStays = (store: RetainedArchiveStore): string =>
@@ -1918,6 +1917,7 @@ interface ArchiveUninstallPlan {
   readonly projects: readonly string[];
   /** The npm name of the archive, with the selected version when it is valid. */
   readonly packageSpec: string;
+  readonly bundle: string;
   readonly consentPath: string;
   readonly hasConsent: boolean;
   readonly hasConsentLock: boolean;
@@ -1964,7 +1964,7 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
     const bundle = hasConsent ? selected.value.consent.bundle : '';
     return { kind: 'plan', plan: {
       packageSpec: runtime.value.isArchiveVersion(bundle) ? `${ARCHIVE_PACKAGE}@${bundle}` : ARCHIVE_PACKAGE,
-      dir, artifacts, projects: projects.map(([key]) => key), consentPath: consent.value.consentPath(devflowDir),
+      dir, artifacts, bundle, projects: projects.map(([key]) => key), consentPath: consent.value.consentPath(devflowDir),
       hasConsent,
       hasConsentLock: entries.some(entry => entry.name === 'consent.lock' && entry.isDirectory()),
       keepsConsent: projects.some(([, entry]) => entry.state === 'no'),
@@ -2046,20 +2046,37 @@ async function removeArchiveInstall(
       purgeProjects, retainedStoreMessage: archiveStoreStays, goneProjectMessage: archiveProjectGone(plan.packageSpec),
     }) !== 0) return false;
 
-    // Check again before removal. Never remove a new selection or a new grant.
-    const after = ctx.consent.readConsent(devflowDir);
-    if (!after.ok || after.value.kind === 'valid' && (after.value.consent.all ||
-      Object.entries(after.value.consent.projects).some(([key, entry]) => entry.state === 'on' || !plan.projects.includes(key)))) {
-      p.log.error('Archive consent changed during cleanup. Run uninstall again.');
-      return false;
-    }
-    const keepsConsent = plan.keepsConsent || (after.value.kind === 'valid' &&
-      Object.values(after.value.consent.projects).some(entry => entry.state === 'no')) ||
-      plan.projects.some(key => archiveStoreExists(key) || inspectArchiveProjectPath(key) === 'gone');
-    return await removeArchiveFiles(devflowDir, plan, keepsConsent, stillHeld);
+    if (!stillHeld() || !await removeInactiveArchive(ctx, plan, stillHeld)) return false;
+    if (!stillHeld()) return false;
+    if ((await fs.readdir(plan.dir)).length === 0) await fs.rmdir(plan.dir);
+    return true;
   } catch {
     p.log.error(`Could not remove archive files at ${archivePathText(plan.dir)}.`);
     return false;
+  }
+}
+
+/** Keep the consent lock from the last check through removal. Never delete a new selection or grant. */
+async function removeInactiveArchive(ctx: ArchiveContext, plan: ArchiveUninstallPlan, stillHeld: () => boolean): Promise<boolean> {
+  const lock = ctx.consent.acquireConsentLock(ctx.dir);
+  if (!lock.ok) {
+    p.log.error(`Could not lock archive consent (${lock.error}). Run uninstall again.`);
+    return false;
+  }
+  try {
+    const after = ctx.consent.readConsent(ctx.dir);
+    const selected = after.ok && after.value.kind === 'valid' ? after.value.consent : undefined;
+    const projects = Object.entries(selected?.projects ?? {});
+    if (!after.ok || (selected?.bundle ?? '') !== plan.bundle || selected?.all || projects.length !== plan.projects.length ||
+      projects.some(([key, entry]) => entry.state === 'on' || !plan.projects.includes(key))) {
+      p.log.error('Archive consent changed during cleanup. Run uninstall again.');
+      return false;
+    }
+    const keepsConsent = plan.keepsConsent || projects.some(([, entry]) => entry.state === 'no') ||
+      plan.projects.some(key => archiveStoreExists(key) || inspectArchiveProjectPath(key) === 'gone');
+    return await removeArchiveFiles(ctx.dir, plan, keepsConsent, () => stillHeld() && lock.value.stillHeld());
+  } finally {
+    lock.value.release();
   }
 }
 
@@ -2070,17 +2087,18 @@ async function removeArchiveFiles(
   for (const key of plan.projects) {
     const state = inspectArchiveProjectPath(key);
     if (!stillHeld() || (state !== 'ready' && state !== 'gone')) return false;
-    if (state === 'gone') continue;
-    const code = path.join(key, ARCHIVE_CODE);
-    if ((await archiveLstat(code))?.isFile()) await fs.unlink(code);
+    if (state === 'ready' && !clearArchiveNotice(key)) return false;
   }
   for (const artifact of plan.artifacts) {
-    if (!stillHeld() || await firstSymbolicLink([devflowDir, plan.dir])) return false;
-    if ((await archiveLstat(artifact))?.isDirectory()) await fs.rm(artifact, { recursive: true, force: true });
+    if (await firstSymbolicLink([devflowDir, plan.dir])) return false;
+    const stat = await archiveLstat(artifact);
+    if (!stillHeld()) return false;
+    if (stat?.isDirectory()) await fs.rm(artifact, { recursive: true, force: true });
   }
-  if (!stillHeld() || await firstSymbolicLink([devflowDir, plan.dir])) return false;
-  if (!keepsConsent && (await archiveLstat(plan.consentPath))?.isFile()) await fs.unlink(plan.consentPath);
-  if ((await fs.readdir(plan.dir)).length === 0) await fs.rmdir(plan.dir);
+  if (await firstSymbolicLink([devflowDir, plan.dir])) return false;
+  const consent = await archiveLstat(plan.consentPath);
+  if (!stillHeld()) return false;
+  if (!keepsConsent && consent?.isFile()) await fs.unlink(plan.consentPath);
   return true;
 }
 

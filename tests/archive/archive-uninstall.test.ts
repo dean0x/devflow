@@ -10,7 +10,7 @@ import { sandboxEnv } from '../helpers.js';
 
 const VERSION = '1.2.3';
 const FAKE_BIN = `
-import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 const cwd = process.cwd();
 const key = join(cwd, '.git');
@@ -22,6 +22,9 @@ if (existsSync(join(key, 'fail-cleanup'))) {
   console.error('IO_ERROR: Cleanup failed.');
   process.exitCode = 1;
 } else {
+  if (existsSync(join(key, 'switch-bundle'))) {
+    writeFileSync(process.env.ARCHIVE_CONSENT_FILE, JSON.stringify({ ...consent, bundle: '1.0.0' }));
+  }
   console.error('Run: claude mcp remove archive --scope local');
   if (args.includes('--purge')) rmSync(join(key, 'archive-store'), { recursive: true });
   console.log(args.includes('--purge') ? 'uninstalled and purged' : 'uninstalled');
@@ -130,6 +133,17 @@ describe('full archive uninstall', () => {
     installBundle();
     const choice = consent.value.readConsent(devflowDir);
     expect(choice).toMatchObject({ ok: true, value: { consent: { projects: { [second]: { state: 'no' } } } } });
+  });
+
+  it('keeps both bundles if the selection changes during cleanup', async () => {
+    installBundle();
+    const key = makeProject('one');
+    writeFileSync(join(key, 'switch-bundle'), '');
+    expect(await run()).toBe('failed');
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expect(output.join('')).toContain('Archive consent changed');
+    expect(existsSync(join(archiveDir, '1.0.0'))).toBe(true);
+    expectInstallKept();
   });
 
   it('continues cleanup after a failure and retains the scripts, bundle and consent', async () => {
