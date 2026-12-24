@@ -1936,17 +1936,21 @@ async function archiveLstat(target: string) {
 async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUninstallInspection> {
   const dir = path.join(devflowDir, ARCHIVE_DIR);
   try {
-    if ((await archiveLstat(devflowDir))?.isSymbolicLink()) {
-      return { kind: 'failed', message: `The Devflow folder is a symbolic link: ${archivePathText(devflowDir)}.` };
-    }
+    // Without an archive folder there is nothing to clean, also in a linked Devflow folder.
     const stat = await archiveLstat(dir);
     if (stat === undefined) return { kind: 'none' };
+    if ((await archiveLstat(devflowDir))?.isSymbolicLink()) {
+      return { kind: 'failed', message: `Replace the symbolic link at ${archivePathText(devflowDir)} with a regular directory to clean up the archive. Then run uninstall again.` };
+    }
     if (!stat.isDirectory()) return { kind: 'failed', message: `The archive needs a regular folder at ${archivePathText(dir)}.` };
     const consent = loadArchiveConsent();
     const runtime = loadArchiveRuntime();
     if (!consent.ok || !runtime.ok) return { kind: 'failed', message: 'Archive scripts are not available.' };
     const selected = consent.value.readConsent(devflowDir);
-    if (!selected.ok) return { kind: 'failed', message: 'The archive consent file is invalid.' };
+    if (!selected.ok) {
+      return { kind: 'failed', message: `The archive consent file is invalid. Delete ${archivePathText(consent.value.consentPath(devflowDir))}. ` +
+        'Then run uninstall again. Archive hooks in your projects can stay.' };
+    }
     const entries = await fs.readdir(dir, { withFileTypes: true });
     if (entries.length > MAX_ARCHIVE_ENTRIES) return { kind: 'failed', message: 'The archive folder has too many entries.' };
     const artifacts = entries.filter(entry => entry.isDirectory() && (

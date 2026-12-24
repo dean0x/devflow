@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -207,5 +207,22 @@ describe('full archive uninstall', () => {
     expect(await run({ isTTY: true, confirm })).toBe('complete');
     expect(confirm).not.toHaveBeenCalled();
     expect(output.join('')).not.toMatch(/archive/i);
+  });
+
+  it('previews no archive line for a linked devflow folder when the archive has never been on', async () => {
+    const target = join(home, 'dotfiles');
+    renameSync(devflowDir, target);
+    symlinkSync(target, devflowDir);
+    expect((await enumerateDryRunExtras(claudeDir, devflowDir)).join('\n')).not.toMatch(/archive cleanup/i);
+  });
+
+  it('says how to go on when the consent file is invalid', async () => {
+    installBundle();
+    writeFileSync(consentPath(), '{}');
+    expect(await run()).toBe('failed');
+    expect(output.join('')).toContain(`Delete ${consentPath()}.`);
+    expect(existsSync(devflowScriptsDir)).toBe(true);
+    rmSync(consentPath());
+    expect(await run()).toBe('complete');
   });
 });
