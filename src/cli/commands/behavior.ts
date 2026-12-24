@@ -16,7 +16,8 @@ import { Command } from 'commander';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { promises as fs } from 'fs';
-import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import { readOptInFeature, writeMachineFeature } from '../../core/feature-switch.js';
 import { readManifest } from '../../core/manifest.js';
 import { behaviorRulePath, convergeBehaviorRule } from '../../targets/claude-code/behavior-install.js';
@@ -140,7 +141,7 @@ export const behaviorCommand = new Command('behavior')
       p.log.info('Usage: devflow behavior --enable | --disable | --status');
       return;
     }
-    const claudeDir = getClaudeDirectory();
+    const { claudeDir } = getInstallTarget();
     p.intro(color.cyan(action === 'status' ? 'Behavior Rule Status' : `${action === 'enable' ? 'Enable' : 'Disable'} Behavior Rule`));
     render(action, await runBehaviorSwitch({ action, claudeDir, devflowDir: getDevFlowDirectory() }), claudeDir);
     p.outro('');

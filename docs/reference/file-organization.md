@@ -49,6 +49,7 @@ devflow/
 │   ├── targets/claude-code/          # Claude Code install target
 │   │   ├── installer.ts              # installViaFileCopy, composeScripts, installScripts
 │   │   ├── claude-paths.ts           # getInstallationPaths
+│   │   ├── install-targets.ts        # Claude Code target paths and atomic settings writes
 │   │   ├── hooks.ts                  # Hook registration helpers
 │   │   ├── post-install.ts           # Post-install setup
 │   │   ├── legacy.ts                 # Legacy hook cleanup
@@ -291,7 +292,7 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 ## Settings
 
-`devflow init` writes `~/.claude/settings.json` from `src/targets/claude-code/templates/settings.json` when none exists, and otherwise merges into it (never overwriting it wholesale). The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
+`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)

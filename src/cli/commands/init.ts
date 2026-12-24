@@ -64,7 +64,7 @@ import { readManifest, writeManifest, resolvePluginList, detectUpgrade, type Man
 import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
@@ -670,7 +670,7 @@ type InitSettingsLock = Pick<ProxyUpdateLock, 'stillHeld'>;
 /** Commit the install settings only while init owns the update lock. */
 export async function commitInitSettings(settingsPath: string, content: string, handle: InitSettingsLock): Promise<boolean> {
   if (!handle.stillHeld()) return false;
-  return writeSettingsFileAtomic(settingsPath, content, handle.stillHeld);
+  return writeTargetSettings(settingsPath, content, handle.stillHeld);
 }
 
 /** The outcome that must survive even if the lock callback stops or fails. */
@@ -1214,6 +1214,7 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
+    const target = getInstallTarget(claudeDir);
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
@@ -1223,7 +1224,7 @@ export const initCommand = new Command('init')
       saveHudConfig({ ...existingHud, enabled: true });
 
       // Update statusLine in settings.json
-      const settingsPath = path.join(claudeDir, 'settings.json');
+      const { settingsPath } = target;
       try {
         let content: string;
         try {
@@ -1232,7 +1233,7 @@ export const initCommand = new Command('init')
           content = '{}';
         }
         const updated = addHudStatusLine(content, devflowDir);
-        await writeSettingsFileAtomic(settingsPath, updated);
+        await writeTargetSettings(settingsPath, updated);
       } catch (error) {
         p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
         process.exit(1);
@@ -1337,7 +1338,7 @@ export const initCommand = new Command('init')
       : null;
     let earlySettingsJson: string | null = null;
     try {
-      earlySettingsJson = await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8');
+      earlySettingsJson = await fs.readFile(target.settingsPath, 'utf-8');
     } catch { /* settings.json absent — treated as empty */ }
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
@@ -2571,6 +2572,7 @@ export const initCommand = new Command('init')
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
 
+    // This step is best effort. The final settings pass reports its own read, parse, and write failures.
     await installSettings(claudeDir, rootDir, devflowDir, verbose);
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
@@ -2722,7 +2724,7 @@ export const initCommand = new Command('init')
       }
     }
 
-    const settingsPath = path.join(claudeDir, 'settings.json');
+    const { settingsPath } = target;
     const priorReadable = existingManifest !== null;
     const coreFeatures = {
       ambient: ambientEnabled,
@@ -2966,7 +2968,7 @@ export const initCommand = new Command('init')
         preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
           existingManifest?.features.tracker.provider === trackerProvider,
         io: buildTrackerLifecycleIO(),
-        captureIO: { readFile: fs.readFile, writeSettings: writeSettingsFileAtomic },
+        captureIO: { readFile: fs.readFile, writeSettings: writeTargetSettings },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const setupMappingLinks = trackerLifecycle.manifestWritten

@@ -3,9 +3,9 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { syncManifestFeature } from '../../core/manifest.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import {
   HUD_COMPONENTS,
   loadConfig,
@@ -189,8 +189,7 @@ export function createHudCommand(): Command {
       );
 
       // Check settings.json
-      const claudeDir = getClaudeDirectory();
-      const settingsPath = path.join(claudeDir, 'settings.json');
+      const { settingsPath } = getInstallTarget();
       try {
         const content = await fs.readFile(settingsPath, 'utf-8');
         const enabled = hasHudStatusLine(content);
@@ -219,9 +218,8 @@ export function createHudCommand(): Command {
     }
 
     if (options.enable) {
-      const claudeDir = getClaudeDirectory();
+      const { settingsPath } = getInstallTarget();
       const devflowDir = getDevFlowDirectory();
-      const settingsPath = path.join(claudeDir, 'settings.json');
       let settingsContent: string;
       try {
         settingsContent = await fs.readFile(settingsPath, 'utf-8');
@@ -265,7 +263,7 @@ export function createHudCommand(): Command {
         }
 
         const updated = addHudStatusLine(settingsContent, devflowDir);
-        await writeSettingsFileAtomic(settingsPath, updated);
+        await writeTargetSettings(settingsPath, updated);
       }
 
       // Always update config and sync manifest — removing the already-enabled
@@ -301,14 +299,13 @@ export function createHudCommand(): Command {
       // regardless of config.enabled. This self-heals drift where hud.json says
       // disabled but a Devflow statusLine still lingers in settings.json from a
       // partial prior state (e.g. crash between config-write and settings-write).
-      const claudeDir = getClaudeDirectory();
-      const settingsPath = path.join(claudeDir, 'settings.json');
+      const { settingsPath } = getInstallTarget();
       let statusLineRemoved = false;
       try {
         const settingsContent = await fs.readFile(settingsPath, 'utf-8');
         const updated = removeHudStatusLine(settingsContent);
         if (updated !== settingsContent) {
-          await writeSettingsFileAtomic(settingsPath, updated);
+          await writeTargetSettings(settingsPath, updated);
           statusLineRemoved = true;
         }
       } catch {

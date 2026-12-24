@@ -3,7 +3,8 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
+import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
 import { getAllSkillNames, prefixSkillName, unprefixSkillName, skillOwners, FEATURE_OWNED_SKILLS, WORKFLOW_FOLDER_NAMES } from '../../core/plugins.js';
 import { skillsDir } from '../../core/assets.js';
 import { copyDirectory, validateSkillShadow, type SkillShadowState } from '../../targets/claude-code/installer.js';
@@ -122,7 +123,7 @@ export async function runSkillsAction(
   folderWorkflows: ReadonlySet<string> = WORKFLOW_FOLDER_NAMES,
 ): Promise<void> {
   const devflowDir = getDevFlowDirectory();
-  const claudeDir = getClaudeDirectory();
+  const { claudeDir } = getInstallTarget();
   // Union FEATURE_OWNED_SKILLS (compliance) so shadow/unshadow/list cover feature-managed
   // skills that left the plugin registry but still live in src/assets/skills/ (step 1.5).
   const allSkills = [...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS];
