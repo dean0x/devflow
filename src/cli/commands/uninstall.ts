@@ -57,9 +57,11 @@ import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { ARCHIVE_PACKAGE, loadArchiveRuntime } from '../../core/archive-bundle.js';
-import { loadArchiveSetup } from '../../core/archive-setup.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
-import { disableArchive, inspectArchiveProjectPath, retainedArchiveStorePaths, retainedArchiveStores } from './archive.js';
+import {
+  archiveStoreExists, disableArchive, inspectArchiveProjectPath, loadArchiveContext, retainedArchiveStores,
+  type RetainedArchiveStore,
+} from './archive.js';
 import { MANIFEST_LOCK_NAME, MANIFEST_LOCK_STALE_MARK } from '../../core/manifest-lock.js';
 import { CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME, LEGACY_NAMES, MOVE_JOURNAL_SUFFIX, MOVE_LOCK_PREFIX, MOVE_LOCK_SUFFIX, getMemoryDir } from '../../core/project-paths.js';
 import { probeTrackedArea, type TrackedAreasAnswer } from '../../core/tracked-areas.js';
@@ -1769,16 +1771,9 @@ export async function runFullPhaseForScope(opts: {
 }): Promise<FullUninstallOutcome> {
   const { scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs, isTTY } = opts;
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
-  const purgeProjects = new Set<string>();
-  if (scope === 'user' && isTTY && !keepDocs) {
-    const preview = await inspectArchiveUninstall(devflowDir);
-    if (preview.kind === 'plan') {
-      const withStores = preview.plan.projects.filter(archiveStoreExists);
-      if (withStores.length > 0 && await confirm({ message: 'Delete the archive stores and their saved sessions?', initialValue: false }) === true) {
-        for (const key of withStores) purgeProjects.add(key);
-      }
-    }
-  }
+  const purgeProjects = scope === 'user' && isTTY && !keepDocs
+    ? await chooseArchivePurge(devflowDir, confirm)
+    : new Set<string>();
   // D-CLI-NO-SYMLINK: a legacy local install's removals and rewrites pass this first.
   const mayChange = scopeChangeGuard(scope, { claudeDir, devflowDir });
 
@@ -1910,7 +1905,7 @@ const ARCHIVE_DIR = 'archive';
 const ARCHIVE_CODE = 'devflow-archive-code';
 const MAX_ARCHIVE_ENTRIES = 4096;
 const archivePathText = (value: string) => describeEchoedValue(value, 4096);
-const archiveStoreStays = (store: { readonly path: string; readonly size: string }): string =>
+const archiveStoreStays = (store: RetainedArchiveStore): string =>
   `The store stays: ${archivePathText(store.path)}, ${store.size}. Deletion of the clone deletes it too. To delete it later, delete this folder.`;
 /** The command must work after this uninstall, so it does not name devflow or its scripts. */
 const archiveProjectGone = (packageSpec: string) => (root: string): string =>
@@ -1979,12 +1974,14 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
   }
 }
 
-function archiveStoreExists(key: string): boolean {
-  return inspectArchiveProjectPath(key) === 'ready' && retainedArchiveStorePaths({ key, root: path.dirname(key) }).length > 0;
-}
-
-function archiveStoresAt(key: string): ReturnType<typeof retainedArchiveStores> {
-  return inspectArchiveProjectPath(key) === 'ready' ? retainedArchiveStores({ key, root: path.dirname(key) }) : [];
+/** The projects whose stores to delete. Ask only when a store exists; the default keeps them. */
+async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): Promise<ReadonlySet<string>> {
+  const inspection = await inspectArchiveUninstall(devflowDir);
+  if (inspection.kind !== 'plan') return new Set();
+  const withStores = inspection.plan.projects.filter(archiveStoreExists);
+  if (withStores.length === 0) return new Set();
+  const answer = await confirm({ message: 'Delete the archive stores and their saved sessions?', initialValue: false });
+  return new Set(answer === true ? withStores : []);
 }
 
 async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: string[]; keepsScripts: boolean }> {
@@ -1997,20 +1994,21 @@ async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: str
   let storesStay = false;
   let projectGone = false;
   for (const key of plan.projects) {
-    const stores = archiveStoresAt(key);
+    const root = path.dirname(key);
     const state = inspectArchiveProjectPath(key);
     if (state === 'gone') {
-      lines.push(archiveProjectGone(plan.packageSpec)(path.dirname(key)));
+      lines.push(archiveProjectGone(plan.packageSpec)(root));
       projectGone = true;
       continue;
     }
     if (state !== 'ready') {
-      lines.push(`${archivePathText(path.dirname(key))} (archive cleanup cannot find or check this project)`);
+      lines.push(`${archivePathText(root)} (archive cleanup cannot find or check this project)`);
       keepsScripts = true;
       continue;
     }
     const code = path.join(key, ARCHIVE_CODE);
     if ((await archiveLstat(code).catch(() => undefined))?.isFile()) lines.push(`${archivePathText(code)} (remove after archive cleanup)`);
+    const stores = retainedArchiveStores({ key, root });
     storesStay ||= stores.length > 0;
     lines.push(...stores.map(archiveStoreStays));
   }
@@ -2029,12 +2027,8 @@ async function removeArchiveInstall(
   const inspected = await inspectArchiveUninstall(devflowDir);
   if (inspected.kind === 'none') return true;
   if (inspected.kind === 'failed') { p.log.error(inspected.message); return false; }
-  const consent = loadArchiveConsent();
-  const runtime = loadArchiveRuntime();
-  const setup = loadArchiveSetup();
-  if (!consent.ok || !runtime.ok || !setup.ok) { p.log.error('Archive scripts are not available.'); return false; }
-  const out = (text: string) => { if (text) process.stdout.write(text); };
-  const error = (text: string) => { if (text) process.stderr.write(text); };
+  const ctx = loadArchiveContext(devflowDir, process.cwd());
+  if (ctx === undefined) { p.log.error('Archive scripts are not available.'); return false; }
   const { plan } = inspected;
   try {
     const entry = path.join(scripts, 'archive.mjs');
@@ -2043,18 +2037,17 @@ async function removeArchiveInstall(
     const linked = plan.projects.length > 0 ? await firstSymbolicLink(launcherPaths) : null;
     if (!stillHeld()) return false;
     if (linked !== null) {
-      const change = consent.value.machineOff(devflowDir);
+      const change = ctx.consent.machineOff(devflowDir);
       p.log.error(`Archive cleanup refused the symbolic link at ${archivePathText(linked)}.`);
       if (!change.ok) p.log.error(`Could not save archive consent (${change.error}).`);
       return false;
     }
-    if ((plan.hasConsent || plan.hasConsentLock) && disableArchive({ dir: devflowDir, cwd: process.cwd(), consent: consent.value,
-      setup: setup.value, runtime: runtime.value, out, error }, undefined, false, {
+    if ((plan.hasConsent || plan.hasConsentLock) && disableArchive(ctx, undefined, false, {
       purgeProjects, retainedStoreMessage: archiveStoreStays, goneProjectMessage: archiveProjectGone(plan.packageSpec),
     }) !== 0) return false;
 
     // Check again before removal. Never remove a new selection or a new grant.
-    const after = consent.value.readConsent(devflowDir);
+    const after = ctx.consent.readConsent(devflowDir);
     if (!after.ok || after.value.kind === 'valid' && (after.value.consent.all ||
       Object.entries(after.value.consent.projects).some(([key, entry]) => entry.state === 'on' || !plan.projects.includes(key)))) {
       p.log.error('Archive consent changed during cleanup. Run uninstall again.');
@@ -2063,25 +2056,32 @@ async function removeArchiveInstall(
     const keepsConsent = plan.keepsConsent || (after.value.kind === 'valid' &&
       Object.values(after.value.consent.projects).some(entry => entry.state === 'no')) ||
       plan.projects.some(key => archiveStoreExists(key) || inspectArchiveProjectPath(key) === 'gone');
-    for (const key of plan.projects) {
-      const state = inspectArchiveProjectPath(key);
-      if (!stillHeld() || (state !== 'ready' && state !== 'gone')) return false;
-      if (state === 'gone') continue;
-      const code = path.join(key, ARCHIVE_CODE);
-      if ((await archiveLstat(code))?.isFile()) await fs.unlink(code);
-    }
-    for (const artifact of plan.artifacts) {
-      if (!stillHeld() || await firstSymbolicLink([devflowDir, plan.dir])) return false;
-      if ((await archiveLstat(artifact))?.isDirectory()) await fs.rm(artifact, { recursive: true, force: true });
-    }
-    if (!stillHeld() || await firstSymbolicLink([devflowDir, plan.dir])) return false;
-    if (!keepsConsent && (await archiveLstat(plan.consentPath))?.isFile()) await fs.unlink(plan.consentPath);
-    if ((await fs.readdir(plan.dir)).length === 0) await fs.rmdir(plan.dir);
-    return true;
+    return await removeArchiveFiles(devflowDir, plan, keepsConsent, stillHeld);
   } catch {
     p.log.error(`Could not remove archive files at ${archivePathText(plan.dir)}.`);
     return false;
   }
+}
+
+/** Delete what the plan names. Stop when the lock is lost or a project or folder is no longer usable. */
+async function removeArchiveFiles(
+  devflowDir: string, plan: ArchiveUninstallPlan, keepsConsent: boolean, stillHeld: () => boolean,
+): Promise<boolean> {
+  for (const key of plan.projects) {
+    const state = inspectArchiveProjectPath(key);
+    if (!stillHeld() || (state !== 'ready' && state !== 'gone')) return false;
+    if (state === 'gone') continue;
+    const code = path.join(key, ARCHIVE_CODE);
+    if ((await archiveLstat(code))?.isFile()) await fs.unlink(code);
+  }
+  for (const artifact of plan.artifacts) {
+    if (!stillHeld() || await firstSymbolicLink([devflowDir, plan.dir])) return false;
+    if ((await archiveLstat(artifact))?.isDirectory()) await fs.rm(artifact, { recursive: true, force: true });
+  }
+  if (!stillHeld() || await firstSymbolicLink([devflowDir, plan.dir])) return false;
+  if (!keepsConsent && (await archiveLstat(plan.consentPath))?.isFile()) await fs.unlink(plan.consentPath);
+  if ((await fs.readdir(plan.dir)).length === 0) await fs.rmdir(plan.dir);
+  return true;
 }
 
 /** @D-PROVIDER-CLEANUP-OWNER Keep the lock's parent until all recursive removals finish. */

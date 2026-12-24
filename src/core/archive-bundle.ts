@@ -1,5 +1,4 @@
-import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { promises as fs } from 'node:fs';
+import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, promises as fs, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { loadArchiveConsent } from './archive-consent.js';
 import { scriptsDir } from './assets.js';

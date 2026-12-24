@@ -73,16 +73,32 @@ function readSelected(devflowDir) {
   return selected.ok && selected.value.kind === 'valid' ? selected.value.consent : undefined;
 }
 
+/** Read the consent file again: an off can come at any time during a setup. */
+function stillConsented(devflowDir, key) {
+  const latest = readSelected(devflowDir);
+  return latest !== undefined && consent.projectHasConsent(latest, key);
+}
+
 function finish(devflowDir, project, code) {
   if (code === 'LOCK_BUSY') return;
-  const latest = readSelected(devflowDir);
-  if (latest !== undefined && consent.projectHasConsent(latest, project.key)) {
+  if (stillConsented(devflowDir, project.key)) {
     recordCode(project.key, code);
   } else {
     // Off can race with init. Only the installed entry can remove its hooks.
     setup.uninstallArchiveProject(devflowDir, project);
     recordCode(project.key, 'ok');
   }
+}
+
+function setupAndRecord(devflowDir, project) {
+  const result = setup.setupArchiveProject(devflowDir, project);
+  if (result.kind === 'busy') return;
+  if (result.kind === 'ready') {
+    const code = stillConsented(devflowDir, project.key) ? diagnose(devflowDir, project).code : 'ok';
+    finish(devflowDir, project, code);
+    return;
+  }
+  finish(devflowDir, project, result.kind === 'failed' ? result.code : 'ok');
 }
 
 function start(devflowDir, cwd, key) {
@@ -121,23 +137,11 @@ function start(devflowDir, cwd, key) {
   if (entry === undefined) {
     const change = consent.automaticYes(devflowDir, key);
     if (!change.ok) { recordCode(key, change.error); return; }
-    const latest = readSelected(devflowDir);
-    if (latest === undefined || !consent.projectHasConsent(latest, key)) { finish(devflowDir, project, 'ok'); return; }
+    if (!stillConsented(devflowDir, key)) { finish(devflowDir, project, 'ok'); return; }
   }
 
-  if (initial.archive === 'ok') {
-    finish(devflowDir, project, initial.code);
-    return;
-  }
-  const result = setup.setupArchiveProject(devflowDir, project);
-  if (result.kind === 'busy') return;
-  if (result.kind === 'ready') {
-    const latest = readSelected(devflowDir);
-    const code = latest !== undefined && consent.projectHasConsent(latest, key) ? diagnose(devflowDir, project).code : 'ok';
-    finish(devflowDir, project, code);
-    return;
-  }
-  finish(devflowDir, project, result.kind === 'failed' ? result.code : 'ok');
+  if (initial.archive === 'ok') finish(devflowDir, project, initial.code);
+  else setupAndRecord(devflowDir, project);
 }
 
 // Anchor the machine directory to the same physical HOME as the installed entry.

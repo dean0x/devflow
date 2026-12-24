@@ -26,7 +26,18 @@ const OLD_ENTRIES_STAY = 'The archive never deletes the old decisions and pitfal
 const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
+const FORBIDDEN_BY_PROJECT = 'Committed project settings do not permit the archive.\n';
 const echo = (raw: string) => describeEchoedValue(raw, MAX_PATH_TEXT);
+const PROCESS_OUTPUT: ArchiveOutput = { out: text => process.stdout.write(text), error: text => process.stderr.write(text) };
+
+/** The context that uses the archive scripts of this package, or `undefined` when one does not load. */
+export function loadArchiveContext(dir: string, cwd: string): ArchiveContext | undefined {
+  const consent = loadArchiveConsent();
+  const runtime = loadArchiveRuntime();
+  const setup = loadArchiveSetup();
+  if (!consent.ok || !runtime.ok || !setup.ok) return undefined;
+  return { ...PROCESS_OUTPUT, dir, cwd, consent: consent.value, runtime: runtime.value, setup: setup.value };
+}
 
 function showRun(io: ArchiveOutput, run: ArchiveRun): number {
   io.out(neutralizeTerminalControls(run.stdout, true));
@@ -37,6 +48,10 @@ function showRun(io: ArchiveOutput, run: ArchiveRun): number {
 function problem(io: ArchiveOutput, message: string): 1 {
   io.error(`${message}\n`);
   return 1;
+}
+
+function noProject(io: ArchiveOutput, error: 'NO_PROJECT' | 'GIT_FAILED'): 1 {
+  return problem(io, `Could not select an archive project (${error}).`);
 }
 
 function archiveError(io: ArchiveOutput, issue: ArchiveBundleError): 1 {
@@ -90,7 +105,7 @@ async function enable(ctx: ArchiveContext, projectOnly: boolean): Promise<number
   const source = await resolveArchivePackage();
   if (!source.ok) return archiveError(ctx, source.error);
   const project = ctx.setup.resolveArchiveProject(ctx.cwd);
-  if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return problem(ctx, `Could not select an archive project (${project.error}).`);
+  if (!project.ok && (projectOnly || project.error !== 'NO_PROJECT')) return noProject(ctx, project.error);
   const policy = project.ok ? ctx.setup.readArchiveProjectPolicy(project.value) : { ok: true, value: 'allowed' } as const;
   if (!policy.ok) return problem(ctx, `Could not read archive settings (${policy.error}).`);
   const version = installArchiveBundle(ctx.dir, source.value);
@@ -98,7 +113,7 @@ async function enable(ctx: ArchiveContext, projectOnly: boolean): Promise<number
   if (project.ok && policy.value === 'forbidden') {
     if (!showChange(ctx, ctx.consent.projectForbidden(ctx.dir, project.value.key, undefined, version.value))) return 1;
     if (!projectOnly && !showChange(ctx, ctx.consent.machineYes(ctx.dir, version.value))) return 1;
-    ctx.out('Committed project settings do not permit the archive.\n');
+    ctx.out(FORBIDDEN_BY_PROJECT);
     return 0;
   }
   const change = projectOnly && project.ok
@@ -111,7 +126,7 @@ async function enable(ctx: ArchiveContext, projectOnly: boolean): Promise<number
   switch (result.kind) {
     case 'ready': return showRun(ctx, result.run);
     case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return 0;
-    case 'forbidden': ctx.out('Committed project settings do not permit the archive.\n'); return 0;
+    case 'forbidden': ctx.out(FORBIDDEN_BY_PROJECT); return 0;
     case 'no-consent': ctx.out('The archive has no consent for this project.\n'); return 0;
     case 'failed':
       if (result.run) showRun(ctx, result.run);
@@ -145,15 +160,24 @@ function measureStore(store: string): string {
 }
 
 /** Include both supported locations. Do not follow a link or delete anything. */
-export function retainedArchiveStorePaths(project: ArchiveProject): readonly string[] {
+function retainedArchiveStorePaths(project: ArchiveProject): readonly string[] {
   return [join(project.key, 'archive-store'), join(project.root, '.archive')].filter(path => {
     try { return lstatSync(path, IF_ABSENT)?.isDirectory() === true; }
     catch { return false; }
   });
 }
 
-export function retainedArchiveStores(project: ArchiveProject): readonly { readonly path: string; readonly size: string }[] {
+export interface RetainedArchiveStore {
+  readonly path: string;
+  readonly size: string;
+}
+
+export function retainedArchiveStores(project: ArchiveProject): readonly RetainedArchiveStore[] {
   return retainedArchiveStorePaths(project).map(path => ({ path, size: measureStore(path) }));
+}
+
+function storeStaysAfterDisable(store: RetainedArchiveStore): string {
+  return `The store stays: ${echo(store.path)}, ${store.size}. Deletion of the clone deletes it too. To delete it, run in that project: devflow archive --purge --project`;
 }
 
 /** The off holds without a usable bundle too, so a later repair does not start the storage again. */
@@ -169,7 +193,8 @@ function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
 
 export interface ArchiveDisableOptions {
   readonly purgeProjects?: ReadonlySet<string>;
-  readonly retainedStoreMessage?: (store: { readonly path: string; readonly size: string }) => string;
+  /** Full uninstall sets this. It replaces the line for a store that stays. */
+  readonly retainedStoreMessage?: (store: RetainedArchiveStore) => string;
   /** With this message, a project folder that does not exist is no failure. */
   readonly goneProjectMessage?: (root: string) => string;
 }
@@ -188,8 +213,14 @@ export function inspectArchiveProjectPath(key: string): 'ready' | 'gone' | 'miss
     if (!gitStat.isDirectory()) return 'unavailable';
     return realpathSync.native(key) === key ? 'ready' : 'unavailable';
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' && (error as NodeJS.ErrnoException).path === root ? 'gone' : 'unavailable';
+    const { code, path } = error as NodeJS.ErrnoException;
+    return code === 'ENOENT' && path === root ? 'gone' : 'unavailable';
   }
+}
+
+/** A usable project that has a store to keep or to purge. */
+export function archiveStoreExists(key: string): boolean {
+  return inspectArchiveProjectPath(key) === 'ready' && retainedArchiveStorePaths({ key, root: dirname(key) }).length > 0;
 }
 
 function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: ArchiveDisableOptions): number {
@@ -212,13 +243,8 @@ function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options: Arch
     return 0;
   }
   showRun(ctx, run);
-  for (const store of stores) {
-    if (options.retainedStoreMessage !== undefined) {
-      ctx.out(`${options.retainedStoreMessage(store)}\n`);
-      continue;
-    }
-    ctx.out(`The store stays: ${echo(store.path)}, ${store.size}. Deletion of the clone deletes it too. To delete it, run in that project: devflow archive --purge --project\n`);
-  }
+  const storeStays = options.retainedStoreMessage ?? storeStaysAfterDisable;
+  for (const store of stores) ctx.out(`${storeStays(store)}\n`);
   return run.status === 0 ? 0 : problem(ctx, `Archive cleanup stopped for ${echo(root)} (${run.code ?? 'ARCHIVE_CALL_FAILED'}).`);
 }
 
@@ -237,8 +263,7 @@ export function disableArchive(
   let status = 0;
   // The consent file bounds the number of projects. A failure does not stop the loop.
   for (const key of project ? [project.key] : projects.value.map(([listed]) => listed)) {
-    const purgeProject = purge || (options.purgeProjects?.has(key) === true && inspectArchiveProjectPath(key) === 'ready' &&
-      retainedArchiveStorePaths({ key, root: dirname(key) }).length > 0);
+    const purgeProject = purge || (options.purgeProjects?.has(key) === true && archiveStoreExists(key));
     if (cleanup(ctx, key, purgeProject, options) !== 0) status = 1;
   }
   if (project || projects.value.length > 0) ctx.out(`${OLD_ENTRIES_STAY}\n`);
@@ -256,7 +281,7 @@ function status(ctx: ArchiveContext, projectOnly: boolean): number {
       if (!projectOnly || (project.ok && key === project.value.key)) ctx.out(`${echo(key)}: ${entry.state}\n`);
     }
   }
-  if (!project.ok) return projectOnly || project.error !== 'NO_PROJECT' ? problem(ctx, `Could not select an archive project (${project.error}).`) : 0;
+  if (!project.ok) return projectOnly || project.error !== 'NO_PROJECT' ? noProject(ctx, project.error) : 0;
   if (selected.value.kind !== 'valid') { ctx.out('No archive bundle is selected.\n'); return 0; }
   if (!checkSelectedBundle(ctx)) return 1;
   const doctor = ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['doctor']);
@@ -278,22 +303,18 @@ const SWITCHES = ['--enable', '--disable', '--status', '--purge'] as const;
 
 /** Use raw argv so Commander does not consume any option of a passed command. */
 export async function runArchiveCommand(args: readonly string[], cwd = process.cwd()): Promise<number> {
-  const io: ArchiveOutput = { out: text => process.stdout.write(text), error: text => process.stderr.write(text) };
   const operand = args.find(arg => !arg.startsWith('-'));
   const lifecycle = args[0]?.startsWith('-') ? args.find(arg => arg === 'init' || arg === 'uninstall') : operand;
   if (lifecycle === 'init' || lifecycle === 'uninstall') {
-    return problem(io, `Use devflow archive --${lifecycle === 'init' ? 'enable' : 'disable'} instead.`);
+    return problem(PROCESS_OUTPUT, `Use devflow archive --${lifecycle === 'init' ? 'enable' : 'disable'} instead.`);
   }
   const action = args.find(arg => SWITCHES.some(flag => flag === arg));
   const projectOnly = args.includes('--project');
   if (operand === undefined && (action === undefined || args.length !== (projectOnly ? 2 : 1) || (action === '--purge' && !projectOnly))) {
-    return problem(io, 'Use devflow archive --help to see the available operations.');
+    return problem(PROCESS_OUTPUT, 'Use devflow archive --help to see the available operations.');
   }
-  const consent = loadArchiveConsent();
-  const runtime = loadArchiveRuntime();
-  const setup = loadArchiveSetup();
-  if (!consent.ok || !runtime.ok || !setup.ok) return problem(io, 'Archive scripts are not available. Run devflow init.');
-  const ctx: ArchiveContext = { ...io, dir: getDevFlowDirectory(), cwd, consent: consent.value, runtime: runtime.value, setup: setup.value };
+  const ctx = loadArchiveContext(getDevFlowDirectory(), cwd);
+  if (ctx === undefined) return problem(PROCESS_OUTPUT, 'Archive scripts are not available. Run devflow init.');
   if (operand !== undefined) {
     if (operand !== 'notes' && !checkSelectedBundle(ctx)) return 1;
     return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, cwd, args));
@@ -303,7 +324,7 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
   if (action !== '--purge' && !checkLinks(ctx)) return 1;
   if (!projectOnly) return disableArchive(ctx);
   const project = ctx.setup.resolveArchiveProject(cwd);
-  if (!project.ok) return problem(ctx, `Could not select an archive project (${project.error}).`);
+  if (!project.ok) return noProject(ctx, project.error);
   if (action !== '--purge') return disableArchive(ctx, project.value);
   if (!(await confirmPurge())) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
   return disableArchive(ctx, project.value, true);
