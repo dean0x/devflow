@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   To keep the lessons, run `devflow archive --enable`. Keep `.devflow/curation/` and `.devflow/learning/` if they exist.
   To go back to an older version, run `devflow archive --disable` first. Then install that version and run `devflow init`.
 
+---
+
+## [3.32.0] - 2026-12-24
+
 ### Changed
 
 - **Debug judges the cause in the main session** ([#922](https://github.com/dean0x/devflow/issues/922)). `/debug` tries at most one extra round of hypotheses. If the reports do not establish a cause, `/debug` says so and offers no fix.
@@ -39,23 +43,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The wait for a busy git index has a limit.** The agent waits 5 seconds and tries again, at most 3 times. Then it stops and tells you. It never deletes the lock file.
 - **The accessibility and UI design searches run.** Some searches used a file type or a pattern that `rg` does not accept, so they failed. One of them finds an `aria-label` that repeats the visible text.
 - **Skim can still find relevant files.** If neither `skim` nor `rskim` runs, Skim checks a limited set of tracked files.
-- **Review, bug analysis and research commands save their reports** ([#917](https://github.com/dean0x/devflow/issues/917)).
-  Each command saves the agent reports and summary, even when there are no findings.
-  Review, Debug, Research and Synthesize return the full report as text, even when you start them directly.
-  Agent hooks keep temporary copies for the commands to save.
-  Each wait for pending replies has a limit of 60 minutes.
-  If the command cannot save a report, it prints `Report not saved: {path} ({reason}). Run {command and arguments} again.`
-  The rerun uses the same arguments in the same order.
-  If a report or summary is missing, `/code-review` posts no summary comment.
-  Neither `/code-review` nor `/bug-analysis` updates its head marker if a report or summary is missing.
-  When a command updates its marker, it records the commit that the run checked.
-  `/plan` can reuse research only if `/research` printed saved paths for both its summary and its codebase report.
-  Extra output tokens apply only to reports that need a fallback Write.
-  If every report needs the fallback, the estimate is about 20K extra tokens for a typical review and 35K for a large review.
+- **Review, bug analysis and research commands save their reports** ([#917](https://github.com/dean0x/devflow/issues/917), [#924](https://github.com/dean0x/devflow/issues/924)).
+  `/code-review`, `/bug-analysis` and `/research` save each agent report and the summary, even when there are no findings.
+  - **You see when a report is not saved.** The command prints `Report not saved: {path} ({reason}). Run {command and arguments} again.` The line has the same arguments in the same order.
+  - **A missing report stops the next step.** If a report or the summary is missing, `/code-review` posts no summary comment. `/code-review` and `/bug-analysis` also do not mark the commit as checked. When they mark a commit, it is the commit that the run checked.
+  - **Each wait for agent replies has a limit of 60 minutes.**
+  - **`/plan` reuses only saved research.** `/research` must print saved paths for its summary and its codebase report.
+  - **Agents return text.** Review, Debug, Research and Synthesize return the full report as text, even when you start them directly.
+  - **The save uses few extra tokens.** Agent hooks keep a temporary copy of each report in `~/.devflow/report-copies`, and the command saves that copy. If there is no copy, for example because hooks are off, the command writes the report itself. If this occurs for every report, the estimate is about 20K extra output tokens for a typical review and 35K for a large review.
 
 ### Upgrade notes
 
-- Update Devflow. Run `devflow init` to update the installed commands, agents and scripts. Then restart any open sessions.
+1. Update Devflow, then run `devflow init`. Init updates the installed commands, agents, hooks and scripts.
+2. Start a new Claude Code session. An open session can still use the old agents.
+
+No command, option or setting is removed.
 
 ---
 
@@ -2900,7 +2902,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.31.2...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.32.0...HEAD
+[3.32.0]: https://github.com/dean0x/devflow/compare/v3.31.2...v3.32.0
 [3.31.2]: https://github.com/dean0x/devflow/compare/v3.31.1...v3.31.2
 [3.31.1]: https://github.com/dean0x/devflow/compare/v3.31.0...v3.31.1
 [3.31.0]: https://github.com/dean0x/devflow/compare/v3.30.0...v3.31.0
