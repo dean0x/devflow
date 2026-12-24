@@ -17,13 +17,9 @@
  */
 
 import { Command } from 'commander';
-import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import {
-  getClaudeDirectory,
-  getDevFlowDirectory,
-} from '../../targets/claude-code/claude-paths.js';
+import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import {
   FLAG_REGISTRY,
   findFlag,
@@ -54,7 +50,7 @@ import {
 } from '../../core/code-mode.js';
 import type { CodeModeBlockerState, CodeModeSignals } from '../../core/code-mode.js';
 import { readManifest, writeManifest } from '../../core/manifest.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { readFileBytes } from '../../core/read-file-bytes.js';
 import { sanitizeCell } from '../tui/cells.js';
 // Static imports for pure view-state helpers — no TTY machinery.
@@ -194,9 +190,9 @@ async function persistFlagConfig(
   const failed: Array<'settings' | 'manifest'> = [];
 
   // Settings write — independent error path.
-  const settingsPath = path.join(claudeDir, 'settings.json');
+  const { settingsPath } = getInstallTarget(claudeDir);
   try {
-    await writeSettingsFileAtomic(settingsPath, updatedSettings);
+    await writeTargetSettings(settingsPath, updatedSettings);
   } catch (err) {
     p.log.error(`Failed to write settings.json: ${err instanceof Error ? err.message : String(err)}`);
     failed.push('settings');
@@ -263,7 +259,7 @@ async function loadFlagContext(
   if (!manifest) {
     return { ok: false, reason: 'No devflow installation found — run devflow init first' };
   }
-  const settingsResult = await readSettingsSafe(path.join(claudeDir, 'settings.json'));
+  const settingsResult = await readSettingsSafe(getInstallTarget(claudeDir).settingsPath);
   if (!settingsResult.ok) {
     return { ok: false, reason: settingsResult.reason };
   }
@@ -682,7 +678,7 @@ async function handleBare(
       // the atomic rename in writeSettingsFileAtomic. Re-reading rebases the flag
       // write onto current content and ensures convergeFlagsIntoSettings sees the
       // fresh viewMode (file state, not config state, is reality).
-      const freshSettings = await readSettingsSafe(path.join(claudeDir, 'settings.json'));
+      const freshSettings = await readSettingsSafe(getInstallTarget(claudeDir).settingsPath);
       if (!freshSettings.ok) {
         p.log.error(freshSettings.reason);
         process.exitCode = 1;
@@ -749,7 +745,7 @@ export function createFlagsCommand(): Command {
       set?: string[];
       unset?: string;
     }) => {
-      const claudeDir = getClaudeDirectory();
+      const { claudeDir } = getInstallTarget();
       const devflowDir = getDevFlowDirectory();
       const splitIds = (s: string): string[] => s.split(',').map(t => t.trim()).filter(Boolean);
 
