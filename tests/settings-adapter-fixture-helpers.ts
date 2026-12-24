@@ -5,7 +5,7 @@ import { writeFileAtomicExclusive } from '../src/core/fs-atomic.js'
 import { ROOT } from './helpers.js'
 import {
   createSandbox, lineDiff, readTree, removeSandbox, runCli, runCliOk, sandboxChildEnv,
-  type Sandbox, type TreeState,
+  type Sandbox,
 } from './install-snapshot-helpers.js'
 import { FENCE_INIT_ARGS, FENCE_ROWS, rowName } from './write-set-fence-rows.js'
 
@@ -19,7 +19,8 @@ const ASSET_DIRS = {
 } as const
 const ASSET_KINDS = Object.keys(ASSET_DIRS) as (keyof typeof ASSET_DIRS)[]
 type ByKind<T> = Readonly<Partial<Record<keyof typeof ASSET_DIRS, T>>>
-type AssetChange = `added ${string}` | `removed ${string}`
+type AssetBytes = ReadonlyMap<string, Buffer>
+type AssetChange = `${'added' | 'removed' | 'changed'} ${string}`
 
 interface SettingsAdapterFixtures {
   readonly baseline: {
@@ -47,22 +48,32 @@ function captureSettings(sb: Sandbox): string {
   return text
 }
 
-function captureAssets(sb: Sandbox): ByKind<TreeState> {
-  return Object.fromEntries(ASSET_KINDS.map(kind => [kind, new Map(
-    [...readTree(join(sb.home, ASSET_DIRS[kind]), () => false, false)]
-      .filter(([, entry]) => entry.kind !== 'dir')
-      .map(([rel, entry]) => [`${ASSET_DIRS[kind]}/${rel}`, entry]),
-  )]))
+function captureAssets(sb: Sandbox): ByKind<AssetBytes> {
+  return Object.fromEntries(ASSET_KINDS.map(kind => {
+    const assets = new Map<string, Buffer>()
+    for (const [rel, entry] of readTree(join(sb.home, ASSET_DIRS[kind]), () => false, true)) {
+      if (entry.kind === 'dir') continue
+      assert.ok(entry.content, `missing bytes for ${kind}: ${rel}`)
+      assets.set(`${ASSET_DIRS[kind]}/${rel}`, entry.content)
+    }
+    return [kind, assets]
+  }))
 }
 
-function assetDiff(before: TreeState, after: TreeState): AssetChange[] {
-  return [
-    ...[...after.keys()].filter(rel => !before.has(rel)).map(rel => `added ${rel}` as const),
-    ...[...before.keys()].filter(rel => !after.has(rel)).map(rel => `removed ${rel}` as const),
-  ]
+function assetDiff(before: AssetBytes, after: AssetBytes): AssetChange[] {
+  // Both captures use the same sandbox. Asset bytes need no normalization.
+  const added: AssetChange[] = []
+  const changed: AssetChange[] = []
+  for (const [rel, bytes] of after) {
+    const original = before.get(rel)
+    if (!original) added.push(`added ${rel}`)
+    else if (!original.equals(bytes)) changed.push(`changed ${rel}`)
+  }
+  const removed = [...before.keys()].filter(rel => !after.has(rel)).map(rel => `removed ${rel}` as const)
+  return [...added, ...removed, ...changed]
 }
 
-function diffAssets(before: ByKind<TreeState>, after: ByKind<TreeState>): ByKind<readonly AssetChange[]> {
+function diffAssets(before: ByKind<AssetBytes>, after: ByKind<AssetBytes>): ByKind<readonly AssetChange[]> {
   return Object.fromEntries(ASSET_KINDS.flatMap(kind => {
     const first = before[kind]
     const last = after[kind]
