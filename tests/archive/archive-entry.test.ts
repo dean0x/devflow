@@ -92,7 +92,9 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
     const outside = join(home, 'outside');
     const inside = join(archive, VERSION);
     putBin(outside);
-    mkdirSync(inside, { mode: 0o700 });
+    putBin(inside);
+    expect(run('doctor').status).toBe(7);
+    rmSync(join(inside, 'bin.js'));
     symlinkSync(join(outside, 'bin.js'), join(inside, 'bin.js'));
     expectDormant();
   });

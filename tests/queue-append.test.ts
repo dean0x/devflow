@@ -33,15 +33,15 @@ const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hoo
 const QUEUE_APPEND = path.join(HOOKS_DIR, 'queue-append');
 
 /** A bash script that sources the full dependency chain queue-append needs, then runs `script`. */
-function withQueueAppend(script: string): string {
+function withQueueAppend(script: string, hooksDir = HOOKS_DIR): string {
   return `
 set -e
 log() { :; }
 dbg() { :; }
-source "${path.join(HOOKS_DIR, 'json-parse')}"
-source "${path.join(HOOKS_DIR, 'get-mtime')}"
-source "${path.join(HOOKS_DIR, 'curation-lock')}"
-source "${QUEUE_APPEND}"
+source "${hooksDir}/json-parse"
+source "${hooksDir}/get-mtime"
+source "${hooksDir}/curation-lock"
+source "${hooksDir}/queue-append"
 ${script}
 `;
 }
@@ -1233,7 +1233,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
   });
 
   it('reads only the curation off switch at the ledger root', () => {
-    const ledger = path.join(tmpDir, 'main');
+    const ledger = path.join(tmpDir, 'main $HOME');
     fs.mkdirSync(path.join(ledger, '.devflow'), { recursive: true });
     const git = (...args: string[]) => execFileSync('git', ['-C', ledger, ...args], {
       timeout: 60_000, killSignal: 'SIGKILL', stdio: 'pipe',
@@ -1241,11 +1241,14 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     git('init', '-q');
     const config = path.join(ledger, '.devflow', 'config.json');
     fs.writeFileSync(config, '{"features":{"curation":false,"memory":false}}');
-    const read = () => spawnSync('bash', ['-c', withQueueAppend(`
-      DF_LEDGER_ROOT="${ledger}"
-      queue_read_gates "${manifestPath}" "${root}"
+    const script = withQueueAppend(`
+      DF_LEDGER_ROOT="$2"
+      queue_read_gates "$3" "$4"
       echo "$_QG_MEMORY $_QG_CURATION"
-    `)], { encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' });
+    `, '$1');
+    const read = () => spawnSync('bash', ['-c', script, 'read-gates', HOOKS_DIR, ledger, manifestPath, root], {
+      encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+    });
     expect(read().stdout.trim()).toBe('true false');
     git('add', '--', '.devflow/config.json');
     expect(read().stdout.trim()).toBe('true true');
