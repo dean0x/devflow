@@ -76,6 +76,9 @@ vi.mock('@clack/prompts', async importOriginal => {
   return { ...prompts, select: vi.fn(prompts.select), confirm: vi.fn(prompts.confirm), spinner: vi.fn(prompts.spinner) };
 });
 
+// Measured on 2026-12-24: 457 ms max for one init at load 24. Allow for the 7 s macOS node exec stall and more load.
+const RESET_INIT_TIMEOUT_MS = 20_000;
+
 it('init --reset clears provider choices and notice claims but keeps ownership and a live doctor', async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX));
   assertTempHome(home);
@@ -99,7 +102,7 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
     ]);
     const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--reset', '--recommended',
       '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
-    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
+    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: RESET_INIT_TIMEOUT_MS });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     for (const target of [state, override, claims]) {
       await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -109,7 +112,7 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
   } finally {
     await fs.rm(home, { recursive: true, force: true });
   }
-});
+}, RESET_INIT_TIMEOUT_MS + 2_000);
 
 describe('init converges the installed Setup model and effort (AC-4)', () => {
   // Isolated on 2026-12-13: 326 ms max for one init; 985 ms max for two inits plus the asset copy.
