@@ -52,7 +52,31 @@
     "settings": [],
     "assets": {
       "agents": [
-        "removed .claude/agents/devflow/curate.md"
+        "removed .claude/agents/devflow/curate.md",
+        "changed .claude/agents/devflow/architect.md",
+        "changed .claude/agents/devflow/code.md",
+        "changed .claude/agents/devflow/debug.md",
+        "changed .claude/agents/devflow/design.md",
+        "changed .claude/agents/devflow/fix.md",
+        "changed .claude/agents/devflow/harden.md",
+        "changed .claude/agents/devflow/knowledge.md",
+        "changed .claude/agents/devflow/refactor.md",
+        "changed .claude/agents/devflow/research.md",
+        "changed .claude/agents/devflow/review.md",
+        "changed .claude/agents/devflow/skim.md",
+        "changed .claude/agents/devflow/triage.md"
+      ],
+      "commands": [
+        "changed .claude/commands/devflow/bug-analysis.md",
+        "changed .claude/commands/devflow/code-review.md",
+        "changed .claude/commands/devflow/debug.md",
+        "changed .claude/commands/devflow/explore.md",
+        "changed .claude/commands/devflow/implement.md",
+        "changed .claude/commands/devflow/plan.md",
+        "changed .claude/commands/devflow/release.md",
+        "changed .claude/commands/devflow/research.md",
+        "changed .claude/commands/devflow/resolve.md",
+        "changed .claude/commands/devflow/self-review.md"
       ],
       "skills": [
         "removed .claude/skills/devflow:apply-decisions/SKILL.md"
@@ -566,6 +590,19 @@
       "+   }"
     ],
     "assets": {
+      "agents": [
+        "changed .claude/agents/devflow/git.md",
+        "changed .claude/agents/devflow/track.md",
+        "changed .claude/agents/devflow/triage.md"
+      ],
+      "commands": [
+        "changed .claude/commands/devflow/bug-analysis.md",
+        "changed .claude/commands/devflow/code-review.md",
+        "changed .claude/commands/devflow/implement.md",
+        "changed .claude/commands/devflow/plan.md",
+        "changed .claude/commands/devflow/release.md",
+        "changed .claude/commands/devflow/resolve.md"
+      ],
       "skills": [
         "added .claude/skills/devflow:agent-references/references/commands/implement-evidence-asks.md",
         "added .claude/skills/devflow:git/references/github-posting.md",
@@ -582,7 +619,21 @@
         "added .claude/skills/devflow:git/references/tracker/jira/manage-debt.md",
         "added .claude/skills/devflow:git/references/tracker/linear/associate-release.md",
         "added .claude/skills/devflow:git/references/tracker/linear/backlink-shipped-issues.md",
-        "added .claude/skills/devflow:git/references/tracker/linear/manage-debt.md"
+        "added .claude/skills/devflow:git/references/tracker/linear/manage-debt.md",
+        "changed .claude/skills/devflow:compliance/SKILL.md",
+        "changed .claude/skills/devflow:git/references/decision-markers.md",
+        "changed .claude/skills/devflow:git/references/pr/create-release.md",
+        "changed .claude/skills/devflow:git/references/pr/ensure-pr-ready.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/fetch-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/prepare-task-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/prepare-task-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/prepare-task-issue.md"
       ],
       "rules": [
         "added .claude/rules/devflow/compliance.md"
@@ -621,6 +672,19 @@
       "+   }"
     ],
     "assets": {
+      "agents": [
+        "changed .claude/agents/devflow/git.md",
+        "changed .claude/agents/devflow/track.md",
+        "changed .claude/agents/devflow/triage.md"
+      ],
+      "commands": [
+        "changed .claude/commands/devflow/bug-analysis.md",
+        "changed .claude/commands/devflow/code-review.md",
+        "changed .claude/commands/devflow/implement.md",
+        "changed .claude/commands/devflow/plan.md",
+        "changed .claude/commands/devflow/release.md",
+        "changed .claude/commands/devflow/resolve.md"
+      ],
       "skills": [
         "added .claude/skills/devflow:agent-references/references/commands/implement-evidence-asks.md",
         "added .claude/skills/devflow:git/references/github-posting.md",
@@ -637,7 +701,20 @@
         "added .claude/skills/devflow:git/references/tracker/jira/manage-debt.md",
         "added .claude/skills/devflow:git/references/tracker/linear/associate-release.md",
         "added .claude/skills/devflow:git/references/tracker/linear/backlink-shipped-issues.md",
-        "added .claude/skills/devflow:git/references/tracker/linear/manage-debt.md"
+        "added .claude/skills/devflow:git/references/tracker/linear/manage-debt.md",
+        "changed .claude/skills/devflow:git/references/decision-markers.md",
+        "changed .claude/skills/devflow:git/references/pr/create-release.md",
+        "changed .claude/skills/devflow:git/references/pr/ensure-pr-ready.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/fetch-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/prepare-task-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/prepare-task-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/prepare-task-issue.md"
       ],
       "rules": [
         "added .claude/rules/devflow/compliance.md"
@@ -709,6 +786,19 @@
       "+   }"
     ],
     "assets": {
+      "agents": [
+        "changed .claude/agents/devflow/git.md",
+        "changed .claude/agents/devflow/track.md",
+        "changed .claude/agents/devflow/triage.md"
+      ],
+      "commands": [
+        "changed .claude/commands/devflow/bug-analysis.md",
+        "changed .claude/commands/devflow/code-review.md",
+        "changed .claude/commands/devflow/implement.md",
+        "changed .claude/commands/devflow/plan.md",
+        "changed .claude/commands/devflow/release.md",
+        "changed .claude/commands/devflow/resolve.md"
+      ],
       "skills": [
         "added .claude/skills/devflow:agent-references/references/commands/implement-evidence-asks.md",
         "added .claude/skills/devflow:git/references/github-posting.md",
@@ -725,7 +815,20 @@
         "added .claude/skills/devflow:git/references/tracker/jira/manage-debt.md",
         "added .claude/skills/devflow:git/references/tracker/linear/associate-release.md",
         "added .claude/skills/devflow:git/references/tracker/linear/backlink-shipped-issues.md",
-        "added .claude/skills/devflow:git/references/tracker/linear/manage-debt.md"
+        "added .claude/skills/devflow:git/references/tracker/linear/manage-debt.md",
+        "changed .claude/skills/devflow:git/references/decision-markers.md",
+        "changed .claude/skills/devflow:git/references/pr/create-release.md",
+        "changed .claude/skills/devflow:git/references/pr/ensure-pr-ready.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/fetch-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/github/prepare-task-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/jira/prepare-task-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/ensure-traceable-issue.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/gather-release-evidence.md",
+        "changed .claude/skills/devflow:git/references/tracker/linear/prepare-task-issue.md"
       ],
       "rules": [
         "added .claude/rules/devflow/compliance.md"
@@ -933,6 +1036,10 @@
       "+   }"
     ],
     "assets": {
+      "agents": [
+        "changed .claude/agents/devflow/code.md",
+        "changed .claude/agents/devflow/triage.md"
+      ],
       "skills": [
         "removed .claude/skills/devflow:test-driven-development/SKILL.md",
         "removed .claude/skills/devflow:test-driven-development/references/rationalization-prevention.md"
@@ -1036,7 +1143,14 @@
       "+     \"command\": \"<HOME>/.devflow/scripts/hud.sh\"",
       "+   }"
     ],
-    "assets": {}
+    "assets": {
+      "agents": [
+        "changed .claude/agents/devflow/evaluate.md"
+      ],
+      "commands": [
+        "changed .claude/commands/devflow/implement.md"
+      ]
+    }
   },
   "devflow design --disable": {
     "settings": [
