@@ -950,6 +950,30 @@ function readRepoLayers(root, deps) {
 }
 
 /**
+ * The session hook needs only the knowledge switch, not the full settings line.
+ * An absent manifest defaults to on. An unreadable manifest does not.
+ *
+ * @param {string} root
+ * @returns {boolean}
+ */
+function sessionKnowledgeOn(root) {
+  const layer = projectConfig.readMachineManifestLayer();
+  if (layer.kind === 'invalid') return false;
+  const manifest = layer.kind === 'parsed' ? layer.value : undefined;
+  if (manifest !== undefined) {
+    if (!isPlainObject(manifest)) return false;
+    if (manifest.features !== undefined && !isPlainObject(manifest.features)) return false;
+  }
+  if (!machineSwitchOn(manifest, 'knowledge')) return false;
+  const { project, personal } = readRepoLayers(root, { rootConfirmed: true });
+  for (const file of [project, personal]) {
+    const features = fieldIn(file, 'features', 'malformed');
+    if (features.kind === 'malformed') return false;
+  }
+  return foldSwitch(project, personal, manifest, 'knowledge').on;
+}
+
+/**
  * The default branch's `compliance` declaration, from its LOCAL tracking copy
  * (D-LENS-UNION, D-SETTINGS-LOCAL-ONLY): origin/HEAD names the branch D, and
  * `refs/remotes/origin/<D>:.devflow/project.json` is read through the same
@@ -1396,6 +1420,7 @@ module.exports = Object.freeze({
   foldGateLevel,
   foldSettings,
   readRepoLayers,
+  sessionKnowledgeOn,
   machineSwitchOn,
   defaultExec,
   gitToplevel,

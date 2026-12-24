@@ -283,24 +283,37 @@ function machineDevflowDir() {
 }
 
 /**
- * The parsed machine manifest (~/.devflow/manifest.json), or undefined when it is
- * absent, not a regular file, over MAX_MANIFEST_BYTES, not UTF-8 or not JSON.
- * Read directly — never through the CLI's manifest reader, which heal-writes.
- * Followed through a symlink: the manifest is the user's own file, not a
- * repository's.
+ * Read the machine manifest without changing it. Follow links because this is a
+ * machine file. Keep a missing file separate from a file that could not be read.
  *
- * @returns {unknown}
+ * @returns {{ kind: 'absent' } | { kind: 'invalid' } | { kind: 'parsed', value: unknown }}
  */
-function readMachineManifest() {
+function readMachineManifestLayer() {
   const dir = machineDevflowDir();
-  if (dir === null) return undefined;
-  const read = readBoundedRegularFile(path.join(dir, 'manifest.json'), MAX_MANIFEST_BYTES, true);
-  if (read.kind !== 'ok') return undefined;
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(read.bytes));
-  } catch (_) {
-    return undefined;
+  if (dir === null) return ABSENT_FILE;
+  const file = path.join(dir, 'manifest.json');
+  const read = readBoundedRegularFile(file, MAX_MANIFEST_BYTES, true);
+  if (read.kind === 'absent') {
+    // A dangling link is present but unreadable.
+    try {
+      fs.lstatSync(file);
+      return INVALID_FILE;
+    } catch (err) {
+      return err instanceof Error && 'code' in err && err.code === 'ENOENT' ? ABSENT_FILE : INVALID_FILE;
+    }
   }
+  if (read.kind !== 'ok') return INVALID_FILE;
+  try {
+    return { kind: 'parsed', value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(read.bytes)) };
+  } catch (_) {
+    return INVALID_FILE;
+  }
+}
+
+/** The parsed machine manifest, or undefined when absent or unreadable. */
+function readMachineManifest() {
+  const layer = readMachineManifestLayer();
+  return layer.kind === 'parsed' ? layer.value : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -647,6 +660,7 @@ module.exports = Object.freeze({
   readBoundedRegularFile,
   machineDevflowDir,
   readMachineManifest,
+  readMachineManifestLayer,
   collectDuplicateKeyPaths,
   normalizeComplianceIds,
   parseOriginHeadRef,

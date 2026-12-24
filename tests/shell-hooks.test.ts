@@ -3397,11 +3397,15 @@ describe('session-start-context root .gitignore', { timeout: NODE_RUN_MS }, () =
       'esac',
     ].join('\n'), { mode: 0o755 });
 
+    fs.mkdirSync(path.join(tmpDir, '.devflow/features'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.devflow/features/index.md'), 'index');
+
     const result = runHook(CONTEXT_HOOK, { cwd, source: 'startup' }, homeDir, {
       PATH: `${homeDir}:${process.env.PATH ?? ''}`, TEST_TOP: tmpDir, TEST_GIT: git ?? '',
     });
 
     expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Feature knowledge (direct delegations only):');
     expect(fs.existsSync(path.join(tmpDir, '.gitignore'))).toBe(true);
     expect(fs.existsSync(path.join(cwd, '.devflow'))).toBe(false);
   });
@@ -3465,6 +3469,138 @@ describe('session-start-context root .gitignore', { timeout: NODE_RUN_MS }, () =
       expect(fs.existsSync(path.join(tmpDir, '.devflow', '.root-gitignore-configured-v6')), 'non-vacuity: the carve-out ran').toBe(true);
       expect(linkSkips()).toEqual([]);
     });
+  });
+});
+
+describe('session-start-context: feature knowledge (TP-58)', { timeout: GIT_FIXTURE_TIMEOUT_MS }, () => {
+  const hook = path.join(HOOKS_DIR, 'session-start-context');
+  const pathCheck = `r='{worktree}';f=$r/.devflow/features;cd -P "$f"&&[[ $PWD = "$f" && $(env -i PATH="$PATH" git -C "$r" rev-parse --show-toplevel||echo !) = "$r" && ! -L '{dir}' && $(find './{file}' -prune -type f -size -40001c) ]]&&echo OK`;
+  const rulePrefix = 'Feature knowledge (direct delegations only):';
+  let sandbox: string;
+  let root: string;
+  let home: string;
+  let index: string;
+  let files: Record<'machine' | 'project' | 'personal', string>;
+
+  beforeEach(() => {
+    sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-knowledge-start-')));
+    root = path.join(sandbox, 'repo');
+    home = path.join(sandbox, 'home');
+    index = path.join(root, '.devflow/features/index.md');
+    files = {
+      machine: path.join(home, '.devflow/manifest.json'),
+      project: path.join(root, '.devflow/project.json'),
+      personal: path.join(root, '.devflow/config.json'),
+    };
+    fs.mkdirSync(path.dirname(index), { recursive: true });
+    fs.mkdirSync(path.dirname(files.machine), { recursive: true });
+    initEmptyRepo(root);
+  });
+
+  afterEach(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+
+  function start(source = 'startup', cwd = root): string {
+    const bash = resolveOnPath('bash', process.env.PATH ?? '') ?? '/bin/bash';
+    const result = spawnWithStdin(bash, [hook], {
+      input: JSON.stringify({ cwd, source }),
+      env: { ...process.env, HOME: home },
+      timeout: NODE_RUN_MS,
+    });
+    expect(result.status).toBe(0);
+    return result.stdout;
+  }
+
+  function writeSwitch(layer: keyof typeof files, features: Record<string, boolean>): void {
+    fs.writeFileSync(files[layer], JSON.stringify({ features }));
+  }
+
+  it.each(['startup', 'resume', 'clear', 'compact'])('prints the rule and its path checks on %s', (source) => {
+    fs.writeFileSync(index, 'index text must not enter the context');
+
+    const output: unknown = JSON.parse(start(source) || '{}');
+
+    expect(output).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: expect.stringContaining(pathCheck) },
+    });
+    const rendered = JSON.stringify(output);
+    expect(rendered).toContain(`${rulePrefix} before delegating non-trivial code work`);
+    expect(rendered).toContain('after delegated changes to a covered area, spawn Knowledge to refresh that KB');
+    expect(rendered).toContain('Gate slugs by `^[a-z0-9-]{1,50}$`');
+    expect(rendered).not.toContain('index text must not enter the context');
+  });
+
+  it.each(['absent', 'directory', 'linked file', 'linked features', 'linked .devflow'])(
+    'omits the rule with an %s index path', (kind) => {
+      if (kind === 'directory') fs.mkdirSync(index);
+      if (kind === 'linked file') {
+        const target = path.join(sandbox, 'outside-index.md');
+        fs.writeFileSync(target, 'outside index');
+        fs.symlinkSync(target, index);
+      }
+      if (kind === 'linked features' || kind === 'linked .devflow') {
+        const folder = kind === 'linked features' ? path.dirname(index) : path.join(root, '.devflow');
+        const target = path.join(sandbox, 'outside');
+        fs.writeFileSync(index, 'outside index');
+        fs.renameSync(folder, target);
+        fs.symlinkSync(target, folder);
+      }
+
+      expect(start()).not.toContain(rulePrefix);
+    },
+  );
+
+  it.each(['machine', 'project', 'personal'] as const)('omits the rule with %s knowledge off', (layer) => {
+    fs.writeFileSync(index, 'index');
+    writeSwitch('machine', { curation: false, knowledge: true });
+    writeSwitch('project', { knowledge: true });
+    writeSwitch('personal', { knowledge: true });
+    expect(start()).toContain(rulePrefix);
+
+    writeSwitch(layer, { curation: false, knowledge: false });
+    if (layer === 'project') trackInGit(root, '.devflow/project.json', { commit: true });
+
+    expect(start()).not.toContain(rulePrefix);
+  });
+
+  describe.each(['machine', 'project', 'personal'] as const)('with a bad %s layer', (layer) => {
+    it.each(['{', 'null', '{"features":[]}'])('omits the rule for malformed content: %s', (content) => {
+      fs.writeFileSync(index, 'index');
+      expect(start()).toContain(rulePrefix);
+
+      fs.writeFileSync(files[layer], content);
+
+      expect(start()).not.toContain(rulePrefix);
+    });
+
+    it.skipIf(process.getuid?.() === 0)('omits the rule when the file cannot be opened', () => {
+      fs.writeFileSync(index, 'index');
+      fs.writeFileSync(files[layer], '{}');
+      expect(start()).toContain(rulePrefix);
+
+      fs.chmodSync(files[layer], 0o000);
+
+      expect(start()).not.toContain(rulePrefix);
+    });
+  });
+
+  it('uses the legacy machine switch only when the current switch is absent', () => {
+    fs.writeFileSync(index, 'index');
+    writeSwitch('machine', { curation: false, kb: false });
+    expect(start()).not.toContain(rulePrefix);
+
+    writeSwitch('machine', { curation: false, kb: false, knowledge: true });
+
+    expect(start()).toContain(rulePrefix);
+  });
+
+  it.each(['{"features":{"knowledge":false}}', '{'])('ignores a tracked personal config: %s', (content) => {
+    fs.writeFileSync(index, 'index');
+    fs.writeFileSync(files.personal, content);
+    expect(start()).not.toContain(rulePrefix);
+
+    trackInGit(root, '.devflow/config.json');
+
+    expect(start()).toContain(rulePrefix);
   });
 });
 

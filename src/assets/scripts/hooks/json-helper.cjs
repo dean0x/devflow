@@ -359,6 +359,13 @@ try {
       break;
     }
 
+    case 'knowledge-enabled': {
+      if (args.length !== 1 || !args[0].startsWith('/')) exitWithUsage('knowledge-enabled <project-root>');
+      const { sessionKnowledgeOn } = require('../resolve-settings.cjs');
+      process.stdout.write(String(sessionKnowledgeOn(args[0])));
+      break;
+    }
+
     case 'session-output': {
       // D-SYSTEMMESSAGE-ENVELOPE (json-parse json_session_output): an optional second
       // argument is a user-facing message, carried in the top-level `systemMessage` key.
