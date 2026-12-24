@@ -519,6 +519,7 @@ d sub/
 ## install: manifest.json
 {
   "version": "<VERSION>",
+  "installFormat": 1,
   "plugins": [
     "devflow-core-skills",
     "devflow-plan",
