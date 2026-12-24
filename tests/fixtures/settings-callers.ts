@@ -7,7 +7,7 @@
  * resolver: Selects, validates, or compares roots, or locates a source template.
  * core: Uses a Claude folder supplied by the caller, without an import from the target layer.
  */
-export type SettingsCallerKind = 'resolver call' | 'settings path' | 'agents path' | 'config directory read';
+export type SettingsCallerKind = 'resolver call' | 'settings path' | 'agents path' | 'claude folder' | 'config directory read';
 
 export interface SettingsCaller {
   readonly file: string;
@@ -71,6 +71,7 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
   ...reviewed('src/cli/commands/uninstall.ts', [
     ['enumerateDryRunExtras', 'agents path', 1, 'read only', 'Lists agent files that the selected scope can remove.'],
     ['isDevFlowInstalled', 'agents path', 1, 'read only', 'Checks if the selected folder has an install.'],
+    ['legacyLocalInstallPaths', 'claude folder', 1, 'resolver', 'Locates the project folder for legacy uninstall.'],
     ['legacyLocalInstallPaths', 'resolver call', 1, 'resolver', 'Rejects a legacy root that aliases the user or machine root.'],
     ['refreshRetainedCommandsAndAgents', 'agents path', 1, 'target', 'Refreshes the agents kept by the selected scope.'],
     ['removeAllDevFlow', 'agents path', 1, 'target', 'Removes the Devflow agent namespace from the selected scope.'],
@@ -83,6 +84,9 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['runSelectivePhaseForScope', 'settings path', 1, 'goes', 'Removes ambient hooks from the selected scope.'],
     ['sweepDevflowNamespaces', 'agents path', 1, 'target', 'Removes orphan agent files from the selected scope.'],
   ]),
+  ...reviewed('src/core/claude-md-audit.ts', [
+    ['claudeMdAuditRoots', 'claude folder', 1, 'read only', 'Finds the project CLAUDE.md file under .claude for the audit.'],
+  ]),
   ...reviewed('src/core/code-mode.ts', [
     ['readCodeModeSignals', 'settings path', 1, 'user only', 'Checks user environment values for Code Mode and the proxy.'],
   ]),
@@ -92,16 +96,21 @@ export const SETTINGS_CALLERS: readonly SettingsCaller[] = [
     ['refreshLocked.derive', 'agents path', 1, 'core', 'Reads the installed fallback sources to derive routing rules.'],
   ]),
   ...reviewed('src/hud/components/config-counts.ts', [
+    ['gatherConfigCounts', 'claude folder', 1, 'read only', 'Finds the project rules to count.'],
     ['gatherConfigCounts', 'settings path', 2, 'read only', 'Counts hooks and MCP servers from user and project settings.'],
+    ['userClaudeDir', 'claude folder', 1, 'read only', 'Finds the default user folder for configuration counts.'],
     ['userClaudeDir', 'config directory read', 1, 'read only', 'Keeps the copied HUD within its allowed import tree.'],
   ]),
   ...reviewed('src/targets/claude-code/claude-paths.ts', [
+    ['getClaudeDirectory', 'claude folder', 1, 'resolver', 'Supplies the default user folder under HOME.'],
     ['getClaudeDirectory', 'config directory read', 1, 'resolver', 'Accepts an absolute override for the user folder.'],
     ['getInstallationPaths', 'resolver call', 1, 'resolver', 'Combines the user and machine roots.'],
     ['resolveInstallationPaths', 'resolver call', 1, 'resolver', 'Returns the roots after it validates HOME.'],
   ]),
   ...reviewed('src/targets/claude-code/curation-install.ts', [
     ['applyVariantToggle', 'agents path', 1, 'target', 'Applies the model map after an agent variant swap.'],
+    ['convergePromptVariants', 'agents path', 1, 'target', 'Checks command and agent folders in the selected install before a variant update.'],
+    ['installedFile', 'agents path', 1, 'target', 'Finds an installed command or agent file in the selected install.'],
   ]),
   ...reviewed('src/targets/claude-code/installer.ts', [
     ['installCommandsAndAgents', 'agents path', 1, 'target', 'Copies agents to the selected install folder.'],

@@ -3,6 +3,8 @@
  * A green run does not prove that a listed call uses the correct target.
  * This guard does not trace values through variables, wrappers, or runtime code.
  * It treats a rooted `agents/devflow` suffix as a candidate without tracing its root.
+ * In rooted `join` and `resolve` paths, an unknown folder segment before `devflow` can stand for `agents`.
+ * The `.claude` folder check covers `join` and `resolve` calls, not standalone path text.
  * The prompt guard checks installed text. The atomic-write guard checks writes.
  */
 import { readFileSync } from 'node:fs';
@@ -98,6 +100,8 @@ function pathKind(shape: string, built = false): SettingsCallerKind | undefined 
   if (!built && !/^(?:[/~.%]|[\w-]+\/)/.test(normalized)) return undefined;
   if (normalized.endsWith('/settings.json')) return 'settings path';
   if (/\/agents\/devflow(?:\/|$)/.test(normalized)) return 'agents path';
+  if (built && /\/%\/devflow(?:\/|$)/.test(normalized)) return 'agents path';
+  if (built && /(?:^|\/)\.claude(?:\/|$)/.test(normalized)) return 'claude folder';
   return undefined;
 }
 
@@ -227,6 +231,11 @@ describe('Claude Code install target paths', () => {
     ['agents path', "return path.join(claudeDir, 'agents', 'devflow');", "import * as path from 'node:path';"],
     ['agents path', "return join(claudeDir, 'agents/devflow', file);", "import { join } from 'path';"],
     ['agents path', 'return `${claudeDir}/agents/devflow`;'],
+    ['agents path', "return join(claudeDir, kind, 'devflow');", "import { join } from 'node:path';"],
+    ['agents path', "return path.join(claudeDir, typeDir, 'devflow', file);", "import * as path from 'node:path';"],
+    ['claude folder', "return join(homedir(), '.claude');", "import { join } from 'node:path';"],
+    ['claude folder', "return join(repoRoot, '.claude', 'skills');", "import { join } from 'node:path';"],
+    ['settings path', "return join(repoRoot, '.claude', 'settings.json');", "import { join } from 'node:path';"],
     ['config directory read', 'return process.env.CLAUDE_CONFIG_DIR;'],
     ['config directory read', "return process.env['CLAUDE_CONFIG_DIR'];"],
     ['config directory read', 'const { CLAUDE_CONFIG_DIR: config } = process.env; return config;'],
@@ -262,6 +271,8 @@ describe('Claude Code install target paths', () => {
     "// path.join(getClaudeDirectory(), 'settings.json'); process.env.CLAUDE_CONFIG_DIR;",
     "type Config = typeof process.env.CLAUDE_CONFIG_DIR | '/probe/settings.json';",
     "return join(claudeDir, 'managed-settings.json');",
+    "return join(repoRoot, '.claude-cache', 'skills');",
+    "return join(kind, 'devflow', file);",
     'return `agents/devflow/${name}.md`;',
   ])('does not treat this code as a direct site: %s', body => {
     expectClean(collectDefects([probe(body, "import { join } from 'node:path';")], []));
