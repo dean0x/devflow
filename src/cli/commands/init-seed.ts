@@ -270,6 +270,23 @@ export function resolveSeedPlugins(
 }
 
 /**
+ * The selection of an init run that asks no plugin question.
+ *
+ * A saved selection stays as it is: a language plugin that the user left out does not come back.
+ * With no saved selection (a new install, `--reset`, or a HUD-only install) it is the default
+ * workflow plugins and the language plugins that fit the project.
+ */
+export function resolveUnaskedPlugins(
+  saved: Pick<InitSeed, 'workflowPlugins' | 'languagePlugins'> | null,
+  projectLanguages: readonly string[],
+  allPlugins: PluginDefinition[],
+): string[] {
+  const kept = saved === null ? [] : [...saved.workflowPlugins, ...saved.languagePlugins];
+  if (kept.length > 0) return kept;
+  return [...resolveSeedPlugins(null, undefined, allPlugins).workflowPlugins, ...projectLanguages];
+}
+
+/**
  * The plugins an init run installs, from the selection and the ambient switch.
  *
  * An empty selection starts with all non-optional plugins except `devflow-ambient`.

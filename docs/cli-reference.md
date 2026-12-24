@@ -10,7 +10,7 @@ The interactive wizard offers two modes:
 - **Recommended** (default) — Sensible defaults, quick setup
 - **Advanced** — Full interactive flow with all options, including one attribution question (Recommended never asks); the non-interactive path is `devflow flags --enable/--disable suppress-attribution` — there is no `--attribution` init flag
 
-For non-interactive setup, use `--recommended` or pass explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
+For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
 
 ### Init Options
 
@@ -29,7 +29,7 @@ For non-interactive setup, use `--recommended` or pass explicit feature flags. `
 | `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
 | `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Suppresses the gate level wizard question on both init paths. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
 | `--hud-only` | Install only the HUD (no plugins, hooks, or extras) |
-| `--recommended` | Apply the saved settings or the defaults for a new install. Skip the Advanced prompts. |
+| `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
 | `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
 | `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin`. |
 | `--security <user\|managed\|none>` | Security deny list location (default: user) |

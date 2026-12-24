@@ -123,7 +123,7 @@ npx devflow-kit init
 
 The wizard offers Recommended defaults or an Advanced mode with more options. New installs start with ambient mode, curation, and working memory off. Feature knowledge stays on. Re-init keeps your saved choices. `devflow init --reset` restores the defaults.
 
-For non-interactive setup, run `npx devflow-kit init --recommended`.
+To install with no questions, run `npx devflow-kit init --recommended`. On a new install, it adds the language plugins that fit the files of your project. At the end, it says what it installed and how to change it.
 
 ## Privacy & Sharing
 

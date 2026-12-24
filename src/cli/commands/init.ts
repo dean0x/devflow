@@ -6,6 +6,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
+import { detectLanguagePlugins } from '../../core/project-languages.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
 import { LEDGER_ROOT_TIMEOUT_MS, lookupLedgerRoot } from '../../core/ledger-root.js';
@@ -16,7 +17,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -68,7 +69,7 @@ import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
-import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
+import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall, resolveUnaskedPlugins } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import {
   formatComplianceSummary,
@@ -1167,7 +1168,7 @@ export const initCommand = new Command('init')
   .option('--gate-level <full|standard|lean>', 'The machine\'s default gate level: full, standard, or lean (skips the gate level prompt)')
   .option('--security <mode>', 'Security deny list location: user, managed, or none', /^(user|managed|none)$/i)
   .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras)')
-  .option('--recommended', 'Apply recommended defaults after plugin selection (skip advanced prompts)')
+  .option('--recommended', 'Ask nothing: keep the saved settings, or use the defaults and the language plugins that fit this project')
   .option('--advanced', 'Show all configuration prompts')
   .option('--reset', 'Factory reset — restore all defaults, ignoring prior installation state')
   .action((options: InitOptions) => runWithLateBackupReport(async (backupReport) => {
@@ -1383,8 +1384,16 @@ export const initCommand = new Command('init')
       }
     }
 
+    if (options.recommended && options.advanced) {
+      p.log.error('Cannot use both --recommended and --advanced. Pick one.');
+      process.exit(1);
+    }
+    // --recommended asks nothing, also in a terminal.
+    const canAsk = process.stdin.isTTY && !options.recommended;
+
     // Select plugins to install
     let selectedPlugins: string[] = [];
+    let projectLanguages: string[] = [];
     if (options.plugin) {
       // Friendly redirect for retired feature plugins (e.g. devflow-compliance → `devflow compliance`).
       // Strip retired names, emit the notice, and continue with the remaining plugins so that a
@@ -1406,7 +1415,7 @@ export const initCommand = new Command('init')
         p.log.info(`Valid plugins: ${DEVFLOW_PLUGINS.map(pl => pl.name).join(', ')}`);
         process.exit(1);
       }
-    } else if (process.stdin.isTTY) {
+    } else if (canAsk) {
       // Short hints to prevent overflow in multiselect — full descriptions live in plugins.ts
       const pluginHints: Record<string, string> = {
         'devflow-plan': 'gap analysis, design review',
@@ -1497,16 +1506,11 @@ export const initCommand = new Command('init')
         }
         p.log.warn('Select at least one plugin.');
       }
-    }
-
-    // Non-interactive re-init: preserve prior plugin selection.
-    // When no --plugin flag is given and a manifest exists, the seed carries the prior
-    // selection (existing plugins ∪ new non-optional plugins not yet in knownPlugins).
-    // Fresh non-interactive installs (no manifest) fall through to the default path
-    // in resolvePluginsToInstall: every non-optional plugin, with devflow-ambient
-    // following the ambient switch (D-AMBIENT-FOLLOWS-SWITCH).
-    if (!options.plugin && !process.stdin.isTTY && seedManifest !== null) {
-      selectedPlugins = [...seed.workflowPlugins, ...seed.languagePlugins];
+    } else {
+      projectLanguages = gitRoot === null
+        ? []
+        : await detectLanguagePlugins(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
+      selectedPlugins = resolveUnaskedPlugins(seedManifest === null ? null : seed, projectLanguages, DEVFLOW_PLUGINS);
     }
 
     // ╭──────────────────────────────────────────────────────────╮
@@ -1514,11 +1518,7 @@ export const initCommand = new Command('init')
     // ╰──────────────────────────────────────────────────────────╯
 
     // Determine setup mode: --recommended, --advanced, interactive prompt, or non-TTY default
-    if (options.recommended && options.advanced) {
-      p.log.error('Cannot use both --recommended and --advanced. Pick one.');
-      process.exit(1);
-    }
-
+    //
     // modePromptShown: true only when the Setup-mode p.select actually ran (i.e. the user
     // was shown a live interactive prompt and made an active choice). Used by
     // shouldRunComplianceStep to preserve the promptless contracts of --recommended and !isTTY
@@ -2258,6 +2258,7 @@ export const initCommand = new Command('init')
     // step's `none` branch removes it only then (and only then stops the spinner
     // for a possible sudo prompt).
     let managedDenyDetected = false;
+    let denyListKept = false;
     {
       const userSettingsJson: string | null = earlySettingsJson;
 
@@ -2275,14 +2276,15 @@ export const initCommand = new Command('init')
 
       const flagValue = options.security as SecurityMode | undefined;
       const manifestMode = existingManifest?.features.security as SecurityMode | undefined;
-      const resolution = resolveSecurityAction(flagValue, manifestMode, detected, process.stdin.isTTY);
+      const resolution = resolveSecurityAction(flagValue, manifestMode, detected, canAsk);
 
       if (resolution.warn) {
         p.log.warn(resolution.warn);
+        denyListKept = true;
       }
 
-      // In TTY + CONFLICT, prompt the user (the pure fn returned prompt descriptor)
-      if (resolution.prompt && process.stdin.isTTY) {
+      // On a CONFLICT, prompt the user when init can ask (the pure fn returned prompt descriptor)
+      if (resolution.prompt && canAsk) {
         // Default: keep detected reality (the safe choice — don't remove protection silently)
         const keep = await p.confirm({ message: resolution.prompt, initialValue: true });
         if (p.isCancel(keep)) {
@@ -3189,6 +3191,9 @@ export const initCommand = new Command('init')
     if (proxyEnabled) {
       p.log.info(`External model routing: ${color.green('enabled')} — takes effect in new Claude Code sessions`);
     }
+
+    if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
+    if (options.recommended && denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
   }));

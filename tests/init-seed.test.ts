@@ -7,6 +7,7 @@ import {
   resolveSeedFeatures,
   resolveSeedFlags,
   resolveSeedPlugins,
+  resolveUnaskedPlugins,
   resolvePluginsToInstall,
   resolveInitSeed,
   resolveExistingAttributionSuppression,
@@ -603,6 +604,22 @@ describe('resolveInitSeed — re-init composability (WS1)', () => {
     }
     // languagePlugins: empty (fresh install)
     expect(seed.languagePlugins).toEqual([]);
+  });
+
+  describe('resolveUnaskedPlugins', () => {
+    const workflowDefaults = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS).workflowPlugins;
+
+    it.each([
+      ['no saved settings', null],
+      ['a HUD-only install, which saved no plugin', { workflowPlugins: [], languagePlugins: [] }],
+    ])('%s gives the defaults and the languages of the project', (_, saved) => {
+      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual([...workflowDefaults, 'devflow-go']);
+    });
+
+    it('a saved selection stays as it is', () => {
+      const saved = { workflowPlugins: ['devflow-plan'], languagePlugins: ['devflow-rust'] };
+      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual(['devflow-plan', 'devflow-rust']);
+    });
   });
 
   it('composability fix: --no-memory on re-init preserves other prior state via applyCliToggles', () => {
