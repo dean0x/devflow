@@ -32,14 +32,34 @@ const STEP_3 = '3. If `alignment_fix_count <= 2`:'
 const STEP_4 = '4. If `alignment_fix_count > 2`:'
 const ARM_LEAD = 'Any other or missing Status'
 /** The line that follows the arm: a Phase 5 report for decision ends the pass, and the user's go sets the alignment result and starts Phase 6. */
-const CONTINUE_LINE = 'After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` and start Phase 6.'
+const CONTINUE_LINE = 'After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` only if no security criterion is open or uncertain. Otherwise set it to exactly `MISALIGNED (open security criteria: {list})`. List all open or uncertain security criteria. Then start Phase 6.'
+
+const OPEN_CRITERIA_OUTPUTS = [
+  ['### Phase 9: Open PR', '### Phase 10:', [
+    'If `ALIGNMENT_RESULT` lists open security criteria, add "{n} open criteria. Not ready to merge." to `PR_DESCRIPTION_GUIDANCE`.',
+    'Omit their details and the raw `ALIGNMENT_RESULT` from all guidance.',
+  ]],
+  ['### Phase 12: Report', '## Principles', [
+    'If `ALIGNMENT_RESULT` lists open security criteria, name each as open and say "This branch is not ready to merge."',
+  ]],
+] as const
+
+function openCriteriaOutputDefects(body: string): string[] {
+  return OPEN_CRITERIA_OUTPUTS.flatMap(([start, end, clauses]) => {
+    const section = sectionBetween(body, start, end) ?? ''
+    return clauses.filter(clause => section.split(clause).length !== 2)
+  })
+}
 
 /** What the continue line must say, as the label of the defect and the text that carries it. */
 const CONTINUE_PARTS: ReadonlyArray<readonly [label: string, text: string]> = [
   ['name the Phase 5 report', 'After a Phase 5 report for decision'],
   ['hold on the user deciding to continue', 'if the user decides to continue'],
   ['set ALIGNMENT_RESULT to the user-continued value', 'set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)`'],
-  ['start Phase 6', 'start Phase 6.'],
+  ['allow user continued only with no open or uncertain security criterion', 'only if no security criterion is open or uncertain.'],
+  ['keep open criteria in ALIGNMENT_RESULT', 'Otherwise set it to exactly `MISALIGNED (open security criteria: {list})`.'],
+  ['list every open or uncertain criterion', 'List all open or uncertain security criteria.'],
+  ['start Phase 6', 'Then start Phase 6.'],
 ]
 
 /** The unindented lines of a section that open a continue line: they open "After a " and name a report for decision. */
@@ -184,6 +204,10 @@ describe('/implement Phase 5 stops on an unrouted Evaluate status', () => {
     expect(collectAlignmentStatusDefects(body), label).toEqual([])
   })
 
+  it.each(BUILDS)('%s: reports open criteria locally and gives only their count in PR guidance', (label, body) => {
+    expect(openCriteriaOutputDefects(body), label).toEqual([])
+  })
+
   describe('known-bad probes', () => {
     const [, real] = BUILDS[0] as readonly [string, string]
     const section = sectionBetween(real, PHASE5, PHASE6) as string
@@ -241,7 +265,7 @@ describe('/implement Phase 5 stops on an unrouted Evaluate status', () => {
     })
 
     it('reports a continue line that drops the ALIGNMENT_RESULT clause', () => {
-      const dropped = CONTINUE_LINE.replace(' set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` and', '')
+      const dropped = CONTINUE_LINE.replace(' set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)`', '')
       expect(dropped, 'the seed lands').not.toBe(CONTINUE_LINE)
       expect(collectAlignmentStatusDefects(seeded(CONTINUE_LINE, dropped))).toEqual(['the continue line does not set ALIGNMENT_RESULT to the user-continued value'])
     })
@@ -250,8 +274,12 @@ describe('/implement Phase 5 stops on an unrouted Evaluate status', () => {
       expect(collectAlignmentStatusDefects(seeded(CONTINUE_LINE, CONTINUE_LINE.replace('MISALIGNED (user continued)', 'ALIGNED')))).toEqual(['the continue line does not set ALIGNMENT_RESULT to the user-continued value'])
     })
 
-    it('reports a continue line that no longer starts Phase 6', () => {
-      expect(collectAlignmentStatusDefects(seeded(CONTINUE_LINE, CONTINUE_LINE.replace(' and start Phase 6.', '.')))).toEqual(['the continue line does not start Phase 6'])
+    it.each(CONTINUE_PARTS.slice(3))('reports a continue line that does not %s', (label, text) => {
+      expect(collectAlignmentStatusDefects(seeded(CONTINUE_LINE, CONTINUE_LINE.replace(text, 'Edited')))).toEqual([`the continue line does not ${label}`])
+    })
+
+    it.each(OPEN_CRITERIA_OUTPUTS.flatMap(([, , clauses]) => [...clauses]))('reports a changed output clause: %s', clause => {
+      expect(openCriteriaOutputDefects(seeded(clause, 'Edited'))).toEqual([clause])
     })
 
     it('reports a continue line that is repeated', () => {
@@ -259,7 +287,7 @@ describe('/implement Phase 5 stops on an unrouted Evaluate status', () => {
     })
 
     it('reports a continue line that holds every part but is not the pinned text', () => {
-      expect(collectAlignmentStatusDefects(seeded(CONTINUE_LINE, `${CONTINUE_LINE.replace(' start Phase 6.', ' keep the report and start Phase 6.')}`))).toEqual(['the continue line is not the pinned text'])
+      expect(collectAlignmentStatusDefects(seeded(CONTINUE_LINE, `${CONTINUE_LINE} Keep the report.`))).toEqual(['the continue line is not the pinned text'])
     })
   })
 })

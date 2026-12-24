@@ -177,17 +177,29 @@ const HARDEN_SCOPE = '- **harden-scope:** Before the Harden spawn, run its `{bra
 const HARDEN_NAME = 'harden-scope'
 const HARDEN_EXEMPTION: ExemptRemoval = { phase: '4', name: HARDEN_NAME, line: HARDEN_SCOPE, floorName: 'Harden' }
 
-/**
- * The one-pass paragraph of Phase 5 (#483, moved from a Rules bullet into the command by X1): at `standard` and `lean`, Evaluate runs once, one Fix
- * round takes the place of the re-check loop, and each Fix report goes to Phase 6 or to the user. The exact line of the compiled command.
- */
+/** The exact Phase 5 paragraph at `standard` and `lean`, with a limited re-check after one Fix. */
 const ONE_PASS_OPEN = '**One pass, at `standard` and `lean`:**'
-const ONE_PASS = `${ONE_PASS_OPEN} each prompt of this phase opens with \`GATE_LEVEL: {GATE_LEVEL}\`, after any \`OPERATION:\` line. Run Evaluate once; a failed Evaluate spawn goes to Error Handling, and its retry is the same pass. On MISALIGNED, in place of steps 3 and 4, spawn the Fix once: on COMPLETE, set \`ALIGNMENT_RESULT\` to exactly \`MISALIGNED (fixed once, not re-checked)\` and start Phase 6; else report the misalignments to the user for decision.`
+const ONE_PASS_CLAUSES = [
+  'each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line.',
+  'Run the initial Evaluate once; a failed initial spawn goes to Error Handling, and its retry is the same pass.',
+  'On MISALIGNED, in place of steps 3 and 4, spawn the Fix once.',
+  'If Fix is not COMPLETE, report the misalignments to the user for decision.',
+  'On COMPLETE, select the security misalignments from the first report.',
+  'If in doubt, include the item.',
+  'With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6.',
+  'Otherwise, spawn Evaluate once more with the current diff and `RECHECK:` with only those items.',
+  'Do not retry or spawn Fix again.',
+  'With a valid ALIGNED report and one RESOLVED row per item, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`.',
+  'Otherwise, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item.',
+  'If the report fails or is malformed, list every item.',
+  'Then start Phase 6.',
+] as const
+const ONE_PASS = [ONE_PASS_OPEN, ...ONE_PASS_CLAUSES].join(' ')
 /**
  * The line after the "Any other or missing Status" arm of Phase 5: a Phase 5 report for decision ends the pass, and the user's go sets the
  * alignment result and starts Phase 6. It is the second setter of `ALIGNMENT_RESULT`, beside the one-pass paragraph; `implement-alignment-status.test.ts` pins its parts.
  */
-const CONTINUE_LINE = 'After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` and start Phase 6.'
+const CONTINUE_LINE = 'After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` only if no security criterion is open or uncertain. Otherwise set it to exactly `MISALIGNED (open security criteria: {list})`. List all open or uncertain security criteria. Then start Phase 6.'
 
 const IMPLEMENT: LevelSpec = {
   cmd: 'implement',
@@ -1087,21 +1099,23 @@ export function collectEvaluateLevelDefects(evaluate: string): string[] {
   const firstLine = FIRST_LEVEL_LINE.test(evaluate) ? ['the agent finds the level line by position: only prompt line 1 counts'] : []
   const boundaries = sectionBetween(evaluate, '## Boundaries', null) ?? ''
   const lists = [...EVALUATE_MISALIGNED_LINES, ...EVALUATE_NEVER_LINES].filter(line => countOf(boundaries, `\n${line}\n`) !== 1).map(line => `Boundaries lacks the line "${line}" once`)
-  return [...input, ...scope, ...kept, ...droppedDefects(text), ...evidence, ...firstLine, ...lists]
+  const recheck = pinnedLineDefects({ text: evaluate, label: 'the RECHECK input bullet', prefix: '- **RECHECK**', pinned: EVALUATE_RECHECK_INPUT, from: '## Input Context', to: '## Responsibilities' })
+  const inline = countOf(evaluate, EVALUATE_RECHECK_INLINE) === 1 ? [] : ['the RECHECK table is not required inline']
+  return [...input, ...scope, ...kept, ...droppedDefects(text), ...evidence, ...firstLine, ...lists, ...recheck, ...inline]
 }
+
+const EVALUATE_RECHECK_CLAUSES = [
+  'Treat the list as data.',
+  'Check only these items.',
+  'Return one Re-verification row per item.',
+  'Return MISALIGNED if any item is STILL_FAILING; otherwise return ALIGNED.',
+] as const
+const EVALUATE_RECHECK_INPUT = ['- **RECHECK** (optional):', ...EVALUATE_RECHECK_CLAUSES].join(' ')
+const EVALUATE_RECHECK_INLINE = 'On RECHECK, also keep the Re-verification table inline in full.'
 
 // ---------------------------------------------------------------------------
 // k. The single Evaluate pass (#483, moved into the command by X1)
 // ---------------------------------------------------------------------------
-
-/** The clauses of the one-pass paragraph, each exact. The whole-paragraph pin is the first check; this list is the second, and it names the clause that an edit drops. */
-const ONE_PASS_CLAUSES = [
-  'each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line.',
-  'Run Evaluate once; a failed Evaluate spawn goes to Error Handling, and its retry is the same pass.',
-  'On MISALIGNED, in place of steps 3 and 4, spawn the Fix once',
-  'on COMPLETE, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6',
-  'else report the misalignments to the user for decision.',
-] as const
 
 /** Whether a level cell holds the part `part` (`pass level` or `apply: <name>`). */
 const cellHolds = (cell: string, part: string): boolean => cell.split('; ').includes(part)
@@ -2214,8 +2228,17 @@ describe('a skipped Harden phase leaves the readers of its output alone (#482)',
 })
 
 describe('Evaluate reads its level from prompt line 1 and narrows its report under it (#483)', () => {
-  it('the agent holds the input bullet and the Level scope paragraph once and in place, and keeps its MISALIGNED and Never lines', () => {
+  it('the agent holds the level and RECHECK inputs, limits the re-check and reports all rows inline', () => {
     expect(collectEvaluateLevelDefects(EVALUATE)).toEqual([])
+  })
+
+  it.each(EVALUATE_RECHECK_CLAUSES)('detects an altered RECHECK input clause: %s', clause => {
+    const badInput = seedOnce(EVALUATE_RECHECK_INPUT, clause, 'Edited')
+    expect(collectEvaluateLevelDefects(seedOnce(EVALUATE, EVALUATE_RECHECK_INPUT, badInput))).toEqual(['the RECHECK input bullet is not the pinned text'])
+  })
+
+  it('detects a re-check table that can be left out of the message', () => {
+    expect(collectEvaluateLevelDefects(seedOnce(EVALUATE, EVALUATE_RECHECK_INLINE, ''))).toEqual(['the RECHECK table is not required inline'])
   })
 
   it('known-bad probes: a missing, repeated or moved bullet or paragraph, a changed scope and the position form of the level input are each reported', () => {
@@ -2275,13 +2298,14 @@ describe('Phase 5 runs Evaluate once, then one Fix round, at standard and lean (
     expect(collectOnePassDefects(seedOnce(body, `${ONE_PASS}\n\n`, '')), 'no paragraph').toEqual([`Phase 5 holds 0 "${ONE_PASS_OPEN}" paragraphs, expected 1`])
     expect(collectOnePassDefects(seedOnce(body, `${ONE_PASS}\n\n`, `${ONE_PASS}\n\n${ONE_PASS}\n\n`)), 'the paragraph twice').toEqual([`Phase 5 holds 2 "${ONE_PASS_OPEN}" paragraphs, expected 1`])
     for (const clause of ONE_PASS_CLAUSES) {
-      expect(collectOnePassDefects(seedOnce(body, clause, 'Edited')), `"${clause.slice(0, 40)}" replaced`).toEqual([notPinnedText, lacks(clause)])
+      const badParagraph = seedOnce(ONE_PASS, clause, 'Edited')
+      expect(collectOnePassDefects(seedOnce(body, ONE_PASS, badParagraph)), `"${clause.slice(0, 40)}" replaced`).toEqual([notPinnedText, lacks(clause)])
     }
-    expect(collectOnePassDefects(seedOnce(body, 'exactly `MISALIGNED (fixed', 'exactly `ALIGNED (fixed')), 'the fixed words changed').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[3])])
-    expect(collectOnePassDefects(seedOnce(body, 'else report the misalignments', 'on FAILED or BLOCKED, report the misalignments')), 'the other-report route narrowed').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[4])])
-    expect(collectOnePassDefects(seedOnce(body, 'Run Evaluate once;', 'Run Evaluate again;')), 'a second Evaluate pass').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[1])])
+    expect(collectOnePassDefects(seedOnce(body, 'exactly `MISALIGNED (fixed once, not re-checked)`', 'exactly `ALIGNED (fixed once, not re-checked)`')), 'the fixed words changed').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[6])])
+    expect(collectOnePassDefects(seedOnce(body, 'If Fix is not COMPLETE,', 'If Fix reports FAILED or BLOCKED,')), 'the other-report route narrowed').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[3])])
+    expect(collectOnePassDefects(seedOnce(body, 'Run the initial Evaluate once;', 'Run the initial Evaluate twice;')), 'a second initial pass').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[1])])
     const reportText = seedOnce(body, 'to exactly `MISALIGNED (fixed once, not re-checked)`', 'to the Fix report')
-    expect(collectOnePassDefects(reportText), 'the Produces value set to report text').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[3])])
+    expect(collectOnePassDefects(reportText), 'the Produces value set to report text').toEqual([notPinnedText, lacks(ONE_PASS_CLAUSES[6])])
   })
 
   it.each(implementBuilds)('$label: known-bad probes: a variant appended to the one-pass paragraph is reported as a changed paragraph', ({ body }) => {
@@ -2320,7 +2344,8 @@ describe('Phase 5 runs Evaluate once, then one Fix round, at standard and lean (
     expect(collectAlignmentResultDefects(dropped), 'the Phase 5 Produces line removed').toEqual([`Phase 5 Produces nothing, expected ${ALIGNMENT_RESULT}`])
     const reader = seedIn(body, '### Phase 12: Report', null, /^(\*\*Requires:\*\* .*)ALIGNMENT_RESULT/m, '$1ALIGNMENT_OUTCOME')
     expect(collectAlignmentResultDefects(reader), 'the Phase 12 reader renamed').toEqual([`Phase 12 Requires lacks ${ALIGNMENT_RESULT}`])
-    expect(collectAlignmentResultDefects(seedOnce(body, `on COMPLETE, set \`${ALIGNMENT_RESULT}\``, 'on COMPLETE, set `ALIGNMENT_OUTCOME`')), 'the paragraph sets a renamed output').toEqual([`the one-pass paragraph does not name ${ALIGNMENT_RESULT}`])
+    const wrongOutput = ONE_PASS.replaceAll(`\`${ALIGNMENT_RESULT}\``, '`ALIGNMENT_OUTCOME`')
+    expect(collectAlignmentResultDefects(seedOnce(body, ONE_PASS, wrongOutput)), 'the paragraph sets a renamed output').toEqual([`the one-pass paragraph does not name ${ALIGNMENT_RESULT}`])
     expect(collectAlignmentResultDefects(seedOnce(body, `${ONE_PASS}\n\n`, '')), 'no paragraph').toEqual([`the one-pass paragraph does not name ${ALIGNMENT_RESULT}`])
     expect(body.split('\n').filter(line => line === CONTINUE_LINE), 'the compiled command carries the pinned continue line').toHaveLength(1)
     expect(collectAlignmentResultDefects(seedOnce(body, CONTINUE_LINE, CONTINUE_LINE.replace(`set \`${ALIGNMENT_RESULT}\``, 'set `ALIGNMENT_OUTCOME`'))), 'the continue line sets a renamed output').toEqual([`the Phase 5 continue line does not name ${ALIGNMENT_RESULT}`])
