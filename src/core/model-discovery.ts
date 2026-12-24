@@ -112,8 +112,8 @@ const DISCOVERY_ARGV = ['models', '--json', '--schema-version', '4'] as const;
 /** D-CLAUDE-CATALOG: Schema 3 lists the Claude models that Claude Code can use. */
 const CLAUDE_DISCOVERY_ARGV = ['models', '--json', '--schema-version', '3', '--client', 'claude-code'] as const;
 const CLAUDE_MODEL_FAMILIES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES);
-/** A family and its version. The two-digit limit keeps a date from reading as a version part. */
-const CLAUDE_FAMILY_ID_RE = /^claude-([a-z]+)-(\d{1,2}(?:-\d{1,2})*)$/;
+/** A family and its version. A release date at the end is not a version part. */
+const CLAUDE_FAMILY_ID_RE = /^claude-([a-z]+)-(\d{1,2}(?:-\d{1,2})*)(?:-\d{8})?$/;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -394,17 +394,20 @@ export function parseClaudeModelsJson(raw: string): Result<ParsedClaudeCatalog> 
 
 type DiscoverySpec<T> = Readonly<{
   prefix: string;
+  /** The prefix of the older reply form. A live write removes its entries. */
+  retiredPrefix: string;
   argv: readonly string[];
   parse: (raw: string) => Result<T>;
   allowOtherVersions: boolean;
 }>;
 
 const EXTERNAL_SPEC = {
-  prefix: 'external-models-v2-', argv: DISCOVERY_ARGV, parse: parseModelsJson, allowOtherVersions: true,
+  prefix: 'external-models-v2-', retiredPrefix: 'external-models-v1-', argv: DISCOVERY_ARGV, parse: parseModelsJson, allowOtherVersions: true,
 } satisfies DiscoverySpec<ParsedCatalog>;
 /** D-CLAUDE-CATALOG: Another relay version cannot prove that a Claude id is still available. */
 const CLAUDE_SPEC = {
-  prefix: 'claude-models-v2-', argv: CLAUDE_DISCOVERY_ARGV, parse: parseClaudeModelsJson, allowOtherVersions: false,
+  prefix: 'claude-models-v2-', retiredPrefix: 'claude-models-v1-', argv: CLAUDE_DISCOVERY_ARGV, parse: parseClaudeModelsJson,
+  allowOtherVersions: false,
 } satisfies DiscoverySpec<ParsedClaudeCatalog>;
 
 // ---------------------------------------------------------------------------
@@ -488,14 +491,16 @@ function isFresh(entry: CacheEntry): boolean {
 }
 
 /** Keep at most three cache entries per catalog. */
-async function pruneOldEntries(cacheDir: string, prefix: string, logPath: string): Promise<void> {
+async function pruneOldEntries(
+  cacheDir: string, { prefix, retiredPrefix }: Pick<DiscoverySpec<unknown>, 'prefix' | 'retiredPrefix'>, logPath: string,
+): Promise<void> {
   try {
     const folders = prepareModelCacheFolder(cacheDir);
     if (!folders.ok) {
       await reportCacheFolderError(logPath, folders.error);
       return;
     }
-    const isRetired = (name: string) => prefix === EXTERNAL_SPEC.prefix && name.startsWith('external-models-v1-');
+    const isRetired = (name: string) => name.startsWith(retiredPrefix);
     const candidates: { filename: string; timestamp: number }[] = [];
     for (const filename of cacheEntries(cacheDir, name => name.startsWith(prefix) || isRetired(name))) {
       if (filename.includes('.json.tmp.') || (isRetired(filename) && filename.endsWith('.json'))) {
@@ -685,7 +690,7 @@ async function discoverModels<T>(spec: DiscoverySpec<T>, cacheDir: string, logPa
       if (parsed.ok) {
         if (key !== undefined) {
           await writeCache(cacheDir, key, result.stdout, CACHE_TTL_MS);
-          await pruneOldEntries(cacheDir, spec.prefix, logPath);
+          await pruneOldEntries(cacheDir, spec, logPath);
         }
         return { known: true, ...parsed.value, source: 'live' };
       }

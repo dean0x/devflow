@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import * as relayConfig from 'subswitch/dist/config.js';
-import { CLAUDE_MODELS } from 'subswitch/dist/claude-models.js';
+import { CLAUDE_MODELS, claudeResolver } from 'subswitch/dist/claude-models.js';
 import { buildRedirectTable, redirectSummary } from 'subswitch/dist/model-redirect.js';
 import { isReservedAnthropicName } from 'subswitch/dist/models.js';
 import { buildPickerCatalog } from 'subswitch/dist/models-catalog.js';
@@ -249,14 +249,16 @@ describe('real relay binary', () => {
     ]);
   });
 
-  it('maps opus, sonnet, haiku and fable through the Claude model list', () => {
+  it('selects the same opus, sonnet, haiku and fable models as the relay', () => {
     const catalog = run(['models', '--json', '--schema-version', '3', '--client', 'claude-code'], { port });
     expect(catalog.status).toBe(0);
     const parsed = parseClaudeModelsJson(catalog.stdout.toString('utf8'));
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
+    const resolve = claudeResolver({});
     for (const alias of ['opus', 'sonnet', 'haiku', 'fable']) {
       expect(parsed.value.aliasToId.get(alias)).toMatch(/^claude-/);
+      expect(parsed.value.aliasToId.get(alias)).toBe(resolve(alias));
     }
   });
 });

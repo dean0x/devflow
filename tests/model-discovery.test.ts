@@ -656,7 +656,8 @@ describe('Claude model discovery', () => {
     ['a zero part is higher than a missing part', ['claude-opus-5', 'claude-opus-5-0'], 'claude-opus-5-0'],
     ['parts compare as numbers', ['claude-opus-5-9', 'claude-opus-5-10'], 'claude-opus-5-10'],
     ['the first part decides', ['claude-opus-4-9', 'claude-opus-5'], 'claude-opus-5'],
-    ['a dated id is not a version', ['claude-opus-4-20250514', 'claude-opus-4-6'], 'claude-opus-4-6'],
+    ['a date is not a version part', ['claude-opus-4-20250514', 'claude-opus-4-6'], 'claude-opus-4-6'],
+    ['a dated id keeps its version', ['claude-opus-5', 'claude-opus-5-5-20261101'], 'claude-opus-5-5-20261101'],
     ['an id with other text is not a version', ['claude-opus-5-preview', 'claude-opus-4-6'], 'claude-opus-4-6'],
   ])('selects the highest family version in each list order: %s', (_name, claude, highest) => {
     for (const list of [claude, [...claude].reverse()]) {
@@ -867,6 +868,21 @@ describe('Claude model discovery', () => {
     expect(discovery.getClaudeModelsCached(cacheDir, version)).toMatchObject({ known: true });
     expect(discovery.getClaudeModelsCached(cacheDir, '0.12.0')).toEqual({ known: false });
     expect(getExternalModelsCached(cacheDir)).toEqual({ known: false });
+  });
+
+  it('ignores entries of the older form and prunes only those after a live write', async () => {
+    const linked = 'claude-models-v1-linked.json';
+    const unrelated = path.join(cacheDir, 'unrelated.json');
+    await writeCache(cacheDir, `claude-models-v1-${version}`, payload, CACHE_TTL_MS);
+    await fsAsync.writeFile(unrelated, 'keep');
+    await fsAsync.symlink(unrelated, path.join(cacheDir, linked));
+    expect(discovery.getClaudeModelsCached(cacheDir, version)).toEqual({ known: false });
+
+    expect(await discovery.discoverClaudeModels(cacheDir, logPath, {
+      resolveProxyBin, spawnAndCollect: async () => ({ exitCode: 0, stdout: payload, timedOut: false }),
+    })).toMatchObject({ known: true, source: 'live' });
+    expect((await fsAsync.readdir(cacheDir)).sort()).toEqual([linked, `claude-models-v2-${version}.json`, 'unrelated.json'].sort());
+    await expect(fsAsync.readFile(unrelated, 'utf8')).resolves.toBe('keep');
   });
 
   it('degrades to unknown after a failed live discovery for a different version', async () => {
