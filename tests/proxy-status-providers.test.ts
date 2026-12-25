@@ -25,7 +25,7 @@ vi.mock('@clack/prompts', () => ({
   intro: vi.fn(),
   note: vi.fn(),
   log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
-  spinner: vi.fn(() => ({ start: vi.fn(), stop: vi.fn(), message: vi.fn() })),
+  spinner: vi.fn(() => ({ start: vi.fn(), stop: vi.fn(), message: vi.fn(), clear: vi.fn() })),
 }));
 
 let home: string;

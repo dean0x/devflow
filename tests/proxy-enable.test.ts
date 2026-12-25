@@ -44,7 +44,7 @@ import {
 } from '../src/cli/commands/proxy.js';
 
 vi.mock('@clack/prompts', async importOriginal => ({ ...await importOriginal<typeof p>(), confirm: vi.fn(),
-  spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn() }),
+  spinner: () => ({ start: vi.fn(), message: vi.fn(), stop: vi.fn(), clear: vi.fn() }),
 }));
 
 const PORT = 49152;

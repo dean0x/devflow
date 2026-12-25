@@ -99,6 +99,11 @@ const unwrappedStdout = Object.assign(
   { columns: Number.MAX_SAFE_INTEGER },
 );
 
+/** The output option for a clack call that wraps: stdout itself only when it has a known width. */
+function wrapOutput(): { output?: Writable } {
+  return process.stdout.columns > 0 ? {} : { output: unwrappedStdout };
+}
+
 /**
  * The one note function of the CLI. No command calls `p.note` itself.
  *
@@ -109,10 +114,7 @@ const unwrappedStdout = Object.assign(
  * terminal that reports 0 columns has no known width either.
  */
 export function clackNote(message: string, title: string): void {
-  p.note(message, title, {
-    format: color.dim,
-    ...(process.stdout.columns > 0 ? {} : { output: unwrappedStdout }),
-  });
+  p.note(message, title, { format: color.dim, ...wrapOutput() });
 }
 
 /**
@@ -120,28 +122,18 @@ export function clackNote(message: string, title: string): void {
  *
  * D-SPINNER-STOP: clack prints nothing for a `stop` on a spinner that does not run. The installer
  * stops the spinner of `init` before `init` reports its last steps through it, for example
- * the sudo message and "Installation complete". This adapter prints the line in that case too.
- * It also drops the dots at the end of a stop message, as a finished step shows none.
+ * the sudo message and "Installation complete". A signal also stops it. So this adapter only clears
+ * the clack spinner and prints each stop line itself. It drops the dots at the end of a stop
+ * message, as a finished step shows none.
  */
 export function clackSpinner(): Spinner {
-  const spinner = p.spinner();
-  let running = false;
+  const spinner = p.spinner(wrapOutput());
   return {
-    start(message = '') {
-      running = true;
-      spinner.start(message);
-    },
-    message(message = '') {
-      spinner.message(message);
-    },
+    start: spinner.start,
+    message: spinner.message,
     stop(message = '') {
-      const text = message.replace(/\.+$/, '');
-      if (running) {
-        running = false;
-        spinner.stop(text);
-      } else {
-        process.stdout.write(`${color.green(p.S_STEP_SUBMIT)}  ${text}\n`);
-      }
+      spinner.clear();
+      process.stdout.write(`${color.green(p.S_STEP_SUBMIT)}  ${message.replace(/\.+$/, '')}\n`);
     },
   };
 }

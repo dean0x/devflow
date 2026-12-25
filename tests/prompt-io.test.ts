@@ -151,6 +151,19 @@ describe('the note and the spinner', () => {
     expect(out).toBe('│\n◇  Files copied\n◇  Asks for the password\n◇  Complete\n');
   });
 
+  it('prints the stop line after a signal stopped the spinner', () => {
+    const out = printed(undefined, () => {
+      const before = process.listeners('SIGINT');
+      const spinner = clackSpinner();
+      spinner.start('Work');
+      const added = process.listeners('SIGINT').filter(listener => !before.includes(listener));
+      expect(added).toHaveLength(1);
+      added[0]('SIGINT');
+      spinner.stop('Complete');
+    });
+    expect(out).toBe('│\n■  Canceled\n◇  Complete\n');
+  });
+
   it('is the only way that the CLI prints a note or a spinner', async () => {
     const root = path.resolve(import.meta.dirname, '../src');
     const files = (await fs.readdir(root, { recursive: true })).filter(file => file.endsWith('.ts'));
