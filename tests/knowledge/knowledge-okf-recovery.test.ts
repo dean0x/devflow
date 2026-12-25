@@ -231,7 +231,9 @@ it.each([
   expect(result.notices.filter(line => line.startsWith('KB_RECOVERY:'))).toEqual([
     `KB_RECOVERY: failed (git proof; site=${site}; git=${command}; timeout=yes; exit=none; signal=SIGKILL)`,
   ]);
-  expect(result.line).toContain('KB_MIGRATION: failed (recovery; the next write tries again)');
+  // A stopped update-index can leave a Git lock that a person must remove.
+  const retry = command === 'update-index' ? '' : '; the next write tries again';
+  expect(result.line).toContain(`KB_MIGRATION: failed (recovery${retry})`);
   expect(f.head()).toBe(head);
   expect(f.layers(KB)).toEqual(site === 'finish-index-proof' ? [OKF, OKF, OKF] : layers);
   expect(f.read(JOURNAL)).toBe(bytes);
@@ -297,6 +299,32 @@ it.each([true, false])('finishes stale index entries only for a proved commit (%
   expect(f.layers('unrelated')).toEqual(['staged\n', 'staged\n', 'base\n']);
   expect(existsSync(f.path(JOURNAL))).toBe(false);
 });
+
+it('finishes many index entries in calls of less than 64 KB', async () => {
+  const f = fixture();
+  const names = Array.from({ length: 300 }, (_, i) => KB.replace('/a/', `/${'s'.repeat(46)}-${String(i).padStart(3, '0')}/`));
+  for (const name of names) f.write(name, LEGACY);
+  f.git('add', '--', '.devflow');
+  f.git('commit', '-qm', 'many files');
+  const base = f.head();
+  const before = f.git('rev-parse', `HEAD:${KB}`).trim();
+  for (const name of names) f.write(name, OKF);
+  f.git('commit', '-qam', message);
+  const after = f.git('rev-parse', `HEAD:${names[0]}`).trim();
+  f.git('read-tree', base);
+  f.write(JOURNAL, [`devflow-knowledge-journal 1\ntoken ${token}\nbranch refs/heads/main\nbase ${base}\nobject-format sha1`,
+    ...names.map((name) => `100644 ${before} ${after} ${name}`), ''].join('\n'), 0o600);
+  const inputs: number[] = [];
+  const exec: Exec = (file, args, options) => {
+    if (args.includes('update-index')) inputs.push(options.input?.length ?? 0);
+    return execFileSync(file, args, options);
+  };
+  const result = await f.migrate({ exec, cut: (point) => { if (point === 'before-journal') throw new Error('stop fresh conversion'); } });
+  expect(result.notices).toContain('KB_RECOVERY: done (0 undone, 300 finished) — kept: none');
+  expect(inputs).toHaveLength(2);
+  expect(Math.max(...inputs)).toBeLessThan(64 * 1024);
+  expect(f.git('diff', '--cached', '--name-only')).toBe('');
+}, cutTestTimeout(1));
 
 it.each(['disk', 'stage', 'HEAD'] as const)('keeps changes to the %s layer after a kill', async (changed) => {
   const f = fixture();

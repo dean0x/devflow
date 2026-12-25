@@ -19,6 +19,8 @@ const MAX_OUTPUT = 20;
 const GIT_BYTES = 1024 * 1024;
 // Each full blob batch holds at least half a Git buffer. Reserve one final partial batch.
 const MAX_BLOB_BATCHES = Math.ceil(MAX_INVENTORY_BYTES / (GIT_BYTES / 2)) + 1;
+// Keeps each update-index input below 64 KB, also with SHA-256 IDs and the longest slugs.
+const INDEX_BATCH = 256;
 const JOURNAL_BYTES = 256 * 1024;
 const JOURNAL_VERSION = 'devflow-knowledge-journal 1';
 const ATTRS = ['filter', 'text', 'eol', 'ident', 'working-tree-encoding'];
@@ -1169,7 +1171,9 @@ function writtenPaths(ctx, targets, written, descriptions) {
 }
 
 const migrationResult = (status, code, paths, notices, commit) => ({ status, code, paths, notices, commit });
-const retryNote = (ctx) => ctx.gitTimedOut?.() ? '; the next write tries again' : '';
+const retryNote = (ctx) => ctx.readTimedOut() ? '; the next write tries again' : '';
+// For a result that a person may have to clear, for example a Git lock that stays.
+const withoutRetry = (ctx) => ({ ...ctx, readTimedOut: () => false });
 const skippedMigration = (error, ctx) => migrationResult(`skipped (${error.reason}${retryNote(ctx)})`, 2, error.paths, ctx.notices);
 const failedMigration = (error, ctx) => migrationResult(`failed (${failureReason(error)}${retryNote(ctx)})`, 1, error.paths, ctx.notices);
 
@@ -1264,8 +1268,8 @@ async function applyTargets(ctx, store, admission, plan, targets, staged) {
   const result = await scopedCommit(ctx, names);
   // Resolve the branch and HEAD after every child result, even on interrupt.
   const head = headAt(ctx, info);
+  if (!result) return failedMigration(fail(head.ok ? 'head unknown' : head.reason, names), withoutRetry(ctx));
   if (!head.ok) return failedMigration(fail(head.reason, names), ctx);
-  if (!result) return failedMigration(fail('head unknown', names), ctx);
   if (head.branch !== info.branch || (result.status !== 0 && head.base !== info.base)) {
     return failedMigration(fail('head moved', names), ctx);
   }
@@ -1387,9 +1391,12 @@ async function finishRecovery(ctx, info, index, actions) {
   if (actions.some(({ target }) => !sameContents(target, targetNow(ctx, target)))) return fail('target changed');
   // --index-info takes literal names, not a pathspec. All names and OIDs came
   // from the journal grammar and the index and HEAD proofs above.
-  const input = actions.map(({ target, record }) => `100644 ${record.after}\t${target.name}\0`).join('');
-  const updated = ctx.git(['update-index', '-z', '--index-info'], input);
-  if (updated?.status !== 0 || updated.bytes.length) return proofFailure(ctx, 'finish-update-index');
+  for (let i = 0; i < actions.length; i += INDEX_BATCH) {
+    const input = actions.slice(i, i + INDEX_BATCH)
+      .map(({ target, record }) => `100644 ${record.after}\t${target.name}\0`).join('');
+    const updated = ctx.git(['update-index', '-z', '--index-info'], input);
+    if (updated?.status !== 0 || updated.bytes.length) return proofFailure(ctx, 'finish-update-index');
+  }
   const after = indexAt(ctx, info, names);
   if (!after.ok || !actions.every(({ target, record }) => cleanIndexEntry(after.paths.get(target.name), record.after))) {
     return proofFailure(ctx, 'finish-index-proof');
@@ -1527,14 +1534,10 @@ function locateInventoryRoot() {
   catch { return fail('error'); }
 }
 
-function openInvocation(deps, migration = false) {
+function openInvocation(deps, onGitFailure) {
+  const migration = Boolean(onGitFailure);
   const cwd = fs.realpathSync(deps.cwd ?? process.cwd());
-  let lastFailure = null;
-  let timedOut = false;
-  const run = runner(deps, migration, migration ? (failure) => {
-    lastFailure = failure;
-    timedOut ||= failure.timedOut;
-  } : undefined);
+  const run = runner(deps, migration, onGitFailure);
   const baseEnv = deps.env ?? process.env;
   const bootstrap = bootstrapGitEnv(baseEnv);
   const location = locate(run, cwd, bootstrap);
@@ -1548,8 +1551,7 @@ function openInvocation(deps, migration = false) {
   const installed = libraries();
   const libs = deps.read ? { ...installed, read: deps.read } : installed;
   const env = gitEnv(libs.scrub(baseEnv));
-  return { ...location, libs, env, git: git.bind(null, run, location.root, env), run,
-    lastGitFailure: () => lastFailure, gitTimedOut: () => timedOut };
+  return { ...location, libs, env, git: git.bind(null, run, location.root, env), run };
 }
 
 function busyMigration(ctx, lockPaths) {
@@ -1562,7 +1564,7 @@ function busyMigration(ctx, lockPaths) {
   const gitTemps = scan(path.dirname(ctx.meta.lock), MAX_ENTRIES);
   const count = gitTemps.ok ? gitTemps.names.filter((name) => LOCK_TEMP.test(name) || name.startsWith(`${JOURNAL}.new-`)).length : 0;
   if (count) ctx.notices.push(`KB_LOCK_TEMPS: kept (${count})`);
-  return skippedMigration(fail('lock held', [...lockPaths, ...targets]), ctx);
+  return skippedMigration(fail('lock held', [...lockPaths, ...targets]), withoutRetry(ctx));
 }
 
 async function migrate(deps) {
@@ -1584,9 +1586,16 @@ async function migrate(deps) {
     return { ok: true };
   };
   for (const signal of signals) process.on(signal, interrupt);
-  const ctx = { notices, cut, deps };
+  let lastFailure = null;
+  let readTimedOut = false;
+  const onGitFailure = (failure) => {
+    lastFailure = failure;
+    // A stopped update-index can leave a Git lock that a person must remove.
+    readTimedOut ||= failure.timedOut && failure.command !== 'update-index';
+  };
+  const ctx = { notices, cut, deps, lastGitFailure: () => lastFailure, readTimedOut: () => readTimedOut };
   try {
-    const open = openInvocation(deps, true);
+    const open = openInvocation(deps, onGitFailure);
     if (!open.ok) return skippedMigration(open, ctx);
     const { root, libs, git, run, env } = open;
     const meta = pathsForMetadata(git, root);
@@ -1616,7 +1625,7 @@ async function migrate(deps) {
       if (await releaseLock(lock, deps.cut ? cut : undefined)) {
         const kept = cleanLockTemps(ctx.meta, ctx.libs, ctx.identity, ctx.probePid);
         if (kept) notices.push(`KB_LOCK_TEMPS: kept (${kept})`);
-      } else if (result.status !== 'failed (lock changed)') {
+      } else if (!result.status.startsWith('failed (lock changed')) {
         const lockPath = path.relative(ctx.root, ctx.meta.lock);
         const commit = result.commit ? `; commit ${result.commit.slice(0, 12)}` : '';
         result = { ...failedMigration(fail(`cleanup${commit}`, [lockPath, ...result.paths]), ctx), lockPath };
@@ -1692,7 +1701,7 @@ function check(slug, deps) {
 
 function dispatch(mode, slug, argc, deps) {
   if (mode === 'migrate') {
-    return argc === 3 ? migrate(deps).then(migrationLine) : migrationLine(skippedMigration(fail('arguments'), { notices: [] }));
+    return argc === 3 ? migrate(deps).then(migrationLine) : migrationLine(migrationResult('skipped (arguments)', 2, [], []));
   }
   if (mode !== 'check' || argc !== 4 || typeof slug !== 'string' || !/^[a-z0-9-]{1,50}$(?![\s\S])/.test(slug)) {
     return refused(fail('bad slug'), []);

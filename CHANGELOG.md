@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The knowledge conversion no longer stops on a large file on a Mac.** Devflow calculates the Git ID of each file itself. Before, one Git command could stop on a file of more than about 64 KB, and Devflow skipped the conversion after 30 seconds.
-- **A conversion that times out says what occurs next.** If a Git command does not answer in time, the result line says that the next write tries again. You do not repair files by hand.
+- **A knowledge conversion that waits too long for Git says what occurs next.** If a Git read does not answer in time, the conversion line says that the next write tries again.
 
 ---
 
