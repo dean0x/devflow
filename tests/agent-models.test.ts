@@ -180,12 +180,12 @@ describe('readAgentMapping', () => {
     expect(warnings[0]).toContain('code');
   });
 
-  it('preserves the retired memory row on save without warning or counting it', async () => {
+  it.each(['memory', 'refactor', 'code-edit'])('preserves the %s row on save without warning or counting it', async name => {
     const model = 'cursor:composer-2.5';
-    const memory = { model, effort: 'low', fallback: ['sol'], triggers: ['limit'] };
+    const row = { model, effort: 'low', fallback: ['sol'], triggers: ['limit'] };
     const warnings: string[] = [];
     const file = path.join(dir, 'agent-models.json');
-    await fs.writeFile(file, JSON.stringify({ version: 1, agents: { memory } }));
+    await fs.writeFile(file, JSON.stringify({ version: 1, agents: { [name]: row } }));
 
     const result = await readAgentMapping(dir, { onWarning: warning => warnings.push(warning) });
 
@@ -195,7 +195,7 @@ describe('readAgentMapping', () => {
     expect(countHeldAgents(result.value, { kind: 'absent' }, { known: false })).toBe(0);
     const agents = { ...result.value.agents, curate: { model: 'sonnet' } };
     expect(await saveAgentMapping(dir, { ...result.value, agents })).toEqual({ ok: true, value: undefined });
-    expect(JSON.parse(await fs.readFile(file, 'utf-8')).agents).toEqual({ memory, curate: agents.curate });
+    expect(JSON.parse(await fs.readFile(file, 'utf-8')).agents).toEqual({ [name]: row, curate: agents.curate });
   });
 
   it('returns error for bad JSON', async () => {

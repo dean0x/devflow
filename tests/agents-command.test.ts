@@ -1776,9 +1776,9 @@ describe('applySetMapping — effort inherit', () => {
 // ---------------------------------------------------------------------------
 
 describe('validateSetArgs for retired agents', () => {
-  it('refuses the retired agent before it validates the model', () => {
-    expect(validateSetArgs({ model: 'invalid model' }, { known: false }, 'memory')).toEqual({
-      ok: false, error: 'The agent memory was removed in 4.0.0. Nothing was changed.',
+  it.each(['memory', 'refactor', 'code-edit'])('refuses %s before it validates the model', name => {
+    expect(validateSetArgs({ model: 'invalid model' }, { known: false }, name)).toEqual({
+      ok: false, error: `The agent ${name} was removed in 4.0.0. Nothing was changed.`,
     });
   });
 

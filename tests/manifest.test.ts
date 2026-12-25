@@ -1292,18 +1292,18 @@ describe('syncManifestFeature', () => {
     expect(updated!.plugins).toEqual(['devflow-core-skills']);
   });
 
-  it('can update the security field in a manifest that has it', async () => {
+  it.each(['user', 'none'] as const)('sets security to %s and keeps the install format', async security => {
     const withSecurity: ManifestData = {
       ...baseManifest,
-      features: { ...baseManifest.features, security: 'none' },
+      installFormat: 1,
+      features: { ...baseManifest.features, security: security === 'none' ? 'user' : 'none' },
     };
     await writeManifest(tmpDir, withSecurity);
 
-    await syncManifestFeature(tmpDir, 'security', 'user');
+    await syncManifestFeature(tmpDir, 'security', security);
 
-    const updated = await readManifest(tmpDir);
-    expect(updated).not.toBeNull();
-    expect(updated!.features.security).toBe('user');
+    const updated: unknown = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8'));
+    expect(updated).toMatchObject({ installFormat: 1, features: { security } });
   });
 });
 
@@ -1393,20 +1393,20 @@ describe('proxy feature field', () => {
     expect(result!.features.proxy).toBe(true);
   });
 
-  it('syncManifestFeature can toggle proxy', async () => {
+  it.each([true, false])('sets proxy to %s and keeps the install format', async proxy => {
     const data: ManifestData = {
       version: '2.0.0',
+      installFormat: 1,
       plugins: ['devflow-core-skills'],
       scope: 'user',
-      features: { ambient: true, memory: true, hud: false, knowledge: false, learning: false, rules: true, flags: [], proxy: false },
+      features: { ambient: true, memory: true, hud: false, knowledge: false, learning: false, rules: true, flags: [], proxy: !proxy },
       installedAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
     await writeManifest(tmpDir, data);
-    await syncManifestFeature(tmpDir, 'proxy', true);
-    const result = await readManifest(tmpDir);
-    expect(result).not.toBeNull();
-    expect(result!.features.proxy).toBe(true);
+    await syncManifestFeature(tmpDir, 'proxy', proxy);
+    const updated: unknown = JSON.parse(await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8'));
+    expect(updated).toMatchObject({ installFormat: 1, features: { proxy } });
   });
 });
 

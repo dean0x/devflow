@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ROOT, requireBuiltCli } from './helpers.js';
 import {
-  createSandbox, diffTree, excludeGit, readPackageVersion, readSandbox, readTree, removeSandbox,
+  createSandbox, diffTree, excludeGit, installedHooks, readPackageVersion, readSandbox, readTree, removeSandbox,
   runCli, runCliOk, sandboxChildEnv, SUBPROCESS_TIMEOUT_MS, type Sandbox,
 } from './install-snapshot-helpers.js';
 
@@ -44,13 +44,28 @@ function installV3(sb: Sandbox): string {
   return manifest;
 }
 
-function allPartialsRefuse(sb: Sandbox): void {
-  const before = readSandbox(sb);
+function unreadableManifestReader(sb: Sandbox, manifest: string): () => ReturnType<typeof readSandbox> {
+  const mode = statSync(manifest).mode & 0o777;
+  chmodSync(manifest, 0o000);
+  expect(() => readFileSync(manifest)).toThrow(/EACCES/);
+  return () => {
+    expect(statSync(manifest).mode & 0o777).toBe(0o000);
+    chmodSync(manifest, mode);
+    try {
+      return readSandbox(sb);
+    } finally {
+      chmodSync(manifest, 0o000);
+    }
+  };
+}
+
+function allPartialsRefuse(sb: Sandbox, snapshot = () => readSandbox(sb)): void {
+  const before = snapshot();
   for (const args of PARTIALS) {
     const { status, output } = runCli(sb, args);
     expect(status, `${args.join(' ')}: ${output}`).toBe(1);
     expect(output).toContain(args[0] === 'init' ? INIT_REFUSAL : UNINSTALL_REFUSAL);
-    expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
+    expect(diffTree(before, snapshot())).toEqual({ added: [], modified: [], removed: [] });
   }
 }
 
@@ -83,8 +98,9 @@ describe('version 3 installs', () => {
   });
   afterEach(() => removeSandbox(sb));
 
-  it.each(['version 3', 'missing manifest', 'missing version', 'unreadable manifest', 'old mark'])(
-    'refuses partial commands before any writes: %s', (state) => {
+  it.for(['version 3', 'missing manifest', 'missing version', 'unreadable manifest', 'missing features', 'permission denied', 'old mark'])(
+    'refuses partial commands before any writes: %s', (state, ctx) => {
+      if (state === 'permission denied' && process.getuid?.() === 0) ctx.skip();
       const data = readManifestJson(manifest);
       switch (state) {
         case 'missing manifest': unlinkSync(manifest); break;
@@ -93,6 +109,14 @@ describe('version 3 installs', () => {
           writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 1 }));
           break;
         case 'unreadable manifest': writeFileSync(manifest, 'not JSON'); break;
+        case 'missing features':
+          delete data.features;
+          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 1 }));
+          break;
+        case 'permission denied':
+          writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 1 }));
+          allPartialsRefuse(sb, unreadableManifestReader(sb, manifest));
+          return;
         case 'old mark': writeFileSync(manifest, JSON.stringify({ ...data, installFormat: 0 })); break;
       }
       allPartialsRefuse(sb);
@@ -251,6 +275,14 @@ describe('version 3 installs', () => {
     expect(diffTree(before, readSandbox(sb))).toEqual({ added: [], modified: [], removed: [] });
   });
 
+  it('stores a model choice for Curate', () => {
+    runCliOk(sb, INIT);
+    runCliOk(sb, ['agents', '--set', 'curate', '--model', 'sonnet']);
+
+    const mapping: unknown = readManifestJson(join(sb.home, '.devflow', 'agent-models.json'));
+    expect(mapping).toMatchObject({ agents: { curate: { model: 'sonnet' } } });
+  }, 120_000);
+
   it('recovers individual choices from a versionless manifest', () => {
     const data = readManifestJson(manifest);
     delete data.version;
@@ -345,7 +377,7 @@ describe('version 3 installs', () => {
     expect(readManifestJson(manifest).installFormat).toBe(upgraded.installFormat);
   }, 120_000);
 
-  it.each(['settings', 'manifest'])('retries a failed %s write without marking the update complete', which => {
+  it.each(['settings', 'manifest'])('recovers a failed %s write, then changes only the manifest timestamp with no new backup', which => {
     const settings = join(sb.home, '.claude', 'settings.json');
     const settingsWithoutHud = readManifestJson(settings);
     delete settingsWithoutHud.statusLine;
@@ -362,32 +394,68 @@ describe('version 3 installs', () => {
     runCliOk(sb, INIT);
     const upgraded = readManifestJson(manifest);
     expect(upgraded).toMatchObject({ installFormat: 1, version: readPackageVersion() });
-    const installedTree = () => readTree(sb.home, (rel, name) =>
-      excludeGit(rel, name) || rel === '.devflow/backups' || rel === '.devflow/manifest.json', true);
+    const installedTree = () => readTree(sb.root, (rel, name) =>
+      excludeGit(rel, name) || rel === 'home/.devflow/manifest.json', true);
     const before = installedTree();
     runCliOk(sb, INIT);
     expect(diffTree(before, installedTree())).toEqual({ added: [], modified: [], removed: [] });
     expect(readManifestJson(manifest)).toEqual({ ...upgraded, updatedAt: expect.any(String) });
   }, 120_000);
 
-  it('keeps the earlier choices on read and drops the mark on write in 3.32', async () => {
+  it.each([true, false])('keeps all earlier choices on read and drops the mark on write in 3.32 with switches %s', async enabled => {
     const frozen: {
-      readManifest(dir: string): Promise<unknown>;
+      readManifest(dir: string): Promise<{ features: Record<string, unknown> } | null>;
       writeManifest(dir: string, data: unknown): Promise<void>;
     } = await import(pathToFileURL(join(FIXTURE, 'manifest-v332.mjs')).href);
     const dir = dirname(manifest);
+    const choices = { ambient: enabled, memory: enabled, curation: enabled };
+    const data = readManifestJson(manifest);
+    writeFileSync(manifest, JSON.stringify({ ...data, features: { ...data.features, ...choices, learning: enabled } }));
     const earlier = await frozen.readManifest(dir);
-    expect(earlier).toMatchObject({ features: { ambient: true, memory: true, curation: true } });
+    expect(earlier?.features).toMatchObject(choices);
     runCliOk(sb, INIT);
     const upgraded = readManifestJson(manifest);
     expect(upgraded.installFormat).toBe(1);
 
     const downgraded = await frozen.readManifest(dir);
-    expect(downgraded).toMatchObject({ plugins: upgraded.plugins, features: { ambient: true, memory: true, curation: true } });
+    expect(downgraded).toMatchObject({ plugins: upgraded.plugins });
+    expect(downgraded?.features).toEqual(earlier?.features);
     await frozen.writeManifest(dir, downgraded);
     expect(readManifestJson(manifest)).not.toHaveProperty('installFormat');
-    expect(readManifestJson(manifest).features.learning).toBe(true);
+    expect(readManifestJson(manifest).features.learning).toBe(enabled);
     allPartialsRefuse(sb);
+  }, 120_000);
+
+  it('uninstalls the upgraded install and keeps user hooks and files', () => {
+    const claude = join(sb.home, '.claude');
+    const settings = join(claude, 'settings.json');
+    const data = readManifestJson(settings);
+    const user = { type: 'command', command: 'echo user hook' };
+    const group = data.hooks.Stop.find((entry: { hooks: { command: string }[] }) =>
+      entry.hooks.some(hook => hook.command.endsWith('/run-hook capture-turn')));
+    group.hooks.push(user);
+    writeFileSync(settings, JSON.stringify(data));
+    const kinds = ['agents', 'commands', 'rules'];
+    for (const kind of kinds) writeFileSync(join(claude, kind, 'user.md'), `user ${kind}\n`);
+    runCliOk(sb, INIT);
+    const hooks = () => installedHooks(readFileSync(settings, 'utf-8'));
+    expect(hooks().map(hook => hook.name)).toEqual(expect.arrayContaining(['capture-turn', user.command]));
+    expect(kinds.filter(kind => existsSync(join(claude, kind, 'devflow')))).toEqual(kinds);
+
+    const project = join(sb.repo, '.devflow');
+    for (const dir of ['memory', 'learning']) {
+      mkdirSync(join(project, dir), { recursive: true });
+      writeFileSync(join(project, dir, 'user-data.txt'), `user ${dir}\n`);
+    }
+    const projectData = () => readTree(project, rel => !['memory', 'learning'].includes(rel.split('/')[0]), true);
+    const before = projectData();
+
+    runCliOk(sb, ['uninstall']);
+
+    expect(hooks().map(({ event, command }) => ({ event, command }))).toEqual([{ event: 'Stop', command: user.command }]);
+    expect(kinds.filter(kind => existsSync(join(claude, kind, 'devflow')))).toEqual([]);
+    for (const kind of kinds) expect(readFileSync(join(claude, kind, 'user.md'), 'utf-8')).toBe(`user ${kind}\n`);
+    expect(diffTree(before, projectData())).toEqual({ added: [], modified: [], removed: [] });
   }, 120_000);
 });
 

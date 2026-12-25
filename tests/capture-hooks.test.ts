@@ -8,6 +8,7 @@ import * as os from 'os';
 import { createRequire } from 'module';
 import { PROJECT_PATHS } from './decisions/curation-fixtures.js';
 import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
+import { createSandbox, removeSandbox, runCliOk } from './install-snapshot-helpers.js';
 import { HOOK_RUN_ALLOWANCE_MS, NODE_EXEC_STALL_MS, resolveOnPath, runHook as runSharedHook, spawnWithStdin } from './shell-hooks-helpers.js';
 
 const HOOKS_DIR = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks');
@@ -153,11 +154,15 @@ describe('capture-turn', () => {
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('AC-F2: last_assistant_message appends one assistant row', () => {
-    runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'response text' }, homeDir);
+  it('captures one assistant row without creating a memory folder when stored memory is on', () => {
+    writeMachineFeatures(homeDir, { memory: true, curation: true, learning: true });
+    const { exitCode } = runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 't', last_assistant_message: 'response text' }, homeDir);
+
+    expect(exitCode).toBe(0);
     expect(readJsonl(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'))).toEqual([
       { role: 'assistant', content: 'response text', ts: expect.any(Number) },
     ]);
+    expect(fs.existsSync(path.join(projectDir, '.devflow', 'memory'))).toBe(false);
   });
 
   it('AC-F2: empty message -> zero appends', () => {
@@ -426,6 +431,34 @@ describe('capture-prompt + capture-turn integration', () => {
  * test still pays the wait at most once.
  */
 const NARROWING_TEST_BUDGET_MS = HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS;
+
+it('captures turns only while curation is on and keeps both switch keys equal', () => {
+  const sb = createSandbox();
+  try {
+    runCliOk(sb, ['init', '--recommended', '--security', 'user', '--no-curation']);
+    const queue = path.join(sb.repo, '.devflow', 'curation', '.pending-turns.jsonl');
+    const manifest = path.join(sb.home, '.devflow', 'manifest.json');
+    const capture = (message: string) => runHook(CAPTURE_TURN, {
+      cwd: sb.repo, session_id: 'switch', last_assistant_message: message,
+    }, sb.home);
+    const checkSwitch = (enabled: boolean) => {
+      runCliOk(sb, ['curation', enabled ? '--enable' : '--disable']);
+      const saved: unknown = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
+      expect(saved).toMatchObject({ features: { curation: enabled, learning: enabled } });
+    };
+
+    checkSwitch(true);
+    expect(capture('first turn').exitCode).toBe(0);
+    expect(readJsonl(queue)).toEqual([{ role: 'assistant', content: 'first turn', ts: expect.any(Number) }]);
+
+    checkSwitch(false);
+    const before = readJsonl(queue);
+    expect(capture('second turn').exitCode).toBe(0);
+    expect(readJsonl(queue)).toEqual(before);
+  } finally {
+    removeSandbox(sb);
+  }
+}, 120_000);
 
 // =============================================================================
 // The machine switch and retired repository keys
