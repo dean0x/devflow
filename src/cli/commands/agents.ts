@@ -1138,7 +1138,7 @@ export const agentsCommand = new Command('agents')
         }
         /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */
         if (options.fallback !== undefined) {
-          p.log.info('The fallback provider receives the full request.');
+          p.log.info('The fallback provider receives the full request, pictures too.');
           p.log.info('Overload and server_error make a fallback more frequent.');
           p.log.info('A clear stops the fallback for new sessions.');
           if (options.fallback !== 'default' && view.phase === 'disabled') p.log.info('The fallback turns on when the proxy is on.');

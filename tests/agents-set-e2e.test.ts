@@ -188,7 +188,7 @@ describe('devflow agents (in process, temp HOME)', () => {
       expect(result.exitCode).toBeUndefined();
       expect(await readMapping()).toEqual({ version: 1, agents: { code: { fallback: ['sol', 'k-test'] } } });
       expect(await fs.readFile(path.join(installDir, 'code.md'), 'utf8')).toMatch(/^model: sonnet$/m);
-      expect(result.out).toContain('The fallback provider receives the full request.');
+      expect(result.out).toContain('The fallback provider receives the full request, pictures too.');
       expect(result.out).toContain('Overload and server_error make a fallback more frequent.');
       expect(result.out).toContain('A clear stops the fallback for new sessions.');
       expect(result.out).toContain('The fallback turns on when the proxy is on.');
