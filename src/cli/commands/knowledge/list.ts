@@ -72,8 +72,7 @@ export async function handleList(): Promise<void> {
 
   if (view.entries.length === 0 && !hasSkips) {
     p.log.info(
-      'No feature knowledge bases found. Knowledge bases are created automatically ' +
-      'when workflows (implement, resolve, self-review, explore, debug) detect documented area changes.',
+      'No feature knowledge bases found. /devflow:implement can create the first base from durable knowledge.',
     );
   } else if (view.entries.length > 0) {
     p.log.info(`Found ${view.entries.length} feature knowledge base${view.entries.length === 1 ? '' : 's'} in ${color.dim(display(root))}`);

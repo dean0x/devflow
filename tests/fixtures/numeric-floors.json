@@ -12,11 +12,11 @@
     },
     {
       "id": "context-savings-implement-small",
-      "floor": 14.2,
-      "pattern": "['implement', 'small', 14.2]",
+      "floor": 13.4,
+      "pattern": "['implement', 'small', 13.4]",
       "occurrences": 1,
       "sourceFile": "tests/context-budget.test.ts",
-      "description": "Old value: 15 percent. New value: 14.2 percent. Reason: /implement searches the notes of past sessions and passes them to its agents."
+      "description": "Old value: 15 percent. New value: 14.2 percent. Reason: /implement searches the notes of past sessions and passes them to its agents. Old value: 14.2 percent. New value: 13.4 percent. Reason: Allow space for the limited re-check, readiness count and first knowledge base rules. Merge: Old value: 14.2. New value: 13.4. Reason: Round the measured savings down to one decimal place after the v4 workflow changes."
     },
     {
       "id": "context-savings-implement-overview",
@@ -766,19 +766,19 @@
     },
     {
       "id": "knowledge-body-max",
-      "ceiling": 8392,
-      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 8_392",
+      "ceiling": 8501,
+      "pattern": "const KNOWLEDGE_BODY_MAX_BYTES = 8_501",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "The compiled Knowledge agent, dist/agents/knowledge.md, in bytes. OKF moves this ceiling from 7,113 to 8,392 for the checkout check, migration gate and index rules. The agent plus skill total moves from 15,567 to 15,972 bytes. Both values come from fresh builds."
+      "description": "The compiled Knowledge agent, dist/agents/knowledge.md, in bytes. OKF moves this ceiling from 7,113 to 8,392 for the checkout check, migration gate and index rules. The agent plus skill total moves from 15,567 to 15,972 bytes. Both values come from fresh builds. Old value: 8392. New value: 8501. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "knowledge-body-curation-off-max",
-      "ceiling": 8009,
-      "pattern": "const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 8_009",
+      "ceiling": 8118,
+      "pattern": "const KNOWLEDGE_BODY_CURATION_OFF_MAX_BYTES = 8_118",
       "occurrences": 1,
       "sourceFile": "tests/guards/kb-shape.test.ts",
-      "description": "The compiled Knowledge agent, dist/curation-off/agents/knowledge.md, in bytes. OKF moves this ceiling from 6,645 to 8,009 for the same gate and index rules as the curation-on build. The agent plus skill total moves from 15,099 to 15,589 bytes. Both values come from fresh builds."
+      "description": "The compiled Knowledge agent, dist/curation-off/agents/knowledge.md, in bytes. OKF moves this ceiling from 6,645 to 8,009 for the same gate and index rules as the curation-on build. The agent plus skill total moves from 15,099 to 15,589 bytes. Both values come from fresh builds. Old value: 8009. New value: 8118. Reason: Scope the first knowledge base to one area and report when there is nothing durable."
     },
     {
       "id": "feature-knowledge-skill-max",
@@ -982,35 +982,35 @@
     },
     {
       "id": "command-implement-on-design-on-max",
-      "ceiling": 47190,
-      "pattern": "['implement', 'on-design-on', 47_190]",
+      "ceiling": 48693,
+      "pattern": "['implement', 'on-design-on', 48_693]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47217. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47217. New value: 47190. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 46,089 to 46,125. Reason: report absent Code sections and check outcomes. Old value: 46125. New value: 46180. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,180. New value: 46,188. Reason: Use the full Devflow command names. Old value: 46188. New value: 47217. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47217. New value: 48720. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 47190. New value: 48693. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-implement-max",
-      "ceiling": 45773,
-      "pattern": "['implement', 'on', 45_773],",
+      "ceiling": 47249,
+      "pattern": "['implement', 'on', 47_249],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45773. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 44,645 to 44,681. Reason: report absent Code sections and check outcomes. Old value: 44681. New value: 44736. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,736. New value: 44,744. Reason: Use the full Devflow command names. Old value: 44744. New value: 45773. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45773. New value: 47276. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 45773. New value: 47249. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-implement-curation-off-design-on-max",
-      "ceiling": 45328,
-      "pattern": "['implement', 'off-design-on', 45_328]",
+      "ceiling": 46831,
+      "pattern": "['implement', 'off-design-on', 46_831]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45355. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45355. New value: 45328. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 44,227 to 44,263. Reason: report absent Code sections and check outcomes. Old value: 44263. New value: 44318. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,318. New value: 44,326. Reason: Use the full Devflow command names. Old value: 44326. New value: 45355. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45355. New value: 46858. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 45328. New value: 46831. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-implement-curation-off-max",
-      "ceiling": 43911,
-      "pattern": "['implement', 'off', 43_911],",
+      "ceiling": 45387,
+      "pattern": "['implement', 'off', 45_387],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43911. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 42,783 to 42,819. Reason: report absent Code sections and check outcomes. Old value: 42819. New value: 42874. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 42,874. New value: 42,882. Reason: Use the full Devflow command names. Old value: 42882. New value: 43911. Reason: Search the notes of past sessions and pass them to the agents. Old value: 43911. New value: 45414. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 43911. New value: 45387. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-plan-max",
@@ -1062,19 +1062,19 @@
     },
     {
       "id": "command-resolve-max",
-      "ceiling": 48430,
-      "pattern": "['resolve', 'on', 48_430],",
+      "ceiling": 48617,
+      "pattern": "['resolve', 'on', 48_617],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 47,720 to 47,974. Reason: pass the PR body by path and read Code status. Old value: 47974. New value: 47573. Reason: Shorten the workflow text and report No Effect findings. Old value: 47,573. New value: 47,677. Reason: Use the full Devflow command names. Old value: 47677. New value: 48430. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 47,720 to 47,974. Reason: pass the PR body by path and read Code status. Old value: 47974. New value: 47573. Reason: Shorten the workflow text and report No Effect findings. Old value: 47,573. New value: 47,677. Reason: Use the full Devflow command names. Old value: 47677. New value: 48430. Reason: Search the notes of past sessions and pass them to the agents. Old value: 48430. New value: 48644. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Merge: Old value: 48430. New value: 48617. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-resolve-curation-off-max",
-      "ceiling": 46425,
-      "pattern": "['resolve', 'off', 46_425],",
+      "ceiling": 46612,
+      "pattern": "['resolve', 'off', 46_612],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 45,646 to 45,969. Reason: pass the PR body by path and read Code status. Old value: 45969. New value: 45568. Reason: Shorten the workflow text and report No Effect findings. Old value: 45,568. New value: 45,672. Reason: Use the full Devflow command names. Old value: 45672. New value: 46425. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Measured ceiling: 45,646 to 45,969. Reason: pass the PR body by path and read Code status. Old value: 45969. New value: 45568. Reason: Shorten the workflow text and report No Effect findings. Old value: 45,568. New value: 45,672. Reason: Use the full Devflow command names. Old value: 45672. New value: 46425. Reason: Search the notes of past sessions and pass them to the agents. Old value: 46425. New value: 46639. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Merge: Old value: 46425. New value: 46612. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-self-review-max",
@@ -1126,35 +1126,35 @@
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
-      "ceiling": 49194,
-      "pattern": "['implement', 'compliance-off-design-on', 49_194]",
+      "ceiling": 50697,
+      "pattern": "['implement', 'compliance-off-design-on', 50_697]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49221. Reason: Search the notes of past sessions and pass them to the agents. Old value: 49221. New value: 49194. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 48,069 to 48,105. Reason: report absent Code sections and check outcomes. Old value: 48105. New value: 48160. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 48,160. New value: 48,192. Reason: Use the full Devflow command names. Old value: 48192. New value: 49221. Reason: Search the notes of past sessions and pass them to the agents. Old value: 49221. New value: 50724. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 49194. New value: 50697. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-implement-compliance-off-max",
-      "ceiling": 47750,
-      "pattern": "['implement', 'compliance-off', 47_750],",
+      "ceiling": 49253,
+      "pattern": "['implement', 'compliance-off', 49_253],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47777. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47777. New value: 47750. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 46,625 to 46,661. Reason: report absent Code sections and check outcomes. Old value: 46661. New value: 46716. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,716. New value: 46,748. Reason: Use the full Devflow command names. Old value: 46748. New value: 47777. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47777. New value: 49280. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 47750. New value: 49253. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-implement-both-off-design-on-max",
-      "ceiling": 47332,
-      "pattern": "['implement', 'both-off-design-on', 47_332]",
+      "ceiling": 48835,
+      "pattern": "['implement', 'both-off-design-on', 48_835]",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47359. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47359. New value: 47332. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 46,207 to 46,243. Reason: report absent Code sections and check outcomes. Old value: 46243. New value: 46298. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 46,298. New value: 46,330. Reason: Use the full Devflow command names. Old value: 46330. New value: 47359. Reason: Search the notes of past sessions and pass them to the agents. Old value: 47359. New value: 48862. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 47332. New value: 48835. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-implement-both-off-max",
-      "ceiling": 45888,
-      "pattern": "['implement', 'both-off', 45_888],",
+      "ceiling": 47391,
+      "pattern": "['implement', 'both-off', 47_391],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45915. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45915. New value: 45888. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 44,763 to 44,799. Reason: report absent Code sections and check outcomes. Old value: 44799. New value: 44854. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 44,854. New value: 44,886. Reason: Use the full Devflow command names. Old value: 44886. New value: 45915. Reason: Search the notes of past sessions and pass them to the agents. Old value: 45915. New value: 47418. Reason: Keep traceability sources and shorten the limited re-check and first knowledge base rules. Merge: Old value: 45888. New value: 47391. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-plan-compliance-off-max",
@@ -1190,19 +1190,19 @@
     },
     {
       "id": "command-resolve-compliance-off-max",
-      "ceiling": 42144,
-      "pattern": "['resolve', 'compliance-off', 42_144],",
+      "ceiling": 42297,
+      "pattern": "['resolve', 'compliance-off', 42_297],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names. Old value: 41418. New value: 42171. Reason: Search the notes of past sessions and pass them to the agents. Old value: 42171. New value: 42144. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names. Old value: 41418. New value: 42171. Reason: Search the notes of past sessions and pass them to the agents. Old value: 42171. New value: 42324. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Merge: Old value: 42144. New value: 42297. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "command-resolve-both-off-max",
-      "ceiling": 40123,
-      "pattern": "['resolve', 'both-off', 40_123],",
+      "ceiling": 40276,
+      "pattern": "['resolve', 'both-off', 40_276],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names. Old value: 39397. New value: 40150. Reason: Search the notes of past sessions and pass them to the agents. Old value: 40150. New value: 40123. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names. Old value: 39397. New value: 40150. Reason: Search the notes of past sessions and pass them to the agents. Old value: 40150. New value: 40303. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Merge: Old value: 40123. New value: 40276. Reason: The merged prompt keeps the v4 workflow rules and omits the retired mode text."
     },
     {
       "id": "quality-cut-bullet-max-bytes",
@@ -1222,11 +1222,11 @@
     },
     {
       "id": "test-body-max",
-      "ceiling": 13592,
-      "pattern": "const TEST_BODY_MAX_BYTES = 13_592",
+      "ceiling": 13619,
+      "pattern": "const TEST_BODY_MAX_BYTES = 13_619",
       "occurrences": 1,
       "sourceFile": "tests/guards/test-group-sizes.test.ts",
-      "description": "The Test agent body, src/assets/agents/test.md, in bytes. It is hand-authored, so every build key ships it unchanged, and every turn of every Test spawn reads it. Added by #711 (lean Test group) at 11,099, after the cut from 11,211. The cut also moved the Bash Execution Constraints into the body (1,069 bytes) from references/browser-testing.md, which every run read before. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. Lowered by #706 (lean always-loaded descriptions) to 11,071. Lowered to 10,989 by #756 after cuts to the command list and execution rules. Lowered from 10,989 to 10,908 by #774: cuts paid for the plan-file input rule and its BLOCKED clause. The expected-exit rules raised it from 10,908 to 11,541 to require proof of the planned failure and a copy for mutations. Copy setup and tracked-content checks raised it to 12,087. Old: 12,087 bytes. New: 12,094 bytes, with no headroom. The copy rule states that the worktree edit ban still applies. Cuts to the copy steps pay for all but seven bytes. Old value: 12,094. New value: 12,229. Restore the report cap fields and the TP-line input next to the deferred TP rules. Old value: 12,229. New value: 12,317, the measured size with no headroom. Reason: the PR read names its fields and states that its output is untrusted data (88 bytes). Old value: 12,317. New value: 12,387, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes). Old value: 12,387. New value: 13,592, the measured size with no headroom. Reason: #848: the Test agent reads the TP data by path and checks its digest before and after its scenarios."
+      "description": "The Test agent body, src/assets/agents/test.md, in bytes. It is hand-authored, so every build key ships it unchanged, and every turn of every Test spawn reads it. Added by #711 (lean Test group) at 11,099, after the cut from 11,211. The cut also moved the Bash Execution Constraints into the body (1,069 bytes) from references/browser-testing.md, which every run read before. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. Lowered by #706 (lean always-loaded descriptions) to 11,071. Lowered to 10,989 by #756 after cuts to the command list and execution rules. Lowered from 10,989 to 10,908 by #774: cuts paid for the plan-file input rule and its BLOCKED clause. The expected-exit rules raised it from 10,908 to 11,541 to require proof of the planned failure and a copy for mutations. Copy setup and tracked-content checks raised it to 12,087. Old: 12,087 bytes. New: 12,094 bytes, with no headroom. The copy rule states that the worktree edit ban still applies. Cuts to the copy steps pay for all but seven bytes. Old value: 12,094. New value: 12,229. Restore the report cap fields and the TP-line input next to the deferred TP rules. Old value: 12,229. New value: 12,317, the measured size with no headroom. Reason: the PR read names its fields and states that its output is untrusted data (88 bytes). Old value: 12,317. New value: 12,387, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes). Old value: 12,387. New value: 13,592, the measured size with no headroom. Reason: #848: the Test agent reads the TP data by path and checks its digest before and after its scenarios. Old value: 13592. New value: 13619. Reason: Report a skipped required scenario as INCOMPLETE, with both skip examples."
     },
     {
       "id": "skill-qa-max",
@@ -1478,19 +1478,19 @@
     },
     {
       "id": "evaluate-body-design-on-max",
-      "ceiling": 6121,
-      "pattern": "['evaluate', 'design-on', 6_121]",
+      "ceiling": 6301,
+      "pattern": "['evaluate', 'design-on', 6_301]",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/agents/evaluate.md. Old value: 6019. New value: 6121. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/agents/evaluate.md. Old value: 6019. New value: 6121. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change. Old value: 6121. New value: 6301. Reason: Add the limited RECHECK input and keep its table inline under the report cap."
     },
     {
       "id": "evaluate-body-max",
-      "ceiling": 4318,
-      "pattern": "['evaluate', 'design-off', 4_318],",
+      "ceiling": 4498,
+      "pattern": "['evaluate', 'design-off', 4_498],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/design-off/agents/evaluate.md. Old value: 4216. New value: 4318. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/design-off/agents/evaluate.md. Old value: 4216. New value: 4318. Reason: Read legacy plan intent and use the Overview in the intent check. The manifest and PR give the old value, new value and reason for each change. Old value: 4318. New value: 4498. Reason: Add the limited RECHECK input and keep its table inline under the report cap."
     },
     {
       "id": "debug-agent-body-max",

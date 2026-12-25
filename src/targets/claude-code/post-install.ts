@@ -878,8 +878,8 @@ export async function installManagedSettings(
  *
  * Mirrors installManagedSettings strategy:
  * 1. Try direct write/delete
- * 2. If EACCES and TTY, ask user before sudo
- * 3. Non-TTY: return false (caller logs preservation message)
+ * 2. On EACCES, ask for consent only if the caller allows prompts and stdin is a terminal.
+ * 3. If no prompt can open or the user declines, return false.
  *
  * `managedPathOverride` exists so a test can point the removal at a temp file;
  * production callers omit it and get the platform's system path. It is a
@@ -892,6 +892,7 @@ export async function removeManagedSettings(
   rootDir: string,
   verbose: boolean,
   managedPathOverride?: string,
+  canAsk = true,
 ): Promise<boolean> {
   let managedPath: string;
   if (managedPathOverride !== undefined) {
@@ -960,8 +961,8 @@ export async function removeManagedSettings(
     }
   }
 
-  // Attempt 2: sudo (TTY only, with explicit consent)
-  if (!process.stdin.isTTY) {
+  // Attempt 2: sudo (prompts allowed, with explicit consent)
+  if (!canAsk || !process.stdin.isTTY) {
     return false;
   }
 

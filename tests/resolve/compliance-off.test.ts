@@ -274,14 +274,14 @@ describe('#648 AC-20: Phase 9c of the compliance-off builds runs readiness on ev
 })
 
 describe('#648 AC-21: with no local evidence file the compliance-off builds skip 9b-0 and 9b-3 and run readiness without --evidence', () => {
-  it('each build states the SKIPPED value once in the 9b preface, the report row, the edge-case row and the 9c drop rule', () => {
+  it('each build passes the skip reason from 9b to the report and readiness check', () => {
     for (const [label, key] of OFF_BUILDS) {
       const md = resolveMdOff(key)
       const preface = sectionOf(md, PHASE9B) ?? ''
       expect(preface, label).toContain(`\`STALE_REVERIFICATION\` and \`EVIDENCE_REFRESH\` as \`${NO_FILE}\``)
       expect(preface, label).toContain('When `cd {worktree} && test -f ".devflow/docs/evidence-{branch_slug}.md"; echo "exit=$?"` prints anything but `exit=0`, no local evidence file exists')
       expect(sectionOf(md, PHASE9C), label).toContain(`Drop the \`--evidence\` pair when Phase 9b recorded \`${NO_FILE}\``)
-      expect(sectionOf(md, PHASE10), label).toContain(`| ${NO_FILE} |`)
+      expect(sectionOf(md, PHASE10), label).toContain('- Test-plan re-verification: {STALE_REVERIFICATION}')
       expect(md, label).toContain('| No local evidence file exists | `STALE_REVERIFICATION` and `EVIDENCE_REFRESH` are `SKIPPED (no local evidence file)`; Phase 9c runs readiness without `--evidence` |')
     }
   })

@@ -391,7 +391,7 @@ function collectStep4bComposition(block: string): string[] {
   if (!(block.includes('`prepare-task-issue`') && block.includes('`fetch-issue`') && block.includes('### Handoff Values'))) {
     out.push('no Handoff Values source naming prepare-task-issue and fetch-issue')
   }
-  if (!block.includes('On mismatch, use step 4a\'s refusal and publish nothing.')) out.push('no refusal outcome from step 4a')
+  if (!block.includes('On mismatch, use step 4a\'s refusal and omit the link.')) out.push('no refusal outcome from step 4a')
   if (!block.includes('When `ISSUE_PR_LINK` is absent, use only the `PR link line`')) out.push('the fallback is not limited to an absent link and a verbatim handoff')
   return out
 }
@@ -410,7 +410,7 @@ describe('ensure-pr-ready — a supplied ISSUE_PR_LINK is final and step 4b comp
     expect(FINAL, 'a supplied value is final, `(none)` included').toMatch(/When it is given, `\(none\)` included,/)
     expect(FINAL, '`(none)` no longer leaves the answer to step 4b').not.toMatch(/`\(none\)` or absent leaves the answer to step 4b/)
     expect(FINAL, 'the old condition excluded `(none)`').not.toContain('given and not `(none)`')
-    expect(FINAL, 'every absent key reaches step 4b, with no other condition').toContain('Only an absent `ISSUE_PR_LINK` goes to step 4b.')
+    expect(FINAL, 'every absent key reaches step 4b, with no other condition').toContain('Only an absent `ISSUE_PR_LINK` needs a handoff in step 4b.')
     expect(FINAL, 'no wave block is a second writer of the section').not.toMatch(/wave/i)
     expect(NONE, 'an absent block is no longer a `(none)` case — only a supplied value is read here').not.toContain('absent `### Handoff Values` block')
   })
@@ -478,7 +478,7 @@ describe('ensure-pr-ready — a supplied ISSUE_PR_LINK is final and step 4b comp
       expect(collectStep4bComposition(seeded), `the seed ${JSON.stringify(seed)} must be reported by name`).toEqual([reports])
     }
     expect(
-      collectStep4bComposition(block.replace('use step 4a\'s refusal and publish nothing', 'paste the line as given')),
+      collectStep4bComposition(block.replace('use step 4a\'s refusal and omit the link', 'paste the line as given')),
       'a step 4b that publishes a refused line is reported',
     ).toEqual(['no refusal outcome from step 4a'])
     expect(step4bOf('no step four-b here'), 'an absent block reads as empty, never as a pass').toBe('')
@@ -501,6 +501,23 @@ describe('ensure-pr-ready — shared step 4b never derives a closing line (#486,
     ['compliance on', PR_READY],
     ['compliance off', fs.readFileSync(path.join(ROOT, 'dist', 'compliance-off', 'skills', 'git', 'references', 'pr', 'ensure-pr-ready.md'), 'utf8')],
   ] as const
+
+  it.each(builds)('%s: a new PR shows only a positive open criteria count', (_label, ref) => {
+    const create = ref.slice(ref.indexOf('\n4a.'), ref.indexOf('\n4b.'))
+    expect(ref.match(/^\*\*Input:\*\*.*$/m)?.[0]).toContain('`OPEN_CRITERIA_COUNT` (optional)')
+    expect(create).toContain('Accept only a whole value of 1–9 ASCII digits, without a leading zero except `0`.')
+    expect(create).toContain('Prepend `{n} open criteria. Not ready to merge.` only for a positive count.')
+  })
+
+  it.each(builds)('%s: one scrubbed body edit adds, updates or removes the count on an existing PR', (_label, ref) => {
+    const edit = ref.slice(ref.indexOf("### Step 4b's PR-host half"))
+    expect(edit).toContain('On an existing PR with a valid count, remove every standalone readiness line of the form in step 4a.')
+    expect(edit).toContain('Prepend the new line only for a positive count. Keep all other body text.')
+    expect(edit).toContain('If the body is unreadable or unchanged, do not edit.')
+    expect(edit).toMatch(/apply the Comment-sink scrub \(D11\); on success: `gh pr edit \{PR_NUMBER\} --body-file "\$DEVFLOW_BODY"`/)
+    expect(ref.match(/gh pr edit[^\n]*--body-file/g)).toHaveLength(1)
+    expect(step4bOf(ref)).toContain('With a valid count, run the PR-host half for a PR found in 4a, even without a link.')
+  })
 
   it.each(builds)('%s: step 4b uses the gated handoff and the PR-host sink', (label, ref) => {
     const block = step4bOf(ref)
@@ -1038,7 +1055,7 @@ describe('ensure-pr-ready opens the PR (D-LINK-VERBATIM, D-COMMIT-EXPLICIT, D-PR
     need('a given link is final, pasted without step 4b resolving',
       ref.includes("**A given `ISSUE_PR_LINK` is final.**") && ref.includes('step 4b does not resolve a number'))
     need('a given none is final too, and only an absent link reaches step 4b',
-      ref.includes('When it is given, `(none)` included,') && ref.includes('Only an absent `ISSUE_PR_LINK` goes to step 4b'))
+      ref.includes('When it is given, `(none)` included,') && ref.includes('Only an absent `ISSUE_PR_LINK` needs a handoff in step 4b'))
     need('step 4b skips its resolution for a given link', step4bOf(ref).includes('When `ISSUE_PR_LINK` is absent,'))
     need('COMMIT_UNCOMMITTED defaults to true', ref.includes('`COMMIT_UNCOMMITTED` is `true` when absent'))
     need('false commits nothing and lists the stray files', ref.includes('When it is `false`, commit nothing') && ref.includes('list each uncommitted path under `### Uncommitted files`'))
@@ -1069,7 +1086,7 @@ describe('ensure-pr-ready opens the PR (D-LINK-VERBATIM, D-COMMIT-EXPLICIT, D-PR
     const real = ensurePrReadyReference()
     const seeds: ReadonlyArray<{ from: string; to: string; expected: string }> = [
       { from: 'When `ISSUE_PR_LINK` is absent,', to: 'When `ISSUE_PR_LINK` is given,', expected: 'step 4b skips its resolution for a given link' },
-      { from: 'Only an absent `ISSUE_PR_LINK` goes to step 4b', to: 'An absent or `(none)` `ISSUE_PR_LINK` goes to step 4b', expected: 'a given none is final too, and only an absent link reaches step 4b' },
+      { from: 'Only an absent `ISSUE_PR_LINK` needs a handoff in step 4b', to: 'An absent or `(none)` `ISSUE_PR_LINK` goes to step 4b', expected: 'a given none is final too, and only an absent link reaches step 4b' },
       { from: '`COMMIT_UNCOMMITTED` is `true` when absent', to: '`COMMIT_UNCOMMITTED` is `false` when absent', expected: 'COMMIT_UNCOMMITTED defaults to true' },
       { from: 'When it is `false`, commit nothing', to: 'When it is `false`, commit anyway', expected: 'false commits nothing and lists the stray files' },
       { from: '**On scrubber failure** (non-zero exit or script missing): still create the PR — PR existence is the deliverable', to: '**On scrubber failure** (non-zero exit or script missing): create no PR', expected: 'a failed scrub still creates the PR with a minimal body' },

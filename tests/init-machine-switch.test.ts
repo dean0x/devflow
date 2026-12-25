@@ -370,7 +370,7 @@ describe('init --security none clears the managed deny list too', () => {
   // the e2e re-init covers only the user-settings arm; this pins the managed arm.
   const src = readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'cli', 'commands', 'init.ts'), 'utf-8');
 
-  it('the `none` branch calls removeManagedDenyList when a managed deny list was detected', () => {
+  it('uses the init prompt policy to remove a detected managed deny list', () => {
     const noneAt = src.indexOf("} else if (securityMode === 'none') {");
     expect(noneAt).toBeGreaterThan(-1);
     // The branch ends at the exhaustive guard that follows it.
@@ -380,11 +380,9 @@ describe('init --security none clears the managed deny list too', () => {
 
     expect(branch).toContain('await stripUserSecurityDenyList(userSettingsPath)');
     const guardAt = branch.indexOf('if (managedDenyDetected) {');
-    const removeAt = branch.indexOf('await removeManagedDenyList(rootDir, verbose)');
+    const removeAt = branch.indexOf('describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAsk))');
     expect(guardAt).toBeGreaterThan(-1);
-    expect(removeAt, 'the managed removal runs inside the detection guard').toBeGreaterThan(guardAt);
-    // The outcome is reported, never thrown.
-    expect(branch).toMatch(/describeManagedDenyRemoval\(await removeManagedDenyList\(rootDir, verbose\)\)/);
+    expect(removeAt, 'the removal respects the prompt policy and reports the result').toBeGreaterThan(guardAt);
   });
 
   it('the detection guard is set from the managed file\'s parse-safe deny state', () => {

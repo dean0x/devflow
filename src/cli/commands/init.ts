@@ -6,6 +6,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
+import { detectLanguagePlugins } from '../../core/project-languages.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
@@ -21,7 +22,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -72,7 +73,7 @@ import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
-import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
+import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall, resolveUnaskedPlugins } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import {
   formatComplianceSummary,
@@ -1115,7 +1116,7 @@ export const initCommand = new Command('init')
   .option('--gate-level <full|standard|lean>', 'The machine\'s default gate level: full, standard, or lean (skips the gate level prompt)')
   .option('--security <mode>', 'Security deny list location: user, managed, or none', /^(user|managed|none)$/i)
   .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras)')
-  .option('--recommended', 'Apply recommended defaults after plugin selection (skip advanced prompts)')
+  .option('--recommended', 'Ask nothing: keep the saved settings, or use the defaults and the language plugins that fit this project')
   .option('--advanced', 'Show all configuration prompts')
   .option('--reset', 'Factory reset — restore all defaults, ignoring prior installation state')
   .action((options: InitOptions) => runWithLateBackupReport(async (backupReport) => {
@@ -1317,8 +1318,16 @@ export const initCommand = new Command('init')
       }
     }
 
+    if (options.recommended && options.advanced) {
+      p.log.error('Cannot use both --recommended and --advanced. Pick one.');
+      process.exit(1);
+    }
+    // --recommended asks nothing, also in a terminal.
+    const canAsk = process.stdin.isTTY === true && !options.recommended;
+
     // Select plugins to install
     let selectedPlugins: string[] = [];
+    let projectLanguages: string[] = [];
     if (partialInstall) {
       const rawNames = plugin.split(',').map((s: string) => s.trim());
       const redirect = resolveFeatureRedirect(rawNames, 'init');
@@ -1334,7 +1343,7 @@ export const initCommand = new Command('init')
         p.log.info(`Valid plugins: ${DEVFLOW_PLUGINS.map(pl => pl.name).join(', ')}`);
         process.exit(1);
       }
-    } else if (process.stdin.isTTY) {
+    } else if (canAsk) {
       // Short hints to prevent overflow in multiselect — full descriptions live in plugins.ts
       const pluginHints: Record<string, string> = {
         'devflow-plan': 'gap analysis, design review',
@@ -1425,15 +1434,11 @@ export const initCommand = new Command('init')
         }
         p.log.warn('Select at least one plugin.');
       }
-    }
-
-    // Non-interactive re-init: preserve prior plugin selection.
-    // When no --plugin flag is given and a manifest exists, the seed carries the prior
-    // selection (existing plugins ∪ new non-optional plugins not yet in knownPlugins).
-    // Fresh non-interactive installs (no manifest) fall through to the default path
-    // in resolvePluginsToInstall: every non-optional plugin.
-    if (!partialInstall && !process.stdin.isTTY && seedManifest !== null) {
-      selectedPlugins = [...seed.workflowPlugins, ...seed.languagePlugins];
+    } else {
+      projectLanguages = gitRoot === null
+        ? []
+        : await detectLanguagePlugins(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
+      selectedPlugins = resolveUnaskedPlugins(seedManifest === null ? null : seed, projectLanguages, DEVFLOW_PLUGINS);
     }
 
     // ╭──────────────────────────────────────────────────────────╮
@@ -1441,11 +1446,7 @@ export const initCommand = new Command('init')
     // ╰──────────────────────────────────────────────────────────╯
 
     // Determine setup mode: --recommended, --advanced, interactive prompt, or non-TTY default
-    if (options.recommended && options.advanced) {
-      p.log.error('Cannot use both --recommended and --advanced. Pick one.');
-      process.exit(1);
-    }
-
+    //
     // modePromptShown: true only when the Setup-mode p.select actually ran (i.e. the user
     // was shown a live interactive prompt and made an active choice). Used by
     // shouldRunComplianceStep to preserve the promptless contracts of --recommended and !isTTY
@@ -1795,8 +1796,8 @@ export const initCommand = new Command('init')
       } else {
         p.note(
           'Per-feature knowledge bases capture cross-cutting patterns,\n' +
-          'conventions, and gotchas. Created and updated automatically\n' +
-          'when workflows touch a documented area (write-through model).\n' +
+          'conventions, and gotchas. /devflow:implement can create the first base\n' +
+          'from durable knowledge. Workflows update bases in documented areas.\n' +
           'Applies to every project.',
           'Feature Knowledge Bases',
         );
@@ -2152,6 +2153,7 @@ export const initCommand = new Command('init')
     // step's `none` branch removes it only then (and only then stops the spinner
     // for a possible sudo prompt).
     let managedDenyDetected = false;
+    let denyListKept = false;
     {
       const userSettingsJson: string | null = earlySettingsJson;
 
@@ -2169,14 +2171,15 @@ export const initCommand = new Command('init')
 
       const flagValue = options.security as SecurityMode | undefined;
       const manifestMode = existingManifest?.features.security as SecurityMode | undefined;
-      const resolution = resolveSecurityAction(flagValue, manifestMode, detected, process.stdin.isTTY);
+      const resolution = resolveSecurityAction(flagValue, manifestMode, detected, canAsk);
 
-      if (resolution.warn) {
-        p.log.warn(resolution.warn);
-      }
+      if (resolution.warn) p.log.warn(resolution.warn);
+      // Keep an existing managed deny list on later promptless runs, too.
+      denyListKept = resolution.warn !== undefined ||
+        (!canAsk && flagValue === undefined && resolution.target === 'managed' && detected.managed);
 
-      // In TTY + CONFLICT, prompt the user (the pure fn returned prompt descriptor)
-      if (resolution.prompt && process.stdin.isTTY) {
+      // On a CONFLICT, prompt the user when init can ask (the pure fn returned prompt descriptor)
+      if (resolution.prompt && canAsk) {
         // Default: keep detected reality (the safe choice — don't remove protection silently)
         const keep = await p.confirm({ message: resolution.prompt, initialValue: true });
         if (p.isCancel(keep)) {
@@ -2537,10 +2540,8 @@ export const initCommand = new Command('init')
       info: safeDeleteInfo,
     }));
 
-    // ── Dedicated security step (always targets ~/.claude/settings.json for user mode) ──
-    // Runs AFTER managed-install so effective mode is known.
-    // Reads the current template deny list, asserts historical superset at install time.
-    {
+    // Leave the deny list unchanged when init keeps the detected state.
+    if (!denyListKept) {
       const userSettingsPath = path.join(claudeDir, 'settings.json');
 
       // Use canonical loadTemplateDenyEntries (avoids duplicating parse logic here).
@@ -2607,14 +2608,12 @@ export const initCommand = new Command('init')
         // canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
         const stripResult = await stripUserSecurityDenyList(userSettingsPath);
         if (stripResult && verbose) p.log.info(`Security deny list removed (${stripResult.removed.length} entries stripped)`);
-        // Then managed settings, through the one removal security.ts also uses.
-        // Before this, `none` left the managed file in place: the deny list kept
-        // applying — at the highest precedence — while the manifest said `none`.
-        // A permission failure is reported, never thrown (the install already
-        // succeeded; the manifest records the choice and a re-run can retry).
+        // The manifest records the choice. A permission failure warns so the user can retry.
         if (managedDenyDetected) {
-          s.stop('Removing managed security settings (may prompt for sudo password)...');
-          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose));
+          s.stop(canAsk
+            ? 'Removing managed security settings (may prompt for sudo password)...'
+            : 'Removing managed security settings...');
+          const managedMsg = describeManagedDenyRemoval(await removeManagedDenyList(rootDir, verbose, undefined, canAsk));
           if (managedMsg.level === 'warn') p.log.warn(managedMsg.text);
           else if (verbose) p.log.info(managedMsg.text);
           s.start('Finalizing installation...');
@@ -3094,6 +3093,9 @@ export const initCommand = new Command('init')
     if (proxyEnabled) {
       p.log.info(`External model routing: ${color.green('enabled')} — takes effect in new Claude Code sessions`);
     }
+
+    if (!canAsk && !partialInstall) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
+    if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));
   }));

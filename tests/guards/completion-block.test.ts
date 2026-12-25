@@ -82,7 +82,7 @@ const AGENTS = [
   },
   {
     slug: 'test', trees: ['src/assets'],
-    status: 'the QA Report `### Status:`, including PASS with skips',
+    status: 'the QA Report `### Status:`, including INCOMPLETE',
     blocked: [],
     refusals: ['unreadable `PLAN_FILE`', 'no result for a BLOCKING scenario when no BLOCKING scenario failed'],
     keep: [
@@ -91,10 +91,10 @@ const AGENTS = [
       'or BLOCKED when its command gave no result (it could not start, or no `EXIT=` line was read).',
       '**Report as BLOCKED:**\n- No BLOCKING scenario failed, and a BLOCKING scenario\'s command or tool gave no result',
       'A scenario skipped for its environment or for `needs the PR` never makes the run BLOCKED',
-      '`### Status: PASS (1 BLOCKING scenario skipped: no browser tools)`',
-      '`### Status: PASS (0 of 3 BLOCKING scenarios ran: all skipped, no browser tools)`',
+      '`### Status: INCOMPLETE (1 of 3 BLOCKING scenarios skipped: no browser tools)`',
+      '`### Status: INCOMPLETE (3 of 3 BLOCKING scenarios skipped: needs the PR)`',
     ],
-    statusLines: ['### Status: PASS | PASS ({n} BLOCKING scenario(s) skipped: {reasons}) | FAIL | BLOCKED'],
+    statusLines: ['### Status: PASS | INCOMPLETE ({n} of {m} BLOCKING scenarios skipped: {reasons}) | FAIL | BLOCKED'],
   },
   {
     slug: 'git', trees: ['dist', 'dist/compliance-off'],

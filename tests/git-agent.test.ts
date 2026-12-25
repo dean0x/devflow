@@ -2923,7 +2923,7 @@ describe('git agent — static content guards', () => {
     ).toBeGreaterThan(0);
     expect(detectedAgents.size).toBeGreaterThanOrEqual(2); // floor: agent-remote-io-agents
     expect(remoteOps.sort()).toEqual([
-      'associate-release', 'backlink-shipped-issues', 'check-merge-readiness',
+      'associate-release', 'backlink-shipped-issues', 'check-ci-status', 'check-merge-readiness',
       'create-release', 'ensure-pr-ready', 'ensure-traceable-issue', 'fetch-issue',
       'fetch-issues-batch', 'fetch-review-threads', 'gather-release-evidence', 'learn-conventions', 'manage-debt',
       'post-resolution-summary', 'post-review-summary', 'prepare-task-issue', 'resolve-review-threads',

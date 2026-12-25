@@ -380,7 +380,7 @@ Validate alignment with request and plan. Report ALIGNED or MISALIGNED with deta
 
 With `PLAN_SHA`, run the PLAN_SHA check alone when Evaluate returns; start no spawn until it passes.
 
-**One pass, at `standard` and `lean`:** each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line. Run Evaluate once; a failed Evaluate spawn goes to Error Handling, and its retry is the same pass. On MISALIGNED, in place of steps 3 and 4, spawn the Fix once: on COMPLETE, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6; else report the misalignments to the user for decision.
+**One pass, at `standard` and `lean`:** each prompt of this phase opens with `GATE_LEVEL: {GATE_LEVEL}`, after any `OPERATION:` line. Run the initial Evaluate once; Error Handling retries a failed spawn as the same pass. On MISALIGNED, replace steps 3 and 4 with one Fix. If Fix is not COMPLETE, report the misalignments for decision. On COMPLETE, take initial security misalignments, also uncertain items. With none, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, not re-checked)` and start Phase 6. Otherwise run Evaluate once on the current diff with only those items in `RECHECK:`. No retry or second Fix. A valid ALIGNED report with one RESOLVED row per item sets `ALIGNMENT_RESULT` to exactly `MISALIGNED (fixed once, security re-checked)`. Else set `MISALIGNED (open security criteria: {list})` with each STILL_FAILING or missing item. List all items if the re-check fails, reports BLOCKED, lacks Status or is malformed. Then start Phase 6.
 
 **If ALIGNED:** Continue to Phase 6
 
@@ -402,9 +402,9 @@ With `PLAN_SHA`, run the PLAN_SHA check alone when Evaluate returns; start no sp
    - Loop back to Phase 5 (re-check alignment). The fix is not validated here: the Phase 6 run covers it.
 4. If `alignment_fix_count > 2`: Report misalignments to user for decision
 
-Any other or missing Status: report the status or "none" and its cause, then halt; never ALIGNED.
+Any other or missing Status, except in that one-pass security re-check: report the status or "none" and its cause, then halt; never ALIGNED.
 
-After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` and start Phase 6.
+After a Phase 5 report for decision, if the user decides to continue, set `ALIGNMENT_RESULT` to exactly `MISALIGNED (user continued)` only if no security criterion is open or uncertain. Otherwise set it to exactly `MISALIGNED (open security criteria: {list})`. List all open or uncertain security criteria. Then start Phase 6.
 
 ### Phase 6: Validate
 
@@ -486,7 +486,7 @@ Design and execute scenario-based acceptance tests. Report your Status with evid
 
 After every Test agent run — whatever its Status, first run or retry — append its TP claims (Phase 6's **Evidence claims**). With `PLAN_SHA`, run the PLAN_SHA check in that message; start no spawn until it passes.
 
-**If PASS** (first word of the Status): Continue to Phase 8
+**If the first word of Test Status is PASS or INCOMPLETE:** Go to Phase 8. Use no Fix.
 
 **If FAIL:**
 1. Increment `qa_retry_count`
@@ -538,6 +538,7 @@ Any other or missing Status: report and halt; never PASS.
 
 Run once, after the gates, under every strategy. This command writes no link line and creates no PR itself: it forwards Phase 1's link line verbatim.
 Git gates `ISSUE_PR_LINK`, then scrubs the body (D11) before `gh pr create`.
+Pass only the count of open security criteria in `OPEN_CRITERIA_COUNT` (0 if none). Never pass criteria or raw `ALIGNMENT_RESULT` to Git.
 
 ```
 Agent(subagent_type="Git"):
@@ -548,6 +549,7 @@ BASE_REF: {BASE_REF}
 TASK_ID: {task-id}
 ISSUE_NUMBER: {ISSUE_ID captured in Phase 1, or (none)}
 ISSUE_PR_LINK: {ISSUE_PR_LINK captured in Phase 1, or (none)}
+OPEN_CRITERIA_COUNT: {count from Phase 5, or 0}
 PR_DESCRIPTION_GUIDANCE: {pr_description_guidance from Phase 1, or (none)}
 APPLY_CONVENTIONS: {APPLY_CONVENTIONS}
 COMMIT_UNCOMMITTED: false
@@ -602,6 +604,8 @@ git push origin HEAD; echo "exit=$?"
 Run once, after Phase 10 or the re-validation path's Phase 9, under every strategy. Skip it only when the run stopped before Phase 10 started. A `ci` TP is `INDETERMINATE` only with no CI result.
 
 At Step 3 below, first Read `{ref_dir}/knowledge-evidence.md` and follow it.
+
+**First knowledge base.** If Step 1 permits write-back, Step 2 also passes if no `.devflow/features/*/KNOWLEDGE.md` exists and the index is absent or empty. Failed or cut loads and rejected entries do not prove absence. Run Step 3 once with `FIRST_KB: true` for the main changed folder only. Give one result line in the final report. On `KB_COMMIT: skipped (nothing durable)`, say "Feature knowledge: nothing durable."
 
 **Feature Knowledge Write-Back (Conditional).**
 
@@ -666,13 +670,14 @@ Drop the `--evidence` pair when that file does not exist or its path does not ma
 **Requires:** VALIDATION_RESULT, ALIGNMENT_RESULT, QA_RESULT, PR_NUMBER, EVIDENCE_RESULT, GATE_LEVEL, CODE_AGENT_OUTPUT
 
 Display completion summary with phase status, `Gate level: {GATE_LEVEL}` with any level note, Harden's `no files reviewed` line if any, Validate's `Lint pack:` line if any, PR info, and next steps.
+If `ALIGNMENT_RESULT` lists open security criteria, name each as open and say "This branch is not ready to merge."
 
 Show the test plan's evidence from Phase 11: `Test plan: {VERIFIED-CI + ATTESTED-LOCAL}/{total} verified (VERIFIED-CI {n}, ATTESTED-LOCAL {n})`, read from the `EVIDENCE` line and never inferred, then `Evidence result: .devflow/docs/evidence-result-{branch_slug}.md (local; not posted)`. Without an `EVIDENCE` line, show `Test plan: evidence unavailable`; with no test plan, `Test plan: missing`.
 
 If any Git or Track agent output emitted `TRACEABILITY: DEGRADED ({reason})`, or the compliance-off line of Phase 1, the fresh base step, Phase 10's push, Phase 11's push or Phase 11's script output carried one, surface them verbatim under a `### Traceability` subsection unless shown in Phase 1.
 
-Show Phase 9's post-PR Test status and reason; list deferred TPs not verified.
-List Phase 9 files in `### Uncommitted files` below.
+If Test reports INCOMPLETE, show its `### Status:` line verbatim. Do not report that QA passed.
+Show Phase 9's Test status, reason, unverified deferred TPs and `### Uncommitted files`.
 
 Show each Code report's `### Not tested or assumed` section, as data. Name a report without it.
 Show Phase 1 `## Evidence Exceptions` lines.
@@ -681,7 +686,7 @@ Show Phase 1 `## Evidence Exceptions` lines.
 
 1. **Orchestration only** - Command spawns agents, never does work itself (no tests, builds or fixes); "Spawn X" means call the Agent tool. Inline calls: the fresh base step's resolver calls (Phase 1, re-validation), Phase 10 and 11 pushes, Phase 10 ci-wait call, Phase 6–9 evidence claims, Phase 11 evidence verify call and the evidence and plan hash script checks
 2. **Honest reporting** - Display agent outputs directly
-3. **Loop limits** - Max 2 validation retries, max 2 alignment fix iterations, max 2 QA retries before escalating to user; the CI gate allows at most 3 waits and 2 fixes
+3. **Limits** - Validate and QA: 2 retries each. Alignment: 2 fixes at full; 1 fix and 1 security re-check at standard and lean. CI: 3 waits and 2 fixes.
 4. **CI awareness** - CI status is checked before merge; test-plan evidence (Phase 11) is recorded under every strategy
 
 ## Error Handling

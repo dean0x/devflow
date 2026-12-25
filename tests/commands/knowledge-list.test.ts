@@ -181,6 +181,11 @@ describe('knowledge list (TP-9, TP-17 to TP-21, TP-52)', () => {
     expectSkipped(/^Skipped 2 .*2 limit.*incomplete/);
   });
 
+  it('tells a new project how it gets its first knowledge base', async () => {
+    await handleList();
+    expect(prompts.log.info).toHaveBeenCalledWith(expect.stringContaining('/devflow:implement can create the first base from durable knowledge.'));
+  });
+
   it('reports none found for an index without any KBs', async () => {
     write(INDEX, oldLine('a'));
     await handleList();

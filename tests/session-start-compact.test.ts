@@ -765,12 +765,13 @@ describe('session-start-context: Sections 5 and 6', () => {
     }, NODE_RUN_MS * 3);
 
     it.skipIf(!HAS_JQ)('a root path holding a control byte is never recorded: the project re-audits at every start', () => {
-      const odd = path.join(tmp, 'od\nd');
+      // The random suffix of `tmp` holds no hyphen, so only the recorded path can hold this name.
+      const odd = path.join(tmp, 'control-byte\nd');
       spawnSync('git', ['init', '-q', odd], { encoding: 'utf-8' });
       write(path.join(odd, 'CLAUDE.md'), '@big.md\n');
       write(path.join(odd, 'big.md'), filler(10001));
       run(odd, 'startup');
-      expect(readStamp()).not.toContain('od');
+      expect(readStamp()).not.toContain('control-byte');
       fs.rmSync(farm.log);
       const second = run(odd, 'startup');
       expect(second.exitCode).toBe(0);

@@ -75,6 +75,7 @@ export async function removeManagedDenyList(
   rootDir: string,
   verbose: boolean,
   managedPath?: string,
+  canAsk = true,
 ): Promise<ManagedDenyRemoval> {
   let target: string;
   if (managedPath !== undefined) {
@@ -97,7 +98,7 @@ export async function removeManagedDenyList(
   if (!detectDenyState(null, true, content).managed) {
     return { kind: 'no-devflow-entries', path: target };
   }
-  const removed = await removeManagedSettings(rootDir, verbose, target);
+  const removed = await removeManagedSettings(rootDir, verbose, target, canAsk);
   return removed ? { kind: 'removed', path: target } : { kind: 'failed', path: target };
 }
 

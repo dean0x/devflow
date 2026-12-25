@@ -1,8 +1,58 @@
-import { exec } from 'child_process';
+import { exec, execFile, type ChildProcess, type ExecFileException } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
 
 const execAsync = promisify(exec);
+const KILL_GRACE_MS = 500;
+
+interface GitRunOptions {
+  readonly cwd: string;
+  readonly timeout: number;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly maxBuffer?: number;
+}
+
+/** The result of one Git call, in the shape of a synchronous spawn. */
+interface GitRunResult {
+  readonly error?: { readonly code: string };
+  readonly status: number | null;
+  readonly signal: string | null;
+  readonly stdout: string;
+}
+
+function gitRunResult(error: ExecFileException | null, stdout: string): GitRunResult {
+  if (!error) return { status: 0, signal: null, stdout };
+  const result = { status: typeof error.code === 'number' ? error.code : null, signal: error.signal ?? null, stdout };
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { ...result, error: { code: 'ENOBUFS' } };
+  if (error.killed) return { ...result, error: { code: 'ETIMEDOUT' } };
+  return typeof error.code === 'string' ? { ...result, error: { code: error.code } } : result;
+}
+
+/** Run Git without a shell. With a time limit, stop the wait even if Git does not exit. */
+export function runGit(args: readonly string[], options: GitRunOptions): Promise<GitRunResult> {
+  return new Promise((resolve) => {
+    let backstop: NodeJS.Timeout | undefined;
+    const settle = (result: GitRunResult): void => {
+      clearTimeout(backstop);
+      resolve(result);
+    };
+    let child: ChildProcess;
+    try {
+      child = execFile('git', [...args], { ...options, encoding: 'utf-8', killSignal: 'SIGKILL', windowsHide: true },
+        (error, stdout) => settle(gitRunResult(error, stdout)));
+    } catch {
+      settle({ error: { code: 'EINVAL' }, status: null, signal: null, stdout: '' });
+      return;
+    }
+    if (options.timeout > 0) {
+      backstop = setTimeout(() => {
+        settle({ error: { code: 'ETIMEDOUT' }, status: null, signal: 'SIGKILL', stdout: '' });
+        child.kill('SIGKILL');
+      }, options.timeout + KILL_GRACE_MS);
+      backstop.unref();
+    }
+  });
+}
 
 /**
  * Canonical trunk branch names used by the HUD to determine whether a branch

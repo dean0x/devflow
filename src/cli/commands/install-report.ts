@@ -11,9 +11,10 @@ import color from 'picocolors';
 
 import { overlayUnitLabel, type InstallReport, type OverlayFailureState } from '../../targets/claude-code/installer.js';
 import { escapeName, formatCappedList, type BackupSnapshot, type FailureRecord } from '../../targets/claude-code/install-backup.js';
+import type { SecurityMode } from '../../targets/claude-code/post-install.js';
 import { refusedFolderMessage, replacedLinkMessage } from '../../targets/claude-code/linked-folder.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
-import { prefixSkillName } from '../../core/plugins.js';
+import { partitionSelectablePlugins, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 import type { CaptureCleanupResult } from './capture.js';
@@ -42,6 +43,46 @@ export function formatDefaultSwitchLines(input: {
     }
   }
   return lines;
+}
+
+const shortPluginName = (name: string): string => name.replace('devflow-', '');
+
+/**
+ * What a run that asked no plugin question installed, and how to change it.
+ * `projectLanguages` are the language plugins that fit the project; the last line names the ones
+ * that a saved selection does not hold.
+ */
+export function formatUnaskedPlugins(
+  installed: readonly PluginDefinition[],
+  projectLanguages: readonly string[],
+): SummaryLine[] {
+  const { workflow, language } = partitionSelectablePlugins([...installed]);
+  const languages = language.map(plugin => shortPluginName(plugin.name));
+  const lines: SummaryLine[] = [{
+    level: 'success',
+    message: `Installed ${workflow.length} workflow plugins. Language plugins: ${languages.join(', ') || 'none'}.\n` +
+      `To change this, run: ${color.cyan('devflow init --advanced')}`,
+  }];
+  const missing = projectLanguages.map(shortPluginName).filter(name => !languages.includes(name));
+  if (missing.length > 0) {
+    lines.push({
+      level: 'info',
+      message: `This project also has files for: ${missing.join(', ')}.\n` +
+        `To add support, run: ${color.cyan(`devflow init --plugin=${missing.join(',')}`)}`,
+    });
+  }
+  return lines;
+}
+
+/** The deny list that init kept as it was on disk without a prompt. */
+export function formatUnaskedDenyList(kept: SecurityMode): SummaryLine[] {
+  const [state, change] = kept === 'none'
+    ? ['off', 'devflow security --enable']
+    : [`on (${kept} settings)`, 'devflow security --disable'];
+  return [{
+    level: 'info',
+    message: `The security deny list stays ${state}, as you had it.\nTo change this, run: ${color.cyan(change)}`,
+  }];
 }
 
 const UNSAVED_SWITCH_LABELS = {

@@ -28,11 +28,10 @@
  * runs df_resolve_roots on the same fixtures.
  */
 
-import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { parseGitToplevel } from './git.js';
+import { parseGitToplevel, runGit } from './git.js';
 
 /**
  * The budget of one ledger-root lookup, in ms. The HUD and the init move pass it as `timeoutMs`, so a
@@ -40,13 +39,6 @@ import { parseGitToplevel } from './git.js';
  * git calls at most) and never stalls the rest.
  */
 export const LEDGER_ROOT_TIMEOUT_MS = 1000;
-
-/**
- * How long past its timeout a git call may stay unanswered before the lookup stops
- * waiting for it: the timeout's own kill needs the process to die, and a process stuck
- * in I/O on a hung mount may not.
- */
-const KILL_GRACE_MS = 500;
 
 /** The one git call, as argv (no shell). */
 const LEDGER_ROOT_GIT_ARGS = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'];
@@ -78,12 +70,6 @@ export type LedgerRootLookup =
   | { readonly kind: 'no-root' }
   | { readonly kind: 'timed-out' };
 
-/** How one git call ended. */
-type GitRun =
-  | { readonly kind: 'ok'; readonly stdout: string }
-  | { readonly kind: 'failed' }
-  | { readonly kind: 'timed-out' };
-
 /** Classify the git call's stdout. Pure. */
 export function parseLedgerRootOutput(stdout: string): LedgerRootOutput {
   const lines = stdout.replace(/\n$/, '').split('\n');
@@ -94,36 +80,6 @@ export function parseLedgerRootOutput(stdout: string): LedgerRootOutput {
     return { kind: 'toplevel', toplevel: lines[1] };
   }
   return { kind: 'unrecognised' };
-}
-
-/**
- * Run `git <args>` from `cwd`. With a timeout the call is bounded twice: Node kills git
- * at `timeoutMs`, and the lookup stops waiting KILL_GRACE_MS later even if git is still
- * alive (and kills it then), so a process stuck on a hung mount cannot hold the caller.
- * Never rejects.
- */
-function runGit(args: readonly string[], cwd: string, timeoutMs: number): Promise<GitRun> {
-  return new Promise((resolve) => {
-    let settled = false;
-    let backstop: NodeJS.Timeout | undefined;
-    const settle = (run: GitRun): void => {
-      if (settled) return;
-      settled = true;
-      if (backstop !== undefined) clearTimeout(backstop);
-      resolve(run);
-    };
-    const child = execFile('git', [...args], { cwd, timeout: timeoutMs, encoding: 'utf-8' }, (err, stdout) => {
-      if (!err) settle({ kind: 'ok', stdout });
-      else settle(timeoutMs > 0 && err.killed === true ? { kind: 'timed-out' } : { kind: 'failed' });
-    });
-    if (timeoutMs > 0) {
-      backstop = setTimeout(() => {
-        child.kill('SIGKILL');
-        settle({ kind: 'timed-out' });
-      }, timeoutMs + KILL_GRACE_MS);
-      backstop.unref();
-    }
-  });
 }
 
 /** A path's physical location, or null when it cannot be resolved. */
@@ -157,18 +113,18 @@ export async function lookupLedgerRoot(
   cwd: string = process.cwd(),
   options: LedgerRootOptions = {},
 ): Promise<LedgerRootLookup> {
-  const timeoutMs = options.timeoutMs ?? 0;
-  const run = await runGit(LEDGER_ROOT_GIT_ARGS, cwd, timeoutMs);
-  if (run.kind === 'timed-out') return { kind: 'timed-out' };
-  if (run.kind === 'failed') return { kind: 'no-root' };
+  const gitOptions = { cwd, timeout: options.timeoutMs ?? 0 };
+  const run = await runGit(LEDGER_ROOT_GIT_ARGS, gitOptions);
+  if (run.error?.code === 'ETIMEDOUT') return { kind: 'timed-out' };
+  if (run.status !== 0) return { kind: 'no-root' };
   const parsed = parseLedgerRootOutput(run.stdout);
   switch (parsed.kind) {
     case 'toplevel':
       return { kind: 'root', root: parsed.toplevel };
     case 'unrecognised': {
-      const fallback = await runGit(TOPLEVEL_GIT_ARGS, cwd, timeoutMs);
-      if (fallback.kind === 'timed-out') return { kind: 'timed-out' };
-      const toplevel = fallback.kind === 'ok' ? parseGitToplevel(fallback.stdout) : null;
+      const fallback = await runGit(TOPLEVEL_GIT_ARGS, gitOptions);
+      if (fallback.error?.code === 'ETIMEDOUT') return { kind: 'timed-out' };
+      const toplevel = fallback.status === 0 ? parseGitToplevel(fallback.stdout) : null;
       return toplevel === null ? { kind: 'no-root' } : { kind: 'root', root: toplevel };
     }
     case 'roots': {

@@ -319,7 +319,7 @@ const EVIDENCE_POST_ROWS: ReadonlyArray<{ readonly row: string; readonly statuse
   // `STUB (evidence policy)`: under the required policy a configured `off` is passed as `stub` (#362).
   { row: '- Publication:', statuses: ['FULL (private repo)', 'STUB (public repository)', 'OFF (publication disabled by config)', 'STUB (evidence policy)'] },
   { row: '- Thread replies:', statuses: ['COMPLETE', 'PARTIAL', 'TRUNCATED', 'SKIPPED', 'DEGRADED'] },
-  { row: '- Push:', statuses: ['pushed', 'skipped (no fixes)', 'skipped (cannot push to fork)'] },
+  { row: '- Push:', statuses: ['PUSH_RESULT'] },
 ]
 
 /** The `### Evidence Posts` block of /resolve's Phase 10 report, or null. */
@@ -930,10 +930,10 @@ export function collectMissingForkPreflight(files: ForkFiles): string[] {
   ]))
   const r = files.resolve
   need('/resolve Step 0b', slice(r, '#### Step 0b', '#### Step 0c'), ['`fork_no_push`', FORK_REASON])
-  need('/resolve Phase 7', slice(r, '### Phase 7:', '### Phase 8:'), ['`fork_no_push`', '`Push: skipped — cannot push to fork`'])
+  need('/resolve Phase 7', slice(r, '### Phase 7:', '### Phase 8:'), ['`fork_no_push`', 'set `PUSH_RESULT` to `skipped (cannot push to fork)`'])
   need('/resolve Phase 8', slice(r, '### Phase 8:', '### Phase 9:'), ['`fork_no_push`'])
   need('/resolve Step 9b-1', slice(r, '**Step 9b-1', '**Step 9b-2'), ['`fork_no_push`', 'FIXED'])
-  need('/resolve Evidence Posts', evidencePostsBlock(r) ?? '', ['skipped (cannot push to fork)'])
+  need('/resolve Evidence Posts', evidencePostsBlock(r) ?? '', ['- Push: {PUSH_RESULT'])
   need('/resolve Edge Cases', slice(r, '## Edge Cases', '## Principles'), ['cannot push to fork'])
   return out
 }
@@ -989,6 +989,11 @@ describe('a fork PR without maintainer edits degrades instead of failing a push 
       `${PR_READY_REL}: [the push is tried before a refusal is classified] after anchor absent: "${FORK_PUSH_REFUSED}"`,
       `${PR_READY_REL}: [only a refused push degrades] before anchor absent: "${FORK_PUSH_REFUSED}"`,
     ])
+  })
+
+  it('9b-1 omits fixed threads if their commits did not push', () => {
+    const step = slice(requireDistFile('resolve.md'), '**Step 9b-1', '**Step 9b-2')
+    expect(step).toContain('If `fork_no_push` is set or `PUSH_RESULT` is DEGRADED, omit FIXED entries')
   })
 
   it('9b-2 still posts under fork_no_push — the resolution comment needs no push', () => {
