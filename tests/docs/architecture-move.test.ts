@@ -252,7 +252,7 @@ describe('CLAUDE.md names the rules that architecture.md describes', () => {
 
   it('a folder that git tracks, or git not answering, pauses the feature, and architecture.md says so', () => {
     const trackedFolders = lineStarting(ARCHITECTURE_LINES, '**Tracked data folders**');
-    expect(invariants[43]).toBe('44. When git tracks the curation or memory folder, or does not answer, that feature reads and writes no file there.');
+    expect(invariants[43]).toBe('44. When git tracks the curation folder, or does not answer, curation reads and writes no file there.');
     expect(trackedFolders).toContain('devflow reads and writes no file in that area\'s folders');
     expect(trackedFolders).toContain('`unknown` pauses an area like `tracked`');
   });

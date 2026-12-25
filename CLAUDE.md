@@ -12,7 +12,7 @@ Devflow enhances Claude Code with intelligent development workflows. Modificatio
 
 ## Architecture Overview
 
-Registry-driven CLI tool with 20 plugins (12 core + 8 optional). Plugins are entries in DEVFLOW_PLUGINS in `src/core/plugins.ts` — each entry declares its `commands`, `agents`, `skills`, and `rules` arrays. All assets live once in `src/assets/`; most install directly, and `.mds` sources compile via `npm run build:mds` — command hosts to `dist/commands/`, agent generator hosts to `dist/agents/`, and reference modules in `src/assets/mds/` to `dist/skills/git/references/`.
+Registry-driven CLI tool with 19 plugins (11 core + 8 optional). Plugins are entries in DEVFLOW_PLUGINS in `src/core/plugins.ts` — each entry declares its `commands`, `agents`, `skills`, and `rules` arrays. All assets live once in `src/assets/`; most install directly, and `.mds` sources compile via `npm run build:mds` — command hosts to `dist/commands/`, agent generator hosts to `dist/agents/`, and reference modules in `src/assets/mds/` to `dist/skills/git/references/`.
 
 Invariants:
 
@@ -22,7 +22,7 @@ Invariants:
 4. One install per machine, no install scope. `DEVFLOW_DIR` is ignored. `init --scope local` exits 1.
 5. devflow never writes `project.json` or `policy.json`. The team commits them.
 6. A git-tracked `.devflow/config.json` counts as absent, with a warning (D-PERSONAL-UNTRACKED).
-7. Repo files only narrow the memory, curation and knowledge switches (D-FEATURES-NARROW-ONLY).
+7. Repo files only narrow the curation and knowledge switches (D-FEATURES-NARROW-ONLY).
 8. `features.behavior` is off unless set (D-BEHAVIOR-OPT-IN).
 9. Prompts never read `project.json` or `config.json`. They take the `resolve-settings.cjs` line (`_partials/_settings.mds`).
 10. Learn `conventions.md` only when `APPLY_CONVENTIONS` is `true`.
@@ -38,7 +38,7 @@ Invariants:
 20. Enabled compliance, or a repo `compliance` key (never HEAD), makes `required` the evidence floor. The lens never decides evidence. With compliance off no posting step or reference is installed; under `required` each command prints one local `TRACEABILITY: DEGRADED` line.
 21. Flag `--enable`/`--disable` are boolean-only. Narrow with `isEnvBooleanFlag`. Never display `'unset'`.
 22. Disable and uninstall remove only devflow's exact value. Init adopts a user's own value as off (D-ADOPT-RESPECTS-USER).
-23. The memory hook fallbacks equal their shipped rows; the Setup spawn names no model.
+23. The Setup spawn names no model.
 24. Where compliance is on, PR-comment publication is visibility-gated and fails closed to a stub (D10). `project.json` only caps it. `required` turns `off` into `stub`.
 25. Where compliance is on, the test-plan comment makes no visibility probe: STUB under `auto`, FULL under `full`, none under `off`. With compliance off, `publish` refuses.
 26. Every posted body passes the scrubber (D11). If it fails, post nothing and emit `TRACEABILITY: DEGRADED (redaction unavailable)`.
@@ -59,7 +59,7 @@ Invariants:
 41. `tracker --set` changes only the machine default.
 42. Setup claims first. It writes the provider's conventions file once or not at all, scrub-gated.
 43. The manifest keeps the curation switch in `curation` and `learning`. Every write sets both. False wins.
-44. When git tracks the curation or memory folder, or does not answer, that feature reads and writes no file there.
+44. When git tracks the curation folder, or does not answer, curation reads and writes no file there.
 45. The machine switch alone picks the posting variant; a repo key never restores it. One converge, `convergeVariantAxes`, serves init, `curation` and `compliance`. With compliance off it fails closed unless the installed files are proved free of posting.
 
 Descriptions of these rules: `docs/reference/architecture.md`. The rules here bind; the doc explains them.
@@ -110,7 +110,7 @@ The host and partial rosters are named in `tests/fixtures/mds-manifest.ts` rathe
 - Workflows use Track for issues and Git for branches, PRs and releases. Only session-start hooks spawn `curate` and `setup`.
 - An agent with `omitClaudeMd: true` loads neither CLAUDE.md nor `~/.claude/rules/**`, so its body carries a `## Core rules` digest of exactly the lines its `CORE_RULES_DIGEST` row declares (`tests/fixtures/agent-config.ts`); Curate reads CLAUDE.md and the rule files itself
 - `explore` and `plan` ship `name: Explore` and `name: Plan`, which replace the built-ins machine-wide, plan mode included (exact-name match). Install skips one the user already has; uninstall restores the built-in.
-- Code ships as three compiled variants from `src/assets/agents/_partials/_code.mds`: `Code` (implement, issue-fix), `Fix` (validation-fix, alignment-fix, qa-fix, ci-fix) and `Refactor` (edit). A mode lives in exactly one variant, each variant has its own preload and its own `devflow agents` slug, and no variant selects a skill at run time
+- Code ships as two compiled variants from `src/assets/agents/_partials/_code.mds`: `Code` (implement, issue-fix) and `Fix` (validation-fix, alignment-fix, qa-fix, ci-fix). A mode lives in exactly one variant, each variant has its own preload and its own `devflow agents` slug, and no variant selects a skill at run time
 - Agent- and command-owned reference files live in the `agent-references` skill (`user-invocable: false`, `disable-model-invocation: true`) and are never preloaded; the agent or command reads one by explicit path. No plugin lists `agent-references` in `requires:`
 
 ### Commands
@@ -150,6 +150,6 @@ For detailed specifications beyond this overview:
 - **Docs framework skill**: `src/assets/skills/docs-framework/SKILL.md` — doc naming and templates
 - **Platform assumptions**: `docs/reference/platform-assumptions.md` — Claude Code behaviour that devflow agents and tests rely on, each with a date stamp and a drift symptom
 - **Lean prompts**: `docs/reference/lean-prompts.md` — cut rules, never-cut items, skill-folder layout
-- **Hooks & background workers**: `docs/reference/hooks.md` — Working Memory, Ambient Mode, Curation pipeline, Debug Tracing (`devflow debug --enable` or `DEVFLOW_HOOK_DEBUG=1`)
+- **Hooks & background workers**: `docs/reference/hooks.md` — Capture hooks, Curation pipeline, Debug Tracing (`devflow debug --enable` or `DEVFLOW_HOOK_DEBUG=1`)
 - **External model routing**: `docs/reference/proxy.md` — Devflow Proxy relay, routing config, enable/disable lifecycle
 - **Init**: `docs/reference/init.md` — Two-Mode Init, wizard-step gating, state-aware re-init and `--reset`
