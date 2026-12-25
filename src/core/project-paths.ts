@@ -55,7 +55,7 @@ export const MOVE_JOURNAL_SUFFIX = '.journal';
 // Core directories
 // ---------------------------------------------------------------------------
 
-/** .devflow/memory/ — working memory root */
+/** .devflow/memory/ — legacy data checked at uninstall */
 export function getMemoryDir(projectRoot: string): string {
   return path.join(projectRoot, '.devflow', 'memory');
 }
@@ -191,35 +191,6 @@ export function getDecisionsLockDir(projectRoot: string): string {
 /** .devflow/curation/index.md — pre-rendered compact index written by render-decisions.cjs */
 export function getDecisionsIndexPath(projectRoot: string): string {
   return path.join(getCurationDir(projectRoot), 'index.md');
-}
-
-// ---------------------------------------------------------------------------
-// Memory / working-memory files
-// ---------------------------------------------------------------------------
-
-/** .devflow/memory/WORKING-MEMORY.md */
-export function getWorkingMemoryPath(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'memory', 'WORKING-MEMORY.md');
-}
-
-/** .devflow/memory/backup.json — pre-compact git state snapshot */
-export function getBackupPath(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'memory', 'backup.json');
-}
-
-/** .devflow/memory/.pending-turns.jsonl — queue of captured turns */
-export function getPendingTurnsPath(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'memory', '.pending-turns.jsonl');
-}
-
-/** .devflow/memory/.pending-turns.processing — atomic handoff during processing */
-export function getPendingTurnsProcessingPath(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'memory', '.pending-turns.processing');
-}
-
-/** .devflow/memory/.pending-turns.lock — mutex for queue operations */
-export function getPendingTurnsLockDir(projectRoot: string): string {
-  return path.join(projectRoot, '.devflow', 'memory', '.pending-turns.lock');
 }
 
 // ---------------------------------------------------------------------------

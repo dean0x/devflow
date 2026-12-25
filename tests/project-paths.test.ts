@@ -35,11 +35,6 @@ import {
   getDecisionsHistoryPath,
   getDecisionsLockDir,
   getDecisionsIndexPath,
-  getWorkingMemoryPath,
-  getBackupPath,
-  getPendingTurnsPath,
-  getPendingTurnsProcessingPath,
-  getPendingTurnsLockDir,
   getReviewsDir,
   getDesignDir,
   getResearchDir,
@@ -130,28 +125,6 @@ describe('project-paths TypeScript module', () => {
     });
   });
 
-  describe('memory / working-memory files', () => {
-    it('getWorkingMemoryPath returns .devflow/memory/WORKING-MEMORY.md', () => {
-      expect(getWorkingMemoryPath(ROOT)).toBe('/some/project/.devflow/memory/WORKING-MEMORY.md');
-    });
-
-    it('getBackupPath returns .devflow/memory/backup.json', () => {
-      expect(getBackupPath(ROOT)).toBe('/some/project/.devflow/memory/backup.json');
-    });
-
-    it('getPendingTurnsPath returns .devflow/memory/.pending-turns.jsonl', () => {
-      expect(getPendingTurnsPath(ROOT)).toBe('/some/project/.devflow/memory/.pending-turns.jsonl');
-    });
-
-    it('getPendingTurnsProcessingPath returns .devflow/memory/.pending-turns.processing', () => {
-      expect(getPendingTurnsProcessingPath(ROOT)).toBe('/some/project/.devflow/memory/.pending-turns.processing');
-    });
-
-    it('getPendingTurnsLockDir returns .devflow/memory/.pending-turns.lock', () => {
-      expect(getPendingTurnsLockDir(ROOT)).toBe('/some/project/.devflow/memory/.pending-turns.lock');
-    });
-  });
-
   describe('docs files', () => {
     it('getReviewsDir returns .devflow/docs/reviews/', () => {
       expect(getReviewsDir(ROOT)).toBe('/some/project/.devflow/docs/reviews');
@@ -208,11 +181,6 @@ describe('CJS project-paths parity', () => {
     { name: 'getDecisionsHistoryPath', ts: getDecisionsHistoryPath, cjs: cjsPaths.getDecisionsHistoryPath },
     { name: 'getDecisionsLockDir', ts: getDecisionsLockDir, cjs: cjsPaths.getDecisionsLockDir },
     { name: 'getDecisionsIndexPath', ts: getDecisionsIndexPath, cjs: cjsPaths.getDecisionsIndexPath },
-    { name: 'getWorkingMemoryPath', ts: getWorkingMemoryPath, cjs: cjsPaths.getWorkingMemoryPath },
-    { name: 'getBackupPath', ts: getBackupPath, cjs: cjsPaths.getBackupPath },
-    { name: 'getPendingTurnsPath', ts: getPendingTurnsPath, cjs: cjsPaths.getPendingTurnsPath },
-    { name: 'getPendingTurnsProcessingPath', ts: getPendingTurnsProcessingPath, cjs: cjsPaths.getPendingTurnsProcessingPath },
-    { name: 'getPendingTurnsLockDir', ts: getPendingTurnsLockDir, cjs: cjsPaths.getPendingTurnsLockDir },
     { name: 'getReviewsDir', ts: getReviewsDir, cjs: cjsPaths.getReviewsDir },
     { name: 'getDesignDir', ts: getDesignDir, cjs: cjsPaths.getDesignDir },
     { name: 'getResearchDir', ts: getResearchDir, cjs: cjsPaths.getResearchDir },

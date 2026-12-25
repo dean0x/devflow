@@ -53,8 +53,6 @@ import {
   getCurationClaimOwnerPath,
   getCurationPendingTurnsPath,
   getCurationPendingTurnsProcessingPath,
-  getPendingTurnsPath,
-  getPendingTurnsProcessingPath,
 } from '../src/core/project-paths.js';
 import {
   initGitRepo,

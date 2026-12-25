@@ -67,7 +67,6 @@ import {
   getCurationPendingTurnsPath,
   getCurationPendingTurnsProcessingPath,
   getCurationClaimOwnerPath,
-  getPendingTurnsPath,
 } from '../../src/core/project-paths.js';
 import {
   curationPaths,
@@ -711,7 +710,7 @@ describe('curation --reset', { timeout: 30_000 }, () => {
     seedQueue(root);
     fs.writeFileSync(path.join(root, '.devflow', 'config.json'), '{"features":{}}\n');
     fs.mkdirSync(path.join(root, '.devflow', 'memory'));
-    fs.writeFileSync(getPendingTurnsPath(root), '{"role":"user"}\n');
+    fs.writeFileSync(path.join(root, '.devflow', 'memory', '.pending-turns.jsonl'), '{"role":"user"}\n');
 
     const run = await runCuration(['--reset']);
 
@@ -720,7 +719,7 @@ describe('curation --reset', { timeout: 30_000 }, () => {
     expect(queueFilesPresent(root)).toEqual([false, false, false]);
     expect(fs.existsSync(curationPaths(root).curationDir)).toBe(false);
     expect(fs.readFileSync(path.join(root, '.devflow', 'config.json'), 'utf8')).toBe('{"features":{}}\n');
-    expect(fs.existsSync(getPendingTurnsPath(root))).toBe(true);
+    expect(fs.existsSync(path.join(root, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(true);
   });
 
   it('breaks a curation lock a crashed run left behind, then resets', async () => {
@@ -845,7 +844,7 @@ describe('curation --disable drains the curation pending-turns queue', () => {
 
   it('deletes the queue, the claim and its owner file, and switches curation off machine-wide (memory queue untouched)', async () => {
     fs.mkdirSync(path.join(root, '.devflow', 'memory'), { recursive: true });
-    fs.writeFileSync(getPendingTurnsPath(root), '{"role":"user"}\n');
+    fs.writeFileSync(path.join(root, '.devflow', 'memory', '.pending-turns.jsonl'), '{"role":"user"}\n');
 
     await runCuration(['--disable']);
 
@@ -853,7 +852,7 @@ describe('curation --disable drains the curation pending-turns queue', () => {
     expect(readCurationSwitch()).toBe(false);
     // The retired per-repo key is never written.
     expect(fs.existsSync(path.join(root, '.devflow', 'config.json'))).toBe(false);
-    expect(fs.existsSync(getPendingTurnsPath(root))).toBe(true);
+    expect(fs.existsSync(path.join(root, '.devflow', 'memory', '.pending-turns.jsonl'))).toBe(true);
   });
 
   it('removes the pending rows of the backups a move left, and keeps their ledger files', async () => {

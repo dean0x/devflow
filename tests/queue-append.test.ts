@@ -4,7 +4,7 @@
  * Tests for src/assets/scripts/hooks/queue-append — the shared dual-queue-append helper
  * used by capture-prompt, capture-turn, and capture-question.
  *
- * Harness note: queue_append_row/queue_append_both/queue_read_gates are bash
+ * Harness note: queue_append_row/queue_read_gates are bash
  * functions (sourced, not standalone executables), so each test sources
  * json-parse -> get-mtime -> curation-lock -> queue-append and then calls the
  * function(s) under test via a small inline bash script executed with `bash -c`.

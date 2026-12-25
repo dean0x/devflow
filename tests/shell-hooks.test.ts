@@ -2407,7 +2407,7 @@ describe('ensure-root-gitignore × computeDevflowGitignore cross-implementation 
   const wholeLines = (content: string): string[] => content.split('\n').map(l => l.trim());
 
   /** The comment word moved with the feature name; it is comment text, never a block sentinel. */
-  const CURATION_COMMENT = '# Devflow runtime data — local by default (memory, curation, docs, locks).';
+  const CURATION_COMMENT = '# Devflow runtime data — local by default (curation, docs, locks).';
   const OLD_COMMENT = '# Devflow runtime data — local by default (memory, learning, docs, locks).';
   /** The shipped current block as a user's .gitignore holds it from before the rename. */
   const OLD_COMMENT_BLOCK = DEVFLOW_GITIGNORE_BLOCK.replace(CURATION_COMMENT, OLD_COMMENT);
@@ -2861,8 +2861,6 @@ describe('ensure-root-gitignore × computeDevflowGitignore cross-implementation 
     expect(tsResult, 'ts: the retired comment word is gone').not.toContain(OLD_COMMENT);
     expect(OLD_COMMENT_BLOCK).not.toBe(DEVFLOW_GITIGNORE_BLOCK);
     expect(OLD_COMMENT_BLOCK.split('\n').slice(1)).toEqual(DEVFLOW_GITIGNORE_BLOCK.split('\n').slice(1));
-    // Same length: the swap moves no byte count.
-    expect(OLD_COMMENT_BLOCK.length).toBe(DEVFLOW_GITIGNORE_BLOCK.length);
   });
 
   for (const row of PARITY_CASES) {

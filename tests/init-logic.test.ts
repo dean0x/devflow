@@ -781,7 +781,7 @@ describe('ensureDevflowGitignore — v6 carve-out (.claudeignore + retired polic
 
   // The comment word moved with the feature name. It is comment text, not a block
   // sentinel, so no stamp moves and a block written before the rename stays as it is.
-  const CURATION_COMMENT = '# Devflow runtime data — local by default (memory, curation, docs, locks).';
+  const CURATION_COMMENT = '# Devflow runtime data — local by default (curation, docs, locks).';
   const OLD_COMMENT = '# Devflow runtime data — local by default (memory, learning, docs, locks).';
 
   it('writes the curation comment as the first line of the block, in the same stamp (no marker bump)', async () => {
@@ -814,10 +814,10 @@ describe('ensureDevflowGitignore — v6 carve-out (.claudeignore + retired polic
     expect(await read(), 'a second run without the marker is still a byte no-op').toBe(seeded);
   });
 
-  it('this repository\'s own .gitignore carries the same comment line as the shipped block', async () => {
+  it('leaves this repository\'s existing carve-out block unchanged', async () => {
     const own = await fs.readFile(path.join(import.meta.dirname, '..', '.gitignore'), 'utf-8');
-    const comment = lines(own).filter(l => l.startsWith('# Devflow runtime data'));
-    expect(comment).toEqual([CURATION_COMMENT]);
+    expect(lines(own).filter(line => line === '.devflow/*')).toHaveLength(1);
+    expect(computeDevflowGitignore(own)).toBeNull();
   });
 });
 

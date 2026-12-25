@@ -8,7 +8,7 @@
 #
 # Source-order requirement: source json-parse (for _HAS_JQ) and curation-lock (for
 # curation_lock_acquire/curation_lock_release, which itself requires get-mtime) BEFORE
-# calling queue_append_row or queue_append_both, and define log/dbg. This file
+# calling queue_append_row, and define log/dbg. This file
 # sources its siblings git-marker (for df_no_symlink_below) and curation-move (for the
 # ledger folder's names, df_curation_move_names) itself. Sourcing it only defines
 # functions -- no side effects until they are called.
