@@ -111,7 +111,7 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 ## A factory that learns your code
 
 - **Feature knowledge.** Devflow writes down how the parts of your code work and shares it with your team through git. The next plan starts from it.
-- **Session archive.** Your sessions become lessons, and ten commands search them before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
+- **Session archive, opt-in.** Turn it on, and your sessions become lessons that ten commands search before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
 - **42 expert skills** that draw on OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
 
 ## Start the factory
@@ -120,7 +120,7 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 npx devflow-kit init --recommended
 ```
 
-That's the recommended setup. Run `npx devflow-kit init` to choose each part yourself.
+It asks no questions and adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init`.
 
 Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
 
