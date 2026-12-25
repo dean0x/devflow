@@ -18,7 +18,13 @@ Curation, the session archive, compliance and the model proxy are off until you 
 
 ## Your data
 
-Project data lives under `.devflow/` — decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks. On first use Devflow appends one block to your project's root `.gitignore`. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](evidence.md):
+Project data lives under `.devflow/` — decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks.
+Version 3 memory files stay in `.devflow/memory/` of each project and can contain your prompts and replies.
+Version 4 does not add to these files or send them to a model.
+To remove the files, run `rm -r .devflow/memory` in the project folder.
+If safe-delete is on, this command moves the folder to the trash.
+
+On first use Devflow appends one block to your project's root `.gitignore`. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](evidence.md):
 
 ```gitignore
 # Devflow runtime data — local by default (curation, docs, locks).
@@ -50,7 +56,11 @@ To keep the knowledge bases or conventions local, add `.devflow/features/` or `.
 
 **Session archive, opt-in.** It is off by default. On supported systems, `devflow init` asks if you want the archive. `devflow init --recommended` asks nothing and keeps your saved choice. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. The archive needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Session Archive](cli-reference.md#session-archive).
 
-**Version 4.0.0.** To search lessons, turn on the session archive. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
+**Version 4.0.0.** Version 3 memory files stay in `.devflow/memory/` of each project.
+The note and any unprocessed turns can contain text from your conversations, such as prompts and replies.
+Version 4 does not add to these files or send them to a model.
+To remove the files, run `rm -r .devflow/memory` in the project folder.
+To search lessons, turn on the session archive. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
 
 ## Network
 
@@ -74,4 +84,8 @@ With compliance on, the review commands can post a comment on the pull request. 
 npx devflow-kit uninstall
 ```
 
-An interactive run asks before it removes the data of the current project. The files that you share through Git always stay. See [Uninstall](cli-reference.md#uninstall) for each option.
+A full interactive uninstall can offer to remove local data from the current Git project, which includes version 3 memory files.
+It keeps the memory folder if Git tracks files in it or if Devflow cannot check the Git state.
+The `--keep-docs` option and non-interactive runs keep the project data.
+The feature knowledge bases, naming conventions and shared settings stay in all cases.
+See [Uninstall](cli-reference.md#uninstall) for each option.
