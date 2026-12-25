@@ -744,12 +744,14 @@ describe('held-agent state at session start', () => {
       () => ({ kind: 'written-back', provider: 'cursor', agents: 999 })) });
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
-    expect(print).toHaveBeenCalledTimes(4);
+    const held = kind === 'hint'
+      ? `\nThe relay update failed: Devflow cannot count the open requests. ${notice('999 or more')}`
+      : `\n${notice('999 or more')}`;
+    const providerLine = 'Cursor: The saved model is active for 999 agents. To turn it off, run devflow proxy --provider cursor --off.';
+    const providerNotice = `\n${Array.from({ length: 8 }, () => providerLine).join('\n')}`;
     const lines = print.mock.calls.flat();
-    expect(lines.slice(0, 2)).toEqual([pictureNotice, `\n${geminiNotice}`]);
-    const held = kind === 'hint' ? lines[2] : lines[3];
-    expect(held?.trim()).toBe(kind === 'hint' ? `The relay update failed: Devflow cannot count the open requests. ${notice('999 or more')}` : notice('999 or more'));
-    expect(Buffer.byteLength(held ?? '')).toBeLessThanOrEqual(512);
+    expect(lines).toEqual([pictureNotice, `\n${geminiNotice}`, ...(kind === 'hint' ? [held, providerNotice] : [providerNotice, held])]);
+    expect(Buffer.byteLength(held)).toBeLessThanOrEqual(512);
     expect(Buffer.byteLength(lines.join(''))).toBeLessThan(2048);
   });
 });

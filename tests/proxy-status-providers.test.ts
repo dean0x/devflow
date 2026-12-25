@@ -228,6 +228,21 @@ describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
     expect(text).not.toContain('--on');
   });
 
+  it.each([
+    ['gemini:gemini-test', ['Your routing rule sonnet targets Gemini, which is not available.']],
+    ['together:together-test', []],
+  ] as const)('reports warnings for an enabled user rule with target %s', async (target, warnings) => {
+    const manifest = makeManifest();
+    seedFile('.devflow/manifest.json', JSON.stringify({ ...manifest, features: { ...manifest.features, proxy: true } }));
+    seedFile('.devflow/proxy-routing.json', JSON.stringify({ modelRedirects: { sonnet: { enabled: true, target } } }));
+    const identity = await import('../src/core/relay-identity.js');
+    vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValueOnce({ ok: false, error: 'absent' });
+
+    await statusInfo(null);
+
+    expect(vi.mocked(p.log.warn).mock.calls.map(([line]) => line)).toEqual(warnings);
+  });
+
   it('prints the fallback warning after provider setup lines', async () => {
     seedFile('.devflow/proxy-provider-state.json', JSON.stringify({ schema: 1, resultAt: Date.now(),
       checkStatus: 'ok', pendingSince: null, ruleChangesSkipped: true,

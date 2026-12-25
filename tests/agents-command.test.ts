@@ -792,9 +792,11 @@ describe('agents TUI saves and provider view', () => {
     vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath });
     const requests: unknown[][] = [];
     const claimsAtLaunch: boolean[] = [];
+    const outputAtLaunch: string[] = [];
     vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((cli, cwd, claudeDir, ifStale) => {
       requests.push([cli, cwd, claudeDir, ifStale, proxyLock.peekProxyUpdateLock(cwd)]);
       claimsAtLaunch.push(existsSync(path.join(cwd, '.proxy-notice-seen', 'codex-pictures-v1')));
+      outputAtLaunch.push(stripAnsi(vi.mocked(process.stdout.write).mock.calls.map(([chunk]) => String(chunk)).join('')));
     });
     const result = await runTui(async state => {
       if (!enabled) await fs.writeFile(proxyFile(), '{"enabled":false}');
@@ -805,7 +807,9 @@ describe('agents TUI saves and provider view', () => {
     expect(result.exitCode).toBeUndefined();
     expect(requests).toEqual(enabled ? [[cliPath, devflowDir(), path.join(os.homedir(), '.claude'), false, 'free']] : []);
     expect(claimsAtLaunch).toEqual(enabled ? [true] : []);
-    expect(result.out.includes('External model routing now sends pictures')).toBe(enabled);
+    const pictureNotice = 'External model routing now sends pictures';
+    expect(outputAtLaunch).toEqual(enabled ? [expect.stringContaining(pictureNotice)] : []);
+    expect(result.out.includes(pictureNotice)).toBe(enabled);
     expect(existsSync(path.join(devflowDir(), '.proxy-notice-seen'))).toBe(enabled);
   });
 
