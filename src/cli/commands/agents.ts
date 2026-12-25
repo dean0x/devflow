@@ -28,6 +28,7 @@ import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from '../.
 import { readOverride } from '../../core/proxy-providers-override.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
+import { showRoutingNotices } from '../../core/routing-notices.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -885,6 +886,7 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
     const { cliPath } = recordTrustedEntries();
     if (cliPath !== null) {
       try {
+        await showRoutingNotices(devflowDir, p.log.warn);
         launchProviderRefresh(cliPath, devflowDir, claudeDir, false, () => { /* The next session checks again. */ });
         p.log.info('Saved. Devflow requested a background refresh. Check with `devflow agents --list`.');
       } catch { /* A failed launch does not undo a save. */ }

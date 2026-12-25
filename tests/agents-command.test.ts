@@ -9,7 +9,7 @@ import * as relayIdentity from '../src/core/relay-identity.js';
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
-import { promises as fs } from 'fs';
+import { existsSync, promises as fs } from 'fs';
 import { PassThrough } from 'node:stream';
 import * as childProcess from 'node:child_process';
 import { formatExternalModelsLine } from '../src/cli/commands/proxy.js';
@@ -790,8 +790,10 @@ describe('agents TUI saves and provider view', () => {
     const cliPath = path.resolve('dist/cli.js');
     vi.spyOn(proxyState, 'recordTrustedEntries').mockReturnValue({ nodePath: process.execPath, cliPath });
     const requests: unknown[][] = [];
+    const claimsAtLaunch: boolean[] = [];
     vi.spyOn(sessionStart, 'launchProviderRefresh').mockImplementation((cli, cwd, claudeDir, ifStale) => {
       requests.push([cli, cwd, claudeDir, ifStale, proxyLock.peekProxyUpdateLock(cwd)]);
+      claimsAtLaunch.push(existsSync(path.join(cwd, '.proxy-notice-seen', 'codex-pictures-v1')));
     });
     const result = await runTui(async state => {
       if (!enabled) await fs.writeFile(proxyFile(), '{"enabled":false}');
@@ -801,6 +803,9 @@ describe('agents TUI saves and provider view', () => {
     });
     expect(result.exitCode).toBeUndefined();
     expect(requests).toEqual(enabled ? [[cliPath, devflowDir(), path.join(os.homedir(), '.claude'), false, 'free']] : []);
+    expect(claimsAtLaunch).toEqual(enabled ? [true] : []);
+    expect(result.out.includes('External model routing now sends pictures')).toBe(enabled);
+    expect(existsSync(path.join(devflowDir(), '.proxy-notice-seen'))).toBe(enabled);
   });
 
   it('skips a TUI row if only its fallback changed after the editor opened', async () => {

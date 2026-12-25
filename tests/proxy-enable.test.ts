@@ -479,6 +479,19 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expectManifestAndAgentsOff(result, expectedMapping);
   }
 
+  it('prints the picture notice before relay start and keeps the claim on disable', async () => {
+    const atNotice = vi.fn(() => home !== undefined && existsSync(path.join(home, 'serve.json')));
+    vi.spyOn(p.log, 'warn').mockImplementation(message => {
+      if (message.startsWith('External model routing now sends pictures')) atNotice();
+    });
+    const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION);
+    expect(result.call).toBeDefined();
+    expect(atNotice).toHaveBeenCalledOnce();
+    expect(atNotice).toHaveReturnedWith(false);
+    await parseProxy('--disable');
+    expect(existsSync(path.join(result.machineDir, '.proxy-notice-seen', 'codex-pictures-v1'))).toBe(true);
+  });
+
   it('provisions signed-in Kimi and Cursor but not Gemini on enable (TP-51)', async () => {
     const result = await enableWithRelay(doctorJson.PINNED_RELAY_VERSION, 'success', { signedIn: ['kimi', 'gemini', 'cursor'] });
     expect(process.exitCode).not.toBe(1);

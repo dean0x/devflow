@@ -66,6 +66,7 @@ import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic 
 import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
   sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
+import { showRoutingNotices } from '../../core/routing-notices.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
@@ -1698,6 +1699,11 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     reportEnableFailure(withRollbackFailure(enableDoctorMessage(coldCheck.ok ? 'bad-version' : coldCheck.error, logPath), rollback));
     return;
   }
+
+  await showRoutingNotices(devflowDir, message => {
+    s.stop('');
+    try { p.log.warn(message); } finally { s.start(''); }
+  });
 
   // Step 5: Spawn relay and wait for port
   if (!adopted) {

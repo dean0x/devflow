@@ -19,13 +19,16 @@ import { readProviderState, writeProviderState, PROVIDER_STATE_FILE, type Provid
 import * as upgrade from '../src/core/relay-upgrade.js';
 import { requireBuiltCli, sandboxEnv } from './helpers.js';
 
-const { agentModels, readHeldCount } = vi.hoisted(() => ({
-  agentModels: { loaded: false }, readHeldCount: vi.fn<typeof import('../src/core/agent-models.js').readHeldCount>(),
+const { agentModels, readAgentMapping, readHeldCount } = vi.hoisted(() => ({
+  agentModels: { loaded: false },
+  readAgentMapping: vi.fn<typeof import('../src/core/agent-models.js').readAgentMapping>(),
+  readHeldCount: vi.fn<typeof import('../src/core/agent-models.js').readHeldCount>(),
 }));
 vi.mock(import('../src/core/agent-models.js'), async importOriginal => {
   agentModels.loaded = true;
   const actual = await importOriginal();
-  return { ...actual, readHeldCount: readHeldCount.mockImplementation(actual.readHeldCount) };
+  return { ...actual, readAgentMapping: readAgentMapping.mockImplementation(actual.readAgentMapping),
+    readHeldCount: readHeldCount.mockImplementation(actual.readHeldCount) };
 });
 
 const loadedAtImport = agentModels.loaded;
@@ -35,7 +38,7 @@ let relayStub: Server | undefined;
 const unref = vi.fn();
 const spawnRefresh = vi.fn<NonNullable<SessionStartDeps['spawnRefresh']>>(() => Object.assign(new EventEmitter(), { unref }));
 const log = vi.fn(async () => {});
-const deps = () => ({ devflowDir, spawnRefresh, log });
+const deps = () => ({ devflowDir, spawnRefresh, log, print: vi.fn() });
 
 // A local detached run took 330 ms. Allow for cold Node starts and the listener PID probe.
 const REFRESH_EXIT_POLLS = 150;
@@ -92,8 +95,9 @@ function runningRelay(version: string, hasIdentity = true): identity.RelayProbe 
   } };
 }
 
-function setHeldMapping(count: number): void {
+function setHeldMapping(count: number, gemini = false): void {
   const agents = Object.fromEntries(Array.from({ length: count }, (_, i) => [`agent-${i}`, { model: 'kimi:k2' }]));
+  if (gemini) agents.gemini = { model: 'gemini:fixture' };
   writeFileSync(join(devflowDir, 'agent-models.json'), JSON.stringify({ version: 1, agents }), { mode: 0o600 });
 }
 
@@ -101,7 +105,42 @@ function holdProbe(version = '0.14.0', pid = 123): identity.RelayProbe {
   return { ok: true, value: { pid, version, nonce: 'a'.repeat(32), relayClass: identity.classifyRelayVersion(version, true) } };
 }
 
+const pictureNotice = 'External model routing now sends pictures, also from earlier turns, to OpenAI when a request uses a Codex model or fallback. To stop this for Devflow agents and fallbacks, run devflow proxy --provider codex --off, then start a new session. Your own agents and rules do not change.';
+const geminiNotice = 'External model routing no longer offers Gemini. Agents set to Gemini use their default model. To choose another model, run devflow agents, then start a new session.';
+const fixedClaims = ['codex-pictures-v1', 'gemini-removed-v1'];
+
+function seedRoutingClaims(dir = devflowDir): void {
+  for (const name of fixedClaims) mkdirSync(join(dir, '.proxy-notice-seen', name), { recursive: true, mode: 0o700 });
+}
+
+it.each(['up', 'down'] as const)('prints the picture notice once before refresh decisions with the port %s', async port => {
+  const print = vi.fn();
+  const atProbe = vi.fn(() => print.mock.calls.flat());
+  vi.mocked(identity.verifyRelayIdentity).mockImplementation(async () => {
+    atProbe();
+    return port === 'up' ? holdProbe(PINNED_RELAY_VERSION) : { ok: false, error: 'absent' };
+  });
+  if (port === 'down') await publish(Date.now(), null);
+
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(atProbe).toHaveNthReturnedWith(1, [pictureNotice]);
+  expect(print).toHaveBeenCalledExactlyOnceWith(pictureNotice);
+  expect(spawnRefresh).toHaveBeenCalledTimes(port === 'up' ? 2 : 0);
+  if (port === 'up') expect(print).toHaveBeenCalledBefore(spawnRefresh);
+});
+
+it('still launches refresh when a picture notice cannot be claimed', async () => {
+  writeFileSync(claimDir(), 'not a folder');
+  const print = vi.fn();
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(await runSessionStart({ ...deps(), print })).toBe(0);
+  expect(print.mock.calls).toEqual([[pictureNotice], [pictureNotice]]);
+  expect(spawnRefresh).toHaveBeenCalledTimes(2);
+});
+
 it('probes once and loads no mapping or hold lock for a capable relay without a record', async () => {
+  seedRoutingClaims();
   const takeLock = vi.spyOn(locks, 'withProxyUpdateLock');
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(holdProbe(PINNED_RELAY_VERSION));
   const wasLoaded = agentModels.loaded;
@@ -110,6 +149,7 @@ it('probes once and loads no mapping or hold lock for a capable relay without a 
   expect(identity.verifyRelayIdentity).toHaveBeenCalledExactlyOnceWith(49123, undefined, 2_000);
   expect(loadedAtImport).toBe(false);
   expect(agentModels.loaded).toBe(wasLoaded);
+  expect(readAgentMapping).not.toHaveBeenCalled();
   expect(readHeldCount).not.toHaveBeenCalled();
   expect(takeLock).not.toHaveBeenCalled();
   expect(print).not.toHaveBeenCalled();
@@ -125,11 +165,12 @@ it.each([
   ['0.15.0', true, '0.15.0', false],
   ['0.16.0', true, '0.15.0', false],
 ] as const)('prints at most one restart line before a throttled refresh (%s, has identity: %s, installed: %s)', async (version, hasIdentity, installed, hint) => {
+  seedRoutingClaims();
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay(version, hasIdentity));
   vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: installed } });
   const print = vi.fn();
   await publish(Date.now(), null);
-  const files = readdirSync(devflowDir);
+  const files = regularStateFiles();
   const before = files.map(file => readFileSync(join(devflowDir, file)));
 
   expect(await runSessionStart({ ...deps(), print })).toBe(0);
@@ -138,12 +179,13 @@ it.each([
     'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.' : '');
   expect(identity.verifyRelayIdentity).toHaveBeenCalledOnce();
   expect(spawnRefresh).not.toHaveBeenCalled();
-  expect(readdirSync(devflowDir)).toEqual(files);
+  expect(regularStateFiles()).toEqual(files);
   expect(files.map(file => readFileSync(join(devflowDir, file)))).toEqual(before);
 });
 
 it.each(['free', '0.14 cold swap', 'update-lock', 'spawn-lock', 'failed', 'unsafe', 'no reservation access', 'reserved', 'new-version'] as const)(
   'checks handover before the snapshot throttle (%s)', async condition => {
+    seedRoutingClaims();
     const installed = condition === 'new-version' ? '0.17.0' : '0.16.0';
     const legacy = condition === '0.14 cold swap';
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay(legacy ? '0.14.9' : '0.15.0'));
@@ -179,6 +221,7 @@ it.each(['free', '0.14 cold swap', 'update-lock', 'spawn-lock', 'failed', 'unsaf
   });
 
 it('gives the session-start probe one 2 s budget and shows a hint if health does not reply', async () => {
+  seedRoutingClaims();
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue({ ok: false, error: 'unreadable' });
   await publish(Date.now(), null);
   const print = vi.fn();
@@ -191,6 +234,7 @@ it('gives the session-start probe one 2 s budget and shows a hint if health does
 });
 
 it('prints no restart line on a cold start, but one for an unproved listener or another path', async () => {
+  seedRoutingClaims();
   await publish(Date.now(), null);
   const results: string[][] = [];
   for (const [error, binPath] of [['absent', '/fixture'], ['foreign', '/fixture'], ['absent', '/other']] as const) {
@@ -205,6 +249,7 @@ it('prints no restart line on a cold start, but one for an unproved listener or 
 });
 
 it('shows the restart line when a busy update lock prevents refresh', async () => {
+  seedRoutingClaims();
   vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
   vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
   const print = vi.fn();
@@ -220,6 +265,7 @@ describe('cold swap at session start', () => {
   const saveAttempt = (state: string, at: number, reason?: string) => writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE),
     JSON.stringify({ pair: { running: '0.14.0', installed: '0.15.1' }, state, at, ...(reason === undefined ? {} : { reason }) }), { mode: 0o600 });
   beforeEach(() => {
+    seedRoutingClaims();
     vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
     installedRelay();
   });
@@ -231,7 +277,7 @@ describe('cold swap at session start', () => {
     expect(spawnRefresh).toHaveBeenCalledOnce();
     // The launch asks for the swap. Only this launch waits for an idle relay.
     expect(spawnRefresh).toHaveBeenCalledWith(process.execPath,
-      [expect.stringMatching(/\/cli\.js$/), 'proxy', '--refresh-state', '--background-refresh', '--swap-relay', '--if-stale'], expect.anything());
+      [expect.stringMatching(/\/cli\.js$/), 'proxy', '--refresh-state', '--background-refresh', '--swap-relay'], expect.anything());
     expect(print).not.toHaveBeenCalled();
   });
 
@@ -347,6 +393,7 @@ describe('held-agent state at session start', () => {
   });
 
   it.each(['hint', 'wait', 'throttle', 'refusal'] as const)('reports a %s and saves the held record before return', async branch => {
+    seedRoutingClaims();
     if (branch === 'hint') attempt('failed');
     if (branch === 'wait') attempt('waiting');
     if (branch === 'throttle' || branch === 'refusal') mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
@@ -370,6 +417,7 @@ describe('held-agent state at session start', () => {
   });
 
   it.each(['absent', 'invalid', 'below the pin'] as const)('omits commands when the installed relay is %s', async kind => {
+    seedRoutingClaims();
     if (kind === 'absent') vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: false, error: 'missing' });
     else installed(kind === 'invalid' ? 'invalid' : '0.14.0');
     setHeldMapping(1000);
@@ -381,17 +429,20 @@ describe('held-agent state at session start', () => {
   });
 
   it('keeps the swap launch when the display count fails', async () => {
+    seedRoutingClaims();
     readHeldCount.mockRejectedValueOnce(new Error('test count failure'));
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
     expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, '[provider session start] Cannot count held agents.');
     expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath,
-      expect.arrayContaining(['--swap-relay', '--if-stale']), expect.anything());
+      expect.arrayContaining(['--swap-relay']), expect.anything());
+    expect(spawnRefresh.mock.calls[0]?.[1]).not.toContain('--if-stale');
     expect(print).not.toHaveBeenCalled();
     expect(existsSync(holdPath())).toBe(false);
   });
 
   it('updates the display count without a change to installed agents, routes or the refresh decision', async () => {
+    seedRoutingClaims();
     const at = Date.now() - 61_000;
     await publish(at, null);
     const { claudeDir, snapshot } = seedInstalledFiles(at);
@@ -418,6 +469,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('keeps hostile probe versions out of the text and the state file', async () => {
+    seedRoutingClaims();
     probe().mockResolvedValue(holdProbe(`0.14.0${String.fromCharCode(27)}`));
     await publish(Date.now(), null);
     const print = vi.fn();
@@ -427,6 +479,7 @@ describe('held-agent state at session start', () => {
   });
 
   it.each(['0.14.0', '0.15.0'])('clears the record before dispatch without a notice from relay %s', async version => {
+    seedRoutingClaims();
     probe().mockResolvedValue(holdProbe(version));
     seedHold();
     const print = vi.fn();
@@ -441,10 +494,11 @@ describe('held-agent state at session start', () => {
     expect(print).not.toHaveBeenCalled();
     const args = spawnRefresh.mock.calls[0]?.[1];
     expect(args?.includes('--swap-relay')).toBe(version === '0.14.0');
-    expect(args).toContain('--if-stale');
+    expect(args).not.toContain('--if-stale');
   });
 
   it('clears a matching record without a notice when a swap has a reservation', async () => {
+    seedRoutingClaims();
     attempt('reserved');
     seedHold();
     await publish(Date.now(), null);
@@ -456,6 +510,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('keeps the held notice and refresh throttle across two starts with another routing config', async () => {
+    seedRoutingClaims();
     writeFileSync(join(devflowDir, 'proxy.json'), JSON.stringify({
       enabled: true, port: 49123, binPath: '/fixture', configPath: join(devflowDir, 'other-routing.json'),
     }));
@@ -474,6 +529,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('does not lock or probe again across two starts with a prior PID’s hold', async () => {
+    seedRoutingClaims();
     seedHold();
     const prior = readFileSync(holdPath());
     writeFileSync(join(devflowDir, 'proxy.pid'), '456\n');
@@ -491,6 +547,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('prints and saves a hold when handover admission changes before dispatch', async () => {
+    seedRoutingClaims();
     probe().mockResolvedValue(holdProbe('0.15.0'));
     const print = vi.fn();
     const readSnapshot = () => {
@@ -504,6 +561,7 @@ describe('held-agent state at session start', () => {
   });
 
   it.each(['throw', 'error'] as const)('prints and saves the hold when launch reports %s', async failure => {
+    seedRoutingClaims();
     const print = vi.fn();
     const child = Object.assign(new EventEmitter(), { unref });
     const logged = new Promise<void>(resolve => log.mockImplementationOnce(async () => { resolve(); }));
@@ -523,6 +581,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('does not change the newer record when the locked probe does not match proxy.pid', async () => {
+    seedRoutingClaims();
     attempt('waiting');
     seedHold(456);
     writeFileSync(join(devflowDir, 'proxy.pid'), '456\n');
@@ -536,6 +595,7 @@ describe('held-agent state at session start', () => {
   });
 
   it.each(['off', 'failed probe', 'no PID'] as const)('leaves the record as is when the locked check finds %s', async condition => {
+    seedRoutingClaims();
     attempt('waiting');
     seedHold();
     const prior = readFileSync(holdPath());
@@ -554,6 +614,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('leaves a replacement record in place when the dispatch target PID changes', async () => {
+    seedRoutingClaims();
     seedHold(456);
     writeFileSync(join(devflowDir, 'proxy.pid'), '456\n');
     probe().mockResolvedValueOnce(holdProbe()).mockResolvedValueOnce(holdProbe('0.14.0', 456));
@@ -567,6 +628,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('uses the new port, decision and count for a relay replacement under the lock', async () => {
+    seedRoutingClaims();
     seedHold(456);
     installed('0.14.0');
     probe().mockImplementationOnce(async () => {
@@ -584,6 +646,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('prints the outer count but saves a fresh count for the same PID', async () => {
+    seedRoutingClaims();
     attempt('waiting');
     seedHold();
     probe().mockResolvedValueOnce(holdProbe()).mockImplementationOnce(async () => {
@@ -597,6 +660,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('clears a matching record without a count read on a capable second probe', async () => {
+    seedRoutingClaims();
     seedHold();
     attempt('waiting');
     probe().mockResolvedValueOnce(holdProbe()).mockResolvedValueOnce(holdProbe(PINNED_RELAY_VERSION));
@@ -609,6 +673,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('keeps the record when a wait changes to a reservation before the launch error', async () => {
+    seedRoutingClaims();
     attempt('waiting');
     const child = Object.assign(new EventEmitter(), { unref });
     const print = vi.fn();
@@ -626,6 +691,7 @@ describe('held-agent state at session start', () => {
   });
 
   it('prints the outer notice but does not write or probe under a busy update lock', async () => {
+    seedRoutingClaims();
     const print = vi.fn();
     const result = await withProxyUpdateLock(devflowDir, { wait: 'none' }, () => runSessionStart({ ...deps(), print }));
     expect(result).toEqual({ ok: true, value: 0 });
@@ -637,6 +703,7 @@ describe('held-agent state at session start', () => {
   });
 
   it.each(['write', 'clear', 'lock', 'throw'] as const)('logs a held-state %s failure without stopping the launch', async kind => {
+    seedRoutingClaims();
     if (kind === 'write') {
       attempt('waiting');
       mkdirSync(holdPath());
@@ -651,16 +718,17 @@ describe('held-agent state at session start', () => {
 
   it.each(['hint', 'refusal'] as const)('fits the hook message with the hold at %s', async kind => {
     const at = Date.now();
-    setHeldMapping(1000);
+    setHeldMapping(1000, true);
     if (kind === 'hint') attempt('failed', '0.14.0', 'lsof-unavailable');
     else mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
     await publish(kind === 'hint' ? at : at - 61_000, { occurrence: occurrence(at - 61_000), items: Array.from({ length: 8 },
       () => ({ kind: 'written-back', provider: 'cursor', agents: 999 })) });
     const print = vi.fn();
     await runSessionStart({ ...deps(), print });
-    expect(print).toHaveBeenCalledTimes(2);
+    expect(print).toHaveBeenCalledTimes(4);
     const lines = print.mock.calls.flat();
-    const held = kind === 'hint' ? lines[0] : lines[1];
+    expect(lines.slice(0, 2)).toEqual([pictureNotice, `\n${geminiNotice}`]);
+    const held = kind === 'hint' ? lines[2] : lines[3];
     expect(held?.trim()).toBe(kind === 'hint' ? `The relay update failed: Devflow cannot count the open requests. ${notice('999 or more')}` : notice('999 or more'));
     expect(Buffer.byteLength(held ?? '')).toBeLessThanOrEqual(512);
     expect(Buffer.byteLength(lines.join(''))).toBeLessThan(2048);
@@ -725,6 +793,8 @@ it('exits zero and logs a fixed diagnostic on launch failure', async () => {
 });
 
 const claimDir = () => join(devflowDir, '.proxy-notice-seen');
+const regularStateFiles = () => readdirSync(devflowDir, { withFileTypes: true }).filter(entry => entry.isFile()).map(entry => entry.name);
+const occurrenceClaims = () => readdirSync(claimDir()).filter(name => !fixedClaims.includes(name));
 const occurrence = (at: number, suffix = 'a') => `${at.toString(36)}-${suffix.repeat(16)}`;
 const fallBack = (id: string): ProviderNotice => ({ occurrence: id, items: [{ kind: 'fell-back', provider: 'kimi', agents: 2 }] });
 
@@ -736,6 +806,7 @@ async function publish(resultAt: number, notice: ProviderNotice | null, dir = de
 }
 
 it('prints one notice for two parallel starts and creates private claims', async () => {
+  seedRoutingClaims();
   const now = Date.now();
   const id = occurrence(now);
   const print = vi.fn();
@@ -759,6 +830,7 @@ it('prints one notice for two parallel starts and creates private claims', async
 });
 
 it('shows a recurring problem after an unseen clear and refuses a delayed old reader', async () => {
+  seedRoutingClaims();
   const now = Date.now();
   const oldId = occurrence(now - 2);
   const currentId = occurrence(now);
@@ -782,13 +854,13 @@ it('shows a recurring problem after an unseen clear and refuses a delayed old re
     await publish(now - 1, null);
     await publish(now, fallBack(currentId));
     await runSessionStart({ ...deps(), print });
-    expect(readdirSync(claimDir())).toEqual([currentId]);
+    expect(occurrenceClaims()).toEqual([currentId]);
   } finally {
     resume();
     await delayed;
   }
   expect(print).toHaveBeenCalledTimes(2);
-  expect(readdirSync(claimDir())).toEqual([currentId]);
+  expect(occurrenceClaims()).toEqual([currentId]);
 });
 
 function seedInstalledFiles(at: number) {
@@ -808,6 +880,7 @@ function seedInstalledFiles(at: number) {
 }
 
 it('claims the notice and preserves installed state byte for byte at refresh launch', async () => {
+  seedRoutingClaims();
   const at = Date.now() - 61_000;
   const id = occurrence(at);
   await publish(at, fallBack(id));
@@ -817,7 +890,7 @@ it('claims the notice and preserves installed state byte for byte at refresh lau
   const { claudeDir, snapshot } = seedInstalledFiles(at);
   const before = snapshot();
   const print = vi.fn();
-  const atLaunch = vi.fn(() => ({ files: snapshot(), notices: print.mock.calls.length, claims: readdirSync(claimDir()) }));
+  const atLaunch = vi.fn(() => ({ files: snapshot(), notices: print.mock.calls.length, claims: occurrenceClaims() }));
   spawnRefresh.mockImplementationOnce(() => { atLaunch(); return Object.assign(new EventEmitter(), { unref }); });
 
   expect(await runSessionStart({ ...deps(), claudeDir, print })).toBe(0);
@@ -885,6 +958,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     })), { mode: 0o600 });
     writeFileSync(configPath, JSON.stringify({ port }), { mode: 0o600 });
     writeFileSync(join(dir, 'proxy.pid'), `${bound.pid}\n`, { mode: 0o600 });
+    seedRoutingClaims(dir);
     await publish(Date.now(), null, dir);
     vi.mocked(identity.verifyRelayIdentity).mockRestore();
     vi.spyOn(proxyState, 'resolveProxyBin').mockResolvedValue({ ok: true, value: installed });
@@ -920,10 +994,10 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
 );
 
 it('prunes at most 64 entries and leaves same-time and newer claims in place', async () => {
+  seedRoutingClaims();
   const now = Date.now();
   const id = occurrence(now - 1);
   const keep = [occurrence(now), occurrence(now - 1, 'b'), 'not-an-occurrence'];
-  mkdirSync(claimDir(), { mode: 0o700 });
   for (const name of keep) mkdirSync(join(claimDir(), name), { mode: 0o700 });
   for (let index = 2; index <= 67; index++) mkdirSync(join(claimDir(), occurrence(now - index)), { mode: 0o700 });
   await publish(now, fallBack(id));
@@ -932,7 +1006,8 @@ it('prunes at most 64 entries and leaves same-time and newer claims in place', a
   await runSessionStart({ ...deps(), print });
 
   expect(print).toHaveBeenCalledOnce();
-  const remaining = readdirSync(claimDir());
+  expect(readdirSync(claimDir())).toEqual(expect.arrayContaining(fixedClaims));
+  const remaining = occurrenceClaims();
   expect(remaining).toEqual(expect.arrayContaining([id, ...keep]));
   expect(remaining.length).toBeGreaterThanOrEqual(keep.length + 1 + 66 - 64);
   expect(remaining.length).toBeLessThan(keep.length + 1 + 66);
@@ -948,9 +1023,9 @@ it.each(['free text', 'unknown kind'])('rejects a notice with %s and logs once',
 
   const print = vi.fn();
   expect(await runSessionStart({ ...deps(), print })).toBe(0);
-  expect(print).not.toHaveBeenCalled();
+  expect(print).toHaveBeenCalledExactlyOnceWith(pictureNotice);
   expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, '[provider session start] Invalid provider state.');
-  expect(existsSync(claimDir())).toBe(false);
+  expect(readdirSync(claimDir())).toEqual(['codex-pictures-v1']);
 });
 
 it.each([
@@ -970,7 +1045,7 @@ it.each([
 
   const print = vi.fn();
   expect(await runSessionStart({ ...deps(), print })).toBe(0);
-  expect(print).not.toHaveBeenCalled();
+  expect(print).toHaveBeenCalledExactlyOnceWith(pictureNotice);
   expect(log).toHaveBeenCalledOnce();
   expect(readdirSync(claimDir())).toEqual([]);
 });
@@ -985,48 +1060,55 @@ describe('refresh after init', () => {
   const swapArgs = ['/trusted/dist/cli.js', 'proxy', '--refresh-state', '--background-refresh', '--swap-relay', '--claude-config-dir', '/client'];
   const handoverArgs = swapArgs.filter(arg => arg !== '--swap-relay');
   const due = async () => 'cold' as const;
+  const print = vi.fn();
 
   it('starts the refresh, with the swap and without the stale check, when an old relay is due', async () => {
-    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('launched');
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, due)).toBe('launched');
     expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, swapArgs,
       expect.objectContaining({ cwd: devflowDir, detached: true, stdio: 'ignore' }));
     expect(unref).toHaveBeenCalledOnce();
+    expect(print).toHaveBeenCalledExactlyOnceWith(pictureNotice);
+    expect(print).toHaveBeenCalledBefore(spawnRefresh);
   });
 
   it('starts the refresh without a swap request when a handover is due', async () => {
-    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, async () => 'restart')).toBe('launched');
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, async () => 'restart')).toBe('launched');
     expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, handoverArgs, expect.anything());
   });
 
   it.each(['none', 'hint', 'wait'] as const)('starts nothing when the decision is %s', async decision => {
-    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, async () => decision)).toBe('skipped');
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, async () => decision)).toBe('skipped');
     expect(spawnRefresh).not.toHaveBeenCalled();
+    expect(print).not.toHaveBeenCalled();
+    expect(existsSync(claimDir())).toBe(false);
   });
 
   it('starts nothing when another swap holds the spawn lock', async () => {
     mkdirSync(join(devflowDir, '.proxy-spawn.lock'));
-    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('skipped');
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, due)).toBe('skipped');
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
   it('starts nothing when routing is off', async () => {
-    expect(await launchRefreshAfterInit(false, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('skipped');
+    expect(await launchRefreshAfterInit(false, devflowDir, '/client', print, spawnRefresh, trusted, due)).toBe('skipped');
     expect(spawnRefresh).not.toHaveBeenCalled();
+    expect(print).not.toHaveBeenCalled();
+    expect(existsSync(claimDir())).toBe(false);
   });
 
   it('starts nothing when the CLI is not a trusted install', async () => {
-    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, () => ({ nodePath: null, cliPath: null }), due)).toBe('skipped');
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, () => ({ nodePath: null, cliPath: null }), due)).toBe('skipped');
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
   it('reports a failed launch and does not throw', async () => {
     spawnRefresh.mockImplementationOnce(() => { throw new Error('spawn failed'); });
-    expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted, due)).toBe('failed');
+    expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted, due)).toBe('failed');
   });
 
   describe('with the decision read from the saved state', () => {
     it('starts nothing when no relay runs', async () => {
-      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
     });
 
@@ -1034,7 +1116,7 @@ describe('refresh after init', () => {
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(holdProbe());
       vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: PINNED_RELAY_VERSION } });
       setHeldMapping(2);
-      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('launched');
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('launched');
       expect(spawnRefresh).toHaveBeenCalledExactlyOnceWith(process.execPath, swapArgs, expect.anything());
       expect(readHeldCount).not.toHaveBeenCalled();
     });
@@ -1045,7 +1127,7 @@ describe('refresh after init', () => {
       writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE), JSON.stringify({
         pair: { running: '0.14.0', installed: '0.15.1' }, state: 'failed', at: Date.now(), reason: 'stop-failed',
       }), { mode: 0o600 });
-      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
     });
 
@@ -1055,7 +1137,7 @@ describe('refresh after init', () => {
       }));
       vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.14.0'));
       vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true, value: { binPath: '/fixture', npxWarning: false, version: '0.15.1' } });
-      expect(await launchRefreshAfterInit(true, devflowDir, '/client', spawnRefresh, trusted)).toBe('skipped');
+      expect(await launchRefreshAfterInit(true, devflowDir, '/client', print, spawnRefresh, trusted)).toBe('skipped');
       expect(spawnRefresh).not.toHaveBeenCalled();
     });
   });

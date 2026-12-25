@@ -5214,6 +5214,9 @@ describe('ensure-proxy behavioral tests', () => {
         const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
         fs.writeFileSync(entry, `printf '%s\\n' "$PWD" > entry-ran\nexec ${shellQuote(process.execPath)} ${shellQuote(builtEntry)}`);
         const now = Date.now();
+        for (const name of ['codex-pictures-v1', 'gemini-removed-v1']) {
+          fs.mkdirSync(path.join(homeDir, '.devflow', '.proxy-notice-seen', name), { recursive: true, mode: 0o700 });
+        }
         fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy-provider-state.json'), JSON.stringify({
           schema: 1, resultAt: now, checkStatus: 'ok', pendingSince: null, providers: [],
           notice: { occurrence: `${now.toString(36)}-0123456789abcdef`, items: [{ kind: 'turned-on', provider: 'cursor', agents: 0 }] },
@@ -5665,7 +5668,7 @@ describe('ensure-proxy behavioral tests', () => {
   });
 
   it.each([
-    'old', 'slow', 'current', 'failed', 'unproved below floor without curl (no notice)', 'unproved below floor with curl (floor notice)',
+    'old', 'old with routing notices', 'slow', 'current', 'failed', 'unproved below floor without curl (no notice)', 'unproved below floor with curl (floor notice)',
   ] as const)('shows the exact hook restart notice for each foreground probe (%s)', async condition => {
     const withCurl = condition === 'unproved below floor with curl (floor notice)';
     const proved = !condition.startsWith('unproved');
@@ -5717,6 +5720,13 @@ describe('ensure-proxy behavioral tests', () => {
       }
       writeProxyJson({ enabled: true, port: address.port, binPath: installed.value.binPath, nodePath, cliPath });
       const dir = path.join(homeDir, '.devflow');
+      if (condition === 'old with routing notices') {
+        fs.writeFileSync(path.join(dir, 'agent-models.json'), '{"version":1,"agents":{"code":{"model":"gemini:fixture"}}}', { mode: 0o600 });
+      } else if (proved) {
+        for (const name of ['codex-pictures-v1', 'gemini-removed-v1']) {
+          fs.mkdirSync(path.join(dir, '.proxy-notice-seen', name), { recursive: true, mode: 0o700 });
+        }
+      }
       const now = Date.now();
       if (condition === 'failed') {
         fs.writeFileSync(path.join(dir, 'proxy-relay-upgrade.json'), JSON.stringify({
@@ -5735,8 +5745,15 @@ describe('ensure-proxy behavioral tests', () => {
       expect(healthRead).toHaveBeenCalledTimes(proved || withCurl ? 1 : 0);
       expect(healthTimedOut).not.toHaveBeenCalled();
       const restart = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
-      const hasNotice = condition === 'old' || condition === 'slow' || condition === 'failed' || withCurl;
-      expect(stdout.trim()).toBe(hasNotice ? JSON.stringify({ systemMessage: restart }) : '');
+      if (condition === 'old with routing notices') {
+        const { systemMessage }: { systemMessage: string } = JSON.parse(stdout);
+        expect(systemMessage).toMatch(/^External model routing now sends pictures.*\. External model routing no longer offers Gemini\./);
+        expect(systemMessage.endsWith(` ${restart}`)).toBe(true);
+        expect(Buffer.byteLength(systemMessage) - Buffer.byteLength(restart)).toBeLessThanOrEqual(500);
+      } else {
+        const hasNotice = condition === 'old' || condition === 'slow' || condition === 'failed' || withCurl;
+        expect(stdout.trim()).toBe(hasNotice ? JSON.stringify({ systemMessage: restart }) : '');
+      }
       const log = fs.readFileSync(path.join(dir, 'logs', 'proxy.log'), 'utf8');
       expect(log).toContain(withCurl ? 'healthy (correct identity)' : 'curl absent');
     } finally {
