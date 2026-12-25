@@ -3,8 +3,8 @@
 #
 # Single implementation of: umask-077 file creation, JSONL emit (jq --arg / node
 # JSON.stringify -- never string concatenation), and 200->100 overflow truncation
-# under a lock. Used by capture-prompt, capture-turn, and capture-question so the
-# per-feature dual-queue-append logic exists in exactly one place.
+# under a lock. The capture-prompt, capture-turn, and capture-question hooks use
+# this helper to append rows to the shared curation queue.
 #
 # Source-order requirement: source json-parse (for _HAS_JQ) and curation-lock (for
 # curation_lock_acquire/curation_lock_release, which itself requires get-mtime) BEFORE
