@@ -21,7 +21,7 @@ import { partitionProjectData } from '../../src/cli/commands/uninstall.js';
 import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 type Answer = 'tracked' | 'untracked' | 'unknown';
-type Area = 'curation' | 'memory' | 'both';
+type Area = 'curation' | 'memory';
 type Env = Record<string, string>;
 
 interface Leaf {
@@ -43,7 +43,7 @@ const { LEGACY_NAMES, CURATION_DIR_NAME, getMemoryDir } = nodeRequire(PROJECT_PA
   getMemoryDir(projectRoot: string): string;
 };
 
-const AREAS: readonly Area[] = ['curation', 'memory', 'both'];
+const AREAS: readonly Area[] = ['curation', 'memory'];
 const LIGATURE = '\u{FB02}';
 const BACKUP_SUFFIX = '20261001T000001Z-00000001';
 const BACKUP = `${LEGACY_NAMES.backupPrefix}${BACKUP_SUFFIX}`;
@@ -54,7 +54,6 @@ type Expected = Readonly<Record<Area, Answer>>;
 const answers = (curation: Answer, memory: Answer): Expected => ({
   curation,
   memory,
-  both: curation === 'tracked' || memory === 'tracked' ? 'tracked' : curation === 'unknown' || memory === 'unknown' ? 'unknown' : 'untracked',
 });
 const ALL_TRACKED = answers('tracked', 'tracked');
 const ALL_UNTRACKED = answers('untracked', 'untracked');

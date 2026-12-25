@@ -45,8 +45,8 @@
 //                                          once; prints none | busy | busy claim |
 //                                          skipped tracked | skipped unknown | moved <mode>
 //                                          and its backup, cause and notes
-//   tracked-area <curation|memory|both> <root>
-//                                          Does git track files in the data folders of the area
+//   tracked-area curation <root>
+//                                          Does git track files in the curation data folders
 //                                          at the root? Prints tracked | untracked | unknown, and
 //                                          for unknown a second line `cause <word>`
 //
@@ -609,8 +609,8 @@ try {
     }
 
     // -------------------------------------------------------------------------
-    // tracked-area <curation|memory|both> <root>
-    // Does git track files in the data folders of the area at the root
+    // tracked-area curation <root>
+    // Does git track files in the curation data folders at the root
     // (inspectTrackedAreaOnce, tracked-areas.cjs)? Not a curation op: it sends no
     // heartbeat and loads only the check. The root is an argument, so the shell gate
     // names the root it decided on; it stays one argv word, never a shell word. The
@@ -619,11 +619,10 @@ try {
     // `cause <word>` (one fixed word that says why git did not answer)
     // -------------------------------------------------------------------------
     case 'tracked-area': {
-      const { AREA_PATHSPECS, inspectTrackedAreaOnce } = trackedAreas();
-      if (args.length !== 2 || !Object.prototype.hasOwnProperty.call(AREA_PATHSPECS, args[0])) {
-        exitWithUsage('tracked-area <curation|memory|both> <root> (the root is an absolute path)');
+      if (args.length !== 2 || args[0] !== 'curation') {
+        exitWithUsage('tracked-area curation <root> (the root is an absolute path)');
       }
-      const { answer, cause } = inspectTrackedAreaOnce(args[1], args[0]);
+      const { answer, cause } = trackedAreas().inspectTrackedAreaOnce(args[1], 'curation');
       process.stdout.write(answer === 'unknown' ? `unknown\ncause ${cause}\n` : `${answer}\n`);
       break;
     }

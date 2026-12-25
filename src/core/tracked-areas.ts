@@ -5,9 +5,8 @@
  * `hooks/lib/tracked-areas.cjs`, never a second implementation of it.
  *
  * The check answers whether git tracks any entry under one of devflow's data folders at
- * a root, one area at a time: the curation area (the curation folder, the old
- * ledger folder and the backup folders), the memory area (the memory folder) or both. The
- * one-time ledger move and the backup sweep ask it before they change anything, and so
+ * a root, one area at a time: the curation area or legacy project data at uninstall.
+ * The one-time ledger move and the backup sweep ask it before they change anything, and so
  * does the drain of a switched-off curation (src/core/curation-queue-cleanup.ts). The
  * module is loaded with the evidence-policy seam's `loadScript` from the package's own
  * scripts directory and shape-checked against TRACKED_AREAS_SURFACE; the interface below
@@ -38,11 +37,8 @@ export const TRACKED_AREAS_SCRIPT_NAME = join('hooks', 'lib', 'tracked-areas.cjs
  */
 export type TrackedAreasAnswer = 'tracked' | 'untracked' | 'unknown';
 
-/**
- * The areas the check knows: the leaf's AREA_PATHSPECS keys. `both` is the union of the
- * two data areas, answered by one git call, for a caller that serves both at one root.
- */
-export type TrackedArea = 'curation' | 'memory' | 'both';
+/** The areas the check knows: the leaf's AREA_PATHSPECS keys. */
+export type TrackedArea = 'curation' | 'memory';
 
 /**
  * An answer with the reason for an `unknown` one: a fixed word from the leaf's
