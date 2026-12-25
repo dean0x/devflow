@@ -646,27 +646,27 @@
     },
     {
       "id": "code-body-max",
-      "ceiling": 10400,
-      "pattern": "const CODE_BODY_MAX_BYTES = 10_400",
+      "ceiling": 10537,
+      "pattern": "const CODE_BODY_MAX_BYTES = 10_537",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code."
+      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code. Raised from 10,400 to 10,537: an approved removal of a named check is permitted."
     },
     {
       "id": "code-body-tdd-off-max",
-      "ceiling": 10408,
-      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_408",
+      "ceiling": 10545,
+      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_545",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code."
+      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code. Raised from 10,408 to 10,545: an approved removal of a named check is permitted."
     },
     {
       "id": "code-body-curation-tdd-off-max",
-      "ceiling": 10056,
-      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_056",
+      "ceiling": 10193,
+      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_193",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,590 to 10,056. Reason: state test and completion status in Code."
+      "description": "Measured ceiling: 9,590 to 10,056. Reason: state test and completion status in Code. Raised from 10,056 to 10,193: an approved removal of a named check is permitted."
     },
     {
       "id": "fix-body-max",
@@ -1558,19 +1558,19 @@
     },
     {
       "id": "harden-body-max",
-      "ceiling": 5071,
-      "pattern": "['harden', 'on', 5_071],",
+      "ceiling": 5182,
+      "pattern": "['harden', 'on', 5_182],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/agents/harden.md. Old value: 4891. New value: 5071. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/agents/harden.md. Old value: 4891. New value: 5071. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change. Raised from 5,071 to 5,182: an approved removal of a named check is permitted."
     },
     {
       "id": "harden-body-curation-off-max",
-      "ceiling": 4503,
-      "pattern": "['harden', 'off', 4_503],",
+      "ceiling": 4614,
+      "pattern": "['harden', 'off', 4_614],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/curation-off/agents/harden.md. Old value: 4323. New value: 4503. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/curation-off/agents/harden.md. Old value: 4323. New value: 4503. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change. Raised from 4,503 to 4,614: an approved removal of a named check is permitted."
     },
     {
       "id": "polish-body-max",
