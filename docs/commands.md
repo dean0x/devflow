@@ -127,7 +127,7 @@ The command separates triage from fixes:
 
 1. **Triage** — A single Triage agent (opus) applies the blast-radius disposition matrix to every issue: FIX_NOW / FALSE_POSITIVE / BY_DESIGN / FIX_SEPARATE / TECH_DEBT / ESCALATED / DUPLICATE / NO_EFFECT
 2. **Fix** — Parallel Code agents (sonnet) fix only FIX_NOW issues using the Standard, Careful or prose-only protocol
-3. **Verify** — Validate (haiku) runs build, typecheck, lint and tests. The gate permits up to two fix cycles. Any Validate status other than PASS or FAIL, or no status, ends the loop as FAILED. The command pushes once after the gate, even on failure. After a successful push without a pass, the final report says validation did not pass and gives the final gate value.
+3. **Verify** — Validate (haiku) runs build, typecheck, lint and tests. The gate permits up to two fix cycles. Any Validate status other than PASS or FAIL, or no status, ends the loop as FAILED. The command tries one push after the gate, even if validation fails. The summary and report show the last code push result separately from the gate. If the CI gate succeeds at a later push, the result shows the commits as pushed.
 4. **CI Gate** — Check PR CI status (conditional — skipped if no fixes or Verification Gate failed)
 5. **Manage Debt** — FIX_SEPARATE and TECH_DEBT items become tracked manage-debt tickets
 6. **External Threads** — Under a `required` evidence policy, fetch other authors' threads before triage. Reply after verification. Leave unmatched and `NO_EFFECT` threads open for a person. Resolve only threads with a verified fix. If the command cannot push to the fork, record fixed threads as `DEGRADED` without a reply.

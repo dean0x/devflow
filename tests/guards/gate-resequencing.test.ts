@@ -350,7 +350,7 @@ function collectResolvePushDefects(md: string): string[] {
   if (!phase8.includes('never forced, and no retry')) out.push('the Phase 8 push does not say never forced, no retry')
   const step = sectionBetween(md, STEP0, '**Step 9b-') ?? ''
   if (!step.includes(PUSHES_THAT_COUNT)) out.push('9b-0 does not cover a Phase 8 push')
-  if (!/- Push: \{pushed \(Phase 7, a CI-fix push, or both\) \|/.test(md)) out.push('the Report\'s Push line does not cover any successful push')
+  if (!md.includes('- Push: {PUSH_RESULT, plus any knowledge result}')) out.push('the Report\'s Push line does not use the last code push result')
   return out
 }
 
@@ -435,7 +435,7 @@ describe('D-CI-WAIT-INLINE (#421): /resolve no longer claims a single push path'
       'Phase 8 names no push of its own',
       'Phase 8 does not spell its push exactly once',
     ])
-    expect(collectResolvePushDefects(seedOnce(md, '- Push: {pushed (Phase 7, a CI-fix push, or both) |', '- Push: {pushed |'))).toEqual(['the Report\'s Push line does not cover any successful push'])
+    expect(collectResolvePushDefects(seedOnce(md, '- Push: {PUSH_RESULT, plus any knowledge result}', '- Push: {pushed}'))).toEqual(['the Report\'s Push line does not use the last code push result'])
   })
 })
 

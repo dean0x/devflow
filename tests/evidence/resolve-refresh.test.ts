@@ -289,7 +289,7 @@ describe('AC-15: /resolve re-verifies STALE TPs once and refreshes the evidence 
 
   it('the report, edge cases and Traceability-aware principle name the refresh', () => {
     const md = resolveMd()
-    expect(md).toContain('- Test-plan re-verification: {Test plan: n stale, m re-verified | SKIPPED (head unchanged) | DEGRADED (reason)}')
+    expect(md).toContain('- Test-plan re-verification: {STALE_REVERIFICATION}')
     expect(md).toContain('the head did not move, so 9b-0 and 9b-3 are skipped |')
     expect(md).toContain('| The PR has no trusted evidence record |')
     expect(md).toContain('| A CI run behind a claim has expired (~90 days) |')
