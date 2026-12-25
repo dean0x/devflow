@@ -24,4 +24,3 @@ A detached HEAD is a commit checked out without a branch (`git checkout <sha>`, 
 |---------|-----------|
 | Knowledge commit | Skipped: a commit there becomes unreachable once HEAD moves. The Knowledge agent reports `KB_COMMIT: skipped (detached HEAD) — uncommitted: <paths>`, and the calling workflow names those paths to the user |
 | Worktree discovery | Excluded from auto-review (discovery Step 3 in `discovery.md`): there is no branch to review, compare or push |
-| Memory header | Renders `detached @ <short-sha>` instead of `on unknown` |

@@ -37,7 +37,7 @@ devflow/
 │   │   ├── curation-move.ts          # Typed seam onto hooks/lib/curation-move.cjs, the one-time move of the old ledger folder
 │   │   ├── curation-move-notice.ts   # The pointer, refused and skipped lines for a project still on the old ledger folder, and the shim's marker paths; the HUD and `devflow curation` share it
 │   │   ├── curation-move-skip.ts     # The fixed notice of a skipped move (git tracks files in a data folder, or git did not answer)
-│   │   ├── tracked-areas.ts          # Typed seam onto hooks/lib/tracked-areas.cjs: the bounded answer (`probeTrackedArea`) that the CLI, the HUD and uninstall read for a data area, curation or memory
+│   │   ├── tracked-areas.ts          # Checks whether git tracks the curation area or legacy memory data. Only uninstall checks legacy memory data.
 │   │   ├── area-pause-notice.ts      # The fixed notice of a paused data area (git tracks files in its folders, or git did not answer), one text for each area and reason
 │   │   ├── compliance-off-files.ts   # COMPLIANCE_OFF_REMOVED_SKILL_FILES: the one list of skill files a compliance-off install removes by exact name
 │   │   └── ...                       # feature-config.ts, curate-tuning-config.ts, …
@@ -65,7 +65,7 @@ devflow/
 │       │   │   └── references/       # synthesize/, curate/, validate/, triage/, commands/ (rare command branches)
 │       │   ├── software-design/
 │       │   └── ...
-│       ├── agents/                   # 23 agents: .md files and .mds generator hosts
+│       ├── agents/                   # 22 agents: .md files and .mds generator hosts
 │       │   ├── git.mds                 # Branches, PRs and releases
 │       │   ├── track.mds               # Issue tracker operations
 │       │   ├── setup.md                # Background tracker conventions
@@ -140,7 +140,7 @@ devflow/
 │                   ├── project-paths.cjs   # Project slug + path resolution
 │                   ├── render-decisions.cjs # Renders decisions.md, pitfalls.md and index.md from the ledger (render / --check CLI)
 │                   ├── safe-path.cjs       # Path safety validation
-│                   └── tracked-areas.cjs   # Leaf: does git track any entry under the data folders of an area (curation: `.devflow/learning/`, `.devflow/curation/` and the backup folders; memory: `.devflow/memory/`) or at `.devflow` itself? One bounded `git ls-files` call for each area; the store ops, the capture gate, the session start hook, the settings resolver, the CLI, the HUD and uninstall ask it first
+│                   └── tracked-areas.cjs   # Checks each data area with one bounded `git ls-files` call. Uninstall also checks `.devflow/memory/`.
 ├── scripts/                          # Dev tooling
 │   ├── build-mds.ts                  # MDS compiler: command hosts → dist/commands/*.md, agent generator hosts → dist/agents/*.md, reference modules → dist/skills/git/references/**, the off-variant trees and dist/variant-axes.json (see Variant build)
 │   ├── bump-version.ts               # Version bump script
@@ -287,7 +287,7 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)
-- `hooks` - Capture + Curation hooks (UserPromptSubmit, PostToolUse, Stop, SessionStart, PreCompact)
+- `hooks` - Capture and session start hooks (UserPromptSubmit, PostToolUse, Stop, SessionStart)
 - `env.ENABLE_TOOL_SEARCH` - Deferred MCP tool loading (~85% token savings)
 - `env.ENABLE_LSP_TOOL` - Language Server Protocol support
 - `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` - Agent Teams (not in settings template by default; enabled on demand via the optional `agent-teams` Claude Code flag — `devflow flags --enable agent-teams`)

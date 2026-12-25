@@ -38,7 +38,7 @@ export type TrackerConfigOverride =
  * The per-repo config: facts ABOUT one repository, and the personal narrowing of
  * the machine's feature switches.
  *
- * D-FEATURES-NARROW-ONLY (src/core/feature-switch.ts): memory, curation and
+ * D-FEATURES-NARROW-ONLY (src/core/feature-switch.ts): curation and
  * knowledge are switched in ~/.devflow/manifest.json, and a hand-written
  * `features` object here (like the one in the team's `.devflow/project.json`)
  * may only narrow them — resolve-settings.cjs reads it through the shared

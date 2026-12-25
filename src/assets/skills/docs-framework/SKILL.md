@@ -53,9 +53,6 @@ All generated documentation lives under `.devflow/docs/` at the checkout's tople
 ├── handoff-{branch-slug}.md            # Code agent phase handoff; deleted once the PR exists
 └── evidence-{branch-slug}.md           # /implement test plan and claims; stays after the PR
 
-.devflow/memory/
-└── backup.json                         # Pre-compact git state snapshot
-
 .devflow/curation/
 ├── decisions.md                        # Architectural decisions (ADR-NNN format)
 └── pitfalls.md                         # Known pitfalls (PF-NNN format)

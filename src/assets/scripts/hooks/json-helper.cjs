@@ -12,11 +12,9 @@
 // Operations:
 //   get-field <field> [default]           Read field from stdin JSON
 //   get-string-field <field>              Read field from stdin JSON only when it is a string
-//   array-length <field>                  Count of an array field in stdin JSON; `unknown` for any other type
 //   extract-cwd-field <field>             Extract cwd + arbitrary field, SOH-byte delimited
-//   extract-cwd-sid-field <field>         Extract cwd + typed session ID + field, SOH-byte delimited
+//   knowledge-enabled <project-root>     Print the effective session knowledge switch
 //   session-output <context> [message]    Build SessionStart output envelope (+ systemMessage)
-//   backup-construct                      Build pre-compact backup JSON from --arg pairs
 //   assign-anchor <decision|pitfall> <obs_id>
 //                                          Promote a v2 observation to the next ADR/PF number,
 //                                          skipping numbers tracked files cite; re-renders

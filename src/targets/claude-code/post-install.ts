@@ -585,7 +585,7 @@ export function assertHistoricalDenySuperset(templateEntries: string[]): void {
 
 /**
  * Strip Devflow-managed deny entries from a user settings JSON string.
- * PURE + idempotent — mirror of removeMemoryHooks in shape.
+ * Pure and idempotent.
  *
  * - Parses the JSON; if permissions.deny is absent or not an array → returns input unchanged.
  * - Removes entries that are in historicalSet; preserves user-only entries.

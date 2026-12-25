@@ -116,7 +116,7 @@ Before committing a new or modified agent:
 
 Devflow ships with explicit model assignments in agent frontmatter (Opus for analysis, Sonnet for execution, Haiku for I/O). You can override these per-agent without touching the source files — overrides persist across `devflow init` reinstalls.
 
-**Source of truth:** `~/.devflow/agent-models.json` stores deviations from shipped defaults (absent entry = shipped default, model and effort alike; `"model": "default"` and `"effort": "default"` remove the key). A shipped default is the `model:` and, when the agent has one, the `effort:` of its frontmatter, so an agent that ships an effort keeps it across a reapply. `"effort": "inherit"` is a stored value, not a removal: it drops the agent's `effort:` line so the agent follows the session, and the shipped effort does not apply behind it. `memory` is a settable worker entry in the same map (Claude models and effort levels only); it is not an agent and has no frontmatter to rewrite.
+**Source of truth:** `~/.devflow/agent-models.json` stores deviations from shipped defaults (absent entry = shipped default, model and effort alike; `"model": "default"` and `"effort": "default"` remove the key). A shipped default is the `model:` and, when the agent has one, the `effort:` of its frontmatter, so an agent that ships an effort keeps it across a reapply. `"effort": "inherit"` is a stored value, not a removal: it drops the agent's `effort:` line so the agent follows the session, and the shipped effort does not apply behind it.
 
 **Management:**
 ```bash

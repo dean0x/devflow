@@ -613,6 +613,33 @@ const RETIRED_LITERALS: ReadonlyArray<RetiredEntry> = [
     },
   },
   {
+    literal: 'retired memory switch or output',
+    removedFrom: 'the CLI, settings resolver, hook helper, skills and docs',
+    justification: 'The stored manifest key and data area remain for downgrade and uninstall.',
+    pattern: /\b(?:memory and curation (?:capture|switches)|memory, curation and|memory` is a settable worker|Memory header|removeMemoryHooks|array-length|extract-cwd-sid-field|backup-construct|switches\.memory)\b|<curation\|memory\|both>|\b(?:MachineFeature =|formatRefusedDrain\()[^\n]*['"]memory['"]|\bmemory:\s*(?:\[['"]memory['"]\]|SettingsSwitchState)/i,
+  },
+  {
+    literal: '.devflow/memory/',
+    removedFrom: 'the shipped skill examples',
+    scope: ['src/assets/skills/'],
+    justification: 'No skill writes or reads the legacy memory data area.',
+  },
+  {
+    literal: 'PreCompact hook',
+    removedFrom: 'the installed settings and hook list',
+    justification: 'Devflow registers compaction context under SessionStart. The cleanup still names the old event.',
+    pattern: /\bPreCompact\b/,
+    allowLine: {
+      'src/cli/commands/legacy-hooks.ts': /^  PreCompact: devflowHookOwner\(\['pre-compact-memory'\], \[`\$\{HOOKS_DIR_SUFFIX\}pre-compact-memory\.sh`\]\),$/,
+    },
+  },
+  {
+    literal: '23 agents',
+    removedFrom: 'README.md and docs/reference/file-organization.md',
+    scope: ['README.md', 'docs/'],
+    justification: 'The installed roster has 22 agents.',
+  },
+  {
     literal: 'ambient mode',
     removedFrom: 'ambient hooks, setup and prompts',
     justification: 'Start workflows with their commands. Legacy install cleanup and stubs retain the old names.',
@@ -934,6 +961,13 @@ describe('retired-wording guard — denylist of retired literals (GAP-32)', () =
     expect(collectRetiredLiteralViolations([{ relPath, content }])).toEqual([
       expect.stringContaining(`${relPath}: contains retired literal "${label}"`),
     ]);
+  });
+
+  it('allows ordinary uses of memory', () => {
+    expect(collectRetiredLiteralViolations([{
+      relPath: 'docs/probe.md',
+      content: 'Keep this value in memory. If the process runs out of memory, restart it.',
+    }])).toEqual([]);
   });
 
   it('allows a retired name on the cleanup line, but catches it on a live line in the same file', () => {
