@@ -972,8 +972,8 @@ describe('GAP-5: no retired agent names in any shipped artifact (fail-loud when 
 
 /**
  * The rename map exactly as it must ship: the 2.0.0 action-verb rename, the 1.x names
- * retargeted to their final slug, and the rename of six agents (code-fix, code-edit, scrutinize,
- * simplify, diagnose, learning).
+ * retargeted to their final slug, and the later renames of Fix, Harden, Polish, Debug,
+ * Curate and Setup.
  *
  * WHY THIS IS PINNED HERE AND NOT IN agent-models.test.ts: the
  * `canonicaliseAgentKeys` suite in that file deletes every key from the
@@ -1018,7 +1018,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
     expect(Object.keys(LEGACY_AGENT_KEYS).length).toBeGreaterThan(0)
   })
 
-  it('pins the exact 20 old→new pairs', () => {
+  it('pins the exact 19 old→new pairs', () => {
     // Sorted plain-object comparison: catches additions, removals, and retargets.
     const actual = Object.fromEntries(
       Object.keys(LEGACY_AGENT_KEYS).sort().map(k => [k, LEGACY_AGENT_KEYS[k]]),
@@ -1027,7 +1027,7 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       Object.keys(EXPECTED_LEGACY_AGENT_KEYS).sort().map(k => [k, EXPECTED_LEGACY_AGENT_KEYS[k]]),
     )
     expect(actual).toEqual(expected)
-    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(20)
+    expect(Object.keys(LEGACY_AGENT_KEYS)).toHaveLength(19)
   })
 
   it('no legacy key collides with a live registry agent', () => {
@@ -1079,9 +1079,9 @@ describe('GAP-6: shipped LEGACY_AGENT_KEYS integrity', () => {
       expect(Object.hasOwn(agents, newKey), `'${newKey}' should exist after migration`).toBe(true)
       expect(agents[newKey]).toEqual({ model: 'opus' })
     }
-    // 20 old keys land on 17 slugs: scrutinizer/scrutinize, simplifier/simplify and
+    // 19 old keys land on 16 slugs: scrutinizer/scrutinize, simplifier/simplify and
     // bug-analyzer/diagnose each meet at one.
-    expect(Object.keys(agents)).toHaveLength(17)
+    expect(Object.keys(agents)).toHaveLength(16)
   })
 })
 

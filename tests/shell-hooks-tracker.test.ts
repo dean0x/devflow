@@ -1526,7 +1526,9 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     // tests answers with no subprocess at all.
     const sectionAt = HOOK_SOURCE.indexOf('# --- Section 3:');
     expect(sectionAt, 'Section 3 not found in the hook source').toBeGreaterThan(-1);
-    const section = HOOK_SOURCE.slice(sectionAt);
+    const nextSectionAt = HOOK_SOURCE.indexOf('# --- Section 4:', sectionAt);
+    expect(nextSectionAt, 'Section 4 not found after Section 3').toBeGreaterThan(sectionAt);
+    const section = HOOK_SOURCE.slice(sectionAt, nextSectionAt);
     expect(section).toContain('df_has_git_marker "$PROJECT_ROOT"');
     expect(section).not.toMatch(/\bgit\s+(-C|rev-parse|status)\b/);
   });

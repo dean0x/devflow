@@ -240,9 +240,8 @@ describe('the roster of arm-bearing hosts is the hosts whose compiled body carri
 describe('parity: each variant is the compiled host with its arms resolved (AC-127)', () => {
   it('the curation-on file of every arm-bearing host equals the body with every arm resolved on', () => {
     const hosts = collectHosts().filter(h => CURATION_VARIANT_HOSTS.includes(`${h.kind}/${h.name}`))
-    // LOWERED 23 -> 22 by #756 (a deliberate exception to "a floor may only rise") on 2026-11-05: the
-    // curation-armed dynamic hosts left the roster, so the counted code is removed and no coverage is lost.
-    expect(hosts.length, 'arm-bearing hosts').toBeGreaterThanOrEqual(22)
+    // Hosts: 22 -> 21. The roster has one fewer Code-family agent.
+    expect(hosts.length, 'arm-bearing hosts').toBeGreaterThanOrEqual(21)
     for (const host of hosts) {
       const raw = rawBody(host)
       expect(comparable(host, onFile(host)), `${host.kind}/${host.name} curation-on`).toBe(expectedVariant(raw, 'on'))
@@ -317,7 +316,8 @@ describe('nothing under dist/curation-off holds a curation token, and no off age
 
   it('no off agent preloads apply-decisions, and every agent that declared it still does when curation is on', () => {
     const offAgents = offFiles().filter(rel => rel.startsWith('agents/'))
-    expect(offAgents.length, 'off agents').toBe(12)
+    // Off agents: 12 -> 11. The roster has one fewer Code-family agent.
+    expect(offAgents.length, 'off agents').toBe(11)
     for (const rel of offAgents) {
       const name = path.basename(rel, '.md')
       expect(parseFrontmatterSkills(readFileSync(path.join(OFF_DIR, rel), 'utf-8')), `${rel} preload`).not.toContain('apply-decisions')

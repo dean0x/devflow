@@ -423,7 +423,6 @@ describe('Guard 5 (build-gated): spawned agents ↔ plugin agent declarations', 
   });
 
   it('retains Setup in core skills', () => {
-      ['git', 'track'].filter(agent => !agents.includes(agent));
     expect(DEVFLOW_PLUGINS.find(plugin => plugin.name === 'devflow-core-skills')?.agents).toContain('setup');
   });
 
