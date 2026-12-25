@@ -26,17 +26,19 @@ import type { AuditError, CapNotice, Limits, Result, SkipCounts, TimeWindow } fr
 export { inWindow };
 export type { TimeWindow };
 
+const HISTORICAL_AGENT_KEYS: Readonly<Record<string, string>> = { ...LEGACY_AGENT_KEYS, 'code-edit': 'refactor' };
+
 /**
  * A transcript names a spawn as the agent was spelled the day it ran and the audit never rewrites
  * history, so the type is canonicalised on the way in: a spawn of the agent that was Code-fix then
  * is a Fix spawn now, and a window that spans a rename reads as one row. The slug is looked up
- * through LEGACY_AGENT_KEYS, which keeps the old names that have a new one; any other type
+ * through HISTORICAL_AGENT_KEYS, which also covers retired targets; any other type
  * (Code, general-purpose, unknown) is returned as it came.
  */
 export function canonicalAgentType(agentType: string): string {
   const slug = agentType.toLowerCase();
-  if (!Object.hasOwn(LEGACY_AGENT_KEYS, slug)) return agentType;
-  const canonical = LEGACY_AGENT_KEYS[slug] as string;
+  if (!Object.hasOwn(HISTORICAL_AGENT_KEYS, slug)) return agentType;
+  const canonical = HISTORICAL_AGENT_KEYS[slug] as string;
   return canonical.charAt(0).toUpperCase() + canonical.slice(1);
 }
 
