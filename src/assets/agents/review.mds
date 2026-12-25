@@ -104,7 +104,7 @@ Follow `devflow:apply-decisions` on the `DECISIONS_CONTEXT` index. In a finding,
    handled (guard clause, try/catch, validation present), downgrade to Suggestions at 60-79%, or drop.
    With these Reads, check every location of the report in one call; leave out a path with `'`:
    `(cd '{worktree}' && node "$HOME/.devflow/scripts/plan-files.cjs" locate {head} '{file}:{line}' …); echo "exit=$?"`.
-   `{head}` is the commit ID after `...` in `DIFF_RANGE`. Without one, or if the call fails, go on without this check.
+   `{worktree}` is `WORKTREE_PATH`, else the repository root. `{head}` is the commit ID after `...` in `DIFF_RANGE`; without one, skip this check.
    Correct each `needs a check` location once. For removed code, cite the new line where the effect shows.
    Keep a finding that you cannot place. The command marks it.
 9. **Consolidate similar issues** (see Consolidation Rules)

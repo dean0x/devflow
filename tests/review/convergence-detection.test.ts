@@ -78,7 +78,7 @@ describe('code-review.md — convergence gate', () => {
 
   it('the round limit shows the false-positive share with the correct denominator', () => {
     const step = extractSection(content, 'Step 0b-iii', '#### Step 0c')
-    expect(step).toMatch(/fp_count\s*\/\s*\(fp_count\s*\+\s*fixed_count\s*\+\s*deferred_count\)/)
+    expect(step).toContain('if their sum is not 0: False Positive / (False Positive + Fixed + Deferred).')
   })
 
   it('Step 0e-i documents --full loading PRIOR_RESOLUTIONS', () => {
@@ -156,11 +156,6 @@ describe('Cross-cutting convergence consistency', () => {
 
   it('code-review documents (none) default for PRIOR_RESOLUTIONS', () => {
     expect(codeReview).toMatch(/PRIOR_RESOLUTIONS.*\(none\)|set.*PRIOR_RESOLUTIONS.*\(none\)/is)
-  })
-
-  it('FP ratio formula present in code-review', () => {
-    const formula = /fp_count\s*\/\s*\(fp_count\s*\+\s*fixed_count\s*\+\s*deferred_count\)/
-    expect(codeReview).toMatch(formula)
   })
 
   it('review.md and synthesize.md both reference convergence concepts', () => {
@@ -436,5 +431,46 @@ describe('private sections stay out of posted summaries — writer lines and the
     if (note === undefined) throw new Error('the template holds no high FP ratio note to move')
     const seeded = `${seedOnce(template, `${note}\n`, '')}\n${note}\n`
     expect(collectConvergenceNoteDefects(seeded)).toEqual(['the high FP ratio note is not under Convergence Status'])
+  })
+})
+
+// -------------------------------------------------------------------------
+// Group 9: a finding with a false location goes back once, then keeps its mark up to the fix
+// -------------------------------------------------------------------------
+
+type LocationReader = 'review' | 'triage' | 'synthesize' | 'resolve' | 'code'
+
+const LOCATION_CLAIMS: ReadonlyArray<readonly [LocationReader, string]> = [
+  ['review', `node "$HOME/.devflow/scripts/plan-files.cjs" locate {head} '{file}:{line}'`],
+  ['review', '`{worktree}` is `WORKTREE_PATH`, else the repository root.'],
+  ['review', 'Correct each `needs a check` location once.'],
+  ['review', 'Keep a finding that you cannot place.'],
+  ['triage', 'find the real one first and give it as File:Line.'],
+  ['synthesize', 'Copy a `Needs a check:` line with its finding, and count that finding as usual.'],
+  ['resolve', "If the ledger's File:Line differs from the ISSUES row, put it in the row. Batch only FIX_NOW by ISSUES location."],
+  ['resolve', 'plus file and line for a row that Phase 3 changed.'],
+  ['code', 'a given file and line replace those of the report'],
+]
+
+const LOCATION_READERS: Readonly<Record<LocationReader, string>> = {
+  review: resolveAgentSource('review').content,
+  triage: resolveAgentSource('triage').content,
+  synthesize: readAgentReference('synthesize/review.md'),
+  resolve: requireDistFile('resolve.md'),
+  code: resolveAgentSource('code').content,
+}
+
+function collectLocationDefects(readers: Readonly<Record<LocationReader, string>>): string[] {
+  return LOCATION_CLAIMS.filter(([reader, claim]) => !readers[reader].includes(claim)).map(([reader, claim]) => `${reader} lacks "${claim}"`)
+}
+
+describe('a finding with a false location', () => {
+  it('goes back once and keeps its mark and its real place up to the fix', () => {
+    expect(collectLocationDefects(LOCATION_READERS)).toEqual([])
+  })
+
+  it.each(LOCATION_CLAIMS)('known-bad probe: %s without "%s" is reported', (reader, claim) => {
+    expect(collectLocationDefects({ ...LOCATION_READERS, [reader]: seedOnce(LOCATION_READERS[reader], claim, 'x') }))
+      .toEqual([`${reader} lacks "${claim}"`])
   })
 })

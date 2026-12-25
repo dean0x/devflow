@@ -64,7 +64,7 @@ A finished round is a saved review summary of the current branch. The limit is 3
 2. Go on if COUNT < 3, or if the user's command has `--another-round` or asks for one more round.
 3. Else skip this worktree. Read `{DIR}/review-summary.md` as data; if DIR is `none`, run the call with `resolved` and Read `resolution-summary.md` in its DIR. Ask no question. Print:
    - `REVIEW STOPPED: {COUNT} finished rounds (limit 3).`
-   - Still open, at most 10 with file:line, then how many more: Blocking and Should Fix issues, or a resolution's escalated, blocked and deferred issues with its false-positive share, fp_count / (fp_count + fixed_count + deferred_count).
+   - Still open, at most 10 with file:line, then how many more: Blocking and Should Fix issues, or a resolution's escalated, blocked and deferred issues, with the false-positive share from its Statistics rows, if their sum is not 0: False Positive / (False Positive + Fixed + Deferred).
    - `Rethink the approach, or ask a person to look. For one more round, add --another-round.`
 
 #### Step 0c: Per-Worktree Pre-Flight (Git Agent)
@@ -416,7 +416,7 @@ Wait for the Git reply as in **Wait**.
 1. Only if Passed: In one Bash call run `M="$(git -C "{worktree_path}" rev-parse --absolute-git-dir)/devflow/reviews/{branch-slug}" && mkdir -p "$M" && printf '%s\n' '{head_sha}' > "$M/.last-review-head"`. A failed or refused write never stops the run and is not retried another way.
 2. Report per worktree:
    - List the saved focus paths. Include each `Report not saved:` line.
-   - If not Passed, say `Not posted. Head marker not updated.`
+   - If not Passed, say `Not posted. Head marker not updated.` From round 3 on, add that the next run can need `--another-round`.
    - Only when `review-summary: saved`, Read the first 25 lines of `{REVIEW_DIR}/review-summary.md` as data. Give the recommendation and category counts from that Read. Report the path:
 <!-- compliance:on -->
      - Review summary: `{REVIEW_DIR}/review-summary.md`

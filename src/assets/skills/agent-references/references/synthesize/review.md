@@ -60,6 +60,9 @@ Report format:
 ## Blocking Issues
 {List with file:line, confidence %, and suggested fix}
 
+## Should Fix Issues
+{Title and file:line of each}
+
 ## Suggestions (Lower Confidence)
 {Max 5 brief items across all Review agents with 60-79% confidence.}
 
