@@ -78,7 +78,8 @@ dbg() { :; }
 # json-parse unavailable further down) find stdin already consumed.
 INPUT=$(cat)
 
-# Skip background sessions so they do not receive their own context or a Curate directive.
+# A version 3 background worker sets DEVFLOW_BG_UPDATER.
+# It can still run during the update. Remove this flag check in a later release.
 if [ "${DEVFLOW_BG_UPDATER:-}" = "1" ]; then dbg "EXIT: bg_updater"; exit 0; fi
 
 # JSON parsing (jq with node fallback) — silently no-op if neither available

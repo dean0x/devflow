@@ -8,7 +8,8 @@ dbg() { :; }
 
 set -e
 
-# Skip background sessions before hook-bootstrap.
+# A version 3 background worker sets DEVFLOW_BG_UPDATER.
+# It can still run during the update. Remove this flag check in a later release.
 if [ "${DEVFLOW_BG_UPDATER:-}" = "1" ]; then dbg "EXIT: bg_updater"; exit 0; fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

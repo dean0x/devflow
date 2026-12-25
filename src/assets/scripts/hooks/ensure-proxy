@@ -20,8 +20,8 @@
 # Safe no-op fallback — must exist before hook-bootstrap is sourced
 dbg() { :; }
 
-# Re-entrancy guard — must come before hook-bootstrap to minimize overhead
-# in background sessions
+# A version 3 background worker sets DEVFLOW_BG_UPDATER.
+# It can still run during the update. Remove this flag check in a later release.
 if [ "${DEVFLOW_BG_UPDATER:-}" = "1" ]; then exit 0; fi
 
 SCRIPT_DIR="$(cd "$(/usr/bin/dirname "$0")" && pwd)"
