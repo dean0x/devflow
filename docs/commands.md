@@ -171,7 +171,7 @@ Self-review workflow that runs two sequential quality passes:
 2. **Harden** — 9-pillar quality evaluation (correctness, security, performance, etc.)
 
 ```
-/devflow:self-review                 # Review recent changes
+/devflow:self-review                 # Review uncommitted changes, new files too
 ```
 
 ## /explore

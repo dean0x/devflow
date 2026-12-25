@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The boxes with text fit your terminal.** `devflow init` and the other commands now wrap a long line at the width of the terminal. Before, a long line broke the box. When you send the output to a file or to another program, each line stays whole, as before. The lists in `devflow init` now show the keys that you can use.
 
+### Fixed
+
+- **`/devflow:self-review` also reviews new files.** With no arguments, it listed only files that Git already tracks or that you had staged. It left out each other new file and did not say so. If you had only new files, it reported "No changes to review". The list now has every new file that Git does not ignore. A new file goes into a commit only if the review changes it.
+
 ---
 
 ## [3.34.0] - 2026-12-25
