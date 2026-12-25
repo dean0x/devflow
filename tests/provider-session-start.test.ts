@@ -274,6 +274,18 @@ describe('cold swap at session start', () => {
     expect(spawnRefresh).not.toHaveBeenCalled();
   });
 
+  it('shows a config refusal and still starts a due background refresh', async () => {
+    vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(runningRelay('0.15.0'));
+    vi.mocked(proxyState.resolveProxyBin).mockResolvedValue({ ok: true,
+      value: { binPath: '/fixture', npxWarning: false, version: '0.16.0' } });
+    writeFileSync(join(devflowDir, upgrade.RELAY_UPGRADE_FILE), upgrade.relayUpgradeRecordText(
+      { running: '0.15.0', installed: '0.16.0' }, 'failed', Date.now(), 'config-invalid'), { mode: 0o600 });
+    const print = vi.fn();
+    expect(await runSessionStart({ ...deps(), print })).toBe(0);
+    expect(print).toHaveBeenCalledExactlyOnceWith('The relay update failed: the relay config is not valid. Run devflow proxy --status.');
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+
   it('shows the waiting line when the spawn lock stops the launch', async () => {
     await publish(Date.now(), null);
     mkdirSync(join(devflowDir, '.proxy-spawn.lock'));

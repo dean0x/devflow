@@ -95,6 +95,18 @@ it('warns when the listener accepts a connection but sends no health reply', asy
   }
 });
 
+it('reports a saved config refusal for the live relay', async () => {
+  const identity = await import('../src/core/relay-identity.js');
+  const probe = vi.spyOn(identity, 'verifyRelayIdentity').mockResolvedValue({ ok: true,
+    value: { relayClass: 'capable', version: '0.15.0', pid: 123, nonce: 'a'.repeat(32) } });
+  seedFile('.devflow/proxy-relay-upgrade.json', JSON.stringify({ pair: { running: '0.15.0', installed: '0.16.0' },
+    state: 'failed', at: Date.now(), reason: 'config-invalid' }));
+  try {
+    await statusInfo(null);
+    expect(p.log.warn).toHaveBeenCalledWith('The relay update failed: the relay config is not valid.');
+  } finally { probe.mockRestore(); }
+});
+
 describe('proxy --status provider hint (D-PROVIDER-SETUP-HINT)', () => {
   it('shows stored and default modes, even when a block is still present for an off', async () => {
     seedFile('.devflow/proxy.json', JSON.stringify({ enabled: true, port: 49200 }));

@@ -252,7 +252,11 @@ async function swap(dir: string, claim: ColdSwapClaim, stillHeld: () => boolean,
   const pidRecord = deps.readFile(pidPath, RELAY_PID_POLICY);
   if (pidRecord.kind !== 'ok' || parseRelayPid(pidRecord.bytes) !== relay.pid) return fail('owner-changed', 'The PID record does not name the relay. The relay stays.');
   const base = deps.readConfig(dir);
-  if (base.kind !== 'ok' || !await deps.validConfig(target, base.bytes)) return fail('config-invalid', 'The installed relay does not accept the config. The relay stays.');
+  const config = base.kind === 'ok' ? await deps.validConfig(target, base.bytes) : 'unavailable';
+  if (config === 'unavailable' || !stillHeld() || !sameRoutingEntry(base, deps.readConfig(dir))) {
+    return retryLater('Devflow cannot check the config. The relay stays.');
+  }
+  if (!config) return fail('config-invalid', 'The installed relay does not accept the config. The relay stays.');
   const owner = await deps.proveOwner(pidPath, target.port);
   if (!owner.ok || owner.value.kind !== 'bound' || owner.value.pid !== relay.pid || owner.value.nonce !== relay.nonce ||
       owner.value.version !== relay.version || await deps.listeningPid(target.port) !== relay.pid) {

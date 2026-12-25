@@ -4,18 +4,20 @@ import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as proxy from '../src/cli/commands/proxy.js';
 import { relayRestartDecision } from '../src/core/relay-identity.js';
 import {
   RELAY_UPGRADE_DEADLINE_MS, RELAY_UPGRADE_FILE, RELAY_UPGRADE_RESERVATION_AGE_MS,
-  readRelayUpgradeAttempt, retireRelayUpgradeAfterEnableLocked, runRelayUpgradeLocked, type RelayUpgradeDeps,
+  describeRelayUpgrade, readRelayUpgradeAttempt, realDeps, recordedRelayUpgrade, retireRelayUpgradeAfterEnableLocked,
+  runRelayUpgradeLocked, type RelayUpgradeDeps,
 } from '../src/core/relay-upgrade.js';
 import { buildProxyState, readProxyState, readRoutingBase } from '../src/core/proxy-state.js';
 import { PROXY_SPAWN_LOCK_NAME, peekProxySpawnLock, withProxySpawnLock, withProxyUpdateLock, type ProxyUpdateLock } from '../src/core/proxy-update-lock.js';
 import { writeFileAtomicExclusive } from '../src/core/fs-atomic.js';
+import * as ownFile from '../src/core/read-own-file.js';
 import { readOwnFileSync } from '../src/core/read-own-file.js';
 
 vi.mock('node:child_process', { spy: true });
@@ -49,19 +51,20 @@ describe('relay handover', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function fixture(targetPort = port) {
+  function fixture(targetPort = port, relayBin = binPath) {
     let now = 10_000;
     const configPath = join(root, 'proxy-routing.json');
     const pidPath = join(root, 'proxy.pid');
     const statePath = join(root, 'proxy.json');
     const recordPath = join(root, RELAY_UPGRADE_FILE);
-    const state = buildProxyState({ enabled: true, port: targetPort, binPath, configPath });
+    const state = buildProxyState({ enabled: true, port: targetPort, binPath: relayBin, configPath });
     writeFileSync(statePath, JSON.stringify(state));
     writeFileSync(configPath, JSON.stringify({ port: targetPort }), { mode: 0o600 });
     writeFileSync(pidPath, String(old.pid), { mode: 0o600 });
     const deps = {
       readState: vi.fn(readProxyState),
-      resolveBin: vi.fn<RelayUpgradeDeps['resolveBin']>().mockResolvedValue(installed(next.version)),
+      resolveBin: vi.fn<RelayUpgradeDeps['resolveBin']>().mockResolvedValue({ ok: true,
+        value: { ...installed(next.version).value, binPath: relayBin } }),
       identify: vi.fn<RelayUpgradeDeps['identify']>().mockResolvedValueOnce(proof(old)).mockResolvedValue(proof(next)),
       proveOwner: vi.fn<RelayUpgradeDeps['proveOwner']>().mockResolvedValue({ ok: true, value: { kind: 'bound', ...old } }),
       listeningPid: vi.fn<RelayUpgradeDeps['listeningPid']>().mockResolvedValue(next.pid),
@@ -338,7 +341,7 @@ describe('relay handover', () => {
     expect(childProcess.spawn).not.toHaveBeenCalled();
   });
 
-  it.each(['enabled state', 'port', 'binPath', 'configPath', 'installed version', 'installed path', 'pid', 'nonce', 'running version', 'capability', 'invalid routing config'] as const)(
+  it.each(['enabled state', 'port', 'binPath', 'configPath', 'installed version', 'installed path', 'pid', 'nonce', 'running version', 'capability', 'unavailable routing config'] as const)(
     'stops before restart when the locked check finds a different %s', async change => {
       const { deps, run, state } = fixture();
       const changes = {
@@ -347,7 +350,7 @@ describe('relay handover', () => {
       if (change === 'enabled state' || change === 'port' || change === 'binPath' || change === 'configPath') {
         deps.readState.mockResolvedValueOnce({ ok: true, value: state }).mockResolvedValue({ ok: true, value: { ...state, ...changes[change] } });
       }
-      if (change === 'invalid routing config') deps.validConfig.mockResolvedValue(false);
+      if (change === 'unavailable routing config') deps.validConfig.mockResolvedValue('unavailable');
       if (change === 'installed version') deps.resolveBin.mockResolvedValueOnce(installed(next.version)).mockResolvedValue(installed('0.17.0'));
       if (change === 'installed path') deps.resolveBin.mockResolvedValueOnce(installed(next.version)).mockResolvedValue({
         ok: true, value: { ...installed(next.version).value, binPath: '/other' },
@@ -362,6 +365,74 @@ describe('relay handover', () => {
       expect(childProcess.spawn).not.toHaveBeenCalled();
       expect(deps.writeFile).not.toHaveBeenCalled();
     });
+
+  it.each(['permitted', 'refused', 'no source module', 'no loader'] as const)(
+    'uses the installed loader to decide a handover: %s', async scenario => {
+      const dist = join(root, 'node_modules', 'subswitch', 'dist');
+      mkdirSync(dist, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dist, '..', 'package.json'), '{"type":"module"}');
+      const bin = join(dist, 'cli.js');
+      writeFileSync(bin, '');
+      const { deps, run, state, configPath, pidPath, record } = fixture(port, bin);
+      const sourceModule = scenario === 'permitted' || scenario === 'refused';
+      writeFileSync(configPath, JSON.stringify({ port, ...(sourceModule ? { providers: { devin: {} } } : {}) }));
+      if (scenario !== 'no loader') {
+        writeFileSync(join(dist, 'config.js'), `export function loadConfig(options) {
+          const config = JSON.parse(options.readFile(options.configPath));
+          if (config.providers?.devin && options.checkDevinSource?.(options.configPath) !== true) {
+            return { ok: false, error: { reason: 'schema', message: 'private refusal detail' } };
+          }
+          if (!config.providers && Object.hasOwn(options, 'checkDevinSource')) throw new Error('Unexpected option');
+          return { ok: true, value: { config } };
+        }`);
+      }
+      if (sourceModule) {
+        const allowedPath = scenario === 'permitted' ? configPath : join(root, 'user', 'proxy-routing.json');
+        writeFileSync(join(dist, 'devin-config-source.js'),
+          `export const checkDevinConfigSource = source => source === ${JSON.stringify(allowedPath)};`);
+      }
+      // Check the private fixture files even if the system temp folder is shared.
+      const checkTrustedPath = ownFile.checkTrustedPath;
+      vi.spyOn(ownFile, 'checkTrustedPath').mockImplementation((path, dirs, options) => {
+        const local = path.startsWith(root + sep) && dirs !== null ? [...dirs].filter(dir => dir === root || dir.startsWith(root + sep)) : dirs;
+        return checkTrustedPath(path, local, options);
+      });
+      deps.validConfig.mockImplementation(realDeps.validConfig);
+
+      const canStart = scenario === 'permitted' || scenario === 'no source module';
+      expect(await run()).toBe(canStart ? 'done' : 'hint');
+      expect(childProcess.spawn).toHaveBeenCalledTimes(canStart ? 1 : 0);
+      const runtime = { binPath: bin, version: next.version };
+      const status = recordedRelayUpgrade(root, proof(old));
+      const notice = describeRelayUpgrade(root, proof(old), state, runtime);
+      if (scenario === 'refused') {
+        expect(record()).toMatchObject({ state: 'failed', reason: 'config-invalid' });
+        expect(status).toEqual({ kind: 'failed', reason: 'config-invalid' });
+        expect(notice.notice).toBe('The relay update failed: the relay config is not valid. Run devflow proxy --status.');
+        expect(readFileSync(pidPath, 'utf8')).toBe(String(old.pid));
+      } else if (scenario === 'no loader') {
+        expect(status).toBeUndefined();
+        expect(notice).not.toHaveProperty('reason');
+        expect(record()).toBeUndefined();
+      }
+    },
+  );
+
+  it('tries the handover again after the routing config is corrected', async () => {
+    const { deps, run, configPath, record } = fixture();
+    deps.validConfig.mockImplementation(async (_target, bytes) => bytes.toString() !== '{');
+    deps.identify.mockResolvedValueOnce(proof(old));
+    writeFileSync(configPath, '{');
+    expect(await run()).toBe('hint');
+    expect(record()).toMatchObject({ state: 'failed', reason: 'config-invalid' });
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+    writeFileSync(configPath, JSON.stringify({ port }));
+    expect(await run()).toBe('done');
+    expect(deps.validConfig).toHaveBeenCalledTimes(2);
+    expect(childProcess.spawn).toHaveBeenCalledOnce();
+    expect(record()).toMatchObject({ state: 'done' });
+    expect(record()).not.toHaveProperty('reason');
+  });
 
   it('does not reserve or restart while a routing check holds its marker', async () => {
     const { deps, run, record } = fixture();

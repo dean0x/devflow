@@ -362,6 +362,16 @@ describe('cold swap of an old relay', () => {
       expect(events).toEqual([]);
     });
 
+    it('gives the claim back without a config refusal when the loader is unavailable', async () => {
+      const { deps, phaseA, phaseB, record, events } = fixture();
+      const claim = await phaseA();
+      if (claim === undefined) throw new Error('Expected a claim');
+      deps.validConfig.mockResolvedValue('unavailable');
+      expect(await phaseB(claim)).toBe('skipped');
+      expect(record()).toBeUndefined();
+      expect(events).toEqual([]);
+    });
+
     it('does not stop when the relay became busy since the wait, and records busy', async () => {
       const { deps, phaseA, phaseB, record, events } = fixture();
       const claim = await phaseA();
