@@ -71,7 +71,7 @@ describe('code-review.md — convergence gate', () => {
   })
 
   it('has Step 0b-iii (Round Limit) before the first spawn, and Step 0e-i after Step 0d and before Phase 1', () => {
-    const order = ['Step 0b-iii: Round Limit', 'Agent(subagent_type="Git"', 'Step 0d', 'Step 0e-i:', '### Phase 1:'].map(mark => content.indexOf(mark))
+    const order = ['#### Step 0b-iii: Round Limit', 'Agent(subagent_type="Git"', '#### Step 0d:', '#### Step 0e-i:', '### Phase 1:'].map(mark => content.indexOf(mark))
     expect(order).not.toContain(-1)
     expect(order).toEqual([...order].sort((a, b) => a - b))
   })
