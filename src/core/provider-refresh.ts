@@ -507,7 +507,9 @@ export async function refreshLocked(handle: ProxyUpdateLock, opts: LockedProvide
     let derived = deriveWith(authority);
     const plan = planFallbacks(routing.value.authFallbacks, generated, owned, key => {
       const provider = providerOfName(catalog, key);
-      return !mapping.ok || provider === null || providers[provider].mode === 'off' || providers[provider].mode === 'unknown';
+      if (!mapping.ok || provider === null) return true;
+      const { mode } = providers[provider];
+      return mode === 'off' || mode === 'unknown' || mode === 'never';
     });
     if (plan.dropped > 0) await log(`Dropped ${plan.dropped} fallback entries at the routing limit.`);
     const providerChange: HotChange = { addBlocks: delivery.addBlocks, authFallbacks: plan.next, hints: { notEnabled: HINT_NOT_ENABLED } };

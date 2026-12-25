@@ -19,7 +19,7 @@ describe('routing provider table', () => {
     expect(ROUTING_PROVIDERS).toEqual({
       codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
       kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
-      gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', signIn: 'agy', fallback: false, billing: 'subscription' },
+      gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, billing: 'subscription' },
       cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
       together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
     });
@@ -40,27 +40,26 @@ describe('routing provider table', () => {
 });
 
 describe('provider setup lines', () => {
-  it('shows stored off first, then fresh not_checked, then the automatic sign-in step', () => {
+  it('shows a stored off, a fresh not_checked state, and a sign-in step in table order', () => {
     expect(providerSetupLines(new Set(['codex', 'kimi']), {
-      kimi: { mode: 'off', evidence: { kind: 'not_checked' } },
+      codex: { mode: 'off', evidence: { kind: 'not_checked' } },
+      kimi: { mode: 'auto', evidence: { kind: 'not_checked' } },
       gemini: { mode: 'auto', evidence: { kind: 'not_checked' } },
       cursor: { mode: 'auto', evidence: { kind: 'unknown' } },
     })).toEqual([
-      'Kimi is turned off. To turn it on, run devflow proxy --provider kimi --on.',
-      'Gemini: sign-in status unavailable.',
+      'Codex is turned off. To turn it on, run devflow proxy --provider codex --on.',
+      'Kimi: sign-in status unavailable.',
       'Cursor: sign-in status unknown. Devflow shows Cursor models after a check confirms sign-in: agent login.',
     ]);
   });
 
-  it('names only providers that need a sign-in', () => {
-    expect(providerSetupLines(new Set(['codex', 'kimi', 'cursor']))).toEqual([
-      'Gemini: sign-in status unknown. Devflow shows Gemini models after a check confirms sign-in: agy.',
-    ]);
+  it('does not ask for a sign-in when only unavailable providers are off', () => {
+    expect(providerSetupLines(new Set(['codex', 'kimi', 'cursor']))).toEqual([]);
   });
 
   it('is empty when every opt-in provider is on, and excludes Together', () => {
-    expect(providerSetupLines(new Set(['codex', 'kimi', 'gemini', 'cursor']))).toEqual([]);
-    expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Together/);
+    expect(providerSetupLines(new Set(['codex', 'kimi', 'cursor']))).toEqual([]);
+    expect(providerSetupLines(new Set()).join('\n')).not.toMatch(/Gemini|Together/);
   });
 });
 

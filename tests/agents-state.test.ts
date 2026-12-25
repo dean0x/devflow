@@ -174,7 +174,7 @@ describe('provider cycle', () => {
   ]);
   const picker = buildPickerAxes(CYCLE_CATALOG, new Set(['codex', 'kimi', 'gemini', 'cursor']));
   // Each saved model is not the first model of its provider, so a return must restore it.
-  const SAVED = { claude: 'sonnet', codex: 'terra', kimi: 'kimi-fast', gemini: 'carbon', cursor: 'cursor:composer' } as const;
+  const SAVED = { claude: 'sonnet', codex: 'terra', kimi: 'kimi-fast', cursor: 'cursor:composer' } as const;
   type Start = keyof typeof SAVED;
 
   function savedRow(start: Start): AgentRow {
@@ -182,8 +182,20 @@ describe('provider cycle', () => {
     return makeRow({ configuredProvider: provider, originalProvider: provider, configuredModel: SAVED[start], originalModel: SAVED[start] });
   }
 
-  it('offers every provider in table order', () => {
-    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'gemini', 'cursor']);
+  it('offers selectable providers in table order', () => {
+    expect(picker.providers).toEqual(['claude', 'codex', 'kimi', 'cursor']);
+  });
+
+  it('keeps a saved Gemini row visible and lets the provider key move it', () => {
+    const row = buildRow({ name: 'code', shippedDefault: 'sonnet', savedModel: 'carbon', savedProvider: 'gemini',
+      savedPair: { kind: 'mismatch' }, proxyEnabled: true, installed: true, inRegistry: true });
+    const state = makeState({ picker, rows: [row], cursor: 0, activeField: 'provider' });
+    expect(persistedModelFor(row)).toBe('carbon');
+    expect(persistedProviderFor(row)).toBe('gemini');
+    expect(lockedProviderFor(row, picker)).toBe('gemini');
+    const moved = reduce(state, 'right').state.rows[0];
+    expect(persistedProviderFor(moved)).toBe('cursor');
+    expect(persistedModelFor(moved)).toBe('cursor:auto');
   });
 
   it.each(Object.keys(SAVED) as Start[])('cycles right and left through every provider from %s', start => {
@@ -1066,6 +1078,10 @@ describe('locked model field (D-LOCKED-MODEL-REASON)', () => {
     expect(lockedReason('kimi', false, 'sign-in expired'))
       .toBe('Kimi models are locked: devflow offers no Kimi choices (sign-in expired).');
     expect(lockedReason('kimi', undefined)).toBe('Kimi models are locked: devflow offers no Kimi choices.');
+  });
+
+  it('names an unavailable provider instead of a relay update or sign-in', () => {
+    expect(lockedReason('gemini', true, 'signed out')).toBe('Gemini is not available. Use the provider key to select another provider.');
   });
 
   it('marks a model key press on a locked row and clears the mark on the next key', () => {

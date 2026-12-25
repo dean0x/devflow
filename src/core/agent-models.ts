@@ -1283,7 +1283,7 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
       const installedProvider = readFrontmatterProvider(currentContent);
       const keepNamed = installedModel?.ok === true && installedModel.value === keptSource &&
         installedProvider.ok && installedProvider.value === undefined;
-      const keepModel = namedSource === undefined && (keepNamed || modelGate === 'keep' || modelGate === 'n/a');
+      const keepModel = namedSource === undefined && (keepNamed || modelGate === 'keep');
       const effective = resolveEffective(agentName, mapping, shippedDefaults, namedSource !== undefined || modelGate === 'external', namedSource, catalog, relayVersion);
       if (effective.model === undefined && !keepModel) return { bucket: 'unchanged', localWarnings };
 

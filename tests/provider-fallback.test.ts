@@ -55,6 +55,7 @@ it.each([
 
 it.each([
   ['M1', 'together', { kind: 'unreadable', reason: 'mode' }, false, 'never', 'policy'],
+  ['M1 with a saved Gemini mode', 'gemini', { kind: 'valid', map: { gemini: 'on' } }, true, 'never', 'policy'],
   ['M2', 'kimi', { kind: 'unreadable', reason: 'mode' }, true, 'unknown', 'unreadable'],
   ['M3', 'kimi', { kind: 'valid', map: { kimi: 'off' } }, true, 'off', 'stored'],
   ['M4', 'kimi', { kind: 'valid', map: { kimi: 'on' } }, false, 'on', 'stored'],
@@ -91,7 +92,8 @@ it.each([
 
 it.each([
   ['O1', 'off', false, ok, false, 'default', 'hidden'],
-  ['O2', 'never', false, ok, false, 'n/a', 'hidden'],
+  ['O2', 'never', false, ok, false, 'default', 'hidden'],
+  ['O2 with an old block', 'never', true, ok, false, 'default', 'hidden'],
   ['O3', 'unknown', false, ok, false, 'default', 'hidden'],
   ['O4', 'unknown', true, problem, false, 'keep', 'unknown'],
   ['O5', 'on', true, problem, false, 'keep', 'problem'],
@@ -119,13 +121,13 @@ it.each([
 });
 
 it.each([
-  ['missing', []], ['duplicate', [{ id: 'gemini', ...notChecked }, { id: 'gemini', ...notChecked }]],
-  ['malformed', [{ id: 'gemini', ...notChecked, renewable: 'no' }]],
+  ['missing', []], ['duplicate', [{ id: 'cursor', ...notChecked }, { id: 'cursor', ...notChecked }]],
+  ['malformed', [{ id: 'cursor', ...notChecked, renewable: 'no' }]],
 ] as const)(
-  'does not add stored-on Gemini from a %s row', (_case, rows) => {
-    const override = { kind: 'valid', map: { gemini: 'on' } } as const;
+  'does not add stored-on Cursor from a %s row', (_case, rows) => {
+    const override = { kind: 'valid', map: { cursor: 'on' } } as const;
     const view = buildProviderView(true, override, empty, run(rows), now);
-    expect(view.providers.gemini.evidence).toMatchObject({ kind: 'unknown', validRow: false });
+    expect(view.providers.cursor.evidence).toMatchObject({ kind: 'unknown', validRow: false });
     expect(view.delivery).toEqual({ kind: 'propose', addBlocks: [] });
   },
 );
@@ -331,11 +333,26 @@ it('does not promote from a fresh capable snapshot without current listener proo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-it('ignores the doctor enabled field and keeps valid Gemini not_checked evidence', () => {
-  const override = { kind: 'valid', map: { gemini: 'on' } } as const;
-  const view = (enabled: boolean) => buildProviderView(true, override, empty, run([{ id: 'gemini', ...notChecked, enabled }]), now);
+it('ignores the doctor enabled field and keeps valid Cursor not_checked evidence', () => {
+  const override = { kind: 'valid', map: { cursor: 'on' } } as const;
+  const view = (enabled: boolean) => buildProviderView(true, override, empty, run([{ id: 'cursor', ...notChecked, enabled }]), now);
   expect(view(true)).toEqual(view(false));
   expect(view(false).delivery).toEqual({ kind: 'propose', addBlocks: [] });
+});
+
+it('gives a stored-on Gemini no authority even with sign-in evidence', () => {
+  const override = { kind: 'valid', map: { gemini: 'on' } } as const;
+  const context = run([{ id: 'gemini', ...signedIn }]);
+  const withoutBlock = buildProviderView(true, override, empty, context, now);
+  const withBlock = buildProviderView(true, override, new Set(['gemini']), context, now);
+  expect(withoutBlock.delivery).toEqual({ kind: 'propose', addBlocks: [] });
+  expect(withBlock.authorized.has('gemini')).toBe(false);
+  expect(withBlock.providers.gemini).toMatchObject({ mode: 'never', gate: 'default', usable: false });
+});
+
+it('rejects removed as an unknown doctor state, not sign-in evidence', () => {
+  const context = run([{ id: 'gemini', ...signedIn, state: 'removed' }]);
+  expect(normalizeEvidence('gemini', context, now)).toMatchObject({ kind: 'unknown', validRow: false, state: 'unknown' });
 });
 
 it('reads the committed blocks and stored choices without a write', async () => {
@@ -347,7 +364,8 @@ it('reads the committed blocks and stored choices without a write', async () => 
     writeFileSync(join(dir, 'proxy-provider-state.json'), JSON.stringify(cached().kind === 'valid' ? cached().value : {}), { mode: 0o600 });
     const before = readdirSync(dir);
     const view = await readProviderView(dir, now);
-    expect(view.providers).toMatchObject({ codex: { mode: 'on', source: 'stored' }, gemini: { mode: 'off', source: 'stored' },
+    expect(readOverride(dir)).toEqual({ kind: 'valid', map: { codex: 'on', gemini: 'off' } });
+    expect(view.providers).toMatchObject({ codex: { mode: 'on', source: 'stored' }, gemini: { mode: 'never', source: 'policy' },
       kimi: { mode: 'auto', source: 'default', gate: 'keep' }, cursor: { mode: 'auto', source: 'default', usable: false } });
     expect(view.usable).toEqual(new Set());
     expect(readdirSync(dir)).toEqual(before);

@@ -1087,7 +1087,7 @@ export const proxyCommand = new Command('proxy')
     const modes = (['on', 'off', 'auto'] as const).filter(mode => options[mode]);
     if (options.provider !== undefined) {
       const id = options.provider;
-      if (!isRoutingProviderId(id) || id === 'together' || modes.length > 1 || options.enable ||
+      if (!isRoutingProviderId(id) || (id !== 'codex' && !isOptInProviderId(id)) || modes.length > 1 || options.enable ||
           options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh || options.swapRelay ||
           options.claudeConfigDir !== undefined || options.port !== undefined) {
         p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
@@ -1334,7 +1334,7 @@ function formatProviderSignIn(row: ProviderViewRow): string {
 
 // ─── Provider overrides ───────────────────────────────────────────────────────
 
-type OverrideProvider = Exclude<RoutingProviderId, 'together'>;
+type OverrideProvider = OptInProviderId | 'codex';
 type OverrideMode = 'on' | 'off' | 'auto';
 
 function proxyUpdateError(message: string): void {

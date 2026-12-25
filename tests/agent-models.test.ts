@@ -1,5 +1,6 @@
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
+import { buildProviderView } from '../src/core/provider-fallback.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/core/agent-models.ts
@@ -541,7 +542,8 @@ describe('countHeldAgents', () => {
   const unknownCatalog = { known: false } as const;
 
   it.each([
-    ['a saved bare pair without catalog proof', 'code', { model: 'carbon', provider: 'gemini' }, 1],
+    ['a saved bare pair without catalog proof', 'code', { model: 'carbon', provider: 'kimi' }, 1],
+    ['a saved Gemini pair without catalog proof', 'code', { model: 'carbon', provider: 'gemini' }, 0],
     ['a qualified choice without a provider block', 'code', { model: 'cursor:sol' }, 1],
     ['a worker', 'memory', { model: 'kimi:k2' }, 0],
     ['a Claude model', 'code', { model: 'sonnet' }, 0],
@@ -562,7 +564,7 @@ describe('countHeldAgents', () => {
 
   it('counts a legacy name only when the cache identifies one provider', () => {
     const catalog = modelCatalog([
-      modelRow('gemini', 'carbon'),
+      modelRow('kimi', 'carbon'),
       modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
       modelRow('cursor', 'sol', { bareName: null, modelLine: 'cursor:sol' }),
     ]);
@@ -589,7 +591,7 @@ describe('readHeldCount', () => {
     await fs.writeFile(path.join(dir, OVERRIDE_FILE), JSON.stringify({ version: 1, providers: { cursor: 'off' } }), { mode: 0o600 });
     const cacheDir = modelCacheDir(dir);
     await writeCache(cacheDir, `external-models-v2-${PINNED_RELAY_VERSION}`,
-      JSON.stringify(modelPayload([modelRow('gemini', 'carbon')])), 60_000);
+      JSON.stringify(modelPayload([modelRow('kimi', 'carbon')])), 60_000);
     expect(await readHeldCount(dir)).toBe(2);
   });
 
@@ -900,6 +902,29 @@ describe('reapplyAgentMapping', async () => {
     await reapplyAgentMapping({ ...dirs, proxyEnabled: false });
     expect(await fs.readFile(agentPath, 'utf-8')).toBe(codeShippedFrontmatter);
     expect(await fs.readFile(mappingPath)).toEqual(saved);
+  });
+
+  it.each([
+    { model: 'carbon', provider: 'gemini', effort: 'low' },
+    { model: 'gemini:carbon', effort: 'low' },
+    { model: 'carbon', effort: 'low' },
+  ] as const)('restores the shipped model for a saved Gemini row %j', async entry => {
+    const dir = tmpDevflowDir;
+    const file = path.join(dir, 'agent-models.json');
+    const saved = JSON.stringify({ version: 1, agents: { code: entry } });
+    const qualified = entry.model.startsWith('gemini:');
+    const paired = 'provider' in entry;
+    const catalog = qualified || paired ? { known: false } as const : modelCatalog([modelRow('gemini', 'carbon')]);
+    await fs.writeFile(path.join(dir, 'proxy.json'), '{"version":1,"enabled":true,"port":49152}');
+    await fs.writeFile(file, saved);
+    await fs.writeFile(codeFile(), `---\nname: Code\nmodel: ${entry.model}\n${paired ? 'provider: gemini\n' : ''}effort: low\n---\n\nbody\n`);
+    const result = await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), catalog, currentRelayCapable: false,
+        view: buildProviderView(true, { kind: 'absent' }, new Set(['gemini']), { kind: 'reader', snapshot: { kind: 'absent' } }, Date.now()) }));
+    const effort = paired ? codeShippedEffortLine : 'effort: low\n';
+    expect(result).toMatchObject({ ok: true, value: { updatedModel: ['code'], failed: [] } });
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(`---\nname: Code\nmodel: ${codeShippedDefault}\n${effort}---\n\nbody\n`);
+    expect(await fs.readFile(file, 'utf8')).toBe(saved);
   });
 
   it.each([
