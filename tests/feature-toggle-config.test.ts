@@ -1,5 +1,5 @@
 /**
- * `devflow memory|curation|knowledge --enable|--disable`, run through the
+ * `devflow curation|knowledge --enable|--disable`, run through the
  * compiled CLI (D-FEATURES-NARROW-ONLY): each toggle writes the one
  * machine switch, `features.<feature>` in ~/.devflow/manifest.json (curation
  * is one switch under two keys, `curation` and `learning`), and
@@ -20,8 +20,6 @@ import { assertTempHome } from './setup/home-isolation.js';
 const CLI = requireBuiltCli();
 
 const TOGGLES = [
-  { feature: 'memory', flag: '--enable', enabled: true },
-  { feature: 'memory', flag: '--disable', enabled: false },
   { feature: 'curation', flag: '--enable', enabled: true },
   { feature: 'curation', flag: '--disable', enabled: false },
   { feature: 'knowledge', flag: '--enable', enabled: true },
@@ -70,9 +68,8 @@ function readManifest(): Record<string, unknown> & { features: Record<string, un
 }
 
 function runToggle(feature: string, flag: string): { status: number | null; out: string } {
-  // `memory --enable` writes ~/.claude/settings.json, so the sandbox is
-  // asserted at the call site rather than trusted — a spawn against the real
-  // HOME never starts. Every path the CLI resolves from the environment derives
+  // The sandbox check prevents a spawn against the real HOME.
+  // Every path the CLI resolves from the environment derives
   // from HOME (the setup file has already unset CLAUDE_CONFIG_DIR).
   // `os.homedir()` is the setup file's temp HOME, so the real home comes from assertTempHome.
   assertTempHome(tmpHome);

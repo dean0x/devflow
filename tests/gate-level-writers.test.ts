@@ -104,9 +104,8 @@ const WRITERS: ReadonlyArray<{ name: string; args: readonly string[] }> = [
   { name: 'init --hud-only', args: ['init', '--hud-only'] },
   { name: 'tracker --set', args: ['tracker', '--set', 'jira'] },
   { name: 'hud --enable', args: ['hud', '--enable'] },
-  { name: 'memory --enable', args: ['memory', '--enable'] },
-  { name: 'memory --disable', args: ['memory', '--disable'] },
-  { name: 'ambient --disable', args: ['ambient', '--disable'] },
+  { name: 'curation --enable', args: ['curation', '--enable'] },
+  { name: 'knowledge --disable', args: ['knowledge', '--disable'] },
   { name: 'compliance --enable', args: ['compliance', '--enable'] },
   { name: 'flags --enable', args: ['flags', '--enable', 'lsp'] },
   { name: 'rules --disable', args: ['rules', '--disable'] },
@@ -129,8 +128,7 @@ afterEach(async () => {
 
 describe.each(STORED)('a stored gate level of $label', ({ value, level }) => {
   it('survives every manifest writer, byte for byte, and init --reset removes it', async () => {
-    // Start with ambient on so its disable command must rewrite the manifest.
-    const setup = runCli('init', '--recommended', '--ambient');
+    const setup = runCli('init', '--recommended');
     expect(setup.status, `setup init failed:\n${setup.out}`).toBe(0);
     await storeGateLevel(value);
 
@@ -180,7 +178,7 @@ describe('a hand-written personal gate level', () => {
 
 describe('a manifest with no stored gate level', () => {
   it('stays without the key after every writer', async () => {
-    const setup = runCli('init', '--recommended', '--ambient');
+    const setup = runCli('init', '--recommended');
     expect(setup.status, `setup init failed:\n${setup.out}`).toBe(0);
     expect(Object.hasOwn((await readRaw()).features, 'gateLevel')).toBe(false);
 

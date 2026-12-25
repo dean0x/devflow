@@ -22,6 +22,7 @@ import { createServer } from 'node:net';
 import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { INSTALL_FORMAT } from '../src/cli/commands/retired-commands.js';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -125,7 +126,7 @@ describe('init routing configuration', () => {
     `);
     const { status, stdout, stderr, error } = spawnSync(process.execPath, [
       '--require', hook, requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--no-proxy',
-      '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+      '--no-hud', '--no-curation', '--no-knowledge', '--no-rules',
     ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8' });
     if (error) throw error;
     return { status, output: stdout + stderr, waited: Number(await fs.readFile(elapsed, 'utf8')) };
@@ -166,7 +167,7 @@ describe('init routing configuration', () => {
       await fs.writeFile(statePath, JSON.stringify({ enabled: true, port: address.port }));
       await fs.chmod(statePath, 0o644);
       await promisify(execFile)(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
-        '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+        '--proxy', '--no-hud', '--no-curation', '--no-knowledge', '--no-rules',
       ], { cwd: home, env: sandboxEnv(home) });
       expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true, port: address.port } });
       expect((await fs.stat(statePath)).mode & 0o777).toBe(0o600);
@@ -213,7 +214,7 @@ describe('init routing configuration', () => {
         syncBuiltinESMExports();
       `);
       const result = await promisify(execFile)(process.execPath, ['--import', terminal, requireBuiltCli(), 'init',
-        '--recommended', '--plugin', 'implement', '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation',
+        '--recommended', '--plugin', 'implement', '--proxy', '--no-hud', '--no-curation',
         '--no-knowledge', '--no-rules'], { cwd: home, env: sandboxEnv(home) });
       const saved = await fs.readFile(routing, 'utf8');
       expect(saved).toContain(fallbacks);
@@ -242,7 +243,7 @@ describe('init routing configuration', () => {
       await fs.writeFile(routing, JSON.stringify({ modelRedirects: { ...userRules, 'devflow-old': devflowRule } }));
 
       await promisify(execFile)(process.execPath, [requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement',
-        '--proxy', '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+        '--proxy', '--no-hud', '--no-curation', '--no-knowledge', '--no-rules',
       ], { cwd: home, env: sandboxEnv(home) });
 
       const { modelRedirects } = JSON.parse(await fs.readFile(routing, 'utf8'));
@@ -259,13 +260,13 @@ describe('init routing configuration', () => {
     const manifest = path.join(machineDir, 'manifest.json');
     const hook = path.join(home, 'pause-init.cjs');
     const initRename = path.join(home, 'init-manifest-written');
-    const installed = makeManifest({ version: '3.23.1' });
+    const installed = makeManifest({ version: '3.23.1', installFormat: INSTALL_FORMAT });
     await fs.writeFile(manifest, JSON.stringify({ ...installed, features: { ...installed.features, proxy: true } }));
     await fs.writeFile(path.join(machineDir, 'proxy-routing.json'), JSON.stringify({ port }));
     await fs.writeFile(hook, `
       const fs = require('node:fs');
       const { execFileSync } = require('node:child_process');
-      const readFile = fs.promises.readFile;
+      const open = fs.promises.open;
       const rename = fs.promises.rename;
       fs.promises.rename = async (from, to) => {
         if (to !== ${JSON.stringify(manifest)}) return rename(from, to);
@@ -275,18 +276,25 @@ describe('init routing configuration', () => {
         fs.writeFileSync(${JSON.stringify(initRename)}, 'written');
       };
       let disabled = false;
-      fs.promises.readFile = async (file, ...args) => {
-        const bytes = await readFile(file, ...args);
-        if (!disabled && file === ${JSON.stringify(manifest)}) {
+      fs.promises.open = async (file, ...args) => {
+        const handle = await open(file, ...args);
+        if (disabled || file !== ${JSON.stringify(manifest)}) return handle;
+        const close = handle.close.bind(handle);
+        handle.close = async () => {
+          await close();
           disabled = true;
-          execFileSync(process.execPath, [${JSON.stringify(cli)}, 'proxy', '--disable'], { cwd: process.cwd(), env: process.env });
-        }
-        return bytes;
+          // Init has read its seed but does not hold the update lock yet.
+          execFileSync(process.execPath, [${JSON.stringify(cli)}, 'proxy', '--disable'], {
+            cwd: process.cwd(), timeout: 15_000, killSignal: 'SIGKILL',
+          });
+        };
+        return handle;
       };
     `);
-    await promisify(execFile)(process.execPath, ['--require', hook, cli, 'init', '--recommended', '--plugin', 'implement',
-      '--no-hud', '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
-    ], { cwd: home, env });
+    const run = spawnSync(process.execPath, ['--require', hook, cli, 'init', '--recommended', '--plugin', 'implement',
+      '--no-hud', '--no-curation', '--no-knowledge', '--no-rules',
+    ], { cwd: home, env, encoding: 'utf-8', timeout: 30_000, killSignal: 'SIGKILL' });
+    expect(run.status, `${run.error ?? ''}${run.stdout}${run.stderr}`).toBe(0);
 
     await expect(fs.readFile(initRename, 'utf8')).resolves.toBe('written');
     expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: false, port } });
@@ -310,7 +318,7 @@ describe('init routing configuration', () => {
 
     const { stdout, stderr } = await promisify(execFile)(process.execPath, [
       requireBuiltCli(), 'init', '--recommended', '--plugin', 'implement', '--proxy', '--no-hud',
-      '--no-ambient', '--no-memory', '--no-curation', '--no-knowledge', '--no-rules',
+      '--no-curation', '--no-knowledge', '--no-rules',
     ], { cwd: home, env: sandboxEnv(home) });
 
     const text = stdout + stderr;

@@ -1,5 +1,5 @@
 /**
- * `devflow memory|curation|knowledge --status` over the per-repository layer
+ * `devflow curation|knowledge --status` over the per-repository layer
  * (D-FEATURES-NARROW-ONLY), run through the compiled CLI from a temp HOME and a
  * temp git repository.
  *
@@ -20,7 +20,7 @@ import { assertTempHome } from './setup/home-isolation.js';
 
 const CLI = requireBuiltCli();
 
-const FEATURES = ['memory', 'curation', 'knowledge'] as const;
+const FEATURES = ['curation', 'knowledge'] as const;
 type Feature = (typeof FEATURES)[number];
 
 /**
@@ -28,7 +28,7 @@ type Feature = (typeof FEATURES)[number];
  * pre-rename key `learning` in the rows below, which a reader still honours; the one row for
  * the current key `curation` is named as such.
  */
-const KEY: Record<Feature, string> = { memory: 'memory', curation: 'learning', knowledge: 'knowledge' };
+const KEY: Record<Feature, string> = { curation: 'learning', knowledge: 'knowledge' };
 
 let tmpHome: string;
 let tmpRoot: string;
@@ -154,11 +154,11 @@ describe('--status warns about a tracked .devflow/config.json (D-PERSONAL-UNTRAC
     const repo = fs.mkdtempSync(path.join(tmpRoot, 'repo-'));
     execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' });
     fs.mkdirSync(path.join(repo, 'vendor', 'df'), { recursive: true });
-    fs.writeFileSync(path.join(repo, 'vendor', 'df', 'config.json'), '{"features":{"memory":false}}');
+    fs.writeFileSync(path.join(repo, 'vendor', 'df', 'config.json'), '{"features":{"knowledge":false}}');
     fs.symlinkSync(path.join('vendor', 'df'), path.join(repo, '.devflow'));
     execFileSync('git', ['add', '-f', '.devflow', 'vendor/df/config.json'], { cwd: repo, stdio: 'ignore' });
 
-    const out = status('memory', repo);
+    const out = status('knowledge', repo);
 
     expect(out).toContain('Git tracks an entry at or under .devflow/config.json, so devflow ignores that file.');
     // The index entry names are committed bytes: the warning must not print them.
@@ -168,6 +168,6 @@ describe('--status warns about a tracked .devflow/config.json (D-PERSONAL-UNTRAC
 
   it('an untracked config.json gets no warning', () => {
     seedManifest({});
-    expect(status('memory', makeRepo({ personal: '{"features":{"memory":false}}' }))).not.toContain('tracked by git');
+    expect(status('knowledge', makeRepo({ personal: '{"features":{"knowledge":false}}' }))).not.toContain('tracked by git');
   }, 120_000);
 });
