@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/devflow:self-review` also reviews new files.** With no arguments, it listed only files that Git already tracks or that you had staged. It left out each other new file and did not say so. If you had only new files, it reported "No changes to review". The list now has every new file that Git does not ignore. A new file goes into a commit only if the review changes it.
 - **`devflow agents --set` fills the model list itself.** With an empty list and a relay that runs, a command such as `devflow agents --set code --provider codex --model astra` failed. You had to open `devflow agents` in a terminal first. The command now reads the list and saves the model.
 - **An empty `--plugin` list no longer starts a full uninstall.** `devflow uninstall --plugin ""` now prints an error and changes nothing.
 - **The status line stays fast with many saved cost files.** With 40,000 files, the slowest draw took 1.2 s. It now takes 0.1 s. Each draw moves up to 500 files into the cost archive. The weekly and monthly totals come back when 500 or fewer files are left.
