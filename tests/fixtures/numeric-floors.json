@@ -3,6 +3,14 @@
   "comment": "Numeric ratchet manifest (DR-27a). Two arrays, one mechanism — tests/guards/numeric-floor-manifest.test.ts enforces both. A `floors` entry is a minimum that its test asserts; a `ceilings` entry is a maximum. Any floor or ceiling may move up or down: the entry's description and the PR body give the old value, the new value and the reason. The lean-prompts goal: the bytes that a typical run reads should not grow, and a ceiling rise states its reason (docs/reference/lean-prompts.md, Rules for every target). An older description or test comment that says a value may only rise or only fall is history; this rule replaces it. Each entry pins a value AND the number of sites spelling it: the guard requires exactly `occurrences` matches of `pattern` in `sourceFile`, so a change of one site out of several, in either direction, is caught. New entries are allowed in either array; move `floor`/`ceiling`, `pattern` and `occurrences` together with the assertion. Equality baselines (the GIT_MD_* / SKILL_* / TOTAL_* constants in tests/goldens/github-status-lines.test.ts) are exact baselines, pinned in that file, and are not registered here.",
   "floors": [
     {
+      "id": "local-script-dependencies-min",
+      "floor": 20,
+      "pattern": "const MIN_DISTINCT_DEPENDENCIES = 20;",
+      "occurrences": 1,
+      "sourceFile": "tests/guards/script-build-dependencies.test.ts",
+      "description": "New floor, none to 20 distinct package files. The dependency guard must reach shell, CommonJS and hook dispatch targets."
+    },
+    {
       "id": "context-savings-implement-small",
       "floor": 15,
       "pattern": "['implement', 'small', 15]",
@@ -582,11 +590,11 @@
     },
     {
       "id": "claude-md-max-chars",
-      "ceiling": 13161,
-      "pattern": "const CLAUDE_MD_MAX_CHARS = 13161;",
+      "ceiling": 13031,
+      "pattern": "const CLAUDE_MD_MAX_CHARS = 13031;",
       "occurrences": 1,
       "sourceFile": "tests/docs/claude-md-tracker-section.test.ts",
-      "description": "Measured ceiling: 13,029 to 13,161. Reason: document the test guidance."
+      "description": "Measured ceiling: 13,161 to 13,031 characters. The guide records the maintained plugin and agent counts and curation rules."
     },
     {
       "id": "write-fence-allowlist-size",
@@ -1302,11 +1310,11 @@
     },
     {
       "id": "skill-docs-framework-max",
-      "ceiling": 8494,
-      "pattern": "['docs-framework', 8_494],",
+      "ceiling": 8310,
+      "pattern": "['docs-framework', 8_310],",
       "occurrences": 1,
       "sourceFile": "tests/guards/on-demand-skill-sizes.test.ts",
-      "description": "Measured ceiling: 8,411 to 8,494. Reason: list the bug-analysis PR body file with command-owned report saves."
+      "description": "Measured ceiling: 8,494 to 8,310 bytes. The skill describes only the data that the current docs workflow writes."
     },
     {
       "id": "skill-agent-references-max",
