@@ -235,8 +235,10 @@ export const FENCE_ROWS: readonly FenceRow[] = [
 
   // The tree diff counts files that remain after the command, not its lock or doctor marker.
   { args: ['proxy', '--provider', 'kimi', '--off'], allow: [PROVIDER_OVERRIDES], mustWrite: true },
-  { args: ['proxy', '--provider', 'gemini', '--on'], allow: [PROVIDER_OVERRIDES], mustWrite: true },
-  { args: ['proxy', '--provider', 'gemini', '--auto'], allow: [PROVIDER_OVERRIDES], mustWrite: true },
+  { args: ['proxy', '--provider', 'gemini', '--on'], allow: NONE, mustWrite: false, exitCode: 1 },
+  { args: ['proxy', '--provider', 'gemini', '--auto'], allow: NONE, mustWrite: false, exitCode: 1 },
+  { args: ['proxy', '--provider', 'gemini', '--off'], allow: NONE, mustWrite: false, exitCode: 1 },
+  { args: ['proxy', '--provider', 'gemini'], allow: NONE, mustWrite: false, exitCode: 1 },
   { args: ['proxy', '--provider', 'together', '--on'], allow: NONE, mustWrite: false, exitCode: 1 },
   { args: ['proxy', '--status'], allow: NONE, mustWrite: false },
   { args: ['safe-delete', '--status'], allow: NONE, mustWrite: false },

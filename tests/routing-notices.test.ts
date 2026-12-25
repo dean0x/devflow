@@ -1,0 +1,93 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { showRoutingNotices } from '../src/core/routing-notices.js';
+
+const pictures = 'External model routing now sends pictures, also from earlier turns, to OpenAI when a request uses a Codex model or fallback. To stop this for Devflow agents and fallbacks, run devflow proxy --provider codex --off, then start a new session. Your own agents and rules do not change.';
+const gemini = 'External model routing no longer offers Gemini. Agents set to Gemini use their default model. To choose another model, run devflow agents, then start a new session.';
+
+describe('routing notices', () => {
+  let devflowDir: string;
+  let folder: string;
+  let pictureClaim: string;
+  let geminiClaim: string;
+  let mapping: string;
+  const saveAgent = (entry: { model: string; provider?: string; fallback?: readonly string[] }) =>
+    writeFileSync(mapping, JSON.stringify({ version: 1, agents: { code: entry } }), { mode: 0o600 });
+
+  beforeEach(() => {
+    devflowDir = mkdtempSync(join(realpathSync(tmpdir()), 'routing-notices-'));
+    folder = join(devflowDir, '.proxy-notice-seen');
+    pictureClaim = join(folder, 'codex-pictures-v1');
+    geminiClaim = join(folder, 'gemini-removed-v1');
+    mapping = join(devflowDir, 'agent-models.json');
+  });
+  afterEach(() => rmSync(devflowDir, { recursive: true, force: true }));
+
+  it('prints the picture notice once even with Codex off and keeps Gemini unclaimed', async () => {
+    writeFileSync(join(devflowDir, 'proxy-providers.json'), '{"version":1,"providers":{"codex":"off"}}', { mode: 0o600 });
+    saveAgent({ model: 'sonnet', fallback: ['gemini:fixture'] });
+    const print = vi.fn();
+    await showRoutingNotices(devflowDir, print);
+    await showRoutingNotices(devflowDir, print);
+    expect(print).toHaveBeenCalledExactlyOnceWith(pictures);
+    expect(statSync(folder).mode & 0o7777).toBe(0o700);
+    expect(statSync(pictureClaim).mode & 0o7777).toBe(0o700);
+    expect(existsSync(geminiClaim)).toBe(false);
+  });
+
+  it.each([{ model: 'legacy', provider: 'gemini' }, { model: 'gemini:fixture' }])('prints both notices once for $model', async entry => {
+    saveAgent(entry);
+    const saved = readFileSync(mapping);
+    const print = vi.fn();
+    await showRoutingNotices(devflowDir, print);
+    await showRoutingNotices(devflowDir, print);
+    expect(print.mock.calls).toEqual([[pictures], [gemini]]);
+    expect(statSync(geminiClaim).mode & 0o7777).toBe(0o700);
+    expect(readFileSync(mapping)).toEqual(saved);
+    expect(Buffer.byteLength(print.mock.calls.flat().join('\n'))).toBeLessThanOrEqual(500);
+  });
+
+  it.each(['oversize', 'invalid'])('does not print or claim the Gemini notice for an %s mapping', async input => {
+    const bytes = input === 'oversize'
+      ? JSON.stringify({ version: 1, agents: { code: { model: 'gemini:fixture' } }, extra: 'x'.repeat(256 * 1024) })
+      : '{"agents":{"code":{"model":"gemini:fixture"}}';
+    writeFileSync(mapping, bytes, { mode: 0o600 });
+    const print = vi.fn();
+    await showRoutingNotices(devflowDir, print);
+    expect(print).toHaveBeenCalledExactlyOnceWith(pictures);
+    expect(existsSync(geminiClaim)).toBe(false);
+  });
+
+  it.each(['parent mode', 'claim mode', 'parent link', 'claim link', 'write error'] as const)(
+    'prints again and logs each failed claim for %s', async fault => {
+      const outside = join(devflowDir, 'other');
+      mkdirSync(outside, { mode: 0o700 });
+      mkdirSync(join(outside, 'codex-pictures-v1'), { mode: 0o700 });
+      if (fault === 'parent link') symlinkSync(outside, folder);
+      else {
+        mkdirSync(folder, { mode: fault === 'parent mode' ? 0o750 : 0o700 });
+        if (fault === 'claim link') symlinkSync(outside, pictureClaim);
+        if (fault === 'claim mode') mkdirSync(pictureClaim, { mode: 0o750 });
+        if (fault === 'write error') writeFileSync(pictureClaim, 'not a folder');
+      }
+      const print = vi.fn();
+      await showRoutingNotices(devflowDir, print);
+      await showRoutingNotices(devflowDir, print);
+      expect(print.mock.calls).toEqual([[pictures], [pictures]]);
+      const log = readFileSync(join(devflowDir, 'logs', 'proxy.log'), 'utf-8').trim().split('\n');
+      expect(log).toEqual(Array(2).fill(expect.stringMatching(/cannot claim/i)));
+    },
+  );
+
+  it('leaves a failed print unclaimed and still prints the next notice', async () => {
+    saveAgent({ model: 'gemini:fixture' });
+    const print = vi.fn().mockImplementationOnce(() => { throw new Error('print failed'); });
+    await showRoutingNotices(devflowDir, print);
+    expect(existsSync(pictureClaim)).toBe(false);
+    expect(existsSync(geminiClaim)).toBe(true);
+    await showRoutingNotices(devflowDir, print);
+    expect(print.mock.calls).toEqual([[pictures], [gemini], [pictures]]);
+  });
+});

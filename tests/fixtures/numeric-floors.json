@@ -638,27 +638,27 @@
     },
     {
       "id": "code-body-max",
-      "ceiling": 10400,
-      "pattern": "const CODE_BODY_MAX_BYTES = 10_400",
+      "ceiling": 10588,
+      "pattern": "const CODE_BODY_MAX_BYTES = 10_588",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code."
+      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code. Raised from 10,400 to 10,537: an approved removal of a named check is permitted. Old value: 10537. New value: 10588. Reason: Code takes the real place of a finding from its brief."
     },
     {
       "id": "code-body-tdd-off-max",
-      "ceiling": 10408,
-      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_408",
+      "ceiling": 10596,
+      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_596",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code."
+      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code. Raised from 10,408 to 10,545: an approved removal of a named check is permitted. Old value: 10545. New value: 10596. Reason: Code takes the real place of a finding from its brief."
     },
     {
       "id": "code-body-curation-tdd-off-max",
-      "ceiling": 10056,
-      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_056",
+      "ceiling": 10244,
+      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_244",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,590 to 10,056. Reason: state test and completion status in Code."
+      "description": "Measured ceiling: 9,590 to 10,056. Reason: state test and completion status in Code. Raised from 10,056 to 10,193: an approved removal of a named check is permitted. Old value: 10193. New value: 10244. Reason: Code takes the real place of a finding from its brief."
     },
     {
       "id": "fix-body-max",
@@ -726,35 +726,35 @@
     },
     {
       "id": "triage-body-max",
-      "ceiling": 11458,
-      "pattern": "const TRIAGE_BODY_MAX_BYTES = 11_458",
+      "ceiling": 11654,
+      "pattern": "const TRIAGE_BODY_MAX_BYTES = 11_654",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 11,439 to 11,458. Reason: read the PR body from its path."
+      "description": "Measured ceiling: 11,439 to 11,458. Reason: read the PR body from its path. Old value: 11458. New value: 11654. Reason: Triage looks for the real place of a finding whose location needs a check."
     },
     {
       "id": "triage-body-curation-off-max",
-      "ceiling": 10723,
-      "pattern": "const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_723",
+      "ceiling": 10919,
+      "pattern": "const TRIAGE_BODY_CURATION_OFF_MAX_BYTES = 10_919",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 10,704 to 10,723. Reason: read the PR body from its path."
+      "description": "Measured ceiling: 10,704 to 10,723. Reason: read the PR body from its path. Old value: 10723. New value: 10919. Reason: Triage looks for the real place of a finding whose location needs a check."
     },
     {
       "id": "triage-body-compliance-off-max",
-      "ceiling": 11397,
-      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_397",
+      "ceiling": 11593,
+      "pattern": "const TRIAGE_BODY_COMPLIANCE_OFF_MAX_BYTES = 11_593",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 11,378 to 11,397. Reason: read the PR body from its path."
+      "description": "Measured ceiling: 11,378 to 11,397. Reason: read the PR body from its path. Old value: 11397. New value: 11593. Reason: Triage looks for the real place of a finding whose location needs a check."
     },
     {
       "id": "triage-body-both-off-max",
-      "ceiling": 10662,
-      "pattern": "const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_662",
+      "ceiling": 10858,
+      "pattern": "const TRIAGE_BODY_BOTH_OFF_MAX_BYTES = 10_858",
       "occurrences": 1,
       "sourceFile": "tests/guards/agent-references.test.ts",
-      "description": "Measured ceiling: 10,643 to 10,662. Reason: read the PR body from its path."
+      "description": "Measured ceiling: 10,643 to 10,662. Reason: read the PR body from its path. Old value: 10662. New value: 10858. Reason: Triage looks for the real place of a finding whose location needs a check."
     },
     {
       "id": "curate-body-max",
@@ -806,19 +806,19 @@
     },
     {
       "id": "review-body-max",
-      "ceiling": 10990,
-      "pattern": "const REVIEW_BODY_MAX_BYTES = 10_990",
+      "ceiling": 11474,
+      "pattern": "const REVIEW_BODY_MAX_BYTES = 11_474",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Measured ceiling: 10,490 to 10,944. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10944. New value: 10990. Reason: Review checks prior No Effect findings against current code."
+      "description": "Measured ceiling: 10,490 to 10,944. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10944. New value: 10990. Reason: Review checks prior No Effect findings against current code. Old value: 10990. New value: 11474. Reason: Review checks each location with a script and corrects a false one once."
     },
     {
       "id": "review-body-curation-off-max",
-      "ceiling": 10521,
-      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 10_521",
+      "ceiling": 11005,
+      "pattern": "const REVIEW_BODY_CURATION_OFF_MAX_BYTES = 11_005",
       "occurrences": 1,
       "sourceFile": "tests/guards/review-group-sizes.test.ts",
-      "description": "Measured ceiling: 10,021 to 10,475. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10475. New value: 10521. Reason: Review checks prior No Effect findings against current code."
+      "description": "Measured ceiling: 10,021 to 10,475. Reason: count the report hook in the frontmatter, which costs no prompt tokens. Old value: 10475. New value: 10521. Reason: Review checks prior No Effect findings against current code. Old value: 10521. New value: 11005. Reason: Review checks each location with a script and corrects a false one once."
     },
     {
       "id": "skill-review-methodology-max",
@@ -934,19 +934,19 @@
     },
     {
       "id": "command-code-review-max",
-      "ceiling": 35284,
-      "pattern": "['code-review', 'on', 35_284],",
+      "ceiling": 35434,
+      "pattern": "['code-review', 'on', 35_434],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-code-review. Old value: 31755. New value: 33632. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 33632. New value: 33748. Reason: Pass an Overview range only when Git confirms the file is untracked. #919: 33748 to 33282 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 33282. New value: 34270. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 34270. New value: 34601. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 34601. New value: 34632. Reason: Ignore timers from earlier report groups. Old value: 34632. New value: 34744. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 34,744 to 34,351 bytes. This includes the branch line in the Synthesize spawn. Old value: 34351. New value: 34614. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 34614. New value: 34669. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 34,669. New value: 34,715. Reason: Use full Devflow command names and show save failures for every reason. Old value: 34715. New value: 35284. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Exact byte ceiling for command-code-review. Old value: 31755. New value: 33632. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 33632. New value: 33748. Reason: Pass an Overview range only when Git confirms the file is untracked. #919: 33748 to 33282 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 33282. New value: 34270. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 34270. New value: 34601. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 34601. New value: 34632. Reason: Ignore timers from earlier report groups. Old value: 34632. New value: 34744. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 34,744 to 34,351 bytes. This includes the branch line in the Synthesize spawn. Old value: 34351. New value: 34614. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 34614. New value: 34669. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 34,669. New value: 34,715. Reason: Use full Devflow command names and show save failures for every reason. Old value: 34715. New value: 35284. Reason: Search the notes of past sessions and pass them to the agents. Old value: 35284. New value: 35461. Reason: The round limit replaces two warnings, and the save step names the reviewed commit. Old value: 35461. New value: 35434. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-code-review-curation-off-max",
-      "ceiling": 33801,
-      "pattern": "['code-review', 'off', 33_801],",
+      "ceiling": 33951,
+      "pattern": "['code-review', 'off', 33_951],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Exact byte ceiling for command-code-review-curation-off. Old value: 30139. New value: 32095. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 32095. New value: 32211. Reason: Pass an Overview range only when Git confirms the file is untracked. #919: 32211 to 31799 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 31799. New value: 32787. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 32787. New value: 33118. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 33118. New value: 33149. Reason: Ignore timers from earlier report groups. Old value: 33149. New value: 33261. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 33,261 to 32,868 bytes. This includes the branch line in the Synthesize spawn. Old value: 32868. New value: 33131. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 33131. New value: 33186. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 33,186. New value: 33,232. Reason: Use full Devflow command names and show save failures for every reason. Old value: 33232. New value: 33801. Reason: Search the notes of past sessions and pass them to the agents."
+      "description": "Exact byte ceiling for command-code-review-curation-off. Old value: 30139. New value: 32095. Reason: Code-review locates checked guidance ranges and passes the matched Overview range to Review. Old value: 32095. New value: 32211. Reason: Pass an Overview range only when Git confirms the file is untracked. #919: 32211 to 31799 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 31799. New value: 32787. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 32787. New value: 33118. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 33118. New value: 33149. Reason: Ignore timers from earlier report groups. Old value: 33149. New value: 33261. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 33,261 to 32,868 bytes. This includes the branch line in the Synthesize spawn. Old value: 32868. New value: 33131. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 33131. New value: 33186. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 33,186. New value: 33,232. Reason: Use full Devflow command names and show save failures for every reason. Old value: 33232. New value: 33801. Reason: Search the notes of past sessions and pass them to the agents. Old value: 33801. New value: 33978. Reason: The round limit replaces two warnings, and the save step names the reviewed commit. Old value: 33978. New value: 33951. Reason: The settings line omits the retired memory field."
     },
     {
       "id": "command-debug-max",
@@ -1062,19 +1062,19 @@
     },
     {
       "id": "command-resolve-max",
-      "ceiling": 48617,
-      "pattern": "['resolve', 'on', 48_617],",
+      "ceiling": 48742,
+      "pattern": "['resolve', 'on', 48_742],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 47,720 to 47,974. Reason: pass the PR body by path and read Code status. Old value: 47974. New value: 47573. Reason: Shorten the workflow text and report No Effect findings. Old value: 47,573. New value: 47,677. Reason: Use the full Devflow command names. Old value: 47677. New value: 48430. Reason: Search the notes of past sessions and pass them to the agents. Old value: 48430. New value: 48644. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 48644. New value: 48617. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 47,720 to 47,974. Reason: pass the PR body by path and read Code status. Old value: 47974. New value: 47573. Reason: Shorten the workflow text and report No Effect findings. Old value: 47,573. New value: 47,677. Reason: Use the full Devflow command names. Old value: 47677. New value: 48430. Reason: Search the notes of past sessions and pass them to the agents. Old value: 48430. New value: 48644. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 48644. New value: 48617. Reason: The settings line omits the retired memory field. Old value: 48617. New value: 48742. Reason: The real place of a finding that Triage finds goes to the Code agent."
     },
     {
       "id": "command-resolve-curation-off-max",
-      "ceiling": 46612,
-      "pattern": "['resolve', 'off', 46_612],",
+      "ceiling": 46737,
+      "pattern": "['resolve', 'off', 46_737],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 45,646 to 45,969. Reason: pass the PR body by path and read Code status. Old value: 45969. New value: 45568. Reason: Shorten the workflow text and report No Effect findings. Old value: 45,568. New value: 45,672. Reason: Use the full Devflow command names. Old value: 45672. New value: 46425. Reason: Search the notes of past sessions and pass them to the agents. Old value: 46425. New value: 46639. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 46639. New value: 46612. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 45,646 to 45,969. Reason: pass the PR body by path and read Code status. Old value: 45969. New value: 45568. Reason: Shorten the workflow text and report No Effect findings. Old value: 45,568. New value: 45,672. Reason: Use the full Devflow command names. Old value: 45672. New value: 46425. Reason: Search the notes of past sessions and pass them to the agents. Old value: 46425. New value: 46639. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 46639. New value: 46612. Reason: The settings line omits the retired memory field. Old value: 46612. New value: 46737. Reason: The real place of a finding that Triage finds goes to the Code agent."
     },
     {
       "id": "command-self-review-max",
@@ -1110,19 +1110,19 @@
     },
     {
       "id": "command-code-review-compliance-off-max",
-      "ceiling": 32793,
-      "pattern": "['code-review', 'compliance-off', 32_793],",
+      "ceiling": 32970,
+      "pattern": "['code-review', 'compliance-off', 32_970],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE (#648, AC-33): dist/compliance-off/commands/code-review.md, the compliance-off build, in bytes. Measured 29,568 after the shared command partials were cut for #715, 29,864 after the lean Review group (#720) and #683 met in one merge, 30,436 after the shared root step was cut again for #683, 30,571 after the roots were resolved by one script call for #683, and 31,269 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (31,377 after the knowledge write-back filter and the index file name were restored for #675,31,369 after the decisions partial was condensed for #675, 31,539 after the knowledge partial was condensed for #675, 31,958 at its first build), with no headroom. The rule sets no comparison with the all-on build. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 29547. Lowered by #756 to 29225, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 29,225 to 29,102, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 29,102 to 28,764, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 28,764 to 29,061, the measured size with no headroom (+297 bytes, 41 under the 29,102 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 29,061 to 29,146, the measured size with no headroom (+85 bytes, 79 under the 29,225 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 29,146 to 29,206, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 29206 to 28991 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 28,991. New value: 28,986. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 28986. New value: 31150. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 31150. New value: 31266. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 31266. New value: 30951. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. #919: 30951 to 30800 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 30800. New value: 31803. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 31803. New value: 32236. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 32236. New value: 32267. Reason: Ignore timers from earlier report groups. Old value: 32267. New value: 32288. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 32,288 to 31,895 bytes. This includes the branch line in the Synthesize spawn. Old value: 31895. New value: 32158. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 32158. New value: 32213. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 32,213. New value: 32,251. Reason: Use full Devflow command names and show save failures for every reason. Old value: 32251. New value: 32820. Reason: Search the notes of past sessions and pass them to the agents. Old value: 32820. New value: 32793. Reason: The settings line omits the retired memory field."
+      "description": "D-CMD-SIZE (#648, AC-33): dist/compliance-off/commands/code-review.md, the compliance-off build, in bytes. Measured 29,568 after the shared command partials were cut for #715, 29,864 after the lean Review group (#720) and #683 met in one merge, 30,436 after the shared root step was cut again for #683, 30,571 after the roots were resolved by one script call for #683, and 31,269 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (31,377 after the knowledge write-back filter and the index file name were restored for #675,31,369 after the decisions partial was condensed for #675, 31,539 after the knowledge partial was condensed for #675, 31,958 at its first build), with no headroom. The rule sets no comparison with the all-on build. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 29547. Lowered by #756 to 29225, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 29,225 to 29,102, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 29,102 to 28,764, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 28,764 to 29,061, the measured size with no headroom (+297 bytes, 41 under the 29,102 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 29,061 to 29,146, the measured size with no headroom (+85 bytes, 79 under the 29,225 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 29,146 to 29,206, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 29206 to 28991 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 28,991. New value: 28,986. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 28986. New value: 31150. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 31150. New value: 31266. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 31266. New value: 30951. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. #919: 30951 to 30800 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 30800. New value: 31803. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 31803. New value: 32236. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 32236. New value: 32267. Reason: Ignore timers from earlier report groups. Old value: 32267. New value: 32288. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 32,288 to 31,895 bytes. This includes the branch line in the Synthesize spawn. Old value: 31895. New value: 32158. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 32158. New value: 32213. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 32,213. New value: 32,251. Reason: Use full Devflow command names and show save failures for every reason. Old value: 32251. New value: 32820. Reason: Search the notes of past sessions and pass them to the agents. Old value: 32820. New value: 32793. Reason: The settings line omits the retired memory field. Old value: 32793. New value: 32970. Reason: The round limit replaces two warnings, and the save step names the reviewed commit."
     },
     {
       "id": "command-code-review-both-off-max",
-      "ceiling": 31310,
-      "pattern": "['code-review', 'both-off', 31_310],",
+      "ceiling": 31487,
+      "pattern": "['code-review', 'both-off', 31_487],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "D-CMD-SIZE (#648, AC-33): dist/curation-compliance-off/commands/code-review.md, the build with curation and compliance both off, in bytes. Measured 27,952 after the shared command partials were cut for #715, 28,130 after the lean Review group (#720) and #683 met in one merge, 28,565 after the shared root step was cut again for #683, 28,621 after the roots were resolved by one script call for #683, and 28,694 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (28,802 after the knowledge write-back filter and the index file name were restored for #675,28,794 after the knowledge partial was condensed for #675, 29,213 at its first build), with no headroom. The rule sets no comparison with the other builds. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 27931. Lowered by #756 to 27609, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 27,609 to 27,486, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 27,486 to 27,148, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 27,148 to 27,445, the measured size with no headroom (+297 bytes, 41 under the 27,486 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 27,445 to 27,530, the measured size with no headroom (+85 bytes, 79 under the 27,609 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 27,530 to 27,590, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 27590 to 27534 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 27,534. New value: 27,449. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 27449. New value: 29613. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 29613. New value: 29729. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 29729. New value: 29414. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. #919: 29414 to 29317 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 29317. New value: 30320. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 30320. New value: 30753. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 30753. New value: 30784. Reason: Ignore timers from earlier report groups. Old value: 30784. New value: 30805. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 30,805 to 30,412 bytes. This includes the branch line in the Synthesize spawn. Old value: 30412. New value: 30675. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 30675. New value: 30730. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 30,730. New value: 30,768. Reason: Use full Devflow command names and show save failures for every reason. Old value: 30768. New value: 31337. Reason: Search the notes of past sessions and pass them to the agents. Old value: 31337. New value: 31310. Reason: The settings line omits the retired memory field."
+      "description": "D-CMD-SIZE (#648, AC-33): dist/curation-compliance-off/commands/code-review.md, the build with curation and compliance both off, in bytes. Measured 27,952 after the shared command partials were cut for #715, 28,130 after the lean Review group (#720) and #683 met in one merge, 28,565 after the shared root step was cut again for #683, 28,621 after the roots were resolved by one script call for #683, and 28,694 after the settings and evidence-policy scripts printed their own fail-closed line for #675 (28,802 after the knowledge write-back filter and the index file name were restored for #675,28,794 after the knowledge partial was condensed for #675, 29,213 at its first build), with no headroom. The rule sets no comparison with the other builds. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. A command that needs more bytes first moves a rare branch to a reference (D-CMD-REF-HAND) or condenses text a line of the same command already states. Lowered by #706 (lean always-loaded descriptions) to 27931. Lowered by #756 to 27609, the measured size with no headroom: the per-ticket design-document glob left the command (322 bytes in every build). Lowered by #774 (pass file paths, the byte cuts) from 27,609 to 27,486, the measured size with no headroom: restated text left the command (the Review-fence line that repeats Cross-Cycle Awareness, the algorithm pointer on the worktree step and the word comprehensive, -123 bytes). Lowered by #774 (pass file paths, the second byte cut) from 27,486 to 27,148, the measured size with no headroom: restated text left the command (the Backwards Compatibility section that docs/cli-reference.md states, the Step 0b closing line that Step 1.2b and Phase 1 already state, the wording of two Phase 0a flow lines and the reason in Principle 2, -338 bytes). Raised by #774 (pass file paths) from 27,148 to 27,445, the measured size with no headroom (+297 bytes, 41 under the 27,486 held before the second byte cut): the PR body fetch moved into Step 0d with its digits-only gate and its temp-file move, Step 0e-i writes the cut prior resolutions to a file with the Write tool and never by a copy, the Review and Synthesize prompts pass the two paths in place of wrapped text, and Principle 1 names both files. The cuts above came first and paid for all of it. Raised by #774 (the review fixes) from 27,445 to 27,530, the measured size with no headroom (+85 bytes, 79 under the 27,609 main held): Step 0b stops on a quote or a control character in the worktree path before the quoted PR body fetch (+52 bytes), and Step 0e-i sets the prior resolutions path to (none) on the first cycle (+33 bytes). No safe cut paid for it: the text near both steps is a pinned claim or a stop rule. Raised by #781 from 27,530 to 27,590, the measured size with no headroom (+60 bytes): the review folder is claimed with plan-files.cjs in place of mkdir -p, and only its RUN_DIR line sets REVIEW_DIR and TIMESTAMP. Lowered from 27590 to 27534 bytes. The review summary check and branch-local listing replaced longer prose. No headroom. Old value: 27,534. New value: 27,449. The review checks and shared handoff keep their behavior; shorter prose pays for the restored rules. #848 (base to final): Old value: 27449. New value: 29613. Reason: Locate checked PR guidance ranges and pass the matched Overview range to Review. The shared knowledge step bounds frontmatter reads and uses shorter locator text. Old value: 29613. New value: 29729. Reason: Pass an Overview range only when Git confirms the file is untracked. #885: Old value: 29729. New value: 29414. Reason: The shorter shared loader checks paths before reads and reduces the prompt by 315 bytes. #919: 29414 to 29317 bytes. Reason: Remove spawn lines that repeat the Review agent body. Old value: 29317. New value: 30320. Reason: the command saves each agent report and the summary from the reply; repeated text is cut. Old value: 30320. New value: 30753. Reason: Bound report waits, check each run folder once and mark the reviewed commit. Old value: 30753. New value: 30784. Reason: Ignore timers from earlier report groups. Old value: 30784. New value: 30805. Reason: Give each spawn a saved or not-saved status, also a spawn in no batch. Name the save path from the spawns of the group. Keep the closed list of publication labels and cut repeated text. The collect call and the removal of the boundary table reduce this ceiling from 30,805 to 30,412 bytes. This includes the branch line in the Synthesize spawn. Old value: 30412. New value: 30675. Reason: Handle repeated replies, keep refusal reasons and skip Writes without exact text. Old value: 30675. New value: 30730. Reason: The checked knowledge load reports and skips missing or oversized files. Old value: 30,730. New value: 30,768. Reason: Use full Devflow command names and show save failures for every reason. Old value: 30768. New value: 31337. Reason: Search the notes of past sessions and pass them to the agents. Old value: 31337. New value: 31310. Reason: The settings line omits the retired memory field. Old value: 31310. New value: 31487. Reason: The round limit replaces two warnings, and the save step names the reviewed commit."
     },
     {
       "id": "command-implement-compliance-off-design-on-max",
@@ -1190,19 +1190,19 @@
     },
     {
       "id": "command-resolve-compliance-off-max",
-      "ceiling": 42297,
-      "pattern": "['resolve', 'compliance-off', 42_297],",
+      "ceiling": 42422,
+      "pattern": "['resolve', 'compliance-off', 42_422],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names. Old value: 41418. New value: 42171. Reason: Search the notes of past sessions and pass them to the agents. Old value: 42171. New value: 42324. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 42324. New value: 42297. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 41,394 to 41,650. Reason: pass the PR body by path and read Code status. Old value: 41650. New value: 41314. Reason: Shorten the workflow text and report No Effect findings. Old value: 41,314. New value: 41,418. Reason: Use the full Devflow command names. Old value: 41418. New value: 42171. Reason: Search the notes of past sessions and pass them to the agents. Old value: 42171. New value: 42324. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 42324. New value: 42297. Reason: The settings line omits the retired memory field. Old value: 42297. New value: 42422. Reason: The real place of a finding that Triage finds goes to the Code agent."
     },
     {
       "id": "command-resolve-both-off-max",
-      "ceiling": 40276,
-      "pattern": "['resolve', 'both-off', 40_276],",
+      "ceiling": 40401,
+      "pattern": "['resolve', 'both-off', 40_401],",
       "occurrences": 1,
       "sourceFile": "tests/guards/command-size.test.ts",
-      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names. Old value: 39397. New value: 40150. Reason: Search the notes of past sessions and pass them to the agents. Old value: 40150. New value: 40303. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 40303. New value: 40276. Reason: The settings line omits the retired memory field."
+      "description": "Measured ceiling: 39,304 to 39,629. Reason: pass the PR body by path and read Code status. Old value: 39629. New value: 39293. Reason: Shorten the workflow text and report No Effect findings. Old value: 39,293. New value: 39,397. Reason: Use the full Devflow command names. Old value: 39397. New value: 40150. Reason: Search the notes of past sessions and pass them to the agents. Old value: 40150. New value: 40303. Reason: Report failed pushes separately from validation and keep the shared CI gate text. Old value: 40303. New value: 40276. Reason: The settings line omits the retired memory field. Old value: 40276. New value: 40401. Reason: The real place of a finding that Triage finds goes to the Code agent."
     },
     {
       "id": "quality-cut-bullet-max-bytes",
@@ -1222,11 +1222,11 @@
     },
     {
       "id": "test-body-max",
-      "ceiling": 13619,
-      "pattern": "const TEST_BODY_MAX_BYTES = 13_619",
+      "ceiling": 13747,
+      "pattern": "const TEST_BODY_MAX_BYTES = 13_747",
       "occurrences": 1,
       "sourceFile": "tests/guards/test-group-sizes.test.ts",
-      "description": "The Test agent body, src/assets/agents/test.md, in bytes. It is hand-authored, so every build key ships it unchanged, and every turn of every Test spawn reads it. Added by #711 (lean Test group) at 11,099, after the cut from 11,211. The cut also moved the Bash Execution Constraints into the body (1,069 bytes) from references/browser-testing.md, which every run read before. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. Lowered by #706 (lean always-loaded descriptions) to 11,071. Lowered to 10,989 by #756 after cuts to the command list and execution rules. Lowered from 10,989 to 10,908 by #774: cuts paid for the plan-file input rule and its BLOCKED clause. The expected-exit rules raised it from 10,908 to 11,541 to require proof of the planned failure and a copy for mutations. Copy setup and tracked-content checks raised it to 12,087. Old: 12,087 bytes. New: 12,094 bytes, with no headroom. The copy rule states that the worktree edit ban still applies. Cuts to the copy steps pay for all but seven bytes. Old value: 12,094. New value: 12,229. Restore the report cap fields and the TP-line input next to the deferred TP rules. Old value: 12,229. New value: 12,317, the measured size with no headroom. Reason: the PR read names its fields and states that its output is untrusted data (88 bytes). Old value: 12,317. New value: 12,387, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes). Old value: 12,387. New value: 13,592, the measured size with no headroom. Reason: #848: the Test agent reads the TP data by path and checks its digest before and after its scenarios. Old value: 13592. New value: 13619. Reason: Report a skipped required scenario as INCOMPLETE, with both skip examples."
+      "description": "The Test agent body, src/assets/agents/test.md, in bytes. It is hand-authored, so every build key ships it unchanged, and every turn of every Test spawn reads it. Added by #711 (lean Test group) at 11,099, after the cut from 11,211. The cut also moved the Bash Execution Constraints into the body (1,069 bytes) from references/browser-testing.md, which every run read before. May move up or down; each move gives the old value, the new value and the reason in this description and in the PR. Lowered by #706 (lean always-loaded descriptions) to 11,071. Lowered to 10,989 by #756 after cuts to the command list and execution rules. Lowered from 10,989 to 10,908 by #774: cuts paid for the plan-file input rule and its BLOCKED clause. The expected-exit rules raised it from 10,908 to 11,541 to require proof of the planned failure and a copy for mutations. Copy setup and tracked-content checks raised it to 12,087. Old: 12,087 bytes. New: 12,094 bytes, with no headroom. The copy rule states that the worktree edit ban still applies. Cuts to the copy steps pay for all but seven bytes. Old value: 12,094. New value: 12,229. Restore the report cap fields and the TP-line input next to the deferred TP rules. Old value: 12,229. New value: 12,317, the measured size with no headroom. Reason: the PR read names its fields and states that its output is untrusted data (88 bytes). Old value: 12,317. New value: 12,387, the measured size with no headroom. Reason: the shared Running commands block writes the run exit line into its log and reads the result from the log, so a cut or lost output does not hide the result (#901, 70 bytes). Old value: 12,387. New value: 13,592, the measured size with no headroom. Reason: #848: the Test agent reads the TP data by path and checks its digest before and after its scenarios. Old value: 13592. New value: 13619. Reason: Report a skipped required scenario as INCOMPLETE, with both skip examples. Raised from 13,619 to 13,747: the agent may write its log and use a scratch folder that the session gives."
     },
     {
       "id": "skill-qa-max",
@@ -1542,19 +1542,19 @@
     },
     {
       "id": "harden-body-max",
-      "ceiling": 5071,
-      "pattern": "['harden', 'on', 5_071],",
+      "ceiling": 5182,
+      "pattern": "['harden', 'on', 5_182],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/agents/harden.md. Old value: 4891. New value: 5071. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/agents/harden.md. Old value: 4891. New value: 5071. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change. Raised from 5,071 to 5,182: an approved removal of a named check is permitted."
     },
     {
       "id": "harden-body-curation-off-max",
-      "ceiling": 4503,
-      "pattern": "['harden', 'off', 4_503],",
+      "ceiling": 4614,
+      "pattern": "['harden', 'off', 4_614],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Byte ceiling for dist/curation-off/agents/harden.md. Old value: 4323. New value: 4503. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change."
+      "description": "Byte ceiling for dist/curation-off/agents/harden.md. Old value: 4323. New value: 4503. Reason: Read the named plan intent range and report scope drift. The manifest and PR give the old value, new value and reason for each change. Raised from 4,503 to 4,614: an approved removal of a named check is permitted."
     },
     {
       "id": "polish-body-max",

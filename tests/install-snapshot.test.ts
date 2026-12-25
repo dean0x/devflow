@@ -256,7 +256,7 @@ function describeConfig(config: InstallConfig): void {
 
     it('a non-interactive uninstall restores the baseline apart from the golden keep list (TP-6)', () => {
       const sb = sandbox()
-      runCliOk(sb, ['uninstall'])
+      runCliOk(sb, ['uninstall', '--yes'])
       expectSections(captureUninstall(sb, baseline, n), golden)
     }, SUBPROCESS_TIMEOUT_MS)
   })

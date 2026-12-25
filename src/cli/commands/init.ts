@@ -64,9 +64,10 @@ import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
 import { addHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
+import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
 import { readInstallManifest, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
 import { INSTALL_FORMAT, inspectInstallUpdate, partialInstallRefusal, RETIRED_COMMAND_LINES } from './retired-commands.js';
-import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, type FlagsRecord } from '../../core/flags.js';
+import { convergeFlagsIntoSettings, countActiveFlags, readViewMode, respectUserOwnedSettings, type FlagsRecord } from '../../core/flags.js';
 import { initCodeModeWarnings } from '../../core/code-mode.js';
 import { addContextHook, removeContextHook, hasContextHook } from './context.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
@@ -111,6 +112,7 @@ import {
   resolveGateLevelForInit,
   resolveGateLevelInitState,
   type GateLevelDecision,
+  type StoredGateLevel,
 } from './gate-level-prompts.js';
 import type { GateLevel } from '../../core/gate-level.js';
 import {
@@ -1283,7 +1285,17 @@ export const initCommand = new Command('init')
     }
 
     const gateManifest = prior.ok && prior.recovered ? null : existingManifest;
-    const storedGate = await readStoredGateLevel(devflowDir, gateManifest, !!options.reset);
+    // D-UNINSTALL-COPY: with no manifest at all, the choices that the last full uninstall saved
+    // seed this run. They are choices only: nothing is installed, so `existingManifest` stays null
+    // for the upgrade, the partial plugin list and the install time. --reset ignores them.
+    const savedChoices = prior.ok && prior.value === null && !options.reset ? await readUninstallCopy(devflowDir) : null;
+    const priorChoices = existingManifest ?? savedChoices;
+    const storedGate: StoredGateLevel = savedChoices === null
+      ? await readStoredGateLevel(devflowDir, gateManifest, !!options.reset)
+      : { origin: 'manifest', value: savedChoices.features.gateLevel };
+    if (savedChoices !== null) {
+      p.log.info(`Using the choices that your last uninstall saved in ${getUninstallCopyDir(devflowDir)}. To start from the defaults, run \`devflow init --reset\`.`);
+    }
     // D-INIT-NOT-HOME (same-location.ts): a repository rooted at HOME is no
     // project, so init treats it as no repository — no .devflow/config.json (that
     // would be the machine root's), no .claudeignore, no .gitignore block, no
@@ -1304,9 +1316,14 @@ export const initCommand = new Command('init')
     // registry defaults — including viewMode 'default' (an externally-set /focus in settings.json
     // must not survive a factory reset).
     const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
-      !!options.reset, existingManifest, earlyProjectConfig, earlySettingsJson ?? '',
+      !!options.reset, priorChoices, earlyProjectConfig, earlySettingsJson ?? '',
     );
-    const seed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
+    const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS);
+    // The uninstall removed devflow's own values, so a value that is in settings.json now is the
+    // user's. Saved flags claim nothing: they give way to it (D-ADOPT-RESPECTS-USER).
+    const seed = savedChoices === null
+      ? priorSeed
+      : { ...priorSeed, flags: respectUserOwnedSettings(priorSeed.flags, null, seedSettings) };
 
     // Early validation: parse --compliance <list> at the boundary before any prompts (PF-parse-at-boundary).
     // options.compliance: string → --compliance <list>; false → --no-compliance; undefined → not passed
@@ -1482,7 +1499,9 @@ export const initCommand = new Command('init')
       // Re-init: skip the Recommended/Advanced mode prompt entirely and go straight to
       // advanced-style prompts pre-seeded from prior state. Enter-through keeps everything.
       // (seedManifest is null under --reset, so that path shows the mode prompt again.)
-      p.log.info('Existing installation detected — press Enter through prompts to keep current settings.');
+      p.log.info(savedChoices === null
+        ? 'Existing installation detected — press Enter through prompts to keep current settings.'
+        : 'Press Enter through the prompts to keep the saved choices.');
       useRecommended = false;
     } else {
       const modeChoice = await p.select({
@@ -2189,7 +2208,11 @@ export const initCommand = new Command('init')
       managedDenyDetected = detected.managed;
 
       const flagValue = options.security as SecurityMode | undefined;
-      const manifestMode = existingManifest?.features.security as SecurityMode | undefined;
+      // An uninstall can remove the deny list, so a saved mode does not conflict with an absent
+      // list. Only a saved "none" counts, and only while no list is there.
+      const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed
+        ? 'none' as const : undefined;
+      const manifestMode = existingManifest === null ? savedMode : existingManifest.features.security;
       const resolution = resolveSecurityAction(flagValue, manifestMode, detected, canAsk);
 
       if (resolution.warn) p.log.warn(resolution.warn);
@@ -2643,7 +2666,8 @@ export const initCommand = new Command('init')
         manifestState.settingsError = 'Could not read the installation manifest. Restore it from a backup.';
         return null;
       }
-      proxyEnabled = proxyChoice ?? (!options.reset && current.ok && current.value?.features.proxy === true &&
+      const currentChoices = current.ok ? current.value ?? savedChoices : null;
+      proxyEnabled = proxyChoice ?? (!options.reset && currentChoices?.features.proxy === true &&
         prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
@@ -2795,8 +2819,8 @@ export const initCommand = new Command('init')
         knownPlugins: DEVFLOW_PLUGINS.map(p => p.name),
         features: {
           ...coreFeatures,
-          ...(existingManifest === null || options.reset ? { memory: false }
-            : Object.hasOwn(existingManifest.features, 'memory') ? { memory: existingManifest.features.memory } : {}),
+          ...(priorChoices === null || options.reset ? { memory: false }
+            : Object.hasOwn(priorChoices.features, 'memory') ? { memory: priorChoices.features.memory } : {}),
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: enabledFlags,
@@ -2908,7 +2932,7 @@ export const initCommand = new Command('init')
     }
 
     // @D-RELAY-COLD-SWAP The lock is free now. Start the refresh only when an old relay is due for a swap.
-    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir);
+    await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn);
 
     // Check for jq (hooks degrade gracefully without it, but features are reduced)
     try {

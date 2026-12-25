@@ -284,7 +284,7 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     await seedHome(home, { withUserInstall: true });
     const before = treeState(home);
 
-    const run = runCli(['uninstall', '--scope', 'local']);
+    const run = runCli(['uninstall', '--scope', 'local', '--yes']);
     expect(run.status, run.out).toBe(0);
 
     expect(treeState(home)).toEqual(before);
@@ -390,7 +390,7 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
     await seedHome(home, { withUserInstall: false });
     const before = treeState(home);
 
-    const run = runCli(['uninstall']);
+    const run = runCli(['uninstall', '--yes']);
     expect(run.status, run.out).toBe(0);
     expect(run.out).toContain('legacy local scope');
 
@@ -419,7 +419,7 @@ describe('legacy local uninstall through the CLI (TP-14, TP-48)', () => {
       execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'seed'], { cwd: linked });
       const before = treeState(outside);
 
-      const r = spawnSync(process.execPath, [cli, 'uninstall'], {
+      const r = spawnSync(process.execPath, [cli, 'uninstall', '--yes'], {
         cwd: linked, env: sandboxEnv(home, { SHELL: '/bin/zsh' }), encoding: 'utf-8', timeout: SUBPROCESS_TIMEOUT_MS,
       });
       if (r.error) throw r.error;

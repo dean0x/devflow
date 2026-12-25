@@ -11,11 +11,11 @@ import {
 import { OLD_RELAY_NOTICE } from '../src/core/routing-providers.js';
 
 const binPath = '/package/dist/cli.js';
-const installed = { binPath, version: '0.15.1' };
+const installed = { binPath, version: '0.17.0' };
 const relay = (version: string | null, withIdentity = true): RelayProbe => ({ ok: true, value: {
   version, relayClass: classifyRelayVersion(version, withIdentity), ...(withIdentity ? { pid: 321, nonce: 'c'.repeat(32) } : {}),
 } });
-const pair = { running: '0.14.0', installed: '0.15.1' };
+const pair = { running: '0.14.0', installed: '0.17.0' };
 
 const heldSteps = [
   'This step affects all Claude Code sessions on this computer.',
@@ -30,8 +30,8 @@ const holdCases: ReadonlyArray<readonly [string, RelayProbe, boolean]> = [
   ['an old relay with an invalid version', relay('0.14.0 unsafe', false), true],
   ['a relay with identity alone', relay('0.15.0'), true],
   ['a relay below the pin without identity', relay('0.14.0', false), true],
-  ['a relay at the pin without identity', relay('0.15.1', false), false],
-  ['a capable relay', relay('0.15.1'), false],
+  ['a relay at the pin without identity', relay('0.17.0', false), false],
+  ['a capable relay', relay('0.17.0'), false],
   ['an unreadable probe', { ok: false, error: 'unreadable' }, false],
   ['a foreign listener', { ok: false, error: 'foreign' }, false],
   ['an absent listener', { ok: false, error: 'absent' }, false],
@@ -81,7 +81,7 @@ describe('cold swap record and messages', () => {
     ['hint', relay('0.14.0', false), '0.14.0', false],
   ] as const)('shows the held parts and keeps the %s decision', (decision, probe, version, hasWaitRecord) => {
     if (hasWaitRecord) saveState('waiting', now - 1_000);
-    const parts = [`External agents held: 2 (relay ${version}; need 0.15.1 or newer).`, ...heldSteps];
+    const parts = [`External agents held: 2 (relay ${version}; need 0.17.0 or newer).`, ...heldSteps];
     expect(describeRelayUpgrade(dir, probe, saved(), installed, now, 2))
       .toEqual({ decision, notice: parts.join(' '), parts });
   });
@@ -89,7 +89,7 @@ describe('cold swap record and messages', () => {
   it('puts the failed reason first and omits the status command', () => {
     saveState('failed', now - 1_000, 'stop-failed');
     const parts = ['The relay update failed: the old relay did not stop.',
-      'External agents held: 2 (relay 0.14.0; need 0.15.1 or newer).', ...heldSteps];
+      'External agents held: 2 (relay 0.14.0; need 0.17.0 or newer).', ...heldSteps];
     expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), installed, now, 2))
       .toEqual({ decision: 'hint', notice: parts.join(' '), parts, reason: 'stop-failed' });
   });
@@ -97,17 +97,17 @@ describe('cold swap record and messages', () => {
   const noCommandCases: ReadonlyArray<readonly [string, InstalledRelay | undefined]> = [
     ['no installation', undefined],
     ['no installed version', { binPath }],
-    ['an invalid installed version', { binPath, version: '0.15.1 invalid' }],
+    ['an invalid installed version', { binPath, version: '0.17.0 invalid' }],
     ['an installed version below the pin', { binPath, version: '0.15.0' }],
   ];
   it.each(noCommandCases)('omits commands with %s', (_name, runtime) => {
-    const notice = 'External agents held: 2 (relay 0.14.0; need 0.15.1 or newer).';
+    const notice = 'External agents held: 2 (relay 0.14.0; need 0.17.0 or newer).';
     expect(describeRelayUpgrade(dir, relay('0.14.0', false), saved(), runtime, now, 2))
       .toEqual({ decision: 'hint', notice, parts: [notice] });
   });
 
   it('uses fixed words for an invalid live version', () => {
-    const notice = 'External agents held: 999 or more (older relay; need 0.15.1 or newer).';
+    const notice = 'External agents held: 999 or more (older relay; need 0.17.0 or newer).';
     expect(describeRelayUpgrade(dir, relay('0.14.0 unsafe', false), saved(), undefined, now, 999))
       .toEqual({ decision: 'hint', notice, parts: [notice] });
   });
@@ -124,7 +124,7 @@ describe('cold swap record and messages', () => {
   });
 
   it('keeps the old restart notice when a capable relay has a newer installation', () => {
-    expect(describeRelayUpgrade(dir, relay('0.15.1'), saved(), { binPath, version: '0.16.0' }, now, 2))
+    expect(describeRelayUpgrade(dir, relay('0.17.0'), saved(), { binPath, version: '0.18.0' }, now, 2))
       .toEqual({ decision: 'restart', notice: OLD_RELAY_NOTICE });
   });
 
@@ -142,7 +142,7 @@ describe('cold swap record and messages', () => {
 
   it('ignores a waiting or busy record once the relay runs another version', () => {
     saveState('busy', now - 1_000);
-    expect(readRelayUpgradeAttempt(dir, relay('0.15.1'), installed, now)).toBe('none');
+    expect(readRelayUpgradeAttempt(dir, relay('0.17.0'), installed, now)).toBe('none');
   });
 
   it.each([
@@ -170,7 +170,7 @@ describe('cold swap record and messages', () => {
 
   it('allows a new attempt for a new installed version', () => {
     saveState('failed', now - 1_000, 'stop-failed');
-    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), { binPath, version: '0.16.0' }, now).decision).toBe('cold');
+    expect(describeRelayUpgrade(dir, relay('0.14.0'), saved(), { binPath, version: '0.18.0' }, now).decision).toBe('cold');
   });
 
   it.each([

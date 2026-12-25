@@ -858,7 +858,7 @@ describe('S15: from S2 state + bare compliance decoy + full uninstall', () => {
     await fs.writeFile(path.join(bareDecoy, 'SKILL.md'), sentinel, 'utf-8');
 
     // Run full uninstall (non-TTY in CI mode; scope: user)
-    const uninstallResult = run('uninstall', '--scope=user');
+    const uninstallResult = run('uninstall', '--scope=user', '--yes');
     // Accept 0 or 1 (uninstall may warn about missing dirs); reject crashes (unhandled, ERR_, stack).
     expect([0, 1], `uninstall exited unexpectedly (${uninstallResult.status}):\n${uninstallResult.stderr}`).toContain(uninstallResult.status);
     expect(uninstallResult.stderr, 'uninstall must not crash').not.toMatch(/unhandled|ERR_|stack/i);

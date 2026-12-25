@@ -24,6 +24,7 @@ import { canLaunchRelayUpgrade, describeRelayUpgrade, isVersionHold } from '../.
 import { readOverride } from '../../core/proxy-providers-override.js';
 import { wrapProviderHints } from '../agents-view/render.js';
 import { peekDoctorMarker, readDoctorView } from '../../core/doctor-json.js';
+import { showRoutingNotices } from '../../core/routing-notices.js';
 import { launchProviderRefresh } from '../../provider-session-start.js';
 import {
   countFallbackRuleSlots, deriveFallbackRules, describeFallbackRules, fallbackRuleInput, FALLBACK_SOURCE_PREFIX,
@@ -199,7 +200,7 @@ const INVALID_BARE_MODEL_NAME = 'Invalid model name. Model names must start with
 
 const SET_PROVIDERS = ['claude', ...Object.keys(ROUTING_PROVIDERS).filter(isRoutingProviderId)
   .filter(id => ROUTING_PROVIDERS[id].activation !== 'never')].join(', ');
-const FILL_MODEL_CACHE = 'To fill the model list, run `devflow proxy --enable`, then open `devflow agents`.';
+const FILL_MODEL_CACHE = 'To fill the model list, run `devflow proxy --enable`, then run this command again or open `devflow agents`.';
 
 function validateAgentSetModel(selection: SetModel, catalog: ExternalModelCatalog, relayVersion: string | null): Result<SetModel> {
   const owner = providerOfEntry(catalog, selection, relayVersion);
@@ -251,7 +252,8 @@ function normalizeSetModel({ model, provider }: SetArgs,
 }
 
 /**
- * Validate --set without discovery. An external edit requires a cached row.
+ * Validate --set without discovery. An external edit requires a cached row, which
+ * the command can read and then validate again (D-SET-FILLS-LIST).
  *
  * D-SHIPPED-EFFORT: Agent effort `inherit` follows the session. `default`
  * clears the override and restores the shipped effort.
@@ -794,6 +796,7 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
   if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
   if (!result.value.ok) return result.value;
   if (result.value.value.refresh) {
+    await showRoutingNotices(devflowDir, p.log.warn);
     /** D-FALLBACK-SAVE: The child takes its own lock and reads the latest data. Launch only after release. */
     const { cliPath } = recordTrustedEntries();
     if (cliPath !== null) {
@@ -1024,7 +1027,8 @@ export const agentsCommand = new Command('agents')
         agentName = canonical;
       }
 
-      const result = await withAgentUpdate(devflowDir, claudeDir, async update => {
+      let needsModelList = false;
+      const applySet = () => withAgentUpdate(devflowDir, claudeDir, async update => {
         const { mapping, catalog, view } = update;
         const allKnown = new Set([...update.agentNames, ...Object.keys(agentOnlyMapping(mapping))]);
         if (!allKnown.has(agentName)) {
@@ -1043,7 +1047,12 @@ export const agentsCommand = new Command('agents')
         const validation = validateSetArgs({ ...options, provider: setProvider.value }, catalog, agentName, {
           entry, relayVersion, shippedModel: fallback?.shippedDefaults[agentName]?.model, claudeCatalog: fallback?.claudeCatalog, view,
         });
-        if (!validation.ok) return validation;
+        if (!validation.ok) {
+          // With the proxy taken as off, the shared check says only if the name is external.
+          needsModelList = isDormantExternalModel(options.model, false) && update.listener !== undefined &&
+            !getExternalModelsCached(cacheDir, update.listener.version ?? undefined).known;
+          return validation;
+        }
 
         const saved = await saveAndReapply(update, installDir, applySetMapping(mapping, agentName, validation.value), agentName);
         if (!saved.ok) return saved;
@@ -1058,13 +1067,20 @@ export const agentsCommand = new Command('agents')
         }
         /** D-FALLBACK-MESSAGES: Disclose what the fallback receives and when a clear applies. */
         if (options.fallback !== undefined) {
-          p.log.info('The fallback provider receives the full request.');
+          p.log.info('The fallback provider receives the full request, pictures too.');
           p.log.info('Overload and server_error make a fallback more frequent.');
           p.log.info('A clear stops the fallback for new sessions.');
           if (options.fallback !== 'default' && view.phase === 'disabled') p.log.info('The fallback turns on when the proxy is on.');
         }
         return saved;
       });
+      let result = await applySet();
+      /**
+       * D-SET-FILLS-LIST: The input was refused, and the cache has no list for the relay that runs.
+       * Read the list and try once more, so a script needs no terminal picker. A refused input saved
+       * nothing. The read can take some seconds, so it holds no update lock.
+       */
+      if (needsModelList && (await discoverExternalModels(cacheDir, logPath)).known) result = await applySet();
       reportUpdate(result);
       return;
     }
@@ -1108,7 +1124,7 @@ export const agentsCommand = new Command('agents')
     // Interactive TUI
     //
     // D-MODEL-CHOICES: Read the catalog, listener and sign-in in parallel.
-    // Only the interactive picker does live discovery. Proxy off reads the cache only.
+    // With the proxy on, the picker always reads the live list. Proxy off reads the cache only.
     const installedRelay = proxyEnabled ? resolveProxyBin() : undefined;
     const pickerRead = Promise.all([
       installedRelay !== undefined

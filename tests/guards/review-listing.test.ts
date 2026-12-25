@@ -23,7 +23,7 @@ function section(text: string, start: string, end: string): string {
 const CALLERS = [
   { step: 'resolve 0a', file: 'commands/resolve.md', start: '#### Step 0a:', end: '#### Step 0b:', mode: 'open', use: 'Keep DIR `none`' },
   { step: 'resolve 0c', file: 'commands/resolve.md', start: '#### Step 0c:', end: '#### Step 0d:', mode: 'open', use: 'If DIR is a path' },
-  { step: 'code-review 0e-i', file: 'commands/code-review.md', start: '#### Step 0d:', end: '#### Step 0e-ii:', mode: 'resolved', use: 'Set PRIOR_DIR = DIR' },
+  { step: 'code-review 0e-i', file: 'commands/code-review.md', start: '#### Step 0d:', end: '### Phase 1:', mode: 'resolved', use: 'Set PRIOR_DIR = DIR' },
   { step: 'validate-branch 5', file: 'skills/git/references/pr/validate-branch.md', start: '\n5. ', end: '\n6. ', mode: 'open', use: 'PASS only' },
 ] as const;
 

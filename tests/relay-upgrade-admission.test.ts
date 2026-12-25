@@ -67,7 +67,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   }
 
   it.each([
-    ['matching port', true], ['different port', false], ['invalid JSON', false], ['linked bin', false],
+    ['matching port', true], ['different port', 'unavailable'], ['invalid JSON', false], ['linked bin', 'unavailable'],
   ] as const)('checks the pinned relay config: %s', async (kind, accepted) => {
     const target = await routingFixture(49123);
     const binPath = kind === 'linked bin' ? join(home, 'linked-bin.js') : target.binPath;

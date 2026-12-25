@@ -1,5 +1,5 @@
 /** D-PROVIDER-AUTHORITY: The installed pin gates new use, not listener identity. */
-export const PINNED_RELAY_VERSION = '0.15.1';
+export const PINNED_RELAY_VERSION = '0.17.0';
 
 function parseRelayVersion(version: unknown): readonly [number, number, number] | null {
   if (typeof version !== 'string') return null;

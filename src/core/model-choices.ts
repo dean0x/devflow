@@ -21,7 +21,7 @@ export function buildModelChoices(catalog: ExternalModelCatalog, scope: 'picker'
   if (!catalog.known) return [];
   const byProvider = new Map<RoutingProviderId, ModelChoice[]>();
   for (const row of catalog.rows) {
-    if (!row.routable || row.retired || (scope === 'picker' && !row.picker)) continue;
+    if (ROUTING_PROVIDERS[row.provider].activation === 'never' || !row.routable || row.retired || (scope === 'picker' && !row.picker)) continue;
     const choices = byProvider.get(row.provider) ?? [];
     choices.push({
       provider: row.provider, name: row.family ?? row.resolvedId, modelLine: row.modelLine,

@@ -43,7 +43,7 @@ Invariants:
 25. Where compliance is on, the test-plan comment makes no visibility probe: STUB under `auto`, FULL under `full`, none under `off`. With compliance off, `publish` refuses.
 26. Every posted body passes the scrubber (D11). If it fails, post nothing and emit `TRACEABILITY: DEGRADED (redaction unavailable)`.
 27. File sinks chain the scrubber with `&&`. Tool-call sinks use `--emit` and check the byte count [DR-06].
-28. Review-cycle convergence warnings never block.
+28. `/code-review` stops after three rounds unless asked.
 29. Evidence policy comes only from the default branch's `project.json` (D-OFFLINE-ORIGIN-HEAD). Failures resolve `required`.
 30. Never parse `policy.json`. Its presence resolves `required` (D-POLICY-JSON-RETIRED).
 31. Operations see only `ISSUE_REQUIRED`, `APPLY_CONVENTIONS` and `REQUIRE_NON_AUTHOR_APPROVAL`. No prompt restates the mapping.

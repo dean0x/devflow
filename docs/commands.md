@@ -104,11 +104,16 @@ Each Review agent produces findings with:
 - **Location**: Exact file:line reference
 - **Fix**: Specific code solution
 
+**Location check.** A script tests that the file exists in the reviewed commit and that the line is inside it. A Review agent corrects a location that fails one time. When the command saves the report, the script tests the title location of each finding again. A finding that still fails stays in the report with its severity, and a `Needs a check:` line below its title gives the reason. `/devflow:resolve` first looks for the real location of such a finding.
+
+**Round limit.** A finished round is a saved review summary of the current branch. After three finished rounds, `/devflow:code-review` starts no agent. It prints `REVIEW STOPPED`, what is still open and, after a resolved round, the share of false positives. Think again about the approach, or ask a person to look at the change. To start one more round, add `--another-round` to the command. The limit is the same at every gate level and with `--full`. It counts all rounds of the branch name, so a branch that you keep for many pull requests also reaches it.
+
 One command can review several worktrees. `/devflow:code-review` saves each focus report and the summary from the agent replies. It lists the saved paths and [gives rerun instructions](#report-saves) for each report it cannot save. The diff ends at the commit that `/devflow:code-review` reads before it builds the diff. It updates the marker to that commit only if it saves every focus report and the summary. A commit that you make during the run stays for the next review. The command can post the summary only if it saves every focus report and the summary. The [publication rules](#pr-comment-publication) also apply. If a comment already exists for the same cycle and timestamp, `/devflow:code-review` does not post it again.
 
 ```
 /devflow:code-review                 # Review current branch (or all worktrees)
 /devflow:code-review #42             # Review specific PR
+/devflow:code-review --another-round # One more round after the limit of three
 ```
 
 ### PR-comment publication

@@ -6,7 +6,7 @@ description: "Use when editing the ensure-proxy hook, relay spawn env, binPath r
 tags: [component-patterns]
 directories: [src/assets/scripts/hooks/ensure-proxy, src/core/proxy-log.ts, src/provider-session-start.ts]
 created: 2026-10-10
-updated: 2026-12-06
+updated: 2026-12-25
 ---
 
 # External Model Routing — ensure-proxy Hook & Relay Spawn Environment
@@ -31,7 +31,8 @@ updated: 2026-12-06
 - **KB-INV-6** `proxy.log` is mode 0600 in a 0700 directory; rotation temp files are created under `umask 077` so the replacement inode is born 0600.
 - **KB-INV-7** On a cold start, check the selected relay version. If the check fails, retry with the relay from Devflow's own package. Warn only if neither passes.
 - **KB-INV-8** Use only the recorded and verified entry paths for the background refresh. Never use `PATH` to recover a missing Node.js or Devflow entry.
-- **KB-INV-9** Session start leaves a live relay up. The verified entry owns the restart notice. The shell hook gives its minimum-version notice only if `prove_entry` fails.
+- **KB-INV-9** Session start leaves a live relay up. If `prove_entry` passes, the entry gives the restart notice. Otherwise, the hook can give its minimum-version notice and keep the picture notice.
+- **KB-INV-10** `showRoutingNotices` runs in the session entry, at enable, at init if an update is due, and after an agent save that needs a refresh. If the session entry does not run because `prove_entry` fails, the hook can show the picture notice itself. Devflow prints before it claims. A failed claim repeats the notice. A notice fault does not stop the relay or refresh and does not change the exit code. Status shows the disclosure when the Codex route is on and does not claim it.
 
 ## Overview
 
@@ -69,11 +70,13 @@ The hook reads the machine `proxy.json` once through a fixed system reader when 
 
 `recordTrustedEntries` in `proxy-state.ts` records canonical Node.js and Devflow CLI paths when enable or init verifies both. At use, the hook checks the state file, both recorded paths, and `provider-session-start.js` beside `dist/cli.js`. It logs a missing or unverified entry and does not search `PATH` for a substitute. This check is separate from relay startup.
 
-The entry reads the enabled flag and checks the live relay and installed version before it checks the snapshot and refresh guards. Its health probe has a total budget of two seconds. The restart notice does not start a refresh. If a refresh is due and no writer or doctor is active, the entry starts a detached refresh. The refresh checks the snapshot again under the update lock and can update the routing config, agent files, and snapshot. The entry itself runs no doctor.
+The entry reads the enabled flag and shows the one-time routing notices (`src/core/routing-notices.ts`): pictures on the Codex route, and the removed Gemini route. The Gemini notice needs a saved row that names Gemini by provider or qualifier. Each notice has a fixed claim folder in `~/.devflow/.proxy-notice-seen/`, which the prune of old claims skips. The claim takes no lock, so two sessions that start together can both show a notice. The notices also appear if no refresh starts. A new text needs a new claim name.
+
+Then the entry checks the live relay and installed version before it checks the snapshot and refresh guards. Its health probe has a total budget of two seconds. The restart notice does not start a refresh. If a refresh is due and no writer or doctor is active, the entry starts a detached refresh. A due relay update skips the refresh throttle. The refresh checks the snapshot again under the update lock and can update the routing config, agent files, and snapshot. The entry itself runs no doctor.
 
 If the snapshot has a notice, `showNotice` checks that the proxy is still on and the notice is current under the update lock. It creates a directory for that occurrence in `~/.devflow/.proxy-notice-seen/` before it emits the text. An existing claim suppresses the notice. It checks at most 64 entries to prune old claims. The notice gives only the effect and the user action.
 
-`ensure-proxy` puts notices in `systemMessage`, never in `additionalContext`. After `prove_entry` succeeds, only the entry can give the restart notice. If the proof fails, the shell hook can give its minimum-version notice instead. Both use the same text: `Restart external model routing: devflow proxy --disable, then devflow proxy --enable.`
+`ensure-proxy` puts notices in `systemMessage`, never in `additionalContext`. If `prove_entry` fails, the hook can show the picture notice and its minimum-version notice together. The hook and the entry use the same restart text: `Restart external model routing: devflow proxy --disable, then devflow proxy --enable.`
 
 ## Port and Identity
 
@@ -103,12 +106,13 @@ The hook holds the spawn lock across the version check and start. On macOS and L
 
 ## Tests
 
-`tests/shell-hooks.test.ts` covers the cold-start version check and package retry, the old-relay notice, and the recorded path checks. `tests/provider-session-start.test.ts` covers the entry's snapshot and busy checks. Reap stub relays on test failure as well as success.
+`tests/shell-hooks.test.ts` covers the cold-start version check and package retry, the old-relay notice, and the recorded path checks. `tests/provider-session-start.test.ts` covers the entry's snapshot and busy checks. `tests/routing-notices.test.ts` covers the notice claims and faults. Reap stub relays on test failure as well as success.
 
 ## Key Files
 
 - `src/assets/scripts/hooks/ensure-proxy` — session hook, relay checks, recorded paths and environment allowlist
 - `src/provider-session-start.ts` — short entry that starts an eligible refresh
+- `src/core/routing-notices.ts` — one-time routing notices and their claims
 - `src/core/proxy-log.ts` — `scrubChildEnv()`, `openProxyLog()`, `rotateProxyLogIfLarge()`
 - `tests/shell-hooks.test.ts` — hook spawn-path test with a stub relay
 - `tests/proxy-log.test.ts` — env allowlist drift guard

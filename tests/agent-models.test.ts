@@ -1,5 +1,6 @@
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { modelCatalog, modelPayload, modelRow } from './fixtures/model-catalog.js';
+import { buildProviderView } from '../src/core/provider-fallback.js';
 import * as relayIdentity from '../src/core/relay-identity.js';
 /**
  * Tests for src/core/agent-models.ts
@@ -535,7 +536,8 @@ describe('countHeldAgents', () => {
   const unknownCatalog = { known: false } as const;
 
   it.each([
-    ['a saved bare pair without catalog proof', 'code', { model: 'carbon', provider: 'gemini' }, 1],
+    ['a saved bare pair without catalog proof', 'code', { model: 'carbon', provider: 'kimi' }, 1],
+    ['a saved Gemini pair without catalog proof', 'code', { model: 'carbon', provider: 'gemini' }, 0],
     ['a qualified choice without a provider block', 'code', { model: 'cursor:sol' }, 1],
     ['a worker', 'memory', { model: 'kimi:k2' }, 0],
     ['a Claude model', 'code', { model: 'sonnet' }, 0],
@@ -556,7 +558,7 @@ describe('countHeldAgents', () => {
 
   it('counts a legacy name only when the cache identifies one provider', () => {
     const catalog = modelCatalog([
-      modelRow('gemini', 'carbon'),
+      modelRow('kimi', 'carbon'),
       modelRow('codex', 'sol', { bareName: null, modelLine: 'codex:sol' }),
       modelRow('cursor', 'sol', { bareName: null, modelLine: 'cursor:sol' }),
     ]);
@@ -583,7 +585,7 @@ describe('readHeldCount', () => {
     await fs.writeFile(path.join(dir, OVERRIDE_FILE), JSON.stringify({ version: 1, providers: { cursor: 'off' } }), { mode: 0o600 });
     const cacheDir = modelCacheDir(dir);
     await writeCache(cacheDir, `external-models-v2-${PINNED_RELAY_VERSION}`,
-      JSON.stringify(modelPayload([modelRow('gemini', 'carbon')])), 60_000);
+      JSON.stringify(modelPayload([modelRow('kimi', 'carbon')])), 60_000);
     expect(await readHeldCount(dir)).toBe(2);
   });
 
@@ -897,6 +899,29 @@ describe('reapplyAgentMapping', async () => {
   });
 
   it.each([
+    { model: 'carbon', provider: 'gemini', effort: 'low' },
+    { model: 'gemini:carbon', effort: 'low' },
+    { model: 'carbon', effort: 'low' },
+  ] as const)('restores the shipped model for a saved Gemini row %j', async entry => {
+    const dir = tmpDevflowDir;
+    const file = path.join(dir, 'agent-models.json');
+    const saved = JSON.stringify({ version: 1, agents: { code: entry } });
+    const qualified = entry.model.startsWith('gemini:');
+    const paired = 'provider' in entry;
+    const catalog = qualified || paired ? { known: false } as const : modelCatalog([modelRow('gemini', 'carbon')]);
+    await fs.writeFile(path.join(dir, 'proxy.json'), '{"version":1,"enabled":true,"port":49152}');
+    await fs.writeFile(file, saved);
+    await fs.writeFile(codeFile(), `---\nname: Code\nmodel: ${entry.model}\n${paired ? 'provider: gemini\n' : ''}effort: low\n---\n\nbody\n`);
+    const result = await withProxyUpdateLock(dir, { wait: 'none' }, handle =>
+      reapplyAgentMappingLocked(handle, { ...reapplyOpts(), catalog, currentRelayCapable: false,
+        view: buildProviderView(true, { kind: 'absent' }, new Set(['gemini']), { kind: 'reader', snapshot: { kind: 'absent' } }, Date.now()) }));
+    const effort = paired ? codeShippedEffortLine : 'effort: low\n';
+    expect(result).toMatchObject({ ok: true, value: { updatedModel: ['code'], failed: [] } });
+    expect(await fs.readFile(codeFile(), 'utf8')).toBe(`---\nname: Code\nmodel: ${codeShippedDefault}\n${effort}---\n\nbody\n`);
+    expect(await fs.readFile(file, 'utf8')).toBe(saved);
+  });
+
+  it.each([
     ['cursor:opus', 'codex'], ['opus', 'cursor'], ['carbon', 'cursor'],
   ])('defaults on a mismatch: %s with %s', async (model, provider) => {
     await seedCursor('signed_in');
@@ -926,7 +951,7 @@ describe('reapplyAgentMapping', async () => {
     const result = await withProxyUpdateLock(tmpDevflowDir, { wait: 'none' }, handle =>
       reapplyAgentMappingLocked(handle, { ...reapplyOpts(), agentGate: () => 'external',
         catalog: mode === 'cold' ? { known: false } : { ...warm, source: mode === 'stale' ? 'stale-cache' : 'cache' },
-        relayVersion: mode === 'changed' ? '0.16.0' : PINNED_RELAY_VERSION }));
+        relayVersion: mode === 'changed' ? '0.18.0' : PINNED_RELAY_VERSION }));
     expect(result).toMatchObject({ ok: true, value: { updatedModel: mode === 'warm' ? ['code'] : [] } });
     const content = await fs.readFile(codeFile(), 'utf8');
     if (mode === 'warm') expect(content).toContain('model: grok\nprovider: cursor\n');
@@ -2088,7 +2113,7 @@ describe('carryAgentOverrides', () => {
     const options = { catalog, agent: 'code', onWarning: (message: string) => warnings.push(message) };
     expect(carryAgentOverrides(source, installed, { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(carried);
     expect(carryAgentOverrides(source, installed.replace('provider: cursor', 'provider: codex'), { ...options, relayVersion: PINNED_RELAY_VERSION })).toBe(source);
-    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.16.0' })).toBe(carried);
+    expect(carryAgentOverrides(source, installed, { ...options, relayVersion: '0.18.0' })).toBe(carried);
     expect(warnings).toEqual([expect.stringContaining('mismatch for "code"')]);
   });
 

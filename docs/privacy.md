@@ -7,7 +7,7 @@
 | Part | What it changes | To turn it off |
 |---|---|---|
 | Commands, agents, skills and rules | Folders with the name `devflow` in `~/.claude/` (or `$CLAUDE_CONFIG_DIR`), and skills with the prefix `devflow:` | `devflow uninstall` |
-| Scripts, settings and logs | `~/.devflow/` | `devflow uninstall` |
+| Scripts, settings and logs | `~/.devflow/` | `devflow uninstall`. It keeps a copy of your choices and of your Claude Code settings file in `~/.devflow/uninstall-copy/`. Delete the folder if you do not want it. |
 | Hooks and status line | Entries in `~/.claude/settings.json`. A status line of your own stays. | `devflow hud --disable` for the status line |
 | Deny list | 170 entries in `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns for files that can hold secrets. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
 | Safe-delete | An `rm` function in your shell profile that moves files to the trash. Init installs it if your computer has a trash command. | `devflow safe-delete --disable` |

@@ -106,7 +106,7 @@ devflow/
 │           ├── resolve-evidence-policy.cjs # Resolves EVIDENCE_POLICY from .devflow/project.json `evidence` (a retired .devflow/policy.json counts by presence only: required); writes nothing
 │           ├── resolve-settings.cjs  # Local settings resolver: folds project.json, config.json and the machine manifest into one settings line, the gate level included; no network, writes nothing
 │           ├── resolve-root.cjs      # Root resolver: one call prints the checkout root (`WORKTREE=`) and the ledger root (`LEDGER=`) a command works from; it requires resolve-settings.cjs for the git call and the ledger rule; no network, writes nothing
-│           ├── plan-files.cjs        # `claim` makes run folders and prepares report copies. `store` keeps a temporary copy. `collect <run-dir> <name>=<value> ...` checks and saves each report by its pair. `check` validates plan and design paths. `forecast` checks the Overview and Size forecast. `hash` prints a SHA-256. `list reviews open|resolved` selects a review for the current branch. No network calls.
+│           ├── plan-files.cjs        # `claim` makes run folders and prepares report copies. `store` keeps a temporary copy. `collect <run-dir> [--head <commit>] <name>=<value> ...` checks and saves each report by its pair, and with a commit marks each finding whose location is not in it. `locate <commit> <file>:<line> ...` tests locations. `check` validates plan and design paths. `forecast` checks the Overview and Size forecast. `hash` prints a SHA-256. `list reviews open|resolved` selects a review for the current branch. No network calls.
 │           ├── review-verdict.cjs    # Prints the merge verdict from the Blocking counts and the security report flag
 │           ├── pr-evidence.cjs       # Pure core of test-plan evidence: grammars, markers, the state ladder
 │           ├── verify-evidence.cjs   # I/O half of test-plan evidence: check, render, verify, splice, readback, publish, readiness, claim (`readiness --out` and `verify --stale-out` write local files only; `claim` appends claim lines to the local evidence file)
@@ -367,7 +367,7 @@ The `weekForecast` component is off by default. The HUD adds it only when the HU
 
 The HUD reads `context_window.current_usage` and `rate_limits` from Claude Code's JSON stdin. The context part shows the tokens in the context against the window size, for example `210k / 1M`. The tokens are the sum of `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. Without `current_usage` or the window size, it shows `used_percentage`. For Codex and other provider quotas, the HUD runs `tokenmeter hud` once on a cache miss. `devflow init` saves the tool path in `~/.devflow/tokenmeter.json`. The HUD omits each quota without a valid reading. The `limitQuota` component shows one row per provider after the capacity line, in Gemini, Kimi, Cursor order. See [HUD (Status Line)](../cli-reference.md#hud-status-line) for the switches and refresh rules.
 
-**Time limits.** Each part of the line has a limit of 0.9 seconds, and all Git commands of one draw share 0.8 seconds. The limit cannot stop the `config` and `cost` parts, which read small local files in one step. When a part fails or is late, the HUD shows the other parts and adds `not ready: <parts>` to the first line. The parts are `git`, `transcript`, `curation`, `quota`, `providers`, `config` and `cost`. When Git does not give a value, the HUD omits it or marks it with `?`: `main?` is a branch with an unknown tree state. If a whole draw fails or takes 2 seconds, the HUD prints `Devflow: status line not ready`.
+**Time limits.** Each part of the line has a limit of 0.9 seconds, and all Git commands of one draw share 0.8 seconds. The limit cannot stop the `config` and `cost` parts, which read small local files in one step. If there are more than 500 cost files, each draw moves up to 500 of them into the cost archive. Until 500 or fewer are left, the HUD omits the weekly and monthly totals. When a part fails or is late, the HUD shows the other parts and adds `not ready: <parts>` to the first line. The parts are `git`, `transcript`, `curation`, `quota`, `providers`, `config` and `cost`. When Git does not give a value, the HUD omits it or marks it with `?`: `main?` is a branch with an unknown tree state. If a whole draw fails or takes 2 seconds, the HUD prints `Devflow: status line not ready`.
 
 **Transcript.** A draw reads only the text that the session added since the last draw, and at most 32 MiB. The HUD saves its position and its totals for each session in `~/.devflow/cache/transcripts/`. The files hold skill names and counts, but no session text. When the HUD sees a long session for the first time, it needs several draws to read it. Until then, it omits the skill count and the todo progress. When a new session starts, the HUD removes positions that are more than seven days old.
 
@@ -410,6 +410,8 @@ An orphan is an installed asset whose name is no longer in the plugin registry �
 The skills sweep matches entries starting with `devflow:` against `getAllSkillNames()` — non-Devflow skill directories are untouched.
 
 ### Full Uninstall (`devflow uninstall`)
+
+With no terminal, a full uninstall needs `--yes` (D-UNINSTALL-NEEDS-YES). Before the first change in the user scope, `saveUninstallCopy` copies `manifest.json` and the Claude settings file to `~/.devflow/uninstall-copy/` (D-UNINSTALL-COPY). `devflow init` seeds its choices from that manifest when `~/.devflow/manifest.json` does not exist. The folder is in neither list of uninstall.ts (`userContentPaths`, `installArtifactPaths`): it adds no question, and only a confirmed full wipe removes it.
 
 `removeAllDevFlow` removes the entire owned namespace directories and the scripts directory:
 
@@ -456,7 +458,7 @@ Skills are removed individually rather than by namespace directory, because `~/.
 | Held-agent state | `~/.devflow/proxy-relay-hold.json` | Session start records the hold for the HUD. The file has mode `0600` and does not control routes. |
 | Provider modes | `~/.devflow/proxy-providers.json` | Saves provider mode overrides. No override means `auto`. |
 | Fallback ownership | `~/.devflow/proxy-routing-owned.json` | Records the exact fallback values that Devflow wrote. |
-| Provider notice claims | `~/.devflow/.proxy-notice-seen/` | Lets only one session show each notice. |
+| Provider notice claims | `~/.devflow/.proxy-notice-seen/` | Lets only one session show each provider notice. It also records the one-time routing notices, which two sessions can both show if they start together. |
 | Provider check marker | `~/.devflow/.proxy-doctor.json` | Records a check reservation or the process for an active check. |
 | Routing update lock | `~/.devflow/.proxy-update.lock/` | Serializes changes to the config, provider records, and agent model files. |
 | Manifest lock | `~/.devflow/manifest.json.lock/`, `manifest.json.lock.stale-<pid>-<12 hex>/` | A lock directory (it holds one `holder` token file) that a crash, or a failed cleanup of a stale break, leaves behind. Only a real directory of exactly that name goes |

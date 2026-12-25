@@ -1129,7 +1129,7 @@ describe('verifyRelayIdentity', () => {
 
   it.each([
     [null, 'old'], ['0.12.1', 'old'], ['0.13.0', 'old'], ['0.14.0-rc', 'old'],
-    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'capable'],
+    ['0.14.0', 'identity'], ['0.15.0', 'identity'], ['0.15.1', 'identity'], ['0.17.0', 'capable'],
   ] as const)(
     'classifies health version %s as %s without an explicit budget', async (version, relayClass) => {
       const payload = { ...health, version };
@@ -1528,13 +1528,13 @@ describe('formatExternalModelsLine (AC-F6)', () => {
       .toBe(`External models: ${color.cyan('sol, terra')}`);
   });
 
-  it('lists Gemini and Cursor lines but no Kimi lines when Kimi is off', () => {
+  it('lists Cursor lines but hides Gemini even with a saved block, and omits Kimi when off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'gemini', 'cursor']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
-      .toBe(`External models: ${color.cyan('sol, terra, gemini, composer')}`);
+      .toBe(`External models: ${color.cyan('sol, terra, composer')}`);
   });
 
-  it('lists Kimi names but no Gemini or Cursor names when those providers are off', () => {
+  it('lists Kimi names but omits Gemini and Cursor when Cursor is off', () => {
     const enabled = new Set<RoutingProviderId>(['codex', 'kimi']);
     expect(formatExternalModelsLine(mixedCatalog, LOG_PATH, enabled))
       .toBe(`External models: ${color.cyan('sol, terra, kimi')}`);

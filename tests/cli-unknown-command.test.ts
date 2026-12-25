@@ -79,6 +79,19 @@ it('devflow memory on a fresh machine prints only its retirement line and writes
   }
 });
 
+describe('CLI: a word that a subcommand does not take exits 1', () => {
+  it.each([
+    ['hud', '--status'],
+    ['knowledge', 'list'],
+    ['uninstall', '--dry-run'],
+  ])('devflow %s %s with an extra word does not run the command', (...args) => {
+    const result = runCli(...args, 'extra-word');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('too many arguments');
+    expect(result.stdout).toBe('');
+  });
+});
+
 describe('CLI: real subcommands are unaffected', () => {
   it('devflow init --help exits 0', () => {
     const result = runCli('init', '--help');

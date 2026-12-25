@@ -19,6 +19,7 @@
  *   - `forecast` accepts a design file whose first section is its Overview and whose Implementation Plan section ends with its one
  *     Size forecast total line, with per-PR lines before it; it refuses a missing or misplaced Overview and a missing,
  *     misplaced or misshapen total line, and names both defects on one line when both occur;
+ *   - `locate` and `collect --head` judge a finding's file and line in one real commit, never in the working tree;
  *   - every failure is closed: nothing on stdout, one reason line on stderr, a non-zero exit;
  *   - the boundary: main() never throws, runs git by argv with no shell and no time limit,
  *     and the boundary prints only a line that passes the grammar.
@@ -2100,6 +2101,143 @@ describe('plan-files.cjs collect', () => {
     fs.writeFileSync(stage, '# Security Review Report\nBody without end.\n');
     expect(collect(['security=@written'])).toEqual(saveLines('security: not saved (no end line)'));
     expect(fs.readdirSync(dir)).toEqual(['security.md.part']);
+  });
+});
+
+describe('plan-files.cjs finding locations', { timeout: 60_000 }, () => {
+  let base: string;
+  let home: string;
+  let repo: string;
+  let head: string;
+  let dir: string;
+  let copies: string;
+
+  beforeAll(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'plan-files-locate-')));
+    home = path.join(base, 'home');
+    repo = path.join(base, 'repo');
+    copies = path.join(base, 'machine/report-copies/test-session');
+    fs.mkdirSync(home);
+    fs.mkdirSync(copies, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    realGit(repo, home, ['init', '-q']);
+    fs.writeFileSync(path.join(repo, 'src/three.ts'), 'a\nb\nc\n');
+    fs.writeFileSync(path.join(repo, 'src/no end.ts'), 'a\nb');
+    fs.writeFileSync(path.join(repo, 'src/[x]*.ts'), 'a\n');
+    fs.writeFileSync(path.join(repo, 'src/\u00e9.ts'), 'a\n');
+    fs.writeFileSync(path.join(repo, 'src/data.bin'), Buffer.from([0, 10, 0, 10]));
+    fs.writeFileSync(path.join(repo, 'src/empty.ts'), '');
+    fs.symlinkSync('three.ts', path.join(repo, 'src/link.ts'));
+    realGit(repo, home, ['add', '-A']);
+    realGit(repo, home, ['commit', '-q', '-m', 'files']);
+    head = realGit(repo, home, ['rev-parse', 'HEAD']).trim();
+    fs.writeFileSync(path.join(repo, 'src/three.ts'), 'a\n'.repeat(50));
+    fs.writeFileSync(path.join(repo, 'src/later.ts'), 'a\n');
+  });
+
+  beforeEach(() => {
+    dir = path.join(repo, '.devflow/docs/reviews/topic/2026-12-24_1200');
+    fs.mkdirSync(dir, { recursive: true });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(path.join(repo, '.devflow'), { recursive: true, force: true });
+  });
+
+  afterAll(() => { fs.rmSync(base, { recursive: true, force: true }); });
+
+  const locate = (locations: readonly string[], commit = head, cwd = repo) =>
+    runResolver({ home, args: ['locate', commit, ...locations], cwd, script: PLAN_SCRIPT });
+
+  const NO_FILE = 'needs a check (the reviewed commit has no such file, or it is empty)';
+  const NOT_PLAIN = 'needs a check (not a path from the repository root)';
+
+  it.each([
+    ['src/three.ts:1', 'ok'], ['src/three.ts:3', 'ok'], ['src/three.ts:2-3', 'ok'],
+    ['src/three.ts:4', 'needs a check (the file has 3 lines)'],
+    ['src/three.ts:2-9', 'needs a check (the file has 3 lines)'],
+    ['src/three.ts:3-2', 'needs a check (the line range is reversed)'],
+    ['src/no end.ts:2', 'ok'], ['src/no end.ts:3', 'needs a check (the file has 2 lines)'],
+    ['src/[x]*.ts:1', 'ok'], ['src/\u00e9.ts:1', 'ok'], ['src/data.bin:2', 'ok'],
+    ['src/*.ts:1', NO_FILE], ['src/Three.ts:1', NO_FILE], ['src/later.ts:1', NO_FILE], ['src/empty.ts:1', NO_FILE],
+    ['src/link.ts:1', NO_FILE], ['src:1', NO_FILE], [':(glob)src/**:1', NO_FILE],
+    ['/etc/hosts:1', NOT_PLAIN], ['../repo/src/three.ts:1', NOT_PLAIN], ['./src/three.ts:1', NOT_PLAIN],
+    ['src/three.ts:0', 'needs a check (no file and line given)'], ['src/three.ts', 'needs a check (no file and line given)'],
+  ])('judges %s in the commit, not in the working tree: %s', (location, answer) => {
+    const result = locate(['src/three.ts:1', location]);
+    expect(result).toMatchObject({ status: 0, stdout: `src/three.ts:1: ok\n${location}: ${answer}\n`, stderr: '' });
+  });
+
+  it('reads from a subfolder with paths from the repository root', () => {
+    expect(locate(['src/three.ts:3'], head, path.join(repo, 'src')).stdout).toBe('src/three.ts:3: ok\n');
+  });
+
+  it('never calls a location good or a file absent when the commit cannot be read', () => {
+    expect(locate(['src/three.ts:1'], '0'.repeat(40)).stdout).toBe('src/three.ts:1: needs a check (git did not answer)\n');
+  });
+
+  it('refuses a name for a commit, a control character and a folder with no checkout', () => {
+    expect(locate(['src/three.ts:1'], 'HEAD')).toMatchObject({ status: 1, stdout: '' });
+    expect(locate([])).toMatchObject({ status: 1, stdout: '' });
+    expect(locate(['a\nb:1'])).toMatchObject({ status: 2, stdout: '' });
+    expect(locate(['src/three.ts:1'], head, home)).toMatchObject({ status: 2, stdout: '' });
+  });
+
+  const collect = (args: readonly string[]) => {
+    const stderr: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation(line => { stderr.push(String(line)); return true; });
+    const outcome = planScript.main(['node', PLAN_SCRIPT, 'collect', dir, ...args], {
+      cwd: repo, machineDir: path.join(base, 'machine'), sessionId: 'test-session',
+    });
+    return { outcome, stderr };
+  };
+  const copy = (text: string) => fs.writeFileSync(path.join(copies, 's.md'), text, { mode: 0o600 });
+  const REPORT = [
+    '# Security Review Report', '', '## Issues in Your Changes (BLOCKING)', '',
+    '**[I1] HIGH: real** \u2014 `src/three.ts:3` \u2014 Confidence: 90%', '- Problem: p', '',
+    '**[I2] CRITICAL: `call()` past the end** \u2014 `src/three.ts:40` \u2014 Confidence: 95%', '- Problem: p',
+    '```', '**[I9] HIGH: quoted** \u2014 `gone.ts:1`', '```', '',
+    '## Suggestions (Lower Confidence)', '',
+    '- **[I3] LOW: gone** \u2014 `src/gone.ts:1` \u2014 Confidence: 60%', '  brief', '',
+    '- **[I4] LOW: nowhere** \u2014 Confidence: 60%', '<!-- end of review report -->', '',
+  ];
+
+  it('marks each finding with a false location below its title and changes nothing else', () => {
+    copy(REPORT.join('\n'));
+    const { outcome, stderr } = collect(['--head', head, 'security=s']);
+    expect(outcome).toEqual({ code: 0, line: 'security: saved' });
+    expect(stderr).toEqual(['plan-files: NOTE security: findings with a location that needs a check: 3\n']);
+    const expected = REPORT.flatMap(line => {
+      if (line.startsWith('**[I2]')) return [line, '- Needs a check: the file has 3 lines'];
+      if (line.startsWith('- **[I3]')) return [line, '  Needs a check: the reviewed commit has no such file, or it is empty'];
+      if (line.startsWith('- **[I4]')) return [line, '  Needs a check: no file and line given'];
+      return [line];
+    });
+    expect(fs.readFileSync(path.join(dir, 'security.md'), 'utf8')).toBe(expected.join('\n'));
+  });
+
+  it('saves the exact report with good locations, and with no commit given', () => {
+    const good = REPORT.filter(line => !/^(?:- )?\*\*\[I[234]\]/.test(line)).join('\n');
+    copy(good);
+    expect(collect(['--head', head, 'security=s'])).toEqual({ outcome: { code: 0, line: 'security: saved' }, stderr: [] });
+    expect(fs.readFileSync(path.join(dir, 'security.md'), 'utf8')).toBe(good);
+    fs.unlinkSync(path.join(dir, 'security.md'));
+    copy(REPORT.join('\n'));
+    expect(collect(['security=s']).stderr).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, 'security.md'), 'utf8')).toBe(REPORT.join('\n'));
+  });
+
+  it('keeps every finding, marked, when git cannot read the commit', () => {
+    copy(REPORT.join('\n'));
+    expect(collect(['--head', 'f'.repeat(40), 'security=s']).outcome).toEqual({ code: 0, line: 'security: saved' });
+    const saved = fs.readFileSync(path.join(dir, 'security.md'), 'utf8');
+    expect(saved.match(/Needs a check: git did not answer/g)).toHaveLength(3);
+    expect(saved).toContain('Needs a check: no file and line given');
+  });
+
+  it.each([['--head'], ['--head', 'HEAD', 'security=s'], ['--head', 'a'.repeat(40)]])('gives a usage error for %s %s', (...args) => {
+    expect(collect(args).outcome).toEqual({ code: 1, line: '' });
   });
 });
 

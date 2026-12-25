@@ -274,7 +274,7 @@ If FIX_NOW list is empty: skip to Phase 5, then run Phases 9, 9b, 9c and 10.
 If FIX_NOW list is empty: skip to Phase 5, then run Phases 9b, 9c and 10.
 <!-- compliance:end -->
 
-Batch only FIX_NOW by ISSUES location.
+If the ledger's File:Line differs from the ISSUES row, put it in the row. Batch only FIX_NOW by ISSUES location.
 - **Same-file issues** → one batch (one Code agent per file)
 - **Distinct-file issues** → parallel Code agents
 - **Max 5 issues per batch** — chunk large sets
@@ -288,7 +288,7 @@ Batch only FIX_NOW by ISSUES location.
 **Requires:** BATCHES, FEATURE_KNOWLEDGE, PR_DESCRIPTION
 <!-- curation:end -->
 
-Before the first spawn, stop if any FIX_NOW id has no ISSUES row. Fill `fix_now_issues_in_batch` with id, report and anchor only. Use the full id in both ISSUES and SCOPE. Spawn Code for each batch:
+Before the first spawn, stop if any FIX_NOW id has no ISSUES row. Fill `fix_now_issues_in_batch` with id, report and anchor only, plus file and line for a row that Phase 3 changed. Use the full id in both ISSUES and SCOPE. Spawn Code for each batch:
 
 ```
 Agent(subagent_type="Code"):

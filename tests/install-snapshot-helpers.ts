@@ -509,7 +509,7 @@ export function installGoldenHeader(config: InstallConfig): string[] {
   return [
     `install-snapshot golden — config: ${config.name} (#388 AC-2, AC-3, AC-4)`,
     'Records TODAY\'s behaviour, bugs included: a later PR that changes a section says why in its fixture-only test(snapshot): commit.',
-    `argv: devflow init ${config.initArgs.join(' ')}  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall`,
+    `argv: devflow init ${config.initArgs.join(' ')}  (cwd <REPO>, HOME <HOME>, stdin not a TTY), run twice; then devflow uninstall --yes`,
     'Regenerate: npm run test:golden:update -- install-snapshot  (fixture-only test(snapshot): commit)',
     'Normalised: sandbox paths (logical + realpath), ISO timestamps, the package version. Walk lines: d dir/, x executable, - file, l link.',
   ]
@@ -724,7 +724,7 @@ export function writeInstallSnapshotGoldens(outDir: string, configs: readonly In
         writeFileSync(dst, renderGolden(hookMatrixHeader(), matrix), 'utf-8')
         written.push(dst)
       }
-      runCliOk(sb, ['uninstall'])
+      runCliOk(sb, ['uninstall', '--yes'])
       const uninstall = captureUninstall(sb, baseline, n)
       const dst = path.join(outDir, installGoldenName(config))
       writeFileSync(dst, renderGolden(installGoldenHeader(config), [...baselineSections(baseline, n), ...install, reinit, ...uninstall]), 'utf-8')

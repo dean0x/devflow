@@ -69,7 +69,7 @@ updated: 2026-12-24
 
 ## System Context
 
-`/resolve` consumes review artifacts from `/code-review` or `/bug-analysis`; its `resolution-summary.md` feeds `/code-review`'s convergence parser on later cycles. Both are byte-stable contracts.
+`/resolve` consumes review artifacts from `/code-review` or `/bug-analysis`; its `resolution-summary.md` feeds `/code-review`'s later cycles and its round limit. Both are byte-stable contracts.
 
 | Agent | Model | Role |
 |-------|-------|------|
@@ -200,7 +200,7 @@ Code and Fix are built from `src/assets/agents/_partials/_code.mds` plus each ho
 
 ## Parser Coupling: resolution-summary.md ↔ /code-review
 
-`/code-review` Step 0e-ii computes `fp_ratio` = `fp_count / (fp_count + fixed_count + deferred_count)` from this file. Change no label, column order or Statistics row name without updating that parser in `code-review.mds`; `tests/resolve/convergence-detection.test.ts` pins the literals.
+`/code-review` Step 0b-iii (the round limit) and the Synthesize review template give the false-positive share, `fp_ratio` = `fp_count / (fp_count + fixed_count + deferred_count)`, from this file. Change no label, column order or Statistics row name without updating both; `tests/resolve/convergence-detection.test.ts` pins the literals.
 
 **Byte-stable elements**: the unpadded Statistics rows the parser matches, and two section layouts:
 ```
@@ -215,14 +215,14 @@ Code and Fix are built from `src/assets/agents/_partials/_code.mds` plus each ho
 | Issue | File:Line | Reasoning |
 ```
 
-- **fp_ratio** = `fp_count / (fp_count + fixed_count + deferred_count)`. `Deferred` counts only FIX_SEPARATE and TECH_DEBT. `No Effect` does not enter convergence counts. `fp_ratio > 0.7` with `CYCLE_NUMBER >= 3` gives a warning, not a block. A zero denominator or parse failure gives `fp_ratio = 0`.
+- **fp_ratio** = `fp_count / (fp_count + fixed_count + deferred_count)`. `Deferred` counts only FIX_SEPARATE and TECH_DEBT. `No Effect` does not enter convergence counts. The share only informs: the count of finished rounds alone decides the stop (three; the user's `--another-round` starts one more).
 - **Counting**: `Total Issues` sums the rows below it. `No Effect` counts NO_EFFECT primaries only. `Duplicates Collapsed` counts all duplicates, even those of NO_EFFECT primaries. If there are no NO_EFFECT primaries, omit the row and section.
 - **Safe additions**: `## Escalations`, `## Blocked`, `## By Design`, `## Third-Party Threads`, the `**Gate level**:` header line, a bracketed severity such as `[HIGH]` opening an Issue cell, the `| Duplicates Collapsed | {n} |` row, `## Duplicates`, and in the curation-on build `## Decisions Citations`.
 - **Section exclusivity** (KB-AP-7): a DUPLICATE appears only in `## Duplicates`, never in `## Fixed Issues`, `## False Positives`, `## By Design`, `## Fix Separately`, `## Deferred to Tech Debt`, `## Escalations` or `## Blocked`; the primary's ticket covers it, so manage-debt never tickets a duplicate.
 
 ## Code-Review Phase 3: Sequential Synthesis + Comment
 
-Review and Synthesize return the whole report. The command saves reports with `report_save` and `plan-files.cjs collect`. If the first `collect` call fails as a whole, the command skips synthesis for that worktree. If only some reports fail to save, the command can still call Synthesize. The review **Passed** means that every focus report and the summary have a `saved` line. Only if Passed does Step 3b call `post-review-summary` (compliance-on build) and does Phase 4 move the reviewed head marker (both builds). The summary path, recommendation and counts are reported only when `review-summary: saved`. The D7 dedup key is the cycle+timestamp pair (KB-AP-11): a same-cycle re-review posts its own comment, an exact re-run deduplicates silently, and the marker format belongs to the PR-host mechanics (`references/pr/`). **Resolution order in /code-review is load-bearing**: Step 0b (compliance lens) and 0b-ii (evidence policy) run before Step 0c spawns the Git agent (`ensure-pr-ready`), which takes `APPLY_CONVENTIONS` from the policy. PR commenting goes only through `post-review-summary` or `post-resolution-summary` (/resolve 9b-2); there is no `comment-pr` operation.
+Review and Synthesize return the whole report. The command saves reports with `report_save` and `plan-files.cjs collect`. `collect --head` tests each finding's title location against the reviewed commit and adds a `Needs a check:` line below a title that fails; severity, category and count stay (`D-LOCATION-MARK`). Triage then finds the real location first; `/resolve` puts it in the ISSUES row before it makes the batches, and passes it to Code. If the first `collect` call fails as a whole, the command skips synthesis for that worktree. If only some reports fail to save, the command can still call Synthesize. The review **Passed** means that every focus report and the summary have a `saved` line. Only if Passed does Step 3b call `post-review-summary` (compliance-on build) and does Phase 4 move the reviewed head marker (both builds). The summary path, recommendation and counts are reported only when `review-summary: saved`. The D7 dedup key is the cycle+timestamp pair (KB-AP-11): a same-cycle re-review posts its own comment, an exact re-run deduplicates silently, and the marker format belongs to the PR-host mechanics (`references/pr/`). **Resolution order in /code-review is load-bearing**: Step 0b (compliance lens) and 0b-ii (evidence policy) run before Step 0c spawns the Git agent (`ensure-pr-ready`), which takes `APPLY_CONVENTIONS` from the policy. PR commenting goes only through `post-review-summary` or `post-resolution-summary` (/resolve 9b-2); there is no `comment-pr` operation.
 
 ## Triage Agent Contract
 
@@ -273,7 +273,7 @@ Non-obvious points beyond the pins the Rules name:
 - `src/assets/commands/_partials/_settings.mds`, `_compliance.mds` — `settings_resolve()`; `compliance_frameworks()` (/resolve) and `compliance_gate()` (/code-review and /plan)
 - `src/assets/scripts/verify-evidence.cjs` — the evidence script (`verify --stale-out`, `publish`, `readiness`)
 - `src/assets/scripts/resolve-base.cjs` — the base resolver
-- `src/assets/commands/implement.mds`, `code-review.mds` — split rule and `{branch_diff}`; convergence parser and report saves
+- `src/assets/commands/implement.mds`, `code-review.mds` — split rule and `{branch_diff}`; round limit and report saves
 
 ## Related
 

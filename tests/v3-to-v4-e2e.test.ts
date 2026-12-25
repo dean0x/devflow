@@ -671,7 +671,7 @@ describe('version 3 installs', () => {
     const projectData = () => readTree(project, rel => !['memory', 'learning'].includes(rel.split('/')[0]), true);
     const before = projectData();
 
-    runCliOk(sb, ['uninstall']);
+    runCliOk(sb, ['uninstall', '--yes']);
 
     expect(hooks().map(({ event, command }) => ({ event, command }))).toEqual([{ event: 'Stop', command: user.command }]);
     expect(kinds.filter(kind => existsSync(join(claude, kind, 'devflow')))).toEqual([]);

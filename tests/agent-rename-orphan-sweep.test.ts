@@ -140,7 +140,7 @@ describe('the six renamed agents leave no orphan agent file (#466)', () => {
     expect(installRun.status, installRun.out).toBe(0);
     await seedOldAgents();
 
-    const run = cli('uninstall');
+    const run = cli('uninstall', '--yes');
 
     expect(run.status, run.out).toBe(0);
     await expect(fs.stat(agentsDir()), 'the devflow agents directory').rejects.toMatchObject({ code: 'ENOENT' });

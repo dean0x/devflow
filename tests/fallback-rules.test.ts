@@ -22,7 +22,7 @@ function catalog(...extra: unknown[]): ExternalModelCatalog {
     modelRow('codex', 'sol', { resolvedId: 'gpt-test' }),
     modelRow('codex', 'gpt-test', { family: null, picker: false }),
     modelRow('kimi', 'k-test', { resolvedId: 'kimi-test' }),
-    modelRow('gemini', 'gemini-test'), modelRow('together', 'together-test'), ...extra,
+    modelRow('cursor', 'composer'), modelRow('gemini', 'gemini-test'), modelRow('together', 'together-test'), ...extra,
   ]);
 }
 
@@ -67,14 +67,18 @@ describe('fallback input', () => {
     expect(parseTriggers(raw)).toMatchObject({ ok: false });
   });
 
-  it.each(['cursor:composer', 'gemini-test', 'gemini:gemini-test'])('names supported providers when %s cannot be a fallback', name => {
+  it.each(['composer', 'cursor:composer'])('names supported providers when %s cannot be a fallback', name => {
     expect(validateFallbackTargets([name], catalog())).toMatchObject({
       ok: false, error: expect.stringMatching(/cannot use .* as a fallback.*Codex, Kimi/),
     });
   });
 
-  it('refuses Together as unavailable', () => {
-    expect(validateFallbackTargets(['together-test'], catalog())).toMatchObject({ ok: false, error: expect.stringContaining('not available') });
+  it.each([
+    ['gemini-test', 'Fallback model gemini-test is not available.'],
+    ['gemini:gemini-test', 'Gemini is not available.'],
+    ['together-test', 'Fallback model together-test is not available.'],
+  ])('refuses %s because its provider is unavailable', (name, error) => {
+    expect(validateFallbackTargets([name], catalog())).toEqual({ ok: false, error });
   });
 
   it.each(['unknown', 'kimi:sol'])('refuses a target without a row for %s', name => {
@@ -351,6 +355,21 @@ describe('displayRuleSource', () => {
 });
 
 describe('describeRoutingRules', () => {
+  it('warns about enabled Gemini targets without a warning for Together or disabled rules', () => {
+    const redirects = Object.freeze({
+      sonnet: Object.freeze({ target: 'gemini:gemini-test' }),
+      'gemini-fallback': Object.freeze({ ...rule, fallbacks: [{ target: 'gemini:gemini-test' }] }),
+      'gemini-disabled': Object.freeze({ ...rule, enabled: false, fallbacks: [{ target: 'gemini:gemini-test' }] }),
+      opus: Object.freeze({ target: 'together:together-test' }),
+    });
+    const before = JSON.stringify(redirects);
+    expect(describeRoutingRules(redirects, new Set(['gemini']), {}).warnings).toEqual([
+      'Your routing rule sonnet targets Gemini, which is not available.',
+      'Your routing rule gemini-fallback targets Gemini, which is not available.',
+    ]);
+    expect(JSON.stringify(redirects)).toBe(before);
+  });
+
   it('does not confirm a malformed managed rule even when the health summary is valid', () => {
     const health = { modelRedirects: [{ kind: 'primary', source, claudeModel: primary, enabled: false, fallbacks: 1 }] };
     const configured = new Set(['codex'] as const);

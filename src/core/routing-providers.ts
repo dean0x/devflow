@@ -4,15 +4,14 @@ import { compareRelayVersions, PINNED_RELAY_VERSION } from './relay-facts.js';
 
 /**
  * D-ROUTING-PROVIDERS: This closed table owns provider policy and user labels.
- * It mirrors the runtime provider ids, except Anthropic passthrough. Together
- * stays in the table for parity but is never admitted. The fallback column
- * mirrors FALLBACK_CAPABLE by credential kind in the relay's src/model-redirect.ts.
- * The column excludes Together because its fallback requires metered opt-in.
+ * Keep Gemini for its label, saved data and the HUD quota. Keep Together for
+ * parity with the relay. Devflow does not offer either provider. The fallback
+ * column follows the relay's credential policy, except for Together's metered opt-in.
  */
 export const ROUTING_PROVIDERS = {
   codex: { label: 'Codex', activation: 'always', catalog: 'rows', qualifier: 'codex:', signIn: 'codex login', fallback: true, billing: 'subscription' },
   kimi: { label: 'Kimi', activation: 'block', catalog: 'rows', qualifier: 'kimi:', signIn: 'kimi login', fallback: true, billing: 'subscription' },
-  gemini: { label: 'Gemini', activation: 'block', catalog: 'rows', qualifier: 'gemini:', signIn: 'agy', fallback: false, billing: 'subscription' },
+  gemini: { label: 'Gemini', activation: 'never', catalog: 'rows', qualifier: 'gemini:', signIn: null, fallback: false, billing: 'subscription' },
   cursor: { label: 'Cursor', activation: 'block', catalog: 'rows', qualifier: 'cursor:', signIn: 'agent login', fallback: false, claudeFamilies: 'qualified', billing: 'catalog' },
   together: { label: 'Together', activation: 'never', catalog: 'none', qualifier: null, signIn: null, fallback: false },
 } as const;
@@ -89,8 +88,11 @@ export function isOptInProviderId(id: RoutingProviderId): id is OptInProviderId 
 
 /** @D-FALLBACK-RANK Use only these shipped defaults as fallback targets. */
 export const FALLBACK_RANK = ['opus', 'sonnet', 'haiku'] as const;
-export const OLD_HINT_NOT_ENABLED = 'Run `devflow proxy --provider {id} --on`.';
-export const HINT_NOT_ENABLED = 'Devflow enables this provider after a check confirms sign-in.';
+export const OLD_NOT_ENABLED_HINTS = [
+  'Run `devflow proxy --provider {id} --on`.',
+  'Devflow enables this provider after a check confirms sign-in.',
+] as const;
+export const HINT_NOT_ENABLED = 'Devflow adds a provider only if it supports it and a check confirms sign-in.';
 export const OLD_RELAY_NOTICE = 'Restart external model routing: devflow proxy --disable, then devflow proxy --enable.';
 /** The text that opens every message about a failed relay swap. The renderer wraps after the reason. */
 export const RELAY_FAILED_PREFIX = 'The relay update failed: ';
@@ -173,8 +175,8 @@ type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
 /**
  * D-QUALIFIED-MODEL: Split a model name here only. Accept the exact qualifier
- * of an admitted provider. The id grammar keeps the name a plain YAML scalar.
- * This check does not select the model line to write.
+ * even for saved models on an unavailable provider. This checks syntax, not
+ * availability. The ID grammar keeps the name a plain YAML scalar.
  */
 export function parseQualifiedModel(name: string): Result<QualifiedModel, QualifiedModelError> {
   const separator = name.indexOf(':');
@@ -183,7 +185,7 @@ export function parseQualifiedModel(name: string): Result<QualifiedModel, Qualif
   const provider = name.slice(0, separator);
   if (!isRoutingProviderId(provider)) return { ok: false, error: { kind: 'unknown-provider' } };
   const row = ROUTING_PROVIDERS[provider];
-  if (row.activation === 'never' || row.qualifier !== name.slice(0, separator + 1)) {
+  if (row.qualifier !== name.slice(0, separator + 1)) {
     return { ok: false, error: { kind: 'unknown-provider' } };
   }
 

@@ -66,8 +66,10 @@ import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, logProxyDiagnostic 
 import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
   sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
 import { readProviderView, type ProviderViewRow } from '../../core/provider-fallback.js';
+import { showRoutingNotices } from '../../core/routing-notices.js';
 import { readOverride, writeOverride, type OverrideMap } from '../../core/proxy-providers-override.js';
 import { readOwnFileSync } from '../../core/read-own-file.js';
+import { describeEchoedValue } from '../../core/echo-value.js';
 import { describeRoutingRules, fallbackTargetsAuthorized } from '../../core/fallback-rules.js';
 import { buildModelChoices } from '../../core/model-choices.js';
 import {
@@ -1087,7 +1089,7 @@ export const proxyCommand = new Command('proxy')
     const modes = (['on', 'off', 'auto'] as const).filter(mode => options[mode]);
     if (options.provider !== undefined) {
       const id = options.provider;
-      if (!isRoutingProviderId(id) || id === 'together' || modes.length > 1 || options.enable ||
+      if (!isRoutingProviderId(id) || (id !== 'codex' && !isOptInProviderId(id)) || modes.length > 1 || options.enable ||
           options.disable || options.status || options.refreshState || options.ifStale || options.backgroundRefresh || options.swapRelay ||
           options.claudeConfigDir !== undefined || options.port !== undefined) {
         p.log.error('Use --provider with a supported provider and at most one of --on, --off, or --auto.');
@@ -1273,6 +1275,9 @@ async function runStatus(): Promise<void> {
     const authorized = view.authorized.has(id);
     const on = row.active && authorized;
     p.log.info(`${label}: routing ${on ? 'on' : 'off'}, ${formatProviderMode(row)}, provisioned ${provisioned}, authorized ${authorized ? 'yes' : 'no'}, ${formatProviderSignIn(row)}`);
+    if (featureEnabled && id === 'codex' && on) {
+      p.log.info('Requests that use a Codex model or fallback send pictures to OpenAI.');
+    }
   }
   const setupLines = providerSetupLines(view.configured, view.providers);
   if (setupLines.length > 0) p.log.info(setupLines.join('\n'));
@@ -1334,7 +1339,7 @@ function formatProviderSignIn(row: ProviderViewRow): string {
 
 // ─── Provider overrides ───────────────────────────────────────────────────────
 
-type OverrideProvider = Exclude<RoutingProviderId, 'together'>;
+type OverrideProvider = OptInProviderId | 'codex';
 type OverrideMode = 'on' | 'off' | 'auto';
 
 function proxyUpdateError(message: string): void {
@@ -1393,6 +1398,7 @@ async function runProvider(id: OverrideProvider, mode: OverrideMode | undefined)
     if (refreshed === 'unknown') p.log.warn(DOCTOR_UNKNOWN_MESSAGE);
     if (effects?.agentApplyFailed) proxyUpdateError('Cannot reapply the saved agent mapping.');
     reportLocalFallback(effects?.fellBack ?? 0);
+    reportUnprovedAgents(label, effects?.unprovedAgents ?? []);
     await reportBlockEffects(devflowDir, proxy.value.port, removed === 'removed' && block !== undefined ? [block] : [], effects?.added ?? [],
       restartRequired);
   });
@@ -1415,6 +1421,25 @@ async function removeProviderBlock(handle: ProxyUpdateLock, id: OptInProviderId 
 function reportLocalFallback(count: number): void {
   if (count === 0) return;
   p.log.info(`Local fallback: ${count} ${count === 1 ? 'agent' : 'agents'} changed to the default model.`);
+}
+
+function reportUnprovedAgents(label: string, agents: ProviderRefreshEffects['unprovedAgents']): void {
+  const reset: string[] = [];
+  const manual: string[] = [];
+  for (const { name, hasDefault } of agents) {
+    if (hasDefault && /^[a-z][a-z0-9-]{0,49}$/.exec(name)?.[0] === name) reset.push(name);
+    else manual.push(describeEchoedValue(name));
+  }
+  const warnings: string[] = [];
+  if (reset.length > 0) {
+    const example = reset.length === 1 ? reset[0] : 'AGENT';
+    warnings.push(`Devflow cannot prove the model provider of these agents: ${reset.join(', ')}. They can still use ${label}. ` +
+      `For each agent, run devflow agents --set ${example} --model default, then start a new session. This clears the saved model.`);
+  }
+  if (manual.length > 0) {
+    warnings.push(`Devflow cannot reset these agents: ${manual.join(', ')}. Check the model in each agent file before you use the agent.`);
+  }
+  if (warnings.length > 0) p.log.warn(warnings.join(' '));
 }
 
 /** @D-ROUTING-RELAY-EFFECT A PID alone does not prove which config an adopted listener reads. */
@@ -1677,6 +1702,11 @@ async function runEnableLocked(handle: ProxyUpdateLock, portOption: string | und
     reportEnableFailure(withRollbackFailure(enableDoctorMessage(coldCheck.ok ? 'bad-version' : coldCheck.error, logPath), rollback));
     return;
   }
+
+  await showRoutingNotices(devflowDir, message => {
+    s.stop('');
+    try { p.log.warn(message); } finally { s.start(''); }
+  });
 
   // Step 5: Spawn relay and wait for port
   if (!adopted) {

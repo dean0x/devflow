@@ -546,7 +546,9 @@ function userRuleProblem(source: string, rule: unknown, configured: ReadonlySet<
   for (const target of userRuleTargets(rule)) {
     const id = routingTargetProvider(target);
     if (id === null) return 'needs a provider-qualified target';
-    if (isOptInProviderId(id) && !configured.has(id)) return `needs the ${ROUTING_PROVIDERS[id].label} routing block`;
+    const { activation, qualifier, label } = ROUTING_PROVIDERS[id];
+    if (activation === 'never' && qualifier !== null) return `targets ${label}, which is not available`;
+    if (isOptInProviderId(id) && !configured.has(id)) return `needs the ${label} routing block`;
   }
   return undefined;
 }

@@ -186,6 +186,25 @@ prove_entry() {
   trusted_proxy_files "$NODE_TRUSTED" "$CLI_TRUSTED" "$ENTRY_TRUSTED"
 }
 
+# Use the same private folders as routing-notices.ts.
+NOTICE_DIR="$MACHINE_DEVFLOW_DIR/.proxy-notice-seen"
+PICTURE_CLAIM="$NOTICE_DIR/codex-pictures-v1"
+PICTURE_CLAIM_PENDING=false
+
+private_notice_folder() {
+  local matched
+  case "$1" in
+    *//*|*/./*|*/../*|*/.|*/..) return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+  esac
+  if [ "${2:-}" = create ] && [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    (umask 077 && /bin/mkdir "$1") 2>/dev/null || :
+  fi
+  matched=$(/usr/bin/find -P "$1" -prune -type d -user "$UID" -perm 0700 -print 2>/dev/null) || return 1
+  [ "$matched" = "$1" ]
+}
+
 SESSION_NOTICE=""
 ENTRY_PROVED=false
 if prove_entry; then
@@ -195,6 +214,10 @@ if prove_entry; then
     { /usr/bin/head -c 2048 | LC_ALL=C /usr/bin/tr '[:cntrl:]' ' '; /bin/cat >/dev/null; })
 else
   log 'SessionStart: cannot verify provider entry.'
+  if ! private_notice_folder "$NOTICE_DIR" || ! private_notice_folder "$PICTURE_CLAIM"; then
+    SESSION_NOTICE='External model routing now sends pictures, also from earlier turns, to OpenAI when a request uses a Codex model or fallback. To stop this for Devflow agents and fallbacks, run devflow proxy --provider codex --off, then start a new session. Your own agents and rules do not change.'
+    PICTURE_CLAIM_PENDING=true
+  fi
 fi
 
 emit_session() {
@@ -210,6 +233,11 @@ emit_session() {
       $out{systemMessage} = $message if length $message;
       print JSON::PP->new->encode(\%out);
     ' "$context" "$SESSION_NOTICE" 2>/dev/null
+  fi || return 0
+  if [ "$PICTURE_CLAIM_PENDING" = true ]; then
+    if ! private_notice_folder "$NOTICE_DIR" create || ! private_notice_folder "$PICTURE_CLAIM" create; then
+      log 'Cannot claim routing notice.'
+    fi
   fi
 }
 
@@ -237,7 +265,7 @@ if proxy_tcp_up "$PROXY_PORT"; then
       if [ "$ENTRY_PROVED" = false ]; then
         HEALTH_VERSION=$(printf '%s' "$HEALTH_BODY" | json_field "version" "" 2>/dev/null || true)
         if ! relay_version_supported "$HEALTH_VERSION"; then
-          SESSION_NOTICE="Restart external model routing: devflow proxy --disable, then devflow proxy --enable."
+          SESSION_NOTICE="${SESSION_NOTICE:+$SESSION_NOTICE }Restart external model routing: devflow proxy --disable, then devflow proxy --enable."
         fi
       fi
       emit_session

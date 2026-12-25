@@ -152,6 +152,20 @@ describe('init --recommended in a terminal', () => {
     expect(userDenyList()).toEqual(before);
   }, TEST_MS);
 
+  it('keeps the deny list off when the saved mode says it is on', () => {
+    initInTerminal('--recommended', '--security', 'user');
+    expect(userDenyList()?.length).toBeGreaterThan(0);
+    const { permissions: _permissions, ...settings } = JSON.parse(readFileSync(userSettingsPath(), 'utf-8')) as Record<string, unknown>;
+    writeFileSync(userSettingsPath(), JSON.stringify(settings));
+    const out = initInTerminal('--recommended');
+
+    expect(out).not.toContain(QUESTION);
+    expect(out).toContain('The security deny list stays off, as you had it.');
+    expect(out).toContain('devflow security --enable');
+    expect(userDenyList()).toBeUndefined();
+    expect(readManifest().features.security).toBe('none');
+  }, TEST_MS);
+
   it.skipIf(!hasManagedSettings).each(['none', 'managed'] as const)(
     'keeps a managed-only deny list when the saved mode is %s', (savedMode) => {
       initInTerminal('--recommended', '--security', 'user');

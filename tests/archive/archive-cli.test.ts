@@ -560,12 +560,12 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(run([...init, '--archive']));
     const failure = join(repo, '.git', 'fail-cleanup');
     writeFileSync(failure, '');
-    expect(run(['uninstall', '--keep-docs']).status).toBe(1);
+    expect(run(['uninstall', '--keep-docs', '--yes']).status).toBe(1);
     for (const kept of [consentFile, join(devflow, 'scripts', 'archive.mjs'), join(devflow, 'archive', VERSION, 'bin.js')]) {
       expect(existsSync(kept), kept).toBe(true);
     }
     rmSync(failure);
-    ok(run(['uninstall', '--keep-docs']));
+    ok(run(['uninstall', '--keep-docs', '--yes']));
     expect(existsSync(join(devflow, 'scripts', 'archive.mjs'))).toBe(false);
   });
 
@@ -755,7 +755,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ok(run(init));
     ok(archive('--enable'));
     ok(archiveWith(yes, { cwd: other }));
-    for (const args of [['archive', ...no], ['archive', '--disable'], ['uninstall', '--keep-docs']]) {
+    for (const args of [['archive', ...no], ['archive', '--disable'], ['uninstall', '--keep-docs', '--yes']]) {
       const result = run(args);
       ok(result);
       expect(out(result).split(oldEntries), args.join(' ')).toHaveLength(2);

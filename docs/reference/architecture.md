@@ -48,7 +48,7 @@ Registry-driven CLI tool with 19 plugins (11 core + 8 optional). Plugins are ent
 
 **Model Strategy**: An explicit `model:` in agent frontmatter overrides the session model. The Setup directive names no model. Setup uses its installed model and effort. When the proxy is off, Setup uses the shipped model instead of a saved external model. Use `devflow agents` to set overrides per agent. Devflow saves them in `~/.devflow/agent-models.json` and applies them on each `devflow init`.
 
-**External model routing**: `buildProviderView` separates provider setup from authorization for new use. New use requires `on` or `auto` mode, fresh sign-in evidence, and a supported relay. Codex needs no block. Kimi, Gemini, and Cursor need a block. A refresh checks sign-in again before it commits new blocks or fallback targets. A sign-in change alone leaves installed routes in place.
+**External model routing**: `buildProviderView` separates provider setup from authorization for new use. New use requires `on` or `auto` mode, fresh sign-in evidence, and a supported relay. Codex needs no block. Kimi and Cursor need a block. Devflow offers neither Gemini nor Together. Devflow keeps a saved Gemini choice on disk. The agent uses its shipped model unless its file has an old bare name that the cached model list cannot identify as Gemini. A refresh checks sign-in again before it commits new blocks or fallback targets. A sign-in change alone leaves installed routes in place.
 
 **Model catalog**: `buildModelChoices` uses schema 4 rows from the relay. The picker offers family names per provider and uses the model ID if the row has no family. Devflow does not offer user aliases or version pins.
 
